@@ -1,0 +1,13 @@
+node_modules/
+dist/
+# poc/data is the demo database and file store, made again by `npm run reset`
+poc/data/
+.env
+.env.*
+.DS_Store
+.claude/settings.local.json
+# the demo video's working files and renders (large; made again by video/scripts)
+video/work/
+video/out/
+*.mp4
+*.wav

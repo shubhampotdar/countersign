@@ -1,0 +1,50 @@
+{
+  "name": "countersign-poc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Countersign (codename) - change requests, review and merge for Excel workbooks and Word documents",
+  "scripts": {
+    "start": "tsx scripts/start.ts",
+    "dev": "tsx scripts/dev.ts",
+    "seed": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/seed.ts",
+    "reset": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/seed.ts --force",
+    "build": "vite build",
+    "server": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/server/index.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "e2e": "tsx scripts/e2e.ts"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@xmldom/xmldom": "^0.9.12",
+    "diff": "^9.0.0",
+    "docx": "^9.16.0",
+    "exceljs": "^4.4.0",
+    "express": "^5.3.0",
+    "hyperformula": "^3.5.0",
+    "jszip": "^3.10.2",
+    "lucide-react": "^1.80.0",
+    "multer": "^2.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "ssf": "^0.11.2"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^26.6.10",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "puppeteer-core": "^25.19.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.2"
+  }
+}

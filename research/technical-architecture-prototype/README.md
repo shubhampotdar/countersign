@@ -1,0 +1,5 @@
+# Spreadsheet diff and three-way merge prototype (throwaway code behind `research/03-technical-architecture.md`, sections 2.2 and 3.2)
+- Run (Node 22, ESM), from this folder: `npm i @borgar/fx diff node-diff3 hyperformula && node t4.mjs && node t5.mjs`. It works on in-memory grids, not on `.xlsx` files, and covers one sheet without styles or defined names.
+- `sdiff.mjs` is the two-way sheet diff (column alignment by bag similarity, row alignment by LCS plus pairing inside gaps, cell classification); `t4.mjs` runs it and should print 1 inserted row, 1 inserted column, 2 input changes, 1 formula change, 9 auto-adjusted and 73 recalculated-only cells.
+- `smerge.mjs` is the three-way merge by identity references (`node-diff3` over row and column ids, formulas printed back in merged coordinates); `t5.mjs` runs a clean merge that must equal sequential editing, then the conflict cases: same cell, delete vs modify, dangling reference, insert/insert order.
+- `model.mjs` builds the 12-month toy P&L used by both tests; HyperFormula (GPL-3.0-only) is used only to simulate Excel's row and column inserts and to recalculate.

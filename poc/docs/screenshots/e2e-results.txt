@@ -1,0 +1,48 @@
+2026-11-25T23:36:13.676Z
+✔ “Last changed by” shows the change request that set the interest rate; the locked “IC version” is listed
+✔ the downloaded copy carries a version stamp (Main version 4)
+✔ draft summary after upload: “52 cells changed on 3 sheets: 1 input, 5 formulas, 46 recalculated”
+✔ outputs panel: IRR 7.9% → 7.0% (−93 bps)
+✔ the author does not get an Approve button on their own request
+✔ the server refuses self-approval (403)
+✔ Main version 5 links back to change request #10
+✔ Main had not moved, so the reviewed draft bytes became Main unchanged
+✔ interaction warning (non-blocking): both sides’ changes feed Levered IRR, Equity multiple, NPV at discount rate, Year-1 NOI, Year-1 debt service coverage
+✔ rule triggered: Levered IRR +489 bps > 50 bps needs Sarah Whitfield
+✔ the server refuses the merge until the named approver signs off
+✔ merged rent roll keeps Main’s deletion and the draft’s insertion: Harborview Pediatrics, Northwind Logistics, Meridian Wealth Partners, Bayside Physical Therapy, Pinecrest Software, Brightline Dental Group, Lumen Architecture
+✔ total formula covers every tenant: =SUM(G4:G10)
+✔ written by patching Main’s package (rows shifted in place), not rebuilt
+✔ the chart in the model survived the structural merge
+✔ the conditional format on debt service coverage survived
+✔ merge verified: 9 draft changes and 8 Main changes confirmed in the written file
+✔ 2 conflicts: Coastal Title row deleted vs edited, interest rate changed on both sides
+✔ resolution screen shows outputs for the chosen decisions: IRR 11.9% → 14.1%
+✔ interest rate is the typed decision, 6.15%
+✔ non-conflicting LTV (65%) and exit cap (6.00%) merged automatically
+✔ IRR recalculated after merge: 14.1%
+✔ cell-only merge patched Main’s file; chart intact
+✔ evidence: SHA-256 of the merged Main matches the downloaded bytes
+✔ evidence: the partner’s approval is bound to the SHA-256 of the exact draft version approved
+✔ evidence: each conflict with its decision and who took it
+✔ evidence: self-check result, checks and key-output impact are included
+✔ evidence: input changes listed with before and after
+✔ evidence downloads as a JSON file
+✔ the redline .docx carries real tracked changes by the author, and accepting them all gives the draft
+✔ 2 document conflicts: Term paragraph edited on both sides, Early access deleted vs edited
+✔ merged lease contains the typed Term wording
+✔ Early access paragraph deleted as decided
+✔ non-conflicting renewal change merged automatically
+✔ earlier tenant redline (#6) still present
+✔ heading styles preserved in the merged .docx
+✔ a stamped copy is placed exactly: “downloaded from Main version 2 (Sent to tenant)”
+✔ the new draft starts from exactly what was sent (Main v2) although Main is now v5
+✔ the returned copy is a change request against what was sent, and combines cleanly with later changes on Main
+✔ an unstamped copy is matched to the closest version by content, stated as a guess
+✔ a sixth key output was added from the Main view
+✔ “What changed since IC version”: 5 change requests merged since; 100 cells changed on 4 sheets: 6 inputs, 5 formulas, 89 recalculated; 1 row inserted, 1 row deleted
+✔ a Main version was named and locked from the history
+✔ compare page: “52 cells changed on 3 sheets: 1 input, 5 formulas, 46 recalculated”
+✔ editor saved a new version: “51 cells changed on 3 sheets: 1 input, 50 recalculated”
+✔ the browser edit patched the file; the chart is intact
+✔ merge blocked: Needs 1 more approval (the author cannot approve their own request). 1 check failed: No formulas replaced by typed numbers. Levered IRR +75 bps moves more than 50 bps, so Sarah Whitfield (Managing Partner) must approve.
