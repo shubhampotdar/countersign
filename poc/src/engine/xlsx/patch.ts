@@ -23,6 +23,7 @@ import { AxisMap, refText, rewriteRefs, transformFormula, type SheetTransform } 
 import type { MergePlan, Origin, PlanSheet } from './merge';
 import { cellKey, type CellModel, type CellValue, type SheetModel, type WorkbookModel } from './types';
 import { dateToSerial, valuesEqual } from './values';
+import { StyleImporter } from './styles';
 
 export interface PatchResult {
   ok: true;
@@ -232,11 +233,19 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
   }
   const branchPkg = input.branch ? await openPackage(input.branch) : null;
   let branchStylesSame = false;
+  // draft styles are copied into Main's style table when the two tables differ
+  let importer: StyleImporter | null = null;
   if (branchPkg) {
     const a = await zip.file('xl/styles.xml')?.async('nodebuffer');
     const b = await branchPkg.zip.file('xl/styles.xml')?.async('nodebuffer');
     branchStylesSame = !!a && !!b && a.equals(b);
+    if (a && b && !branchStylesSame) importer = new StyleImporter(a.toString('utf8'), b.toString('utf8'));
   }
+  const branchStyle = (attrText: string): string | undefined => {
+    const s = attrsOf(attrText).s;
+    if (branchStylesSame) return s;
+    return importer?.importXf(s);
+  };
   const notices: string[] = [];
   const touched: string[] = [];
   const restructured: string[] = [];
@@ -281,13 +290,13 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     if (!rows) return { ok: false, reason: `unusual cell markup on “${ps.name}”` };
     const structural = transforms.has(ps.name.toLowerCase());
     const branchSheetPath = branchPkg && ps.branchName ? branchPkg.sheetPaths.get(ps.branchName) : undefined;
-    let branchRows: XRow[] | null = null;
-    if (branchPkg && branchSheetPath && branchStylesSame) {
+    const branchCells = new Map<string, XCell>();
+    if (branchPkg && branchSheetPath && (branchStylesSame || importer)) {
       const bx = await branchPkg.zip.file(branchSheetPath)!.async('string');
       const bsd = /<sheetData\b[^>]*?(?:\/>|>([\s\S]*?)<\/sheetData>)/.exec(bx);
-      branchRows = bsd ? parseSheetData(bsd[1] ?? '') : null;
+      for (const row of (bsd ? parseSheetData(bsd[1] ?? '') : null) ?? []) for (const cell of row.cells) branchCells.set(cellKey(cell.r, cell.c), cell);
     }
-    const branchCell = (r: number, c: number) => branchRows?.find((x) => x.r === r)?.cells.find((x) => x.c === c);
+    const branchCell = (r: number, c: number) => branchCells.get(cellKey(r, c));
     let skippedStyles = 0;
 
     let newInner: string;
@@ -305,12 +314,12 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         const a = ms.cells[k], b = ts.cells[k];
         const [r, c] = k.split(':').map(Number);
         const sf = ps.styleFrom[k];
-        const fromBranch = sf?.side === 'branch' && (b?.numFmt ?? '') !== (a?.numFmt ?? '');
+        const fromBranch = sf?.side === 'branch' && ((b?.numFmt ?? '') !== (a?.numFmt ?? '') || (b?.styleKey ?? '') !== (a?.styleKey ?? ''));
         if (sameContent(a, b) && !fromBranch) continue;
         let styleAttr: string | undefined;
         if (fromBranch) {
           const bc = branchCell(sf.r, sf.c);
-          if (bc) styleAttr = attrsOf(bc.attrText).s;
+          if (bc) styleAttr = branchStyle(bc.attrText) ?? '0';
           else skippedStyles++;
         }
         mark(r, c, b, styleAttr);
@@ -374,7 +383,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
           if (o.main !== undefined) s = attrsOf(mainRow.get(o.main)?.cells.find((x) => x.c === c)?.attrText ?? '').s;
           if (sf?.side === 'branch') {
             const bc = branchCell(sf.r, sf.c);
-            if (bc) s = attrsOf(bc.attrText).s;
+            if (bc) s = branchStyle(bc.attrText) ?? s;
             else if (o.main === undefined) skippedStyles++;
           } else if (o.main === undefined && sf?.side === 'main') {
             s = attrsOf(mainRow.get(sf.r)?.cells.find((x) => x.c === sf.c)?.attrText ?? '').s;
@@ -417,6 +426,12 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         }
       }
     }
+  }
+
+  // ---- styles copied over from the draft
+  if (importer?.changed) {
+    zip.file('xl/styles.xml', importer.xml());
+    touched.push('xl/styles.xml');
   }
 
   // ---- references to moved rows stored outside the sheets: charts and defined names

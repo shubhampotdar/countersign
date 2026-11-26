@@ -74,7 +74,7 @@ export function apiRouter(wf: Workflow) {
       files: db.get<{ n: number }>('SELECT COUNT(*) AS n FROM files WHERE workspace_id = ?', w.id)!.n,
       openRequests: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM change_requests WHERE workspace_id = ? AND status = 'open'", w.id)!.n,
     }));
-    res.json({ app: APP_NAME, users: db.all('SELECT * FROM users ORDER BY rowid'), workspaces: ws, storage: wf.storage.name, runner: wf.runner.name });
+    res.json({ app: APP_NAME, users: db.all('SELECT * FROM users ORDER BY rowid'), workspaces: ws, storage: wf.storage.name, runner: wf.runner.name, examples: wf.kindExamples() });
   });
 
   // ---------------------------------------------------------------- compare two files (no workspace, nothing stored)
@@ -110,7 +110,7 @@ export function apiRouter(wf: Workflow) {
   });
 
   // ---------------------------------------------------------------- workspaces
-  r.get('/workspaces/:id', (req, res) => {
+  r.get('/workspaces/:id', async (req, res) => {
     const w = wf.workspace(num(req.params.id));
     const files = db.all('SELECT * FROM files WHERE workspace_id = ? ORDER BY id', w.id).map((f) => {
       const v = wf.version(f.main_version_id);
@@ -120,7 +120,12 @@ export function apiRouter(wf: Workflow) {
         activeDrafts: db.get<{ n: number }>("SELECT COUNT(*) AS n FROM drafts WHERE file_id = ? AND status = 'active'", f.id)!.n,
       };
     });
-    const requests = db.all('SELECT * FROM change_requests WHERE workspace_id = ? ORDER BY id DESC', w.id).map(crSummaryRow);
+    const requests = [];
+    for (const c of db.all('SELECT * FROM change_requests WHERE workspace_id = ? ORDER BY id DESC', w.id)) {
+      const d = wf.draft(c.draft_id);
+      // what kinds of change it contains (cached in the database after the first diff)
+      requests.push({ ...crSummaryRow(c), diff: await wf.diffSummary(d.base_version_id, d.head_version_id) });
+    }
     const activity = db.all('SELECT * FROM events WHERE workspace_id = ? ORDER BY id DESC LIMIT 40', w.id).map(parseEvent);
     res.json({ workspace: w, files, requests, activity, users: users() });
   });

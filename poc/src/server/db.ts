@@ -99,6 +99,12 @@ CREATE TABLE IF NOT EXISTS check_runs (
   summary TEXT NOT NULL DEFAULT '', details TEXT, runner TEXT NOT NULL,
   started_at TEXT NOT NULL, completed_at TEXT
 );
+-- derived data, safe to delete: what changed between two file contents (for lists and headers)
+CREATE TABLE IF NOT EXISTS diff_summaries (
+  a_blob TEXT NOT NULL, b_blob TEXT NOT NULL, engine TEXT NOT NULL,
+  counts TEXT NOT NULL, summary TEXT NOT NULL,
+  PRIMARY KEY (a_blob, b_blob, engine)
+);
 CREATE INDEX IF NOT EXISTS idx_versions_file ON versions(file_id);
 CREATE INDEX IF NOT EXISTS idx_events_cr ON events(cr_id);
 CREATE INDEX IF NOT EXISTS idx_comments_cr ON comments(cr_id);

@@ -3,7 +3,10 @@
  * equity multiple, NOI, coverage). Reviewers first ask "what did this do to
  * the outputs?", so every draft, change request and merge reports it.
  */
-import { buildDiffContext } from './diff';
+import { buildDiffContext, type DiffContext } from './diff';
+
+/** Supplies the alignment between two models; callers with immutable cached models can memoise it. */
+export type ContextFor = (from: WorkbookModel, to: WorkbookModel) => DiffContext;
 import { toA1 } from './a1';
 import { cellKey, type CellValue, type WorkbookModel } from './types';
 import { formatValue, isError, numericValue } from './values';
@@ -32,9 +35,9 @@ export interface OutputImpact {
 }
 
 /** Map anchors from the model they were recorded on to another model (follows row/column moves). */
-export function mapOutputAnchors(from: WorkbookModel, to: WorkbookModel, anchors: OutputAnchor[]): (OutputAnchor | null)[] {
+export function mapOutputAnchors(from: WorkbookModel, to: WorkbookModel, anchors: OutputAnchor[], ctxFor: ContextFor = buildDiffContext): (OutputAnchor | null)[] {
   if (from === to) return anchors;
-  const ctx = buildDiffContext(from, to);
+  const ctx = ctxFor(from, to);
   return anchors.map((a) => {
     const tr = ctx.transforms.get(a.sheet.toLowerCase());
     if (!tr || !tr.newName) return null;
@@ -104,8 +107,8 @@ export function compareOutput(a: OutputAnchor, before: OutputReading | null, aft
  * Impact of going from `before` to `after` on each key output. Anchors are given
  * in `anchorModel` coordinates (usually current Main) and followed into both.
  */
-export function outputImpact(anchorModel: WorkbookModel, anchors: OutputAnchor[], before: WorkbookModel, after: WorkbookModel): OutputImpact[] {
-  const inBefore = mapOutputAnchors(anchorModel, before, anchors);
-  const inAfter = mapOutputAnchors(anchorModel, after, anchors);
+export function outputImpact(anchorModel: WorkbookModel, anchors: OutputAnchor[], before: WorkbookModel, after: WorkbookModel, ctxFor: ContextFor = buildDiffContext): OutputImpact[] {
+  const inBefore = mapOutputAnchors(anchorModel, before, anchors, ctxFor);
+  const inAfter = mapOutputAnchors(anchorModel, after, anchors, ctxFor);
   return anchors.map((a, i) => compareOutput(a, readOutput(before, inBefore[i]), readOutput(after, inAfter[i])));
 }

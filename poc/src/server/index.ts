@@ -12,7 +12,8 @@ export function createApp() {
   const app = express();
   app.use(express.json({ limit: '5mb' }));
   app.use('/api', apiRouter(wf));
-  const dist = path.resolve(process.cwd(), 'dist/web');
+  // COUNTERSIGN_DIST lets a test run serve its own build without touching the demo's
+  const dist = path.resolve(process.cwd(), process.env.COUNTERSIGN_DIST ?? 'dist/web');
   if (existsSync(dist)) {
     app.use(express.static(dist, { index: false, maxAge: '1h' }));
     app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')));
@@ -24,5 +25,8 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
   const { app, wf } = createApp();
   app.listen(PORT, () => {
     console.log(`\n  ${APP_NAME} is running:  http://localhost:${PORT}\n  storage: ${wf.storage.name} · checks: ${wf.runner.name}\n`);
+    // prepare open change requests in the background so first views of large workbooks are quick
+    const t0 = Date.now();
+    void wf.warmUp().then(() => console.log(`  open change requests prepared in ${((Date.now() - t0) / 1000).toFixed(1)} s`));
   });
 }

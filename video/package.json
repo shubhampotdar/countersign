@@ -1,0 +1,11 @@
+{
+  "name": "countersign-explainer-video",
+  "private": true,
+  "type": "module",
+  "description": "Re-records and re-renders the Countersign explainer from the running app. No dependencies of its own: uses ../poc/node_modules (puppeteer-core, jszip) and the reel-studio skill's ffmpeg and Kokoro TTS.",
+  "scripts": {
+    "all": "node scripts/all.mjs",
+    "render": "node scripts/all.mjs --from timeline",
+    "check": "node scripts/check.mjs"
+  }
+}

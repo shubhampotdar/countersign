@@ -16,6 +16,9 @@ import { applyParagraphEdits, type ParagraphEdit } from '../src/engine/docx/writ
 import { parseDocx } from '../src/engine/docx/parse';
 import { sampleEditDocx, sampleEditXlsx } from '../src/server/demo';
 import { buildLease, buildModel } from './seed-files';
+import { seedPortfolio } from './seed-portfolio';
+import { baseConfig, buildBayview } from './lib/bayview';
+import { bayview as Bv } from './lib/scenarios';
 
 const force = process.argv.includes('--force');
 const dbFile = path.join(DATA_DIR, 'countersign.db');
@@ -272,9 +275,19 @@ at('2026-11-22T09:00:00-08:00');
 wf.updateWorkspaceSettings(ws.id, { impactBps: 50, impactApprover: 'sarah' });
 wf.event('workspace.rules_changed', 'elena', { workspace: ws.id }, { text: 'A move of more than 50 bps in a percentage key output now needs approval from Sarah Whitfield (Managing Partner).' });
 
+// ------------------------------------------------------------------ more deals: a large portfolio model and a fund budget
+const more = await seedPortfolio(wf, at);
+
 // ------------------------------------------------------------------ demo files for "download, edit in Excel, upload"
 const demoDir = path.resolve(process.cwd(), 'demo-files');
 mkdirSync(demoDir, { recursive: true });
+// two large workbooks for the "compare two files" page
+{
+  const ic = baseConfig();
+  writeFileSync(path.join(demoDir, 'Bayview Portfolio Model - IC memo.xlsx'), await buildBayview(ic));
+  writeFileSync(path.join(demoDir, 'Bayview Portfolio Model - IC refresh.xlsx'), await buildBayview(Bv.everything(Bv.floating(Bv.tidy(Bv.estoppels(ic))))));
+}
+void more;
 at('2026-11-24T10:00:00-08:00');
 const mainModelId = wf.file(model.id).main_version_id;
 const mainModel = await wf.stampedDownload(mainModelId, 'marcus'); // as downloaded by Marcus
@@ -305,7 +318,14 @@ writeFileSync(path.join(demoDir, 'Office Lease - as sent to tenant.docx'), lease
   ]));
 }
 
+// what each change request contains, stored once so lists and the "each kind of change" index load instantly
+for (const r of db.all('SELECT d.base_version_id AS b, d.head_version_id AS h FROM change_requests cr JOIN drafts d ON d.id = cr.draft_id')) {
+  await wf.diffSummary(r.b, r.h);
+}
+
 db.clock = () => new Date();
-const counts = db.get<{ crs: number; open: number }>("SELECT COUNT(*) AS crs, SUM(status = 'open') AS open FROM change_requests")!;
-console.log(`Seeded: ${people.length} people, 1 workspace, 2 files, ${counts.crs} change requests (${counts.open} open). Demo files in demo-files/.`);
+const counts =db.get<{ crs: number; open: number }>("SELECT COUNT(*) AS crs, SUM(status = 'open') AS open FROM change_requests")!;
+const wsCount = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM workspaces')!.n;
+const fileCount = db.get<{ n: number }>('SELECT COUNT(*) AS n FROM files')!.n;
+console.log(`Seeded: ${people.length} people, ${wsCount} workspaces, ${fileCount} files, ${counts.crs} change requests (${counts.open} open). Demo files in demo-files/.`);
 void crBright; void crAssign;

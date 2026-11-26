@@ -6,6 +6,8 @@
 import { contentSimilarity, engineFor, kindFromName, type Anchor, type FileKind, type MergeConflict, type Resolutions } from '../engine';
 import { readStamp, stampPackage, type Stamp } from '../engine/stamp';
 import type { CellEdit } from '../engine/xlsx/write';
+import { buildDiffContext, type DiffContext } from '../engine/xlsx/diff';
+import { DOCX_KINDS, XLSX_KINDS, kindCounts, type KindKey } from '../shared/kinds';
 import { applyEditsDetailed } from '../engine/xlsx/write';
 import { colToLetters } from '../engine/xlsx/a1';
 import { mapOutputAnchors, outputImpact as computeOutputImpact, type OutputImpact } from '../engine/xlsx/outputs';
@@ -19,6 +21,8 @@ export class HttpError extends Error {
 }
 
 const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+/** bump when diff results change, so cached summaries are recomputed */
+const DIFF_ENGINE = 'diff-3';
 
 export class Workflow {
   private models = new Map<string, Promise<unknown>>();
@@ -38,6 +42,38 @@ export class Workflow {
       if (this.models.size > 200) this.models.delete(this.models.keys().next().value!);
     }
     return p;
+  }
+
+  /**
+   * Alignment between two workbook models, cached by object identity. Safe
+   * because models handed out by `model()` and merge results are never mutated.
+   */
+  private contexts = new WeakMap<object, WeakMap<object, DiffContext>>();
+  readonly ctxFor = (a: any, b: any): DiffContext => {
+    let inner = this.contexts.get(a);
+    if (!inner) { inner = new WeakMap(); this.contexts.set(a, inner); }
+    let ctx = inner.get(b);
+    if (!ctx) { ctx = buildDiffContext(a, b); inner.set(b, ctx); }
+    return ctx;
+  };
+
+  /**
+   * Compute, in the background, what the change-request pages of open requests
+   * need (models, diffs, merges, impact, interactions), so the first click on a
+   * large workbook does not wait for it.
+   */
+  async warmUp() {
+    const open = this.db.all("SELECT id FROM change_requests WHERE status = 'open' ORDER BY id DESC");
+    for (const { id } of open) {
+      try {
+        const cr = this.cr(id), d = this.draft(cr.draft_id);
+        await this.compareVersions(d.base_version_id, d.head_version_id);
+        await this.allBlockers(id);
+        await this.plannedWriter(id);
+        if (this.file(cr.file_id).kind === 'xlsx') await this.interactions(id);
+      } catch { /* a page will report the problem when opened */ }
+      await new Promise((r) => setImmediate(r));
+    }
   }
 
   private memoize<T>(key: string, fn: () => T): T {
@@ -176,7 +212,7 @@ export class Workflow {
     for (const [vid, group] of byVersion) {
       const anchorModel = await this.model('xlsx', this.version(vid).blob);
       const anchors = group.map((o) => ({ id: o.id, label: o.label, sheet: o.sheet, r: o.r, c: o.c }));
-      for (const imp of computeOutputImpact(anchorModel, anchors, before, after)) result.set(imp.id, imp);
+      for (const imp of computeOutputImpact(anchorModel, anchors, before, after, this.ctxFor)) result.set(imp.id, imp);
     }
     return outs.map((o) => result.get(o.id)!).filter(Boolean);
   }
@@ -195,7 +231,7 @@ export class Workflow {
     for (const o of outs) {
       if (o.version_id === newVersionId) continue;
       const from = await this.model('xlsx', this.version(o.version_id).blob);
-      const [a] = mapOutputAnchors(from, target, [{ id: o.id, label: o.label, sheet: o.sheet, r: o.r, c: o.c }]);
+      const [a] = mapOutputAnchors(from, target, [{ id: o.id, label: o.label, sheet: o.sheet, r: o.r, c: o.c }], this.ctxFor);
       if (a) this.db.run('UPDATE key_outputs SET sheet = ?, r = ?, c = ?, version_id = ? WHERE id = ?', a.sheet, a.r, a.c, newVersionId, o.id);
     }
   }
@@ -628,7 +664,52 @@ export class Workflow {
     if (a.file_id !== b.file_id) throw new HttpError(400, 'Versions belong to different files.');
     const f = this.file(a.file_id);
     const [ma, mb] = await Promise.all([this.model(f.kind, a.blob), this.model(f.kind, b.blob)]);
-    return this.memoize(`diff:${a.blob}:${b.blob}`, () => engineFor(f.kind).diff(ma, mb));
+    return this.memoize(`diff:${a.blob}:${b.blob}`, () => {
+      const d = engineFor(f.kind).diff(ma, mb);
+      this.db.run('INSERT OR IGNORE INTO diff_summaries (a_blob, b_blob, engine, counts, summary) VALUES (?,?,?,?,?)',
+        a.blob, b.blob, DIFF_ENGINE, JSON.stringify(d.counts), d.summary);
+      return d;
+    });
+  }
+
+  /**
+   * For each kind of change, the change request that shows it best (open ones
+   * first, then the one most focused on that kind), so a first-time viewer can
+   * go straight to "a formula change" or "a deleted column".
+   */
+  kindExamples() {
+    const rows = this.db.all(`
+      SELECT cr.id, cr.number, cr.title, cr.status, cr.workspace_id, f.kind, s.counts
+      FROM change_requests cr JOIN drafts d ON d.id = cr.draft_id JOIN files f ON f.id = cr.file_id
+      JOIN versions b ON b.id = d.base_version_id JOIN versions h ON h.id = d.head_version_id
+      JOIN diff_summaries s ON s.a_blob = b.blob AND s.b_blob = h.blob AND s.engine = ?
+      WHERE cr.status != 'closed'`, DIFF_ENGINE);
+    const out: Array<{ kind: KindKey; crId: number; number: number; title: string; status: string; workspaceId: number; n: number }> = [];
+    for (const def of [...XLSX_KINDS, ...DOCX_KINDS]) {
+      let best: (typeof rows)[number] | null = null, bestScore = -1;
+      for (const r of rows) {
+        const n = kindCounts(r.kind, JSON.parse(r.counts));
+        const mine = n[def.key] ?? 0;
+        if (!mine) continue;
+        const kinds = Object.entries(n).filter(([k, v]) => v && k !== 'recalc').length;
+        // open beats merged; fewer other kinds beats more (a focused example); the "everything" request is the fallback
+        const score = (r.status === 'open' ? 100 : 0) + (def.key === 'recalc' ? 0 : 50 / Math.max(1, kinds));
+        if (score > bestScore) { best = r; bestScore = score; }
+      }
+      if (best) out.push({ kind: def.key, crId: best.id, number: best.number, title: best.title, status: best.status, workspaceId: best.workspace_id, n: kindCounts(best.kind, JSON.parse(best.counts))[def.key]! });
+    }
+    return out;
+  }
+
+  /** Counts and summary of what changed between two versions; read from the database when known. */
+  async diffSummary(fromId: number, toId: number): Promise<{ kind: FileKind; counts: Record<string, number> | null; summary: string }> {
+    const a = this.version(fromId), b = this.version(toId);
+    const kind = this.file(a.file_id).kind as FileKind;
+    if (a.blob === b.blob) return { kind, counts: null, summary: 'No changes yet' };
+    const row = this.db.get('SELECT counts, summary FROM diff_summaries WHERE a_blob = ? AND b_blob = ? AND engine = ?', a.blob, b.blob, DIFF_ENGINE);
+    if (row) return { kind, counts: JSON.parse(row.counts), summary: row.summary };
+    const d = await this.compareVersions(fromId, toId);
+    return { kind, counts: d.counts as Record<string, number>, summary: d.summary };
   }
 
   async mapAnchorToVersion(kind: FileKind, fromVersionId: number, toVersionId: number, anchor: Anchor): Promise<Anchor | null> {
@@ -673,7 +754,7 @@ export class Workflow {
       const sharedOutputs: string[] = [];
       for (const o of this.keyOutputs(cr.file_id)) {
         const from = await this.model('xlsx', this.version(o.version_id).blob);
-        const [a] = mapOutputAnchors(from, merged, [{ id: o.id, label: o.label, sheet: o.sheet, r: o.r, c: o.c }]);
+        const [a] = mapOutputAnchors(from, merged, [{ id: o.id, label: o.label, sheet: o.sheet, r: o.r, c: o.c }], this.ctxFor);
         if (!a) continue;
         const pk = posKey({ sheet: a.sheet, r: a.r, c: a.c });
         if (coneMain.has(pk) && coneBranch.has(pk)) sharedOutputs.push(o.label);

@@ -67,11 +67,12 @@ async function snap() {
   return lastImg;
 }
 const resolve = async (v) => (typeof v === 'function' ? v() : v);
+const list = async (v) => { const r = await resolve(v); return r == null ? [] : Array.isArray(r) ? r : [r]; };
 
 /** a step that shows the current page (new screenshot), optionally moving the camera / highlighting */
 async function look(line, o = {}) {
   const img = o.reuse && lastImg ? lastImg : await snap();
-  steps.push({ line, img: img.file, docH: img.docH, view: await resolve(o.view), hl: (await resolve(o.hl)) ?? [], at: o.at, label: o.label });
+  steps.push({ line, img: img.file, docH: img.docH, view: await resolve(o.view), hl: await list(o.hl), at: o.at, desc: o.d });
 }
 /** move the pointer to an element, click it for real, wait for the app, screenshot the result */
 async function click(line, target, o = {}) {
@@ -80,12 +81,12 @@ async function click(line, target, o = {}) {
   await sleep(150);
   const b = await box(h);
   const pointer = { x: b.x + Math.min(b.w / 2, o.px ?? b.w / 2), y: b.y + b.h / 2 };
-  const before = o.view ? null : undefined;
+  const desc = (await h.evaluate((e) => (e.innerText || e.value || e.placeholder || e.getAttribute('data-testid') || e.tagName).replace(/\s+/g, ' ').trim())).slice(0, 70);
   await h.click(o.offset ? { offset: o.offset } : undefined);
   await settle(o.wait ?? 450);
   if (o.after) await o.after();
   const img = await snap();
-  steps.push({ line, img: img.file, docH: img.docH, pointer, click: true, view: await resolve(o.view) ?? before, hl: (await resolve(o.hl)) ?? [], at: o.at });
+  steps.push({ line, img: img.file, docH: img.docH, pointer, click: true, desc, view: await resolve(o.view), hl: await list(o.hl), at: o.at });
 }
 /** type into a focused field, a few characters per frame, so the text appears as it is typed */
 async function type(line, text, o = {}) {
@@ -99,7 +100,7 @@ async function type(line, text, o = {}) {
   await settle(o.wait ?? 300);
   const end = await snap();
   imgs.push(end.file);
-  steps.push({ line, img: imgs[0], imgs, docH: end.docH, typing: true, dur: o.dur ?? Math.min(3.2, Math.max(1.2, text.length / 20)), view: await resolve(o.view), hl: (await resolve(o.hl)) ?? [], at: o.at });
+  steps.push({ line, img: imgs[0], imgs, docH: end.docH, typing: true, desc: `type “${text}”`, dur: o.dur ?? Math.min(3.2, Math.max(1.2, text.length / 20)), view: await resolve(o.view), hl: await list(o.hl), at: o.at });
 }
 async function go(p, user) {
   if (user) {
@@ -142,7 +143,7 @@ async function shots() {
   await look('k1b', { reuse: true, view: async () => union(['[data-testid="inspector"]', 'td[data-k="new:18:2"]'], 16), hl: async () => [await box('td[data-k="new:18:2"]', 3), await union(['[data-testid="inspector"] .valbox.before', '[data-testid="inspector"] .valbox.after'], 6)], at: 0.55 });
 
   await click('k2b', await byText('[data-testid="change-item"]', 'Management fee'), { view: diffRegion, at: 0.08, hl: async () => [await box('td[data-k="new:11:2"]', 3)] });
-  await look('k2b', { reuse: true, view: async () => box('[data-testid="inspector"]', 10), hl: async () => [await box('[data-testid="inspector"] .valbox.before .f', 6), await box('[data-testid="inspector"] .valbox.after .f', 6)], at: 0.3 });
+  await look('k2b', { reuse: true, view: async () => box('[data-testid="inspector"]', 10), hl: async () => [await box('[data-testid="inspector"] .valbox.before .f', 2), await box('[data-testid="inspector"] .valbox.after .f', 2)], at: 0.3 });
 
   const recalcToggle = async () => byText('[data-testid="recalc-toggle"]', '40 recalculated');
   await click('k3b', await recalcToggle(), { view: diffRegion, at: 0.05 });
@@ -180,7 +181,7 @@ async function shots() {
   const topRight = { x: 860, y: 0, w: 580, h: 330 };
   await click('r4', '[data-testid="user-switcher"]', { view: topRight, at: 0.05 });
   await click('r4', '[data-testid="as-sarah"]', { view: topRight, at: 0.35, wait: 900 });
-  await click('r4', '[data-testid="approve"]', { view: full(), at: 0.7 });
+  await click('r4', '[data-testid="approve"]', { view: full(), at: 0.7, wait: 1200 });
   await click('r4', '[data-testid="submit-review"]', { view: full(), at: 1.0, wait: 900 });
   await look('r5', { view: async () => box('[data-testid="merge-box"]', 30), hl: async () => [await box('[data-testid="merge-box"]', 3)], at: 0.0 });
   await click('r5', '[data-testid="resolve-conflicts"]', { view: full(), at: 0.62, wait: 900 });
@@ -227,7 +228,7 @@ async function shots() {
   await click('l8', '[data-testid="doc-inspector"] [data-testid="new-comment"]', { view: async () => union(['.blk.sel', '[data-testid="doc-inspector"]'], 12), at: 0.6 });
   await type('l8', 'One month is light for a dental build-out. Ask for two.', { chunk: 4, at: 0.75, dur: 2.4, view: async () => union(['.blk.sel', '[data-testid="doc-inspector"]'], 12) });
   await click('l8', '[data-testid="post-comment"]', { view: async () => union(['.blk.sel', '[data-testid="doc-inspector"]'], 12), at: 1.0, wait: 700, hl: async () => [await box('[data-testid="thread"]', 4)] });
-  await click('l9', '[data-testid="approve"]', { view: full(), at: 0.1 });
+  await click('l9', '[data-testid="approve"]', { view: full(), at: 0.1, wait: 1200 });
   await click('l9', '[data-testid="submit-review"]', { view: full(), at: 0.7, wait: 900 });
   await click('l10', await byText('.tabs a.tab', 'Conversation'), { view: full(), at: 0.0, wait: 700 });
   await page.waitForFunction(() => !document.querySelector('[data-testid="merge-button"]')?.disabled, { timeout: 15000 });

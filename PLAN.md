@@ -146,3 +146,8 @@ Yours to settle:
 - The commercial terms with Space and boat, and whether their roadmaps can take the gaps in section 5.
 - The Windows path: the first release should reach users through the web app and an Excel add-in, not the mounted drive.
 - Where the two reports disagree on a fact: the use-case report says Excel's Show Changes covers 60 days, the market report says 365. Unresolved.
+
+## Hosting (26 November 2026)
+
+- Hosted demo: https://countersign-poc.vercel.app (Vercel project `countersign-demo`). Built here in Vercel's prebuilt format and deployed with `cd poc && node vercel/build.mjs && vercel deploy --prebuilt --prod`. The API runs as one Vercel function on a copy of freshly seeded demo data in /tmp, so visitors' changes last only while the function stays warm, then the demo resets. Uploads over 4.5 MB fail there (Vercel's request limit).
+- Source in the private GitHub repository `shubhampotdar/countersign`. No Xcode git on this Mac: commit and push with `isogit` (`~/.local/bin`).
