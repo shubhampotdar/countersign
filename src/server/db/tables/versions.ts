@@ -1,7 +1,7 @@
 /** Versions: the stored states of a file, on Main or in a draft, like commits. */
 import type { Connection } from '../connection';
+import { FlagReader } from '../flags';
 import { timestamp } from '../time';
-import type { Flag } from './workspaces';
 
 /** How a version's bytes were produced. */
 export type VersionSource = 'initial' | 'upload' | 'editor' | 'merge';
@@ -11,43 +11,38 @@ export type WriteMode = 'upload' | 'copy' | 'patch' | 'rebuild';
 
 export interface VersionRow {
   id: number;
-  file_id: number;
+  fileId: number;
   /** null for versions of Main */
-  draft_id: number | null;
+  draftId: number | null;
   number: number;
   /** SHA-256 of the bytes, the key in the blob store */
   blob: string;
   size: number;
-  parent_id: number | null;
-  merge_parent_id: number | null;
+  parentId: number | null;
+  mergeParentId: number | null;
   message: string;
-  author_id: string;
-  created_at: string;
-  change_request_id: number | null;
+  authorId: string;
+  createdAt: string;
+  changeRequestId: number | null;
   source: VersionSource;
-  original_name: string | null;
+  originalName: string | null;
   tag: string | null;
-  locked: Flag;
-  locked_by: string | null;
-  locked_at: string | null;
-  write_mode: WriteMode | null;
+  locked: boolean;
+  lockedBy: string | null;
+  lockedAt: string | null;
+  writeMode: WriteMode | null;
   /** JSON string[] */
   notices: string | null;
 }
 
 export type NewVersion = Pick<
   VersionRow,
-  'file_id' | 'draft_id' | 'number' | 'blob' | 'size' | 'message' | 'author_id' | 'source'
+  'fileId' | 'draftId' | 'number' | 'blob' | 'size' | 'message' | 'authorId' | 'source'
 > &
   Partial<
     Pick<
       VersionRow,
-      | 'parent_id'
-      | 'merge_parent_id'
-      | 'change_request_id'
-      | 'original_name'
-      | 'write_mode'
-      | 'notices'
+      'parentId' | 'mergeParentId' | 'changeRequestId' | 'originalName' | 'writeMode' | 'notices'
     >
   >;
 
@@ -56,22 +51,26 @@ export interface MergedIntoMain {
   id: number;
   number: number;
   title: string;
-  author_id: string;
-  version_number: number;
-  merged_at: string;
-  merged_by: string;
+  authorId: string;
+  versionNumber: number;
+  mergedAt: string;
+  mergedBy: string;
 }
 
 export class Versions {
-  constructor(private readonly sql: Connection) {}
+  private readonly rows: FlagReader<VersionRow, 'locked'>;
+
+  constructor(private readonly sql: Connection) {
+    this.rows = new FlagReader(sql, ['locked']);
+  }
 
   get(id: number): VersionRow | undefined {
-    return this.sql.get<VersionRow>('SELECT * FROM versions WHERE id = ?', id);
+    return this.rows.get('SELECT * FROM versions WHERE id = ?', id);
   }
 
   /** Main's versions, newest first. */
   mainOf(fileId: number): VersionRow[] {
-    return this.sql.all<VersionRow>(
+    return this.rows.all(
       'SELECT * FROM versions WHERE file_id = ? AND draft_id IS NULL ORDER BY number DESC',
       fileId,
     );
@@ -79,7 +78,7 @@ export class Versions {
 
   ofDraft(draftId: number, order: 'oldest first' | 'newest first'): VersionRow[] {
     const direction = order === 'oldest first' ? 'ASC' : 'DESC';
-    return this.sql.all<VersionRow>(
+    return this.rows.all(
       `SELECT * FROM versions WHERE draft_id = ? ORDER BY number ${direction}`,
       draftId,
     );
@@ -87,7 +86,7 @@ export class Versions {
 
   /** Every version of a file: Main's first, then the drafts', each newest first. */
   allOf(fileId: number): VersionRow[] {
-    return this.sql.all<VersionRow>(
+    return this.rows.all(
       'SELECT * FROM versions WHERE file_id = ? ORDER BY draft_id IS NOT NULL, number DESC',
       fileId,
     );
@@ -138,20 +137,20 @@ export class Versions {
       `INSERT INTO versions (file_id, draft_id, number, blob, size, parent_id, merge_parent_id, message, author_id,
          created_at, change_request_id, source, original_name, write_mode, notices)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      v.file_id,
-      v.draft_id,
+      v.fileId,
+      v.draftId,
       v.number,
       v.blob,
       v.size,
-      v.parent_id ?? null,
-      v.merge_parent_id ?? null,
+      v.parentId ?? null,
+      v.mergeParentId ?? null,
       v.message,
-      v.author_id,
+      v.authorId,
       timestamp(),
-      v.change_request_id ?? null,
+      v.changeRequestId ?? null,
       v.source,
-      v.original_name ?? null,
-      v.write_mode ?? null,
+      v.originalName ?? null,
+      v.writeMode ?? null,
       v.notices ?? null,
     ).id;
   }

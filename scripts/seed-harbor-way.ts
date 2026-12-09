@@ -38,7 +38,7 @@ type DocChange =
 
 async function headOf(services: SeedServices, draftId: number): Promise<Buffer> {
   const { wf, blobs } = services;
-  return blobs.get(wf.version(wf.draft(draftId).head_version_id).blob);
+  return blobs.get(wf.version(wf.draft(draftId).headVersionId).blob);
 }
 
 /** A comment anchor on the paragraph of a lease draft's head version that starts with `prefix`. */
@@ -156,7 +156,7 @@ export async function seedHarborWay(
     'priya',
   );
   at('2026-11-12T13:40:00-08:00');
-  let thread = wf.addComment(
+  let thread = await wf.addComment(
     cr.id,
     'Is $49.50 the starting rent or the average over the term?',
     cellAnchor('Rent Roll', 'F7'),
@@ -164,7 +164,7 @@ export async function seedHarborWay(
     'elena',
   );
   at('2026-11-12T14:02:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Starting rent: 3% bumps thereafter, same as the rest of the roll.',
     null,
@@ -179,7 +179,7 @@ export async function seedHarborWay(
 
   // the model as approved by the investment committee
   at('2026-11-13T08:30:00-08:00');
-  wf.lockVersion(wf.file(model.id).main_version_id, 'IC version', 'elena');
+  wf.lockVersion(wf.file(model.id).mainVersionId, 'IC version', 'elena');
 
   // -------------------------------------------------------------- Landlord comments round 1 (lease, merged)
   at('2026-11-13T09:00:00-08:00');
@@ -220,7 +220,7 @@ export async function seedHarborWay(
     'david',
   );
   at('2026-11-13T11:30:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     '3.5% bumps are above what the model assumes (3%). Fine for the lease; flagging so the model gets updated.',
     await paragraphOfHead(services, draft.id, 'Tenant shall pay annual base rent'),
@@ -234,7 +234,7 @@ export async function seedHarborWay(
 
   // the lease as sent to the tenant's counsel: locked, and the copy David emailed carries its version stamp
   at('2026-11-13T14:00:00-08:00');
-  const sentLease = wf.lockVersion(wf.file(lease.id).main_version_id, 'Sent to tenant', 'david');
+  const sentLease = wf.lockVersion(wf.file(lease.id).mainVersionId, 'Sent to tenant', 'david');
   at('2026-11-13T14:05:00-08:00');
   const leaseAsSent = await wf.stampedDownload(sentLease.id, 'david');
 
@@ -269,7 +269,7 @@ export async function seedHarborWay(
     'marcus',
   );
   at('2026-11-16T15:10:00-08:00');
-  thread = wf.addComment(
+  thread = await wf.addComment(
     cr.id,
     '5.5% feels aggressive for a medical building with two roll-overs in year 2. Can we see 6.0%?',
     cellAnchor('Assumptions', 'B19'),
@@ -277,7 +277,7 @@ export async function seedHarborWay(
     'elena',
   );
   at('2026-11-16T15:30:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Fair point. I left it at 5.5% because both roll-overs have renewal notices in hand. Happy to discuss before IC.',
     null,
@@ -380,7 +380,7 @@ export async function seedHarborWay(
     'marcus',
   );
   at('2026-11-18T16:20:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'The successor-practice carve-out needs a net-worth test. I will propose language; otherwise this is acceptable.',
     await paragraphOfHead(services, redline.id, 'Tenant shall not assign this Lease'),
@@ -389,7 +389,7 @@ export async function seedHarborWay(
   );
 
   // -------------------------------------------------------------- Lender term sheet (model, merged; conflicts with Refinance case)
-  const modelBeforeLender = wf.file(model.id).main_version_id;
+  const modelBeforeLender = wf.file(model.id).mainVersionId;
   at('2026-11-19T09:00:00-08:00');
   draft = wf.startDraft(model.id, 'Lender term sheet', 'marcus');
   at('2026-11-19T09:20:00-08:00');
@@ -442,7 +442,7 @@ export async function seedHarborWay(
     'marcus',
   );
   at('2026-11-20T15:00:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'This drops occupancy to about 83%. Should vacancy stay at 7% given the bigger vacant block?',
     null,

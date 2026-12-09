@@ -21,10 +21,10 @@ export function fileRoutes(wf: Workflow): Route[] {
       const versions = [];
       for (const [i, v] of mainVersions.entries()) {
         const previous = mainVersions[i + 1];
-        const cr = v.change_request_id ? wf.cr(v.change_request_id) : null;
+        const cr = v.changeRequestId ? wf.cr(v.changeRequestId) : null;
         versions.push({
           ...versionView(v),
-          cr: cr && { id: cr.id, number: cr.number, title: cr.title, author_id: cr.author_id },
+          cr: cr && { id: cr.id, number: cr.number, title: cr.title, authorId: cr.authorId },
           // what this version changed compared with the one before it
           changes: previous ? await wf.diffSummary(previous.id, v.id) : null,
         });
@@ -33,21 +33,20 @@ export function fileRoutes(wf: Workflow): Route[] {
         const cr = db.changeRequests.latestOfDraft(d.id);
         return {
           ...d,
-          head: versionView(wf.version(d.head_version_id)),
-          base: versionView(wf.version(d.base_version_id)),
+          head: versionView(wf.version(d.headVersionId)),
+          base: versionView(wf.version(d.baseVersionId)),
           versions: db.versions.countInDraft(d.id),
           cr: cr && { id: cr.id, number: cr.number, title: cr.title, status: cr.status },
         };
       });
       return {
         file,
-        workspace: wf.workspace(file.workspace_id),
-        main: versionView(wf.version(file.main_version_id)),
+        workspace: wf.workspace(file.workspaceId),
+        main: versionView(wf.version(file.mainVersionId)),
         versions,
         drafts,
         activity: db.events.latestForFile(file.id, ACTIVITY_LIMIT).map(eventView),
-        keyOutputs:
-          file.kind === 'xlsx' ? await wf.outputValues(file.id, file.main_version_id) : [],
+        keyOutputs: file.kind === 'xlsx' ? await wf.outputValues(file.id, file.mainVersionId) : [],
         users: usersById(wf),
       };
     }),

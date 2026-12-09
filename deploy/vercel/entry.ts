@@ -16,6 +16,8 @@ import { openServices } from '../../src/server/services';
 const LIVE = '/tmp/countersign';
 const config = loadConfig({
   ...process.env,
+  // the hosted demo: sample people, no accounts (D9)
+  COUNTERSIGN_DEMO: process.env.COUNTERSIGN_DEMO ?? 'true',
   COUNTERSIGN_DATA: LIVE,
   // the web app is served by Vercel's CDN, not by Express
   COUNTERSIGN_DIST: '/nonexistent',

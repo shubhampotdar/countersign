@@ -4,15 +4,42 @@
  * a busy timeout, so a backup or an operator command holding the lock makes a
  * write wait instead of fail. Only the table modules next to this file write
  * SQL; everything else calls them.
+ *
+ * Columns are named in snake_case, as SQL has them; rows leave here with
+ * camelCase names (`draft_id` becomes `draftId`), the casing of the rest of the
+ * code and of the API.
  */
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
+import {
+  DatabaseSync,
+  type SQLInputValue,
+  type SQLOutputValue,
+  type StatementSync,
+} from 'node:sqlite';
 
 /** How long a statement waits for another connection's lock before it fails. */
 const BUSY_TIMEOUT_MS = 5000;
+/** SQLite's result code for "database is locked". */
+const SQLITE_BUSY = 5;
+
+/** Wait without returning to the event loop: opening a database is synchronous. */
+function pause(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 
 export type SqlValue = SQLInputValue;
+
+function camelCase(column: string): string {
+  return column.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+}
+
+/** A row with camelCase names, as a plain object (node:sqlite's rows have no prototype). */
+function toRecord(row: Record<string, SQLOutputValue>): Record<string, SQLOutputValue> {
+  const record: Record<string, SQLOutputValue> = {};
+  for (const [column, value] of Object.entries(row)) record[camelCase(column)] = value;
+  return record;
+}
 
 export class Connection {
   private readonly db: DatabaseSync;
@@ -22,10 +49,29 @@ export class Connection {
   /** `file` is a path, or `:memory:` for a database that lives only as long as this object. */
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
-    this.db = new DatabaseSync(file);
-    this.db.exec(
-      `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`,
-    );
+    // the busy timeout is set as the file opens, so switching a new database to WAL
+    // waits for another process opening it at the same moment instead of failing
+    this.db = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS });
+    this.useWal();
+    this.db.exec('PRAGMA foreign_keys = ON');
+  }
+
+  /**
+   * Switch the file to WAL (it stays so). When several processes do this to a
+   * new file at once, SQLite answers busy without waiting, to avoid a
+   * deadlock; so try again until the busy timeout has passed.
+   */
+  private useWal(): void {
+    const giveUpAt = Date.now() + BUSY_TIMEOUT_MS;
+    for (;;) {
+      try {
+        this.db.exec('PRAGMA journal_mode = WAL');
+        return;
+      } catch (e) {
+        if ((e as { errcode?: unknown }).errcode !== SQLITE_BUSY || Date.now() > giveUpAt) throw e;
+        pause(10 + Math.random() * 40);
+      }
+    }
   }
 
   private prepare(sql: string): StatementSync {
@@ -44,16 +90,15 @@ export class Connection {
 
   /** Every row of a query. `T` is the row type the caller declares; it is not checked. */
   all<T extends object>(sql: string, ...params: SqlValue[]): T[] {
-    // node:sqlite returns objects without a prototype; spread them into plain ones
     return this.prepare(sql)
       .all(...params)
-      .map((row) => ({ ...row }) as T);
+      .map((row) => toRecord(row) as T);
   }
 
   /** The first row of a query, or undefined. */
   get<T extends object>(sql: string, ...params: SqlValue[]): T | undefined {
     const row = this.prepare(sql).get(...params);
-    return row ? ({ ...row } as T) : undefined;
+    return row ? (toRecord(row) as T) : undefined;
   }
 
   /** The single number an aggregate query returns (`COUNT(*)`, `COALESCE(MAX(x), 0)`). */
@@ -72,8 +117,21 @@ export class Connection {
 
   /** Run `fn` in a transaction. A transaction started inside one joins it. */
   tx<T>(fn: () => T): T {
+    return this.transaction('BEGIN', fn);
+  }
+
+  /**
+   * Run `fn` in a transaction that takes the write lock at once, so another
+   * process waits for it to finish instead of reading what it is about to change.
+   */
+  immediate<T>(fn: () => T): T {
+    if (this.depth > 0) throw new Error('An immediate transaction cannot run inside another.');
+    return this.transaction('BEGIN IMMEDIATE', fn);
+  }
+
+  private transaction<T>(begin: string, fn: () => T): T {
     if (this.depth > 0) return fn();
-    this.db.exec('BEGIN');
+    this.db.exec(begin);
     this.depth++;
     try {
       const out = fn();

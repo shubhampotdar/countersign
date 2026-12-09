@@ -4,16 +4,16 @@ import { timestamp } from '../time';
 
 export interface KeyOutputRow {
   id: number;
-  file_id: number;
+  fileId: number;
   label: string;
   sheet: string;
   r: number;
   c: number;
   /** the version whose coordinates sheet/r/c refer to; moved forward on every merge */
-  version_id: number;
+  versionId: number;
   position: number;
-  created_by: string;
-  created_at: string;
+  createdBy: string;
+  createdAt: string;
 }
 
 export class KeyOutputs {

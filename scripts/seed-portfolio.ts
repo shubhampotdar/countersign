@@ -58,7 +58,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     await wf.addKeyOutput(file.id, { label, sheet: 'Summary', r, c: 2 }, 'priya');
   }
   at('2026-10-27T17:30:00-07:00');
-  wf.lockVersion(wf.file(file.id).main_version_id, 'IC memo (27 Oct)', 'elena');
+  wf.lockVersion(wf.file(file.id).mainVersionId, 'IC memo (27 Oct)', 'elena');
 
   const version = async (
     draftId: number,
@@ -94,7 +94,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'priya',
   );
   at('2026-11-03T09:10:00-08:00');
-  let thread = wf.addComment(
+  let thread = await wf.addComment(
     cr.id,
     'Pine Street Lab told Marcus they might renew. Are we sure they are leaving?',
     null,
@@ -102,7 +102,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'elena',
   );
   at('2026-11-03T09:25:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Their estoppel says the lease ends at closing and they delivered a move-out notice. Removing them.',
     null,
@@ -154,7 +154,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'priya',
   );
   at('2026-11-10T08:50:00-08:00');
-  thread = wf.addComment(
+  thread = await wf.addComment(
     cr.id,
     'Is the cap strike applied to SOFR only, before the spread?',
     cellAnchor('Debt', 'D6'),
@@ -162,7 +162,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'elena',
   );
   at('2026-11-10T09:05:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Yes: MIN(SOFR, strike) + spread, as in the term sheet.',
     null,
@@ -204,7 +204,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'priya',
   );
   at('2026-11-12T15:20:00-08:00');
-  thread = wf.addComment(
+  thread = await wf.addComment(
     cr.id,
     '4.0% in year 2 is above what CBRE shows for Bay Area medical office. Can we see 3.5%?',
     cellAnchor('Annual CF', 'C5'),
@@ -212,7 +212,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'elena',
   );
   at('2026-11-12T15:45:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'The broker’s number reflects the two below-market renewals in 2028. I can add a downside case.',
     null,
@@ -298,7 +298,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'priya',
   );
   at('2026-11-18T13:10:00-08:00');
-  thread = wf.addComment(
+  thread = await wf.addComment(
     cr.id,
     'Where do the ratings come from?',
     cellAnchor('Rent Roll', 'B5'),
@@ -306,7 +306,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'marcus',
   );
   at('2026-11-18T13:30:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Moody’s for the health-system tenants, otherwise the lender’s internal score. Source list is in the credit memo appendix.',
     null,
@@ -349,7 +349,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'marcus',
   );
   at('2026-11-20T09:30:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Main has moved a lot since 27 October: Bank of the West sizing went in, and Pine Street Lab was removed per their estoppel. Merging this needs decisions on both.',
     null,
@@ -383,7 +383,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'priya',
   );
   at('2026-11-23T15:00:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Fee on collected rent matches the property management agreement (section 4.2).',
     cellAnchor('Monthly CF', 'B13'),
@@ -391,7 +391,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'elena',
   );
   at('2026-11-23T15:20:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'The typed year-1 interest will fail the hard-code check. Fine for the IC draft, but it has to become a formula before closing.',
     cellAnchor('Annual CF', 'B18'),
@@ -452,7 +452,7 @@ async function seedPurchaseAgreement(
     'david',
   );
   at('2026-11-21T09:15:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'They moved survival into section 13 and went back to nine months. Twelve was agreed on the call; push back.',
     paragraphAnchor(
@@ -463,7 +463,7 @@ async function seedPurchaseAgreement(
     'elena',
   );
   at('2026-11-21T09:40:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Without the cap in the agreement we have no limit at all on our side either. I am fine with the side letter if it is signed at the same time.',
     null,
@@ -522,7 +522,7 @@ async function seedFund(wf: Workflow, at: SetClock): Promise<void> {
   await wf.review(cr.id, 'approved', '', 'elena');
   await wf.merge(cr.id, {}, 'priya');
   at('2026-10-20T16:00:00-07:00');
-  wf.lockVersion(wf.file(book.id).main_version_id, 'Q3 board pack', 'elena');
+  wf.lockVersion(wf.file(book.id).mainVersionId, 'Q3 board pack', 'elena');
 
   at('2026-10-23T09:30:00-07:00');
   draft = wf.startDraft(book.id, 'Lakeside Plaza', 'marcus');
@@ -553,7 +553,7 @@ async function seedFund(wf: Workflow, at: SetClock): Promise<void> {
     'priya',
   );
   at('2026-11-17T15:00:00-08:00');
-  const thread = wf.addComment(
+  const thread = await wf.addComment(
     cr.id,
     'Run-rate overstates Capitol Mall Tower: October includes the one-off parking true-up.',
     cellAnchor('By Property', 'I8'),
@@ -561,7 +561,7 @@ async function seedFund(wf: Workflow, at: SetClock): Promise<void> {
     'elena',
   );
   at('2026-11-17T15:20:00-08:00');
-  wf.addComment(
+  await wf.addComment(
     cr.id,
     'Agreed. I will add a normalisation adjustment in the next version.',
     null,

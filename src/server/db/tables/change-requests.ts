@@ -9,18 +9,18 @@ export interface ChangeRequestRow {
   id: number;
   /** numbered per workspace, like pull requests per repository */
   number: number;
-  workspace_id: number;
-  file_id: number;
-  draft_id: number;
+  workspaceId: number;
+  fileId: number;
+  draftId: number;
   title: string;
   description: string;
-  author_id: string;
+  authorId: string;
   status: ChangeRequestStatus;
-  created_at: string;
-  updated_at: string;
-  merged_at: string | null;
-  merged_by: string | null;
-  merge_version_id: number | null;
+  createdAt: string;
+  updatedAt: string;
+  mergedAt: string | null;
+  mergedBy: string | null;
+  mergeVersionId: number | null;
 }
 
 /** A change request with the stored diff counts of its draft, for picking examples. */
@@ -29,7 +29,7 @@ export interface ChangeRequestWithCounts {
   number: number;
   title: string;
   status: ChangeRequestStatus;
-  workspace_id: number;
+  workspaceId: number;
   kind: FileKind;
   /** JSON diff counts */
   counts: string;
@@ -164,8 +164,8 @@ export class Reviewers {
 
   of(crId: number): string[] {
     return this.sql
-      .all<{ user_id: string }>('SELECT user_id FROM cr_reviewers WHERE cr_id = ?', crId)
-      .map((row) => row.user_id);
+      .all<{ userId: string }>('SELECT user_id FROM cr_reviewers WHERE cr_id = ?', crId)
+      .map((row) => row.userId);
   }
 
   /** Asking someone already asked changes nothing. */

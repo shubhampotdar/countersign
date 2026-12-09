@@ -43,11 +43,11 @@ export async function computeMerge(
 ): Promise<MergePlan> {
   const { records, models } = core;
   const cr = records.cr(crId);
-  const draft = records.draft(cr.draft_id);
-  const file = records.file(cr.file_id);
-  const base = records.version(draft.base_version_id);
-  const main = records.version(file.main_version_id);
-  const head = records.version(draft.head_version_id);
+  const draft = records.draft(cr.draftId);
+  const file = records.file(cr.fileId);
+  const base = records.version(draft.baseVersionId);
+  const main = records.version(file.mainVersionId);
+  const head = records.version(draft.headVersionId);
   const mainMoved = main.id !== base.id;
   if (!mainMoved) {
     return { mainMoved, base, main, head, conflicts: [], unresolved: [], stats: {}, result: null };
@@ -117,7 +117,7 @@ export async function interactions(
   if (!result?.interactions || !result.changedBy) return null;
   const findPairs = result.interactions;
   const changedBy = result.changedBy;
-  const fileId = core.records.cr(crId).file_id;
+  const fileId = core.records.cr(crId).fileId;
   const key = `inter:${plan.base.blob}:${plan.main.blob}:${plan.head.blob}:${JSON.stringify(resolutions)}`;
   return core.models.memoize(key, async () => {
     const pairs = findPairs();

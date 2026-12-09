@@ -27,7 +27,7 @@ export interface MergeBlockers {
 export function reviewState(core: WorkflowCore, crId: number): Map<string, ReviewRow> {
   const reviews = core.db.reviews.ofChangeRequest(crId);
   const latest = new Map<string, ReviewRow>();
-  for (const review of reviews) latest.set(review.user_id, review);
+  for (const review of reviews) latest.set(review.userId, review);
   return latest;
 }
 
@@ -35,16 +35,16 @@ export function reviewState(core: WorkflowCore, crId: number): Map<string, Revie
 export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
   const { records } = core;
   const cr = records.cr(crId);
-  const workspace = records.workspace(cr.workspace_id);
-  const draft = records.draft(cr.draft_id);
+  const workspace = records.workspace(cr.workspaceId);
+  const draft = records.draft(cr.draftId);
   const blockers: string[] = [];
   if (cr.status !== 'open')
     blockers.push(cr.status === 'merged' ? 'Already merged.' : 'This change request is closed.');
   const latest = [...reviewState(core, crId).values()];
   const approvals = latest.filter(
-    (r) => r.state === 'approved' && !r.dismissed && r.user_id !== cr.author_id,
+    (r) => r.state === 'approved' && !r.dismissed && r.userId !== cr.authorId,
   ).length;
-  const missing = workspace.required_approvals - approvals;
+  const missing = workspace.requiredApprovals - approvals;
   if (missing > 0)
     blockers.push(
       `Needs ${plural(missing, 'more approval')} (the author cannot approve their own request).`,
@@ -52,10 +52,10 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
   const changesRequested = latest.filter((r) => r.state === 'changes_requested' && !r.dismissed);
   if (changesRequested.length)
     blockers.push(
-      `${changesRequested.map((r) => records.user(r.user_id).name).join(', ')} requested changes.`,
+      `${changesRequested.map((r) => records.user(r.userId).name).join(', ')} requested changes.`,
     );
-  if (workspace.require_checks) {
-    const checks = latestChecks(core, crId, draft.head_version_id);
+  if (workspace.requireChecks) {
+    const checks = latestChecks(core, crId, draft.headVersionId);
     if (!checks.length) blockers.push('Checks have not run yet.');
     if (checks.some((c) => c.status === 'running')) blockers.push('Checks are still running.');
     const failed = checks.filter((c) => c.status === 'failed');
@@ -64,7 +64,7 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
         `${plural(failed.length, 'check')} failed: ${failed.map((c) => c.name).join(', ')}.`,
       );
   }
-  return { blockers, approvals, required: workspace.required_approvals };
+  return { blockers, approvals, required: workspace.requiredApprovals };
 }
 
 /**
@@ -80,7 +80,7 @@ export async function crImpact(
 ): Promise<Impact | null> {
   const { records, models } = core;
   const cr = records.cr(crId);
-  const file = records.file(cr.file_id);
+  const file = records.file(cr.fileId);
   if (file.kind !== 'xlsx' || !keyOutputs(core, file.id).length) return null;
   if (cr.status === 'merged') {
     const recorded = core.db.merges.succeeded(crId);
@@ -136,19 +136,19 @@ async function backfillDrivers(
   impact: Impact,
 ): Promise<Impact> {
   const needsDrivers = impact.rows.some((r) => r.changed && !r.drivers);
-  if (!needsDrivers || !recorded.merged_version_id) return impact;
+  if (!needsDrivers || !recorded.mergedVersionId) return impact;
   const { records, models } = core;
-  const cr = records.cr(recorded.cr_id);
-  const draft = records.draft(cr.draft_id);
+  const cr = records.cr(recorded.crId);
+  const draft = records.draft(cr.draftId);
   const [mainBefore, mainAfter, base, head] = await Promise.all(
     [
-      records.version(recorded.main_version_id),
-      records.version(recorded.merged_version_id),
-      records.version(draft.base_version_id),
-      records.version(draft.head_version_id),
+      records.version(recorded.mainVersionId),
+      records.version(recorded.mergedVersionId),
+      records.version(draft.baseVersionId),
+      records.version(draft.headVersionId),
     ].map((v) => models.get('xlsx', v.blob)),
   );
-  const fresh = await outputImpact(core, cr.file_id, mainBefore, mainAfter);
+  const fresh = await outputImpact(core, cr.fileId, mainBefore, mainAfter);
   const refocused = refocusDrivers(
     core,
     fresh,
@@ -170,10 +170,10 @@ export async function impactRule(
 ): Promise<ImpactRule | null> {
   const { records, models } = core;
   const cr = records.cr(crId);
-  const workspace = records.workspace(cr.workspace_id);
-  const limit = workspace.impact_bps;
-  if (!limit || !workspace.impact_approver) return null;
-  const approver = records.user(workspace.impact_approver);
+  const workspace = records.workspace(cr.workspaceId);
+  const limit = workspace.impactBps;
+  if (!limit || !workspace.impactApprover) return null;
+  const approver = records.user(workspace.impactApprover);
   const impact = await crImpact(core, crId, resolutions);
   if (!impact)
     return {
@@ -190,9 +190,7 @@ export async function impactRule(
     const plan = await computeMerge(core, crId, resolutions);
     if (plan.result) {
       const mainModel = await models.get('xlsx', plan.main.blob);
-      rows.push(
-        ...(await outputImpact(core, cr.file_id, mainModel, asWorkbook(plan.result.model))),
-      );
+      rows.push(...(await outputImpact(core, cr.fileId, mainModel, asWorkbook(plan.result.model))));
     }
   }
   const largest = new Map<number, { row: OutputImpact; bps: number }>();

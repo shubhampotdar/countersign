@@ -13,14 +13,11 @@ export function draftRoutes(wf: Workflow): Route[] {
   return [
     route(api.getDraft, async ({ params }) => {
       const draft = wf.draft(params.id);
-      const file = wf.file(draft.file_id);
-      const { summary, counts } = await wf.diffSummary(
-        draft.base_version_id,
-        draft.head_version_id,
-      );
-      const base = wf.version(draft.base_version_id);
-      const head = wf.version(draft.head_version_id);
-      const main = wf.version(file.main_version_id);
+      const file = wf.file(draft.fileId);
+      const { summary, counts } = await wf.diffSummary(draft.baseVersionId, draft.headVersionId);
+      const base = wf.version(draft.baseVersionId);
+      const head = wf.version(draft.headVersionId);
+      const main = wf.version(file.mainVersionId);
       let impact: Impact | null = null;
       if (file.kind === 'xlsx' && head.id !== base.id && wf.keyOutputs(file.id).length) {
         const [baseModel, headModel] = await Promise.all([
@@ -39,14 +36,14 @@ export function draftRoutes(wf: Workflow): Route[] {
         impact,
         draft,
         file,
-        workspace: wf.workspace(file.workspace_id),
+        workspace: wf.workspace(file.workspaceId),
         versions: db.versions.ofDraft(draft.id, 'newest first').map(versionView),
         base: versionView(base),
         head: versionView(head),
         cr: db.changeRequests.latestOfDraft(draft.id) ?? null,
         summary,
         counts,
-        mainMoved: main.id !== draft.base_version_id,
+        mainMoved: main.id !== draft.baseVersionId,
         mainVersion: versionView(main),
         users: usersById(wf),
       };

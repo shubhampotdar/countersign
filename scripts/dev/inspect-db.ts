@@ -26,7 +26,7 @@ async function mergeState(cr: ChangeRequestRow): Promise<string> {
   }
   if (cr.status === 'merged') {
     const merge = db.merges.succeeded(cr.id);
-    return `merge: writer=${merge?.writer} selfcheck=${merge?.self_check}`;
+    return `merge: writer=${merge?.writer} selfcheck=${merge?.selfCheck}`;
   }
   return '';
 }
@@ -36,10 +36,10 @@ const workspaces = db.workspaces.all();
 const changeRequests = workspaces.flatMap((w) => db.changeRequests.inWorkspace(w.id));
 changeRequests.sort((a, b) => a.id - b.id);
 for (const cr of changeRequests) {
-  const draft = wf.draft(cr.draft_id);
-  const diff = await wf.compareVersions(draft.base_version_id, draft.head_version_id);
+  const draft = wf.draft(cr.draftId);
+  const diff = await wf.compareVersions(draft.baseVersionId, draft.headVersionId);
   const checks = wf
-    .latestChecks(cr.id, draft.head_version_id)
+    .latestChecks(cr.id, draft.headVersionId)
     .map((check) => `${check.name}:${check.status}`)
     .join(', ');
   const impact = await wf.crImpact(cr.id);
@@ -55,9 +55,9 @@ for (const file of workspaces.flatMap((w) => db.files.inWorkspace(w.id))) {
   for (const version of db.versions.allOf(file.id)) {
     const zip = await JSZip.loadAsync(await blobs.get(version.blob));
     const charts = Object.keys(zip.files).filter((name) => name.includes('charts/chart')).length;
-    const where = version.draft_id ? `draft${version.draft_id}` : 'main';
+    const where = version.draftId ? `draft${version.draftId}` : 'main';
     console.log(
-      `${file.name} ${where} v${version.number} source=${version.source} write=${version.write_mode} charts=${charts}`,
+      `${file.name} ${where} v${version.number} source=${version.source} write=${version.writeMode} charts=${charts}`,
     );
   }
 }

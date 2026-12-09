@@ -1,5 +1,7 @@
 /** Every migration, in order. Add one by adding a file and listing it here. */
 import type { Migration } from '../migrate';
 import { initial } from './001-initial';
+import { identity } from './002-identity';
+import { instanceKeys } from './003-instance-keys';
 
-export const MIGRATIONS: readonly Migration[] = [initial];
+export const MIGRATIONS: readonly Migration[] = [initial, identity, instanceKeys];

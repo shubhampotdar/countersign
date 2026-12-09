@@ -1,0 +1,146 @@
+/**
+ * Invitations: how people join a workspace, and how accounts are made after
+ * the first. The link carries a token (after `#`, so it never reaches a
+ * server log); accepting it creates the account, or adds the signed-in
+ * person, and is possible once, within seven days.
+ */
+import type {
+  AcceptInvitationBody,
+  CreateInvitationBody,
+  Invitation,
+  InvitationCreated,
+  InvitationLookup,
+} from '../../shared/api/invitations';
+import type { InvitationRow } from '../db/tables/invitations';
+import { HttpError } from '../errors';
+import { createAccount } from './accounts';
+import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
+import { hashSecret, newSecret } from './secrets';
+
+export const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+
+function view(core: IdentityCore, row: InvitationRow): Invitation {
+  const { id, workspaceId, email, role, invitedBy, createdAt, expiresAt } = row;
+  const status = Date.parse(expiresAt) <= core.now() ? 'expired' : 'pending';
+  return { id, workspaceId, email, role, invitedBy, createdAt, expiresAt, status };
+}
+
+function workspaceOf(core: IdentityCore, id: number): { id: number; name: string } {
+  const workspace = core.db.workspaces.get(id);
+  if (!workspace) throw new HttpError('not_found', 'Workspace not found');
+  return workspace;
+}
+
+export function listInvitations(core: IdentityCore, workspaceId: number): Invitation[] {
+  workspaceOf(core, workspaceId);
+  return core.db.invitations.ofWorkspace(workspaceId).map((row) => view(core, row));
+}
+
+/** Without email the link is returned, once, for the inviter to pass on. */
+export function createInvitation(
+  core: IdentityCore,
+  inviter: string,
+  workspaceId: number,
+  body: CreateInvitationBody,
+  origin: string,
+): InvitationCreated {
+  notInDemo(core, 'Invitations');
+  core.limits.invite.take(inviter);
+  workspaceOf(core, workspaceId);
+  const invitee = core.db.users.byEmail(body.email);
+  if (invitee && core.db.members.get(workspaceId, invitee.id))
+    throw new HttpError('conflict', `${body.email} is already a member of this workspace.`);
+  const token = newSecret();
+  const id = core.db.invitations.replace({
+    workspaceId,
+    email: body.email,
+    role: body.role,
+    tokenHash: hashSecret(token),
+    invitedBy: inviter,
+    expiresAt: isoIn(core, INVITATION_LIFETIME_MS),
+  });
+  const row = core.db.invitations.get(id);
+  if (!row) throw new Error(`Invitation ${id} was not stored`);
+  return { invitation: view(core, row), link: `${origin}/accept-invitation#${token}` };
+}
+
+export function revokeInvitation(core: IdentityCore, id: number): void {
+  if (!core.db.invitations.get(id)) throw new HttpError('not_found', 'Invitation not found');
+  core.db.invitations.delete(id);
+}
+
+/** The invitation a token names, if it can still be accepted; 404 otherwise. */
+function findInvitation(core: IdentityCore, token: string, client: Client): InvitationRow {
+  notInDemo(core, 'Invitations');
+  core.limits.invitationLinks.take(client.address);
+  const row = core.db.invitations.byTokenHash(hashSecret(token));
+  if (!row || Date.parse(row.expiresAt) <= core.now())
+    throw new HttpError(
+      'not_found',
+      'This invitation link does not work: it was used, withdrawn, or it has expired. Ask for a new one.',
+    );
+  return row;
+}
+
+export function lookUpInvitation(
+  core: IdentityCore,
+  token: string,
+  client: Client,
+): InvitationLookup {
+  const row = findInvitation(core, token, client);
+  const inviter = core.db.users.get(row.invitedBy);
+  return {
+    workspace: { id: row.workspaceId, name: workspaceOf(core, row.workspaceId).name },
+    email: row.email,
+    role: row.role,
+    invitedBy: { name: inviter?.name ?? '' },
+    expiresAt: row.expiresAt,
+    accountExists: core.db.users.byEmail(row.email) !== undefined,
+  };
+}
+
+/**
+ * Accept: an address with an account must be signed in as it; one without
+ * gets an account from `name` and `password`. Returns who joined, and where.
+ */
+export async function acceptInvitation(
+  core: IdentityCore,
+  body: AcceptInvitationBody,
+  signedIn: string | null,
+  client: Client,
+): Promise<{ userId: string; workspaceId: number; created: boolean }> {
+  const row = findInvitation(core, body.token, client);
+  const account = core.db.users.byEmail(row.email);
+  let userId: string;
+  if (account) {
+    if (signedIn === null)
+      throw new HttpError('unauthenticated', `Sign in as ${row.email} to accept this invitation.`);
+    if (signedIn !== account.id)
+      throw new HttpError(
+        'forbidden',
+        `This invitation is for ${row.email}. Sign in with that address to accept it.`,
+      );
+    userId = account.id;
+  } else {
+    const missing = (['name', 'password'] as const).filter((field) => body[field] === undefined);
+    if (missing.length)
+      throw new HttpError(
+        'invalid_request',
+        'Choose your name and a password to create your account.',
+        {
+          fields: missing.map((path) => ({ path, message: 'is required' })),
+        },
+      );
+    userId = await createAccount(core, {
+      name: body.name ?? '',
+      email: row.email,
+      role: 'member',
+      password: body.password ?? null,
+    });
+  }
+  core.db.tx(() => {
+    core.db.members.put(row.workspaceId, userId, row.role);
+    core.db.invitations.delete(row.id);
+  });
+  return { userId, workspaceId: row.workspaceId, created: !account };
+}

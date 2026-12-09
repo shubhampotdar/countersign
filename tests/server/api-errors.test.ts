@@ -17,7 +17,8 @@ let services: TestServices;
 let server: TestServer;
 
 beforeAll(async () => {
-  services = openTestServices();
+  // the demo, so each request acts as its first sample person without signing in
+  services = openTestServices({ demo: true });
   addPeople(services, [['ana', 'Ana', 'Analyst']]);
   server = await startTestServer(services);
 });
@@ -139,9 +140,70 @@ describe('API errors', () => {
       route: 'GET /api/change-requests/:id',
       status: 404,
     });
-    // nobody acted: the route failed before asking who was acting
-    expect(line).not.toHaveProperty('userId');
+    // who asked is settled before the route runs, so even a failure says who it was
+    expect(line).toMatchObject({ userId: 'ana' });
     expect(typeof line?.durationMs).toBe('number');
     expect(JSON.stringify(line)).not.toContain('/change-requests/41');
+  });
+});
+
+async function raw(
+  method: string,
+  url: string,
+  body: BodyInit | undefined,
+  headers: Record<string, string>,
+): Promise<{ status: number; json: ErrorBody }> {
+  const res = await fetch(server.api + url, { method, headers, body });
+  return { status: res.status, json: ErrorBody.parse(await res.json()) };
+}
+
+describe('client mistakes', () => {
+  it('answer a malformed percent-encoding in the address with 400', async () => {
+    const { status, json } = await raw('GET', '/files/%E0%A4%A', undefined, {});
+    expect(status).toBe(400);
+    expect(json.code).toBe('invalid_request');
+  });
+
+  it('answer a body that says it is gzip but is not with 400', async () => {
+    const { status, json } = await raw('PUT', '/change-requests/1/reviewers', '{"reviewers":[]}', {
+      'content-type': 'application/json',
+      'content-encoding': 'gzip',
+    });
+    expect(status).toBe(400);
+    expect(json).toMatchObject({
+      code: 'invalid_request',
+      error: 'The request could not be read.',
+    });
+  });
+
+  it('answer an upload with no boundary, or cut short, with 400', async () => {
+    const noBoundary = await raw('POST', '/workspaces/1/files', 'x', {
+      'content-type': 'multipart/form-data',
+    });
+    expect(noBoundary.status).toBe(400);
+    expect(noBoundary.json.error).toBe('The upload could not be read.');
+    const cut = await raw(
+      'POST',
+      '/workspaces/1/files',
+      '--b\r\nContent-Disposition: form-data; name="file"; filename="a.xlsx"\r\n\r\nPK',
+      { 'content-type': 'multipart/form-data; boundary=b' },
+    );
+    expect(cut.status).toBe(400);
+    expect(cut.json.error).toBe('The upload could not be read.');
+  });
+
+  it('log the route of a request refused before its handler', async () => {
+    await call('PUT', '/change-requests/1/reviewers', '{"reviewers":');
+    expect(services.lines.filter((l) => l.message === 'Request').at(-1)).toMatchObject({
+      route: 'PUT /api/change-requests/:id/reviewers',
+      status: 400,
+    });
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.alloc(6 * 1024 * 1024)]), 'Big.xlsx');
+    await fetch(`${server.api}/workspaces/1/files`, { method: 'POST', body: form });
+    expect(services.lines.filter((l) => l.message === 'Request').at(-1)).toMatchObject({
+      route: 'POST /api/workspaces/:id/files',
+      status: 413,
+    });
   });
 });

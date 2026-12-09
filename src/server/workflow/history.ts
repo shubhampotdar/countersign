@@ -37,20 +37,20 @@ export function lockVersion(
 ): VersionRow {
   const { db, records } = core;
   const v = records.version(versionId);
-  if (v.draft_id) throw new HttpError('invalid_request', 'Only versions on Main can be locked.');
+  if (v.draftId) throw new HttpError('invalid_request', 'Only versions on Main can be locked.');
   if (v.locked)
     throw new HttpError('conflict', `Version ${v.number} is already locked as “${v.tag}”.`);
   const tag = name.trim();
   if (!tag)
     throw new HttpError('invalid_request', 'Give the locked version a name, e.g. “IC version”.');
-  if (db.versions.lockedNameTaken(v.file_id, tag))
+  if (db.versions.lockedNameTaken(v.fileId, tag))
     throw new HttpError('conflict', `Another version of this file is already locked as “${tag}”.`);
   db.versions.lock(versionId, tag, actor);
-  const file = records.file(v.file_id);
+  const file = records.file(v.fileId);
   records.event(
     'version.locked',
     actor,
-    { workspace: file.workspace_id, file: file.id },
+    { workspace: file.workspaceId, file: file.id },
     { versionId, number: v.number, tag },
   );
   return records.version(versionId);
@@ -65,7 +65,7 @@ export function tagVersion(
 ): void {
   const { db, records } = core;
   const v = records.version(versionId);
-  if (v.draft_id)
+  if (v.draftId)
     throw new HttpError('invalid_request', 'Only versions on Main can be marked as a release.');
   if (v.locked)
     throw new HttpError(
@@ -74,11 +74,11 @@ export function tagVersion(
     );
   const name = tag.trim() || null;
   db.versions.setTag(versionId, name);
-  const file = records.file(v.file_id);
+  const file = records.file(v.fileId);
   records.event(
     name ? 'version.tagged' : 'version.untagged',
     actor,
-    { workspace: file.workspace_id, file: file.id },
+    { workspace: file.workspaceId, file: file.id },
     { versionId, number: v.number, tag: name },
   );
 }
@@ -92,9 +92,9 @@ export async function changesSince(
   const { db, records, models } = core;
   const file = records.file(fileId);
   const from = records.version(versionId);
-  if (from.file_id !== fileId || from.draft_id)
+  if (from.fileId !== fileId || from.draftId)
     throw new HttpError('invalid_request', 'Pick a version of Main of this file.');
-  const to = records.version(file.main_version_id);
+  const to = records.version(file.mainVersionId);
   const [before, after] = await Promise.all([
     models.get(file.kind, from.blob),
     models.get(file.kind, to.blob),
@@ -151,10 +151,10 @@ export async function blame(
 
 function blameResult(core: WorkflowCore, v: VersionRow): Blame {
   const { records } = core;
-  const cr = v.change_request_id ? records.cr(v.change_request_id) : null;
-  const author = records.user(cr ? cr.author_id : v.author_id);
+  const cr = v.changeRequestId ? records.cr(v.changeRequestId) : null;
+  const author = records.user(cr ? cr.authorId : v.authorId);
   return {
-    version: { id: v.id, number: v.number, created_at: v.created_at, message: v.message },
+    version: { id: v.id, number: v.number, createdAt: v.createdAt, message: v.message },
     cr: cr && { id: cr.id, number: cr.number, title: cr.title },
     author,
   };

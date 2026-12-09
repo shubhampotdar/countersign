@@ -1,35 +1,39 @@
 /** Comments on a change request: threads, one level of replies, resolved or not. */
 import type { Connection } from '../connection';
+import { FlagReader } from '../flags';
 import { timestamp } from '../time';
-import type { Flag } from './workspaces';
 
 export interface CommentRow {
   id: number;
-  cr_id: number;
+  crId: number;
   /** set on replies; threads are one level deep */
-  parent_id: number | null;
-  author_id: string;
+  parentId: number | null;
+  authorId: string;
   body: string;
   /** JSON Anchor; only on the first comment of a thread */
   anchor: string | null;
   /** the draft version the comment was written on */
-  version_id: number | null;
-  resolved: Flag;
-  resolved_by: string | null;
-  resolved_at: string | null;
-  created_at: string;
+  versionId: number | null;
+  resolved: boolean;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
 }
 
 export class Comments {
-  constructor(private readonly sql: Connection) {}
+  private readonly rows: FlagReader<CommentRow, 'resolved'>;
+
+  constructor(private readonly sql: Connection) {
+    this.rows = new FlagReader(sql, ['resolved']);
+  }
 
   get(id: number): CommentRow | undefined {
-    return this.sql.get<CommentRow>('SELECT * FROM comments WHERE id = ?', id);
+    return this.rows.get('SELECT * FROM comments WHERE id = ?', id);
   }
 
   /** Threads and replies, oldest first. */
   ofChangeRequest(crId: number): CommentRow[] {
-    return this.sql.all<CommentRow>('SELECT * FROM comments WHERE cr_id = ? ORDER BY id', crId);
+    return this.rows.all('SELECT * FROM comments WHERE cr_id = ? ORDER BY id', crId);
   }
 
   count(crId: number): number {

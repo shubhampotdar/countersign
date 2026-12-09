@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { IdParam, Ok, UserId } from './common';
 import { endpoint } from './endpoint';
-import { DiffCounts } from './engine';
+import { CellAddress, DiffCounts, ParagraphIndex, RowNumber, SheetName } from './engine';
 import {
   ChangeRequestRecord,
   DraftRecord,
@@ -42,26 +42,22 @@ export const DraftPageData = z.object({
 });
 export type DraftPageData = z.infer<typeof DraftPageData>;
 
-const SheetName = z.string().min(1).max(200);
-const Row = z.number().int().positive();
-
 /** An edit from the in-browser workbook editor: a cell's new input (a value or a formula), or a row. */
 export const CellEdit = z.discriminatedUnion('kind', [
-  z.object({
+  z.strictObject({
     kind: z.literal('set'),
     sheet: SheetName,
-    addr: z.string().min(1).max(20),
+    addr: CellAddress,
     input: z.string().max(MAX_CELL_INPUT),
   }),
-  z.object({ kind: z.literal('insertRow'), sheet: SheetName, row: Row }),
-  z.object({ kind: z.literal('deleteRow'), sheet: SheetName, row: Row }),
+  z.strictObject({ kind: z.literal('insertRow'), sheet: SheetName, row: RowNumber }),
+  z.strictObject({ kind: z.literal('deleteRow'), sheet: SheetName, row: RowNumber }),
 ]);
 export type CellEdit = z.infer<typeof CellEdit>;
 
 /** An edit from the in-browser document editor: a paragraph's new text, or one inserted or deleted. */
-export const ParagraphEdit = z.object({
-  /** 0-based */
-  index: z.number().int().min(0),
+export const ParagraphEdit = z.strictObject({
+  index: ParagraphIndex,
   text: z.string().max(MAX_PARAGRAPH).default(''),
   /** replace (the default), insert a new paragraph after `index`, or delete it */
   op: z.enum(['replace', 'insertAfter', 'delete']).optional(),
@@ -70,7 +66,7 @@ export type ParagraphEdit = z.infer<typeof ParagraphEdit>;
 
 const Message = z.string().trim().max(500).default('');
 
-export const OpenChangeRequestBody = z.object({
+export const OpenChangeRequestBody = z.strictObject({
   title: z.string().trim().max(200).default(''),
   description: z.string().trim().max(20_000).default(''),
   reviewers: z.array(UserId).max(50).default([]),
@@ -95,7 +91,7 @@ export const uploadDraftVersion = endpoint({
   access: 'user',
   params: DraftParams,
   files: ['file'],
-  body: z.object({ message: Message }),
+  body: z.strictObject({ message: Message }),
   response: VersionView,
 });
 
@@ -105,7 +101,7 @@ export const editWorkbookDraft = endpoint({
   summary: "Save edits to a workbook draft's latest version as a new version",
   access: 'user',
   params: DraftParams,
-  body: z.object({ edits: z.array(CellEdit).max(MAX_EDITS).default([]), message: Message }),
+  body: z.strictObject({ edits: z.array(CellEdit).max(MAX_EDITS).default([]), message: Message }),
   response: VersionView,
 });
 
@@ -115,7 +111,10 @@ export const editDocumentDraft = endpoint({
   summary: "Save edits to a document draft's latest version as a new version",
   access: 'user',
   params: DraftParams,
-  body: z.object({ blocks: z.array(ParagraphEdit).max(MAX_EDITS).default([]), message: Message }),
+  body: z.strictObject({
+    blocks: z.array(ParagraphEdit).max(MAX_EDITS).default([]),
+    message: Message,
+  }),
   response: VersionView,
 });
 

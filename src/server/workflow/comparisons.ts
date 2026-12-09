@@ -31,15 +31,15 @@ export async function compareVersions(
   const { db, records, models } = core;
   const a = records.version(fromId);
   const b = records.version(toId);
-  if (a.file_id !== b.file_id)
+  if (a.fileId !== b.fileId)
     throw new HttpError('invalid_request', 'Versions belong to different files.');
-  const kind = records.file(a.file_id).kind;
+  const kind = records.file(a.fileId).kind;
   const [before, after] = await Promise.all([models.get(kind, a.blob), models.get(kind, b.blob)]);
   return models.memoize(`diff:${a.blob}:${b.blob}`, () => {
     const diff = engineFor(kind).diff(before, after);
     db.diffSummaries.put({
-      a_blob: a.blob,
-      b_blob: b.blob,
+      aBlob: a.blob,
+      bBlob: b.blob,
       engine: DIFF_SUMMARY_VERSION,
       counts: JSON.stringify(diff.counts),
       summary: diff.summary,
@@ -57,7 +57,7 @@ export async function diffSummary(
   const { db, records } = core;
   const a = records.version(fromId);
   const b = records.version(toId);
-  const kind = records.file(a.file_id).kind;
+  const kind = records.file(a.fileId).kind;
   if (a.blob === b.blob) return { kind, counts: null, summary: 'No changes yet' };
   const stored = db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION);
   if (stored) return { kind, counts: JSON.parse(stored.counts), summary: stored.summary };
@@ -117,7 +117,7 @@ export function kindExamples(core: WorkflowCore): KindExample[] {
         number: best.candidate.number,
         title: best.candidate.title,
         status: best.candidate.status,
-        workspaceId: best.candidate.workspace_id,
+        workspaceId: best.candidate.workspaceId,
         n: best.n,
       });
   }

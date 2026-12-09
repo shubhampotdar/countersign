@@ -11,6 +11,7 @@ import type { FileRow } from '../db/tables/files';
 import type { UserRow } from '../db/tables/users';
 import type { VersionRow } from '../db/tables/versions';
 import type { WorkspaceRow } from '../db/tables/workspaces';
+import type { EventData } from '../../shared/api/records';
 import { HttpError } from '../errors';
 
 export class Records {
@@ -59,17 +60,12 @@ export class Records {
 
   /** "Main version 3 (IC version)" or "draft “Q3 update” version 2". */
   versionLabel(v: VersionRow): string {
-    if (v.draft_id) return `draft “${this.draft(v.draft_id).name}” version ${v.number}`;
+    if (v.draftId) return `draft “${this.draft(v.draftId).name}” version ${v.number}`;
     return `Main version ${v.number}${v.tag ? ` (${v.tag})` : ''}`;
   }
 
   /** Append to the activity log. `actor` is null for things the system did (checks, merge self-check). */
-  event(
-    type: string,
-    actor: string | null,
-    scope: EventScope,
-    data: Record<string, unknown> = {},
-  ): void {
+  event(type: string, actor: string | null, scope: EventScope, data: EventData = {}): void {
     this.db.events.insert(type, actor, scope, data);
   }
 }

@@ -143,11 +143,11 @@ export class Workflow {
     for (const id of this.db.changeRequests.openIds()) {
       try {
         const cr = this.cr(id);
-        const draft = this.draft(cr.draft_id);
-        await this.compareVersions(draft.base_version_id, draft.head_version_id);
+        const draft = this.draft(cr.draftId);
+        await this.compareVersions(draft.baseVersionId, draft.headVersionId);
         await this.allBlockers(id);
         await this.plannedWriter(id);
-        if (this.file(cr.file_id).kind === 'xlsx') await this.interactions(id);
+        if (this.file(cr.fileId).kind === 'xlsx') await this.interactions(id);
       } catch (e) {
         this.log.warn('Could not prepare a change request', { crId: id, ...errorFields(e) });
       }

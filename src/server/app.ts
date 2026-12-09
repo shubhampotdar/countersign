@@ -10,9 +10,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import type { EndpointSpec } from '../shared/api/endpoint';
 import { apiRouter, requestIdOf } from './api';
 import { routeOf } from './api/route';
+import { Gate } from './auth/gate';
 import type { Config } from './config';
 import { errorFields, type Logger } from './log';
 import type { Services } from './services';
+import { SERVER_VERSION } from './version';
 
 /** The built assets have content hashes in their names; index.html is sent fresh each time. */
 const STATIC_MAX_AGE = '1h';
@@ -21,7 +23,7 @@ const INCOMING_REQUEST_ID = /^[\w.-]{1,64}$/;
 const REQUEST_ID_BYTES = 8;
 
 export interface AppOptions {
-  config: Pick<Config, 'webDir' | 'maxUploadBytes'>;
+  config: Pick<Config, 'webDir' | 'maxUploadBytes' | 'baseUrl' | 'trustProxy'>;
   services: Services;
   log: Logger;
   /** the sample files of the demo; default: examples/ in the working directory */
@@ -83,13 +85,25 @@ function plainErrors(log: Logger) {
 
 export function createApp(options: AppOptions): express.Express {
   const { config, services, log } = options;
+  const { db, identity } = services;
   const app = express();
   app.disable('x-powered-by');
+  // how many proxies in front may say who the client is (X-Forwarded-For) and how it connected
+  app.set('trust proxy', config.trustProxy);
+  const gate = new Gate({
+    core: identity,
+    baseUrl: config.baseUrl,
+    // the demo's visitor is the first sample person until they choose another (D9)
+    visitor: identity.settings.demo ? () => db.users.firstSample() : undefined,
+  });
   app.use(requestLog(log));
   app.use(
     '/api',
     apiRouter({
       wf: services.wf,
+      identity,
+      gate,
+      version: SERVER_VERSION,
       log,
       maxUploadBytes: config.maxUploadBytes,
       examplesDir: options.examplesDir ?? path.resolve('examples'),

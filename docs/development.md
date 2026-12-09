@@ -14,8 +14,9 @@ npm start
 ```
 
 Open http://localhost:4300. The first start creates the demo data in `data/` (about 10 seconds)
-and builds the web app. There is no sign-in: the menu at the top right switches between five seeded
-people, so the same browser can author, review and approve.
+and builds the web app. `npm start` runs the server in demo mode (`COUNTERSIGN_DEMO=true`), so there
+is no sign-in: the menu at the top right switches between five sample people, so the same browser can
+author, review and approve.
 
 | Person          | Role                                   |
 | --------------- | -------------------------------------- |
@@ -26,6 +27,32 @@ people, so the same browser can author, review and approve.
 | Sarah Whitfield | Managing Partner, Investment Committee |
 
 `npm run reset` deletes `data/` and seeds it again.
+
+### With accounts
+
+Outside demo mode the server needs people to sign in. Point it at a new data folder and the first
+page asks for the administrator's name, address and password:
+
+```bash
+COUNTERSIGN_DEMO=false COUNTERSIGN_DATA=data-accounts npm run dev
+```
+
+The seeded people have addresses (`priya@example.com` and so on) but no passwords. To sign in as
+one on a seeded folder, have the server print a link that sets a password:
+
+```bash
+COUNTERSIGN_DEMO=false npm run countersign -- user reset-password priya@example.com
+```
+
+### Signing in from scripts
+
+In demo mode, a request without a session acts as the first sample person (Priya). To act as
+another, send `POST /api/demo/sign-in` with `{"userId": "marcus"}` and keep the cookie it sets
+(`countersign_session`) for the following requests; `POST /api/auth/sign-out` goes back to Priya. A
+script that changes things must send either no `Origin` header or the app's own.
+
+Outside demo mode, make an API token with `POST /api/me/tokens` from a signed-in browser and send it as `Authorization: Bearer csk_...`; a `read` token can only GET. Or sign in
+with `POST /api/auth/sign-in` (`{"email", "password"}`) and keep the cookie, as a browser does.
 
 ## A short tour
 
@@ -93,6 +120,8 @@ npm run reset -- --write-examples
 | `npm start`                | Seed if there is no data, build the web app, serve on port 4300   |
 | `npm run reset`            | Delete `data/` and seed the demo again                            |
 | `npm run dev`              | API with reload on port 4300, Vite with hot reload on port 5173   |
+| `npm run server`           | The server alone, with the settings in `COUNTERSIGN_*` variables  |
+| `npm run countersign -- …` | Operator commands: `serve`, `migrate`, `user` (see below)         |
 | `npm run check`            | Typecheck, lint, format check and unit tests, as CI runs them     |
 | `npm run typecheck`        | The whole tree, then each area on its own (see below)             |
 | `npm run typecheck:<area>` | One area: `engine`, `server` or `web`                             |
@@ -104,6 +133,19 @@ npm run reset -- --write-examples
 | `npm run lint`             | oxlint; warnings fail                                             |
 | `npm run format`           | Prettier, with the repository's config                            |
 
+`npm start`, `npm run dev` and the hosted demo run in demo mode unless `COUNTERSIGN_DEMO` is set;
+`npm run server` and `countersign serve` do not.
+
+The operator commands read the same settings as the server:
+
+| Command                                             | What it does                                                    |
+| --------------------------------------------------- | --------------------------------------------------------------- |
+| `countersign migrate`                               | Bring the database up to date (the server does it too)          |
+| `countersign user list`                             | Everyone, with their address, role and whether they can sign in |
+| `countersign user create <email> <name> [--admin]`  | An account, and a one-time link to choose its password          |
+| `countersign user reset-password <email>`           | A link to choose a new password (24 hours, once)                |
+| `countersign user set-role <email> <admin\|member>` | Make someone an administrator, or not                           |
+
 The server reads its settings from `COUNTERSIGN_` variables, listed with their defaults in
 [configuration](configuration.md) and `.env.example`; the port also falls back to `PORT`. The console tools in [`scripts/dev/`](../scripts/dev)
 are described in their own [README](../scripts/dev/README.md).
@@ -112,7 +154,9 @@ are described in their own [README](../scripts/dev/README.md).
 
 ```text
 src/engine/        file engines: parse, diff, merge, write, recalculate, checks; no web, no database
-src/server/        Express server: api/ (the route table), workflow/ (the rules), db/ (tables, migrations), blobs/
+src/server/        Express server: api/ (the route table), auth/ (who is asking), workflow/ (the rules),
+                   db/ (tables, migrations), blobs/, demo/, cli.ts (operator commands)
+src/cli/bin.ts     the countersign command
 src/web/           React app
 src/shared/        the API contract (api/) and the names the server and the web app both display
 tests/             Vitest: engine/, server/, web/, and helpers.ts they share
@@ -148,7 +192,11 @@ only through [`src/engine/browser.ts`](../src/engine/browser.ts), never its Node
 `npm test` runs the unit and integration tests: the workbook and document engines on generated
 files and on the seeded models, the patch writer's fidelity (untouched package parts stay byte for
 byte identical), key outputs and tracing, the workflow rules end to end on a temporary database, the
-API's input checks and error answers, and serving the web app.
+API's input checks and error answers, identity (sessions and their expiry on a moved clock, tokens
+and their scope, the cross-site check, limits, invitations, reset links), demo mode, the operator
+commands, and serving the web app. The server tests start the app on a free port with
+[`tests/server/harness.ts`](../tests/server/harness.ts), whose `ApiClient` keeps its session cookie
+as a browser does, and whose password hashing is a thousand times cheaper than the real one.
 
 Tests run in Node. A test that renders React components (`.test.tsx` under `tests/web`) starts
 with the comment `// @vitest-environment jsdom` to get a browser-like DOM, and uses

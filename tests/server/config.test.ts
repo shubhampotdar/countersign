@@ -9,6 +9,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig, SETTING_NAMES, unknownSettings } from '../../src/server/config';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
 const CWD = '/srv/countersign';
 
 function attempt(): unknown {
@@ -26,7 +27,45 @@ describe('configuration', () => {
       logLevel: 'info',
       webDir: path.resolve(CWD, 'dist/web'),
       maxUploadBytes: 100 * 1024 * 1024,
+      baseUrl: undefined,
+      trustProxy: 0,
+      sessionIdleMs: 14 * DAY_MS,
+      sessionMaxMs: 30 * DAY_MS,
+      demo: false,
     });
+  });
+
+  it('reads the address, the proxies, the session lifetimes and the demo', () => {
+    const config = loadConfig(
+      {
+        COUNTERSIGN_BASE_URL: 'https://countersign.example.com/',
+        COUNTERSIGN_TRUST_PROXY: '1',
+        COUNTERSIGN_SESSION_IDLE_DAYS: '2',
+        COUNTERSIGN_SESSION_MAX_DAYS: '7',
+        COUNTERSIGN_DEMO: 'true',
+      },
+      CWD,
+    );
+    expect(config).toMatchObject({
+      // without the trailing slash, so links can be appended to it
+      baseUrl: 'https://countersign.example.com',
+      trustProxy: 1,
+      sessionIdleMs: 2 * DAY_MS,
+      sessionMaxMs: 7 * DAY_MS,
+      demo: true,
+    });
+    expect(() => loadConfig({ COUNTERSIGN_BASE_URL: 'countersign.example.com' }, CWD)).toThrow(
+      'COUNTERSIGN_BASE_URL must be a web address starting with http:// or https://.',
+    );
+    expect(() => loadConfig({ COUNTERSIGN_BASE_URL: 'https://a.example/?x=1' }, CWD)).toThrow(
+      'COUNTERSIGN_BASE_URL must not have a query or a #.',
+    );
+    expect(() => loadConfig({ COUNTERSIGN_DEMO: 'yes' }, CWD)).toThrow(
+      'COUNTERSIGN_DEMO must be true or false.',
+    );
+    expect(() =>
+      loadConfig({ COUNTERSIGN_SESSION_IDLE_DAYS: '40', COUNTERSIGN_SESSION_MAX_DAYS: '30' }, CWD),
+    ).toThrow('COUNTERSIGN_SESSION_IDLE_DAYS must not be more than COUNTERSIGN_SESSION_MAX_DAYS');
   });
 
   it('reads each setting, and PORT when COUNTERSIGN_PORT is not set', () => {
@@ -68,6 +107,24 @@ describe('configuration', () => {
     expect(() => loadConfig({ COUNTERSIGN_PORT: '70000' }, CWD)).toThrow(/COUNTERSIGN_PORT/);
     expect(() => loadConfig({ COUNTERSIGN_MAX_UPLOAD_MB: '0' }, CWD)).toThrow(
       'COUNTERSIGN_MAX_UPLOAD_MB must be at least 1.',
+    );
+  });
+
+  it('names the variable that was actually set, and says what it must be in its own words', () => {
+    expect(() => loadConfig({ PORT: 'abc' }, CWD)).toThrow(
+      'The server cannot start: PORT must be a port number from 1 to 65535.',
+    );
+    expect(() => loadConfig({ COUNTERSIGN_MAX_UPLOAD_MB: '99999999999999999999999' }, CWD)).toThrow(
+      'The server cannot start: COUNTERSIGN_MAX_UPLOAD_MB must be a whole number from 1 to 2048. See',
+    );
+    for (const host of ['not a host', 'http://example.com', 'a/b'])
+      expect(() => loadConfig({ COUNTERSIGN_HOST: host }, CWD), host).toThrow(
+        'COUNTERSIGN_HOST must be a host name or an IP address',
+      );
+    for (const host of ['127.0.0.1', '::1', '0.0.0.0', 'countersign.internal', 'localhost'])
+      expect(loadConfig({ COUNTERSIGN_HOST: host }, CWD).host).toBe(host);
+    expect(() => loadConfig({ COUNTERSIGN_DATA: '  ' }, CWD)).toThrow(
+      'COUNTERSIGN_DATA must not be blank',
     );
   });
 

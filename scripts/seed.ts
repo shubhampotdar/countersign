@@ -1,5 +1,6 @@
 /**
- * Seeds a ready-to-demo database: five people, three workspaces with a realistic
+ * Seeds a ready-to-demo database for demo mode (COUNTERSIGN_DEMO=true): five sample
+ * people without passwords, three workspaces with a realistic
  * history of change requests (merged ones, open ones that merge cleanly, and open
  * ones that conflict with later changes on Main). It can also write the sample
  * files in examples/ for the "download, edit in Excel, upload" walkthrough.
@@ -29,6 +30,9 @@ import { seedHarborWay, type HarborWay } from './seed-harbor-way';
 import { StoryClock } from './lib/story-clock';
 import { seedPortfolio } from './seed-portfolio';
 
+/** Not a secret: the demo's data is public, and so is the key its sample files are stamped with. */
+const DEMO_STAMP_KEY = 'Y291bnRlcnNpZ24gZGVtbyBzdGFtcHMsIG5vdCBhIHNlY3JldA==';
+
 const force = process.argv.includes('--force');
 const writeExamples = process.argv.includes('--write-examples');
 const EXAMPLES_DIR = path.resolve(process.cwd(), 'examples');
@@ -46,6 +50,8 @@ mkdirSync(config.dataDir, { recursive: true });
 
 const services = openServices(config, createLogger('warn'));
 const { db } = services;
+// the demo's stamp key is public and fixed, so examples/ verify against any seeded database
+db.instanceKeys.preset('stamp-hmac', DEMO_STAMP_KEY);
 
 // every record and every file is stamped with the time the story says it happened, not the
 // time of seeding
@@ -53,7 +59,9 @@ const clock = new StoryClock('2026-11-12T09:05:00-08:00');
 clock.pin();
 const at = (iso: string): void => clock.at(iso);
 
-// id, name, title, team, initials, avatar colour
+// id, name, title, team, initials, avatar colour; each has an address at example.com (reserved for
+// examples, so no mail ever reaches anyone) and no password: in demo mode a visitor becomes one of
+// them from the menu, and `countersign user reset-password` gives one a password outside it
 const PEOPLE: Array<[string, string, string, string, string, string]> = [
   ['priya', 'Priya Raman', 'Analyst', 'Acquisitions', 'PR', '#2563eb'],
   ['marcus', 'Marcus Chen', 'Associate', 'Acquisitions', 'MC', '#0d9488'],
@@ -61,8 +69,10 @@ const PEOPLE: Array<[string, string, string, string, string, string]> = [
   ['david', 'David Okafor', 'General Counsel', 'Legal', 'DO', '#c2410c'],
   ['sarah', 'Sarah Whitfield', 'Managing Partner', 'Investment Committee', 'SW', '#b45309'],
 ];
-for (const [id, name, title, team, initials, color] of PEOPLE)
+for (const [id, name, title, team, initials, color] of PEOPLE) {
   db.users.insert({ id, name, title, team, initials, color });
+  db.users.setEmail(id, `${id}@example.com`);
+}
 
 const harborWay = await seedHarborWay(services, at);
 await seedPortfolio(services.wf, at);
@@ -102,8 +112,8 @@ async function writeExampleFiles(
 
   at('2026-11-24T10:00:00-08:00');
   // the copies Marcus and David downloaded, each with its version stamp
-  const mainModel = await wf.stampedDownload(wf.file(modelId).main_version_id, 'marcus');
-  const mainLease = await wf.stampedDownload(wf.file(leaseId).main_version_id, 'david');
+  const mainModel = await wf.stampedDownload(wf.file(modelId).mainVersionId, 'marcus');
+  const mainLease = await wf.stampedDownload(wf.file(leaseId).mainVersionId, 'david');
   write('Harbor Way Model - as sent.xlsx', mainModel);
   write('Harbor Way Model - edited.xlsx', await sampleEditXlsx(mainModel));
   write(
@@ -150,8 +160,8 @@ async function writeExampleFiles(
 async function storeDiffSummaries({ db: database, wf }: Services): Promise<void> {
   for (const workspace of database.workspaces.all()) {
     for (const cr of database.changeRequests.inWorkspace(workspace.id)) {
-      const draft = wf.draft(cr.draft_id);
-      await wf.diffSummary(draft.base_version_id, draft.head_version_id);
+      const draft = wf.draft(cr.draftId);
+      await wf.diffSummary(draft.baseVersionId, draft.headVersionId);
     }
     for (const file of database.files.inWorkspace(workspace.id)) {
       const mainVersions = database.versions.mainOf(file.id);

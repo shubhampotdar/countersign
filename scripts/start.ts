@@ -1,5 +1,6 @@
 /**
- * One command for the demo: seed (first run only), build the web app, start the server.
+ * One command for the demo: seed (first run only), build the web app, start the server in demo
+ * mode (COUNTERSIGN_DEMO=true unless it is set: no sign-in, a menu of sample people).
  *   npm start            -> http://localhost:4300
  *   npm start -- --no-build   (serve the existing build)
  */
@@ -9,6 +10,7 @@ import { loadConfig } from '../src/server/config';
 
 const env = {
   ...process.env,
+  COUNTERSIGN_DEMO: process.env.COUNTERSIGN_DEMO ?? 'true',
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --disable-warning=ExperimentalWarning`.trim(),
 };
 

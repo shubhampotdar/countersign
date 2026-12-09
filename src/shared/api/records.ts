@@ -1,12 +1,10 @@
 /**
  * Records that appear in many responses: people, workspaces, files, drafts,
- * change requests, versions and activity events. Most are database rows sent
- * as stored, so they keep their snake_case column names, and flags arrive
- * as 0 or 1 because SQLite has no booleans.
+ * change requests, versions and activity events.
  */
 import { z } from 'zod';
 import { Id, Timestamp, UserId } from './common';
-import { DiffCounts, FileKind, OutputImpact } from './engine';
+import { Anchor, DiffCounts, FileKind, OutputImpact } from './engine';
 
 /** A person, as other people see them. */
 export const User = z.object({
@@ -22,9 +20,6 @@ export type User = z.infer<typeof User>;
 /** People by id, sent with most pages so names can be shown without another request. */
 export const UsersById = z.partialRecord(z.string(), User);
 export type UsersById = z.infer<typeof UsersById>;
-
-/** 0 or 1. */
-const Flag = z.number().int().min(0).max(1);
 
 export const RequestStatus = z.enum(['open', 'merged', 'closed']);
 export type RequestStatus = z.infer<typeof RequestStatus>;
@@ -44,36 +39,36 @@ export const WorkspaceRecord = z.object({
   id: Id,
   name: z.string(),
   description: z.string(),
-  required_approvals: z.number().int().min(0),
-  require_checks: Flag,
-  dismiss_stale_approvals: Flag,
+  requiredApprovals: z.number().int().min(0),
+  requireChecks: z.boolean(),
+  dismissStaleApprovals: z.boolean(),
   /** impact rule: a move of more than this many basis points in a percentage output... */
-  impact_bps: z.number().int().nullable(),
+  impactBps: z.number().int().nullable(),
   /** ...needs approval from this person */
-  impact_approver: UserId.nullable(),
-  created_at: Timestamp,
+  impactApprover: UserId.nullable(),
+  createdAt: Timestamp,
 });
 export type WorkspaceRecord = z.infer<typeof WorkspaceRecord>;
 
 export const FileRecord = z.object({
   id: Id,
-  workspace_id: Id,
+  workspaceId: Id,
   name: z.string(),
   kind: FileKind,
-  created_by: UserId,
-  created_at: Timestamp,
-  main_version_id: Id,
+  createdBy: UserId,
+  createdAt: Timestamp,
+  mainVersionId: Id,
 });
 export type FileRecord = z.infer<typeof FileRecord>;
 
 export const DraftRecord = z.object({
   id: Id,
-  file_id: Id,
+  fileId: Id,
   name: z.string(),
-  created_by: UserId,
-  created_at: Timestamp,
-  base_version_id: Id,
-  head_version_id: Id,
+  createdBy: UserId,
+  createdAt: Timestamp,
+  baseVersionId: Id,
+  headVersionId: Id,
   status: DraftStatus,
 });
 export type DraftRecord = z.infer<typeof DraftRecord>;
@@ -82,40 +77,40 @@ export const ChangeRequestRecord = z.object({
   id: Id,
   /** numbered per workspace, like pull requests per repository */
   number: z.number().int().positive(),
-  workspace_id: Id,
-  file_id: Id,
-  draft_id: Id,
+  workspaceId: Id,
+  fileId: Id,
+  draftId: Id,
   title: z.string(),
   description: z.string(),
-  author_id: UserId,
+  authorId: UserId,
   status: RequestStatus,
-  created_at: Timestamp,
-  updated_at: Timestamp,
-  merged_at: Timestamp.nullable(),
-  merged_by: UserId.nullable(),
-  merge_version_id: Id.nullable(),
+  createdAt: Timestamp,
+  updatedAt: Timestamp,
+  mergedAt: Timestamp.nullable(),
+  mergedBy: UserId.nullable(),
+  mergeVersionId: Id.nullable(),
 });
 export type ChangeRequestRecord = z.infer<typeof ChangeRequestRecord>;
 
 /** A version as the API shows it: the stored row with its content hash named `sha256`. */
 export const VersionView = z.object({
   id: Id,
-  file_id: Id,
+  fileId: Id,
   number: z.number().int().positive(),
   /** null for versions on Main */
-  draft_id: Id.nullable(),
+  draftId: Id.nullable(),
   message: z.string(),
-  author_id: UserId,
-  created_at: Timestamp,
-  change_request_id: Id.nullable(),
+  authorId: UserId,
+  createdAt: Timestamp,
+  changeRequestId: Id.nullable(),
   source: VersionSource,
   tag: z.string().nullable(),
   size: z.number().int().min(0),
-  original_name: z.string().nullable(),
-  write_mode: WriteMode.nullable(),
+  originalName: z.string().nullable(),
+  writeMode: WriteMode.nullable(),
   locked: z.boolean(),
-  locked_by: UserId.nullable(),
-  locked_at: Timestamp.nullable(),
+  lockedBy: UserId.nullable(),
+  lockedAt: Timestamp.nullable(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export type VersionView = z.infer<typeof VersionView>;
@@ -164,18 +159,29 @@ export const EventData = z.object({
   mainMoved: z.boolean().optional(),
   conflictsResolved: z.number().optional(),
   resolutions: z.array(ResolvedConflict).optional(),
+  /** the version an event made or is about */
+  versionId: Id.optional(),
+  draftId: Id.optional(),
+  /** a reply's thread */
+  parentId: Id.nullable().optional(),
+  /** where a new thread is pinned; null for a general comment or a reply */
+  anchor: Anchor.nullable().optional(),
+  /** why the system did something (`cr.approvals_dismissed`) */
+  reason: z.string().optional(),
+  /** what the merge writer reported (`cr.merge_verified`) */
+  notices: z.array(z.string()).optional(),
 });
 export type EventData = z.infer<typeof EventData>;
 
 export const ActivityEvent = z.object({
   id: Id,
-  workspace_id: Id.nullable(),
-  file_id: Id.nullable(),
-  cr_id: Id.nullable(),
+  workspaceId: Id.nullable(),
+  fileId: Id.nullable(),
+  crId: Id.nullable(),
   type: z.string(),
-  actor_id: UserId.nullable(),
+  actorId: UserId.nullable(),
   data: EventData,
-  created_at: Timestamp,
+  createdAt: Timestamp,
 });
 export type ActivityEvent = z.infer<typeof ActivityEvent>;
 

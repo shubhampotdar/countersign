@@ -1,32 +1,43 @@
 /**
  * The JSON API under /api: every route of the contract, mounted from the
  * route groups in this folder, and one error shape for every failure
- * (`ErrorBody` in src/shared/api/common.ts).
+ * (`ErrorBody` in src/shared/api/common.ts). Writes from other sites are
+ * refused before anything else (D6); the demo's routes exist only in the
+ * demo (D9).
  */
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { MulterError } from 'multer';
 import type { EndpointSpec } from '../../shared/api/endpoint';
 import { ERROR_STATUS, type ErrorBody } from '../../shared/api/common';
-import type { Db } from '../db';
+import type { IdentityCore } from '../auth/core';
+import { sameOriginWrites } from '../auth/cross-site';
+import type { Gate } from '../auth/gate';
 import { demoRoutes } from '../demo/routes';
-import { HttpError } from '../errors';
+import { engineRefusal, HttpError } from '../errors';
 import { errorFields, type Logger } from '../log';
 import type { Workflow } from '../workflow';
 import { changeRequestRoutes } from './change-requests';
 import { draftRoutes } from './drafts';
 import { fileRoutes } from './files';
+import { identityRoutes } from './identity';
+import { instanceRoutes } from './instance';
+import { invitationRoutes } from './invitations';
 import { mountRoutes, ResponseMismatch, type Route } from './route';
+import { sessionRoutes } from './sessions';
+import { tokenRoutes } from './tokens';
 import { versionRoutes } from './versions';
 import { workspaceRoutes } from './workspaces';
 
-/** JSON bodies are small (comments, cell edits); files arrive as multipart uploads. */
-const JSON_BODY_LIMIT = '5mb';
 const MEGABYTE = 1024 * 1024;
 
 export interface ApiOptions {
   wf: Workflow;
+  identity: IdentityCore;
+  gate: Gate;
   log: Logger;
   maxUploadBytes: number;
+  /** the server's version, for /api/instance */
+  version: string;
   /** the sample files of the demo */
   examplesDir: string;
   /** check every JSON response against its schema, and say what did not match (tests only) */
@@ -34,36 +45,44 @@ export interface ApiOptions {
   onRoute?: (endpoint: EndpointSpec) => void;
 }
 
-/** Every route of the API. */
-export function apiRoutes(wf: Workflow, log: Logger, examplesDir: string): Route[] {
+/** Every route of the API; the demo's only in the demo. */
+export function apiRoutes(
+  options: Pick<
+    ApiOptions,
+    'wf' | 'identity' | 'log' | 'examplesDir' | 'maxUploadBytes' | 'version'
+  >,
+): Route[] {
+  const { wf, identity, log } = options;
   return [
+    ...instanceRoutes(identity, options),
+    ...identityRoutes(identity),
+    ...sessionRoutes(identity),
+    ...tokenRoutes(identity),
+    ...invitationRoutes(identity),
     ...workspaceRoutes(wf),
     ...fileRoutes(wf),
     ...draftRoutes(wf),
     ...versionRoutes(wf),
     ...changeRequestRoutes(wf, log),
-    ...demoRoutes(wf, examplesDir),
+    ...(identity.settings.demo ? demoRoutes(wf, identity, options.examplesDir) : []),
   ];
-}
-
-/**
- * Who is acting. There is no sign-in yet: the web app sends the person picked
- * in its header as `x-user-id`, and a request without one acts as the first
- * person.
- */
-function actingUser(db: Db, req: Request, res: Response): string {
-  const requested = req.header('x-user-id');
-  const user = (requested && db.users.get(requested)) || db.users.first();
-  if (!user) throw new HttpError('unavailable', 'There are no people yet. Run `npm run seed`.');
-  res.locals.userId = user.id;
-  return user.id;
 }
 
 type Described = Omit<ErrorBody, 'requestId'>;
 
+/** The HTTP status a library set on an error it threw, if any. */
+function statusOf(err: unknown): number | undefined {
+  const { status, statusCode } = (err ?? {}) as { status?: unknown; statusCode?: unknown };
+  const value = status ?? statusCode;
+  return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
+}
+
 /** Turn whatever was thrown into an error code and words that are safe to show. */
 function describeError(err: unknown, maxUploadBytes: number, exposeBugs: boolean): Described {
   if (err instanceof HttpError) return { code: err.code, error: err.message, ...err.extra };
+  // a stored file the engine now refuses, for example after a limit was lowered
+  const refusal = engineRefusal(err);
+  if (refusal) return { code: refusal.code, error: refusal.message };
   if (err instanceof MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE')
       return {
@@ -81,6 +100,13 @@ function describeError(err: unknown, maxUploadBytes: number, exposeBugs: boolean
     return { code: 'invalid_request', error: 'The request body is not valid JSON.' };
   if (typeof type === 'string')
     return { code: 'invalid_request', error: 'The request could not be read.' };
+  // the router's own (a path with a broken %-escape) and libraries' errors carry a 4xx status
+  const status = statusOf(err);
+  if (status === 413) return { code: 'too_large', error: 'The request is too large.' };
+  if (err instanceof URIError && status === 400)
+    return { code: 'invalid_request', error: 'The address has a broken %-escape.' };
+  if (status !== undefined && status >= 400 && status < 500)
+    return { code: 'invalid_request', error: 'The request could not be read.' };
   if (exposeBugs && err instanceof ResponseMismatch)
     return { code: 'internal', error: err.message };
   return {
@@ -90,11 +116,11 @@ function describeError(err: unknown, maxUploadBytes: number, exposeBugs: boolean
 }
 
 export function apiRouter(options: ApiOptions): express.Router {
-  const { wf, log, maxUploadBytes } = options;
+  const { log, maxUploadBytes, gate } = options;
   const router = express.Router();
-  router.use(express.json({ limit: JSON_BODY_LIMIT }));
-  mountRoutes(router, apiRoutes(wf, log, options.examplesDir), {
-    actor: (req, res) => actingUser(wf.db, req, res),
+  router.use(sameOriginWrites((req) => gate.origin(req)));
+  mountRoutes(router, apiRoutes(options), {
+    gate,
     maxUploadBytes,
     checkResponses: options.checkResponses,
     onRoute: options.onRoute,
@@ -106,10 +132,15 @@ export function apiRouter(options: ApiOptions): express.Router {
     const described = describeError(err, maxUploadBytes, options.checkResponses);
     if (described.code === 'internal') {
       // a mismatch names fields, never values; anything else may quote a file, so only its stack is logged
-      const message = err instanceof ResponseMismatch ? err.message : undefined;
-      log.error('Request failed', { requestId: requestIdOf(res), message, ...errorFields(err) });
+      const mismatch = err instanceof ResponseMismatch ? err.message : undefined;
+      log.error('Request failed', { requestId: requestIdOf(res), mismatch, ...errorFields(err) });
+    } else if (err instanceof HttpError && err.cause !== undefined) {
+      // a refusal with an unexpected cause underneath, such as a file the engine failed on
+      log.warn('Request refused', { requestId: requestIdOf(res), ...errorFields(err.cause) });
     }
     if (res.headersSent) return;
+    if (err instanceof HttpError && err.retryAfterSeconds !== undefined)
+      res.setHeader('Retry-After', String(err.retryAfterSeconds));
     res.status(ERROR_STATUS[described.code]).json({ ...described, requestId: requestIdOf(res) });
   });
   return router;

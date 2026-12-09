@@ -5,8 +5,11 @@
 import { z } from 'zod';
 import type { MergeConflict } from '../../engine/browser';
 
+/** The largest id, as many digits as a path may give (IdParam). */
+const MAX_ID = 999_999_999_999_999;
+
 /** A record's id. */
-export const Id = z.number().int().positive();
+export const Id = z.number().int().positive().max(MAX_ID);
 export type Id = z.infer<typeof Id>;
 
 /** A record's id as it arrives in a path or a query string. */
@@ -15,12 +18,15 @@ export const IdParam = z
   .regex(/^[1-9]\d{0,14}$/, 'must be a positive whole number')
   .transform(Number);
 
+/** A flag in a query string, such as `?raw=1`: present or not. */
+export const QueryFlag = z.string().max(16).optional();
+
 /** A person's id: a word in the sample data, a random string for accounts. */
 export const UserId = z.string().min(1).max(64);
 export type UserId = z.infer<typeof UserId>;
 
 /** A UTC instant as `Date.toISOString()` writes it. */
-export const Timestamp = z.iso.datetime();
+export const Timestamp = z.iso.datetime().max(40);
 export type Timestamp = z.infer<typeof Timestamp>;
 
 /** An email address, trimmed and lower-cased so one address is one account. */

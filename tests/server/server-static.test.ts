@@ -5,13 +5,21 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { openTestServices, startTestServer, type TestServer, type TestServices } from './harness';
+import {
+  addPeople,
+  openTestServices,
+  startTestServer,
+  type TestServer,
+  type TestServices,
+} from './harness';
 
 let services: TestServices;
 let server: TestServer;
 
 beforeAll(async () => {
-  services = openTestServices();
+  // the demo, so an API request acts as its first sample person without signing in
+  services = openTestServices({ demo: true });
+  addPeople(services, [['ana', 'Ana', 'Analyst']]);
   const dist = path.join(services.root, '.hidden-folder', 'app', 'dist', 'web');
   mkdirSync(path.join(dist, 'assets'), { recursive: true });
   writeFileSync(

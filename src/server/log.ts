@@ -30,6 +30,15 @@ const toStdout: LineWriter = (line) => {
   process.stdout.write(`${line}\n`);
 };
 
+/** The fields every line has, which no other field may replace. */
+const RESERVED = new Set(['time', 'level', 'message']);
+
+function own(fields: LogFields): LogFields {
+  const kept: LogFields = {};
+  for (const [name, value] of Object.entries(fields)) if (!RESERVED.has(name)) kept[name] = value;
+  return kept;
+}
+
 export function createLogger(
   level: LogLevel,
   write: LineWriter = toStdout,
@@ -44,8 +53,8 @@ export function createLogger(
           time: new Date().toISOString(),
           level: lineLevel,
           message,
-          ...base,
-          ...fields,
+          ...own(base),
+          ...own(fields),
         }),
       );
     };

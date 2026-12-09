@@ -4,7 +4,7 @@
  * Main since a given version.
  */
 import { z } from 'zod';
-import { Id, IdParam, Ok, Timestamp, UserId } from './common';
+import { Id, IdParam, Ok, QueryFlag, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
 import { DocDiff, DocModel, WorkbookDiff, WorkbookModel } from './engine';
 import { Impact, UsersById, VersionView } from './records';
@@ -37,10 +37,10 @@ export const MergedSince = z.object({
   id: Id,
   number: z.number().int().positive(),
   title: z.string(),
-  author_id: UserId,
-  version_number: z.number().int().positive(),
-  merged_at: Timestamp,
-  merged_by: UserId,
+  authorId: UserId,
+  versionNumber: z.number().int().positive(),
+  mergedAt: Timestamp,
+  mergedBy: UserId,
 });
 export type MergedSince = z.infer<typeof MergedSince>;
 
@@ -78,7 +78,7 @@ export const downloadVersion = endpoint({
   summary: 'Download the file of a version',
   access: 'user',
   params: VersionParams,
-  query: z.object({ raw: z.string().optional() }),
+  query: z.object({ raw: QueryFlag }),
   response: 'file',
 });
 
@@ -99,7 +99,7 @@ export const lockVersion = endpoint({
   summary: 'Lock a version of Main under a name',
   access: 'user',
   params: VersionParams,
-  body: z.object({ name: z.string().trim().max(100).default('') }),
+  body: z.strictObject({ name: z.string().trim().max(100).default('') }),
   response: VersionView,
 });
 
@@ -110,7 +110,7 @@ export const tagVersion = endpoint({
   summary: 'Name a version of Main',
   access: 'user',
   params: VersionParams,
-  body: z.object({ tag: z.string().trim().max(100).default('') }),
+  body: z.strictObject({ tag: z.string().trim().max(100).default('') }),
   response: Ok,
 });
 

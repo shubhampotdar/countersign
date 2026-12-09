@@ -144,7 +144,7 @@ function outputImpactSection(impact: Impact | null): EvidencePack['keyOutputImpa
 
 /** Outputs whose move is larger than the workspace's impact rule allows. */
 function ruleTriggers(w: WorkspaceRow, impact: Impact | null): string[] {
-  const limit = w.impact_bps;
+  const limit = w.impactBps;
   if (!limit || !impact) return [];
   return impact.rows
     .filter((r) => r.kind === 'percent' && r.bps !== null && Math.abs(r.bps) > limit)
@@ -158,9 +158,9 @@ export async function buildEvidence(
 ): Promise<EvidencePack> {
   const { db } = wf;
   const cr = wf.cr(crId);
-  const file = wf.file(cr.file_id);
-  const workspace = wf.workspace(cr.workspace_id);
-  const draft = wf.draft(cr.draft_id);
+  const file = wf.file(cr.fileId);
+  const workspace = wf.workspace(cr.workspaceId);
+  const draft = wf.draft(cr.draftId);
   const person = (userId: string | null | undefined): PersonRef | null => {
     if (!userId) return null;
     const u = wf.user(userId);
@@ -171,16 +171,16 @@ export async function buildEvidence(
     const v = wf.version(versionId);
     return {
       id: v.id,
-      label: v.draft_id
-        ? `Draft “${wf.draft(v.draft_id).name}” version ${v.number}`
+      label: v.draftId
+        ? `Draft “${wf.draft(v.draftId).name}” version ${v.number}`
         : `Main version ${v.number}`,
       number: v.number,
       sha256: v.blob,
       size: v.size,
     };
   };
-  const base = wf.version(draft.base_version_id);
-  const head = wf.version(draft.head_version_id);
+  const base = wf.version(draft.baseVersionId);
+  const head = wf.version(draft.headVersionId);
   const merge = db.merges.succeeded(crId);
   const failedMerges = db.merges.refused(crId);
 
@@ -200,45 +200,45 @@ export async function buildEvidence(
   const impact = await wf.crImpact(crId);
   const rule = cr.status === 'open' ? await wf.impactRule(crId) : null;
   const reviews = db.reviews.ofChangeRequest(crId).map((r) => ({
-    reviewer: person(r.user_id),
+    reviewer: person(r.userId),
     decision: r.state === 'approved' ? 'approved' : 'changes requested',
-    at: r.created_at,
+    at: r.createdAt,
     comment: r.body || null,
-    reviewedVersion: versionRef(r.version_id),
-    sha256: r.version_sha,
-    matchesFinalDraft: r.version_sha === head.blob,
-    dismissed: !!r.dismissed,
-    dismissedReason: r.dismissed_reason ?? null,
-    dismissedAt: r.dismissed_at ?? null,
+    reviewedVersion: versionRef(r.versionId),
+    sha256: r.versionSha,
+    matchesFinalDraft: r.versionSha === head.blob,
+    dismissed: r.dismissed,
+    dismissedReason: r.dismissedReason ?? null,
+    dismissedAt: r.dismissedAt ?? null,
   }));
   const checks = db.checkRuns.ofChangeRequest(crId).map((c) => ({
     check: c.name,
-    key: c.check_key,
+    key: c.checkKey,
     result: c.status,
     summary: c.summary,
     findings: c.details ? JSON.parse(c.details) : [],
-    ranOn: versionRef(c.version_id),
+    ranOn: versionRef(c.versionId),
     runner: c.runner,
-    startedAt: c.started_at,
-    completedAt: c.completed_at,
+    startedAt: c.startedAt,
+    completedAt: c.completedAt,
   }));
   const versions = db.versions.ofDraft(draft.id, 'oldest first').map((v) => ({
     version: v.number,
-    author: person(v.author_id),
-    at: v.created_at,
+    author: person(v.authorId),
+    at: v.createdAt,
     message: v.message,
     how: v.source === 'editor' ? 'edited in the browser' : 'uploaded',
-    originalFileName: v.original_name ?? null,
+    originalFileName: v.originalName ?? null,
     sha256: v.blob,
     size: v.size,
   }));
   const auditTrail = db.events.ofChangeRequest(crId).map((e) => ({
-    at: e.created_at,
-    by: person(e.actor_id),
+    at: e.createdAt,
+    by: person(e.actorId),
     event: e.type,
     data: e.data ? JSON.parse(e.data) : {},
   }));
-  const threads = db.comments.ofChangeRequest(crId).filter((c) => c.parent_id === null);
+  const threads = db.comments.ofChangeRequest(crId).filter((c) => c.parentId === null);
   const decisions: MergeDecision[] = merge ? JSON.parse(merge.decisions ?? '[]') : [];
 
   return {
@@ -252,30 +252,32 @@ export async function buildEvidence(
       reason: cr.description || null,
       status: cr.status,
       workspace: workspace.name,
+      workspaceId: workspace.id,
       file: file.name,
+      fileId: file.id,
       fileType: file.kind,
-      author: person(cr.author_id),
-      openedAt: cr.created_at,
-      mergedAt: cr.merged_at ?? null,
-      mergedBy: person(cr.merged_by),
+      author: person(cr.authorId),
+      openedAt: cr.createdAt,
+      mergedAt: cr.mergedAt ?? null,
+      mergedBy: person(cr.mergedBy),
       draft: draft.name,
     },
     fileHashes: {
       algorithm: 'SHA-256 of the exact file bytes',
       startingPoint: versionRef(base.id),
       finalDraftVersion: versionRef(head.id),
-      mainBeforeMerge: merge ? versionRef(merge.main_version_id) : null,
-      mergedMain: merge ? versionRef(merge.merged_version_id) : null,
+      mainBeforeMerge: merge ? versionRef(merge.mainVersionId) : null,
+      mergedMain: merge ? versionRef(merge.mergedVersionId) : null,
     },
     whatChanged: changes,
     keyOutputImpact: outputImpactSection(impact),
     rules: {
-      requiredApprovals: workspace.required_approvals,
-      checksMustPass: !!workspace.require_checks,
-      approvalsDismissedOnNewVersion: !!workspace.dismiss_stale_approvals,
+      requiredApprovals: workspace.requiredApprovals,
+      checksMustPass: workspace.requireChecks,
+      approvalsDismissedOnNewVersion: workspace.dismissStaleApprovals,
       impactRule:
-        workspace.impact_bps && workspace.impact_approver
-          ? `A move of more than ${workspace.impact_bps} bps in a percentage key output needs approval from ${wf.user(workspace.impact_approver).name}`
+        workspace.impactBps && workspace.impactApprover
+          ? `A move of more than ${workspace.impactBps} bps in a percentage key output needs approval from ${wf.user(workspace.impactApprover).name}`
           : null,
       impactRuleTriggeredBy: ruleTriggers(workspace, impact),
       impactRuleSatisfied: rule ? rule.satisfied : undefined,
@@ -294,19 +296,19 @@ export async function buildEvidence(
           // a merge goes through only when every conflict has a decision
           decision: c.choice ?? '',
           decidedBy: person(c.decidedBy),
-          decidedAt: merge.created_at,
+          decidedAt: merge.createdAt,
         }))
       : [],
     merge: merge
       ? {
-          at: merge.created_at,
-          by: person(merge.merged_by),
+          at: merge.createdAt,
+          by: person(merge.mergedBy),
           writer: WRITER_DESCRIPTIONS[merge.writer ?? ''] ?? WRITER_DESCRIPTIONS.rebuild,
           notices: JSON.parse(merge.notices ?? '[]'),
-          selfCheck: JSON.parse(merge.self_check ?? 'null'),
+          selfCheck: JSON.parse(merge.selfCheck ?? 'null'),
           refusedAttempts: failedMerges.map((m) => {
-            const check: Partial<SelfCheckResult> = JSON.parse(m.self_check ?? '{}');
-            return { at: m.created_at, by: person(m.merged_by), residue: check.residue ?? [] };
+            const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');
+            return { at: m.createdAt, by: person(m.mergedBy), residue: check.residue ?? [] };
           }),
         }
       : null,

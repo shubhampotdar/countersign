@@ -25,7 +25,7 @@ function reviewerRows(
   rule: api.ImpactRule | null,
 ): api.ReviewerState[] {
   const latest = wf.reviewState(cr.id);
-  const headVersionId = wf.draft(cr.draft_id).head_version_id;
+  const headVersionId = wf.draft(cr.draftId).headVersionId;
   const ids = new Set(wf.db.reviewers.of(cr.id));
   for (const userId of latest.keys()) ids.add(userId);
   const ruleNeedsApprover = !!rule?.applies && rule.triggered.length > 0;
@@ -36,19 +36,19 @@ function reviewerRows(
       !!review &&
       review.state === 'approved' &&
       !review.dismissed &&
-      review.version_id !== headVersionId;
+      review.versionId !== headVersionId;
     let state: api.ReviewerState['state'] = 'pending';
     if (review) state = review.dismissed ? 'dismissed' : review.state;
     return {
-      user_id: userId,
+      userId,
       state,
-      at: review?.created_at ?? null,
+      at: review?.createdAt ?? null,
       body: review?.body ?? '',
       requiredByRule: ruleNeedsApprover && rule?.approver === userId,
-      version_number: review ? wf.version(review.version_id).number : null,
-      version_sha: review?.version_sha ?? null,
+      versionNumber: review ? wf.version(review.versionId).number : null,
+      versionSha: review?.versionSha ?? null,
       stale,
-      dismissed_reason: review?.dismissed_reason ?? null,
+      dismissedReason: review?.dismissedReason ?? null,
     };
   });
 }
@@ -59,11 +59,11 @@ function mergeRecord(wf: Workflow, crId: number): api.MergeRecord | null {
   if (!record) return null;
   return {
     id: record.id,
-    created_at: record.created_at,
-    merged_by: record.merged_by,
+    createdAt: record.createdAt,
+    mergedBy: record.mergedBy,
     writer: record.writer,
     notices: JSON.parse(record.notices ?? '[]'),
-    self_check: JSON.parse(record.self_check ?? 'null'),
+    selfCheck: JSON.parse(record.selfCheck ?? 'null'),
   };
 }
 
@@ -72,17 +72,17 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
   return [
     route(api.getChangeRequest, async ({ params }) => {
       const cr = wf.cr(params.id);
-      const draft = wf.draft(cr.draft_id);
-      const file = wf.file(cr.file_id);
-      const workspace = wf.workspace(cr.workspace_id);
+      const draft = wf.draft(cr.draftId);
+      const file = wf.file(cr.fileId);
+      const workspace = wf.workspace(cr.workspaceId);
       const isOpen = cr.status === 'open';
       const ruleNow = isOpen ? await wf.impactRule(cr.id) : null;
       const reviewers = reviewerRows(wf, cr, ruleNow);
       const { blockers, approvals, required, rule } = await wf.allBlockers(cr.id);
       const impact = await wf.crImpact(cr.id);
-      const head = wf.version(draft.head_version_id);
-      const base = wf.version(draft.base_version_id);
-      const main = wf.version(file.main_version_id);
+      const head = wf.version(draft.headVersionId);
+      const base = wf.version(draft.baseVersionId);
+      const main = wf.version(file.mainVersionId);
       const diff = await wf.compareVersions(base.id, head.id);
       let merge = { mainMoved: main.id !== base.id, conflicts: 0, mainVersionsSince: 0 };
       if (isOpen) {
@@ -101,7 +101,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         base: versionView(base),
         head: versionView(head),
         main: versionView(main),
-        mergedVersion: cr.merge_version_id ? versionView(wf.version(cr.merge_version_id)) : null,
+        mergedVersion: cr.mergeVersionId ? versionView(wf.version(cr.mergeVersionId)) : null,
         writerPlan: isOpen ? await wf.plannedWriter(cr.id) : null,
         interactions: isOpen && file.kind === 'xlsx' ? await wf.interactions(cr.id) : null,
         mergeRecord: mergeRecord(wf, cr.id),
@@ -112,7 +112,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         rule,
         impact,
         checks: wf.latestChecks(cr.id, head.id),
-        requireChecks: !!workspace.require_checks,
+        requireChecks: workspace.requireChecks,
         timeline: db.events.ofChangeRequest(cr.id).map(eventView),
         versions: db.versions.ofDraft(draft.id, 'oldest first').map(versionView),
         summary: diff.summary,
@@ -126,16 +126,16 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     // the Changes view: the diff between two versions of the draft (default: start -> head)
     route(api.getChangeRequestDiff, async ({ params, query }) => {
       const cr = wf.cr(params.id);
-      const draft = wf.draft(cr.draft_id);
-      const file = wf.file(cr.file_id);
-      const from = wf.version(query.from ?? draft.base_version_id);
-      const to = wf.version(query.to ?? draft.head_version_id);
-      if (from.file_id !== file.id || to.file_id !== file.id)
+      const draft = wf.draft(cr.draftId);
+      const file = wf.file(cr.fileId);
+      const from = wf.version(query.from ?? draft.baseVersionId);
+      const to = wf.version(query.to ?? draft.headVersionId);
+      if (from.fileId !== file.id || to.fileId !== file.id)
         throw new HttpError('invalid_request', 'Compare versions of this change request’s file.');
       const extra = {
         from: versionView(from),
         to: versionView(to),
-        threads: await threads(wf, log, cr.id, file.kind, draft.head_version_id),
+        threads: await threads(wf, log, cr.id, file.kind, draft.headVersionId),
         users: usersById(wf),
       };
       if (file.kind === 'docx') {
@@ -170,17 +170,17 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     // a standard Word redline (tracked changes) of a document change request
     route(api.downloadRedline, async ({ params }) => {
       const cr = wf.cr(params.id);
-      const file = wf.file(cr.file_id);
+      const file = wf.file(cr.fileId);
       if (file.kind !== 'docx')
         throw new HttpError('invalid_request', 'Redlines are for documents.');
-      const draft = wf.draft(cr.draft_id);
-      const base = wf.version(draft.base_version_id);
-      const head = wf.version(draft.head_version_id);
+      const draft = wf.draft(cr.draftId);
+      const base = wf.version(draft.baseVersionId);
+      const head = wf.version(draft.headVersionId);
       const redline = await redlineDocx(
         await wf.blobs.get(base.blob),
         await wf.blobs.get(head.blob),
-        wf.user(cr.author_id).name,
-        new Date(head.created_at),
+        wf.user(cr.authorId).name,
+        new Date(head.createdAt),
       );
       return new FileReply(
         redline,
@@ -199,9 +199,15 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       return evidence;
     }),
 
-    route(api.addComment, ({ params, body, actor }) =>
+    route(api.addComment, async ({ params, body, actor }) =>
       commentView(
-        wf.addComment(params.id, body.body, body.anchor ?? null, body.parentId ?? null, actor()),
+        await wf.addComment(
+          params.id,
+          body.body,
+          body.anchor ?? null,
+          body.parentId ?? null,
+          actor(),
+        ),
       ),
     ),
 
@@ -231,7 +237,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       const crId = params.id;
       const chosen = body.resolutions;
       const plan = await wf.computeMerge(crId, chosen);
-      const isWorkbook = wf.file(wf.cr(crId).file_id).kind === 'xlsx';
+      const isWorkbook = wf.file(wf.cr(crId).fileId).kind === 'xlsx';
       return {
         mainMoved: plan.mainMoved,
         conflicts: plan.conflicts,

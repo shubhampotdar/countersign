@@ -5,8 +5,8 @@
 import type { Connection } from '../connection';
 
 export interface DiffSummaryRow {
-  a_blob: string;
-  b_blob: string;
+  aBlob: string;
+  bBlob: string;
   /** the version of the diff engine's counting; summaries from another are ignored */
   engine: string;
   /** JSON diff counts */
@@ -34,8 +34,8 @@ export class DiffSummaries {
   put(row: DiffSummaryRow): void {
     this.sql.run(
       'INSERT OR IGNORE INTO diff_summaries (a_blob, b_blob, engine, counts, summary) VALUES (?,?,?,?,?)',
-      row.a_blob,
-      row.b_blob,
+      row.aBlob,
+      row.bBlob,
       row.engine,
       row.counts,
       row.summary,

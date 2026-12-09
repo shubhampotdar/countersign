@@ -4,21 +4,17 @@
  * every uploaded file goes through before it is stored.
  */
 import { engineFor, type FileKind, kindFromName } from '../../engine';
-import { HttpError, messageOf } from '../errors';
+import { HttpError, unreadableFile } from '../errors';
 import type { WorkspaceSettingsBody } from '../../shared/api/workspaces';
 import type { FileRow } from '../db/tables/files';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import type { WorkflowCore } from './core';
 
-/** Every .xlsx and .docx file is a zip archive, which starts with these bytes. */
-const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
-
 export const UNSUPPORTED_TYPE = 'Only .xlsx workbooks and .docx documents are supported.';
 
-/** True when the bytes start like a zip archive (every modern Office file does). */
-export function looksLikeOfficeFile(buf: Buffer): boolean {
-  return buf.length >= ZIP_MAGIC.length && buf.subarray(0, ZIP_MAGIC.length).equals(ZIP_MAGIC);
-}
+/** A file the engine failed on without saying why. */
+export const UNREADABLE =
+  'This file could not be read. It may be damaged: open it in Office, save it again and upload the saved copy.';
 
 /**
  * Refuse anything that is not a readable file of `kind`: a different type
@@ -37,15 +33,10 @@ export async function validateUpload(kind: FileKind, buf: Buffer, name?: string)
       );
     }
   }
-  if (!looksLikeOfficeFile(buf))
-    throw new HttpError(
-      'invalid_request',
-      'This file is not a modern Office file (.xlsx/.docx). Password-protected files and old .xls/.doc files are not supported.',
-    );
   try {
     await engineFor(kind).parse(buf);
   } catch (e) {
-    throw new HttpError('invalid_request', `Could not read this file: ${messageOf(e)}`);
+    throw unreadableFile(e, UNREADABLE);
   }
 }
 
@@ -64,12 +55,6 @@ export function createWorkspace(
   return core.records.workspace(id);
 }
 
-/** A boolean setting as stored (0/1); undefined keeps the stored value. */
-function toFlag(value: boolean | undefined, stored: number): number {
-  if (value === undefined) return stored;
-  return value ? 1 : 0;
-}
-
 /**
  * Change the merge rules of a workspace. Fields left undefined keep their
  * value; the contract has already checked the ranges.
@@ -83,14 +68,14 @@ export function updateWorkspaceSettings(
   const current = records.workspace(id);
   if (settings.impactApprover) records.user(settings.impactApprover);
   db.workspaces.setRules(id, {
-    required_approvals: settings.requiredApprovals ?? current.required_approvals,
-    require_checks: toFlag(settings.requireChecks, current.require_checks),
-    dismiss_stale_approvals: toFlag(settings.dismissStale, current.dismiss_stale_approvals),
+    requiredApprovals: settings.requiredApprovals ?? current.requiredApprovals,
+    requireChecks: settings.requireChecks ?? current.requireChecks,
+    dismissStaleApprovals: settings.dismissStaleApprovals ?? current.dismissStaleApprovals,
     // 0 and null both turn the rule off
-    impact_bps: settings.impactBps === undefined ? current.impact_bps : settings.impactBps || null,
-    impact_approver:
+    impactBps: settings.impactBps === undefined ? current.impactBps : settings.impactBps || null,
+    impactApprover:
       settings.impactApprover === undefined
-        ? current.impact_approver
+        ? current.impactApprover
         : settings.impactApprover || null,
   });
   return records.workspace(id);
@@ -116,15 +101,15 @@ export async function addFile(
   return db.tx(() => {
     const fileId = db.files.insert({ workspaceId, name, kind, createdBy: actor });
     const versionId = db.versions.insert({
-      file_id: fileId,
-      draft_id: null,
+      fileId,
+      draftId: null,
       number: 1,
       blob,
       size: buf.length,
       message,
-      author_id: actor,
+      authorId: actor,
       source: 'initial',
-      original_name: name,
+      originalName: name,
     });
     db.files.setMainVersion(fileId, versionId);
     records.event(

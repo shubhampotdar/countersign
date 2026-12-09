@@ -4,6 +4,7 @@
  * is adopted as it is, a failed migration leaves nothing behind, and a
  * database from a newer server is refused rather than damaged.
  */
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -46,6 +47,35 @@ function proofOfConceptDatabase(file: string): void {
   sql.close();
 }
 
+const people: Migration = {
+  version: 1,
+  name: 'people',
+  up: `
+    CREATE TABLE users (id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK (role IN ('admin', 'member')));
+    CREATE TABLE sessions (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE);
+    CREATE TABLE reviews (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id));`,
+};
+const rebuild = (copy: string): Migration => ({
+  version: 2,
+  name: 'a third instance role',
+  foreignKeys: 'off',
+  up: `
+    CREATE TABLE users_new (id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK (role IN ('admin', 'member', 'auditor')));
+    INSERT INTO users_new ${copy};
+    DROP TABLE users;
+    ALTER TABLE users_new RENAME TO users;`,
+});
+
+/** A database of people, with sessions and reviews pointing at them. */
+function seeded(): Connection {
+  const sql = new Connection(databaseFile());
+  migrate(sql, [people]);
+  sql.exec(
+    "INSERT INTO users VALUES ('priya', 'admin'); INSERT INTO sessions (user_id) VALUES ('priya'), ('priya'); INSERT INTO reviews (user_id) VALUES ('priya');",
+  );
+  return sql;
+}
+
 describe('migrations', () => {
   it('gives a new database every migration, and a second start applies none', () => {
     const file = databaseFile();
@@ -69,6 +99,18 @@ describe('migrations', () => {
     const sql = new Connection(file);
     expect(recorded(sql)).toEqual(MIGRATIONS.map((m) => m.version));
     sql.close();
+  });
+
+  it('gives the people of an older database a profile without an account', () => {
+    const file = databaseFile();
+    proofOfConceptDatabase(file);
+    const db = Db.open(file);
+    expect(db.users.account('ana')).toMatchObject({ email: null, role: 'member' });
+    expect(db.users.account('ana')?.createdAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    expect(db.users.passwordHash('ana')).toBeNull();
+    // so the first administrator is still to be made
+    expect(db.users.countAccounts()).toBe(0);
+    db.close();
   });
 
   it('refuses a database from an early preview it cannot upgrade', () => {
@@ -108,9 +150,77 @@ describe('migrations', () => {
     );
   });
 
+  it('opens one new data folder from several processes at once', async () => {
+    const file = databaseFile();
+    const at = String(Date.now() + 1500);
+    const script = path.resolve('tests/server/fixtures/open-database.ts');
+    const outputs = await Promise.all(
+      Array.from(
+        { length: 4 },
+        () =>
+          new Promise<string>((resolve) => {
+            const child = spawn(
+              process.execPath,
+              ['--disable-warning=ExperimentalWarning', '--import', 'tsx', script, file, at],
+              { cwd: process.cwd() },
+            );
+            let out = '';
+            child.stdout.on('data', (b: Buffer) => (out += b.toString()));
+            child.stderr.on('data', (b: Buffer) => (out += b.toString()));
+            child.on('close', () => resolve(out.trim()));
+          }),
+      ),
+    );
+    expect(outputs).toEqual(['OK', 'OK', 'OK', 'OK']);
+    const sql = new Connection(file);
+    expect(recorded(sql)).toEqual(MIGRATIONS.map((m) => m.version));
+    sql.close();
+  }, 20_000);
+
+  it('numbers the migrations 1 to n, each once', () => {
+    expect(MIGRATIONS.map((m) => m.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
+  });
+
+  it('refuses a database whose migration of a number had another name', () => {
+    const file = databaseFile();
+    const sql = new Connection(file);
+    migrate(sql, MIGRATIONS);
+    sql.run("UPDATE schema_migrations SET name = 'something else' WHERE version = 2");
+    sql.close();
+    expect(() => Db.open(file)).toThrow(
+      /migration 2 was recorded as “something else”, but this version of Countersign knows it as “accounts, sessions, tokens, invitations and members”/,
+    );
+  });
+
+  describe('rebuilding a table', () => {
+    it('keeps the rows that point at it, with foreign keys off while it runs', () => {
+      const sql = seeded();
+      expect(migrate(sql, [people, rebuild('SELECT id, role FROM users')])).toEqual([2]);
+      expect(
+        ['users', 'sessions', 'reviews'].map((t) => sql.scalar(`SELECT COUNT(*) FROM ${t}`)),
+      ).toEqual([1, 2, 1]);
+      sql.run("INSERT INTO users VALUES ('audrey', 'auditor')");
+      // and foreign keys are on again afterwards
+      expect(sql.scalar('PRAGMA foreign_keys')).toBe(1);
+      expect(() => sql.run("INSERT INTO sessions (user_id) VALUES ('nobody')")).toThrow();
+      sql.close();
+    });
+
+    it('applies nothing when the rebuilt table leaves a reference to nothing', () => {
+      const sql = seeded();
+      expect(() =>
+        migrate(sql, [people, rebuild("SELECT 'someone else', role FROM users")]),
+      ).toThrow(/Migration 2 \(a third instance role\) failed; nothing of it was applied/);
+      expect(sql.scalar("SELECT COUNT(*) FROM users WHERE id = 'priya'")).toBe(1);
+      expect(recorded(sql)).toEqual([1]);
+      expect(sql.scalar('PRAGMA foreign_keys')).toBe(1);
+      sql.close();
+    });
+  });
+
   it('turns on WAL and foreign keys', () => {
     const sql = new Connection(databaseFile());
-    expect(sql.get<{ journal_mode: string }>('PRAGMA journal_mode')?.journal_mode).toBe('wal');
+    expect(sql.get<{ journalMode: string }>('PRAGMA journal_mode')?.journalMode).toBe('wal');
     expect(sql.scalar('PRAGMA foreign_keys')).toBe(1);
     sql.close();
   });

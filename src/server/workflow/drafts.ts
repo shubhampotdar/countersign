@@ -13,7 +13,7 @@ import {
 import type { DraftRow } from '../db/tables/drafts';
 import type { EventScope } from '../db/tables/events';
 import type { VersionRow, WriteMode } from '../db/tables/versions';
-import { HttpError, messageOf } from '../errors';
+import { engineRefusal, HttpError, messageOf } from '../errors';
 import { plural } from '../text';
 import { runChecks } from './checks';
 import type { WorkflowCore } from './core';
@@ -35,10 +35,10 @@ export function startDraft(
   const { db, records } = core;
   const file = records.file(fileId);
   const draftName = name.trim() || 'Untitled draft';
-  let base = file.main_version_id;
+  let base = file.mainVersionId;
   if (baseVersionId !== undefined) {
     const v = records.version(baseVersionId);
-    if (v.file_id !== fileId || v.draft_id)
+    if (v.fileId !== fileId || v.draftId)
       throw new HttpError('invalid_request', 'A draft can only start from a version of Main.');
     base = v.id;
   }
@@ -46,7 +46,7 @@ export function startDraft(
   records.event(
     'draft.started',
     actor,
-    { workspace: file.workspace_id, file: fileId },
+    { workspace: file.workspaceId, file: fileId },
     { draftId: id, name: draftName },
   );
   return records.draft(id);
@@ -66,35 +66,35 @@ export async function addDraftVersion(
   const draft = records.draft(draftId);
   if (draft.status !== 'active')
     throw new HttpError('conflict', 'This draft has already been merged or closed.');
-  const file = records.file(draft.file_id);
+  const file = records.file(draft.fileId);
   await validateUpload(file.kind, buf, originalName);
   const blob = await blobs.put(buf);
-  const head = records.version(draft.head_version_id);
+  const head = records.version(draft.headVersionId);
   if (head.blob === blob)
     throw new HttpError('conflict', 'This file is identical to the latest version of the draft.');
   const number = db.versions.nextDraftNumber(draftId);
   const cr = records.openCrForDraft(draftId);
   const version = db.tx(() => {
     const id = db.versions.insert({
-      file_id: file.id,
-      draft_id: draftId,
+      fileId: file.id,
+      draftId,
       number,
       blob,
       size: buf.length,
-      parent_id: head.id,
+      parentId: head.id,
       message: message.trim() || `Version ${number}`,
-      author_id: actor,
+      authorId: actor,
       source,
-      original_name: originalName ?? null,
-      write_mode: write?.writer ?? 'upload',
+      originalName: originalName ?? null,
+      writeMode: write?.writer ?? 'upload',
       notices: JSON.stringify(write?.notices ?? []),
     });
     db.drafts.setHead(draftId, id);
     if (cr) {
       db.changeRequests.touch(cr.id);
-      const scope = { workspace: file.workspace_id, file: file.id, cr: cr.id };
+      const scope = { workspace: file.workspaceId, file: file.id, cr: cr.id };
       records.event('cr.version_added', actor, scope, { versionId: id, number, message, source });
-      if (records.workspace(file.workspace_id).dismiss_stale_approvals)
+      if (records.workspace(file.workspaceId).dismissStaleApprovals)
         dismissApprovals(core, cr.id, scope, number);
     }
     return records.version(id);
@@ -131,20 +131,21 @@ export async function editDraft(
 ): Promise<VersionRow> {
   const { records, blobs } = core;
   const draft = records.draft(draftId);
-  const file = records.file(draft.file_id);
+  const file = records.file(draft.fileId);
   if (file.kind !== 'xlsx')
     throw new HttpError(
       'invalid_request',
       'The in-browser editor currently supports workbooks only.',
     );
   if (!edits.length) throw new HttpError('invalid_request', 'No edits to save.');
-  const buf = await blobs.get(records.version(draft.head_version_id).blob);
+  const buf = await blobs.get(records.version(draft.headVersionId).blob);
   let written: Awaited<ReturnType<typeof applyEditsDetailed>>;
   try {
     written = await applyEditsDetailed(buf, edits);
   } catch (e) {
-    // the edits name a sheet or cell that does not exist, or a formula that cannot be parsed
-    throw new HttpError('invalid_request', messageOf(e));
+    // the edits name a sheet or cell that does not exist, or a formula that cannot be parsed;
+    // their wording quotes only what the person typed
+    throw engineRefusal(e) ?? new HttpError('invalid_request', messageOf(e));
   }
   return addDraftVersion(
     core,
@@ -168,10 +169,24 @@ export async function editDocDraft(
 ): Promise<VersionRow> {
   const { records, blobs } = core;
   const draft = records.draft(draftId);
-  const file = records.file(draft.file_id);
+  const file = records.file(draft.fileId);
   if (file.kind !== 'docx') throw new HttpError('invalid_request', 'Not a document.');
-  const buf = await blobs.get(records.version(draft.head_version_id).blob);
-  const written = await applyParagraphEdits(buf, blocks);
+  const buf = await blobs.get(records.version(draft.headVersionId).blob);
+  let written: Buffer;
+  try {
+    written = await applyParagraphEdits(buf, blocks);
+  } catch (e) {
+    // a paragraph the document does not have, or a table; anything else may quote the document
+    throw (
+      engineRefusal(e) ??
+      new HttpError(
+        'invalid_request',
+        'The edits could not be applied to the document.',
+        {},
+        { cause: e },
+      )
+    );
+  }
   return addDraftVersion(
     core,
     draftId,
@@ -188,11 +203,11 @@ export function closeDraft(core: WorkflowCore, draftId: number, actor: string): 
   if (records.openCrForDraft(draftId))
     throw new HttpError('conflict', 'Close the change request first.');
   db.drafts.setStatus(draftId, 'closed');
-  const file = records.file(draft.file_id);
+  const file = records.file(draft.fileId);
   records.event(
     'draft.closed',
     actor,
-    { workspace: file.workspace_id, file: file.id },
+    { workspace: file.workspaceId, file: file.id },
     { draftId, name: draft.name },
   );
 }

@@ -91,10 +91,15 @@ native module to compile. The database is in `data/countersign.db` (`COUNTERSIGN
 folder; see [configuration](configuration.md)). It runs in WAL mode, so readers do not wait for the
 writer, with foreign keys on and a busy timeout of five seconds.
 
-**Migrations** ([`src/server/db/migrate.ts`](../src/server/db/migrate.ts)) are numbered and applied
-in order when the server starts, each in one transaction, and recorded in `schema_migrations`. They
-only move forward: a migration is never edited once released, and a database that a newer version
-has upgraded is refused rather than changed. Migration 1 is the schema of the proof of concept
+**Migrations** ([`src/server/db/migrate.ts`](../src/server/db/migrate.ts)) are numbered 1 to n and
+applied in order when the server starts, each in one `BEGIN IMMEDIATE` transaction, and recorded by
+number and name in `schema_migrations`. Taking the write lock first, and checking inside it whether
+the migration is recorded, lets two processes open one data folder at once: the second waits and
+then finds the work done. A migration that rebuilds a table (create, copy, drop, rename: how SQLite
+changes a `CHECK` or a column) sets `foreignKeys: 'off'`; foreign keys are then off while it runs
+and `PRAGMA foreign_key_check` must find nothing before it commits. Migrations only move forward: a
+migration is never edited once released, and a database that a newer version (or a build whose
+migration of the same number has another name) has upgraded is refused rather than changed. Migration 1 is the schema of the proof of concept
 exactly, so a database it made (schema version 2) is adopted as it is.
 
 **File contents** are stored by the SHA-256 of their bytes (`data/blobs/ab/cdef...`). The database
@@ -192,12 +197,13 @@ Rules worth knowing:
 **One contract.** [`src/shared/api/`](../src/shared/api) holds a zod schema for every endpoint: its
 method and path, its parameters, query, body, uploaded files and response. Its
 [README](../src/shared/api/README.md) explains the conventions. The server validates every request
-against it before a handler runs, and in tests validates every response too; the web app uses the
-same schemas' types, so a change to the API is a change to one file that both sides must then
+against it before a handler runs, and in tests validates every response too, refusing any field the
+schema does not declare (so a hash or an address cannot reach a client unnoticed); the web app uses
+the same schemas' types, so a change to the API is a change to one file that both sides must then
 satisfy.
 
 **Routes as data.** [`src/server/api/`](../src/server/api) has one module per record type
-(`workspaces.ts`, `files.ts`, `drafts.ts`, `versions.ts`, `change-requests.ts`), each a list of
+(`workspaces.ts`, `files.ts`, `identity.ts`, `tokens.ts`, `invitations.ts`, ...), each a list of
 `route(endpoint, handler)` pairs. A handler receives its parameters, query and body already parsed
 and typed by the endpoint's schemas, and returns the response, or a `FileReply` for a download.
 [`route.ts`](../src/server/api/route.ts) mounts the list on Express, refusing two routes for the same
@@ -215,8 +221,58 @@ request id, so a person can quote the id and the operator find the line.
 made it, the route's pattern (never the URL), the status and the time taken.
 [Configuration](configuration.md#the-log) lists the fields.
 
-There is no authentication. The web app sends the person picked in its header as `x-user-id`, and
-the server acts as that person. This is a demo convenience, listed in [limitations](limitations.md).
+## Identity
+
+[`src/server/auth/`](../src/server/auth) decides who is making each request; the route layer asks it
+before reading anything else of the request, an upload included.
+
+**Who is asking**, in this order: an API token in `Authorization: Bearer csk_<id>_<secret>`; the
+session cookie; in demo mode only, the demo's visitor; otherwise nobody. Each endpoint in the
+contract declares its access: `public`, `user` (a person, by session or by a token whose scope
+covers the method: `read` for GET, `write` for everything) or `session` (a person in a browser;
+tokens are refused, so a leaked token cannot make more tokens, end sessions or change a password).
+What a person may then do in a workspace is the policy's, which roles will add.
+
+**Accounts.** A fresh installation has none; `GET /api/instance` says `setupRequired` and the setup
+page creates the first administrator. There is no open sign-up: after that, accounts come from
+invitations or from an operator (`countersign user create`). Passwords are hashed with scrypt
+(N = 2^17, r = 8, p = 1, a salt per password), the parameters stored with each hash so a later
+increase rehashes at the next sign-in; at most two hashes run at once. A wrong address and a wrong
+password get the same answer and take the same time.
+
+**Sessions.** Signing in sets an opaque 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie,
+`Secure` and named `__Host-countersign_session` when the app is served over HTTPS. The database
+keeps only the token's SHA-256. A session ends after 14 days unused or 30 days in all
+(configurable), when its person signs out or ends it from their list, and, for every other session,
+when their password changes. Every sign-in starts a new token. Ended sessions are deleted hourly.
+
+**API tokens** (`csk_<id>_<secret>`) are shown once, stored as hashes, and carry a scope, an optional
+expiry and the time they were last used. A token acts as its owner, never with more access.
+
+**Other sites.** A request that changes something and carries no API token must come from the app
+itself: `Sec-Fetch-Site: same-origin`, or, from a browser too old to send that, an `Origin` equal to
+`COUNTERSIGN_BASE_URL` (or the request's own origin when that is unset). A request with neither
+header is not from a browser and is let through: no other site can make it on a person's behalf.
+CORS stays off.
+
+**Limits on attempts** are counted in memory per network address and per account: failed sign-ins
+(10 per account and 30 per address in 15 minutes), setup, password checks, reset and invitation
+links, invitations sent. Over a limit the answer is 429 with `Retry-After`.
+
+**Links.** Invitations (seven days) and password resets (24 hours) are links whose token follows a
+`#`, so it never reaches a server log or a `Referer`; each works once. Without email the link is
+given to the inviter, or printed by `countersign user reset-password` for the operator to pass on.
+
+**Demo mode** (`COUNTERSIGN_DEMO=true`, set by `npm start`, `npm run dev` and the hosted demo)
+needs no sign-in. A request without a session acts as the first sample person (a person with no
+password), and `POST /api/demo/sign-in {"userId"}` gives the browser a session as another one, which
+is how the menu of people works and how scripts and the browser suite become a sample person. Setup,
+password sign-in, password changes and resets, invitations, API tokens and session lists answer 403
+in the demo, and the demo's routes (`src/server/demo/`) are mounted only in it. Demo sign-in never
+becomes a person who has a password.
+
+**Operator commands** ([`src/server/cli.ts`](../src/server/cli.ts)): `countersign serve`, `migrate`
+and `user list | create | reset-password | set-role`, reading the same settings as the server.
 
 ## Caching
 
@@ -235,7 +291,9 @@ Files are emailed to lenders and counterparties and come back edited.
 [`copies.ts`](../src/server/workflow/copies.ts) handles both directions. Every download is stamped
 with the version it came from (file, version, label, the SHA-256 of the stored bytes, who downloaded
 it and when), in a custom document property (`docProps/custom.xml`, written by
-[`engine/stamp.ts`](../src/engine/stamp.ts)). An uploaded copy is placed on the version its stamp
+[`engine/stamp.ts`](../src/engine/stamp.ts)), signed with an HMAC under the installation's own key
+(kept in the `instance_keys` table, made on first use). A returned copy's stamp is reported as
+`verified` only when its HMAC matches, so an edited or forged stamp shows as unverified. An uploaded copy is placed on the version its stamp
 names, but only if that version belongs to this file and still has the same bytes. Without a valid
 stamp, the copy is compared with every stored version of the file and placed on the most similar one,
 and the page says it is a guess and how similar. Either way it can be opened as a draft from that
@@ -291,14 +349,17 @@ src/engine/        file engines: parse, diff, merge, write, recalculate, checks 
   docx/            documents
   common/          alignment and helpers both engines use
   checks/          check definitions
-src/server/        Express server: index.ts starts it, app.ts builds it, config.ts reads settings
+src/server/        Express server: serve.ts runs it, app.ts builds it, config.ts reads settings,
+                   cli.ts has the operator commands
   api/             the route table, one module per record type
+  auth/            who is asking: passwords, sessions, API tokens, invitations, limits, the cross-site check
   workflow/        the rules: drafts, change requests, reviews, merge, history
   db/              the database: connection, migrations, one module per table
   blobs/           where file contents live
-  demo/            the demo's sample files and sample edits
+  demo/            the demo's routes: becoming a sample person, sample files and sample edits
 src/web/           React app (pages, components)
 src/shared/        the API contract (api/) and names both sides display
+src/cli/bin.ts     the countersign command (npm run countersign -- <command>)
 tests/             unit and integration tests (Vitest), one folder per area: engine/, server/, web/
 scripts/           seed data, start, the browser test suite, developer tools
 examples/          sample files to upload in the demo (see development.md)

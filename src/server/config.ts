@@ -5,6 +5,7 @@
  * which may be a secret). Every setting is documented in
  * docs/configuration.md and .env.example, and a test keeps the three in step.
  */
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { z } from 'zod';
 import { DATABASE_FILE } from './db';
@@ -13,6 +14,7 @@ const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
 const MEGABYTE = 1024 * 1024;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const Port = z
   .string()
@@ -26,23 +28,67 @@ const Port = z
       .max(65535, 'must be a port number from 1 to 65535'),
   );
 
+// nine digits at most, so the number is exact before its range is checked
 const WholeNumber = (min: number, max: number) =>
   z
     .string()
-    .regex(/^\d+$/, `must be a whole number from ${min} to ${max}`)
+    .regex(/^\d{1,9}$/, `must be a whole number from ${min} to ${max}`)
     .transform(Number)
     .pipe(z.number().int().min(min, `must be at least ${min}`).max(max, `must be at most ${max}`));
 
+const Flag = z
+  .enum(['true', 'false'], 'must be true or false')
+  .transform((value) => value === 'true');
+
+function noQueryOrHash(url: URL): boolean {
+  return !url.search && !url.hash;
+}
+
+/** A folder or file path: not empty, and not only spaces (a quoting slip in a compose file). */
+const PathSetting = (fallback: string) =>
+  z
+    .string()
+    .refine((value) => value.trim() !== '', 'must not be blank')
+    .default(fallback);
+
+/** A label of a host name: letters, digits and hyphens, not starting or ending with a hyphen. */
+const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+
+/** The address to listen on: an IP address, or a host name such as localhost. */
+const Host = z
+  .string()
+  .refine(
+    (host) =>
+      isIP(host) !== 0 ||
+      (host.length <= 253 && host.split('.').every((label) => LABEL.test(label))),
+    'must be a host name or an IP address, such as 127.0.0.1 or 0.0.0.0',
+  );
+
+/** The address people open the app at, as http(s)://host[:port][/path], without a trailing slash. */
+const BaseUrl = z
+  .url({ protocol: /^https?$/, error: 'must be a web address starting with http:// or https://' })
+  // zod checks this even when the value is not a URL, which the check before has said already
+  .refine(
+    (url) => !URL.canParse(url) || noQueryOrHash(new URL(url)),
+    'must not have a query or a #',
+  )
+  .transform((url) => url.replace(/\/+$/, ''));
+
 /** Every setting, by its variable name. Defaults are what an unset variable means. */
 const Settings = z.object({
-  COUNTERSIGN_DATA: z.string().min(1, 'must not be empty').default('data'),
+  COUNTERSIGN_DATA: PathSetting('data'),
   COUNTERSIGN_PORT: Port.default(4300),
-  COUNTERSIGN_HOST: z.string().min(1, 'must not be empty').optional(),
+  COUNTERSIGN_HOST: Host.optional(),
   COUNTERSIGN_LOG_LEVEL: z
     .enum(LOG_LEVELS, `must be one of ${LOG_LEVELS.join(', ')}`)
     .default('info'),
-  COUNTERSIGN_DIST: z.string().min(1, 'must not be empty').default('dist/web'),
+  COUNTERSIGN_DIST: PathSetting('dist/web'),
   COUNTERSIGN_MAX_UPLOAD_MB: WholeNumber(1, 2048).default(100),
+  COUNTERSIGN_BASE_URL: BaseUrl.optional(),
+  COUNTERSIGN_TRUST_PROXY: WholeNumber(0, 10).default(0),
+  COUNTERSIGN_SESSION_IDLE_DAYS: WholeNumber(1, 365).default(14),
+  COUNTERSIGN_SESSION_MAX_DAYS: WholeNumber(1, 365).default(30),
+  COUNTERSIGN_DEMO: Flag.default(false),
 });
 
 /** The names of every setting, for the documentation test. */
@@ -60,6 +106,16 @@ export interface Config {
   /** the built web app */
   webDir: string;
   maxUploadBytes: number;
+  /** where people open the app, for links and secure cookies; undefined: taken from each request */
+  baseUrl: string | undefined;
+  /** how many reverse proxies in front of the server to believe about the client's address */
+  trustProxy: number;
+  /** a session ends after this long unused... */
+  sessionIdleMs: number;
+  /** ...or this long after sign-in, whichever comes first */
+  sessionMaxMs: number;
+  /** the sample data, signed in as a sample person without a password (D9) */
+  demo: boolean;
 }
 
 /** A setting has a bad value; the message names each one and what it must be. */
@@ -78,17 +134,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     // an empty variable is how a compose file or .env leaves a setting unset
     if (value !== undefined && value !== '') given[name] = value;
   }
-  if (given.COUNTERSIGN_PORT === undefined && env.PORT) given.COUNTERSIGN_PORT = env.PORT;
+  // a problem with the port names the variable it came from
+  const portVariable =
+    given.COUNTERSIGN_PORT === undefined && env.PORT ? 'PORT' : 'COUNTERSIGN_PORT';
+  if (portVariable === 'PORT') given.COUNTERSIGN_PORT = String(env.PORT);
   const parsed = Settings.safeParse(given);
   if (!parsed.success) {
-    const problems = parsed.error.issues.map(
-      (issue) => `${String(issue.path[0])} ${issue.message}.`,
-    );
+    const problems = parsed.error.issues.map((issue) => {
+      const name = String(issue.path[0]);
+      return `${name === 'COUNTERSIGN_PORT' ? portVariable : name} ${issue.message}.`;
+    });
     throw new ConfigError(
       `The server cannot start: ${problems.join(' ')} See docs/configuration.md.`,
     );
   }
   const s = parsed.data;
+  if (s.COUNTERSIGN_SESSION_IDLE_DAYS > s.COUNTERSIGN_SESSION_MAX_DAYS)
+    throw new ConfigError(
+      'The server cannot start: COUNTERSIGN_SESSION_IDLE_DAYS must not be more than COUNTERSIGN_SESSION_MAX_DAYS. See docs/configuration.md.',
+    );
   const dataDir = path.resolve(cwd, s.COUNTERSIGN_DATA);
   return {
     dataDir,
@@ -99,6 +163,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     logLevel: s.COUNTERSIGN_LOG_LEVEL,
     webDir: path.resolve(cwd, s.COUNTERSIGN_DIST),
     maxUploadBytes: s.COUNTERSIGN_MAX_UPLOAD_MB * MEGABYTE,
+    baseUrl: s.COUNTERSIGN_BASE_URL,
+    trustProxy: s.COUNTERSIGN_TRUST_PROXY,
+    sessionIdleMs: s.COUNTERSIGN_SESSION_IDLE_DAYS * DAY_MS,
+    sessionMaxMs: s.COUNTERSIGN_SESSION_MAX_DAYS * DAY_MS,
+    demo: s.COUNTERSIGN_DEMO,
   };
 }
 

@@ -5,13 +5,13 @@ import { timestamp } from '../time';
 
 export interface FileRow {
   id: number;
-  workspace_id: number;
+  workspaceId: number;
   name: string;
   kind: FileKind;
-  created_by: string;
-  created_at: string;
+  createdBy: string;
+  createdAt: string;
   /** set in the same transaction that inserts the file, so never null when read */
-  main_version_id: number;
+  mainVersionId: number;
 }
 
 export class Files {

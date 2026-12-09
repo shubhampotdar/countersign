@@ -60,7 +60,7 @@ export const NotificationPreferences = z.object({
 });
 export type NotificationPreferences = z.infer<typeof NotificationPreferences>;
 
-export const UpdateNotificationPreferencesBody = z.object({
+export const UpdateNotificationPreferencesBody = z.strictObject({
   email: z.partialRecord(NotificationType, z.boolean()),
 });
 export type UpdateNotificationPreferencesBody = z.infer<typeof UpdateNotificationPreferencesBody>;
@@ -90,7 +90,7 @@ export const markNotification = endpoint({
   summary: 'Mark a notification read or unread',
   access: 'user',
   params: z.object({ id: IdParam }),
-  body: z.object({ read: z.boolean() }),
+  body: z.strictObject({ read: z.boolean() }),
   response: Notification,
 });
 

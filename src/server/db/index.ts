@@ -7,6 +7,7 @@
 import { Connection } from './connection';
 import { migrate } from './migrate';
 import { MIGRATIONS } from './migrations';
+import { ApiTokens } from './tables/api-tokens';
 import { ChangeRequests, Reviewers } from './tables/change-requests';
 import { CheckRuns } from './tables/check-runs';
 import { Comments } from './tables/comments';
@@ -14,9 +15,14 @@ import { DiffSummaries } from './tables/diff-summaries';
 import { Drafts } from './tables/drafts';
 import { Events } from './tables/events';
 import { Files } from './tables/files';
+import { InstanceKeys } from './tables/instance-keys';
+import { Invitations } from './tables/invitations';
 import { KeyOutputs } from './tables/key-outputs';
+import { Members } from './tables/members';
 import { Merges } from './tables/merges';
+import { PasswordResets } from './tables/password-resets';
 import { Reviews } from './tables/reviews';
+import { Sessions } from './tables/sessions';
 import { Users } from './tables/users';
 import { Versions } from './tables/versions';
 import { Workspaces } from './tables/workspaces';
@@ -40,9 +46,21 @@ export class Db {
   readonly merges: Merges;
   readonly keyOutputs: KeyOutputs;
   readonly diffSummaries: DiffSummaries;
+  readonly sessions: Sessions;
+  readonly apiTokens: ApiTokens;
+  readonly passwordResets: PasswordResets;
+  readonly members: Members;
+  readonly invitations: Invitations;
+  readonly instanceKeys: InstanceKeys;
 
   private constructor(private readonly sql: Connection) {
     this.users = new Users(sql);
+    this.sessions = new Sessions(sql);
+    this.apiTokens = new ApiTokens(sql);
+    this.passwordResets = new PasswordResets(sql);
+    this.members = new Members(sql);
+    this.invitations = new Invitations(sql);
+    this.instanceKeys = new InstanceKeys(sql);
     this.workspaces = new Workspaces(sql);
     this.files = new Files(sql);
     this.drafts = new Drafts(sql);
@@ -61,11 +79,13 @@ export class Db {
   /**
    * Open (or create) a database and bring its schema up to date. `file` is a
    * path, or `:memory:` for one that lives as long as the object (tests).
+   * `migrated` is told which migrations were applied, if any.
    */
-  static open(file: string): Db {
+  static open(file: string, migrated?: (versions: number[]) => void): Db {
     const sql = new Connection(file);
     try {
-      migrate(sql, MIGRATIONS);
+      const applied = migrate(sql, MIGRATIONS);
+      migrated?.(applied);
     } catch (e) {
       sql.close();
       throw e;

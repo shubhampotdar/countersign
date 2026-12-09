@@ -32,8 +32,6 @@ function describe(issue: z.core.$ZodIssue): string {
         : `must be ${TYPE_WORDS[issue.expected] ?? issue.expected}`;
     case 'invalid_value':
       return `must be one of: ${issue.values.map(String).join(', ')}`;
-    case 'unrecognized_keys':
-      return `has fields this request does not take: ${issue.keys.join(', ')}`;
     case 'invalid_union':
       return 'is not one of the accepted forms';
     default:
@@ -42,12 +40,17 @@ function describe(issue: z.core.$ZodIssue): string {
   }
 }
 
-/** One entry per issue, with the dotted path of the field (`reviewers.0`). */
+/** One entry per issue, with the dotted path of the field (`reviewers.0`); one per field a request does not take. */
 export function fieldIssues(error: z.ZodError): FieldIssue[] {
-  return error.issues.map((issue) => ({
-    path: issue.path.map(String).join('.'),
-    message: describe(issue),
-  }));
+  return error.issues.flatMap((issue) => {
+    const at = issue.path.map(String);
+    if (issue.code === 'unrecognized_keys')
+      return issue.keys.map((key) => ({
+        path: [...at, key].join('.'),
+        message: 'is not a field of this request',
+      }));
+    return [{ path: at.join('.'), message: describe(issue) }];
+  });
 }
 
 /** One sentence for a person: the first problem, naming its field. */

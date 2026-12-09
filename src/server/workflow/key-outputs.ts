@@ -41,7 +41,7 @@ function anchorOf(o: KeyOutputRow): OutputAnchor {
 
 /** The workbook model a key output's stored coordinates refer to. */
 function anchorModel(core: WorkflowCore, o: KeyOutputRow): Promise<WorkbookModel> {
-  return core.models.get('xlsx', core.records.version(o.version_id).blob);
+  return core.models.get('xlsx', core.records.version(o.versionId).blob);
 }
 
 /** Follow one key output into another workbook model. */
@@ -68,7 +68,7 @@ export async function addKeyOutput(
   const label = o.label.trim();
   if (!label)
     throw new HttpError('invalid_request', 'Give the output a label, e.g. “Levered IRR”.');
-  const main = records.version(file.main_version_id);
+  const main = records.version(file.mainVersionId);
   const model = await models.get('xlsx', main.blob);
   if (!model.sheets.some((s) => s.name === o.sheet))
     throw new HttpError('invalid_request', `No sheet named ${o.sheet}`);
@@ -84,7 +84,7 @@ export async function addKeyOutput(
   records.event(
     'file.key_output_added',
     actor,
-    { workspace: file.workspace_id, file: fileId },
+    { workspace: file.workspaceId, file: fileId },
     { label, sheet: o.sheet, addr: `${colToLetters(o.c)}${o.r}` },
   );
   const added = db.keyOutputs.get(id);
@@ -97,11 +97,11 @@ export function removeKeyOutput(core: WorkflowCore, id: number, actor: string): 
   const output = db.keyOutputs.get(id);
   if (!output) throw new HttpError('not_found', 'Key output not found');
   db.keyOutputs.remove(id);
-  const file = records.file(output.file_id);
+  const file = records.file(output.fileId);
   records.event(
     'file.key_output_removed',
     actor,
-    { workspace: file.workspace_id, file: file.id },
+    { workspace: file.workspaceId, file: file.id },
     { label: output.label },
   );
 }
@@ -124,7 +124,7 @@ export async function outputImpact(
   if (!outputs.length) return [];
   // outputs recorded on the same version share one anchor model
   const byVersion = new Map<number, KeyOutputRow[]>();
-  for (const o of outputs) byVersion.set(o.version_id, [...(byVersion.get(o.version_id) ?? []), o]);
+  for (const o of outputs) byVersion.set(o.versionId, [...(byVersion.get(o.versionId) ?? []), o]);
   const impactById = new Map<number, OutputImpact>();
   for (const [versionId, group] of byVersion) {
     const from = await models.get('xlsx', records.version(versionId).blob);
@@ -189,7 +189,7 @@ export async function reanchorOutputs(
   if (!outputs.length) return;
   const target = await core.models.get('xlsx', core.records.version(newVersionId).blob);
   for (const o of outputs) {
-    if (o.version_id === newVersionId) continue;
+    if (o.versionId === newVersionId) continue;
     const mapped = await locateOutput(core, o, target);
     // an output whose cell was deleted keeps its old anchor and reads as "no longer exists"
     if (!mapped) continue;

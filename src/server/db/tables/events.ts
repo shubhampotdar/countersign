@@ -4,14 +4,14 @@ import { timestamp } from '../time';
 
 export interface EventRow {
   id: number;
-  workspace_id: number | null;
-  file_id: number | null;
-  cr_id: number | null;
+  workspaceId: number | null;
+  fileId: number | null;
+  crId: number | null;
   type: string;
-  actor_id: string | null;
+  actorId: string | null;
   /** JSON object */
   data: string | null;
-  created_at: string;
+  createdAt: string;
 }
 
 /** What an event is about; stored so each page can list its own activity. */

@@ -25,6 +25,8 @@ interface Match {
   version: VersionRow;
   similarity?: number;
   stamp?: Stamp;
+  /** the stamp's HMAC matched this installation's key */
+  verified?: boolean;
 }
 
 /** The bytes handed out for a version, stamped with where they came from. */
@@ -35,7 +37,7 @@ export async function stampedDownload(
 ): Promise<Buffer> {
   const { db, records, blobs } = core;
   const v = records.version(versionId);
-  const file = records.file(v.file_id);
+  const file = records.file(v.fileId);
   const stamp: Stamp = {
     versionId: v.id,
     fileId: file.id,
@@ -45,7 +47,9 @@ export async function stampedDownload(
     downloadedAt: db.now(),
     downloadedBy: records.user(actor).name,
   };
-  return stampPackage(await blobs.get(v.blob), stamp);
+  return stampPackage(await blobs.get(v.blob), stamp, {
+    secret: db.instanceKeys.get('stamp-hmac'),
+  });
 }
 
 /**
@@ -64,13 +68,14 @@ export async function placeCopy(
   await validateUpload(file.kind, buf, originalName);
   const token = await blobs.put(buf);
   const upload = await engineFor(file.kind).parse(buf);
-  const stamp = await readStamp(buf);
+  const reading = await readStamp(buf, { secret: db.instanceKeys.get('stamp-hmac') });
+  const stamp = reading?.stamp;
   let match: Match | null = null;
   if (stamp) {
     const stamped = db.versions.get(stamp.versionId);
     // the stamp counts only if it names a version of this file with the same original bytes
-    if (stamped && stamped.file_id === fileId && stamped.blob === stamp.sha256)
-      match = { how: 'stamp', version: stamped, stamp };
+    if (stamped && stamped.fileId === fileId && stamped.blob === stamp.sha256)
+      match = { how: 'stamp', version: stamped, stamp, verified: reading.verified };
   }
   if (!match) {
     // Main versions first, newest first, so a tie goes to the most recent Main
@@ -92,25 +97,29 @@ export async function placeCopy(
   if (!match) throw new HttpError('invalid_request', 'This file has no versions to compare with.');
   const v = match.version;
   const diff = engineFor(file.kind).diff(await models.get(file.kind, v.blob), upload);
-  const draft = v.draft_id ? records.draft(v.draft_id) : null;
+  const draft = v.draftId ? records.draft(v.draftId) : null;
   let suggestion: PlacedCopy['suggestion'] = 'new-draft';
   if (draft) suggestion = draft.status === 'active' ? 'add-to-draft' : 'new-draft-from-base';
-  const main = records.version(file.main_version_id);
+  const main = records.version(file.mainVersionId);
   return {
     token,
     how: match.how,
     similarity: match.similarity ?? null,
     stamp: match.stamp
-      ? { downloadedAt: match.stamp.downloadedAt, downloadedBy: match.stamp.downloadedBy ?? null }
+      ? {
+          downloadedAt: match.stamp.downloadedAt,
+          downloadedBy: match.stamp.downloadedBy ?? null,
+          verified: match.verified ?? false,
+        }
       : null,
     foreignStamp: stamp && !match.stamp ? { fileName: stamp.fileName, label: stamp.label } : null,
     version: {
       id: v.id,
       number: v.number,
-      draft_id: v.draft_id,
+      draftId: v.draftId,
       tag: v.tag,
-      locked: !!v.locked,
-      created_at: v.created_at,
+      locked: v.locked,
+      createdAt: v.createdAt,
       label: records.versionLabel(v),
     },
     draft: draft
@@ -118,7 +127,7 @@ export async function placeCopy(
           id: draft.id,
           name: draft.name,
           status: draft.status,
-          base_version_id: draft.base_version_id,
+          baseVersionId: draft.baseVersionId,
         }
       : null,
     isCurrentMain: v.id === main.id,
@@ -150,15 +159,15 @@ export async function draftFromCopy(
   if (!BLOB_HASH.test(token) || !(await blobs.has(token)))
     throw new HttpError('invalid_request', 'Upload the copy again.');
   const v = records.version(versionId);
-  if (v.file_id !== fileId)
+  if (v.fileId !== fileId)
     throw new HttpError('invalid_request', 'That version belongs to another file.');
   const buf = await blobs.get(token);
-  const sourceDraft = v.draft_id ? records.draft(v.draft_id) : null;
+  const sourceDraft = v.draftId ? records.draft(v.draftId) : null;
   let draftId: number;
   if (sourceDraft?.status === 'active') {
     draftId = sourceDraft.id;
   } else {
-    const base = sourceDraft ? sourceDraft.base_version_id : v.id;
+    const base = sourceDraft ? sourceDraft.baseVersionId : v.id;
     draftId = startDraft(core, fileId, name || `Returned copy: ${originalName}`, actor, base).id;
   }
   const version = await addDraftVersion(
@@ -173,7 +182,7 @@ export async function draftFromCopy(
   records.event(
     'draft.from_copy',
     actor,
-    { workspace: file.workspace_id, file: fileId },
+    { workspace: file.workspaceId, file: fileId },
     {
       draftId,
       name: records.draft(draftId).name,

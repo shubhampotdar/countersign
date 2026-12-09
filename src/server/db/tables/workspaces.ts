@@ -1,41 +1,39 @@
 /** Workspaces: a set of files and the rules for merging into them. */
 import type { Connection } from '../connection';
+import { FlagReader } from '../flags';
 import { timestamp } from '../time';
-
-/** 0 or 1: SQLite has no boolean type. */
-export type Flag = number;
 
 export interface WorkspaceRow {
   id: number;
   name: string;
   description: string;
-  required_approvals: number;
-  require_checks: Flag;
-  dismiss_stale_approvals: Flag;
+  requiredApprovals: number;
+  requireChecks: boolean;
+  dismissStaleApprovals: boolean;
   /** a move of more than this many basis points in a percentage key output needs `impact_approver` */
-  impact_bps: number | null;
-  impact_approver: string | null;
-  created_at: string;
+  impactBps: number | null;
+  impactApprover: string | null;
+  createdAt: string;
 }
 
 export type WorkspaceRules = Pick<
   WorkspaceRow,
-  | 'required_approvals'
-  | 'require_checks'
-  | 'dismiss_stale_approvals'
-  | 'impact_bps'
-  | 'impact_approver'
+  'requiredApprovals' | 'requireChecks' | 'dismissStaleApprovals' | 'impactBps' | 'impactApprover'
 >;
 
 export class Workspaces {
-  constructor(private readonly sql: Connection) {}
+  private readonly rows: FlagReader<WorkspaceRow, 'requireChecks' | 'dismissStaleApprovals'>;
+
+  constructor(private readonly sql: Connection) {
+    this.rows = new FlagReader(sql, ['requireChecks', 'dismissStaleApprovals']);
+  }
 
   get(id: number): WorkspaceRow | undefined {
-    return this.sql.get<WorkspaceRow>('SELECT * FROM workspaces WHERE id = ?', id);
+    return this.rows.get('SELECT * FROM workspaces WHERE id = ?', id);
   }
 
   all(): WorkspaceRow[] {
-    return this.sql.all<WorkspaceRow>('SELECT * FROM workspaces ORDER BY id');
+    return this.rows.all('SELECT * FROM workspaces ORDER BY id');
   }
 
   insert(w: {
@@ -57,11 +55,11 @@ export class Workspaces {
   setRules(id: number, rules: WorkspaceRules): void {
     this.sql.run(
       'UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ? WHERE id = ?',
-      rules.required_approvals,
-      rules.require_checks,
-      rules.dismiss_stale_approvals,
-      rules.impact_bps,
-      rules.impact_approver,
+      rules.requiredApprovals,
+      rules.requireChecks ? 1 : 0,
+      rules.dismissStaleApprovals ? 1 : 0,
+      rules.impactBps,
+      rules.impactApprover,
       id,
     );
   }

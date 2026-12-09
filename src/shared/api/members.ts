@@ -13,7 +13,8 @@ export const WorkspaceRole = z.enum(['owner', 'editor', 'reviewer', 'viewer']);
 export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
 
 export const Member = z.object({
-  user: User.extend({ email: z.string() }),
+  /** `email` is null for a person without an account (a sample person) */
+  user: User.extend({ email: z.string().nullable() }),
   role: WorkspaceRole,
   addedAt: Timestamp,
 });
@@ -38,9 +39,9 @@ export const changeMemberRole = endpoint({
   method: 'PATCH',
   path: '/workspaces/:id/members/:userId',
   summary: "Change a member's role",
-  access: 'user',
+  access: 'session',
   params: MemberParams,
-  body: z.object({ role: WorkspaceRole }),
+  body: z.strictObject({ role: WorkspaceRole }),
   response: Member,
 });
 
@@ -49,7 +50,7 @@ export const removeMember = endpoint({
   method: 'DELETE',
   path: '/workspaces/:id/members/:userId',
   summary: 'Remove a member from a workspace',
-  access: 'user',
+  access: 'session',
   params: MemberParams,
   response: Ok,
 });

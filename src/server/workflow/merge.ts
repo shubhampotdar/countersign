@@ -117,8 +117,8 @@ export async function merge(
       `${plural(plan.unresolved.length, 'conflict')} still need a decision.`,
       { conflicts: plan.unresolved },
     );
-  const file = records.file(cr.file_id);
-  const draft = records.draft(cr.draft_id);
+  const file = records.file(cr.fileId);
+  const draft = records.draft(cr.draftId);
   const { buf, writer, notices, check } = await writeAndCheck(core, plan, file.kind);
   const blob = await blobs.put(buf);
 
@@ -149,22 +149,22 @@ export async function merge(
   }));
   const recordMerge = (versionId: number | null, found: Interactions | null): void => {
     db.merges.insert({
-      cr_id: crId,
-      base_version_id: plan.base.id,
-      main_version_id: plan.main.id,
-      draft_version_id: plan.head.id,
-      merged_version_id: versionId,
-      merged_by: actor,
-      ok: versionId === null ? 0 : 1,
+      crId,
+      baseVersionId: plan.base.id,
+      mainVersionId: plan.main.id,
+      draftVersionId: plan.head.id,
+      mergedVersionId: versionId,
+      mergedBy: actor,
+      ok: versionId !== null,
       decisions: JSON.stringify(decisions),
-      self_check: JSON.stringify(check),
+      selfCheck: JSON.stringify(check),
       writer,
       notices: JSON.stringify(notices),
       impact: impact ? JSON.stringify(impact) : null,
       interactions: found ? JSON.stringify(found) : null,
     });
   };
-  const scope = { workspace: file.workspace_id, file: file.id, cr: crId };
+  const scope = { workspace: file.workspaceId, file: file.id, cr: crId };
 
   if (!check.ok) {
     recordMerge(null, null);
@@ -183,18 +183,18 @@ export async function merge(
   const number = db.versions.nextMainNumber(file.id);
   const versionId = db.tx(() => {
     const id = db.versions.insert({
-      file_id: file.id,
-      draft_id: null,
+      fileId: file.id,
+      draftId: null,
       number,
       blob,
       size: buf.length,
-      parent_id: plan.main.id,
-      merge_parent_id: plan.head.id,
+      parentId: plan.main.id,
+      mergeParentId: plan.head.id,
       message: `Merged change request #${cr.number}: ${cr.title}`,
-      author_id: actor,
-      change_request_id: cr.id,
+      authorId: actor,
+      changeRequestId: cr.id,
       source: 'merge',
-      write_mode: writer,
+      writeMode: writer,
       notices: JSON.stringify(notices),
     });
     db.files.setMainVersion(file.id, id);

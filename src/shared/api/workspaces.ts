@@ -72,7 +72,7 @@ export type WorkspaceFile = z.infer<typeof WorkspaceFile>;
 
 export const ChangeRequestSummary = ChangeRequestRecord.extend({
   file: z.object({ id: Id, name: z.string(), kind: FileKind }),
-  draft_name: z.string(),
+  draftName: z.string(),
   approvals: z.number().int().min(0),
   required: z.number().int().min(0),
   /** nothing blocks the merge (the impact rule is not checked in lists) */
@@ -99,7 +99,7 @@ export const MIN_REQUIRED_APPROVALS = 1;
 export const MAX_REQUIRED_APPROVALS = 4;
 
 /** Fields left out keep their value. */
-export const WorkspaceSettingsBody = z.object({
+export const WorkspaceSettingsBody = z.strictObject({
   requiredApprovals: z
     .number()
     .int()
@@ -107,7 +107,7 @@ export const WorkspaceSettingsBody = z.object({
     .max(MAX_REQUIRED_APPROVALS)
     .optional(),
   requireChecks: z.boolean().optional(),
-  dismissStale: z.boolean().optional(),
+  dismissStaleApprovals: z.boolean().optional(),
   /** a move of more than this many basis points in a percentage key output needs `impactApprover`; null or 0 turns the rule off */
   impactBps: z.number().int().min(0).max(1_000_000).nullable().optional(),
   impactApprover: UserId.nullable().optional(),
@@ -147,7 +147,7 @@ export const updateWorkspaceSettings = endpoint({
   method: 'PATCH',
   path: '/workspaces/:id/settings',
   summary: "Change a workspace's merge rules",
-  access: 'user',
+  access: 'session',
   params: WorkspaceParams,
   body: WorkspaceSettingsBody,
   response: WorkspaceRecord,
@@ -161,6 +161,6 @@ export const addFile = endpoint({
   access: 'user',
   params: WorkspaceParams,
   files: ['file'],
-  body: z.object({ message: z.string().trim().max(500).default('') }),
+  body: z.strictObject({ message: z.string().trim().max(500).default('') }),
   response: FileRecord,
 });

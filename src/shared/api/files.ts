@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { OutputImpact as OutputImpactType } from '../../engine/browser';
 import { Id, IdParam, Ok, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
-import { OutputReading } from './engine';
+import { ColumnNumber, OutputReading, RowNumber, SheetName } from './engine';
 import {
   ActivityEvent,
   DiffSummary,
@@ -24,7 +24,7 @@ import {
 export const FileHistoryVersion = VersionView.extend({
   /** the change request whose merge produced this version */
   cr: z
-    .object({ id: Id, number: z.number().int(), title: z.string(), author_id: UserId })
+    .object({ id: Id, number: z.number().int(), title: z.string(), authorId: UserId })
     .nullable(),
   /** what this version changed compared with the one before it */
   changes: DiffSummary.nullable(),
@@ -69,7 +69,7 @@ export const Blame = z.object({
   version: z.object({
     id: Id,
     number: z.number().int(),
-    created_at: Timestamp,
+    createdAt: Timestamp,
     message: z.string(),
   }),
   cr: z.object({ id: Id, number: z.number().int(), title: z.string() }).nullable(),
@@ -80,23 +80,23 @@ export type Blame = z.infer<typeof Blame>;
 /** A cell of a workbook whose value matters, followed through every change. */
 export const KeyOutputRecord = z.object({
   id: Id,
-  file_id: Id,
+  fileId: Id,
   label: z.string(),
   sheet: z.string(),
   r: z.number().int(),
   c: z.number().int(),
   /** the version whose coordinates sheet, r and c refer to */
-  version_id: Id,
+  versionId: Id,
   position: z.number().int(),
-  created_by: UserId,
-  created_at: Timestamp,
+  createdBy: UserId,
+  createdAt: Timestamp,
 });
 export type KeyOutputRecord = z.infer<typeof KeyOutputRecord>;
 
-export const AddKeyOutputBody = z.object({
-  sheet: z.string().min(1).max(200),
-  r: z.number().int().positive(),
-  c: z.number().int().positive(),
+export const AddKeyOutputBody = z.strictObject({
+  sheet: SheetName,
+  r: RowNumber,
+  c: ColumnNumber,
   label: z.string().trim().max(100).default(''),
 });
 
@@ -110,7 +110,13 @@ export const PlacedCopy = z.object({
   stamp: z
     .object({
       downloadedAt: Timestamp,
-      /** the name of who downloaded it */ downloadedBy: z.string().nullable(),
+      /** the name of who downloaded it */
+      downloadedBy: z.string().nullable(),
+      /**
+       * this installation signed the stamp and nobody has changed it since; false for a stamp
+       * edited by hand or made before stamps were signed, which is still used but cannot be trusted
+       */
+      verified: z.boolean(),
     })
     .nullable(),
   /** a stamp from another file, ignored */
@@ -118,15 +124,13 @@ export const PlacedCopy = z.object({
   version: z.object({
     id: Id,
     number: z.number().int(),
-    draft_id: Id.nullable(),
+    draftId: Id.nullable(),
     tag: z.string().nullable(),
     locked: z.boolean(),
-    created_at: Timestamp,
+    createdAt: Timestamp,
     label: z.string(),
   }),
-  draft: z
-    .object({ id: Id, name: z.string(), status: DraftStatus, base_version_id: Id })
-    .nullable(),
+  draft: z.object({ id: Id, name: z.string(), status: DraftStatus, baseVersionId: Id }).nullable(),
   isCurrentMain: z.boolean(),
   mainNumber: z.number().int(),
   summary: z.string(),
@@ -136,7 +140,7 @@ export const PlacedCopy = z.object({
 });
 export type PlacedCopy = z.infer<typeof PlacedCopy>;
 
-export const DraftFromCopyBody = z.object({
+export const DraftFromCopyBody = z.strictObject({
   /** `token` from placing the copy */
   token: z.string().regex(/^[a-f0-9]{64}$/, 'must be the token returned when the copy was placed'),
   versionId: Id,
@@ -223,6 +227,6 @@ export const startDraft = endpoint({
   summary: "Start a draft from Main's latest version",
   access: 'user',
   params: FileParams,
-  body: z.object({ name: z.string().trim().max(100).default('') }),
+  body: z.strictObject({ name: z.string().trim().max(100).default('') }),
   response: DraftRecord,
 });

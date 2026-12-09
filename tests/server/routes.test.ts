@@ -2,9 +2,11 @@
  * Every route of the API, called over HTTP the way the web app calls it,
  * through one story: add a workbook and a document, draft, edit, open change
  * requests, comment, review, merge, look back through history, and use the
- * demo's sample files. The server checks every JSON response against its
- * schema in the contract (a mismatch fails the call with a 500 that names
- * the field), and the last test proves no route was left out.
+ * demo's sample files, as sample people of the demo; then, on an installation
+ * with accounts, set up, sign in, manage sessions and tokens, invite, and
+ * reset a password. The servers check every JSON response against its schema
+ * in the contract (a mismatch fails the call with a 500 that names the
+ * field), and the last test proves no route was left out.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -19,9 +21,18 @@ import type {
 import type { CommentRecord } from '../../src/shared/api/change-requests';
 import type { KeyOutputRecord, PlacedCopy } from '../../src/shared/api/files';
 import { apiRoutes } from '../../src/server/api';
+import { createPasswordReset } from '../../src/server/auth/accounts';
+import type { Me } from '../../src/shared/api/identity';
+import type { InvitationCreated } from '../../src/shared/api/invitations';
+import type { Session } from '../../src/shared/api/sessions';
+import type { TokenCreated } from '../../src/shared/api/tokens';
+import type { Page } from '../../src/shared/api/common';
 import {
   addPeople,
+  ApiClient,
+  type CallOptions,
   openTestServices,
+  type Reply,
   startTestServer,
   type TestServer,
   type TestServices,
@@ -36,9 +47,11 @@ const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 let services: TestServices;
 let server: TestServer;
 let workspaceId = 0;
+/** a browser for each sample person */
+const people: Record<string, ApiClient> = {};
 
 beforeAll(async () => {
-  services = openTestServices();
+  services = openTestServices({ demo: true });
   addPeople(services, [
     ['ana', 'Ana', 'Analyst'],
     ['vp', 'Vera', 'Vice President'],
@@ -46,6 +59,7 @@ beforeAll(async () => {
   ]);
   workspaceId = services.wf.createWorkspace('Deals', 'Models and leases').id;
   server = await startTestServer(services, { examplesDir: EXAMPLES });
+  for (const id of ['ana', 'vp', 'pt']) people[id] = await new ApiClient(server).demoSignIn(id);
 });
 
 afterAll(async () => {
@@ -53,34 +67,13 @@ afterAll(async () => {
   services.close();
 });
 
-interface Reply {
-  status: number;
-  headers: Headers;
-  json: unknown;
-  bytes: Buffer;
-}
-
-/** Call the API as `user`; a JSON body or form, and the reply as JSON or bytes. */
-async function call(
+/** Call the API as `user`, one of the sample people; a JSON body or form, and the reply. */
+function call(
   method: string,
   url: string,
-  options: { json?: unknown; form?: FormData; user?: string } = {},
+  options: CallOptions & { user?: string } = {},
 ): Promise<Reply> {
-  const headers: Record<string, string> = { 'x-user-id': options.user ?? 'ana' };
-  let body: string | FormData | undefined = options.form;
-  if (options.json !== undefined) {
-    headers['content-type'] = 'application/json';
-    body = JSON.stringify(options.json);
-  }
-  const res = await fetch(server.api + url, { method, headers, body });
-  const bytes = Buffer.from(await res.arrayBuffer());
-  const isJson = res.headers.get('content-type')?.includes('application/json');
-  return {
-    status: res.status,
-    headers: res.headers,
-    json: isJson ? JSON.parse(bytes.toString()) : null,
-    bytes,
-  };
+  return people[options.user ?? 'ana'].call(method, url, options);
 }
 
 /** A successful call's JSON, or a failure that shows what the server said. */
@@ -138,14 +131,14 @@ describe('every route', () => {
     lease = await ok('POST', `/workspaces/${workspaceId}/files`, {
       form: upload('file', example(LEASE), 'Office Lease.docx'),
     });
-    const rules = await ok<{ required_approvals: number }>(
+    const rules = await ok<{ requiredApprovals: number }>(
       'PATCH',
       `/workspaces/${workspaceId}/settings`,
       {
         json: { requiredApprovals: 1, requireChecks: false, impactBps: null },
       },
     );
-    expect(rules.required_approvals).toBe(1);
+    expect(rules.requiredApprovals).toBe(1);
     await ok('GET', `/workspaces/${workspaceId}`);
     await ok('GET', `/files/${model.id}`);
   });
@@ -191,7 +184,7 @@ describe('every route', () => {
     await ok('GET', `/change-requests/${cr.id}/diff`);
     const evidence = await download(`/change-requests/${cr.id}/evidence?download=1`);
     expect(JSON.parse(evidence.bytes.toString())).toMatchObject({
-      changeRequest: { number: cr.number },
+      changeRequest: { number: cr.number, workspaceId, fileId: model.id },
     });
     await ok('POST', `/change-requests/${cr.id}/reviews`, {
       json: { state: 'approved' },
@@ -199,12 +192,12 @@ describe('every route', () => {
     });
     await ok('POST', `/change-requests/${cr.id}/merge-preview`, { json: {} });
     merged = await ok('POST', `/change-requests/${cr.id}/merge`, { json: {}, user: 'vp' });
-    expect(merged.draft_id).toBeNull();
+    expect(merged.draftId).toBeNull();
     await ok('GET', `/change-requests/${cr.id}/evidence`);
   });
 
   it('looks back through the history of Main', async () => {
-    const first = model.main_version_id;
+    const first = model.mainVersionId;
     await ok('GET', `/versions/${merged.id}/view`);
     await ok('GET', `/versions/${first}/compare/${merged.id}`);
     await ok('POST', `/versions/${first}/tag`, { json: { tag: 'As sent' } });
@@ -256,12 +249,144 @@ describe('every route', () => {
     await download(`/demo-files/${encodeURIComponent(MODEL)}`);
     expect((await call('GET', '/demo-files/..%2Fpackage.json')).status).toBe(404);
   });
+});
 
-  it('reached every route of the API', () => {
-    const all = apiRoutes(services.wf, services.log, EXAMPLES).map(
-      (r) => `${r.endpoint.method} ${r.endpoint.path}`,
+/** A successful call's JSON from `client`, on the installation with accounts. */
+async function okAs<T>(client: ApiClient, method: string, url: string, json?: unknown): Promise<T> {
+  const reply = await client.call(method, url, { json });
+  expect(reply.status, `${method} ${url}: ${JSON.stringify(reply.json)}`).toBe(200);
+  return reply.json as T;
+}
+
+const key = (e: { method: string; path: string }): string => `${e.method} ${e.path}`;
+
+describe('every route of identity', () => {
+  let accounts: TestServices;
+  let site: TestServer;
+  let admin: ApiClient;
+
+  beforeAll(async () => {
+    accounts = openTestServices();
+    site = await startTestServer(accounts);
+    admin = new ApiClient(site);
+  });
+
+  afterAll(async () => {
+    await site.close();
+    accounts.close();
+  });
+
+  it('sets up the first administrator, who then changes their profile and password', async () => {
+    expect(await okAs(admin, 'GET', '/instance')).toMatchObject({
+      setupRequired: true,
+      demo: false,
+    });
+    const me = await okAs<Me>(admin, 'POST', '/auth/setup', {
+      name: 'Ada Admin',
+      email: 'Ada@Example.com',
+      password: 'first password',
+    });
+    expect(me).toMatchObject({ email: 'ada@example.com', role: 'admin', initials: 'AA' });
+    expect(await okAs(admin, 'GET', '/me')).toEqual(me);
+    await okAs(admin, 'PATCH', '/me', { title: 'Operations' });
+    await okAs(admin, 'POST', '/me/password', {
+      currentPassword: 'first password',
+      newPassword: 'second password',
+    });
+  });
+
+  it('lists and ends sessions, and signs out and in', async () => {
+    const laptop = new ApiClient(site);
+    await okAs(laptop, 'POST', '/auth/sign-in', {
+      email: 'ada@example.com',
+      password: 'second password',
+    });
+    const sessions = await okAs<Page<Session>>(admin, 'GET', '/me/sessions');
+    expect(sessions.items.filter((s) => s.current)).toHaveLength(1);
+    const other = sessions.items.find((s) => !s.current);
+    await okAs(admin, 'DELETE', `/me/sessions/${other?.id}`);
+    await okAs(laptop, 'POST', '/auth/sign-in', {
+      email: 'ada@example.com',
+      password: 'second password',
+    });
+    expect(await okAs(admin, 'POST', '/me/sessions/end-others')).toEqual({ ended: 1 });
+    await okAs(laptop, 'POST', '/auth/sign-out');
+  });
+
+  it('makes, lists and revokes an API token', async () => {
+    const created = await okAs<TokenCreated>(admin, 'POST', '/me/tokens', {
+      name: 'Nightly export',
+      scope: 'read',
+      expiresAt: null,
+    });
+    expect(created.secret).toMatch(/^csk_\d+_[\w-]{43}$/);
+    expect((await okAs<Page<unknown>>(admin, 'GET', '/me/tokens')).items).toHaveLength(1);
+    await okAs(admin, 'DELETE', `/me/tokens/${created.token.id}`);
+  });
+
+  it('invites someone, who accepts and joins', async () => {
+    const workspace = accounts.wf.createWorkspace('Deals', '');
+    const first = await okAs<InvitationCreated>(
+      admin,
+      'POST',
+      `/workspaces/${workspace.id}/invitations`,
+      {
+        email: 'wrong@example.com',
+        role: 'viewer',
+      },
     );
-    const reached = new Set([...server.reached].map((e) => `${e.method} ${e.path}`));
-    expect(all.filter((route) => !reached.has(route))).toEqual([]);
+    await okAs(admin, 'DELETE', `/invitations/${first.invitation.id}`);
+    const { link } = await okAs<InvitationCreated>(
+      admin,
+      'POST',
+      `/workspaces/${workspace.id}/invitations`,
+      {
+        email: 'ben@example.com',
+        role: 'editor',
+      },
+    );
+    expect(
+      (await okAs<Page<unknown>>(admin, 'GET', `/workspaces/${workspace.id}/invitations`)).items,
+    ).toHaveLength(1);
+    const token = String(link).split('#')[1];
+    const ben = new ApiClient(site);
+    expect(await okAs(ben, 'POST', '/invitations/lookup', { token })).toMatchObject({
+      accountExists: false,
+    });
+    const accepted = await okAs<{ me: Me }>(ben, 'POST', '/invitations/accept', {
+      token,
+      name: 'Ben Okafor',
+      password: 'bens password',
+    });
+    expect(accepted.me.email).toBe('ben@example.com');
+    expect(accounts.db.members.get(workspace.id, accepted.me.id)?.role).toBe('editor');
+  });
+
+  it('resets a forgotten password with a link', async () => {
+    const stranger = new ApiClient(site);
+    expect(
+      (await stranger.call('POST', '/auth/password-reset', { json: { email: 'ben@example.com' } }))
+        .status,
+    ).toBe(409);
+    const ben = accounts.db.users.byEmail('ben@example.com');
+    const link = createPasswordReset(accounts.identity, String(ben?.id), site.origin);
+    const token = link.split('#')[1];
+    expect(await okAs(stranger, 'POST', '/auth/password-reset/lookup', { token })).toMatchObject({
+      email: 'ben@example.com',
+    });
+    await okAs(stranger, 'POST', '/auth/password-reset/complete', {
+      token,
+      password: 'a new password',
+    });
+  });
+
+  it('reached every route of the API, in the demo and outside it', () => {
+    const routes = [services, accounts].flatMap((s) =>
+      apiRoutes({ ...s, examplesDir: EXAMPLES, maxUploadBytes: 1, version: '0' }),
+    );
+    const reached = new Set([...server.reached, ...site.reached].map(key));
+    expect(
+      [...new Set(routes.map((r) => key(r.endpoint)))].filter((route) => !reached.has(route)),
+    ).toEqual([]);
   });
 });

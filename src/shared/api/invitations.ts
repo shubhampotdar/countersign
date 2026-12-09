@@ -39,7 +39,7 @@ export type Invitation = z.infer<typeof Invitation>;
 
 export const InvitationPage = page(Invitation);
 
-export const CreateInvitationBody = z.object({ email: Email, role: WorkspaceRole });
+export const CreateInvitationBody = z.strictObject({ email: Email, role: WorkspaceRole });
 export type CreateInvitationBody = z.infer<typeof CreateInvitationBody>;
 
 export const InvitationCreated = z.object({
@@ -72,7 +72,7 @@ export type InvitationLookup = z.infer<typeof InvitationLookup>;
  * address has none. When it has one, the caller must be signed in as that
  * account, and they are ignored.
  */
-export const AcceptInvitationBody = z.object({
+export const AcceptInvitationBody = z.strictObject({
   token: InvitationToken,
   name: PersonName.optional(),
   password: Password.optional(),
@@ -87,7 +87,7 @@ export const listInvitations = endpoint({
   method: 'GET',
   path: '/workspaces/:id/invitations',
   summary: "A workspace's open invitations",
-  access: 'user',
+  access: 'session',
   params: z.object({ id: IdParam }),
   query: PageQuery,
   response: InvitationPage,
@@ -119,7 +119,7 @@ export const lookUpInvitation = endpoint({
   path: '/invitations/lookup',
   summary: 'What an invitation link offers',
   access: 'public',
-  body: z.object({ token: InvitationToken }),
+  body: z.strictObject({ token: InvitationToken }),
   response: InvitationLookup,
 });
 

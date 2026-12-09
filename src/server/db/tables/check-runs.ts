@@ -7,17 +7,17 @@ export type CheckStatus = 'running' | 'passed' | 'failed' | 'neutral';
 
 export interface CheckRunRow {
   id: number;
-  cr_id: number;
-  version_id: number;
-  check_key: string;
+  crId: number;
+  versionId: number;
+  checkKey: string;
   name: string;
   status: CheckStatus;
   summary: string;
   /** JSON CheckFinding[] */
   details: string | null;
   runner: string;
-  started_at: string;
-  completed_at: string | null;
+  startedAt: string;
+  completedAt: string | null;
 }
 
 export class CheckRuns {

@@ -13,7 +13,7 @@ export function versionRoutes(wf: Workflow): Route[] {
   return [
     route(api.viewVersion, async ({ params }) => {
       const version = wf.version(params.id);
-      const file = wf.file(version.file_id);
+      const file = wf.file(version.fileId);
       if (file.kind === 'xlsx')
         return {
           kind: file.kind,
@@ -29,13 +29,13 @@ export function versionRoutes(wf: Workflow): Route[] {
 
     route(api.downloadVersion, async ({ params, query, actor }) => {
       const version = wf.version(params.id);
-      const file = wf.file(version.file_id);
+      const file = wf.file(version.fileId);
       // every copy handed out is stamped with the version it came from; ?raw=1 sends the stored bytes
       const bytes = query.raw
         ? await wf.blobs.get(version.blob)
         : await wf.stampedDownload(version.id, actor());
-      const label = version.draft_id
-        ? `${wf.draft(version.draft_id).name} v${version.number}`
+      const label = version.draftId
+        ? `${wf.draft(version.draftId).name} v${version.number}`
         : `v${version.number}`;
       return new FileReply(
         bytes,

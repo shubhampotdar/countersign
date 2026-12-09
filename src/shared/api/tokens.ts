@@ -26,7 +26,7 @@ export type ApiToken = z.infer<typeof ApiToken>;
 
 export const ApiTokenPage = page(ApiToken);
 
-export const CreateTokenBody = z.object({
+export const CreateTokenBody = z.strictObject({
   /** what it is for, so it can be recognised in the list */
   name: z.string().trim().min(1, 'must not be empty').max(100),
   scope: TokenScope,

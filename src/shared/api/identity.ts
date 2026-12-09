@@ -17,7 +17,8 @@ export type InstanceRole = z.infer<typeof InstanceRole>;
 export const Me = z.object({
   id: UserId,
   name: z.string(),
-  email: z.string(),
+  /** null for a person without an account: the sample people of the demo */
+  email: z.string().nullable(),
   title: z.string(),
   team: z.string(),
   initials: z.string(),
@@ -27,30 +28,30 @@ export const Me = z.object({
 });
 export type Me = z.infer<typeof Me>;
 
-export const SetupBody = z.object({ name: PersonName, email: Email, password: Password });
+export const SetupBody = z.strictObject({ name: PersonName, email: Email, password: Password });
 export type SetupBody = z.infer<typeof SetupBody>;
 
-export const SignInBody = z.object({
+export const SignInBody = z.strictObject({
   email: Email,
   // any length, so a password set before a rule changed can still be typed
   password: z.string().min(1, 'must not be empty').max(1024),
 });
 export type SignInBody = z.infer<typeof SignInBody>;
 
-export const UpdateProfileBody = z.object({
+export const UpdateProfileBody = z.strictObject({
   name: PersonName.optional(),
   title: z.string().trim().max(100).optional(),
   team: z.string().trim().max(100).optional(),
 });
 export type UpdateProfileBody = z.infer<typeof UpdateProfileBody>;
 
-export const ChangePasswordBody = z.object({
+export const ChangePasswordBody = z.strictObject({
   currentPassword: z.string().min(1, 'must not be empty').max(1024),
   newPassword: Password,
 });
 export type ChangePasswordBody = z.infer<typeof ChangePasswordBody>;
 
-export const RequestPasswordResetBody = z.object({ email: Email });
+export const RequestPasswordResetBody = z.strictObject({ email: Email });
 export type RequestPasswordResetBody = z.infer<typeof RequestPasswordResetBody>;
 
 /** A password-reset token, from the link in the email (or the link an administrator passed on). */
@@ -59,7 +60,7 @@ export const ResetToken = z.string().min(1).max(200);
 export const PasswordResetLookup = z.object({ email: z.string(), expiresAt: Timestamp });
 export type PasswordResetLookup = z.infer<typeof PasswordResetLookup>;
 
-export const CompletePasswordResetBody = z.object({ token: ResetToken, password: Password });
+export const CompletePasswordResetBody = z.strictObject({ token: ResetToken, password: Password });
 export type CompletePasswordResetBody = z.infer<typeof CompletePasswordResetBody>;
 
 /** Create the first administrator. Refused (409) once any account exists. */
@@ -139,7 +140,7 @@ export const lookUpPasswordReset = endpoint({
   path: '/auth/password-reset/lookup',
   summary: 'Check a password-reset token',
   access: 'public',
-  body: z.object({ token: ResetToken }),
+  body: z.strictObject({ token: ResetToken }),
   response: PasswordResetLookup,
 });
 

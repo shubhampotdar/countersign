@@ -2,7 +2,7 @@
  * Change requests (pull requests): opening one on a draft, reviewers,
  * reviews, comment threads, closing and reopening. Merging is in merge.ts.
  */
-import type { Anchor } from '../../engine';
+import type { Anchor, FileKind } from '../../engine';
 import { HttpError } from '../errors';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import type { CommentRow } from '../db/tables/comments';
@@ -24,7 +24,7 @@ export async function openChangeRequest(
   const { db, records } = core;
   const draft = records.draft(draftId);
   if (draft.status !== 'active') throw new HttpError('conflict', 'This draft is no longer active.');
-  if (draft.head_version_id === draft.base_version_id)
+  if (draft.headVersionId === draft.baseVersionId)
     throw new HttpError(
       'invalid_request',
       'Add at least one version to the draft before asking for review.',
@@ -32,13 +32,13 @@ export async function openChangeRequest(
   if (records.openCrForDraft(draftId))
     throw new HttpError('conflict', 'This draft already has an open change request.');
   if (!title.trim()) throw new HttpError('invalid_request', 'Give the change request a title.');
-  const file = records.file(draft.file_id);
-  const number = db.changeRequests.nextNumber(file.workspace_id);
+  const file = records.file(draft.fileId);
+  const number = db.changeRequests.nextNumber(file.workspaceId);
   const invited = [...new Set(reviewers)].filter((r) => r !== actor);
   const crId = db.tx(() => {
     const id = db.changeRequests.insert({
       number,
-      workspaceId: file.workspace_id,
+      workspaceId: file.workspaceId,
       fileId: file.id,
       draftId,
       title: title.trim(),
@@ -52,7 +52,7 @@ export async function openChangeRequest(
     records.event(
       'cr.opened',
       actor,
-      { workspace: file.workspace_id, file: file.id, cr: id },
+      { workspace: file.workspaceId, file: file.id, cr: id },
       { title: title.trim(), reviewers: invited },
     );
     return id;
@@ -73,11 +73,11 @@ export function setReviewers(
   for (const reviewer of reviewers) records.user(reviewer);
   db.reviewers.clear(crId);
   for (const reviewer of new Set(reviewers))
-    if (reviewer !== cr.author_id) db.reviewers.add(crId, reviewer);
+    if (reviewer !== cr.authorId) db.reviewers.add(crId, reviewer);
   records.event(
     'cr.reviewers',
     actor,
-    { workspace: cr.workspace_id, file: cr.file_id, cr: crId },
+    { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
     { reviewers },
   );
 }
@@ -93,15 +93,15 @@ export function review(
   const { db, records } = core;
   const cr = records.cr(crId);
   if (cr.status !== 'open') throw new HttpError('conflict', 'This change request is not open.');
-  if (cr.author_id === actor)
+  if (cr.authorId === actor)
     throw new HttpError(
       'forbidden',
       'You cannot approve or request changes on your own change request.',
     );
   if (state === 'changes_requested' && !body.trim())
     throw new HttpError('invalid_request', 'Say what needs to change.');
-  const draft = records.draft(cr.draft_id);
-  const reviewed = records.version(draft.head_version_id);
+  const draft = records.draft(cr.draftId);
+  const reviewed = records.version(draft.headVersionId);
   db.reviews.insert({
     crId,
     userId: actor,
@@ -115,8 +115,8 @@ export function review(
   records.event(
     state === 'approved' ? 'cr.approved' : 'cr.changes_requested',
     actor,
-    { workspace: cr.workspace_id, file: cr.file_id, cr: crId },
-    { body: body.trim(), versionId: draft.head_version_id },
+    { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
+    { body: body.trim(), versionId: draft.headVersionId },
   );
 }
 
@@ -124,25 +124,69 @@ export function review(
  * Start a thread (optionally anchored to a cell or paragraph of the head
  * version) or reply to one. Replying to a resolved thread reopens it.
  */
-export function addComment(
+function badAnchor(error: string, path: string, message: string): HttpError {
+  return new HttpError('invalid_request', error, { fields: [{ path, message }] });
+}
+
+/**
+ * Refuse an anchor of the other kind of file, or one pointing at a sheet or a
+ * paragraph the version does not have: it would be stored and never shown.
+ */
+async function checkAnchor(
+  core: WorkflowCore,
+  kind: FileKind,
+  blob: string,
+  anchor: Anchor,
+): Promise<void> {
+  if (kind === 'xlsx') {
+    if (anchor.sheet === undefined || anchor.block !== undefined)
+      throw badAnchor('A comment on a workbook points at a cell.', 'anchor', 'must be a cell');
+    const model = await core.models.get('xlsx', blob);
+    if (!model.sheets.some((s) => s.name === anchor.sheet))
+      throw badAnchor(
+        `The workbook has no sheet “${anchor.sheet}”.`,
+        'anchor.sheet',
+        'is not a sheet of the workbook',
+      );
+    return;
+  }
+  if (anchor.block === undefined || anchor.sheet !== undefined)
+    throw badAnchor(
+      'A comment on a document points at a paragraph.',
+      'anchor',
+      'must be a paragraph',
+    );
+  const model = await core.models.get('docx', blob);
+  if (anchor.block >= model.blocks.length)
+    throw badAnchor(
+      `The document has ${model.blocks.length} paragraphs, so there is no paragraph ${anchor.block + 1}.`,
+      'anchor.block',
+      'is past the last paragraph',
+    );
+}
+
+export async function addComment(
   core: WorkflowCore,
   crId: number,
   body: string,
   anchor: Anchor | null,
   parentId: number | null,
   actor: string,
-): CommentRow {
+): Promise<CommentRow> {
   const { db, records } = core;
   const cr = records.cr(crId);
   if (!body.trim()) throw new HttpError('invalid_request', 'Comment is empty.');
-  const draft = records.draft(cr.draft_id);
+  const draft = records.draft(cr.draftId);
   let threadAnchor = anchor;
   if (parentId) {
     const parent = db.comments.get(parentId);
-    if (parent?.cr_id !== crId) throw new HttpError('not_found', 'Thread not found');
+    if (parent?.crId !== crId) throw new HttpError('not_found', 'Thread not found');
     // replies take the thread's anchor
     threadAnchor = null;
     if (parent.resolved) db.comments.setResolved(parentId, null);
+  } else if (threadAnchor) {
+    const head = records.version(draft.headVersionId);
+    await checkAnchor(core, records.file(cr.fileId).kind, head.blob, threadAnchor);
   }
   const id = db.comments.insert({
     crId,
@@ -150,13 +194,13 @@ export function addComment(
     authorId: actor,
     body: body.trim(),
     anchor: threadAnchor ? JSON.stringify(threadAnchor) : null,
-    versionId: draft.head_version_id,
+    versionId: draft.headVersionId,
   });
   db.changeRequests.touch(crId);
   records.event(
     parentId ? 'cr.reply' : 'cr.comment',
     actor,
-    { workspace: cr.workspace_id, file: cr.file_id, cr: crId },
+    { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
     {
       commentId: id,
       parentId,
@@ -179,13 +223,13 @@ export function resolveComment(
   const { db, records } = core;
   const comment = db.comments.get(commentId);
   if (!comment) throw new HttpError('not_found', 'Comment not found');
-  const rootId = comment.parent_id ?? comment.id;
+  const rootId = comment.parentId ?? comment.id;
   db.comments.setResolved(rootId, resolved ? actor : null);
-  const cr = records.cr(comment.cr_id);
+  const cr = records.cr(comment.crId);
   records.event(
     resolved ? 'cr.thread_resolved' : 'cr.thread_reopened',
     actor,
-    { workspace: cr.workspace_id, file: cr.file_id, cr: cr.id },
+    { workspace: cr.workspaceId, file: cr.fileId, cr: cr.id },
     { commentId: rootId },
   );
 }
@@ -199,11 +243,11 @@ export function closeChangeRequest(
 ): void {
   const { db, records } = core;
   const cr = records.cr(crId);
-  const scope = { workspace: cr.workspace_id, file: cr.file_id, cr: crId };
+  const scope = { workspace: cr.workspaceId, file: cr.fileId, cr: crId };
   if (reopen) {
     if (cr.status !== 'closed')
       throw new HttpError('conflict', 'Only closed change requests can be reopened.');
-    if (records.draft(cr.draft_id).status !== 'active')
+    if (records.draft(cr.draftId).status !== 'active')
       throw new HttpError('conflict', 'The draft is no longer active.');
     db.changeRequests.setStatus(crId, 'open');
     records.event('cr.reopened', actor, scope);

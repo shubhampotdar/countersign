@@ -1,15 +1,18 @@
 /**
- * Routes of the demo: the sample files a visitor can download, edit and
- * upload again (the committed examples/ folder), and a draft's latest version
- * edited as if in Office, so the download, edit and upload story can be
- * shown without Office installed.
+ * Routes of the demo (D9), mounted only when COUNTERSIGN_DEMO is true:
+ * becoming one of the sample people, the sample files a visitor can download,
+ * edit and upload again (the committed examples/ folder), and a draft's latest
+ * version edited as if in Office, so the download, edit and upload story can
+ * be shown without Office installed.
  */
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { engineFor } from '../../engine';
 import * as api from '../../shared/api/demo';
+import { me } from '../auth/accounts';
+import type { IdentityCore } from '../auth/core';
 import { FileReply, type Route, route } from '../api/route';
-import { HttpError, messageOf } from '../errors';
+import { engineRefusal, HttpError, messageOf } from '../errors';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { sampleEditDocx, sampleEditXlsx } from './sample-edits';
@@ -28,8 +31,20 @@ async function demoFiles(dir: string): Promise<string[]> {
 }
 
 /** `examplesDir` holds the sample files. */
-export function demoRoutes(wf: Workflow, examplesDir: string): Route[] {
+export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: string): Route[] {
+  const { db } = identity;
   return [
+    route(api.demoSignIn, (ctx) => {
+      identity.limits.demoSignIn.take(ctx.client.address);
+      const user =
+        ctx.body.userId === undefined ? db.users.firstSample() : db.users.get(ctx.body.userId);
+      // a person with a password is a real account, never one to become without it
+      if (!user || db.users.passwordHash(user.id) !== null)
+        throw new HttpError('not_found', 'There is no sample person with this id.');
+      ctx.signIn(user.id);
+      return me(identity, user.id);
+    }),
+
     route(api.listDemoFiles, () => demoFiles(examplesDir)),
 
     route(api.downloadDemoFile, async ({ params }) => {
@@ -43,8 +58,8 @@ export function demoRoutes(wf: Workflow, examplesDir: string): Route[] {
 
     route(api.sampleEdit, async ({ params, query, actor }) => {
       const draft = wf.draft(params.id);
-      const file = wf.file(draft.file_id);
-      const downloaded = await wf.stampedDownload(draft.head_version_id, actor());
+      const file = wf.file(draft.fileId);
+      const downloaded = await wf.stampedDownload(draft.headVersionId, actor());
       let edited: Buffer;
       try {
         edited =
@@ -53,7 +68,7 @@ export function demoRoutes(wf: Workflow, examplesDir: string): Route[] {
             : await sampleEditDocx(downloaded);
       } catch (e) {
         // the sample edit only knows the layout of the sample files
-        throw new HttpError('invalid_request', messageOf(e));
+        throw engineRefusal(e) ?? new HttpError('invalid_request', messageOf(e));
       }
       return new FileReply(
         edited,

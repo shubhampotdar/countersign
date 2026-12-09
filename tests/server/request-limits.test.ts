@@ -1,0 +1,203 @@
+/**
+ * What the API accepts: every number, string and array in a request has a
+ * limit, every request body refuses keys it does not declare, and a comment
+ * anchor names a cell or a paragraph that exists in a file of its kind. A
+ * request outside these limits is a 400 that names the field, never a crash.
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ErrorBody } from '../../src/shared/api/common';
+import type { ChangeRequestRecord, DraftRecord, FileRecord } from '../../src/shared/api/records';
+import {
+  addPeople,
+  ApiClient,
+  openTestServices,
+  type Reply,
+  startTestServer,
+  type TestServer,
+  type TestServices,
+} from './harness';
+import { allEndpoints, looseParts } from './schema-walk';
+
+const EXAMPLES = path.resolve('examples');
+
+let services: TestServices;
+let server: TestServer;
+let client: ApiClient;
+let workspaceId = 0;
+let bookDraft: DraftRecord;
+let bookCr: ChangeRequestRecord;
+let docDraft: DraftRecord;
+let docCr: ChangeRequestRecord;
+
+async function ok<T>(
+  method: string,
+  url: string,
+  options: Parameters<ApiClient['call']>[2],
+): Promise<T> {
+  const reply = await client.call(method, url, options);
+  expect(reply.status, `${method} ${url}: ${JSON.stringify(reply.json)}`).toBe(200);
+  return reply.json as T;
+}
+
+function upload(name: string, as: string): FormData {
+  const form = new FormData();
+  form.append('file', new Blob([new Uint8Array(readFileSync(path.join(EXAMPLES, name)))]), as);
+  return form;
+}
+
+function refusal(reply: Reply): ErrorBody {
+  expect(reply.status, JSON.stringify(reply.json)).toBe(400);
+  return ErrorBody.parse(reply.json);
+}
+
+beforeAll(async () => {
+  services = openTestServices({ demo: true });
+  addPeople(services, [['ana', 'Ana', 'Analyst']]);
+  workspaceId = services.wf.createWorkspace('Deals', '').id;
+  server = await startTestServer(services);
+  client = new ApiClient(server);
+  const book = await ok<FileRecord>('POST', `/workspaces/${workspaceId}/files`, {
+    form: upload('Harbor Way Model - as sent.xlsx', 'Model.xlsx'),
+  });
+  const doc = await ok<FileRecord>('POST', `/workspaces/${workspaceId}/files`, {
+    form: upload('Office Lease - as sent to tenant.docx', 'Lease.docx'),
+  });
+  bookDraft = await ok('POST', `/files/${book.id}/drafts`, { json: {} });
+  await ok('POST', `/drafts/${bookDraft.id}/edits`, {
+    json: { edits: [{ kind: 'set', sheet: 'Assumptions', addr: 'B4', input: '1' }] },
+  });
+  bookCr = await ok('POST', `/drafts/${bookDraft.id}/change-request`, { json: { title: 'Model' } });
+  docDraft = await ok<DraftRecord>('POST', `/files/${doc.id}/drafts`, { json: {} });
+  await ok('POST', `/drafts/${docDraft.id}/doc-edits`, {
+    json: { blocks: [{ index: 1, text: 'A new second paragraph.' }] },
+  });
+  docCr = await ok('POST', `/drafts/${docDraft.id}/change-request`, { json: { title: 'Lease' } });
+});
+
+afterAll(async () => {
+  await server.close();
+  services.close();
+});
+
+describe('the contract', () => {
+  it('limits every number, string and array a request may carry', () => {
+    const loose = allEndpoints().flatMap((e) =>
+      [
+        ...(e.params ? looseParts(e.params, 'params', false) : []),
+        ...(e.query ? looseParts(e.query, 'query', false) : []),
+        ...(e.body ? looseParts(e.body, '', false) : []),
+      ].map((part) => `${e.method} ${e.path} ${part}`),
+    );
+    expect(loose).toEqual([]);
+  });
+
+  it('makes every request body refuse keys it does not declare', () => {
+    const loose = allEndpoints().flatMap((e) =>
+      (e.body ? looseParts(e.body, '', true) : [])
+        .filter((part) => part.endsWith('accepts unknown keys'))
+        .map((part) => `${e.method} ${e.path} ${part}`),
+    );
+    expect(loose).toEqual([]);
+  });
+});
+
+const edit = (change: Record<string, unknown>): Promise<Reply> =>
+  client.call('POST', `/drafts/${bookDraft.id}/edits`, {
+    json: { edits: [{ sheet: 'Assumptions', ...change }] },
+  });
+
+describe('workbook edits', () => {
+  it('refuse a row past the last row of a sheet', async () => {
+    const huge = refusal(await edit({ kind: 'deleteRow', row: 9007199254740991 }));
+    expect(huge.fields).toEqual([
+      { path: 'edits.0.row', message: 'must be a row from 1 to 1,048,576' },
+    ]);
+    refusal(await edit({ kind: 'insertRow', row: 1_048_577 }));
+  });
+
+  it('refuse an address that is not a cell of a sheet', async () => {
+    for (const addr of ['A99999999999999999', 'XFE1', 'A0', 'b4', 'B4:C5', 'A1048577']) {
+      const refused = refusal(await edit({ kind: 'set', addr, input: '1' }));
+      expect(refused.fields, addr).toEqual([
+        { path: 'edits.0.addr', message: 'must be a cell from A1 to XFD1048576, such as B4' },
+      ]);
+    }
+  });
+});
+
+describe('document edits', () => {
+  it('refuse a paragraph past the end of the document', async () => {
+    const reply = await client.call('POST', `/drafts/${docDraft.id}/doc-edits`, {
+      json: { blocks: [{ index: 99_999, text: 'x' }] },
+    });
+    expect(refusal(reply).code).toBe('invalid_request');
+  });
+});
+
+describe('uploads', () => {
+  it('keep a file name written in any script', async () => {
+    const name = 'Modèle – été 模型.xlsx';
+    const file = await ok<FileRecord>('POST', `/workspaces/${workspaceId}/files`, {
+      form: upload('Harbor Way Model - as sent.xlsx', name),
+    });
+    expect(file.name).toBe(name);
+  });
+});
+
+describe('request bodies', () => {
+  it('refuse a key they do not declare, naming it', async () => {
+    const reply = await client.call('PATCH', `/workspaces/${workspaceId}/settings`, {
+      json: { dismissStale: false },
+    });
+    expect(refusal(reply).fields).toEqual([
+      { path: 'dismissStale', message: 'is not a field of this request' },
+    ]);
+  });
+
+  it('name each field as the record it changes does', async () => {
+    const reply = await client.call('PATCH', `/workspaces/${workspaceId}/settings`, {
+      json: { dismissStaleApprovals: false },
+    });
+    expect(reply.status).toBe(200);
+    expect(services.db.workspaces.get(workspaceId)?.dismissStaleApprovals).toBe(false);
+  });
+});
+
+const comment = (crId: number, anchor: unknown): Promise<Reply> =>
+  client.call('POST', `/change-requests/${crId}/comments`, {
+    json: { body: 'Look here', anchor },
+  });
+
+describe('comment anchors', () => {
+  it('name a cell or a paragraph, and nothing else', async () => {
+    for (const anchor of [
+      {},
+      { sheet: 'Assumptions' },
+      { sheet: 'Assumptions', r: 4, c: 2, script: 'x' },
+    ])
+      refusal(await comment(bookCr.id, anchor));
+  });
+
+  it('must be of the file’s kind', async () => {
+    refusal(await comment(bookCr.id, { block: 3, excerpt: 'Notices' }));
+    refusal(await comment(docCr.id, { sheet: 'Assumptions', r: 4, c: 2, addr: 'B4' }));
+  });
+
+  it('must point at a sheet or a paragraph that exists', async () => {
+    const sheet = refusal(
+      await comment(bookCr.id, { sheet: 'No Such Sheet', r: 4, c: 2, addr: 'B4' }),
+    );
+    expect(sheet.error).toMatch(/No Such Sheet/);
+    refusal(await comment(docCr.id, { block: 99_999 }));
+  });
+
+  it('are stored when they are right, and a comment without one is general', async () => {
+    expect(
+      (await comment(bookCr.id, { sheet: 'Assumptions', r: 4, c: 2, addr: 'B4' })).status,
+    ).toBe(200);
+    expect((await comment(docCr.id, { block: 3, excerpt: 'Notices must…' })).status).toBe(200);
+    expect((await comment(docCr.id, null)).status).toBe(200);
+  });
+});

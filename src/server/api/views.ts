@@ -18,21 +18,21 @@ import type { Workflow } from '../workflow';
 export function versionView(v: VersionRow): VersionView {
   return {
     id: v.id,
-    file_id: v.file_id,
+    fileId: v.fileId,
     number: v.number,
-    draft_id: v.draft_id,
+    draftId: v.draftId,
     message: v.message,
-    author_id: v.author_id,
-    created_at: v.created_at,
-    change_request_id: v.change_request_id,
+    authorId: v.authorId,
+    createdAt: v.createdAt,
+    changeRequestId: v.changeRequestId,
     source: v.source,
     tag: v.tag,
     size: v.size,
-    original_name: v.original_name,
-    write_mode: v.write_mode,
-    locked: !!v.locked,
-    locked_by: v.locked_by,
-    locked_at: v.locked_at,
+    originalName: v.originalName,
+    writeMode: v.writeMode,
+    locked: v.locked,
+    lockedBy: v.lockedBy,
+    lockedAt: v.lockedAt,
     // the blob hash, under the name a reader of the evidence pack would look for
     sha256: v.blob,
   };
@@ -49,13 +49,13 @@ function anchorOf(comment: CommentRow): Anchor | null {
 export function commentView(c: CommentRow): CommentRecord {
   return {
     id: c.id,
-    cr_id: c.cr_id,
-    parent_id: c.parent_id,
-    author_id: c.author_id,
+    crId: c.crId,
+    parentId: c.parentId,
+    authorId: c.authorId,
     body: c.body,
     anchor: anchorOf(c),
-    version_id: c.version_id,
-    created_at: c.created_at,
+    versionId: c.versionId,
+    createdAt: c.createdAt,
   };
 }
 
@@ -68,13 +68,13 @@ export function usersById(wf: Workflow): UsersById {
 export async function crSummary(wf: Workflow, cr: ChangeRequestRow): Promise<ChangeRequestSummary> {
   const { db } = wf;
   const { approvals, required, blockers } = wf.mergeBlockers(cr.id);
-  const file = wf.file(cr.file_id);
-  const draft = wf.draft(cr.draft_id);
-  const checks = wf.latestChecks(cr.id, draft.head_version_id);
+  const file = wf.file(cr.fileId);
+  const draft = wf.draft(cr.draftId);
+  const checks = wf.latestChecks(cr.id, draft.headVersionId);
   return {
     ...cr,
     file: { id: file.id, name: file.name, kind: file.kind },
-    draft_name: draft.name,
+    draftName: draft.name,
     approvals,
     required,
     // the impact rule is not checked in lists: it needs the merge computed
@@ -83,7 +83,7 @@ export async function crSummary(wf: Workflow, cr: ChangeRequestRow): Promise<Cha
     checks: { total: checks.length, failed: checks.filter((c) => c.status === 'failed').length },
     reviewers: db.reviewers.of(cr.id),
     // what kinds of change it contains (stored after the first diff, so this rarely parses a file)
-    diff: await wf.diffSummary(draft.base_version_id, draft.head_version_id),
+    diff: await wf.diffSummary(draft.baseVersionId, draft.headVersionId),
   };
 }
 
@@ -102,13 +102,13 @@ export async function threads(
   const comments = wf.db.comments.ofChangeRequest(crId);
   const views: CommentThread[] = [];
   for (const comment of comments) {
-    if (comment.parent_id) continue;
+    if (comment.parentId) continue;
     const original = anchorOf(comment);
     let mapped = original;
     let outdated = false;
-    if (original && comment.version_id && comment.version_id !== headVersionId) {
+    if (original && comment.versionId && comment.versionId !== headVersionId) {
       try {
-        mapped = await wf.mapAnchorToVersion(kind, comment.version_id, headVersionId, original);
+        mapped = await wf.mapAnchorToVersion(kind, comment.versionId, headVersionId, original);
       } catch (e) {
         // one thread that cannot be followed should not take the whole page down
         log.error('Could not follow a comment to the latest version', {
@@ -122,22 +122,22 @@ export async function threads(
     }
     views.push({
       id: comment.id,
-      cr_id: comment.cr_id,
-      author_id: comment.author_id,
+      crId: comment.crId,
+      authorId: comment.authorId,
       body: comment.body,
-      created_at: comment.created_at,
+      createdAt: comment.createdAt,
       anchor: mapped ?? original,
       originalAnchor: original,
       outdated,
-      resolved: !!comment.resolved,
-      resolved_by: comment.resolved_by,
+      resolved: comment.resolved,
+      resolvedBy: comment.resolvedBy,
       replies: comments
-        .filter((reply) => reply.parent_id === comment.id)
+        .filter((reply) => reply.parentId === comment.id)
         .map((reply) => ({
           id: reply.id,
-          author_id: reply.author_id,
+          authorId: reply.authorId,
           body: reply.body,
-          created_at: reply.created_at,
+          createdAt: reply.createdAt,
         })),
     });
   }

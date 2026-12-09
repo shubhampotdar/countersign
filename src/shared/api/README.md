@@ -35,11 +35,15 @@ Schemas are named in PascalCase for what they describe: records (`Me`, `ApiToken
 
 ## Conventions
 
-**JSON names.** Records added for 1.0 use camelCase. Records that predate 1.0 (workspaces, files, drafts, versions, change requests, events) are database rows sent as they are stored, with snake_case column names, and keep them; fields the server adds to them are camelCase.
+**JSON names.** Every field of every request and response is camelCase (`draftId`, `createdAt`), whatever the database column behind it is called. A yes-or-no field is a boolean.
 
 **Ids.** Records have positive integer ids. People have text ids (`priya` in the sample data; a random id for accounts made since). In a path, an id is written in decimal (`/files/12`). Ids say nothing about order or count: do not compute with them.
 
 **Times.** Every time is a UTC instant in ISO 8601 with milliseconds, as `Date.toISOString()` writes it: `2026-12-10T09:30:00.000Z`. Fields that may be unset are `null`, never missing.
+
+**Request bodies.** A body takes only the fields its schema declares: any other is a `400` whose `fields` names it (`{ "path": "dismissStale", "message": "is not a field of this request" }`). A field has the same name in a request as in the record it changes (`dismissStaleApprovals`). Every number, text and list in a request has a limit; `tests/server/request-limits.test.ts` fails on any that has none.
+
+**API tokens.** An endpoint that changes who has access or what the rules are is `access: 'session'`, so a token cannot call it (D7); see `Access` in `endpoint.ts`.
 
 **Secrets.** Passwords, invitation and reset tokens travel in request bodies, never in a URL, so they stay out of logs and browser history. An API token's secret is returned once, when the token is made, and cannot be read again.
 

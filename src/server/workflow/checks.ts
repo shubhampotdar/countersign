@@ -37,10 +37,10 @@ async function runBuiltInChecks<K extends FileKind>(
 export async function runChecks(core: WorkflowCore, crId: number): Promise<void> {
   const { db, records } = core;
   const cr = records.cr(crId);
-  const draft = records.draft(cr.draft_id);
-  const file = records.file(cr.file_id);
-  const head = records.version(draft.head_version_id);
-  const base = records.version(draft.base_version_id);
+  const draft = records.draft(cr.draftId);
+  const file = records.file(cr.fileId);
+  const head = records.version(draft.headVersionId);
+  const base = records.version(draft.baseVersionId);
   const checks = engineFor(file.kind).checks;
   const runIds = checks.map((check) =>
     db.checkRuns.start({
@@ -58,7 +58,7 @@ export async function runChecks(core: WorkflowCore, crId: number): Promise<void>
   records.event(
     'cr.checks',
     null,
-    { workspace: file.workspace_id, file: file.id, cr: crId },
+    { workspace: file.workspaceId, file: file.id, cr: crId },
     {
       versionId: head.id,
       passed: count('passed'),
@@ -70,7 +70,15 @@ export async function runChecks(core: WorkflowCore, crId: number): Promise<void>
 
 /** The latest run of each check on one version. */
 export function latestChecks(core: WorkflowCore, crId: number, versionId: number): CheckRun[] {
-  return core.db.checkRuns
-    .latest(crId, versionId)
-    .map((run) => ({ ...run, details: run.details ? JSON.parse(run.details) : [] }));
+  return core.db.checkRuns.latest(crId, versionId).map((run) => ({
+    id: run.id,
+    checkKey: run.checkKey,
+    name: run.name,
+    status: run.status,
+    summary: run.summary,
+    details: run.details ? JSON.parse(run.details) : [],
+    runner: run.runner,
+    startedAt: run.startedAt,
+    completedAt: run.completedAt,
+  }));
 }

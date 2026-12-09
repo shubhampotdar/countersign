@@ -25,6 +25,15 @@ describe('the log', () => {
     expect(Date.parse(String(lines[0].time))).not.toBeNaN();
   });
 
+  it('never lets a field replace the time, the level or the message', () => {
+    const { lines, log } = collect('debug');
+    log
+      .child({ level: 'debug' })
+      .error('Request failed', { message: undefined, time: 'yesterday', level: 'info' });
+    expect(lines[0]).toMatchObject({ level: 'error', message: 'Request failed' });
+    expect(Date.parse(String(lines[0].time))).not.toBeNaN();
+  });
+
   it('adds a child logger’s fields to each of its lines', () => {
     const { lines, log } = collect('debug');
     log.child({ requestId: 'r1' }).warn('Slow', { durationMs: 900 });

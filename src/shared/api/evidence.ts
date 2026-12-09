@@ -5,7 +5,7 @@
  * has neither the app nor the files.
  */
 import { z } from 'zod';
-import { IdParam, Timestamp, UserId } from './common';
+import { Id, IdParam, QueryFlag, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
 import { CheckFinding, FileKind, SelfCheck } from './engine';
 import { EventData, RequestStatus } from './records';
@@ -66,7 +66,10 @@ export const EvidencePack = z.object({
     reason: z.string().nullable(),
     status: RequestStatus,
     workspace: z.string(),
+    /** for links back to the workspace and the file in this instance */
+    workspaceId: Id,
     file: z.string(),
+    fileId: Id,
     fileType: FileKind,
     author: Person,
     openedAt: Timestamp,
@@ -190,6 +193,6 @@ export const getEvidence = endpoint({
   summary: 'The evidence pack of a change request',
   access: 'user',
   params: z.object({ id: IdParam }),
-  query: z.object({ download: z.string().optional() }),
+  query: z.object({ download: QueryFlag }),
   response: EvidencePack,
 });

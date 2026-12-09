@@ -47,7 +47,7 @@ async function mergeEdit(
   opts: { approver?: string } = {},
 ) {
   const d = w.startDraft(fileId, title, 'ana');
-  const head = await w.blobs.get(w.version(d.head_version_id).blob);
+  const head = await w.blobs.get(w.version(d.headVersionId).blob);
   await w.addDraftVersion(
     d.id,
     await applyEdits(head, edits),
@@ -69,15 +69,15 @@ describe('locked versions and what changed since', () => {
   });
 
   it('locks a Main version under a permanent name', async () => {
-    const v1 = wf.file(ctx.f.id).main_version_id;
+    const v1 = wf.file(ctx.f.id).mainVersionId;
     const locked = wf.lockVersion(v1, 'IC version', 'vp');
-    expect(locked).toMatchObject({ locked: 1, tag: 'IC version', locked_by: 'vp' });
+    expect(locked).toMatchObject({ locked: true, tag: 'IC version', lockedBy: 'vp' });
     expect(() => wf.tagVersion(v1, 'something else', 'vp')).toThrow(/locked/);
     expect(() => wf.lockVersion(v1, 'again', 'vp')).toThrow(/already locked/);
   });
 
   it('compares a locked version with current Main, with output impact and the requests merged since', async () => {
-    const v1 = wf.file(ctx.f.id).main_version_id;
+    const v1 = wf.file(ctx.f.id).mainVersionId;
     wf.lockVersion(v1, 'IC version', 'vp');
     await wf.addKeyOutput(ctx.f.id, { label: 'Yield', sheet: 'Rent Roll', r: 6, c: 4 }, 'ana');
     await mergeEdit(
@@ -117,7 +117,7 @@ describe('locked versions and what changed since', () => {
     await wf.addKeyOutput(ctx.f.id, { label: 'Yield', sheet: 'Rent Roll', r: 6, c: 4 }, 'ana');
     wf.updateWorkspaceSettings(ctx.ws.id, { impactBps: 1, impactApprover: 'pt' });
     const d = wf.startDraft(ctx.f.id, 'Big move', 'ana');
-    const head = await wf.blobs.get(wf.version(d.head_version_id).blob);
+    const head = await wf.blobs.get(wf.version(d.headVersionId).blob);
     await wf.addDraftVersion(
       d.id,
       await applyEdits(head, [{ kind: 'set', sheet: 'Rent Roll', addr: 'C2', input: '60' }]),
@@ -136,13 +136,13 @@ describe('locked versions and what changed since', () => {
     await wf.review(cr.id, 'approved', '', 'pt');
     const v = await wf.merge(cr.id, {}, 'vp');
     const rec = wf.db.merges.succeeded(cr.id);
-    expect(JSON.parse(rec?.self_check ?? 'null')).toMatchObject({ ok: true });
+    expect(JSON.parse(rec?.selfCheck ?? 'null')).toMatchObject({ ok: true });
     expect(wf.db.events.ofChangeRequest(cr.id).some((e) => e.type === 'cr.merge_verified')).toBe(
       true,
     );
-    expect(v.blob).toBe(wf.version(wf.draft(d.id).head_version_id).blob); // Main had not moved: the reviewed bytes became Main
-    const review = wf.db.reviews.ofChangeRequest(cr.id).find((r) => r.user_id === 'pt');
-    expect(review?.version_sha).toBe(v.blob);
+    expect(v.blob).toBe(wf.version(wf.draft(d.id).headVersionId).blob); // Main had not moved: the reviewed bytes became Main
+    const review = wf.db.reviews.ofChangeRequest(cr.id).find((r) => r.userId === 'pt');
+    expect(review?.versionSha).toBe(v.blob);
   });
 });
 
@@ -154,10 +154,13 @@ describe('version stamps and returned copies', () => {
   });
 
   it('stamps a copy with the version it came from, touching only the custom properties', async () => {
-    const vid = wf.file(ctx.f.id).main_version_id;
+    const vid = wf.file(ctx.f.id).mainVersionId;
     const stored = await wf.blobs.get(wf.version(vid).blob);
     const out = await wf.stampedDownload(vid, 'vp');
-    const s = await readStamp(out);
+    const secret = wf.db.instanceKeys.get('stamp-hmac');
+    const reading = must(await readStamp(out, { secret }), 'stamp of the download');
+    expect(reading.verified).toBe(true);
+    const s = reading.stamp;
     expect(s).toMatchObject({
       versionId: vid,
       fileId: ctx.f.id,
@@ -181,19 +184,17 @@ describe('version stamps and returned copies', () => {
       ).toBe(true);
     }
     // re-stamping replaces the old stamp instead of piling up
-    const again = await stampPackage(out, {
-      ...must(s, 'stamp of the download'),
-      versionId: 99,
-      label: 'x',
-    });
-    expect(must(await readStamp(again), 'stamp after re-stamping').versionId).toBe(99);
+    const again = await stampPackage(out, { ...s, versionId: 99, label: 'x' }, { secret });
+    expect(
+      must(await readStamp(again, { secret }), 'stamp after re-stamping').stamp.versionId,
+    ).toBe(99);
     const customPart = (await JSZip.loadAsync(again)).file('docProps/custom.xml');
     const custom = await must(customPart, 'docProps/custom.xml').async('string');
     expect((custom.match(/CountersignVersionId/g) ?? []).length).toBe(1);
   });
 
   it('places a stamped copy that came back exactly, and opens it as a draft against what was sent', async () => {
-    const v1 = wf.file(ctx.f.id).main_version_id;
+    const v1 = wf.file(ctx.f.id).mainVersionId;
     const sent = await wf.stampedDownload(v1, 'vp');
     // Main moves on after the copy was sent
     await mergeEdit(
@@ -223,7 +224,7 @@ describe('version stamps and returned copies', () => {
       'Model - their comments.xlsx',
       'ana',
     );
-    expect(draft.base_version_id).toBe(v1);
+    expect(draft.baseVersionId).toBe(v1);
     const cr = await wf.openChangeRequest(draft.id, 'Their comments', '', ['vp'], 'ana');
     const m = await wf.computeMerge(cr.id);
     expect(m.mainMoved).toBe(true);
@@ -231,7 +232,7 @@ describe('version stamps and returned copies', () => {
   });
 
   it('falls back to the closest version by content for an unstamped copy, and says it is a guess', async () => {
-    const v1 = wf.file(ctx.f.id).main_version_id;
+    const v1 = wf.file(ctx.f.id).mainVersionId;
     const raw1 = await wf.blobs.get(wf.version(v1).blob);
     await mergeEdit(
       wf,

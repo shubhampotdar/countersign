@@ -6,12 +6,12 @@ export type DraftStatus = 'active' | 'merged' | 'closed';
 
 export interface DraftRow {
   id: number;
-  file_id: number;
+  fileId: number;
   name: string;
-  created_by: string;
-  created_at: string;
-  base_version_id: number;
-  head_version_id: number;
+  createdBy: string;
+  createdAt: string;
+  baseVersionId: number;
+  headVersionId: number;
   status: DraftStatus;
 }
 

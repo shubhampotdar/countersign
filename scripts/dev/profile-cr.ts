@@ -25,10 +25,8 @@ async function time(label: string, step: () => unknown): Promise<void> {
 
 for (const pass of [1, 2]) {
   console.log(`-- pass ${pass}, CR ${id}`);
-  const draft = wf.draft(wf.cr(id).draft_id);
-  await time('compareVersions', () =>
-    wf.compareVersions(draft.base_version_id, draft.head_version_id),
-  );
+  const draft = wf.draft(wf.cr(id).draftId);
+  await time('compareVersions', () => wf.compareVersions(draft.baseVersionId, draft.headVersionId));
   await time('computeMerge', () => wf.computeMerge(id));
   await time('crImpact', () => wf.crImpact(id));
   await time('impactRule', () => wf.impactRule(id));
