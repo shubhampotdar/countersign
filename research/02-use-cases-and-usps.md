@@ -1,6 +1,6 @@
 # 02 · Use cases, differentiators and go-to-market for "GitHub for knowledge work"
 
-Research session 2 of 4 · written 2026-11-26 · companions: the market-landscape report (session 1), `research/03-technical-architecture.md` and `research/03a-poc-recommendations.md` (session 3).
+Report 2 of 4 · written 2026-11-26 · companions: the market-landscape report, `research/03-technical-architecture.md` and `research/03a-poc-recommendations.md`.
 
 **How to read this.** A sentence that carries a link is a sourced fact. Everything else is one of two things: industry background I did not re-verify in this session (mostly the "how work moves today" descriptions), or my own reasoning (mappings, scores, prices, recommendations). Each vertical ends with a "Sourced" line so the split stays visible. Nobody was interviewed for this report, so the workflow descriptions are hypotheses to test with customers.
 
