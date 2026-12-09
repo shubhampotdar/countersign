@@ -7,7 +7,9 @@
  * Custom properties are standard OOXML: Excel and Word keep them when saving,
  * and show them under File > Info > Properties > Advanced > Custom.
  */
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
+import { openArchive } from './common/archive';
+import { limitsOf, type ReadOptions } from './common/limits';
 import { escapeXml } from './common/xml';
 
 export interface Stamp {
@@ -92,8 +94,12 @@ function stampedProperties(xml: string, stamp: Stamp): string {
   return out;
 }
 
-export async function stampPackage(buf: Buffer, stamp: Stamp): Promise<Buffer> {
-  const zip = await JSZip.loadAsync(buf);
+export async function stampPackage(
+  buf: Buffer,
+  stamp: Stamp,
+  options?: ReadOptions,
+): Promise<Buffer> {
+  const zip = await openArchive(buf, limitsOf(options));
   const existing = (await zip.file(CUSTOM_PART)?.async('string')) ?? EMPTY_PROPERTIES;
   zip.file(CUSTOM_PART, stampedProperties(existing, stamp));
   const contentTypes = await requiredPart(zip, CONTENT_TYPES_PART);
@@ -108,13 +114,9 @@ export async function stampPackage(buf: Buffer, stamp: Stamp): Promise<Buffer> {
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-export async function readStamp(buf: Buffer): Promise<Stamp | null> {
-  let zip: JSZip;
-  try {
-    zip = await JSZip.loadAsync(buf);
-  } catch {
-    return null;
-  }
+/** The stamp in a copy, or null when it has none. */
+export async function readStamp(buf: Buffer, options?: ReadOptions): Promise<Stamp | null> {
+  const zip = await openArchive(buf, limitsOf(options));
   const xml = await zip.file(CUSTOM_PART)?.async('string');
   if (!xml) return null;
   const property = new RegExp(

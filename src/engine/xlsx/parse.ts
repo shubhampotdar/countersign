@@ -4,6 +4,10 @@
  * visual style, column widths and merged ranges.
  */
 import ExcelJS from 'exceljs';
+import { checkArchive } from '../common/archive';
+import { InvalidFileError } from '../common/errors';
+import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
+import { WORKBOOK_PART, workbookSizeCheck } from './size-check';
 import {
   cellKey,
   type CellModel,
@@ -13,10 +17,25 @@ import {
 } from './types';
 import { formatValue } from './values';
 
-export async function loadExcel(buf: Buffer | Uint8Array): Promise<ExcelJS.Workbook> {
+/** Load a workbook with ExcelJS, once the archive and what it declares are within the limits. */
+export async function loadExcel(
+  buf: Buffer | Uint8Array,
+  limits: Limits,
+): Promise<ExcelJS.Workbook> {
+  const entries = checkArchive(buf, limits, workbookSizeCheck(limits));
+  if (!entries.some((entry) => entry.name === WORKBOOK_PART))
+    throw new InvalidFileError('wrong-kind', 'This file is not an Excel workbook.');
   const workbook = new ExcelJS.Workbook();
-  // ExcelJS declares its own Buffer type, narrower than Node's
-  await workbook.xlsx.load(Buffer.from(buf) as unknown as ExcelJS.Buffer);
+  try {
+    // ExcelJS declares its own Buffer type, narrower than Node's
+    await workbook.xlsx.load(Buffer.from(buf) as unknown as ExcelJS.Buffer);
+  } catch (error) {
+    throw new InvalidFileError(
+      'damaged',
+      'The workbook cannot be read. It may be damaged, or written by a program that does not follow the format.',
+      { cause: error },
+    );
+  }
   return workbook;
 }
 
@@ -93,6 +112,9 @@ export function modelFromWorkbook(workbook: ExcelJS.Workbook): WorkbookModel {
   return { sheets: workbook.worksheets.map(sheetFromWorksheet) };
 }
 
-export async function parseXlsx(buf: Buffer | Uint8Array): Promise<WorkbookModel> {
-  return modelFromWorkbook(await loadExcel(buf));
+export async function parseXlsx(
+  buf: Buffer | Uint8Array,
+  options?: ReadOptions,
+): Promise<WorkbookModel> {
+  return modelFromWorkbook(await loadExcel(buf, limitsOf(options)));
 }

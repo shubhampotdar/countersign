@@ -1,6 +1,7 @@
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { diffDocs } from '../../src/engine/docx/diff';
 import { mergeDocs } from '../../src/engine/docx/merge';
 import { parseDocx } from '../../src/engine/docx/parse';
@@ -129,7 +130,7 @@ describe('document three-way merge', () => {
     );
     const r = mergeDocs(await parseDocx(base), await parseDocx(main), await parseDocx(branch));
     expect(r.conflicts).toEqual([]);
-    const out = await writeMergedDocx(r.origins, { base, main, branch });
+    const out = await writeMergedDocx(r.origins, { base, main, branch }, DEFAULT_LIMITS);
     const m = await parseDocx(out);
     expect(m.blocks.map((b) => b.text)).toEqual([
       '1. Term',
@@ -170,7 +171,9 @@ describe('document three-way merge', () => {
       [r.conflicts[0].id]: `custom:${typed}`,
     });
     expect(r2.unresolved).toHaveLength(0);
-    const out = await parseDocx(await writeMergedDocx(r2.origins, { base, main, branch }));
+    const out = await parseDocx(
+      await writeMergedDocx(r2.origins, { base, main, branch }, DEFAULT_LIMITS),
+    );
     expect(out.blocks[1].text).toBe(typed);
     const r3 = mergeDocs(baseModel, mainModel, branchModel, { [r.conflicts[0].id]: 'branch' });
     expect(r3.model.blocks[1].text).toContain('2036');

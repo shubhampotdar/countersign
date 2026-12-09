@@ -45,6 +45,31 @@ Only `.xlsx`, `.xlsm` and `.docx` are accepted. Macros in an `.xlsm` are not com
 writer keeps them, a rebuild does not. Old binary files (`.xls`, `.doc`), binary workbooks (`.xlsb`)
 and password-protected files are refused at upload.
 
+## Files the engine refuses
+
+Every file is checked before any parser sees it ([`src/engine/common/archive.ts`](../src/engine/common/archive.ts)):
+the archive's directory against the limits (how many parts, how big they say they are, how much the
+file expands), then every part inflated once with a cap at the size it declares, and its checksum
+verified. A file is refused, with a message naming the limit or the problem, when:
+
+| Limit (default)                                             | Counts                                                                                     |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `zipEntries` (10,000)                                       | parts in the archive                                                                       |
+| `uncompressedBytes` (512 MB), `partBytes` (128 MB)          | the size of all parts, and of the largest, unpacked                                        |
+| `compressionRatio` (100)                                    | unpacked size per byte of the file; Office files are 3 to 20, zip bombs a thousand or more |
+| `sheets` (500), `cells` (1,000,000), `paragraphs` (100,000) | what a workbook or document declares                                                       |
+
+The cell count includes every cell of a merged range, a data validation range and a named range,
+because the workbook reader (ExcelJS) creates each one: a single `<mergeCell ref="A1:J1000000"/>`
+would otherwise cost it gigabytes. Whole-column and whole-row names are not expanded and not counted.
+A workbook at the cell limit takes about 1 GB of memory to read.
+
+Whatever the limits, a file is also refused when a part's name points outside the archive or repeats
+another's, when parts overlap or a part unpacks to more than it declares (the constructions zip
+bombs use), when an XML part has a document type declaration, when it is encrypted, split, ZIP64 or
+compressed with a method Office does not use, or when it is damaged. Archives inside a file (such as
+embedded workbooks) are never opened, so a nested bomb or a quine stays inert.
+
 ## Alignment is a heuristic
 
 Which row of the old sheet is which row of the new one, and which paragraph is which, is inferred

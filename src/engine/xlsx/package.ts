@@ -3,7 +3,9 @@
  * relationship files): where the workbook part is, and which part holds
  * each worksheet.
  */
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
+import { openArchive } from '../common/archive';
+import type { Limits } from '../common/limits';
 import { attributesOf, unescapeXml } from '../common/xml';
 
 export interface XlsxPackage {
@@ -75,8 +77,8 @@ export async function partText(zip: JSZip, path: string): Promise<string> {
 }
 
 /** Read the package layout; null when it is not a workbook whose sheets are all worksheets. */
-export async function openPackage(buffer: Buffer): Promise<XlsxPackage | null> {
-  const zip = await JSZip.loadAsync(buffer);
+export async function openPackage(buffer: Buffer, limits: Limits): Promise<XlsxPackage | null> {
+  const zip = await openArchive(buffer, limits);
   const contentTypes = await zip.file('[Content_Types].xml')?.async('string');
   if (!contentTypes) return null;
   const rootRels = await zip.file('_rels/.rels')?.async('string');

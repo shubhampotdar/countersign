@@ -1,5 +1,6 @@
 /** The document engine: Word files (.docx) behind the common FileEngine contract. */
 import { docxChecks } from '../checks/docx-checks';
+import { limitsOf } from '../common/limits';
 import type { FileEngine } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
 import { mergeDocs } from './merge';
@@ -23,8 +24,8 @@ export const docxEngine: FileEngine<'docx'> = {
       conflicts: result.conflicts,
       unresolved: result.unresolved,
       stats: result.stats,
-      write: async (sources) => ({
-        buffer: await writeMergedDocx(result.origins, sources),
+      write: async (sources, options) => ({
+        buffer: await writeMergedDocx(result.origins, sources, limitsOf(options)),
         writer: 'patch',
         notices: [],
       }),

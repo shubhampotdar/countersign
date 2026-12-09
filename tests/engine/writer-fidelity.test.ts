@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { addChartToXlsx } from '../../scripts/lib/xlsx-chart';
 import { buildModel } from '../../scripts/seed-files';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { selfCheckXlsx } from '../../src/engine/xlsx/selfcheck';
@@ -130,7 +131,13 @@ describe('lossless writer', () => {
     ]);
     const r = mergeWorkbooks(baseModel, mainModel, branchModel);
     expect(r.conflicts).toEqual([]);
-    const out = await writeXlsxTiered(r.model, r.plan, { base, main, branch }, mainModel);
+    const out = await writeXlsxTiered(
+      r.model,
+      r.plan,
+      { base, main, branch },
+      DEFAULT_LIMITS,
+      mainModel,
+    );
     expect(out.writer).toBe('patch');
     const mainParts = await parts(main);
     const mergedParts = await parts(out.buffer);
@@ -184,7 +191,13 @@ describe('lossless writer', () => {
       parseXlsx(branch),
     ]);
     const r = mergeWorkbooks(baseModel, mainModel, branchModel);
-    const out = await writeXlsxTiered(r.model, r.plan, { base, main, branch }, mainModel);
+    const out = await writeXlsxTiered(
+      r.model,
+      r.plan,
+      { base, main, branch },
+      DEFAULT_LIMITS,
+      mainModel,
+    );
     expect(out.writer).toBe('patch');
     expect(out.restructured).toEqual(['Rent Roll']);
     const mergedParts = await parts(out.buffer);
@@ -228,7 +241,13 @@ describe('lossless writer', () => {
       parseXlsx(branch),
     ]);
     const r = mergeWorkbooks(baseModel, mainModel, branchModel);
-    const out = await writeXlsxTiered(r.model, r.plan, { base, main, branch }, mainModel);
+    const out = await writeXlsxTiered(
+      r.model,
+      r.plan,
+      { base, main, branch },
+      DEFAULT_LIMITS,
+      mainModel,
+    );
     expect(out.writer).toBe('rebuild');
     expect(out.notices[0]).toMatch(
       /rebuilt because sheets were added.*Charts, pivot tables, images, macros/,
@@ -259,7 +278,8 @@ describe('lossless writer', () => {
     ]);
     const r = mergeWorkbooks(baseModel, mainModel, branchModel);
     const good = await parseXlsx(
-      (await writeXlsxTiered(r.model, r.plan, { base, main, branch }, mainModel)).buffer,
+      (await writeXlsxTiered(r.model, r.plan, { base, main, branch }, DEFAULT_LIMITS, mainModel))
+        .buffer,
     );
     // simulate a writer that dropped the draft's change and invented another
     const bad: WorkbookModel = JSON.parse(JSON.stringify(good));

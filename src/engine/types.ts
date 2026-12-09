@@ -6,6 +6,7 @@
  * same for workbooks and documents.
  */
 import type { CheckDefinition } from './checks/types';
+import type { ReadOptions } from './common/limits';
 import type { DocDiff } from './docx/diff';
 import type { DocModel } from './docx/parse';
 import type { Interaction } from './xlsx/deps';
@@ -115,7 +116,10 @@ export interface EngineMergeResult<M> {
   conflicts: MergeConflict[];
   unresolved: MergeConflict[];
   stats: Record<string, number>;
-  write(sources: { base: Buffer; main: Buffer; branch: Buffer }): Promise<WriteOutcome>;
+  write(
+    sources: { base: Buffer; main: Buffer; branch: Buffer },
+    options?: ReadOptions,
+  ): Promise<WriteOutcome>;
   /** non-blocking: changes on one side that feed cells the other side changed (workbooks only) */
   interactions?: () => Interaction[];
   /** cells each side changed, in merged coordinates (workbooks only) */
@@ -128,7 +132,7 @@ export interface FileEngine<K extends FileKind> {
   kind: K;
   label: string;
   mime: string;
-  parse(buf: Buffer): Promise<ModelOf<K>>;
+  parse(buf: Buffer, options?: ReadOptions): Promise<ModelOf<K>>;
   diff(a: ModelOf<K>, b: ModelOf<K>): DiffOf<K>;
   merge(
     base: ModelOf<K>,

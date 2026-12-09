@@ -3,8 +3,12 @@
  * paragraph style and simple run formatting. We never diff XML or runs (Word
  * re-splits runs on every save); we diff the visible text.
  */
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
 import { DOMParser, type Document, type Element } from '@xmldom/xmldom';
+import { openArchive } from '../common/archive';
+import { InvalidFileError } from '../common/errors';
+import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
+import { DOCUMENT_PART, documentSizeCheck } from './size-check';
 import { childElements, childNamed } from './word-xml';
 
 export interface DocRun {
@@ -103,13 +107,26 @@ function paragraphText(paragraph: Element): { text: string; runs: DocRun[] } {
   return { text: runs.map((run) => run.text).join(''), runs };
 }
 
-export async function loadDocx(buf: Buffer | Uint8Array): Promise<LoadedDocx> {
-  const zip = await JSZip.loadAsync(buf);
-  const xml = await zip.file('word/document.xml')?.async('string');
-  if (!xml) throw new Error('Not a Word document (word/document.xml missing)');
-  const doc = new DOMParser().parseFromString(xml, 'text/xml');
+/** Open a document and parse its main part, once the archive and its paragraphs are within the limits. */
+export async function loadDocx(buf: Buffer | Uint8Array, limits: Limits): Promise<LoadedDocx> {
+  const zip = await openArchive(buf, limits, documentSizeCheck(limits));
+  const xml = await zip.file(DOCUMENT_PART)?.async('string');
+  if (xml === undefined)
+    throw new InvalidFileError('wrong-kind', 'This file is not a Word document.');
+  let doc: Document;
+  try {
+    doc = new DOMParser().parseFromString(xml, 'text/xml');
+  } catch (error) {
+    throw new InvalidFileError(
+      'damaged',
+      'The document is damaged: its text is not well-formed XML.',
+      {
+        cause: error,
+      },
+    );
+  }
   const body = doc.getElementsByTagName('w:body')[0];
-  if (!body) throw new Error('Word document has no body');
+  if (!body) throw new InvalidFileError('damaged', 'The document is damaged: it has no body.');
   return { zip, doc, body };
 }
 
@@ -166,7 +183,10 @@ function blockFromElement(element: Element, index: number): DocBlock {
   return block;
 }
 
-export async function parseDocx(buf: Buffer | Uint8Array): Promise<DocModel> {
-  const { body } = await loadDocx(buf);
+export async function parseDocx(
+  buf: Buffer | Uint8Array,
+  options?: ReadOptions,
+): Promise<DocModel> {
+  const { body } = await loadDocx(buf, limitsOf(options));
   return { blocks: bodyBlocks(body).map((element, i) => blockFromElement(element, i)) };
 }

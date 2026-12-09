@@ -6,6 +6,7 @@
  */
 import type JSZip from 'jszip';
 import type { Document, Element } from '@xmldom/xmldom';
+import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import type { DocOrigin } from './merge';
 import { bodyBlocks, loadDocx } from './parse';
 import { childElements, cloneElement, firstRunProperties, serialize, textRun } from './word-xml';
@@ -26,10 +27,11 @@ async function save(zip: JSZip, doc: Document): Promise<Buffer> {
 export async function writeMergedDocx(
   origins: DocOrigin[],
   sources: { main: Buffer; branch: Buffer; base: Buffer },
+  limits: Limits,
 ): Promise<Buffer> {
-  const out = await loadDocx(sources.main);
-  const branch = await loadDocx(sources.branch);
-  const base = await loadDocx(sources.base);
+  const out = await loadDocx(sources.main, limits);
+  const branch = await loadDocx(sources.branch, limits);
+  const base = await loadDocx(sources.base, limits);
   const elements = {
     main: bodyBlocks(out.body),
     branch: bodyBlocks(branch.body),
@@ -57,8 +59,12 @@ export interface ParagraphEdit {
 }
 
 /** In-browser edits: change paragraph wording in place, keeping formatting. */
-export async function applyParagraphEdits(buf: Buffer, edits: ParagraphEdit[]): Promise<Buffer> {
-  const docx = await loadDocx(buf);
+export async function applyParagraphEdits(
+  buf: Buffer,
+  edits: ParagraphEdit[],
+  options?: ReadOptions,
+): Promise<Buffer> {
+  const docx = await loadDocx(buf, limitsOf(options));
   const elements = bodyBlocks(docx.body);
   // apply from the bottom so indices stay valid
   const bottomUp = [...edits];

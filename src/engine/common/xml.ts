@@ -22,6 +22,18 @@ export function unescapeXml(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** What may follow an element's name in its start tag. */
+const AFTER_NAME = /[\s/>]/;
+
+/** How many elements named `name` (such as `c` or `w:p`) the XML opens, counted without parsing it. */
+export function countElements(xml: string, name: string): number {
+  const open = `<${name}`;
+  let count = 0;
+  for (let at = xml.indexOf(open); at >= 0; at = xml.indexOf(open, at + open.length))
+    if (AFTER_NAME.test(xml.charAt(at + open.length))) count++;
+  return count;
+}
+
 /** The attributes in the text of a start tag (or a fragment of one), by name. */
 export function attributesOf(tagText: string): Record<string, string> {
   const out: Record<string, string> = {};

@@ -8,6 +8,7 @@
  * and revision ids are unique.
  */
 import type { Document, Element } from '@xmldom/xmldom';
+import { limitsOf, type ReadOptions } from '../common/limits';
 import { alignBlocks, wordSegments } from './diff';
 import { bodyBlocks, loadDocx, parseDocx } from './parse';
 import {
@@ -110,10 +111,15 @@ export async function redlineDocx(
   head: Buffer,
   author: string,
   date: Date,
+  options?: ReadOptions,
 ): Promise<Buffer> {
-  const out = await loadDocx(head);
-  const baseDocx = await loadDocx(base);
-  const [baseModel, headModel] = await Promise.all([parseDocx(base), parseDocx(head)]);
+  const limits = limitsOf(options);
+  const out = await loadDocx(head, limits);
+  const baseDocx = await loadDocx(base, limits);
+  const [baseModel, headModel] = await Promise.all([
+    parseDocx(base, { limits }),
+    parseDocx(head, { limits }),
+  ]);
   const { doc } = out;
   const headElements = bodyBlocks(out.body);
   const baseElements = bodyBlocks(baseDocx.body);

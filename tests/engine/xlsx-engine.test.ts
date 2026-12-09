@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { diffWorkbooks, type SheetDiff, type WorkbookDiff } from '../../src/engine/xlsx/diff';
 import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
@@ -314,7 +315,7 @@ describe('spreadsheet three-way merge', () => {
       await parseXlsx(bufs.main),
       await parseXlsx(bufs.branch),
     );
-    const out = await writeMergedXlsx(r.model, r.plan, bufs);
+    const out = await writeMergedXlsx(r.model, r.plan, bufs, DEFAULT_LIMITS);
     // re-open with ExcelJS directly (independent of our parser)
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(out as unknown as ExcelJS.Buffer);

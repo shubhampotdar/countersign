@@ -18,6 +18,7 @@
  * ExcelJS rebuild, which is reported to the user.
  */
 import type JSZip from 'jszip';
+import type { Limits } from '../common/limits';
 import { must } from '../common/must';
 import { escapeXml } from '../common/xml';
 import { toA1 } from './a1';
@@ -88,6 +89,7 @@ export interface PatchInput {
   /** the result to write (merged, values recalculated) */
   model: WorkbookModel;
   plan: MergePlan;
+  limits: Limits;
 }
 
 /**
@@ -146,8 +148,12 @@ class DraftStyles {
     readonly importer: StyleImporter | null,
   ) {}
 
-  static async open(mainZip: JSZip, branch: Buffer | undefined): Promise<DraftStyles> {
-    const pkg = branch ? await openPackage(branch) : null;
+  static async open(
+    mainZip: JSZip,
+    branch: Buffer | undefined,
+    limits: Limits,
+  ): Promise<DraftStyles> {
+    const pkg = branch ? await openPackage(branch, limits) : null;
     if (!pkg) return new DraftStyles(null, false, null);
     const mainStyles = await mainZip.file(STYLES_PART)?.async('nodebuffer');
     const branchStyles = await pkg.zip.file(STYLES_PART)?.async('nodebuffer');
@@ -485,13 +491,13 @@ async function shiftDrawings(
 }
 
 export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchRefusal> {
-  const pkg = await openPackage(input.main);
+  const pkg = await openPackage(input.main, input.limits);
   if (!pkg) return refuse('the package layout was not recognised');
   const { zip } = pkg;
   const plan = input.plan;
   const refusal = planRefusal(plan, pkg);
   if (refusal) return refusal;
-  const draftStyles = await DraftStyles.open(zip, input.branch);
+  const draftStyles = await DraftStyles.open(zip, input.branch, input.limits);
   const notices: string[] = [];
   const touched: string[] = [];
   const restructured: string[] = [];

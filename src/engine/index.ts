@@ -15,6 +15,14 @@ import { xlsxEngine } from './xlsx/engine';
 import type { WorkbookModel } from './xlsx/types';
 
 export * from './types';
+export {
+  DEFAULT_LIMITS,
+  EngineLimitError,
+  type LimitCode,
+  type Limits,
+  type ReadOptions,
+} from './common/limits';
+export { InvalidFileError, type InvalidFileCode } from './common/errors';
 export { docxEngine } from './docx/engine';
 export { xlsxEngine } from './xlsx/engine';
 

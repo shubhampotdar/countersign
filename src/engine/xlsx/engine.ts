@@ -1,5 +1,6 @@
 /** The workbook engine: Excel files (.xlsx) behind the common FileEngine contract. */
 import { xlsxChecks } from '../checks/xlsx-checks';
+import { limitsOf } from '../common/limits';
 import type { FileEngine } from '../types';
 import { toA1 } from './a1';
 import { findInteractions } from './deps';
@@ -22,7 +23,8 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
       conflicts: result.conflicts,
       unresolved: result.unresolved,
       stats: result.stats,
-      write: (sources) => writeXlsxTiered(result.model, result.plan, sources, main),
+      write: (sources, options) =>
+        writeXlsxTiered(result.model, result.plan, sources, limitsOf(options), main),
       selfCheck: (written) => selfCheckXlsx(base, main, branch, written, result.conflicts),
       interactions: () => findInteractions(result.model, result.changedBy),
       changedBy: result.changedBy,

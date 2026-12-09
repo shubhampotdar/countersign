@@ -9,6 +9,7 @@
  * the patch writer (patch.ts) is always tried first.
  */
 import ExcelJS from 'exceljs';
+import type { Limits } from '../common/limits';
 import { must } from '../common/must';
 import { parseRange } from './a1';
 import { loadExcel } from './parse';
@@ -108,11 +109,11 @@ function positionMap(origins: Origin[], side: SourceSide): Map<number, number> {
 class Sources {
   private constructor(private readonly workbooks: Partial<Record<SourceSide, ExcelJS.Workbook>>) {}
 
-  static async load(sources: WriteSources): Promise<Sources> {
+  static async load(sources: WriteSources, limits: Limits): Promise<Sources> {
     return new Sources({
-      main: await loadExcel(sources.main),
-      branch: sources.branch ? await loadExcel(sources.branch) : undefined,
-      base: sources.base ? await loadExcel(sources.base) : undefined,
+      main: await loadExcel(sources.main, limits),
+      branch: sources.branch ? await loadExcel(sources.branch, limits) : undefined,
+      base: sources.base ? await loadExcel(sources.base, limits) : undefined,
     });
   }
 
@@ -221,9 +222,10 @@ export async function writeMergedXlsx(
   model: WorkbookModel,
   plan: MergePlan,
   writeSources: WriteSources,
+  limits: Limits,
 ): Promise<Buffer> {
-  const out = await loadExcel(writeSources.main);
-  const sources = await Sources.load(writeSources);
+  const out = await loadExcel(writeSources.main, limits);
+  const sources = await Sources.load(writeSources, limits);
   const finalOrder: ExcelJS.Worksheet[] = [];
   let rebuiltCount = 0;
 
