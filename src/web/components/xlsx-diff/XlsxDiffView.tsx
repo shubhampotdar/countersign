@@ -6,17 +6,6 @@
  */
 import { useMemo, useState, type ReactElement } from 'react';
 import {
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  EyeOff,
-  FileMinus2,
-  FilePlus2,
-  Minus,
-  Pencil,
-  Plus,
-} from 'lucide-react';
-import {
   editsOf,
   type CellChange,
   type SheetDiff,
@@ -26,11 +15,15 @@ import {
 import type { CommentThread, KeyOutputPlacement } from '../../../shared/api-types';
 import type { KindKey } from '../../../shared/kinds';
 import { plural } from '../../format';
-import { KindFilter } from '../Kinds';
-import { Grid, a1, cellKey, type CellRange, type Selection } from '../SheetGrid';
+import { a1, cellKey, type CellRange, type Selection } from '../sheet-grid/addresses';
+import { Grid } from '../sheet-grid/Grid';
 import { CellInspector } from './CellInspector';
 import { ChangeGroup } from './ChangeList';
-import { changeItems, navPosText, runKind, type Place } from './items';
+import { OtherChanges } from '../other-changes/OtherChanges';
+import { KNOWN_DIFF_PARTS, otherChanges } from '../other-changes/other-changes';
+import { DiffToolbar } from './DiffToolbar';
+import { changeItems, runKind, type Place } from './items';
+import { SheetBanner, SheetStatusTag, SheetTabs, sheetKey } from './SheetChrome';
 import { traceCell } from './trace';
 import { useChangeNavigation } from './useChangeNavigation';
 
@@ -71,6 +64,7 @@ export function XlsxDiffView({
 }: Props): ReactElement {
   const sheets = diff.sheets;
   const items = useMemo(() => changeItems(diff), [diff]);
+  const others = useMemo(() => otherChanges(diff, KNOWN_DIFF_PARTS.xlsx), [diff]);
   const [active, setActive] = useState<ReadonlySet<KindKey>>(new Set());
   const [showRecalc, setShowRecalc] = useState(true);
   const [recalcOpen, setRecalcOpen] = useState<ReadonlySet<number>>(new Set());
@@ -142,55 +136,21 @@ export function XlsxDiffView({
 
   return (
     <div className="col" style={{ gap: 10 }}>
-      <div className="diff-toolbar">
-        <KindFilter
-          kind="xlsx"
-          counts={diff.counts}
-          active={active}
-          onToggle={toggleKind}
-          onAll={() => {
-            setActive(new Set());
-            nav.clearCurrent();
-          }}
-        />
-        <span className="grow" />
-        <div className="row nav-box" style={{ gap: 4 }}>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => nav.step(-1)}
-            disabled={!nav.steps.length}
-            data-testid="nav-prev"
-            title="Previous change (k)"
-          >
-            <ChevronLeft size={14} /> Previous
-          </button>
-          <span className="small muted nav-pos" data-testid="nav-pos">
-            {navPosText(nav.position, nav.steps.length)}
-          </span>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => nav.step(1)}
-            disabled={!nav.steps.length}
-            data-testid="nav-next"
-            title="Next change (j)"
-          >
-            Next <ChevronRight size={14} />
-          </button>
-        </div>
-        <label
-          className="toggle"
-          title="Recalculated cells only changed because something they depend on changed"
-        >
-          <input
-            type="checkbox"
-            checked={showRecalc}
-            onChange={(e) => setShowRecalc(e.target.checked)}
-          />
-          {showRecalc ? <Eye size={14} /> : <EyeOff size={14} />} Highlight recalculated
-        </label>
-      </div>
+      <DiffToolbar
+        counts={diff.counts}
+        active={active}
+        onToggleKind={toggleKind}
+        onAllKinds={() => {
+          setActive(new Set());
+          nav.clearCurrent();
+        }}
+        position={nav.position}
+        stepCount={nav.steps.length}
+        onStep={nav.step}
+        showRecalc={showRecalc}
+        onShowRecalc={setShowRecalc}
+      />
+      <OtherChanges changes={others} />
       <div className="diff-layout">
         <div className="pane">
           <div className="pane-h">
@@ -272,115 +232,6 @@ export function XlsxDiffView({
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-/** A sheet is named by its new name, or its old one if it was removed. */
-function sheetName(sheet: SheetDiff): string | undefined {
-  return sheet.newName ?? sheet.oldName;
-}
-
-/** Old names are unique among the old sheets and new names among the new, so the pair names a sheet. */
-function sheetKey(sheet: SheetDiff): string {
-  return `${sheet.oldName ?? ''}>${sheet.newName ?? ''}`;
-}
-
-function SheetStatusTag({ sheet }: { sheet: SheetDiff }): ReactElement | null {
-  if (sheet.status === 'renamed') {
-    return <span className="tag sheet">renamed from “{sheet.oldName}”</span>;
-  }
-  if (sheet.status === 'added') return <span className="tag ok">new sheet</span>;
-  if (sheet.status === 'removed') return <span className="tag bad">sheet removed</span>;
-  return null;
-}
-
-function SheetBanner({ sheet }: { sheet: SheetDiff }): ReactElement | null {
-  if (sheet.status === 'added') {
-    return (
-      <div className="sheet-banner ins" data-testid="sheet-banner">
-        <FilePlus2 size={14} /> This sheet is new in this version: every cell on it is new.
-      </div>
-    );
-  }
-  if (sheet.status === 'removed') {
-    return (
-      <div className="sheet-banner del" data-testid="sheet-banner">
-        <FileMinus2 size={14} /> This sheet was removed. Shown as it was before.
-      </div>
-    );
-  }
-  if (sheet.status === 'renamed') {
-    return (
-      <div className="sheet-banner sheet" data-testid="sheet-banner">
-        <Pencil size={13} /> Renamed from “{sheet.oldName}” to “{sheet.newName}”. Formulas pointing
-        at it were renamed too; those are not counted as changes.
-      </div>
-    );
-  }
-  return null;
-}
-
-/** Changes a reader would look for on a sheet; recalculated cells are counted separately. */
-function editCount(sheet: SheetDiff): number {
-  const { counts } = sheet;
-  return (
-    counts.input +
-    counts.formula +
-    counts.format +
-    counts.rowsInserted +
-    counts.rowsDeleted +
-    counts.colsInserted +
-    counts.colsDeleted
-  );
-}
-
-function SheetStatusIcon({ status }: { status: SheetDiff['status'] }): ReactElement | null {
-  if (status === 'added') return <Plus size={12} color="#1b6b33" />;
-  if (status === 'removed') return <Minus size={12} color="#8a241c" />;
-  if (status === 'renamed') return <Pencil size={11} color="#1d5fa8" />;
-  return null;
-}
-
-function ChangeCountDot({ sheet }: { sheet: SheetDiff }): ReactElement | null {
-  const edits = editCount(sheet);
-  if (edits > 0) return <span className="dot">{edits}</span>;
-  if (sheet.counts.recalc > 0) {
-    return (
-      <span className="dot quiet" title="Recalculated only">
-        {sheet.counts.recalc}
-      </span>
-    );
-  }
-  return null;
-}
-
-function SheetTabs({
-  sheets,
-  shown,
-  onShow,
-}: {
-  sheets: SheetDiff[];
-  shown: number;
-  onShow: (index: number) => void;
-}): ReactElement {
-  return (
-    <div className="sheet-tabs">
-      {sheets.map((sheet, index) => (
-        <button
-          type="button"
-          key={sheetKey(sheet)}
-          className={`sheet-tab ${index === shown ? 'active' : ''} st-${sheet.status}`}
-          onClick={() => onShow(index)}
-          data-testid={`sheet-tab-${sheetName(sheet)}`}
-        >
-          <SheetStatusIcon status={sheet.status} />
-          <span style={sheet.status === 'removed' ? { textDecoration: 'line-through' } : undefined}>
-            {sheetName(sheet)}
-          </span>
-          <ChangeCountDot sheet={sheet} />
-        </button>
-      ))}
     </div>
   );
 }

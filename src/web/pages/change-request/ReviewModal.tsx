@@ -2,8 +2,9 @@
 import { useState, type ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import { T } from '../../../shared/glossary';
-import { api, errorMessage } from '../../api';
-import { Modal } from '../../components/ui';
+import { request } from '../../api/client';
+import { useAction } from '../../api/hooks';
+import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
 
 export type ReviewState = 'approved' | 'changes_requested';
@@ -20,35 +21,30 @@ export function ReviewModal({
   onDone: () => void;
 }): ReactElement {
   const toast = useToast();
+  const { busy, run } = useAction();
   const [state, setState] = useState(initial);
   const [body, setBody] = useState('');
-  const [busy, setBusy] = useState(false);
   const approving = state === 'approved';
-  const submit = async (): Promise<void> => {
-    setBusy(true);
-    try {
-      await api(`/change-requests/${crId}/reviews`, { body: { state, body } });
+  const submit = (): Promise<boolean> =>
+    run(async () => {
+      await request(`/change-requests/${crId}/reviews`, { body: { state, body } });
       toast('ok', approving ? 'Approved' : 'Changes requested');
       onDone();
-    } catch (e) {
-      toast('error', errorMessage(e));
-      setBusy(false);
-    }
-  };
+    });
   return (
     <Modal
       title="Submit your review"
       onClose={onClose}
+      onSubmit={() => void submit()}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
           <button
-            type="button"
+            type="submit"
             className={`btn ${approving ? 'ok' : 'primary'}`}
             disabled={busy || (!approving && !body.trim())}
-            onClick={submit}
             data-testid="submit-review"
           >
             {approving ? (
@@ -62,14 +58,24 @@ export function ReviewModal({
         </>
       }
     >
-      <div className="col" style={{ gap: 8 }}>
+      <div className="col" style={{ gap: 8 }} role="radiogroup" aria-label="Your review">
         <label className="toggle" style={{ fontSize: 14 }}>
-          <input type="radio" checked={approving} onChange={() => setState('approved')} />{' '}
+          <input
+            type="radio"
+            name="review-state"
+            checked={approving}
+            onChange={() => setState('approved')}
+          />{' '}
           <b>{T.approve}</b>{' '}
           <span className="muted">These changes can be merged into {T.main}.</span>
         </label>
         <label className="toggle" style={{ fontSize: 14 }}>
-          <input type="radio" checked={!approving} onChange={() => setState('changes_requested')} />{' '}
+          <input
+            type="radio"
+            name="review-state"
+            checked={!approving}
+            onChange={() => setState('changes_requested')}
+          />{' '}
           <b>{T.requestChanges}</b> <span className="muted">Blocks merging until addressed.</span>
         </label>
       </div>
@@ -79,6 +85,7 @@ export function ReviewModal({
         aria-label="Review note"
         value={body}
         onChange={(e) => setBody(e.target.value)}
+        data-autofocus
         data-testid="review-body"
       />
     </Modal>

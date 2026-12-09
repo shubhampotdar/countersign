@@ -1,0 +1,35 @@
+/* Check results. */
+
+.check-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+.check-row:first-child {
+  border-top: 0;
+}
+.check-ic {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin-top: 1px;
+}
+.check-ic.passed {
+  color: var(--ok);
+}
+.check-ic.failed {
+  color: var(--bad);
+}
+.check-ic.neutral {
+  color: var(--muted);
+}
+.check-ic.running {
+  color: var(--warn);
+}
+.finding {
+  font-size: 12.5px;
+  color: var(--text-2);
+  margin-top: 4px;
+}

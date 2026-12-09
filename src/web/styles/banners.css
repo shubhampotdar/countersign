@@ -1,0 +1,30 @@
+/* Banners: information, warning, success and failure. */
+
+.banner {
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border: 1px solid;
+}
+.banner.info {
+  background: #eef4ff;
+  border-color: #c9d8f6;
+  color: #1c3d7a;
+}
+.banner.warn {
+  background: var(--warn-soft);
+  border-color: #f0d68b;
+  color: #6b4a00;
+}
+.banner.ok {
+  background: var(--ok-soft);
+  border-color: #bfe3c8;
+  color: #14572a;
+}
+.banner.bad {
+  background: var(--bad-soft);
+  border-color: #f3c3be;
+  color: #8a241c;
+}

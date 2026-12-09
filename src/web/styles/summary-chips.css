@@ -1,0 +1,61 @@
+/* Summary chips and the change counts of versions and requests. */
+
+.chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  background: #fff;
+  color: var(--text-2);
+  cursor: default;
+}
+.chip b {
+  color: var(--text);
+}
+.chip.clickable {
+  cursor: pointer;
+}
+.chip.off {
+  opacity: 0.45;
+}
+.swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  display: inline-block;
+  flex: none;
+  padding: 0;
+  box-shadow: none;
+}
+.swatch.input {
+  background: var(--input);
+  border: 1.5px solid var(--input-line);
+}
+.swatch.formula {
+  background: var(--formula);
+  border: 1.5px solid var(--formula-line);
+}
+.swatch.recalc {
+  background: var(--recalc);
+  border: 1px solid #c9d5e8;
+}
+.swatch.format {
+  background: #fff;
+  border: 1.5px dashed #8a94a6;
+}
+.swatch.ins {
+  background: var(--ins);
+  border: 1.5px solid var(--ins-line);
+}
+.swatch.del {
+  background: var(--del);
+  border: 1.5px solid var(--del-line);
+}

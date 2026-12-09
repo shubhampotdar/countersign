@@ -1,0 +1,125 @@
+/** The conditions listed in the merge box: reviews, checks, the impact rule, and Main moving on. */
+import type { ReactElement, ReactNode } from 'react';
+import { AlertTriangle, Check, XCircle } from 'lucide-react';
+import type { ChangeRequestPageData, ImpactRule } from '../../../../shared/api-types';
+import { T } from '../../../../shared/glossary';
+import { Person } from '../../../components/ui';
+import { approvalCount, plural } from '../../../format';
+
+/** One condition of the merge box: a coloured icon, a headline and a line of detail. */
+export function Condition({
+  tone,
+  icon,
+  title,
+  detail,
+  testId,
+}: {
+  tone: 'ok' | 'warn' | 'bad';
+  icon: ReactElement;
+  title: ReactNode;
+  detail: ReactNode;
+  testId?: string;
+}): ReactElement {
+  return (
+    <div className="mb-row" data-testid={testId}>
+      <span className={`mb-ic ${tone}`}>{icon}</span>
+      <div className="grow">
+        {title}
+        <div className="small muted mt-sm">{detail}</div>
+      </div>
+    </div>
+  );
+}
+
+export function ReviewCondition({ data }: { data: ChangeRequestPageData }): ReactElement {
+  const approvalsOk = data.approvals >= data.required;
+  const requesters = data.reviewers.filter((r) => r.state === 'changes_requested');
+  if (requesters.length) {
+    return (
+      <Condition
+        tone="bad"
+        icon={<AlertTriangle size={16} />}
+        title={<b>Changes requested</b>}
+        detail={
+          <>
+            {requesters.map((r) => (
+              <Person key={r.user_id} id={r.user_id} withAvatar={false} />
+            ))}{' '}
+            asked for changes.
+          </>
+        }
+      />
+    );
+  }
+  return (
+    <Condition
+      tone={approvalsOk ? 'ok' : 'warn'}
+      icon={approvalsOk ? <Check size={16} /> : <AlertTriangle size={16} />}
+      title={<b>{approvalsOk ? 'Approved' : 'Review required'}</b>}
+      detail={`${approvalCount(data.approvals, data.required)}. The author cannot approve their own request.`}
+    />
+  );
+}
+
+export function ChecksCondition({ data }: { data: ChangeRequestPageData }): ReactElement {
+  const failing = data.checks.filter((c) => c.status === 'failed').length;
+  const checksOk = data.checks.length > 0 && failing === 0;
+  return (
+    <Condition
+      tone={checksOk ? 'ok' : 'bad'}
+      icon={checksOk ? <Check size={16} /> : <XCircle size={16} />}
+      title={<b>{checksOk ? 'All checks passed' : `${plural(failing, 'check')} failing`}</b>}
+      detail="Checks must pass before merging (workspace rule)."
+    />
+  );
+}
+
+export function RuleCondition({ rule }: { rule: ImpactRule }): ReactElement {
+  const moves = rule.triggered.map((t) => `${t.label} ${t.deltaText}`).join(', ');
+  return (
+    <Condition
+      testId="rule-row"
+      tone={rule.satisfied ? 'ok' : 'warn'}
+      icon={rule.satisfied ? <Check size={16} /> : <AlertTriangle size={16} />}
+      title={
+        <b>
+          {rule.satisfied
+            ? `Signed off by ${rule.approverName}`
+            : `Needs sign-off from ${rule.approverName}`}
+        </b>
+      }
+      detail={
+        <>
+          {moves}. Workspace rule: a move of more than {rule.bps} bps in a key output needs approval
+          from {rule.approverName}
+          {rule.approverTitle ? ` (${rule.approverTitle})` : ''}, checked again on the final merged
+          numbers.
+        </>
+      }
+    />
+  );
+}
+
+/** Whether Main moved under the draft, and what that means for merging. */
+export function mainStatus(merge: ChangeRequestPageData['merge']): {
+  title: string;
+  detail: string;
+} {
+  const newer = plural(merge.mainVersionsSince, 'newer version');
+  if (merge.conflicts) {
+    return {
+      title: `${plural(merge.conflicts, 'conflict')} with ${T.main} need a decision`,
+      detail: `${T.main} changed some of the same cells or paragraphs after this draft started (${newer}). Everything else will be combined automatically.`,
+    };
+  }
+  if (merge.mainMoved) {
+    return {
+      title: `No conflicts with ${T.main}`,
+      detail: `${T.main} has ${newer}; both sets of changes will be combined automatically.`,
+    };
+  }
+  return {
+    title: `${T.main} has not changed since this draft started`,
+    detail: 'The draft will become the new version of Main as it is.',
+  };
+}

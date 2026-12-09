@@ -1,0 +1,130 @@
+/* Documents: the page, paragraph redlines, side by side, paragraph details. */
+
+.doc-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+  height: calc(100vh - 190px);
+  min-height: 520px;
+}
+.doc-scroll {
+  overflow: auto;
+  background: #eef0f3;
+  padding: 24px;
+  flex: 1;
+}
+.doc-page {
+  background: #fff;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 56px 72px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  font-family: 'Georgia', 'Times New Roman', serif;
+  font-size: 15px;
+  line-height: 1.6;
+  color: #1f2329;
+}
+.doc-page.sbs {
+  max-width: none;
+  padding: 32px 36px;
+}
+.blk {
+  padding: 4px 10px;
+  margin: 0 -10px;
+  border-radius: 4px;
+  cursor: pointer;
+  position: relative;
+  border-left: 3px solid transparent;
+}
+.blk:hover {
+  background: #f6f8fb;
+}
+.blk.sel {
+  background: #edf2fb;
+  border-left-color: var(--brand-2);
+}
+.blk p {
+  margin: 0 0 10px;
+  text-align: justify;
+}
+.blk h1.doc-title {
+  font-size: 22px;
+  text-align: center;
+  letter-spacing: 0.08em;
+  margin: 0 0 4px;
+  font-family: inherit;
+}
+.blk h2.doc-h {
+  font-size: 16px;
+  margin: 14px 0 6px;
+  font-family: inherit;
+}
+.blk .centered {
+  text-align: center;
+  font-style: italic;
+}
+.blk.b-ins {
+  background: var(--ins);
+  border-left-color: var(--ins-line);
+}
+.blk.b-del {
+  background: var(--del);
+  border-left-color: var(--del-line);
+}
+.blk.b-del p,
+.blk.b-del h2 {
+  text-decoration: line-through;
+  color: #8a241c;
+}
+.blk.b-mod {
+  border-left-color: #e0a72c;
+}
+.blk .bmark {
+  position: absolute;
+  right: -6px;
+  top: 6px;
+  color: #e07b39;
+}
+ins.w {
+  background: #c9edd2;
+  color: #12552a;
+  text-decoration: none;
+  border-bottom: 2px solid var(--ins-line);
+}
+del.w {
+  background: #f8d3cf;
+  color: #8a241c;
+  text-decoration: line-through;
+}
+.sbs-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 28px;
+}
+.sbs-head {
+  font-family: 'Inter Variable', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+.collapsed-run {
+  /* a full-width <button> */
+  display: block;
+  width: 100%;
+  font-family: 'Inter Variable', sans-serif;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+  padding: 6px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  margin: 6px 0 12px;
+  cursor: pointer;
+  background: var(--surface-2);
+}

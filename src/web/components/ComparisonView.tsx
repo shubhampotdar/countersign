@@ -7,7 +7,7 @@ import type { ReactElement } from 'react';
 import type { DocDiff, DocModel, WorkbookDiff, WorkbookModel } from '../../engine/browser';
 import type { KeyOutputPlacement } from '../../shared/api-types';
 import { DocDiffView } from './doc-diff/DocDiffView';
-import { ErrorBox } from './ui';
+import { ErrorState } from './states';
 import type { Place } from './xlsx-diff/items';
 import { XlsxDiffView } from './xlsx-diff/XlsxDiffView';
 
@@ -40,5 +40,5 @@ export function ComparisonView({
   if ('blocks' in diff && 'blocks' in before && 'blocks' in after) {
     return <DocDiffView diff={diff} before={before} after={after} />;
   }
-  return <ErrorBox error="These versions are not the same kind of file." />;
+  return <ErrorState error="These versions are not the same kind of file." />;
 }

@@ -1,0 +1,20 @@
+/* The drop area for uploading a file. */
+
+.dropzone {
+  /* a <button>: full width, no browser margin */
+  display: block;
+  width: 100%;
+  margin: 0;
+  border: 2px dashed var(--border-strong);
+  border-radius: 10px;
+  padding: 22px;
+  text-align: center;
+  color: var(--muted);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.dropzone.over {
+  border-color: var(--brand-2);
+  background: #eef3fc;
+  color: var(--brand);
+}

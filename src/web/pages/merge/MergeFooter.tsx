@@ -1,0 +1,45 @@
+/** The bar that stays at the foot of the merge page: how many conflicts are decided, and merging. */
+import type { ReactElement } from 'react';
+import { AlertTriangle, CheckCircle2, GitMerge } from 'lucide-react';
+
+export function MergeFooter({
+  decided,
+  total,
+  note,
+  canMerge,
+  busy,
+  onMerge,
+}: {
+  decided: number;
+  total: number;
+  /** what still blocks the merge, or what merging will do */
+  note: string;
+  canMerge: boolean;
+  busy: boolean;
+  onMerge: () => void;
+}): ReactElement {
+  return (
+    <div className="card" style={{ position: 'sticky', bottom: 12, boxShadow: 'var(--shadow-lg)' }}>
+      <div className="card-b row">
+        {decided === total ? (
+          <CheckCircle2 size={18} color="var(--ok)" />
+        ) : (
+          <AlertTriangle size={18} color="#d4a72c" />
+        )}
+        <b data-testid="decided-count" aria-live="polite">
+          {decided} of {total} decided
+        </b>
+        <span className="grow small muted">{note}</span>
+        <button
+          type="button"
+          className="btn merge lg"
+          disabled={busy || !canMerge}
+          onClick={onMerge}
+          data-testid="complete-merge"
+        >
+          <GitMerge size={16} /> {busy ? 'Merging…' : 'Complete merge'}
+        </button>
+      </div>
+    </div>
+  );
+}

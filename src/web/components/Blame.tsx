@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { History } from 'lucide-react';
 import type { BlameResult } from '../../shared/api-types';
 import { T } from '../../shared/glossary';
-import { useApi } from '../api';
+import { useApi } from '../api/hooks';
 import { Person, Time } from './ui';
 
 /** A cell of a workbook, or a paragraph (0-based block index) of a document. */

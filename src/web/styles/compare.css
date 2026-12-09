@@ -1,0 +1,48 @@
+/* Comparing two files. */
+
+.compare-zones {
+  display: grid;
+  grid-template-columns: 1fr 40px 1fr;
+  gap: 10px;
+  align-items: stretch;
+}
+.compare-zone {
+  min-height: 130px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.compare-zone.has {
+  border-style: solid;
+  border-color: #bfe3c8;
+  background: var(--ok-soft);
+}
+.compare-arrow {
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  color: var(--muted);
+}
+.home-compare {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 18px;
+  color: inherit;
+  border-color: #c8d5ee;
+  background: linear-gradient(90deg, #f4f7fd, #fff);
+}
+.home-compare:hover {
+  text-decoration: none;
+  border-color: var(--brand-2);
+}
+
+.ev-table td {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.ev-table th,
+.ev-table td.ev-tight {
+  white-space: nowrap;
+}

@@ -10,11 +10,12 @@ import type {
   SinceData,
 } from '../../shared/api-types';
 import { T } from '../../shared/glossary';
-import { useApi } from '../api';
+import { useApi } from '../api/hooks';
 import { ComparisonView } from '../components/ComparisonView';
 import { ImpactPanel } from '../components/Impact';
 import { KindChips } from '../components/Kinds';
-import { ErrorBox, Loading, Person, Time } from '../components/ui';
+import { Person, Time } from '../components/ui';
+import { PageState } from '../components/states';
 import type { Place } from '../components/xlsx-diff/items';
 import { useCrumbs } from '../crumbs';
 import { plural } from '../format';
@@ -39,7 +40,7 @@ function placements(rows: OutputImpact[]): KeyOutputPlacement[] {
 export function SincePage(): ReactElement {
   const { id, vid } = useParams();
   const { data: file } = useApi<FilePageData>(`/files/${id}`);
-  const { data, error } = useApi<SinceData>(`/files/${id}/since/${vid}`);
+  const { data, error, reload } = useApi<SinceData>(`/files/${id}/since/${vid}`);
   const [focus, setFocus] = useState<Place | null>(null);
   const name = data ? (data.from.tag ?? `version ${data.from.number}`) : '';
   useCrumbs(
@@ -51,20 +52,8 @@ export function SincePage(): ReactElement {
         ]
       : null,
   );
-  if (error) {
-    return (
-      <div className="page">
-        <ErrorBox error={error} />
-      </div>
-    );
-  }
-  if (!data || !file) {
-    return (
-      <div className="page">
-        <Loading label="Comparing…" />
-      </div>
-    );
-  }
+  if (error || !data || !file)
+    return <PageState error={error} onRetry={reload} label="Comparing…" />;
   const { from, impact } = data;
   const pickDriver = (driver: DriverRef): void => {
     if (!driver.focus) return;

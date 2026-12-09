@@ -8,11 +8,11 @@ import { FileInput, Fingerprint, GitBranch, Search, Upload } from 'lucide-react'
 import type { FileKind } from '../../engine/browser';
 import type { DraftRecord, PlacedCopy, VersionView } from '../../shared/api-types';
 import { T } from '../../shared/glossary';
-import { api, errorMessage } from '../api';
+import { errorMessage, request } from '../api/client';
 import { absTime } from '../format';
 import { useToast } from '../toast';
 import { FileDrop } from './FileDrop';
-import { Modal } from './ui';
+import { Modal } from './Modal';
 
 /** The file that was examined and what the server made of it. */
 interface Examined {
@@ -52,7 +52,7 @@ export function PlaceCopyModal({
     const form = new FormData();
     form.append('file', file);
     try {
-      const placed = await api<PlacedCopy>(`/files/${fileId}/place`, { form });
+      const placed = await request<PlacedCopy>(`/files/${fileId}/place`, { form });
       setExamined({ file, placed });
       setName(`Returned copy: ${file.name.replace(/\.(xlsx|docx)$/i, '')}`);
     } catch (e) {
@@ -67,7 +67,7 @@ export function PlaceCopyModal({
     if (!examined) return;
     setBusy(true);
     try {
-      const opened = await api<{ draft: DraftRecord; version: VersionView }>(
+      const opened = await request<{ draft: DraftRecord; version: VersionView }>(
         `/files/${fileId}/place/draft`,
         {
           body: {

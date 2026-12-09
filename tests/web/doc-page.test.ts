@@ -40,6 +40,18 @@ describe('pageItems', () => {
     ]);
   });
 
+  it('shows every paragraph of an expanded gap, not only its first', () => {
+    expect(pageItems(blocks, true, new Set([0]), noThreads)).toEqual([
+      { kind: 'block', index: 0 },
+      { kind: 'block', index: 1 },
+      { kind: 'block', index: 2 },
+      { kind: 'block', index: 3 },
+      { kind: 'block', index: 4 },
+      { kind: 'block', index: 5 },
+      { kind: 'gap', from: 6, to: 7 },
+    ]);
+  });
+
   it('never folds away a paragraph with comments', () => {
     expect(pageItems(blocks, true, new Set(), commentOnSecond).slice(0, 3)).toEqual([
       { kind: 'block', index: 0 },

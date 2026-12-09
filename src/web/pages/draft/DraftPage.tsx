@@ -1,0 +1,144 @@
+/**
+ * A draft: its changes against the starting point, its versions, uploading a
+ * new version, and opening a change request for review.
+ */
+import { useState, type ReactElement } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Download, GitBranch, GitPullRequest, Info, PencilLine, Trash2 } from 'lucide-react';
+import type { DraftPageData } from '../../../shared/api-types';
+import { T } from '../../../shared/glossary';
+import { downloadUrl, request } from '../../api/client';
+import { useAction, useApi } from '../../api/hooks';
+import { ImpactPanel, changeLink } from '../../components/Impact';
+import { PageState } from '../../components/states';
+import { FileIcon, Person, Time } from '../../components/ui';
+import { useCrumbs } from '../../crumbs';
+import { useToast } from '../../toast';
+import { AskReviewModal } from './AskReviewModal';
+import { ChangesCard, ClosedRequestBanner } from './ChangesCard';
+import { UploadCard } from './UploadCard';
+import { VersionsCard } from './VersionsCard';
+
+export function DraftPage(): ReactElement {
+  const { id } = useParams();
+  const { data, error, reload } = useApi<DraftPageData>(`/drafts/${id}`);
+  const [asking, setAsking] = useState(false);
+  const toast = useToast();
+  const navigate = useNavigate();
+  const { run } = useAction();
+  useCrumbs(
+    data
+      ? [
+          { label: data.workspace.name, to: `/w/${data.workspace.id}` },
+          { label: data.file.name, to: `/f/${data.file.id}` },
+          { label: `${T.draft}: ${data.draft.name}` },
+        ]
+      : null,
+  );
+  if (error || !data) return <PageState error={error} onRetry={reload} />;
+  const { draft, file } = data;
+  const active = draft.status === 'active';
+  const hasChanges = draft.head_version_id !== draft.base_version_id;
+  const openCr = data.cr?.status === 'open' ? data.cr : null;
+  const discard = async (): Promise<void> => {
+    if (
+      !confirm(
+        'Discard this draft? Its versions stay in the history but it can no longer be merged.',
+      )
+    ) {
+      return;
+    }
+    await run(async () => {
+      await request(`/drafts/${draft.id}/close`, { body: {} });
+      toast('ok', 'Draft discarded');
+      navigate(`/f/${file.id}`);
+    });
+  };
+  return (
+    <div className="page">
+      <div className="ph">
+        <FileIcon kind={file.kind} />
+        <div className="grow">
+          <div className="title-row">
+            <h1>{draft.name}</h1>
+            <span className="pill draft">
+              <GitBranch size={13} /> {T.draft}
+              {active ? '' : ` · ${draft.status}`}
+            </span>
+          </div>
+          <div className="sub">
+            <span>
+              Draft of <Link to={`/f/${file.id}`}>{file.name}</Link>
+            </span>
+            ·
+            <span>
+              started by <Person id={draft.created_by} withAvatar={false} />{' '}
+              <Time iso={draft.created_at} /> from {T.main} version {data.base.number}
+            </span>
+          </div>
+        </div>
+        <div className="actions">
+          <a className="btn" href={downloadUrl(data.head.id)} data-testid="download-latest">
+            <Download size={15} /> Download latest
+          </a>
+          {active ? (
+            <Link className="btn" to={`/d/${draft.id}/edit`} data-testid="edit-in-browser">
+              <PencilLine size={15} /> Edit in browser
+            </Link>
+          ) : null}
+          {active && !openCr ? (
+            <button
+              type="button"
+              className="btn primary"
+              disabled={!hasChanges}
+              onClick={() => setAsking(true)}
+              title={hasChanges ? '' : 'Add a version first'}
+              data-testid="ask-review"
+            >
+              <GitPullRequest size={15} /> {T.openChangeRequest}
+            </button>
+          ) : null}
+          {openCr ? (
+            <Link className="btn primary" to={`/cr/${openCr.id}`}>
+              <GitPullRequest size={15} /> View {T.changeRequest.toLowerCase()} #{openCr.number}
+            </Link>
+          ) : null}
+        </div>
+      </div>
+
+      {data.cr && data.cr.status !== 'open' ? <ClosedRequestBanner cr={data.cr} /> : null}
+      {active && data.mainMoved ? (
+        <div className="banner warn mb">
+          <Info size={16} />
+          <div>
+            {T.main} has moved on since this draft started (now version {data.mainVersion.number}).
+            That is fine: when this is merged, both sets of changes are combined, and anything that
+            clashes is shown for a decision.
+          </div>
+        </div>
+      ) : null}
+
+      <div className="grid-2">
+        <div className="col gap-lg">
+          <ImpactPanel
+            impact={data.impact}
+            linkFor={data.cr ? changeLink(data.cr.id) : undefined}
+          />
+          <ChangesCard data={data} hasChanges={hasChanges} />
+          {active ? <UploadCard draftId={draft.id} kind={file.kind} onDone={reload} /> : null}
+        </div>
+        <div className="col">
+          <VersionsCard versions={data.versions} base={data.base} />
+          {active && !openCr ? (
+            <button type="button" className="btn danger sm" onClick={() => void discard()}>
+              <Trash2 size={13} /> Discard draft
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {asking ? (
+        <AskReviewModal draft={draft} file={file} onClose={() => setAsking(false)} />
+      ) : null}
+    </div>
+  );
+}

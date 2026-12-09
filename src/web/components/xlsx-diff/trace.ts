@@ -14,7 +14,7 @@ import {
   type WorkbookModel,
 } from '../../../engine/browser';
 import type { KeyOutputPlacement } from '../../../shared/api-types';
-import type { Selection } from '../SheetGrid';
+import type { Selection } from '../sheet-grid/addresses';
 
 /** One edit of the diff with the cells it covers on each side. */
 export type Edit = Driver;

@@ -3,7 +3,7 @@ import { useState, type ReactElement } from 'react';
 import { CheckCircle2, Grid3x3, MessageSquare, Pilcrow, RotateCcw } from 'lucide-react';
 import type { Anchor } from '../../engine/browser';
 import type { CommentThread } from '../../shared/api-types';
-import { api, errorMessage } from '../api';
+import { errorMessage, request } from '../api/client';
 import { useSession } from '../session';
 import { useToast } from '../toast';
 import { Avatar, Time } from './ui';
@@ -32,7 +32,7 @@ function ReplyBox({
     if (!reply.trim()) return;
     setBusy(true);
     try {
-      await api(`/change-requests/${thread.cr_id}/comments`, {
+      await request(`/change-requests/${thread.cr_id}/comments`, {
         body: { body: reply, parentId: thread.id },
       });
       setReply('');
@@ -45,7 +45,7 @@ function ReplyBox({
   };
   const setResolved = async (resolved: boolean): Promise<void> => {
     try {
-      await api(`/comments/${thread.id}/resolve`, { body: { resolved } });
+      await request(`/comments/${thread.id}/resolve`, { body: { resolved } });
       onChanged();
     } catch (e) {
       toast('error', errorMessage(e));
@@ -176,7 +176,7 @@ export function NewComment({
   const post = async (): Promise<void> => {
     setBusy(true);
     try {
-      await api(`/change-requests/${crId}/comments`, { body: { body, anchor } });
+      await request(`/change-requests/${crId}/comments`, { body: { body, anchor } });
       setBody('');
       onPosted();
       toast('ok', 'Comment added');

@@ -1,0 +1,134 @@
+/** What the request changes: cells, rows, columns and sheets, or paragraphs; and the key outputs. */
+import type { ReactElement } from 'react';
+import type { EvidencePack, EvidenceStructuralChange } from '../../../shared/api-types';
+import type { KeyOutputImpact } from './parts';
+
+/** "row insert on “Model” at row 14: Total opex". */
+function structuralText(change: EvidenceStructuralChange): string {
+  const axis = change.kind.startsWith('col') ? 'column' : 'row';
+  const at = change.index ? ` at ${axis} ${change.index}` : '';
+  const label = change.label ? `: ${change.label}` : '';
+  return `${change.kind.replace('-', ' ')} on “${change.sheet}”${at}${label}`;
+}
+
+function structuralKey(change: EvidenceStructuralChange): string {
+  return `${change.kind}|${change.sheet}|${change.index ?? change.from ?? ''}`;
+}
+
+export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] }): ReactElement {
+  const structural = changed.structural ?? [];
+  return (
+    <>
+      <p className="ev-p">
+        <b>{changed.summary}</b>
+        {changed.recalculatedCells
+          ? ` (${changed.recalculatedCells} cells only recalculated and are not listed).`
+          : ''}
+      </p>
+      {structural.length > 0 ? (
+        <ul className="ev-list">
+          {structural.map((change) => (
+            <li key={structuralKey(change)}>{structuralText(change)}</li>
+          ))}
+        </ul>
+      ) : null}
+      {changed.cells ? (
+        <table className="ev-table" data-testid="evidence-cells">
+          <thead>
+            <tr>
+              <th>Cell</th>
+              <th>What</th>
+              <th>Before</th>
+              <th>After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {changed.cells.map((cell) => (
+              // a cell is listed once, at its address in the draft
+              <tr key={`${cell.sheet}!${cell.cell}`}>
+                <td>
+                  <div className="mono">
+                    {cell.sheet}!{cell.cell}
+                  </div>
+                  {cell.label ? <div className="tiny muted">{cell.label}</div> : null}
+                </td>
+                <td>{cell.type}</td>
+                <td>
+                  {cell.before.value || '(empty)'}
+                  {cell.before.formula ? (
+                    <div className="mono tiny">{cell.before.formula}</div>
+                  ) : null}
+                </td>
+                <td>
+                  {cell.after.value || '(empty)'}
+                  {cell.after.formula ? (
+                    <div className="mono tiny">{cell.after.formula}</div>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {changed.paragraphs ? (
+        <table className="ev-table">
+          <thead>
+            <tr>
+              <th>Change</th>
+              <th>Before</th>
+              <th>After</th>
+            </tr>
+          </thead>
+          <tbody>
+            {changed.paragraphs.map((paragraph, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- paragraph changes carry no id; the list is fixed and never reordered
+              <tr key={index}>
+                <td>
+                  {paragraph.change}
+                  {paragraph.section ? <div className="tiny muted">{paragraph.section}</div> : null}
+                </td>
+                <td className="serif">{paragraph.before ?? '—'}</td>
+                <td className="serif">{paragraph.after ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </>
+  );
+}
+
+export function OutputImpact({ impact }: { impact: KeyOutputImpact }): ReactElement {
+  return (
+    <>
+      <p className="ev-p small muted">
+        {impact.comparison}
+        {impact.note ? `. ${impact.note}` : ''}
+      </p>
+      <table className="ev-table">
+        <thead>
+          <tr>
+            <th>Output</th>
+            <th>Cell</th>
+            <th className="num">Before</th>
+            <th className="num">After</th>
+            <th className="num">Change</th>
+          </tr>
+        </thead>
+        <tbody>
+          {impact.outputs.map((output) => (
+            <tr key={output.output}>
+              <td>{output.output}</td>
+              <td className="mono">{output.cell}</td>
+              <td className="num">{output.before}</td>
+              <td className="num">{output.after}</td>
+              <td className="num">
+                <b>{output.change}</b>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}

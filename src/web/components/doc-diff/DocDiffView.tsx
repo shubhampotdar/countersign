@@ -3,35 +3,17 @@
  * two versions side by side), the list of changed paragraphs with
  * Previous/Next, and the inspector for the selected paragraph.
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
-import {
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  ChevronLeft,
-  ChevronRight,
-  MessageSquareText,
-} from 'lucide-react';
-import type { BlockDiff, DocBlock, DocDiff, DocModel } from '../../../engine/browser';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import type { BlockDiff, DocDiff, DocModel } from '../../../engine/browser';
 import type { CommentThread } from '../../../shared/api-types';
-import { KindChips } from '../Kinds';
-import { scrollWithin } from '../SheetGrid';
-import {
-  blockClass,
-  blockKey,
-  blockTestId,
-  changeSwatch,
-  changeTitle,
-  changedWords,
-  isMoveOrigin,
-  navPosText,
-  pageItems,
-  sectionName,
-  sideClass,
-  stepIndex,
-  threadsByBlock,
-} from './items';
+import { OtherChanges } from '../other-changes/OtherChanges';
+import { KNOWN_DIFF_PARTS, otherChanges } from '../other-changes/other-changes';
+import { scrollWithin } from '../sheet-grid/scroll';
+import { ChangeRow } from './ChangeRow';
+import { DocToolbar, type DocMode } from './DocToolbar';
+import { blockKey, isMoveOrigin, pageItems, stepIndex, threadsByBlock } from './items';
+import { PageBlock } from './PageBlock';
 import { ParagraphInspector } from './ParagraphInspector';
-import { BlockShell, ClickableBlock, RunsText, Segs, type Side } from './text';
 
 interface Props {
   diff: DocDiff;
@@ -55,7 +37,7 @@ export function DocDiffView({
   onThreadsChanged,
   initialBlock,
 }: Props): ReactElement {
-  const [mode, setMode] = useState<'inline' | 'sbs'>('inline');
+  const [mode, setMode] = useState<DocMode>('inline');
   const [onlyChanges, setOnlyChanges] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   /** index into diff.blocks */
@@ -63,6 +45,7 @@ export function DocDiffView({
   /** a new object each time a paragraph should be scrolled into view */
   const [scrollRequest, setScrollRequest] = useState<{ index: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const others = useMemo(() => otherChanges(diff, KNOWN_DIFF_PARTS.docx), [diff]);
   const threadMap = threadsByBlock(threads);
   const threadsOn = (block: BlockDiff): CommentThread[] =>
     block.newIndex === null ? [] : (threadMap.get(block.newIndex) ?? []);
@@ -105,60 +88,17 @@ export function DocDiffView({
 
   return (
     <div className="col" style={{ gap: 10 }}>
-      <div className="row" style={{ flexWrap: 'wrap' }}>
-        <Legend />
-        <KindChips kind="docx" counts={diff.counts} compact testId="doc-kinds" />
-        <span className="grow" />
-        <div className="row nav-box" style={{ gap: 4 }}>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => step(-1)}
-            disabled={!changed.length}
-            data-testid="doc-nav-prev"
-          >
-            <ChevronLeft size={14} /> Previous
-          </button>
-          <span className="small muted nav-pos" data-testid="doc-nav-pos">
-            {navPosText(position, changed.length)}
-          </span>
-          <button
-            type="button"
-            className="btn sm"
-            onClick={() => step(1)}
-            disabled={!changed.length}
-            data-testid="doc-nav-next"
-          >
-            Next <ChevronRight size={14} />
-          </button>
-        </div>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={onlyChanges}
-            onChange={(e) => setOnlyChanges(e.target.checked)}
-          />{' '}
-          Only show changed paragraphs
-        </label>
-        <div className="seg">
-          <button
-            type="button"
-            className={mode === 'inline' ? 'on' : ''}
-            onClick={() => setMode('inline')}
-            data-testid="mode-inline"
-          >
-            Redline
-          </button>
-          <button
-            type="button"
-            className={mode === 'sbs' ? 'on' : ''}
-            onClick={() => setMode('sbs')}
-            data-testid="mode-sbs"
-          >
-            Side by side
-          </button>
-        </div>
-      </div>
+      <DocToolbar
+        counts={diff.counts}
+        position={position}
+        stepCount={changed.length}
+        onStep={step}
+        onlyChanges={onlyChanges}
+        onOnlyChanges={setOnlyChanges}
+        mode={mode}
+        onMode={setMode}
+      />
+      <OtherChanges changes={others} />
       <div className="doc-layout">
         <div className="pane">
           <div className="doc-scroll" ref={scroller}>
@@ -250,176 +190,5 @@ export function DocDiffView({
         </div>
       </div>
     </div>
-  );
-}
-
-function Legend(): ReactElement {
-  return (
-    <div className="legend">
-      <span>
-        <ins className="w">inserted words</ins>
-      </span>
-      <span>
-        <del className="w">deleted words</del>
-      </span>
-      <span>
-        <i className="swatch ins" /> new paragraph
-      </span>
-      <span>
-        <i className="swatch del" /> removed paragraph
-      </span>
-      <span>
-        <i className="swatch move" /> moved paragraph
-      </span>
-    </div>
-  );
-}
-
-function ThreadMark({ count }: { count: number }): ReactElement | null {
-  if (count <= 0) return null;
-  return (
-    <span className="bmark" title={`${count} comment thread(s)`}>
-      <MessageSquareText size={14} />
-    </span>
-  );
-}
-
-/** What a paragraph shows on one side: its text, its word changes, or a move marker. */
-function BlockContent({
-  diff,
-  block,
-  before,
-  after,
-  side,
-}: {
-  diff: DocDiff;
-  block: BlockDiff;
-  before: DocBlock | undefined;
-  after: DocBlock | undefined;
-  side: Side;
-}): ReactElement | null {
-  const showsBefore = side !== 'after';
-  const showsAfter = side !== 'before';
-  if (block.status === 'same') return after ? <RunsText block={after} /> : null;
-  const moveTo = block.move?.to;
-  const moveFrom = block.move?.from;
-  if (moveTo !== undefined) {
-    if (!showsBefore) return null;
-    return (
-      <>
-        <span className="move-tag" data-testid="moved-away">
-          <ArrowDownToLine size={11} /> Moved to {sectionName(diff.blocks[moveTo])}
-        </span>{' '}
-        <span className="moved-away-text">{before?.text}</span>
-      </>
-    );
-  }
-  if (moveFrom !== undefined) {
-    if (!showsAfter) return null;
-    const edited = block.move?.edited ?? false;
-    return (
-      <>
-        <span className="move-tag" data-testid="moved-here">
-          <ArrowUpFromLine size={11} /> Moved from {sectionName(diff.blocks[moveFrom])}
-          {edited ? ', and edited' : ''}
-        </span>{' '}
-        {edited ? <Segs segs={block.segments} show={side} /> : after?.text}
-      </>
-    );
-  }
-  if (block.status === 'inserted')
-    return showsAfter ? <ins className="w">{after?.text}</ins> : null;
-  if (block.status === 'deleted') return showsBefore ? <>{before?.text}</> : null;
-  return <Segs segs={block.segments} show={side} />;
-}
-
-/** One paragraph of the diff on the page, as a redline or as two columns. */
-function PageBlock({
-  diff,
-  block,
-  index,
-  before,
-  after,
-  mode,
-  selected,
-  threadCount,
-  onSelect,
-}: {
-  diff: DocDiff;
-  block: BlockDiff;
-  index: number;
-  before: DocModel;
-  after: DocModel;
-  mode: 'inline' | 'sbs';
-  selected: boolean;
-  threadCount: number;
-  onSelect: (index: number) => void;
-}): ReactElement {
-  const blockBefore = block.oldIndex === null ? undefined : before.blocks[block.oldIndex];
-  const blockAfter = block.newIndex === null ? undefined : after.blocks[block.newIndex];
-  const shell = blockAfter ?? blockBefore;
-  const selectedClass = selected ? 'sel' : '';
-  const content = (side: Side): ReactElement => (
-    <BlockContent diff={diff} block={block} before={blockBefore} after={blockAfter} side={side} />
-  );
-  if (mode === 'sbs') {
-    return (
-      <div className="sbs-grid">
-        <ClickableBlock
-          data-bi={index}
-          className={`blk ${sideClass(block, 'before')} ${selectedClass}`}
-          onActivate={() => onSelect(index)}
-          style={block.status === 'inserted' ? { visibility: 'hidden' } : undefined}
-        >
-          <BlockShell block={blockBefore ?? shell}>{content('before')}</BlockShell>
-        </ClickableBlock>
-        <ClickableBlock
-          className={`blk ${sideClass(block, 'after')} ${selectedClass}`}
-          onActivate={() => onSelect(index)}
-          style={block.status === 'deleted' ? { visibility: 'hidden' } : undefined}
-        >
-          <BlockShell block={blockAfter ?? shell}>{content('after')}</BlockShell>
-          <ThreadMark count={threadCount} />
-        </ClickableBlock>
-      </div>
-    );
-  }
-  // clicking where a paragraph used to be selects it where it went
-  const target = block.move?.to ?? index;
-  return (
-    <ClickableBlock
-      data-bi={index}
-      className={`blk ${blockClass(block)} ${selectedClass}`}
-      onActivate={() => onSelect(target)}
-      data-testid={blockTestId(block)}
-    >
-      <BlockShell block={shell}>{content('both')}</BlockShell>
-      <ThreadMark count={threadCount} />
-    </ClickableBlock>
-  );
-}
-
-function ChangeRow({
-  diff,
-  block,
-  onSelect,
-}: {
-  diff: DocDiff;
-  block: BlockDiff;
-  onSelect: () => void;
-}): ReactElement {
-  const moveFrom = block.move?.from;
-  return (
-    <button type="button" className="chg" onClick={onSelect} data-testid="doc-change-item">
-      <i className={`swatch ${changeSwatch(block)} sw`} />
-      <div className="grow" style={{ minWidth: 0 }}>
-        <div className="bold">{changeTitle(block)}</div>
-        {moveFrom === undefined ? null : (
-          <div className="muted tiny">from {sectionName(diff.blocks[moveFrom])}</div>
-        )}
-        <div className="muted tiny">{block.section ?? 'Preamble'}</div>
-        <div className="vals ellipsis">{changedWords(block)}</div>
-      </div>
-    </button>
   );
 }

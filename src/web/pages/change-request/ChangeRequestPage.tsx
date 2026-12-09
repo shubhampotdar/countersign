@@ -17,9 +17,10 @@ import {
 } from 'lucide-react';
 import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api-types';
 import { T } from '../../../shared/glossary';
-import { useApi } from '../../api';
+import { useApi } from '../../api/hooks';
 import { KindChips } from '../../components/Kinds';
-import { ErrorBox, FileIcon, Loading, Person, StatusPill } from '../../components/ui';
+import { FileIcon, Person, StatusPill } from '../../components/ui';
+import { PageState } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { plural } from '../../format';
 import { useSession } from '../../session';
@@ -42,20 +43,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
         ]
       : null,
   );
-  if (error) {
-    return (
-      <div className="page">
-        <ErrorBox error={error} />
-      </div>
-    );
-  }
-  if (!data) {
-    return (
-      <div className="page">
-        <Loading />
-      </div>
-    );
-  }
+  if (error || !data) return <PageState error={error} onRetry={reload} />;
   const { cr } = data;
   const isAuthor = cr.author_id === userId;
   // the person looking has approved the version under review: show that instead of offering Approve again
@@ -89,14 +77,19 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
           <ReviewActions myApproval={myApproval} onReview={setReviewing} />
         ) : null}
       </div>
-      <div className="tabs">
-        <Link to={`/cr/${cr.id}`} className={`tab ${tab === 'conversation' ? 'active' : ''}`}>
+      <nav className="tabs" aria-label="Change request views">
+        <Link
+          to={`/cr/${cr.id}`}
+          className={`tab ${tab === 'conversation' ? 'active' : ''}`}
+          aria-current={tab === 'conversation' ? 'page' : undefined}
+        >
           <MessageSquare size={15} /> Conversation{' '}
           <span className="count">{data.threads.length}</span>
         </Link>
         <Link
           to={`/cr/${cr.id}/changes`}
           className={`tab ${tab === 'changes' ? 'active' : ''}`}
+          aria-current={tab === 'changes' ? 'page' : undefined}
           data-testid="tab-changes"
         >
           <FileDiff size={15} /> Changes <span className="count">{changeCount(data.counts)}</span>
@@ -109,7 +102,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
         >
           {data.summary}
         </span>
-      </div>
+      </nav>
       {tab === 'conversation' ? (
         <ConversationTab data={data} reload={reload} isAuthor={isAuthor} />
       ) : (

@@ -1,0 +1,66 @@
+/* The person menu at the right of the top bar. */
+
+.user-switch {
+  position: relative;
+  flex-shrink: 0;
+}
+.user-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+  border-radius: 8px;
+  padding: 5px 10px 5px 6px;
+  cursor: pointer;
+}
+.user-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.user-btn .who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+.user-btn .who small {
+  opacity: 0.75;
+  font-size: 11px;
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  background: #fff;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+  width: 300px;
+  padding: 6px;
+  z-index: 60;
+}
+.menu-h {
+  padding: 8px 10px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.menu-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  width: 100%;
+  background: none;
+  border: 0;
+  text-align: left;
+}
+.menu-item:hover {
+  background: #f2f4f7;
+}
+.menu-item.active {
+  background: var(--brand-soft);
+}

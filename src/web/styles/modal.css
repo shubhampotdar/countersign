@@ -1,0 +1,44 @@
+/* Modal dialogs: a native <dialog> opened with showModal(), which the browser centres in the top layer. */
+
+.modal {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: #fff;
+  border-radius: 12px;
+  width: 560px;
+  max-width: calc(100% - 40px);
+  max-height: calc(100vh - 40px);
+  box-shadow: var(--shadow-lg);
+}
+.modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+.modal::backdrop {
+  background: rgba(17, 24, 39, 0.45);
+}
+.modal-h {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+}
+.modal-b {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+}
+.modal-f {
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* a form around the body and footer takes no box of its own, so the layout is the same with or without */
+.modal-form {
+  display: contents;
+}

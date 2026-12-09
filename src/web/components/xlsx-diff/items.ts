@@ -12,7 +12,7 @@ import type {
   WorkbookDiff,
 } from '../../../engine/browser';
 import type { KindKey } from '../../../shared/kinds';
-import type { Selection } from '../SheetGrid';
+import type { Selection } from '../sheet-grid/addresses';
 
 interface ItemBase {
   /** index into `diff.sheets` */

@@ -5,10 +5,12 @@ import { ArrowLeft, Download } from 'lucide-react';
 import type { DocDiff, WorkbookDiff } from '../../engine/browser';
 import type { FilePageData, VersionModel, VersionView } from '../../shared/api-types';
 import { T } from '../../shared/glossary';
-import { downloadUrl, useApi } from '../api';
+import { useApi } from '../api/hooks';
+import { downloadUrl } from '../api/client';
 import { ComparisonView } from '../components/ComparisonView';
-import { ErrorBox, Loading, Person, Time } from '../components/ui';
-import { VersionPreview } from '../components/VersionPreview';
+import { Person, Time } from '../components/ui';
+import { Loading, PageState } from '../components/states';
+import { VersionPreview } from '../components/version-preview/VersionPreview';
 import { useCrumbs } from '../crumbs';
 
 function versionTitle(version: VersionView): string {
@@ -19,7 +21,7 @@ export function VersionPage(): ReactElement {
   const { id } = useParams();
   const [params] = useSearchParams();
   const compare = params.get('compare');
-  const { data: view, error } = useApi<VersionModel>(`/versions/${id}/view`);
+  const { data: view, error, reload } = useApi<VersionModel>(`/versions/${id}/view`);
   const { data: file } = useApi<FilePageData>(view ? `/files/${view.version.file_id}` : null);
   const { data: diff } = useApi<WorkbookDiff | DocDiff>(
     compare ? `/versions/${compare}/compare/${id}` : null,
@@ -34,20 +36,7 @@ export function VersionPage(): ReactElement {
         ]
       : null,
   );
-  if (error) {
-    return (
-      <div className="page">
-        <ErrorBox error={error} />
-      </div>
-    );
-  }
-  if (!view || !file) {
-    return (
-      <div className="page">
-        <Loading />
-      </div>
-    );
-  }
+  if (error || !view || !file) return <PageState error={error} onRetry={reload} />;
   const { version } = view;
   let body: ReactElement;
   if (!compare) {

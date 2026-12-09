@@ -1,0 +1,93 @@
+/* The activity timeline of a change request, draft or file. */
+
+.timeline {
+  position: relative;
+  padding-left: 0;
+}
+.tl-item {
+  display: flex;
+  gap: 12px;
+  position: relative;
+  padding: 8px 0;
+}
+.tl-item::before {
+  content: '';
+  position: absolute;
+  left: 15px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--border);
+}
+.tl-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #eef0f3;
+  color: var(--text-2);
+  flex: none;
+  z-index: 1;
+  border: 2px solid var(--bg);
+}
+.tl-icon.ok {
+  background: var(--ok);
+  color: #fff;
+}
+.tl-icon.bad {
+  background: var(--bad);
+  color: #fff;
+}
+.tl-icon.merged {
+  background: var(--merged);
+  color: #fff;
+}
+.tl-icon.brand {
+  background: var(--brand);
+  color: #fff;
+}
+.tl-body {
+  padding-top: 6px;
+  color: var(--text-2);
+  flex: 1;
+  min-width: 0;
+}
+.tl-body b {
+  color: var(--text);
+  font-weight: 600;
+}
+.comment-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  margin-top: 6px;
+}
+.comment-card .ch {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  padding: 8px 12px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-radius: var(--radius) var(--radius) 0 0;
+  font-size: 13px;
+}
+.comment-card .cb {
+  padding: 10px 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.comment-card.resolved {
+  opacity: 0.75;
+}
+.reply {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+  display: flex;
+  gap: 10px;
+}
+.reply .body {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}

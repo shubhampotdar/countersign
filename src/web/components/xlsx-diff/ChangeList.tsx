@@ -9,7 +9,7 @@ import type { CellChange, ChangeRun, SheetDiff, StructuralChange } from '../../.
 import { T } from '../../../shared/glossary';
 import { XLSX_KINDS, type KindDef, type KindKey } from '../../../shared/kinds';
 import { capitalize, plural } from '../../format';
-import { colLetters } from '../SheetGrid';
+import { colLetters } from '../sheet-grid/addresses';
 import { isInsertion, isRowChange, itemKey, passesFilter, type ChangeItem } from './items';
 
 const KIND_BY_KEY = new Map<KindKey, KindDef>(XLSX_KINDS.map((def) => [def.key, def]));

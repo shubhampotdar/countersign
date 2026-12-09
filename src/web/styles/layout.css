@@ -1,0 +1,89 @@
+/* The page frame: the top bar with its brand and breadcrumbs, and the page column. */
+
+.topbar {
+  height: 56px;
+  background: var(--brand);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  gap: 18px;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+.topbar a {
+  color: #fff;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+.brand,
+.brand:hover {
+  text-decoration: none;
+}
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.14);
+  display: grid;
+  place-items: center;
+}
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 13.5px;
+  min-width: 0;
+  overflow: hidden;
+}
+/* When the bar is too narrow, the current page's name shortens first, then the rest. */
+.crumbs > span {
+  min-width: 0;
+}
+.crumbs > span:last-child {
+  flex-shrink: 100;
+  min-width: 64px;
+}
+.crumbs .crumb {
+  gap: 6px;
+}
+.crumbs .current {
+  color: #fff;
+}
+.crumbs a {
+  color: rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+}
+.crumbs .sep {
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+.topbar .spacer {
+  flex: 1;
+}
+.page {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 24px 24px 64px;
+}
+.page.wide {
+  max-width: none;
+  padding: 16px 20px 40px;
+}
+.footer-note {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+  padding: 24px;
+}

@@ -1,0 +1,83 @@
+/** How the merge went (writer, self-check, refused attempts) and the audit trail. */
+import type { ReactElement } from 'react';
+import { ShieldAlert, ShieldCheck } from 'lucide-react';
+import type { EventData, EvidencePack, SelfCheck } from '../../../shared/api-types';
+import { absTime } from '../../format';
+import { who, type MergeFacts } from './parts';
+
+/** What follows the verdict: the note of a copy merge, or what a successful check confirmed. */
+function selfCheckDetail(check: SelfCheck | null): string {
+  if (check?.note) return `: ${check.note}`;
+  if (!check?.ok) return '';
+  const { fromDraft, fromMain, decisions } = check.confirmed;
+  return `: the merged file was read back and compared with both sides; ${fromDraft} change(s) from the draft and ${fromMain} from Main confirmed, ${decisions} decision(s) applied, no unexplained differences.`;
+}
+
+export function MergeDetails({ merge }: { merge: MergeFacts }): ReactElement {
+  const verified = merge.selfCheck?.ok ?? false;
+  return (
+    <>
+      <div className={verified ? 'verified' : 'notice'} data-testid="evidence-selfcheck">
+        {verified ? <ShieldCheck size={16} /> : <ShieldAlert size={16} />}
+        <div>
+          <b>{verified ? 'Merge verified' : 'Self-check failed'}</b>
+          {selfCheckDetail(merge.selfCheck)}
+        </div>
+      </div>
+      <p className="ev-p small">
+        Merged {absTime(merge.at)} by {who(merge.by)}; writer: {merge.writer}.
+        {merge.notices.length ? ` ${merge.notices.join(' ')}` : ''}
+      </p>
+      {merge.refusedAttempts.length > 0 ? (
+        <p className="ev-p small warn-text">
+          {merge.refusedAttempts.length} earlier merge attempt(s) were refused by the self-check.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** "approved" for `cr.approved`, "review requested" for `cr.review_requested`. */
+function eventName(event: string): string {
+  return event.replace(/^cr\./, '').replace(/_/g, ' ');
+}
+
+/** A comment's words, a quoted excerpt, or a version's message, whichever the event carries. */
+function eventDetail(data: EventData): string {
+  if (data.body) return `: “${data.body}”`;
+  if (data.excerpt) return `: “${data.excerpt}”`;
+  if (data.message) return `: ${data.message}`;
+  return '';
+}
+
+export function AuditTrail({ pack }: { pack: EvidencePack }): ReactElement {
+  return (
+    <>
+      <table className="ev-table">
+        <thead>
+          <tr>
+            <th>When</th>
+            <th>Who</th>
+            <th>Event</th>
+          </tr>
+        </thead>
+        <tbody>
+          {pack.auditTrail.map((entry, index) => (
+            // oxlint-disable-next-line react/no-array-index-key -- events carry no id and can share a time and an actor; the trail is fixed and never reordered
+            <tr key={index}>
+              <td className="nowrap">{absTime(entry.at)}</td>
+              <td>{entry.by?.name ?? 'System'}</td>
+              <td>
+                {eventName(entry.event)}
+                {eventDetail(entry.data)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="ev-p tiny muted">
+        {pack.comments.threads} comment thread(s), {pack.comments.resolved} resolved.
+      </p>
+    </>
+  );
+}

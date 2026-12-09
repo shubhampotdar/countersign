@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { CheckCircle2, Loader2, MinusCircle, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
 import type { ChangeRequestPageData, CheckFinding, CheckRun } from '../../../shared/api-types';
 import { T } from '../../../shared/glossary';
-import { api, errorMessage } from '../../api';
+import { errorMessage, request } from '../../api/client';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
 
@@ -86,7 +86,7 @@ export function ChecksCard({
   const failed = checks.filter((c) => c.status === 'failed').length;
   const rerun = async (): Promise<void> => {
     try {
-      await api(`/change-requests/${cr.id}/rerun-checks`, { body: {} });
+      await request(`/change-requests/${cr.id}/rerun-checks`, { body: {} });
       reload();
       toast('ok', 'Checks re-run');
     } catch (e) {

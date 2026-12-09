@@ -1,0 +1,80 @@
+/** The merge box of a merged request: the version it made, and the merge's self-check. */
+import type { ReactElement } from 'react';
+import { Download, GitMerge, ShieldCheck, XCircle } from 'lucide-react';
+import type { ChangeRequestPageData, MergeRecord, MergeWriter } from '../../../../shared/api-types';
+import { T } from '../../../../shared/glossary';
+import { downloadUrl } from '../../../api/client';
+import { Person, Time } from '../../../components/ui';
+import { plural } from '../../../format';
+
+export function MergedBox({ data }: { data: ChangeRequestPageData }): ReactElement {
+  const { cr, mergedVersion, mergeRecord } = data;
+  return (
+    <div className="merge-box" data-testid="merge-box">
+      <div className="mb-row">
+        <span className="mb-ic merged">
+          <GitMerge size={16} />
+        </span>
+        <div className="grow">
+          <b>
+            Merged into {T.main} as version {mergedVersion?.number}
+          </b>
+          {cr.merged_by && cr.merged_at ? (
+            <div className="small muted mt-sm">
+              by <Person id={cr.merged_by} withAvatar={false} /> <Time iso={cr.merged_at} />
+            </div>
+          ) : null}
+        </div>
+        {mergedVersion ? (
+          <a className="btn sm" href={downloadUrl(mergedVersion.id)}>
+            <Download size={13} /> Download merged file
+          </a>
+        ) : null}
+      </div>
+      {mergeRecord?.self_check ? (
+        <div className="mb-row">
+          <VerifiedLine record={mergeRecord} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** How the merged file was written, said after the verdict. */
+const WRITER_NOTE: Record<MergeWriter, string> = {
+  patch: 'Written by patching Main’s file: everything not edited is byte-for-byte unchanged.',
+  copy: '',
+  rebuild: 'The file was rebuilt.',
+};
+
+/** The self-check of a merge: what was confirmed present in the merged file, or why it was refused. */
+function VerifiedLine({ record }: { record: MergeRecord }): ReactElement | null {
+  const check = record.self_check;
+  if (!check) return null;
+  if (!check.ok) {
+    return (
+      <div className="notice grow">
+        <XCircle size={16} />{' '}
+        <div>
+          <b>Merge refused by its self-check.</b> {check.residue[0]}
+        </div>
+      </div>
+    );
+  }
+  const { fromDraft, fromMain, decisions } = check.confirmed;
+  const decided = decisions ? `, plus ${plural(decisions, 'recorded decision')}` : '';
+  const verdict =
+    check.note ??
+    `The merged file was re-read and compared with both sides: ${plural(fromDraft, 'change')} from the draft and ${fromMain} from Main are present${decided}, and nothing else differs.`;
+  // anything not patched in place or copied as it was counts as rebuilt
+  const writerNote = WRITER_NOTE[record.writer ?? 'rebuild'];
+  return (
+    <div className="verified grow" data-testid="merge-verified">
+      <ShieldCheck size={16} style={{ flex: 'none', marginTop: 1 }} />
+      <div>
+        <b>Merge verified.</b> {verdict} <span className="muted">{writerNote}</span>
+        {record.notices.length > 0 ? <div className="mt-sm">{record.notices.join(' ')}</div> : null}
+      </div>
+    </div>
+  );
+}

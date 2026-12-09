@@ -1,0 +1,90 @@
+/* The evidence pack. */
+
+.ev {
+  padding: 0;
+}
+.ev-head {
+  padding: 24px 28px 18px;
+  border-bottom: 2px solid var(--brand);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ev-head h1 {
+  font-size: 22px;
+}
+.ev-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ev-section {
+  padding: 18px 28px;
+  border-bottom: 1px solid var(--border);
+  break-inside: avoid-page;
+}
+.ev-section h2 {
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ev-n {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--brand);
+  color: #fff;
+  font-size: 12px;
+  display: inline-grid;
+  place-items: center;
+}
+.ev-p {
+  line-height: 1.55;
+  margin: 6px 0;
+}
+.ev-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  margin-top: 6px;
+}
+.ev-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 11.5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.ev-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #eef0f3;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.ev-table td.num,
+.ev-table th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+.ev-table tr.dim td {
+  color: var(--muted);
+}
+.ev-table td.serif {
+  font-family: Georgia, serif;
+  font-size: 13px;
+}
+.ev-list {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+code.sha {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  word-break: break-all;
+  color: var(--text-2);
+}

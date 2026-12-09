@@ -5,7 +5,7 @@ import { BrowserRouter } from 'react-router-dom';
 // oxlint-disable-next-line import/no-unassigned-import -- registers the Inter font face; nothing to bind
 import '@fontsource-variable/inter';
 // oxlint-disable-next-line import/no-unassigned-import -- the app's stylesheet, injected by Vite
-import './styles.css';
+import './styles/index.css';
 import { App } from './App';
 
 const root = document.getElementById('root');

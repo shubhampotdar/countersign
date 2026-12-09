@@ -107,17 +107,19 @@ export function pageItems(
 ): PageItem[] {
   const foldable = (block: BlockDiff): boolean => block.status === 'same' && !hasThreads(block);
   const items: PageItem[] = [];
-  for (let i = 0; i < blocks.length; i++) {
+  let i = 0;
+  while (i < blocks.length) {
+    let last = i;
     if (onlyChanges && foldable(blocks[i])) {
-      let last = i;
       while (last + 1 < blocks.length && foldable(blocks[last + 1])) last++;
-      if (last > i && !expanded.has(i)) {
-        items.push({ kind: 'gap', from: i, to: last });
-        i = last;
-        continue;
-      }
     }
-    items.push({ kind: 'block', index: i });
+    // a run is known by its first paragraph; once expanded, all of it shows
+    if (last > i && !expanded.has(i)) {
+      items.push({ kind: 'gap', from: i, to: last });
+    } else {
+      for (let index = i; index <= last; index++) items.push({ kind: 'block', index });
+    }
+    i = last + 1;
   }
   return items;
 }

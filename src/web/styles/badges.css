@@ -1,0 +1,94 @@
+/* Status pills, tags and avatars. */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pill.open {
+  background: var(--ok);
+  color: #fff;
+}
+.pill.merged {
+  background: var(--merged);
+  color: #fff;
+}
+.pill.closed {
+  background: #6b7280;
+  color: #fff;
+}
+.pill.draft {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+  padding: 1px 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.tag.release {
+  background: #fff7e6;
+  border-color: #f2d49b;
+  color: #8a5a00;
+}
+.tag.main {
+  background: var(--brand-soft);
+  border-color: #c8d5ee;
+  color: var(--brand);
+}
+.tag.ok {
+  background: var(--ok-soft);
+  border-color: #bfe3c8;
+  color: var(--ok);
+}
+.tag.bad {
+  background: var(--bad-soft);
+  border-color: #f3c3be;
+  color: var(--bad);
+}
+.tag.warn {
+  background: var(--warn-soft);
+  border-color: #f1dc9b;
+  color: var(--warn);
+}
+.tag.merged {
+  background: var(--merged-soft);
+  border-color: #d9c8f5;
+  color: var(--merged);
+}
+
+.avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: #fff;
+  display: inline-grid;
+  place-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  flex: none;
+  letter-spacing: 0.02em;
+}
+.avatar.lg {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+.avatar.sm {
+  width: 20px;
+  height: 20px;
+  font-size: 9px;
+}

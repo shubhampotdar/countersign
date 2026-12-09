@@ -1,0 +1,33 @@
+/* Keyboard keys and the formula bar of the in-browser editor. */
+
+.kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 4px;
+  background: #fff;
+}
+.formula-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: #fff;
+}
+.formula-bar .addr {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 6px 8px;
+  min-width: 64px;
+  text-align: center;
+  background: var(--surface-2);
+}
+.formula-bar .input {
+  font-family: var(--mono);
+  font-size: 13px;
+}

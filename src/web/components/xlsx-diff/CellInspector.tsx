@@ -20,7 +20,7 @@ import { XLSX_KINDS } from '../../../shared/kinds';
 import { capitalize, plural } from '../../format';
 import { NewComment, ThreadCard } from '../Comments';
 import { DriverChip, driverKey } from '../Impact';
-import { a1, cellKey, type Selection } from '../SheetGrid';
+import { a1, cellKey, type Selection } from '../sheet-grid/addresses';
 import type { CellTrace } from './trace';
 
 const TYPE_LABEL: Record<CellChange['type'], string> = {

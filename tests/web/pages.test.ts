@@ -4,10 +4,10 @@
  * rows of the in-browser editor.
  */
 import { describe, expect, it } from 'vitest';
-import { colLetters, columnNumber } from '../../src/web/components/SheetGrid';
+import { colLetters, columnNumber } from '../../src/web/components/sheet-grid/addresses';
 import { focusFromParams } from '../../src/web/pages/change-request/ChangesTab';
 import { changeCount } from '../../src/web/pages/change-request/counts';
-import { shiftedRow } from '../../src/web/pages/Editor';
+import { shiftedRow } from '../../src/web/pages/editor/sheet-edits';
 
 describe('links to a cell on the Changes tab', () => {
   it('reads column letters as Excel numbers them', () => {

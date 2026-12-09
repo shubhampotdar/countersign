@@ -1,0 +1,301 @@
+/* The kinds of change: chips, filters, structural changes in the grid and moved paragraphs. */
+
+.swatch.bad {
+  background: #fff;
+  border: 2px solid var(--bad);
+}
+.swatch.sheet {
+  background: #dbe9fb;
+  border: 1.5px solid #3a78c7;
+}
+.swatch.move {
+  background: #dff3f1;
+  border: 1.5px solid #0f766e;
+}
+.kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.kchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  white-space: nowrap;
+  line-height: 1.4;
+}
+.kinds.compact .kchip {
+  padding: 1px 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.kchip.t-formula {
+  background: #f5f0fe;
+  border-color: #d8c9f6;
+  color: #4b2a9a;
+}
+.kchip.t-input {
+  background: #fdf6dc;
+  border-color: #ecd68f;
+  color: #6b4f00;
+}
+.kchip.t-bad {
+  background: var(--bad-soft);
+  border-color: #f3c3be;
+  color: var(--bad);
+  font-weight: 650;
+}
+.kchip.t-ins {
+  background: var(--ins);
+  border-color: #b7dfc1;
+  color: #1b6b33;
+}
+.kchip.t-del {
+  background: var(--del);
+  border-color: #f2c2bd;
+  color: #8a241c;
+}
+.kchip.t-sheet {
+  background: #eaf2fd;
+  border-color: #c3d8f3;
+  color: #1d5fa8;
+}
+.kchip.t-move {
+  background: #e6f5f3;
+  border-color: #b6e0da;
+  color: #0f5f58;
+}
+.kchip.t-format {
+  background: #f3f4f6;
+  color: var(--text-2);
+}
+.kchip.t-recalc {
+  background: #f4f7fb;
+  border-color: #dbe3ef;
+  color: var(--recalc-text);
+  font-weight: 450;
+}
+/* the filter is a <fieldset>: drop its default frame and min-content sizing */
+fieldset.kinds {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.kchip.toggle {
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.kchip.toggle:hover {
+  border-color: var(--brand-2);
+}
+.kchip.toggle.on {
+  box-shadow: 0 0 0 2px var(--brand-2);
+  border-color: var(--brand-2);
+}
+.kinds.filter .kchip.toggle[data-kind='all'].on {
+  background: var(--brand);
+  color: #fff;
+  box-shadow: none;
+}
+.diff-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+}
+.nav-box .nav-pos {
+  min-width: 92px;
+  text-align: center;
+}
+.cr-kinds {
+  margin-top: 10px;
+}
+table.sheet .axis-tag {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 4px;
+  line-height: 14px;
+  text-decoration: none;
+  vertical-align: 1px;
+}
+table.sheet th.k-ins .axis-tag,
+table.sheet tr.r-ins th.rh .axis-tag {
+  background: var(--ins-line);
+  color: #fff;
+}
+table.sheet th.k-del .axis-tag,
+table.sheet tr.r-del th.rh .axis-tag {
+  background: var(--del-line);
+  color: #fff;
+}
+table.sheet.has-axis th.rh {
+  width: 104px;
+  min-width: 104px;
+  text-align: left;
+  padding-left: 8px;
+}
+table.sheet tr.r-ins td:first-of-type {
+  box-shadow: inset 3px 0 0 var(--ins-line);
+}
+table.sheet tr.r-del td:first-of-type {
+  box-shadow: inset 3px 0 0 var(--del-line);
+}
+table.sheet td.c-hard {
+  background: #fff1ef !important;
+  box-shadow: inset 0 0 0 2px var(--bad);
+  color: var(--bad);
+  font-weight: 600;
+}
+table.sheet td.c-dim {
+  background: #fff;
+}
+table.sheet td.in-run {
+  outline: 1.5px dashed var(--brand-2);
+  outline-offset: -3px;
+}
+.sheet-banner {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--border);
+}
+.sheet-banner.ins {
+  background: var(--ins);
+  color: #14572a;
+}
+.sheet-banner.del {
+  background: var(--del);
+  color: #8a241c;
+}
+.sheet-banner.sheet {
+  background: #eaf2fd;
+  color: #1d5fa8;
+}
+.tag.sheet {
+  background: #eaf2fd;
+  border-color: #c3d8f3;
+  color: #1d5fa8;
+}
+.tag.run-tag {
+  background: var(--brand-soft);
+  border-color: #c8d5ee;
+  color: var(--brand);
+}
+.type-badge.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.chg .hc-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--bad);
+  background: var(--bad-soft);
+  border-radius: 4px;
+  padding: 0 5px;
+}
+.chg .mono-s {
+  font-family: var(--mono);
+  font-weight: 500;
+  font-size: 11.5px;
+}
+.chg .run-note {
+  margin-top: 2px;
+}
+.chg.sheet-item b {
+  color: #1d5fa8;
+}
+.sheet-tab.st-added {
+  color: #1b6b33;
+}
+.sheet-tab.st-removed {
+  color: #8a241c;
+}
+.sheet-tab.st-renamed {
+  color: #1d5fa8;
+}
+.examples {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px 14px;
+}
+.example {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  color: var(--text);
+  text-decoration: none;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.example:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.example .ex-title {
+  color: var(--muted);
+  font-size: 11.5px;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+.blk.b-move {
+  background: #eef8f6;
+  border-left-color: #0f766e;
+}
+.move-tag {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 650;
+  color: #0f5f58;
+  background: #dff3f1;
+  border-radius: 4px;
+  padding: 0 6px;
+}
+.blk.b-move-from {
+  background: #f6fbfa;
+  border-left-color: #8cc9c1;
+  color: var(--muted);
+}
+.blk.b-move-from .moved-away-text {
+  text-decoration: line-through;
+  text-decoration-color: rgba(15, 118, 110, 0.45);
+  opacity: 0.75;
+}
+.type-badge.move {
+  background: #dff3f1;
+  color: #0f5f58;
+}
+/* a change of a kind without its own view yet: the old text struck through, the new as added */
+.other-value {
+  padding: 0 4px;
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+.other-value.before {
+  background: var(--del);
+  text-decoration: line-through;
+}
+.other-value.after {
+  background: var(--ins);
+}

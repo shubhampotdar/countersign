@@ -1,0 +1,234 @@
+{
+  "app": "Countersign",
+  "users": [
+    {
+      "id": "priya",
+      "name": "Priya Raman",
+      "title": "Analyst",
+      "team": "Acquisitions",
+      "initials": "PR",
+      "color": "#2563eb"
+    },
+    {
+      "id": "marcus",
+      "name": "Marcus Chen",
+      "title": "Associate",
+      "team": "Acquisitions",
+      "initials": "MC",
+      "color": "#0d9488"
+    },
+    {
+      "id": "elena",
+      "name": "Elena Vasquez",
+      "title": "Vice President",
+      "team": "Acquisitions",
+      "initials": "EV",
+      "color": "#9333ea"
+    },
+    {
+      "id": "david",
+      "name": "David Okafor",
+      "title": "General Counsel",
+      "team": "Legal",
+      "initials": "DO",
+      "color": "#c2410c"
+    },
+    {
+      "id": "sarah",
+      "name": "Sarah Whitfield",
+      "title": "Managing Partner",
+      "team": "Investment Committee",
+      "initials": "SW",
+      "color": "#b45309"
+    }
+  ],
+  "workspaces": [
+    {
+      "id": 1,
+      "name": "120 Harbor Way Acquisition",
+      "description": "Medical office building, 62,000 SF, closing January 2027. Deal model and the Suite 410 lease with Brightline Dental.",
+      "required_approvals": 1,
+      "require_checks": 1,
+      "dismiss_stale_approvals": 1,
+      "impact_bps": 50,
+      "impact_approver": "sarah",
+      "created_at": "2026-11-12T17:05:00.000Z",
+      "files": 2,
+      "openRequests": 4
+    },
+    {
+      "id": 2,
+      "name": "Bayview Medical Portfolio",
+      "description": "Three medical office buildings, 164,000 SF, in San Francisco and Roseville. Underwriting model approved at IC on 27 October; closing March 2027.",
+      "required_approvals": 1,
+      "require_checks": 1,
+      "dismiss_stale_approvals": 1,
+      "impact_bps": 75,
+      "impact_approver": "sarah",
+      "created_at": "2026-10-26T16:00:00.000Z",
+      "files": 2,
+      "openRequests": 9
+    },
+    {
+      "id": 3,
+      "name": "Fund II Asset Management",
+      "description": "Eight office properties across California. The 2026 operating budget against monthly actuals, for the quarterly board pack.",
+      "required_approvals": 1,
+      "require_checks": 1,
+      "dismiss_stale_approvals": 1,
+      "impact_bps": null,
+      "impact_approver": null,
+      "created_at": "2026-09-18T17:00:00.000Z",
+      "files": 1,
+      "openRequests": 3
+    }
+  ],
+  "storage": "Local disk",
+  "runner": "In-process runner",
+  "examples": [
+    {
+      "kind": "formula",
+      "crId": 14,
+      "number": 5,
+      "title": "Fix exit value: capitalise forward (year 11) NOI, not year 10",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    },
+    {
+      "kind": "hardcoded",
+      "crId": 15,
+      "number": 6,
+      "title": "Use the property manager’s 2027 opex budget (typed over the monthly formulas)",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 12
+    },
+    {
+      "kind": "input",
+      "crId": 4,
+      "number": 4,
+      "title": "Refinance case: 6.25% rate at 65% LTV",
+      "status": "open",
+      "workspaceId": 1,
+      "n": 4
+    },
+    {
+      "kind": "format",
+      "crId": 16,
+      "number": 7,
+      "title": "Formatting only: IRRs to two decimals, highlight headline returns",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 24
+    },
+    {
+      "kind": "rowsInserted",
+      "crId": 3,
+      "number": 3,
+      "title": "Add Brightline Dental (Suite 410) and reduce vacancy to 5.5%",
+      "status": "open",
+      "workspaceId": 1,
+      "n": 1
+    },
+    {
+      "kind": "rowsDeleted",
+      "crId": 22,
+      "number": 13,
+      "title": "Every kind of change in one request: IC refresh (inputs, formulas, rows, columns, sheets)",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    },
+    {
+      "kind": "colsInserted",
+      "crId": 17,
+      "number": 8,
+      "title": "Rent roll: add a credit rating column, remove the recovery type column",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    },
+    {
+      "kind": "colsDeleted",
+      "crId": 17,
+      "number": 8,
+      "title": "Rent roll: add a credit rating column, remove the recovery type column",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    },
+    {
+      "kind": "sheetsAdded",
+      "crId": 18,
+      "number": 9,
+      "title": "Add a lease expiration schedule (new sheet) and show 2027–2029 rollover on the summary",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    },
+    {
+      "kind": "sheetsRemoved",
+      "crId": 22,
+      "number": 13,
+      "title": "Every kind of change in one request: IC refresh (inputs, formulas, rows, columns, sheets)",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    },
+    {
+      "kind": "sheetsRenamed",
+      "crId": 22,
+      "number": 13,
+      "title": "Every kind of change in one request: IC refresh (inputs, formulas, rows, columns, sheets)",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    },
+    {
+      "kind": "recalc",
+      "crId": 3,
+      "number": 3,
+      "title": "Add Brightline Dental (Suite 410) and reduce vacancy to 5.5%",
+      "status": "open",
+      "workspaceId": 1,
+      "n": 73
+    },
+    {
+      "kind": "paraModified",
+      "crId": 5,
+      "number": 5,
+      "title": "Extend initial term to ten years",
+      "status": "open",
+      "workspaceId": 1,
+      "n": 3
+    },
+    {
+      "kind": "paraInserted",
+      "crId": 6,
+      "number": 6,
+      "title": "Tenant redline: affiliate transfers and waiver of subrogation",
+      "status": "open",
+      "workspaceId": 1,
+      "n": 1
+    },
+    {
+      "kind": "paraDeleted",
+      "crId": 21,
+      "number": 12,
+      "title": "Purchase agreement: seller’s markup (two reps added, indemnity cap removed, survival clause moved)",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    },
+    {
+      "kind": "paraMoved",
+      "crId": 21,
+      "number": 12,
+      "title": "Purchase agreement: seller’s markup (two reps added, indemnity cap removed, survival clause moved)",
+      "status": "open",
+      "workspaceId": 2,
+      "n": 1
+    }
+  ]
+}

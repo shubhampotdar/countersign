@@ -1,15 +1,6 @@
-/** Small building blocks every page uses: people, times, status pills, loading and error states, the modal. */
-import { useEffect, useRef, type ReactElement, type ReactNode, type RefObject } from 'react';
-import {
-  AlertCircle,
-  CircleDot,
-  CircleSlash,
-  FileSpreadsheet,
-  FileText,
-  GitMerge,
-  Loader2,
-  X,
-} from 'lucide-react';
+/** Small building blocks every page uses: people, times, status pills, file icons and tabs. */
+import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
+import { CircleDot, CircleSlash, FileSpreadsheet, FileText, GitMerge } from 'lucide-react';
 import type { FileKind } from '../../engine/browser';
 import type { RequestStatus, User } from '../../shared/api-types';
 import { absTime, relTime } from '../format';
@@ -88,23 +79,39 @@ export function FileIcon({ kind, small }: { kind: FileKind; small?: boolean }): 
   );
 }
 
-export function Loading({ label = 'Loading…' }: { label?: string }): ReactElement {
+/** Keys that move between tabs: the next or previous one, wrapping, or the first or last. */
+const TAB_KEYS: Record<string, (index: number, count: number) => number> = {
+  ArrowRight: (i, n) => (i + 1) % n,
+  ArrowLeft: (i, n) => (i - 1 + n) % n,
+  Home: () => 0,
+  End: (_i, n) => n - 1,
+};
+
+function moveBetweenTabs(e: KeyboardEvent<HTMLButtonElement>): void {
+  const step = TAB_KEYS[e.key];
+  const list = e.currentTarget.parentElement;
+  if (!step || !list) return;
+  const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')];
+  const index = tabs.indexOf(e.currentTarget);
+  e.preventDefault();
+  const next = tabs[step(index, tabs.length)];
+  next.focus();
+  next.click();
+}
+
+/**
+ * The tabs of a page whose tabs live in component state rather than the address. Only the selected
+ * tab is in the Tab order; the arrow keys, Home and End move between tabs and select them.
+ */
+export function TabList({ label, children }: { label: string; children: ReactNode }): ReactElement {
   return (
-    <div className="empty row" style={{ justifyContent: 'center' }}>
-      <Loader2 size={16} className="spin" /> {label}
+    <div className="tabs" role="tablist" aria-label={label}>
+      {children}
     </div>
   );
 }
 
-export function ErrorBox({ error }: { error: string }): ReactElement {
-  return (
-    <div className="banner bad">
-      <AlertCircle size={18} /> <div>{error}</div>
-    </div>
-  );
-}
-
-/** One tab of a page whose tabs live in component state rather than the address. */
+/** One tab of a TabList. */
 export function TabButton<Tab extends string>({
   tab,
   current,
@@ -121,64 +128,15 @@ export function TabButton<Tab extends string>({
   return (
     <button
       type="button"
+      role="tab"
+      aria-selected={tab === current}
+      tabIndex={tab === current ? 0 : -1}
       className={`tab ${tab === current ? 'active' : ''}`}
       onClick={() => onSelect(tab)}
+      onKeyDown={moveBetweenTabs}
       data-testid={testId}
     >
       {children}
     </button>
-  );
-}
-
-/** Focus an element once it is on screen (the first field of a modal). */
-export function useFocusOnMount<T extends HTMLElement>(): RefObject<T | null> {
-  const ref = useRef<T>(null);
-  useEffect(() => {
-    ref.current?.focus();
-  }, []);
-  return ref;
-}
-
-export function Modal({
-  title,
-  onClose,
-  children,
-  footer,
-  width,
-}: {
-  title: ReactNode;
-  onClose: () => void;
-  children: ReactNode;
-  footer?: ReactNode;
-  width?: number;
-}): ReactElement {
-  useEffect(() => {
-    const closeOnEscape = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [onClose]);
-  return (
-    // the backdrop is only a mouse shortcut for Close; keyboard users have Escape and the Close button
-    <div
-      className="modal-bg"
-      role="presentation"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      {/* opened in place rather than with showModal(): the backdrop and Escape are handled here */}
-      <dialog open className="modal" style={width ? { width } : undefined} aria-modal="true">
-        <div className="modal-h">
-          <h2 className="grow">{title}</h2>
-          <button type="button" className="btn ghost sm" onClick={onClose} aria-label="Close">
-            <X size={16} />
-          </button>
-        </div>
-        <div className="modal-b">{children}</div>
-        {footer ? <div className="modal-f">{footer}</div> : null}
-      </dialog>
-    </div>
   );
 }

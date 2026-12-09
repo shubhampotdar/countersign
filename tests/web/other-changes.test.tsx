@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+/** Seam 6: kinds of change the app has no view for yet still show, as plain before-and-after rows. */
+import { render, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { OtherChanges } from '../../src/web/components/other-changes/OtherChanges';
+import {
+  KNOWN_DIFF_PARTS,
+  kindName,
+  otherChanges,
+} from '../../src/web/components/other-changes/other-changes';
+
+const diff = {
+  sheets: [{ kind: 'sheet', label: 'Rent Roll', before: 'a', after: 'b' }],
+  counts: { cell: 3 },
+  definedNames: [
+    { kind: 'definedName', label: 'DiscountRate', before: '0.08', after: '0.075', scope: 'book' },
+    { kind: 'definedName', label: 'ExitCap', before: null, after: '0.0625' },
+  ],
+  dataValidations: [{ kind: 'data-validation', label: 'B4:B9' }, { nonsense: true }, 'text'],
+};
+
+describe('otherChanges', () => {
+  it('reads every list the app does not already read, and skips items without a kind and label', () => {
+    expect(otherChanges(diff, KNOWN_DIFF_PARTS.xlsx)).toEqual([
+      { kind: 'definedName', label: 'DiscountRate', before: '0.08', after: '0.075' },
+      { kind: 'definedName', label: 'ExitCap', before: null, after: '0.0625' },
+      { kind: 'data-validation', label: 'B4:B9', before: null, after: null },
+    ]);
+  });
+
+  it('finds nothing in a diff of only known parts', () => {
+    expect(otherChanges({ blocks: [], counts: {}, summary: [] }, KNOWN_DIFF_PARTS.docx)).toEqual(
+      [],
+    );
+  });
+
+  it('names a kind in words', () => {
+    expect(kindName('definedName')).toBe('Defined name');
+    expect(kindName('data-validation')).toBe('Data validation');
+  });
+});
+
+describe('OtherChanges', () => {
+  it('shows a row per change with its kind, label, before and after', () => {
+    render(<OtherChanges changes={otherChanges(diff, KNOWN_DIFF_PARTS.xlsx)} />);
+    const rows = screen.getAllByTestId('other-change');
+    expect(rows).toHaveLength(3);
+    const first = within(rows[0]);
+    expect(first.getByText('Defined name')).toBeTruthy();
+    expect(first.getByText('DiscountRate')).toBeTruthy();
+    expect(first.getByText('0.08')).toBeTruthy();
+    expect(first.getByText('0.075')).toBeTruthy();
+  });
+
+  it('shows nothing when there are no other changes', () => {
+    const { container } = render(<OtherChanges changes={[]} />);
+    expect(container.innerHTML).toBe('');
+  });
+});

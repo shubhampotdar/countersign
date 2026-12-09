@@ -6,11 +6,11 @@
 import { useMemo, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { ChangeRequestDiff, ChangeRequestPageData } from '../../../shared/api-types';
-import { useApi } from '../../api';
+import { useApi } from '../../api/hooks';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { ImpactPanel, changeLink } from '../../components/Impact';
-import { columnNumber } from '../../components/SheetGrid';
-import { ErrorBox, Loading } from '../../components/ui';
+import { columnNumber } from '../../components/sheet-grid/addresses';
+import { ErrorState, Loading } from '../../components/states';
 import type { Place } from '../../components/xlsx-diff/items';
 import { XlsxDiffView } from '../../components/xlsx-diff/XlsxDiffView';
 
@@ -43,7 +43,7 @@ export function ChangesTab({
     reload: reloadDiff,
   } = useApi<ChangeRequestDiff>(`/change-requests/${crId}/diff`);
   const focus = useMemo(() => focusFromParams(params), [params]);
-  if (error) return <ErrorBox error={error} />;
+  if (error) return <ErrorState error={error} />;
   if (!diff) return <Loading label="Comparing versions…" />;
   // a new comment changes both the threads in the diff and the counts on the page
   const refresh = (): void => {

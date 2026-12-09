@@ -13,10 +13,13 @@ import {
   type ReactNode,
 } from 'react';
 import type { Bootstrap, User, UsersById } from '../shared/api-types';
-import { api, getUser, setUser } from './api';
+import { type ApiError, request, toApiError } from './api/client';
+import { getActingUser, setActingUser } from './api/identity';
 
 interface Session {
   boot: Bootstrap | null;
+  /** why /bootstrap could not be loaded, for the pages that cannot show anything without it */
+  bootError: ApiError | null;
   me: User | null;
   userId: string;
   users: UsersById;
@@ -35,21 +38,26 @@ export function useSession(): Session {
 
 export function SessionProvider({ children }: { children: ReactNode }): ReactElement {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
-  const [userId, setUserId] = useState(getUser);
+  const [bootError, setBootError] = useState<ApiError | null>(null);
+  const [userId, setUserId] = useState(getActingUser);
   const refreshBoot = useCallback(() => {
-    // without bootstrap data pages show their loading state, which is the right fallback
-    api<Bootstrap>('/bootstrap')
-      .then(setBoot)
-      .catch(() => undefined);
+    request<Bootstrap>('/bootstrap')
+      .then((loaded) => {
+        setBoot(loaded);
+        setBootError(null);
+      })
+      .catch((e: unknown) => {
+        setBootError(toApiError(e));
+      });
   }, []);
   useEffect(refreshBoot, [refreshBoot]);
   const switchUser = useCallback((id: string) => {
-    setUser(id);
+    setActingUser(id);
     setUserId(id);
   }, []);
   const session = useMemo((): Session => {
     const users: UsersById = Object.fromEntries((boot?.users ?? []).map((u) => [u.id, u]));
-    return { boot, me: users[userId] ?? null, userId, users, switchUser, refreshBoot };
-  }, [boot, userId, switchUser, refreshBoot]);
+    return { boot, bootError, me: users[userId] ?? null, userId, users, switchUser, refreshBoot };
+  }, [boot, bootError, userId, switchUser, refreshBoot]);
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }

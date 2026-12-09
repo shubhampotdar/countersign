@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DriverRef, SheetDiff } from '../../../engine/browser';
 import type { KindKey } from '../../../shared/kinds';
-import type { Selection } from '../SheetGrid';
+import type { Selection } from '../sheet-grid/addresses';
 import {
   itemAt,
   navigableItems,

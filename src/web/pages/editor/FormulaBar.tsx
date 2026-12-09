@@ -1,0 +1,85 @@
+/** The editor's formula bar: the selected cell's address and input, and inserting or deleting its row. */
+import { useEffect, useRef, type ReactElement } from 'react';
+import { Rows3, Trash2 } from 'lucide-react';
+import { a1, type Selection } from '../../components/sheet-grid/addresses';
+
+export function FormulaBar({
+  selected,
+  focusOn,
+  text,
+  onText,
+  onCommit,
+  onRevert,
+  onShiftRows,
+}: {
+  selected: Selection | null;
+  /** the cell being typed into: a new one takes the focus to the input */
+  focusOn: Selection | null;
+  text: string;
+  onText: (text: string) => void;
+  /** keep what was typed; `moveDown` for Enter, which moves to the cell below as Excel does */
+  onCommit: (moveDown: boolean) => void;
+  /** put back what the cell held before typing */
+  onRevert: () => void;
+  onShiftRows: (at: number, delta: 1 | -1) => void;
+}): ReactElement {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusOn) inputRef.current?.focus();
+  }, [focusOn]);
+  return (
+    <div className="formula-bar">
+      <span className="addr">{selected ? a1(selected.r, selected.c) : '—'}</span>
+      <input
+        ref={inputRef}
+        className="input"
+        disabled={!selected}
+        value={text}
+        aria-label="Cell value or formula"
+        onChange={(e) => onText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            onCommit(true);
+          }
+          if (e.key === 'Escape' && selected) onRevert();
+        }}
+        placeholder={selected ? 'Value or =formula, then Enter' : 'Select a cell'}
+        data-testid="formula-input"
+      />
+      <button
+        type="button"
+        className="btn sm"
+        disabled={!selected}
+        onClick={() => onCommit(false)}
+        data-testid="apply-cell"
+      >
+        Apply
+      </button>
+      <span style={{ width: 1, height: 24, background: 'var(--border)' }} />
+      <button
+        type="button"
+        className="btn sm"
+        disabled={!selected}
+        onClick={() => {
+          if (selected) onShiftRows(selected.r, 1);
+        }}
+        title="Insert a row above the selected cell"
+        data-testid="insert-row"
+      >
+        <Rows3 size={13} /> Insert row
+      </button>
+      <button
+        type="button"
+        className="btn sm"
+        disabled={!selected}
+        onClick={() => {
+          if (selected) onShiftRows(selected.r, -1);
+        }}
+        title="Delete the selected row"
+      >
+        <Trash2 size={13} /> Delete row
+      </button>
+    </div>
+  );
+}

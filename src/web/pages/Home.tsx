@@ -5,21 +5,15 @@ import { ArrowLeftRight, ArrowRight, Briefcase, FileStack, GitPullRequest } from
 import type { Bootstrap, KindExample } from '../../shared/api-types';
 import { APP_NAME, APP_TAGLINE, T } from '../../shared/glossary';
 import { DOCX_KINDS, XLSX_KINDS, type KindDef } from '../../shared/kinds';
-import { Loading } from '../components/ui';
+import { PageState } from '../components/states';
 import { useCrumbs } from '../crumbs';
 import { capitalize } from '../format';
 import { useSession } from '../session';
 
 export function HomePage(): ReactElement {
   useCrumbs([]);
-  const { boot } = useSession();
-  if (!boot) {
-    return (
-      <div className="page">
-        <Loading />
-      </div>
-    );
-  }
+  const { boot, bootError, refreshBoot } = useSession();
+  if (!boot) return <PageState error={bootError} onRetry={refreshBoot} />;
   return (
     <div className="page">
       <div className="ph">

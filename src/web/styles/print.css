@@ -1,0 +1,21 @@
+/* Printing: only the page content, without the top bar and controls. */
+
+@media print {
+  .topbar,
+  .no-print,
+  .toasts {
+    display: none !important;
+  }
+  body,
+  :root {
+    background: #fff;
+  }
+  .page {
+    max-width: none;
+    padding: 0;
+  }
+  .card {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+}

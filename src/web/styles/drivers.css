@@ -1,0 +1,136 @@
+/* What drove a key output, approvals, and tints that keep text legible on coloured cells. */
+
+.drivers-row td {
+  padding-top: 0 !important;
+}
+.impact-table tr.has-drivers td {
+  border-bottom: 0;
+}
+.drivers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 0 0 4px;
+}
+.drivers-h {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-right: 2px;
+}
+.drivers.none {
+  padding: 0 0 4px;
+}
+.driver {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  cursor: default;
+  max-width: 100%;
+}
+a.driver,
+button.driver {
+  cursor: pointer;
+}
+a.driver:hover,
+button.driver:hover {
+  border-color: var(--brand-2);
+  background: var(--brand-soft);
+  text-decoration: none;
+}
+.driver .driver-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+.driver .driver-where {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.driver .driver-count {
+  font-size: 11px;
+  color: var(--brand);
+  white-space: nowrap;
+}
+.driver .driver-kind {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.link-btn {
+  border: 0;
+  background: none;
+  color: var(--brand-2);
+  cursor: pointer;
+  padding: 2px 4px;
+  font: inherit;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+.trace-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.trace-box .driver {
+  align-self: flex-start;
+}
+.you-approved {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ok);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--ok-soft);
+  border: 1px solid #bfe3c8;
+}
+table.sheet td.own-fill.k-ins,
+table.sheet tr.r-ins td.own-fill {
+  box-shadow:
+    inset 0 -3px 0 var(--ins-line),
+    inset 0 3px 0 var(--ins-line);
+}
+table.sheet td.own-fill.k-del,
+table.sheet tr.r-del td.own-fill {
+  box-shadow:
+    inset 0 -3px 0 var(--del-line),
+    inset 0 3px 0 var(--del-line);
+}
+/* in the narrow cell-details panel each driver takes two lines: name, then where / size / kind */
+.trace-box .driver {
+  flex-wrap: wrap;
+  align-self: stretch;
+  row-gap: 1px;
+  padding: 4px 8px;
+}
+.trace-box .driver .driver-name {
+  flex: 1 1 calc(100% - 24px);
+  max-width: none;
+  white-space: normal;
+  text-align: left;
+}
+.trace-box .driver .driver-where {
+  margin-left: 17px;
+}

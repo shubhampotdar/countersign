@@ -1,0 +1,46 @@
+/* The merge box at the foot of a change request. */
+
+.merge-box {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.merge-box .mb-row {
+  display: flex;
+  gap: 12px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--border);
+  align-items: flex-start;
+}
+.merge-box .mb-row:first-child {
+  border-top: 0;
+}
+.mb-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mb-ic.ok {
+  background: var(--ok);
+  color: #fff;
+}
+.mb-ic.bad {
+  background: var(--bad);
+  color: #fff;
+}
+.mb-ic.warn {
+  background: #d4a72c;
+  color: #fff;
+}
+.mb-ic.merged {
+  background: var(--merged);
+  color: #fff;
+}
+.mb-ic.muted {
+  background: #9aa3b2;
+  color: #fff;
+}

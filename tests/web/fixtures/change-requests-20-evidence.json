@@ -1,0 +1,287 @@
+{
+  "format": "countersign.evidence/1",
+  "generatedAt": "2026-12-09T19:18:00.363Z",
+  "generatedBy": {
+    "id": "marcus",
+    "name": "Marcus Chen",
+    "title": "Associate"
+  },
+  "generator": "Countersign proof of concept",
+  "changeRequest": {
+    "number": 11,
+    "title": "Purchase agreement: buyer comments, round 1",
+    "reason": "Our first comments on the seller’s draft: 45-day inspection period, $750,000 deposit, estoppels from 80% of each building, 12-month survival of the seller’s representations and 90 days to sue for specific performance.",
+    "status": "merged",
+    "workspace": "Bayview Medical Portfolio",
+    "file": "Purchase and Sale Agreement - Bayview Portfolio.docx",
+    "fileType": "docx",
+    "author": {
+      "id": "david",
+      "name": "David Okafor",
+      "title": "General Counsel"
+    },
+    "openedAt": "2026-11-06T19:00:00.000Z",
+    "mergedAt": "2026-11-06T23:30:00.000Z",
+    "mergedBy": {
+      "id": "david",
+      "name": "David Okafor",
+      "title": "General Counsel"
+    },
+    "draft": "Buyer comments round 1"
+  },
+  "fileHashes": {
+    "algorithm": "SHA-256 of the exact file bytes",
+    "startingPoint": {
+      "id": 31,
+      "label": "Main version 1",
+      "number": 1,
+      "sha256": "b04e65857e78522be045d96dc61bd3d0f0585f3d69c58ba7fceca929cd9572e3",
+      "size": 14336
+    },
+    "finalDraftVersion": {
+      "id": 32,
+      "label": "Draft “Buyer comments round 1” version 1",
+      "number": 1,
+      "sha256": "c8a9f4fc545a46a39e55fb6c5fdd5ffe72c5a90b270f32223d907ad209f1e175",
+      "size": 14344
+    },
+    "mainBeforeMerge": {
+      "id": 31,
+      "label": "Main version 1",
+      "number": 1,
+      "sha256": "b04e65857e78522be045d96dc61bd3d0f0585f3d69c58ba7fceca929cd9572e3",
+      "size": 14336
+    },
+    "mergedMain": {
+      "id": 33,
+      "label": "Main version 2",
+      "number": 2,
+      "sha256": "c8a9f4fc545a46a39e55fb6c5fdd5ffe72c5a90b270f32223d907ad209f1e175",
+      "size": 14344
+    }
+  },
+  "whatChanged": {
+    "summary": "5 paragraphs changed (+13 / −11 words)",
+    "counts": {
+      "modified": 5,
+      "inserted": 0,
+      "deleted": 0,
+      "moved": 0,
+      "wordsAdded": 13,
+      "wordsRemoved": 11
+    },
+    "paragraphs": [
+      {
+        "change": "modified",
+        "section": "3. Purchase Price",
+        "before": "Within three (3) Business Days after the Effective Date, Buyer shall deposit One Million Dollars ($1,000,000) with the Title Company (the “Deposit”). The Deposit becomes non-refundable at the end of the Inspection Period except as otherwise provided in this Agreement.",
+        "after": "Within three (3) Business Days after the Effective Date, Buyer shall deposit Seven Hundred Fifty Thousand Dollars ($750,000) with the Title Company (the “Deposit”). The Deposit becomes non-refundable at the end of the Inspection Period except as otherwise provided in this Agreement."
+      },
+      {
+        "change": "modified",
+        "section": "4. Due Diligence",
+        "before": "Buyer shall have until 5:00 p.m. Pacific time on the date that is thirty (30) days after the Effective Date (the “Inspection Period”) to complete its review of the Property.",
+        "after": "Buyer shall have until 5:00 p.m. Pacific time on the date that is forty-five (45) days after the Effective Date (the “Inspection Period”) to complete its review of the Property."
+      },
+      {
+        "change": "modified",
+        "section": "4. Due Diligence",
+        "before": "Seller shall request estoppel certificates from all tenants and shall deliver to Buyer, before Closing, estoppel certificates from tenants occupying at least seventy-five percent (75%) of the leased square footage of each building.",
+        "after": "Seller shall request estoppel certificates from all tenants and shall deliver to Buyer, before Closing, estoppel certificates from tenants occupying at least eighty percent (80%) of the leased square footage of each building."
+      },
+      {
+        "change": "modified",
+        "section": "5. Seller’s Representations",
+        "before": "Survival. The representations and warranties of Seller in this Agreement survive Closing for a period of nine (9) months, and any claim for their breach must be made by written notice within that period.",
+        "after": "Survival. The representations and warranties of Seller in this Agreement survive Closing for a period of twelve (12) months, and any claim for their breach must be made by written notice within that period."
+      },
+      {
+        "change": "modified",
+        "section": "12. Default and Remedies",
+        "before": "If Seller defaults and fails to cure within five (5) Business Days after notice, Buyer may either terminate this Agreement and receive the return of the Deposit, or bring an action for specific performance within sixty (60) days after the scheduled Closing Date.",
+        "after": "If Seller defaults and fails to cure within five (5) Business Days after notice, Buyer may either terminate this Agreement and receive the return of the Deposit, or bring an action for specific performance within ninety (90) days after the scheduled Closing Date."
+      }
+    ]
+  },
+  "keyOutputImpact": null,
+  "rules": {
+    "requiredApprovals": 1,
+    "checksMustPass": true,
+    "approvalsDismissedOnNewVersion": true,
+    "impactRule": "A move of more than 75 bps in a percentage key output needs approval from Sarah Whitfield",
+    "impactRuleTriggeredBy": []
+  },
+  "versions": [
+    {
+      "version": 1,
+      "author": {
+        "id": "david",
+        "name": "David Okafor",
+        "title": "General Counsel"
+      },
+      "at": "2026-11-06T19:00:00.000Z",
+      "message": "Buyer’s first comments",
+      "how": "uploaded",
+      "originalFileName": "Purchase and Sale Agreement - Bayview Portfolio.docx",
+      "sha256": "c8a9f4fc545a46a39e55fb6c5fdd5ffe72c5a90b270f32223d907ad209f1e175",
+      "size": 14344
+    }
+  ],
+  "reviews": [
+    {
+      "reviewer": {
+        "id": "elena",
+        "name": "Elena Vasquez",
+        "title": "Vice President"
+      },
+      "decision": "approved",
+      "at": "2026-11-06T23:30:00.000Z",
+      "comment": "Business points match the LOI.",
+      "reviewedVersion": {
+        "id": 32,
+        "label": "Draft “Buyer comments round 1” version 1",
+        "number": 1,
+        "sha256": "c8a9f4fc545a46a39e55fb6c5fdd5ffe72c5a90b270f32223d907ad209f1e175",
+        "size": 14344
+      },
+      "sha256": "c8a9f4fc545a46a39e55fb6c5fdd5ffe72c5a90b270f32223d907ad209f1e175",
+      "matchesFinalDraft": true,
+      "dismissed": false,
+      "dismissedReason": null,
+      "dismissedAt": null
+    }
+  ],
+  "checks": [
+    {
+      "check": "No unfilled placeholders",
+      "key": "docx.placeholders",
+      "result": "passed",
+      "summary": "No [●] / [TBD] placeholders",
+      "findings": [],
+      "ranOn": {
+        "id": 32,
+        "label": "Draft “Buyer comments round 1” version 1",
+        "number": 1,
+        "sha256": "c8a9f4fc545a46a39e55fb6c5fdd5ffe72c5a90b270f32223d907ad209f1e175",
+        "size": 14344
+      },
+      "runner": "In-process runner",
+      "startedAt": "2026-11-06T19:00:00.000Z",
+      "completedAt": "2026-11-06T19:00:00.000Z"
+    },
+    {
+      "check": "Section references are valid",
+      "key": "docx.cross-references",
+      "result": "passed",
+      "summary": "2 section references all valid",
+      "findings": [],
+      "ranOn": {
+        "id": 32,
+        "label": "Draft “Buyer comments round 1” version 1",
+        "number": 1,
+        "sha256": "c8a9f4fc545a46a39e55fb6c5fdd5ffe72c5a90b270f32223d907ad209f1e175",
+        "size": 14344
+      },
+      "runner": "In-process runner",
+      "startedAt": "2026-11-06T19:00:00.000Z",
+      "completedAt": "2026-11-06T19:00:00.000Z"
+    }
+  ],
+  "conflicts": [],
+  "merge": {
+    "at": "2026-11-06T23:30:00.000Z",
+    "by": {
+      "id": "david",
+      "name": "David Okafor",
+      "title": "General Counsel"
+    },
+    "writer": "Main had not moved: the final draft version became Main unchanged",
+    "notices": [],
+    "selfCheck": {
+      "ok": true,
+      "confirmed": {
+        "fromMain": 0,
+        "fromDraft": 5,
+        "decisions": 0
+      },
+      "residue": [],
+      "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte."
+    },
+    "refusedAttempts": []
+  },
+  "comments": {
+    "threads": 0,
+    "resolved": 0
+  },
+  "auditTrail": [
+    {
+      "at": "2026-11-06T19:00:00.000Z",
+      "by": {
+        "id": "david",
+        "name": "David Okafor",
+        "title": "General Counsel"
+      },
+      "event": "cr.opened",
+      "data": {
+        "title": "Purchase agreement: buyer comments, round 1",
+        "reviewers": ["elena"]
+      }
+    },
+    {
+      "at": "2026-11-06T19:00:00.000Z",
+      "by": null,
+      "event": "cr.checks",
+      "data": {
+        "versionId": 32,
+        "passed": 2,
+        "failed": 0,
+        "total": 2
+      }
+    },
+    {
+      "at": "2026-11-06T23:30:00.000Z",
+      "by": {
+        "id": "elena",
+        "name": "Elena Vasquez",
+        "title": "Vice President"
+      },
+      "event": "cr.approved",
+      "data": {
+        "body": "Business points match the LOI.",
+        "versionId": 32
+      }
+    },
+    {
+      "at": "2026-11-06T23:30:00.000Z",
+      "by": null,
+      "event": "cr.merge_verified",
+      "data": {
+        "confirmed": {
+          "fromMain": 0,
+          "fromDraft": 5,
+          "decisions": 0
+        },
+        "writer": "copy",
+        "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
+        "notices": []
+      }
+    },
+    {
+      "at": "2026-11-06T23:30:00.000Z",
+      "by": {
+        "id": "david",
+        "name": "David Okafor",
+        "title": "General Counsel"
+      },
+      "event": "cr.merged",
+      "data": {
+        "versionId": 33,
+        "number": 2,
+        "mainMoved": false,
+        "conflictsResolved": 0,
+        "writer": "copy",
+        "resolutions": []
+      }
+    }
+  ]
+}

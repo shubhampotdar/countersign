@@ -1,0 +1,77 @@
+/** One side of a conflict (the starting point, Main now, or the draft), which can be picked to keep. */
+import type { ReactElement } from 'react';
+import { Check } from 'lucide-react';
+import type { ConflictVersion, Segment } from '../../../engine/browser';
+import { Segs } from '../../components/doc-diff/text';
+
+function isSegment(value: unknown): value is Segment {
+  if (typeof value !== 'object' || value === null) return false;
+  const { op, text } = value as Record<string, unknown>;
+  return (op === 'eq' || op === 'ins' || op === 'del') && typeof text === 'string';
+}
+
+/** A paragraph's word changes, which the server sends as JSON in `detail`. */
+function parseSegments(detail: string | undefined): Segment[] | null {
+  if (!detail) return null;
+  try {
+    const parsed: unknown = JSON.parse(detail);
+    return Array.isArray(parsed) && parsed.every(isSegment) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A formula that points at something the other side deleted. */
+export const DANGLING_REFERENCE_PREFIX = 'ref|';
+
+export interface Side {
+  key: 'base' | 'main' | 'branch';
+  who: string;
+  version: ConflictVersion | undefined;
+}
+
+export function SideOption({
+  side,
+  isPara,
+  selectable,
+  chosen,
+  onChoose,
+}: {
+  side: Side;
+  isPara: boolean;
+  selectable: boolean;
+  chosen: boolean;
+  onChoose: () => void;
+}): ReactElement {
+  const { version } = side;
+  const segments = parseSegments(version?.detail);
+  return (
+    <button
+      type="button"
+      className={`cf-opt ${selectable ? '' : 'disabled'} ${chosen ? 'chosen' : ''}`}
+      // stays focusable when it cannot be picked, so its content can still be read
+      aria-disabled={!selectable}
+      aria-pressed={selectable ? chosen : undefined}
+      onClick={() => {
+        if (selectable) onChoose();
+      }}
+      data-testid={`choose-${side.key}`}
+    >
+      <span className="who">
+        <span>
+          {side.who}
+          {version?.address && !isPara ? ` · ${version.address}` : ''}
+        </span>
+        {chosen ? <Check size={14} /> : null}
+      </span>
+      {isPara ? (
+        <span className="t">{segments ? <Segs segs={segments} /> : version?.text}</span>
+      ) : (
+        <>
+          <span className="v">{version?.text ?? '—'}</span>
+          {version?.formula ? <span className="f">{version.formula}</span> : null}
+        </>
+      )}
+    </button>
+  );
+}

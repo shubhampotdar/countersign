@@ -1,0 +1,62 @@
+/* Conflicts on the merge page and their options. */
+
+.conflict {
+  margin-bottom: 16px;
+}
+.conflict.decided {
+  border-color: #bfe3c8;
+}
+.cf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.cf-opt {
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.cf-opt:hover {
+  border-color: var(--brand-2);
+}
+.cf-opt.chosen {
+  border-color: var(--brand-2);
+  background: #f1f5fd;
+  box-shadow: 0 0 0 3px rgba(43, 85, 163, 0.12);
+}
+.cf-opt.disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+.cf-opt .who {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  display: flex;
+  justify-content: space-between;
+}
+.cf-opt .v {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.cf-opt .f {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.cf-opt .t {
+  font-family: Georgia, serif;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
