@@ -1,0 +1,14 @@
+{
+  // The command line's file commands (diff, merge, verify-evidence, stamp) and the engine
+  // benchmarks: src/cli with the engine it drives, and their tests. "composite" fails the check
+  // when a file here imports one not listed, which proves these commands need no server and no
+  // database. The one exception is src/cli/bin.ts, the entry point that adds the operator
+  // commands from src/server/cli.ts; it is checked with the server (tsconfig.server.json).
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsc/cli.tsbuildinfo"
+  },
+  "include": ["src/cli", "src/engine", "tests/cli", "tests/helpers.ts", "benchmarks/engine"],
+  "exclude": ["src/cli/bin.ts"]
+}

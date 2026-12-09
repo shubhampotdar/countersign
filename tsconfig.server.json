@@ -1,5 +1,6 @@
 {
   // The server and the platform around it: src/server with the engine and src/shared it uses,
+  // the command line (whose entry point adds the operator commands) and the benchmarks,
   // the scripts (seed, start, browser suite, developer tools), the Vercel deployment, and the
   // server's tests. "composite" fails the check when a file here imports one not listed, which
   // proves none of them imports the web app.
@@ -12,6 +13,8 @@
     "src/server",
     "src/shared",
     "src/engine",
+    "src/cli",
+    "benchmarks",
     "scripts",
     "deploy",
     "tests/server",

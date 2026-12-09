@@ -90,6 +90,25 @@
       }
     },
     {
+      // the file commands of the command line work without a server; only the entry point,
+      // src/cli/bin.ts, may add the operator commands from src/server/cli.ts
+      "files": ["src/cli/**"],
+      "excludeFiles": ["src/cli/bin.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(server|web|shared)(/|$)",
+                "message": "File commands may import only the engine; operator commands live in src/server/cli.ts."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": ["src/server/**"],
       "rules": {
         "no-restricted-imports": [

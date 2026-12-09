@@ -45,7 +45,7 @@ src/
   shared/      the API contract (schemas and types) and UI vocabulary, used by server and web
   cli/         the `countersign` command
 tests/
-  engine/  server/  web/
+  engine/  server/  web/  cli/
 scripts/       dev server, seed, browser suite (scripts/e2e), developer tools
 benchmarks/    engine and server timing scripts and their recorded results
 examples/      sample workbooks and documents
@@ -144,7 +144,7 @@ Milestone 0 is done by one track, alone. After it, three tracks run in parallel.
 
 | | Track A: platform | Track B: web | Track C: engine and command line |
 |---|---|---|---|
-| Owns | `src/server/**`, `src/shared/api/**`, `tests/server/**`, `scripts/**` except `scripts/e2e`, `examples/**`, `deploy/**`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `.github/workflows/**`, `package.json`, lockfile, tool configuration | `src/web/**`, `src/shared/kinds.ts`, `src/shared/glossary.ts`, `tests/web/**`, `scripts/e2e/**` | `src/engine/**`, `src/cli/**` except `src/server/cli.ts`, `tests/engine/**`, `benchmarks/**` |
+| Owns | `src/server/**`, `src/shared/api/**`, `src/cli/bin.ts`, `tests/server/**`, `benchmarks/server/**`, `scripts/**` except `scripts/e2e`, `examples/**`, `deploy/**`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `.github/workflows/**`, `package.json`, lockfile, tool configuration | `src/web/**`, `src/shared/kinds.ts`, `src/shared/glossary.ts`, `tests/web/**`, `scripts/e2e/**` | `src/engine/**`, `src/cli/**` except `src/cli/bin.ts`, `tests/engine/**`, `tests/cli/**`, `benchmarks/engine/**` |
 | Docs | `docs/self-hosting.md`, `configuration.md`, `security.md`, `api.md`, `api/`, `architecture.md`, `development.md` | `docs/images/**`, `docs/accessibility.md` | `docs/how-the-diff-works.md`, `limitations.md`, `cli.md`, `git.md` |
 
 `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `docs/roadmap.md`, `docs/media/**` and `tools/**` belong to the coordinator.
@@ -157,13 +157,13 @@ These interfaces are fixed here so tracks can build against them before the othe
 2. **Engine limits** (Track C delivers in C1, Track A wires in A4). `src/engine/common/limits.ts` exports `type Limits`, `DEFAULT_LIMITS` and `class EngineLimitError extends Error { code: LimitCode; limit: number; actual: number }`. Every entry point that reads bytes (`parseXlsx`, `parseDocx`, `readStamp`, `stampPackage`, each engine's `parse`) takes `{ limits?: Limits }`.
 3. **Evidence signatures** (Track C delivers in C4, Track A calls in A5). `src/engine/evidence.ts` exports `canonicalJson(value)`, `signEvidence(pack, privateKeyPem)` and `verifyEvidence(signedPack, publicKeyPem)`. Pure functions; the server owns the keys.
 4. **Signed stamps** (Track C in C4, Track A in A5). `stampPackage(bytes, stamp, { secret })` and `readStamp(bytes, { secret })`, which returns the stamp and whether its HMAC verified.
-5. **The command line** (Track C owns the entry). `src/cli/main.ts` dispatches `serve`, `migrate`, `user`, `backup` and `restore` to `src/server/cli.ts` (Track A), which exports `serverCommands: Record<string, { summary: string; run(argv: string[]): Promise<number> }>`. Track C imports it lazily so file commands start fast and work without a data folder.
+5. **The command line.** Track C writes `src/cli/main.ts`, which exports `type Command = { summary: string; run(argv: string[]): Promise<number> }`, `fileCommands: Record<string, Command>` and `runCli(argv, commands): Promise<number>` (parsing, help, `--version`, exit codes). Nothing under `src/cli` imports the server, which `tsconfig.cli.json` and lint enforce, so file commands work without a data folder. Track A writes `src/server/cli.ts`, exporting `serverCommands: Record<string, Command>` for `serve`, `migrate`, `user`, `backup` and `restore`, and the entry point `src/cli/bin.ts`, which passes both sets to `runCli` and loads the server commands only when one is asked for. Until `bin.ts` exists, run file commands in development with `npx tsx -e "import('./src/cli/main').then(m => m.runCli(process.argv.slice(1), m.fileCommands)).then(c => process.exit(c))" -- <args>`; Track C may wrap that in a test helper.
 6. **New kinds of change** (Track C adds them to the engine's types in C3; Track B shows them). Until Track B has a designed rendering, the web app shows any kind it does not know with a generic row: label, before, after. Track B adds that fallback in B1.
 7. **Package changes.** Only Track A edits `package.json`. The dependencies in section 4 are installed in Milestone 0.
 
 ### Working side by side
 
-- Check your own area: `npm run typecheck:<area>`, `npm run test:<area>`, and lint and format on your own paths. Run the full `npm run check` only when asked at an integration point. If your area's check fails because of a file you do not own, wait a minute and run it again; if it still fails, report it and carry on with something else.
+- Check your own area: `npm run typecheck:<area>`, `npm run test:<area>` (areas: `engine`, `server`, `web`, `cli`), and lint and format on your own paths. Run the full `npm run check` only when asked at an integration point. If your area's check fails because of a file you do not own, wait a minute and run it again; if it still fails, report it and carry on with something else.
 - Format only your own files (`prettier --write <paths>`), never the whole repository.
 - Ports and data folders: Track A uses port 4300 and `./data`. Track B uses 4320 for its own API process with `COUNTERSIGN_DATA` in the system temp folder, 5174 for Vite, and `E2E_PORT=4330`. Track C uses 4340 if it needs a server. The coordinator uses 4390. Nobody stops a process they did not start.
 
