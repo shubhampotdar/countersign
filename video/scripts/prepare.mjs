@@ -36,6 +36,7 @@ const SEEDED = {
   everyKind: 'Every kind of change', // Bayview #13: all kinds in one request, filter chips, Previous / Next
   exitValue: 'Fix exit value', // Bayview #5: one formula changed (the cell comment)
   typedOver: 'Use the property manager', // Bayview #6: formulas typed over, a failing check blocks the merge
+  purchaseAgreement: 'Purchase agreement: seller', // Bayview #12: a moved paragraph (GIFs)
 };
 
 export async function prepare() {
@@ -59,6 +60,7 @@ export async function prepare() {
   const harbor = workspaces.find((w) => w.workspace.name.includes('Harbor Way'));
   ids.harborWorkspace = harbor.workspace.id;
   const lease = harbor.files.find((f) => f.name.endsWith('.docx'));
+  ids.leaseFile = lease.id;
 
   // ------------------------------------------------------------ lease: inserted and deleted words, new and removed paragraphs
   const d2 = await post(`/files/${lease.id}/drafts`, { name: 'Landlord comments' });

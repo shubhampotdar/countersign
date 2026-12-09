@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Records the Countersign explainer video from the running app in headless Chrome and renders it with ffmpeg. Uses the app's own node_modules (puppeteer-core); no dependencies of its own.",
+  "description": "Records the Countersign explainer video and the README's product GIFs from the running app in headless Chrome, and encodes them with ffmpeg. Uses the app's own node_modules (puppeteer-core); no dependencies of its own.",
   "engines": {
     "node": ">=22.13"
   },
@@ -14,6 +14,8 @@
     "render": "node scripts/all.mjs --from timeline",
     "stills": "node scripts/render.mjs --stills",
     "check": "node scripts/check.mjs",
+    "gifs": "node scripts/app.mjs snapshot && node scripts/app.mjs seed && node scripts/app.mjs start && node scripts/prepare.mjs && node scripts/gifs.mjs",
+    "inline": "node scripts/inline.mjs",
     "format": "../poc/node_modules/.bin/prettier --config ../.prettierrc.json --write scripts scene"
   }
 }

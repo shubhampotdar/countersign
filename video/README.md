@@ -112,6 +112,26 @@ Other entry points:
 
 Everything intermediate goes to `work/`, which is not committed and can be deleted.
 
+### The README's GIFs and the small copy
+
+```bash
+npm run gifs
+```
+
+records the six product GIFs in `../docs/media/` (about two minutes): a fresh copy of the app is
+seeded first, because two of them merge and upload. Each is 1200x720 at 12 fps, recorded at that
+viewport so the app's text is at its real size, with a drawn pointer and no captions, and ends with a
+short fade back to its first frame so it loops. `node scripts/gifs.mjs diff-tour` records one; four-frame
+contact sheets for review go to `work/gif-review/`. The shot lists are in `scripts/gifs.mjs`, the frame
+recorder in `scripts/lib/frames.mjs`.
+
+```bash
+npm run inline
+```
+
+writes `countersign-explainer-inline.mp4`, a copy of the narrated video under 10 MB for GitHub's inline
+player (720p, 15 fps, mono speech audio, two-pass H.264). It is not committed.
+
 ### Settings
 
 Set these in the environment or in `video/.env` (not committed; copy `env.example`).
@@ -150,6 +170,7 @@ exact.
 - **Shots:** edit `scripts/capture.mjs` (selectors are the app's `data-testid` attributes), then
   `node scripts/all.mjs`.
 - **Cards:** edit `scripts/storyboard.mjs` and `scene/scene.html`, then `node scripts/all.mjs --from timeline`.
+- **GIFs:** edit the function for that GIF in `scripts/gifs.mjs`, then `npm run gifs`.
 - **Formatting:** `npm run format` (Prettier, with the repository's `.prettierrc.json`).
 
 ## What will differ on another machine
@@ -157,7 +178,7 @@ exact.
 - **The footage follows the app.** The shot list finds elements by the app's test ids and the seeded
   change requests by title. If the app's screens, seed data or layout change, shots can fail or frame
   something else; the run stops with the selector that was not found. The video was recorded from the
-  app as it was on 26 November 2026.
+  app as it was on 26 November 2026, the GIFs on 9 December 2026.
 - **The voice needs Kokoro.** Its model files and driver script are not in this repository. Without them
   only the captions-only video can be rebuilt (`VOICE=none`), and only while `narration.json` matches
   `voice-timing.json`.
