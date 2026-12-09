@@ -8,7 +8,13 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 
 ### Added
 
-- Limits on what an uploaded file may contain, checked before anything is unpacked: number of parts, unpacked size, compression ratio, sheets, cells and paragraphs. A file over a limit is refused with a message naming the limit.
+- Sign-in. A new install asks for its first administrator, and after that people sign in with an email address and a password. Passwords can be changed and reset, people join by invitation, and a session that ends mid-work asks for the password again over the page without losing what was typed.
+- API tokens for scripts, with read or write scope. A token cannot change who has access or what the rules are.
+- Limits on failed sign-ins and other attempts, and a check that refuses writes sent from another site. What the server defends against, and what it leaves to whoever runs it, is in [docs/security.md](docs/security.md).
+- A demo mode, `COUNTERSIGN_DEMO`, that serves the sample data without sign-in. `npm start` uses it.
+- Operator commands: `countersign serve`, `migrate`, and `user list`, `create`, `reset-password` and `set-role`.
+- Limits on what an uploaded file may contain: parts, unpacked size, XML elements and nesting, sheets, rows, columns, cells, merged ranges, text and paragraphs. One reader checks the file and hands the parsers only what it verified, and a file over a limit is refused with a message naming the limit. The limits and what each costs are in [docs/limitations.md](docs/limitations.md).
+- The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
 - Settings from `COUNTERSIGN_` environment variables, documented in [docs/configuration.md](docs/configuration.md). A bad value stops the server with a message naming the variable.
 - A request id on every response and in every error, and one JSON log line per request.
 - Database migrations. A database from 0.1.0 is upgraded in place.
@@ -18,7 +24,9 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 
 - The sheet grid draws only the rows in view, so large sheets scroll smoothly, and pages load their code on demand.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
-
+- Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
+- A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
+- A workbook whose rows or cells leave out their references is refused rather than guessed at.
 - The application moved from `poc/` to the repository root: `src/`, `tests/`, `scripts/`, `examples/`, `deploy/` and `docs/`. Type checking and tests can run per area, and lint enforces what each area may import.
 - Seeding the sample data gives the same bytes on every run and no longer rewrites the sample files.
 - The licence is GPL-3.0-only, the licence of HyperFormula, which the recalculation step depends on.
@@ -27,6 +35,15 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 
 - The evidence page's breadcrumb linked to the first workspace whatever workspace the file was in.
 - Selecting a cell that was already in view scrolled the grid to centre it.
+- Merging a Word document could pass its own check with a paragraph written twice.
+- A picture or chart anchored on a deleted row ended up on the wrong row.
+- The tracked-changes export left out tables that were added or deleted.
+- A sheet longer than 40,000 rows failed every merge and edit.
+- One cell far from the rest of a sheet could hang a comparison or exhaust memory.
+- An upload whose name had accented or non-Latin characters came back garbled.
+- A dialog's error appeared behind the dialog, and a dialog could be closed while its action was still running.
+- Times in the future read "just now".
+- The server reported success and exited with 0 when its port was taken.
 
 ### Removed
 
