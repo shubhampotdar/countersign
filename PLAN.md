@@ -92,7 +92,7 @@ Instance administrators manage users, instance settings and the audit log, and c
 
 **D9. Demo mode.** `COUNTERSIGN_DEMO=true` starts the sample data with the five sample people, signs a visitor in as one of them without a password, and shows the "act as" menu with a banner saying the data is a demo. Invitations, tokens, webhooks, email and administration are off in demo mode. Every demo-only route and module lives under `src/server/demo/` and `src/web/demo/` and is registered only when the mode is on. The hosted demo and the README's recordings run in demo mode. Outside demo mode none of that code is reachable.
 
-**D10. One contract.** `src/shared/api/` holds a zod schema for every request and response. The server validates every request with them, and in tests validates its responses too. The web client's types come from the same schemas. An OpenAPI 3.1 document is generated from them, served at `/api/openapi.json`, and checked into `docs/api/openapi.json` by a script that fails the build when it is stale. The hand-written readers in `api/http.ts` and the duplicate view types on the server go away.
+**D10. One contract.** `src/shared/api/` holds a zod schema for every request and response. The server validates every request with them, and in tests validates its responses too. The web client's types come from the same schemas. An OpenAPI 3.1 document is generated from them, served at `/api/openapi.json`, and checked into `docs/api/openapi.json` by a script that fails the build when it is stale. Field names in every request and response are camelCase, whatever the column behind them is called; the table modules do the mapping. The hand-written readers in `api/http.ts` and the duplicate view types on the server go away.
 
 **D11. Routes are data.** Each route is declared as an object: method, path, who may call it (public, signed-in, token scope), the permission action, request and response schemas, and the handler. One function mounts them. This is what makes the permission test, the contract test and the OpenAPI document possible without hand-kept lists.
 
@@ -158,14 +158,14 @@ These interfaces are fixed here so tracks can build against them before the othe
 3. **Evidence signatures** (Track C delivers in C4, Track A calls in A5). `src/engine/evidence.ts` exports `canonicalJson(value)`, `signEvidence(pack, privateKeyPem)` and `verifyEvidence(signedPack, publicKeyPem)`. Pure functions; the server owns the keys.
 4. **Signed stamps** (Track C in C4, Track A in A5). `stampPackage(bytes, stamp, { secret })` and `readStamp(bytes, { secret })`, which returns the stamp and whether its HMAC verified.
 5. **The command line.** Track C writes `src/cli/main.ts`, which exports `type Command = { summary: string; run(argv: string[]): Promise<number> }`, `fileCommands: Record<string, Command>` and `runCli(argv, commands): Promise<number>` (parsing, help, `--version`, exit codes). Nothing under `src/cli` imports the server, which `tsconfig.cli.json` and lint enforce, so file commands work without a data folder. Track A writes `src/server/cli.ts`, exporting `serverCommands: Record<string, Command>` for `serve`, `migrate`, `user`, `backup` and `restore`, and the entry point `src/cli/bin.ts`, which passes both sets to `runCli` and loads the server commands only when one is asked for. Until `bin.ts` exists, run file commands in development with `npx tsx -e "import('./src/cli/main').then(m => m.runCli(process.argv.slice(1), m.fileCommands)).then(c => process.exit(c))" -- <args>`; Track C may wrap that in a test helper.
-6. **New kinds of change** (Track C adds them to the engine's types in C3; Track B shows them). Until Track B has a designed rendering, the web app shows any kind it does not know with a generic row: label, before, after. Track B adds that fallback in B1.
+6. **New kinds of change** (Track C adds them to the engine's types in C3; Track B shows them). A new kind arrives as its own array on the workbook or document diff, and every item carries at least `{ kind: string; label: string; before: string | null; after: string | null }`, with `before` and `after` as text a person can read. Until Track B has a designed rendering, the web app shows any array it does not know item by item with a generic row (built in B1).
 7. **Package changes.** Only Track A edits `package.json`. The dependencies in section 4 are installed in Milestone 0.
 
 ### Working side by side
 
 - Check your own area: `npm run typecheck:<area>`, `npm run test:<area>` (areas: `engine`, `server`, `web`, `cli`), and lint and format on your own paths. Run the full `npm run check` only when asked at an integration point. If your area's check fails because of a file you do not own, wait a minute and run it again; if it still fails, report it and carry on with something else.
 - Format only your own files (`prettier --write <paths>`), never the whole repository.
-- Ports and data folders: Track A uses port 4300 and `./data`. Track B uses 4320 for its own API process with `COUNTERSIGN_DATA` in the system temp folder, 5174 for Vite, and `E2E_PORT=4330`. Track C uses 4340 if it needs a server. The coordinator uses 4390. Nobody stops a process they did not start.
+- Ports and data folders: Track A uses port 4300 and `./data`. Track B uses 4320 for its own API process with `COUNTERSIGN_DATA` in the system temp folder, 5174 for Vite, and `E2E_PORT=4333` (4330 and 4331 are taken by other work on this machine). Track C uses 4340 if it needs a server. The coordinator uses 4390. Nobody stops a process they did not start.
 
 ## 6. Milestones
 
@@ -216,7 +216,7 @@ Measured by scripts in `benchmarks/` on the machine the build runs on, reported 
 
 | What | Target |
 |---|---|
-| Event-loop delay while a 20 MB workbook is parsed | p99 under 50 ms (proves the work is off the request thread) |
+| Event-loop delay while a 500,000-cell workbook is parsed | p99 under 50 ms (proves the work is off the request thread) |
 | A cached change-request page's API calls | p95 under 100 ms |
 | The 12-sheet sample model: parse, diff | under 100 ms, under 250 ms |
 | A 500,000-cell workbook: parse, diff, peak worker memory | under 8 s, under 8 s, under 1.5 GB |

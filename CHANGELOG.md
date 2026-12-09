@@ -6,11 +6,31 @@ What changed in each release, for people who run or use Countersign. The format 
 
 Work towards 1.0, the first release meant to be installed and relied on. The plan is in [PLAN.md](PLAN.md).
 
+### Added
+
+- Limits on what an uploaded file may contain, checked before anything is unpacked: number of parts, unpacked size, compression ratio, sheets, cells and paragraphs. A file over a limit is refused with a message naming the limit.
+- Settings from `COUNTERSIGN_` environment variables, documented in [docs/configuration.md](docs/configuration.md). A bad value stops the server with a message naming the variable.
+- A request id on every response and in every error, and one JSON log line per request.
+- Database migrations. A database from 0.1.0 is upgraded in place.
+- Keyboard movement in the sheet grid: arrow keys, Home and End, Page Up and Down.
+
 ### Changed
+
+- The sheet grid draws only the rows in view, so large sheets scroll smoothly, and pages load their code on demand.
+- Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 
 - The application moved from `poc/` to the repository root: `src/`, `tests/`, `scripts/`, `examples/`, `deploy/` and `docs/`. Type checking and tests can run per area, and lint enforces what each area may import.
 - Seeding the sample data gives the same bytes on every run and no longer rewrites the sample files.
 - The licence is GPL-3.0-only, the licence of HyperFormula, which the recalculation step depends on.
+
+### Fixed
+
+- The evidence page's breadcrumb linked to the first workspace whatever workspace the file was in.
+- Selecting a cell that was already in view scrolled the grid to centre it.
+
+### Removed
+
+- The unused remote storage and remote check-runner stubs.
 
 ## 0.1.0 (9 December 2026)
 
