@@ -20,6 +20,6 @@ process.env.COUNTERSIGN_DIST = '/nonexistent'; // the web app is served by Verce
 const { createApp } = await import('../src/server/index');
 const { app } = createApp();
 
-export default function handler(req: IncomingMessage, res: ServerResponse) {
+export default function handler(req: IncomingMessage, res: ServerResponse): void {
   return app(req as never, res as never);
 }

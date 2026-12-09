@@ -17,34 +17,26 @@
  *   blame              ->  Last changed by
  */
 
-/** Working codename. Change it here and everywhere follows. */
+/** The product name. Change it here and everywhere follows. */
 export const APP_NAME = 'Countersign';
 export const APP_TAGLINE = 'Change requests and review for spreadsheets and documents';
 
 export const T = {
-  workspace: 'Workspace',
   workspaces: 'Workspaces',
   main: 'Main',
-  mainLong: 'Main (agreed version)',
   draft: 'Draft',
   drafts: 'Drafts',
   startDraft: 'Start a draft',
-  version: 'Version',
   versions: 'Versions',
   addVersion: 'Upload a new version',
   changeRequest: 'Change request',
   changeRequests: 'Change requests',
   openChangeRequest: 'Ask for review',
   merge: 'Merge into Main',
-  merged: 'Merged',
   startingPoint: 'starting point',
-  conflict: 'Conflict',
-  conflicts: 'Conflicts',
-  check: 'Check',
   checks: 'Checks',
   approve: 'Approve',
   requestChanges: 'Request changes',
-  release: 'Release',
   lastChangedBy: 'Last changed by',
   input: 'Input changed',
   formula: 'Formula changed',
@@ -55,10 +47,3 @@ export const T = {
   colInserted: 'Column inserted',
   colDeleted: 'Column deleted',
 } as const;
-
-export const ROLE_HINT: Record<string, string> = {
-  analyst: 'Builds and updates the model',
-  associate: 'Reviews models and drafts documents',
-  vp: 'Approves changes to deal files',
-  gc: 'Approves changes to legal documents',
-};

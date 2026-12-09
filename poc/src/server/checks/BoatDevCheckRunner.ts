@@ -25,7 +25,7 @@ export interface BoatDevConfig {
 
 export class BoatDevCheckRunner implements CheckRunner {
   readonly name = 'boat.dev VM (not connected)';
-  constructor(private readonly config: BoatDevConfig) {}
+  constructor(readonly config: BoatDevConfig) {}
   async run(_job: CheckJob): Promise<CheckJobResult[]> {
     throw new Error('BoatDevCheckRunner is a stub in this POC');
   }

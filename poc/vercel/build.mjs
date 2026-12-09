@@ -16,15 +16,22 @@ const POC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(POC, '.vercel', 'output');
 const FUNC = join(OUT, 'functions', 'api.func');
 const bin = (n) => join(POC, 'node_modules', '.bin', n);
-const run = (cmd, args, env = {}) => execFileSync(cmd, args, { cwd: POC, stdio: 'inherit', env: { ...process.env, ...env } });
+const run = (cmd, args, env = {}) =>
+  execFileSync(cmd, args, { cwd: POC, stdio: 'inherit', env: { ...process.env, ...env } });
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(FUNC, { recursive: true });
 
 // 1. demo data, seeded into a fresh folder (the local demo's data/ is left alone)
 const seed = mkdtempSync(join(tmpdir(), 'countersign-seed-'));
-run(bin('tsx'), ['scripts/seed.ts', '--force'], { COUNTERSIGN_DATA: seed, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' });
-cpSync(seed, join(FUNC, 'seed-data'), { recursive: true, filter: (p) => !/\.db-(wal|shm)$/.test(p) });
+run(bin('tsx'), ['scripts/seed.ts', '--force'], {
+  COUNTERSIGN_DATA: seed,
+  NODE_OPTIONS: '--disable-warning=ExperimentalWarning',
+});
+cpSync(seed, join(FUNC, 'seed-data'), {
+  recursive: true,
+  filter: (p) => !/\.db-(wal|shm)$/.test(p),
+});
 rmSync(seed, { recursive: true, force: true });
 
 // 2. the web app
@@ -33,23 +40,50 @@ cpSync(join(POC, 'dist', 'web'), join(OUT, 'static'), { recursive: true });
 
 // 3. the API, one ESM file (CommonJS packages inside get a require())
 run(bin('esbuild'), [
-  'vercel/entry.ts', '--bundle', '--platform=node', '--target=node22', '--format=esm',
-  `--outfile=${join(FUNC, 'index.mjs')}`, '--log-level=warning',
+  'vercel/entry.ts',
+  '--bundle',
+  '--platform=node',
+  '--target=node22',
+  '--format=esm',
+  `--outfile=${join(FUNC, 'index.mjs')}`,
+  '--log-level=warning',
   '--banner:js=import { createRequire as __cr } from "node:module"; const require = __cr(import.meta.url);',
 ]);
 cpSync(join(POC, 'demo-files'), join(FUNC, 'demo-files'), { recursive: true });
-writeFileSync(join(FUNC, '.vc-config.json'), JSON.stringify({
-  runtime: 'nodejs22.x', handler: 'index.mjs', launcherType: 'Nodejs', shouldAddHelpers: false,
-  maxDuration: 60, memory: 1024,
-}, null, 2));
+writeFileSync(
+  join(FUNC, '.vc-config.json'),
+  JSON.stringify(
+    {
+      runtime: 'nodejs22.x',
+      handler: 'index.mjs',
+      launcherType: 'Nodejs',
+      shouldAddHelpers: false,
+      maxDuration: 60,
+      memory: 1024,
+    },
+    null,
+    2,
+  ),
+);
 
-writeFileSync(join(OUT, 'config.json'), JSON.stringify({
-  version: 3,
-  routes: [
-    { src: '/assets/(.*)', headers: { 'cache-control': 'public, max-age=31536000, immutable' }, continue: true },
-    { handle: 'filesystem' },
-    { src: '/api(/.*)?', dest: '/api' },
-    { src: '/(.*)', dest: '/index.html' },
-  ],
-}, null, 2));
+writeFileSync(
+  join(OUT, 'config.json'),
+  JSON.stringify(
+    {
+      version: 3,
+      routes: [
+        {
+          src: '/assets/(.*)',
+          headers: { 'cache-control': 'public, max-age=31536000, immutable' },
+          continue: true,
+        },
+        { handle: 'filesystem' },
+        { src: '/api(/.*)?', dest: '/api' },
+        { src: '/(.*)', dest: '/index.html' },
+      ],
+    },
+    null,
+    2,
+  ),
+);
 console.log('Built', OUT);

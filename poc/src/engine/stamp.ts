@@ -8,6 +8,7 @@
  * and show them under File > Info > Properties > Advanced > Custom.
  */
 import JSZip from 'jszip';
+import { escapeXml } from './common/xml';
 
 export interface Stamp {
   versionId: number;
@@ -21,54 +22,115 @@ export interface Stamp {
   downloadedBy?: string;
 }
 
-const NS = 'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties';
-const VT = 'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes';
-const FMTID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
+const PROPERTIES_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties';
+const VTYPES_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes';
+/** The format id every user-defined custom property carries (fixed by the OOXML standard). */
+const USER_DEFINED_FMTID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
+/** Our properties are named CountersignVersionId, CountersignFile..., so we can find and replace them. */
 const PREFIX = 'Countersign';
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const unesc = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
+const CUSTOM_PART = 'docProps/custom.xml';
+const CONTENT_TYPES_PART = '[Content_Types].xml';
+const PACKAGE_RELS_PART = '_rels/.rels';
+
+const CUSTOM_OVERRIDE =
+  '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>';
+const CUSTOM_RELATIONSHIP =
+  '<Relationship Id="rIdCountersignStamp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>';
+
+const EMPTY_PROPERTIES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="${PROPERTIES_NS}" xmlns:vt="${VTYPES_NS}"></Properties>`;
+
+/** Stamp field -> property name after the prefix. */
 const FIELDS: Array<[keyof Stamp, string]> = [
-  ['versionId', 'VersionId'], ['fileId', 'FileId'], ['fileName', 'File'], ['label', 'Version'],
-  ['sha256', 'Sha256'], ['downloadedAt', 'DownloadedAt'], ['downloadedBy', 'DownloadedBy'],
+  ['versionId', 'VersionId'],
+  ['fileId', 'FileId'],
+  ['fileName', 'File'],
+  ['label', 'Version'],
+  ['sha256', 'Sha256'],
+  ['downloadedAt', 'DownloadedAt'],
+  ['downloadedBy', 'DownloadedBy'],
 ];
+
+/** The entities `escapeXml` writes, decoded again. */
+function unescapeStampValue(text: string): string {
+  return text
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+/** A part every Office package has; a file without it is not one. */
+async function requiredPart(zip: JSZip, path: string): Promise<string> {
+  const part = zip.file(path);
+  if (!part) throw new Error(`Not an Office file (${path} missing)`);
+  return part.async('string');
+}
+
+/** The custom properties with any earlier Countersign stamp replaced by this one. */
+function stampedProperties(xml: string, stamp: Stamp): string {
+  // drop any earlier Countersign stamp, keep everybody else's properties
+  let out = xml.replace(
+    new RegExp(`<property\\b[^>]*name="${PREFIX}[^"]*"[^>]*>[\\s\\S]*?</property>`, 'g'),
+    '',
+  );
+  // property ids must be unique in the part, and start at 2
+  const usedIds = [...out.matchAll(/pid="(\d+)"/g)].map((match) => Number(match[1]));
+  let pid = Math.max(1, ...usedIds);
+  const properties = FIELDS.filter(([field]) => stamp[field] !== undefined && stamp[field] !== null)
+    .map(([field, name]) => {
+      pid++;
+      const value = escapeXml(String(stamp[field]));
+      return `<property fmtid="${USER_DEFINED_FMTID}" pid="${pid}" name="${PREFIX}${name}"><vt:lpwstr>${value}</vt:lpwstr></property>`;
+    })
+    .join('');
+  if (/<Properties\b[^>]*\/>/.test(out))
+    out = out.replace(/<Properties\b([^>]*)\/>/, `<Properties$1>${properties}</Properties>`);
+  else out = out.replace('</Properties>', `${properties}</Properties>`);
+  if (!/xmlns:vt=/.test(out))
+    out = out.replace('<Properties', `<Properties xmlns:vt="${VTYPES_NS}"`);
+  return out;
+}
 
 export async function stampPackage(buf: Buffer, stamp: Stamp): Promise<Buffer> {
   const zip = await JSZip.loadAsync(buf);
-  const path = 'docProps/custom.xml';
-  let xml = (await zip.file(path)?.async('string')) ?? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="${NS}" xmlns:vt="${VT}"></Properties>`;
-  // drop any earlier Countersign stamp, keep everybody else's properties
-  xml = xml.replace(new RegExp(`<property\\b[^>]*name="${PREFIX}[^"]*"[^>]*>[\\s\\S]*?</property>`, 'g'), '');
-  let pid = Math.max(1, ...[...xml.matchAll(/pid="(\d+)"/g)].map((m) => +m[1]));
-  const props = FIELDS.filter(([k]) => stamp[k] !== undefined && stamp[k] !== null)
-    .map(([k, n]) => `<property fmtid="${FMTID}" pid="${++pid}" name="${PREFIX}${n}"><vt:lpwstr>${esc(String(stamp[k]))}</vt:lpwstr></property>`).join('');
-  if (/<Properties\b[^>]*\/>/.test(xml)) xml = xml.replace(/<Properties\b([^>]*)\/>/, `<Properties$1>${props}</Properties>`);
-  else xml = xml.replace('</Properties>', `${props}</Properties>`);
-  if (!/xmlns:vt=/.test(xml)) xml = xml.replace('<Properties', `<Properties xmlns:vt="${VT}"`);
-  zip.file(path, xml);
-  let ct = await zip.file('[Content_Types].xml')!.async('string');
-  if (!ct.includes('/docProps/custom.xml')) {
-    ct = ct.replace('</Types>', '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>');
-    zip.file('[Content_Types].xml', ct);
-  }
-  let rels = await zip.file('_rels/.rels')!.async('string');
-  if (!rels.includes('docProps/custom.xml')) {
-    rels = rels.replace('</Relationships>', '<Relationship Id="rIdCountersignStamp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/></Relationships>');
-    zip.file('_rels/.rels', rels);
-  }
+  const existing = (await zip.file(CUSTOM_PART)?.async('string')) ?? EMPTY_PROPERTIES;
+  zip.file(CUSTOM_PART, stampedProperties(existing, stamp));
+  const contentTypes = await requiredPart(zip, CONTENT_TYPES_PART);
+  if (!contentTypes.includes('/docProps/custom.xml'))
+    zip.file(CONTENT_TYPES_PART, contentTypes.replace('</Types>', `${CUSTOM_OVERRIDE}</Types>`));
+  const rels = await requiredPart(zip, PACKAGE_RELS_PART);
+  if (!rels.includes('docProps/custom.xml'))
+    zip.file(
+      PACKAGE_RELS_PART,
+      rels.replace('</Relationships>', `${CUSTOM_RELATIONSHIP}</Relationships>`),
+    );
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
 export async function readStamp(buf: Buffer): Promise<Stamp | null> {
   let zip: JSZip;
-  try { zip = await JSZip.loadAsync(buf); } catch { return null; }
-  const xml = await zip.file('docProps/custom.xml')?.async('string');
+  try {
+    zip = await JSZip.loadAsync(buf);
+  } catch {
+    return null;
+  }
+  const xml = await zip.file(CUSTOM_PART)?.async('string');
   if (!xml) return null;
+  const property = new RegExp(
+    `<property\\b[^>]*name="${PREFIX}([^"]*)"[^>]*>[\\s\\S]*?<vt:\\w+>([\\s\\S]*?)</vt:\\w+>[\\s\\S]*?</property>`,
+    'g',
+  );
   const values: Record<string, string> = {};
-  for (const m of xml.matchAll(new RegExp(`<property\\b[^>]*name="${PREFIX}([^"]*)"[^>]*>[\\s\\S]*?<vt:\\w+>([\\s\\S]*?)</vt:\\w+>[\\s\\S]*?</property>`, 'g'))) values[m[1]] = unesc(m[2]);
+  for (const match of xml.matchAll(property)) values[match[1]] = unescapeStampValue(match[2]);
   if (!values.VersionId || !values.FileId) return null;
   return {
-    versionId: Number(values.VersionId), fileId: Number(values.FileId), fileName: values.File ?? '', label: values.Version ?? '',
-    sha256: values.Sha256 ?? '', downloadedAt: values.DownloadedAt ?? '', downloadedBy: values.DownloadedBy,
+    versionId: Number(values.VersionId),
+    fileId: Number(values.FileId),
+    fileName: values.File ?? '',
+    label: values.Version ?? '',
+    sha256: values.Sha256 ?? '',
+    downloadedAt: values.DownloadedAt ?? '',
+    downloadedBy: values.DownloadedBy,
   };
 }

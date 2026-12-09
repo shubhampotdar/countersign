@@ -3,13 +3,8 @@
  * Rows and columns are 1-based, like Excel.
  */
 
-export type CellValue =
-  | null
-  | number
-  | string
-  | boolean
-  | { error: string }
-  | { date: string }; // ISO date string; stored as an Excel serial number in the file
+/** A constant or a cached formula result. Dates are ISO strings; the file stores them as Excel serial numbers. */
+export type CellValue = null | number | string | boolean | { error: string } | { date: string };
 
 export interface CellModel {
   r: number;
@@ -41,13 +36,32 @@ export interface WorkbookModel {
   sheets: SheetModel[];
 }
 
-export const cellKey = (r: number, c: number) => `${r}:${c}`;
+export const cellKey = (r: number, c: number): string => `${r}:${c}`;
+
+/** A cell somewhere in a workbook. */
+export interface Pos {
+  sheet: string;
+  r: number;
+  c: number;
+}
+
+/** A cell's key across sheets: `sheet|r|c`, the sheet lower-cased as Excel ignores its case. */
+export function positionKey(sheet: string, r: number, c: number): string {
+  return `${sheet.toLowerCase()}|${r}|${c}`;
+}
+
+/** The row and column of a key made by `cellKey`. */
+export function splitCellKey(key: string): { r: number; c: number } {
+  const colon = key.indexOf(':');
+  return { r: Number(key.slice(0, colon)), c: Number(key.slice(colon + 1)) };
+}
 
 export function getCell(sheet: SheetModel, r: number, c: number): CellModel | undefined {
   return sheet.cells[cellKey(r, c)];
 }
 
-export function isEmptyCell(cell: CellModel | undefined): boolean {
+/** No formula and no value: Excel shows nothing, so neither does a diff or a merge. */
+export function isEmptyCell(cell: Pick<CellModel, 'formula' | 'value'> | undefined): boolean {
   if (!cell) return true;
   if (cell.formula) return false;
   return cell.value === null || cell.value === '';

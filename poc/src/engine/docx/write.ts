@@ -4,52 +4,48 @@
  * formatting, numbering and styles survive. Only paragraphs whose wording was
  * typed during conflict resolution get new runs (copying the first run's format).
  */
-import { XMLSerializer } from '@xmldom/xmldom';
-import { bodyBlocks, childElements, loadDocx } from './parse';
+import type JSZip from 'jszip';
+import type { Document, Element } from '@xmldom/xmldom';
 import type { DocOrigin } from './merge';
+import { bodyBlocks, loadDocx } from './parse';
+import { childElements, cloneElement, firstRunProperties, serialize, textRun } from './word-xml';
 
-type El = Element;
-
-function setParagraphText(doc: Document, p: El, text: string) {
-  const kids = childElements(p);
-  const firstRun = kids.find((k) => k.nodeName === 'w:r');
-  const rPr = firstRun ? childElements(firstRun).find((k) => k.nodeName === 'w:rPr') : undefined;
-  for (const k of kids) if (k.nodeName !== 'w:pPr') p.removeChild(k);
-  const r = doc.createElement('w:r');
-  if (rPr) r.appendChild(rPr.cloneNode(true));
-  const parts = text.split(/(\t|\n)/);
-  for (const part of parts) {
-    if (part === '\t') r.appendChild(doc.createElement('w:tab'));
-    else if (part === '\n') r.appendChild(doc.createElement('w:br'));
-    else if (part) {
-      const t = doc.createElement('w:t');
-      t.setAttribute('xml:space', 'preserve');
-      t.appendChild(doc.createTextNode(part));
-      r.appendChild(t);
-    }
-  }
-  p.appendChild(r);
+/** Replace a paragraph's runs with one run of `text`, formatted like its first run. */
+function setParagraphText(doc: Document, paragraph: Element, text: string): void {
+  const runProperties = firstRunProperties(paragraph);
+  for (const child of childElements(paragraph))
+    if (child.nodeName !== 'w:pPr') paragraph.removeChild(child);
+  paragraph.appendChild(textRun(doc, text, runProperties, false));
 }
 
-async function save(zip: import('jszip'), doc: Document): Promise<Buffer> {
-  zip.file('word/document.xml', new XMLSerializer().serializeToString(doc as never));
+async function save(zip: JSZip, doc: Document): Promise<Buffer> {
+  zip.file('word/document.xml', serialize(doc));
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-export async function writeMergedDocx(origins: DocOrigin[], sources: { main: Buffer; branch: Buffer; base: Buffer }): Promise<Buffer> {
+export async function writeMergedDocx(
+  origins: DocOrigin[],
+  sources: { main: Buffer; branch: Buffer; base: Buffer },
+): Promise<Buffer> {
   const out = await loadDocx(sources.main);
-  const br = await loadDocx(sources.branch);
-  const bs = await loadDocx(sources.base);
-  const els = { main: bodyBlocks(out.body), branch: bodyBlocks(br.body), base: bodyBlocks(bs.body) };
-  const sectPr = childElements(out.body).find((c) => c.nodeName === 'w:sectPr');
-  const fresh: El[] = origins.map((o) => {
-    const src = els[o.side][o.index];
-    const el = (o.side === 'main' ? src.cloneNode(true) : out.doc.importNode(src, true)) as El;
-    if (o.customText !== undefined && el.nodeName === 'w:p') setParagraphText(out.doc, el, o.customText);
-    return el;
+  const branch = await loadDocx(sources.branch);
+  const base = await loadDocx(sources.base);
+  const elements = {
+    main: bodyBlocks(out.body),
+    branch: bodyBlocks(branch.body),
+    base: bodyBlocks(base.body),
+  };
+  const sectionProperties = childElements(out.body).find((child) => child.nodeName === 'w:sectPr');
+  const fresh = origins.map((origin) => {
+    const source = elements[origin.side][origin.index];
+    const element =
+      origin.side === 'main' ? cloneElement(source) : out.doc.importNode(source, true);
+    if (origin.customText !== undefined && element.nodeName === 'w:p')
+      setParagraphText(out.doc, element, origin.customText);
+    return element;
   });
-  for (const el of els.main) out.body.removeChild(el);
-  for (const el of fresh) out.body.insertBefore(el, sectPr ?? null);
+  for (const element of elements.main) out.body.removeChild(element);
+  for (const element of fresh) out.body.insertBefore(element, sectionProperties ?? null);
   return save(out.zip, out.doc);
 }
 
@@ -62,20 +58,25 @@ export interface ParagraphEdit {
 
 /** In-browser edits: change paragraph wording in place, keeping formatting. */
 export async function applyParagraphEdits(buf: Buffer, edits: ParagraphEdit[]): Promise<Buffer> {
-  const d = await loadDocx(buf);
-  const els = bodyBlocks(d.body);
+  const docx = await loadDocx(buf);
+  const elements = bodyBlocks(docx.body);
   // apply from the bottom so indices stay valid
-  const sorted = [...edits].sort((a, b) => b.index - a.index);
-  for (const e of sorted) {
-    const el = els[e.index];
-    if (!el) throw new Error(`No paragraph ${e.index + 1}`);
-    if (e.op === 'delete') { d.body.removeChild(el); continue; }
-    if (el.nodeName !== 'w:p') throw new Error('Only paragraphs can be edited in the browser (not tables).');
-    if (e.op === 'insertAfter') {
-      const copy = el.cloneNode(true) as El;
-      setParagraphText(d.doc, copy, e.text);
-      d.body.insertBefore(copy, el.nextSibling);
-    } else setParagraphText(d.doc, el, e.text);
+  const bottomUp = [...edits];
+  bottomUp.sort((x, y) => y.index - x.index);
+  for (const edit of bottomUp) {
+    const element = elements[edit.index];
+    if (!element) throw new Error(`No paragraph ${edit.index + 1}`);
+    if (edit.op === 'delete') {
+      docx.body.removeChild(element);
+      continue;
+    }
+    if (element.nodeName !== 'w:p')
+      throw new Error('Only paragraphs can be edited in the browser (not tables).');
+    if (edit.op === 'insertAfter') {
+      const copy = cloneElement(element);
+      setParagraphText(docx.doc, copy, edit.text);
+      docx.body.insertBefore(copy, element.nextSibling);
+    } else setParagraphText(docx.doc, element, edit.text);
   }
-  return save(d.zip, d.doc);
+  return save(docx.zip, docx.doc);
 }

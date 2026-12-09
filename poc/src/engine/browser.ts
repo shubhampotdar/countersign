@@ -1,0 +1,27 @@
+/**
+ * The part of the engine the web app may import: model and diff types, and
+ * the pure functions that trace a cell to the edits that moved it. Nothing
+ * here depends on Node or on ExcelJS, JSZip or HyperFormula, so it bundles
+ * for the browser. Node code imports `./index` instead.
+ */
+export type {
+  AnyDiff,
+  AnyModel,
+  Anchor,
+  ConflictOption,
+  ConflictVersion,
+  FileKind,
+  MergeConflict,
+  SelfCheckResult,
+} from './types';
+export type { CheckFinding } from './checks/types';
+export type { CellChange, CellSnapshot, ChangeType } from './xlsx/classify';
+export type { ChangeRun } from './xlsx/runs';
+export type { AxisEntry, DiffCounts, SheetDiff, StructuralChange, WorkbookDiff } from './xlsx/diff';
+export type { CellModel, CellValue, Pos, SheetModel, WorkbookModel } from './xlsx/types';
+export type { CellEdit } from './xlsx/write';
+export type { Interaction } from './xlsx/deps';
+export type { OutputImpact, OutputReading } from './xlsx/outputs';
+export { driversOf, editsOf, outputsFed, type Driver, type DriverRef } from './xlsx/trace';
+export type { BlockDiff, DocDiff, Segment } from './docx/diff';
+export type { DocBlock, DocModel } from './docx/parse';

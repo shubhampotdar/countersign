@@ -3,19 +3,31 @@
  * equity multiple, NOI, coverage). Reviewers first ask "what did this do to
  * the outputs?", so every draft, change request and merge reports it.
  */
+import { toA1 } from './a1';
 import { buildDiffContext, type DiffContext } from './diff';
+import type { DriverRef } from './trace';
+import { cellKey, type CellValue, type WorkbookModel } from './types';
+import { formatValue, isError, numericValue, RELATIVE_TOLERANCE } from './values';
 
 /** Supplies the alignment between two models; callers with immutable cached models can memoise it. */
 export type ContextFor = (from: WorkbookModel, to: WorkbookModel) => DiffContext;
-import { toA1 } from './a1';
-import { cellKey, type CellValue, type WorkbookModel } from './types';
-import { formatValue, isError, numericValue } from './values';
 
-export interface OutputAnchor { id: number; label: string; sheet: string; r: number; c: number }
+export interface OutputAnchor {
+  id: number;
+  label: string;
+  sheet: string;
+  r: number;
+  c: number;
+}
 
 export interface OutputReading {
-  sheet: string; r: number; c: number; addr: string;
-  value: CellValue; text: string; numFmt?: string;
+  sheet: string;
+  r: number;
+  c: number;
+  addr: string;
+  value: CellValue;
+  text: string;
+  numFmt?: string;
 }
 
 export type OutputKind = 'percent' | 'multiple' | 'currency' | 'number' | 'other';
@@ -32,83 +44,156 @@ export interface OutputImpact {
   bps: number | null;
   deltaText: string;
   changed: boolean;
+  /** for an output that moved: the edits upstream of it (see trace.ts); empty when none was found */
+  drivers?: DriverRef[];
 }
 
+/** Basis points in a whole (1 = 100%). */
+const BPS_PER_UNIT = 10_000;
+
+/** Moves of at least this many basis points are shown whole; smaller ones to a tenth. */
+const WHOLE_BPS_FROM = 10;
+
 /** Map anchors from the model they were recorded on to another model (follows row/column moves). */
-export function mapOutputAnchors(from: WorkbookModel, to: WorkbookModel, anchors: OutputAnchor[], ctxFor: ContextFor = buildDiffContext): (OutputAnchor | null)[] {
+export function mapOutputAnchors(
+  from: WorkbookModel,
+  to: WorkbookModel,
+  anchors: OutputAnchor[],
+  ctxFor: ContextFor = buildDiffContext,
+): (OutputAnchor | null)[] {
   if (from === to) return anchors;
-  const ctx = ctxFor(from, to);
-  return anchors.map((a) => {
-    const tr = ctx.transforms.get(a.sheet.toLowerCase());
-    if (!tr || !tr.newName) return null;
-    const r = tr.rows.get(a.r), c = tr.cols.get(a.c);
-    return r && c ? { ...a, sheet: tr.newName, r, c } : null;
+  const context = ctxFor(from, to);
+  return anchors.map((anchor) => {
+    const transform = context.transforms.get(anchor.sheet.toLowerCase());
+    if (!transform?.newName) return null;
+    const r = transform.rows.get(anchor.r);
+    const c = transform.cols.get(anchor.c);
+    if (!r || !c) return null;
+    return { ...anchor, sheet: transform.newName, r, c };
   });
 }
 
-export function readOutput(model: WorkbookModel, a: OutputAnchor | null): OutputReading | null {
-  if (!a) return null;
-  const s = model.sheets.find((x) => x.name === a.sheet);
-  if (!s) return null;
-  const cell = s.cells[cellKey(a.r, a.c)];
+function readOutput(model: WorkbookModel, anchor: OutputAnchor | null): OutputReading | null {
+  if (!anchor) return null;
+  const sheet = model.sheets.find((candidate) => candidate.name === anchor.sheet);
+  if (!sheet) return null;
+  const cell = sheet.cells[cellKey(anchor.r, anchor.c)];
   return {
-    sheet: a.sheet, r: a.r, c: a.c, addr: toA1(a.r, a.c),
-    value: cell?.value ?? null, numFmt: cell?.numFmt,
-    text: cell ? cell.text ?? formatValue(cell.value, cell.numFmt) : '(empty)',
+    sheet: anchor.sheet,
+    r: anchor.r,
+    c: anchor.c,
+    addr: toA1(anchor.r, anchor.c),
+    value: cell?.value ?? null,
+    numFmt: cell?.numFmt,
+    text: cell ? (cell.text ?? formatValue(cell.value, cell.numFmt)) : '(empty)',
   };
 }
 
+/** What kind of quantity a number format shows, which decides how a change is worded. */
 export function outputKind(numFmt?: string): OutputKind {
-  const f = (numFmt ?? '').replace(/"[^"]*%[^"]*"/g, '');
-  if (f.includes('%')) return 'percent';
-  if (/"\s*x\s*"|x$/i.test(numFmt ?? '')) return 'multiple';
-  if (/\$|€|£|¥|\[\$/.test(numFmt ?? '')) return 'currency';
-  if (numFmt) return 'number';
+  const format = numFmt ?? '';
+  // a % inside quoted text is a literal, not a percent format
+  if (format.replace(/"[^"]*%[^"]*"/g, '').includes('%')) return 'percent';
+  if (/"\s*x\s*"|x$/i.test(format)) return 'multiple';
+  if (/\$|€|£|¥|\[\$/.test(format)) return 'currency';
   return 'number';
 }
 
-function signed(n: number, body: string) {
-  return n > 0 ? `+${body}` : n < 0 ? `−${body}` : body;
+/** `body` with the sign of `n` in front (a real minus sign; nothing for zero). */
+function signed(n: number, body: string): string {
+  if (n > 0) return `+${body}`;
+  if (n < 0) return `−${body}`;
+  return body;
 }
 
-export function compareOutput(a: OutputAnchor, before: OutputReading | null, after: OutputReading | null): OutputImpact {
+/** "+12.5 bps", "−3 bps". */
+function bpsText(delta: number): { bps: number; text: string } {
+  const raw = delta * BPS_PER_UNIT;
+  const bps = Math.abs(raw) >= WHOLE_BPS_FROM ? Math.round(raw) : Math.round(raw * 10) / 10;
+  const magnitude = Math.abs(bps).toLocaleString('en-US', { maximumFractionDigits: 1 });
+  return { bps, text: signed(bps, `${magnitude} bps`) };
+}
+
+/** "+$1,250 (+2.3%)": the change in the cell's own format, and relative to the old value. */
+function amountText(delta: number, before: number, after: number, numFmt?: string): string {
+  const magnitude = formatValue(Math.abs(delta), numFmt).replace(/^\((.*)\)$/, '$1');
+  // a relative change only means something when the value keeps its sign
+  let relative = '';
+  if (before !== 0 && Math.sign(before) === Math.sign(after)) {
+    const share = delta / Math.abs(before);
+    relative = ` (${signed(share, `${Math.abs(share * 100).toFixed(1)}%`)})`;
+  }
+  return signed(delta, magnitude) + relative;
+}
+
+/** How an output changed between two readings of it. */
+export function compareOutput(
+  anchor: OutputAnchor,
+  before: OutputReading | null,
+  after: OutputReading | null,
+): OutputImpact {
   const kind = outputKind(after?.numFmt ?? before?.numFmt);
-  const nb = before ? numericValue(before.value) : null;
-  const na = after ? numericValue(after.value) : null;
-  let delta: number | null = null, bps: number | null = null, deltaText = '—';
+  const numberBefore = before ? numericValue(before.value) : null;
+  const numberAfter = after ? numericValue(after.value) : null;
+  let delta: number | null = null;
+  let bps: number | null = null;
+  let deltaText = '—';
   let changed = false;
-  if (nb !== null && na !== null) {
-    delta = na - nb;
-    changed = Math.abs(delta) > 1e-9 * Math.max(1, Math.abs(nb));
-    if (!changed) { delta = 0; deltaText = 'no change'; }
-    else if (kind === 'percent') {
-      const raw = delta * 10000;
-      bps = Math.abs(raw) >= 10 ? Math.round(raw) : Math.round(raw * 10) / 10;
-      deltaText = `${signed(bps, `${Math.abs(bps).toLocaleString('en-US', { maximumFractionDigits: 1 })} bps`)}`;
+  if (numberBefore !== null && numberAfter !== null) {
+    delta = numberAfter - numberBefore;
+    changed = Math.abs(delta) > RELATIVE_TOLERANCE * Math.max(1, Math.abs(numberBefore));
+    if (!changed) {
+      delta = 0;
+      deltaText = 'no change';
+    } else if (kind === 'percent') {
+      const shown = bpsText(delta);
+      bps = shown.bps;
+      deltaText = shown.text;
     } else if (kind === 'multiple') {
       deltaText = signed(delta, `${Math.abs(delta).toFixed(2)}x`);
     } else {
-      const fmt = after?.numFmt ?? before?.numFmt;
-      const abs = formatValue(Math.abs(delta), fmt).replace(/^\((.*)\)$/, '$1');
-      // a relative change only means something when the value keeps its sign
-      const rel = nb !== 0 && Math.sign(nb) === Math.sign(na) ? ` (${signed(delta / Math.abs(nb), `${Math.abs((delta / Math.abs(nb)) * 100).toFixed(1)}%`)})` : '';
-      deltaText = signed(delta, abs) + rel;
+      const numFmt = after?.numFmt ?? before?.numFmt;
+      deltaText = amountText(delta, numberBefore, numberAfter, numFmt);
     }
-  } else if (!before && after) { deltaText = 'new'; changed = true; }
-  else if (before && !after) { deltaText = 'no longer found'; changed = true; }
-  else if (before && after) {
+  } else if (!before && after) {
+    deltaText = 'new';
+    changed = true;
+  } else if (before && !after) {
+    deltaText = 'no longer found';
+    changed = true;
+  } else if (before && after) {
     changed = JSON.stringify(before.value) !== JSON.stringify(after.value);
-    deltaText = changed ? (isError(after.value) ? `now ${after.value.error}` : 'changed') : 'no change';
+    if (!changed) deltaText = 'no change';
+    else if (isError(after.value)) deltaText = `now ${after.value.error}`;
+    else deltaText = 'changed';
   }
-  return { id: a.id, label: a.label, kind, before, after, delta, bps, deltaText, changed };
+  return {
+    id: anchor.id,
+    label: anchor.label,
+    kind,
+    before,
+    after,
+    delta,
+    bps,
+    deltaText,
+    changed,
+  };
 }
 
 /**
  * Impact of going from `before` to `after` on each key output. Anchors are given
  * in `anchorModel` coordinates (usually current Main) and followed into both.
  */
-export function outputImpact(anchorModel: WorkbookModel, anchors: OutputAnchor[], before: WorkbookModel, after: WorkbookModel, ctxFor: ContextFor = buildDiffContext): OutputImpact[] {
+export function outputImpact(
+  anchorModel: WorkbookModel,
+  anchors: OutputAnchor[],
+  before: WorkbookModel,
+  after: WorkbookModel,
+  ctxFor: ContextFor = buildDiffContext,
+): OutputImpact[] {
   const inBefore = mapOutputAnchors(anchorModel, before, anchors, ctxFor);
   const inAfter = mapOutputAnchors(anchorModel, after, anchors, ctxFor);
-  return anchors.map((a, i) => compareOutput(a, readOutput(before, inBefore[i]), readOutput(after, inAfter[i])));
+  return anchors.map((anchor, i) =>
+    compareOutput(anchor, readOutput(before, inBefore[i]), readOutput(after, inAfter[i])),
+  );
 }

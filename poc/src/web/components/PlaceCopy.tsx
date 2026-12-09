@@ -1,88 +1,278 @@
-import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { FileInput, Fingerprint, GitBranch, Search, Upload } from 'lucide-react';
-import { T } from '../../shared/glossary';
-import { api } from '../api';
-import { Modal, absTime, useToast } from './ui';
-
 /**
  * "This copy was downloaded from Main version 3 on 14 Nov": recognise a copy
  * that went out and came back, and turn it into a draft against exactly that version.
  */
-export function PlaceCopyModal({ fileId, kind, onClose }: { fileId: number; kind: 'xlsx' | 'docx'; onClose: () => void }) {
-  const nav = useNavigate();
+import { useState, type ReactElement } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { FileInput, Fingerprint, GitBranch, Search, Upload } from 'lucide-react';
+import type { FileKind } from '../../engine/browser';
+import type { DraftRecord, PlacedCopy, VersionView } from '../../shared/api-types';
+import { T } from '../../shared/glossary';
+import { api, errorMessage } from '../api';
+import { absTime } from '../format';
+import { useToast } from '../toast';
+import { FileDrop } from './FileDrop';
+import { Modal } from './ui';
+
+/** The file that was examined and what the server made of it. */
+interface Examined {
+  file: File;
+  placed: PlacedCopy;
+}
+
+function openButtonText({ placed }: Examined): string {
+  if (placed.suggestion === 'add-to-draft' && placed.draft) {
+    return `Add as a new version of “${placed.draft.name}”`;
+  }
+  const from = placed.version.draft_id ? 'its starting point' : `version ${placed.version.number}`;
+  return `Open as a new draft from ${from}`;
+}
+
+export function PlaceCopyModal({
+  fileId,
+  kind,
+  onClose,
+}: {
+  fileId: number;
+  kind: FileKind;
+  onClose: () => void;
+}): ReactElement {
+  const navigate = useNavigate();
   const toast = useToast();
-  const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [res, setRes] = useState<any>(null);
+  const [reading, setReading] = useState<File | null>(null);
+  const [examined, setExamined] = useState<Examined | null>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
-  const examine = async (f: File) => {
-    setFile(f); setBusy(true); setRes(null);
+
+  const examine = async (file: File): Promise<void> => {
+    setReading(file);
+    setBusy(true);
+    setExamined(null);
     const form = new FormData();
-    form.append('file', f);
+    form.append('file', file);
     try {
-      const r = await api(`/files/${fileId}/place`, { form });
-      setRes(r);
-      setName(`Returned copy: ${f.name.replace(/\.(xlsx|docx)$/i, '')}`);
-    } catch (e) { toast('error', (e as Error).message); setFile(null); } finally { setBusy(false); }
+      const placed = await api<PlacedCopy>(`/files/${fileId}/place`, { form });
+      setExamined({ file, placed });
+      setName(`Returned copy: ${file.name.replace(/\.(xlsx|docx)$/i, '')}`);
+    } catch (e) {
+      toast('error', errorMessage(e));
+      setReading(null);
+    } finally {
+      setBusy(false);
+    }
   };
-  const open = async () => {
+
+  const openAsDraft = async (): Promise<void> => {
+    if (!examined) return;
     setBusy(true);
     try {
-      const out = await api(`/files/${fileId}/place/draft`, { body: { token: res.token, versionId: res.version.id, name, message, originalName: file!.name } });
-      toast('ok', `Opened as draft “${out.draft.name}”`);
-      nav(`/d/${out.draft.id}`);
-    } catch (e) { toast('error', (e as Error).message); setBusy(false); }
+      const opened = await api<{ draft: DraftRecord; version: VersionView }>(
+        `/files/${fileId}/place/draft`,
+        {
+          body: {
+            token: examined.placed.token,
+            versionId: examined.placed.version.id,
+            name,
+            message,
+            originalName: examined.file.name,
+          },
+        },
+      );
+      toast('ok', `Opened as draft “${opened.draft.name}”`);
+      navigate(`/d/${opened.draft.id}`);
+    } catch (e) {
+      toast('error', errorMessage(e));
+      setBusy(false);
+    }
   };
-  const v = res?.version;
+
+  const canOpen = examined !== null && !examined.placed.unchanged;
   return (
-    <Modal title="Upload a returned copy" onClose={onClose} width={640} footer={res && !res.unchanged ? (
-      <>
-        <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy} onClick={open} data-testid="place-open">
-          <GitBranch size={15} /> {res.suggestion === 'add-to-draft' ? `Add as a new version of “${res.draft.name}”` : `Open as a new draft from ${v.draft_id ? 'its starting point' : `version ${v.number}`}`}
-        </button>
-      </>
-    ) : undefined}>
-      {!res && (
-        <>
-          <div className="small muted">A copy that went out (by email, to a lender, to the other side’s counsel) and came back edited. {T.main} is not touched: the copy becomes a draft against exactly the version that was sent, so you can review it and merge it like any other change.</div>
-          <div className="dropzone" onClick={() => input.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) void examine(f); }}>
-            <Upload size={20} />
-            <div className="mt-sm">{busy ? 'Reading the file…' : file ? file.name : `Drop the returned ${kind === 'xlsx' ? 'workbook' : 'document'} here, or click to choose`}</div>
-            <input ref={input} type="file" accept={kind === 'xlsx' ? '.xlsx' : '.docx'} hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void examine(f); }} data-testid="place-input" />
-          </div>
-        </>
-      )}
-      {res && (
-        <div className="col" style={{ gap: 12 }} data-testid="place-result">
-          {res.how === 'stamp' ? (
-            <div className="verified"><Fingerprint size={18} style={{ flex: 'none' }} /><div>
-              <b>This copy was downloaded from {v.label}</b>{res.stamp.downloadedAt ? <> on {absTime(res.stamp.downloadedAt)}</> : null}{res.stamp.downloadedBy ? <> by {res.stamp.downloadedBy}</> : null}.
-              <div className="small mt-sm">Recognised from the version stamp inside the file, so the comparison is against exactly what was sent.</div>
-            </div></div>
-          ) : (
-            <div className="notice"><Search size={18} style={{ flex: 'none' }} /><div>
-              <b>No version stamp in this file. Best guess: it is based on {v.label}</b> ({Math.round(res.similarity * 100)}% of its {kind === 'xlsx' ? 'cells' : 'paragraphs'} match).
-              <div className="small mt-sm">{res.foreignStamp ? `It carries a stamp from another file (“${res.foreignStamp.fileName}”), so it was matched by content instead. ` : ''}This is a guess from the content; check the changes before asking for review.</div>
-            </div></div>
-          )}
-          <div className="valbox">
-            <div className="tiny muted bold">COMPARED WITH {v.label.toUpperCase()}</div>
-            <div className="v" data-testid="place-summary">{res.summary}</div>
-            {!res.isCurrentMain && <div className="small muted mt-sm">{T.main} has moved on since (now version {res.mainNumber}); when the draft is merged, both sets of changes are combined and any clash is shown for a decision.</div>}
-          </div>
-          {res.unchanged ? <div className="small muted">The copy is identical in content to that version; there is nothing to review.</div> : res.suggestion !== 'add-to-draft' && (
-            <>
-              <label className="field">Draft name<input className="input" value={name} onChange={(e) => setName(e.target.value)} data-testid="place-name" /></label>
-              <label className="field">Note<input className="input" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="e.g. Tenant’s counsel comments, received 24 Nov" data-testid="place-message" /></label>
-            </>
-          )}
-          {res.suggestion === 'new-draft-from-base' && <div className="small muted"><FileInput size={13} /> It came from a draft that is no longer active, so the new draft starts from that draft’s starting point.</div>}
-        </div>
+    <Modal
+      title="Upload a returned copy"
+      onClose={onClose}
+      width={640}
+      footer={
+        canOpen ? (
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy}
+              onClick={openAsDraft}
+              data-testid="place-open"
+            >
+              <GitBranch size={15} /> {openButtonText(examined)}
+            </button>
+          </>
+        ) : undefined
+      }
+    >
+      {examined ? (
+        <PlacedResult
+          placed={examined.placed}
+          kind={kind}
+          name={name}
+          onName={setName}
+          message={message}
+          onMessage={setMessage}
+        />
+      ) : (
+        <ChooseCopy kind={kind} busy={busy} reading={reading} onFile={examine} />
       )}
     </Modal>
+  );
+}
+
+function ChooseCopy({
+  kind,
+  busy,
+  reading,
+  onFile,
+}: {
+  kind: FileKind;
+  busy: boolean;
+  reading: File | null;
+  onFile: (file: File) => void;
+}): ReactElement {
+  let prompt = `Drop the returned ${kind === 'xlsx' ? 'workbook' : 'document'} here, or click to choose`;
+  if (busy) prompt = 'Reading the file…';
+  else if (reading) prompt = reading.name;
+  return (
+    <>
+      <div className="small muted">
+        A copy that went out (by email, to a lender, to the other side’s counsel) and came back
+        edited. {T.main} is not touched: the copy becomes a draft against exactly the version that
+        was sent, so you can review it and merge it like any other change.
+      </div>
+      <FileDrop
+        accept={kind === 'xlsx' ? '.xlsx' : '.docx'}
+        inputTestId="place-input"
+        onFiles={(files) => {
+          const file = files[0];
+          if (file) onFile(file);
+        }}
+      >
+        <Upload size={20} />
+        <div className="mt-sm">{prompt}</div>
+      </FileDrop>
+    </>
+  );
+}
+
+function PlacedResult({
+  placed,
+  kind,
+  name,
+  onName,
+  message,
+  onMessage,
+}: {
+  placed: PlacedCopy;
+  kind: FileKind;
+  name: string;
+  onName: (name: string) => void;
+  message: string;
+  onMessage: (message: string) => void;
+}): ReactElement {
+  const version = placed.version;
+  const asksForName = !placed.unchanged && placed.suggestion !== 'add-to-draft';
+  return (
+    <div className="col" style={{ gap: 12 }} data-testid="place-result">
+      {placed.how === 'stamp' ? (
+        <StampedOrigin placed={placed} />
+      ) : (
+        <GuessedOrigin placed={placed} kind={kind} />
+      )}
+      <div className="valbox">
+        <div className="tiny muted bold">COMPARED WITH {version.label.toUpperCase()}</div>
+        <div className="v" data-testid="place-summary">
+          {placed.summary}
+        </div>
+        {placed.isCurrentMain ? null : (
+          <div className="small muted mt-sm">
+            {T.main} has moved on since (now version {placed.mainNumber}); when the draft is merged,
+            both sets of changes are combined and any clash is shown for a decision.
+          </div>
+        )}
+      </div>
+      {placed.unchanged ? (
+        <div className="small muted">
+          The copy is identical in content to that version; there is nothing to review.
+        </div>
+      ) : null}
+      {asksForName ? (
+        <>
+          <label className="field">
+            Draft name
+            <input
+              className="input"
+              value={name}
+              onChange={(e) => onName(e.target.value)}
+              data-testid="place-name"
+            />
+          </label>
+          <label className="field">
+            Note
+            <input
+              className="input"
+              value={message}
+              onChange={(e) => onMessage(e.target.value)}
+              placeholder="e.g. Tenant’s counsel comments, received 24 Nov"
+              data-testid="place-message"
+            />
+          </label>
+        </>
+      ) : null}
+      {placed.suggestion === 'new-draft-from-base' ? (
+        <div className="small muted">
+          <FileInput size={13} /> It came from a draft that is no longer active, so the new draft
+          starts from that draft’s starting point.
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function StampedOrigin({ placed }: { placed: PlacedCopy }): ReactElement {
+  const { stamp } = placed;
+  return (
+    <div className="verified">
+      <Fingerprint size={18} style={{ flex: 'none' }} />
+      <div>
+        <b>This copy was downloaded from {placed.version.label}</b>
+        {stamp?.downloadedAt ? <> on {absTime(stamp.downloadedAt)}</> : null}
+        {stamp?.downloadedBy ? <> by {stamp.downloadedBy}</> : null}.
+        <div className="small mt-sm">
+          Recognised from the version stamp inside the file, so the comparison is against exactly
+          what was sent.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const PERCENT = 100;
+
+function GuessedOrigin({ placed, kind }: { placed: PlacedCopy; kind: FileKind }): ReactElement {
+  const matched = Math.round((placed.similarity ?? 0) * PERCENT);
+  return (
+    <div className="notice">
+      <Search size={18} style={{ flex: 'none' }} />
+      <div>
+        <b>No version stamp in this file. Best guess: it is based on {placed.version.label}</b> (
+        {matched}% of its {kind === 'xlsx' ? 'cells' : 'paragraphs'} match).
+        <div className="small mt-sm">
+          {placed.foreignStamp
+            ? `It carries a stamp from another file (“${placed.foreignStamp.fileName}”), so it was matched by content instead. `
+            : ''}
+          This is a guess from the content; check the changes before asking for review.
+        </div>
+      </div>
+    </div>
   );
 }

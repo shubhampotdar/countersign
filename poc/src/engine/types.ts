@@ -1,0 +1,142 @@
+/**
+ * Types shared by every file engine, and the contract the workflow layer
+ * programs against. A `FileEngine<K>` turns the bytes of one kind of file into
+ * a model, compares two models, merges three of them and writes the result
+ * back; everything above it (drafts, change requests, review, merge) is the
+ * same for workbooks and documents.
+ */
+import type { CheckDefinition } from './checks/types';
+import type { DocDiff } from './docx/diff';
+import type { DocModel } from './docx/parse';
+import type { Interaction } from './xlsx/deps';
+import type { WorkbookDiff } from './xlsx/diff';
+import type { Pos, WorkbookModel } from './xlsx/types';
+
+export type FileKind = 'xlsx' | 'docx';
+
+/** The parsed model of each kind of file. */
+export interface ModelByKind {
+  xlsx: WorkbookModel;
+  docx: DocModel;
+}
+
+/** What comparing two models of each kind returns. */
+export interface DiffByKind {
+  xlsx: WorkbookDiff;
+  docx: DocDiff;
+}
+
+export type ModelOf<K extends FileKind> = ModelByKind[K];
+export type DiffOf<K extends FileKind> = DiffByKind[K];
+/** A model of either kind, for code that only passes models through. */
+export type AnyModel = ModelOf<FileKind>;
+export type AnyDiff = DiffOf<FileKind>;
+
+/** A place a comment or a key output points at: a cell in a workbook, or a paragraph in a document. */
+export interface Anchor {
+  sheet?: string;
+  r?: number;
+  c?: number;
+  addr?: string;
+  /** paragraph index, 0-based (documents) */
+  block?: number;
+  /** short excerpt to display when the anchor cannot be followed to a newer version */
+  excerpt?: string;
+}
+
+export interface ConflictVersion {
+  exists: boolean;
+  text: string;
+  formula?: string;
+  address?: string;
+  detail?: string;
+}
+
+export interface ConflictOption {
+  key: string;
+  label: string;
+}
+
+/** Something both sides of a merge changed differently, which a person has to decide. */
+export interface MergeConflict {
+  id: string;
+  kind:
+    | 'cell'
+    | 'row-delete-edit'
+    | 'col-delete-edit'
+    | 'sheet-delete-edit'
+    | 'sheet-rename'
+    | 'sheet-add-add'
+    | 'paragraph'
+    | 'paragraph-delete-edit';
+  sheet: string;
+  location: string;
+  label?: string;
+  description: string;
+  base?: ConflictVersion;
+  main?: ConflictVersion;
+  branch?: ConflictVersion;
+  options: ConflictOption[];
+  allowCustom: boolean;
+  /** the decision applied, when one was supplied */
+  resolution?: string;
+}
+
+/** Conflict id -> 'main' | 'branch' | 'base' | 'keep' | 'delete' | 'custom:<typed input>'. */
+export type Resolutions = Record<string, string>;
+
+export interface WriteOutcome {
+  buffer: Buffer;
+  /** patch: Main's package edited in place; rebuild: regenerated with ExcelJS, which can lose parts */
+  writer: 'patch' | 'rebuild';
+  notices: string[];
+  /** why the patch writer could not be used, when it was not */
+  reason?: string;
+  /** sheets whose rows were regenerated */
+  restructured?: string[];
+  /** package parts whose bytes changed */
+  touched?: string[];
+}
+
+/** The verdict of re-reading a written merge and comparing it with both sides. */
+export interface SelfCheckResult {
+  ok: boolean;
+  /** changes from each side found in the written file, and decisions applied */
+  confirmed: { fromMain: number; fromDraft: number; decisions: number };
+  /** every discrepancy; a non-empty list blocks the merge */
+  residue: string[];
+  /** formatting that differs although neither side changed it (reported, not blocking) */
+  notes?: string[];
+}
+
+export interface EngineMergeResult<M> {
+  /** the merged model (values recalculated for workbooks) */
+  model: M;
+  conflicts: MergeConflict[];
+  unresolved: MergeConflict[];
+  stats: Record<string, number>;
+  write(sources: { base: Buffer; main: Buffer; branch: Buffer }): Promise<WriteOutcome>;
+  /** non-blocking: changes on one side that feed cells the other side changed (workbooks only) */
+  interactions?: () => Interaction[];
+  /** cells each side changed, in merged coordinates (workbooks only) */
+  changedBy?: { main: Pos[]; branch: Pos[] };
+  /** verify a written file by re-diffing it against both sides */
+  selfCheck(written: M): SelfCheckResult;
+}
+
+export interface FileEngine<K extends FileKind> {
+  kind: K;
+  label: string;
+  mime: string;
+  parse(buf: Buffer): Promise<ModelOf<K>>;
+  diff(a: ModelOf<K>, b: ModelOf<K>): DiffOf<K>;
+  merge(
+    base: ModelOf<K>,
+    main: ModelOf<K>,
+    branch: ModelOf<K>,
+    resolutions: Resolutions,
+  ): EngineMergeResult<ModelOf<K>>;
+  checks: CheckDefinition<ModelOf<K>, DiffOf<K>>[];
+  /** Follow an anchor from one version to a later one; null if what it pointed at was deleted. */
+  mapAnchor(from: ModelOf<K>, to: ModelOf<K>, anchor: Anchor): Anchor | null;
+}

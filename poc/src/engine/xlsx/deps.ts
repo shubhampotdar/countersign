@@ -1,27 +1,34 @@
 /**
  * Dependency cones: which cells a change can affect through formulas.
- * Used to warn when two non-overlapping changes still interact (03a W1/W2):
- * one side's change feeds a cell the other side changed, or both feed the
- * same key output, so the merged numbers are something neither side saw.
+ * Used to warn when two non-overlapping changes still interact: one side's
+ * change feeds a cell the other side changed, or both feed the same key
+ * output, so the merged numbers are something neither side saw.
  */
 import { toA1 } from './a1';
-import { rowLabel } from './diff';
 import { referencedCells } from './formula';
-import type { WorkbookModel } from './types';
+import { rowLabel } from './labels';
+import { positionKey, type Pos, type WorkbookModel } from './types';
 
-export interface Pos { sheet: string; r: number; c: number }
-const k = (p: Pos) => `${p.sheet.toLowerCase()}|${p.r}|${p.c}`;
+/** At most this many interactions are reported: a long list would bury the first ones. */
+const MAX_INTERACTIONS = 12;
 
+/** The key of a cell in the maps below (`sheet|r|c`, sheet lower-cased). */
+export function posKey(pos: Pos): string {
+  return positionKey(pos.sheet, pos.r, pos.c);
+}
+
+/** For every referenced cell, the formula cells that refer to it directly. */
 export function dependents(model: WorkbookModel): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const s of model.sheets) {
-    for (const cell of Object.values(s.cells)) {
+  for (const sheet of model.sheets) {
+    for (const cell of Object.values(sheet.cells)) {
       if (!cell.formula) continue;
-      const me = k({ sheet: s.name, r: cell.r, c: cell.c });
-      for (const ref of referencedCells(cell.formula, s.name, 20000)) {
-        const key = k(ref);
+      const self = positionKey(sheet.name, cell.r, cell.c);
+      for (const ref of referencedCells(cell.formula, sheet.name)) {
+        const key = posKey(ref);
         const list = out.get(key);
-        if (list) list.push(me); else out.set(key, [me]);
+        if (list) list.push(self);
+        else out.set(key, [self]);
       }
     }
   }
@@ -31,40 +38,57 @@ export function dependents(model: WorkbookModel): Map<string, string[]> {
 /** Every cell downstream of the starting cells (not including them). */
 export function cone(deps: Map<string, string[]>, starts: Pos[]): Set<string> {
   const seen = new Set<string>();
-  const queue = starts.map(k);
-  while (queue.length) {
-    const x = queue.pop()!;
-    for (const d of deps.get(x) ?? []) if (!seen.has(d)) { seen.add(d); queue.push(d); }
+  const queue = starts.map((start) => posKey(start));
+  for (let current = queue.pop(); current !== undefined; current = queue.pop()) {
+    for (const dependent of deps.get(current) ?? []) {
+      if (seen.has(dependent)) continue;
+      seen.add(dependent);
+      queue.push(dependent);
+    }
   }
   return seen;
 }
 
+type Side = 'main' | 'branch';
+
 export interface Interaction {
   /** the cell one side changed */
-  from: { side: 'main' | 'branch'; sheet: string; addr: string; label?: string };
+  from: { side: Side; sheet: string; addr: string; label?: string };
   /** a cell the other side changed that the first one feeds */
-  to: { side: 'main' | 'branch'; sheet: string; addr: string; label?: string };
+  to: { side: Side; sheet: string; addr: string; label?: string };
 }
 
-export function findInteractions(model: WorkbookModel, changed: { main: Pos[]; branch: Pos[] }, limit = 12): Interaction[] {
+function describe(model: WorkbookModel, side: Side, pos: Pos): Interaction['from'] {
+  const sheet = model.sheets.find((candidate) => candidate.name === pos.sheet);
+  return {
+    side,
+    sheet: pos.sheet,
+    addr: toA1(pos.r, pos.c),
+    label: sheet ? rowLabel(sheet, pos.r, pos.c) : undefined,
+  };
+}
+
+/** Changes on one side that feed, through formulas, a cell the other side changed. */
+export function findInteractions(
+  model: WorkbookModel,
+  changed: { main: Pos[]; branch: Pos[] },
+  limit = MAX_INTERACTIONS,
+): Interaction[] {
   const deps = dependents(model);
   const out: Interaction[] = [];
-  const describe = (side: 'main' | 'branch', p: Pos) => {
-    const s = model.sheets.find((x) => x.name === p.sheet);
-    return { side, sheet: p.sheet, addr: toA1(p.r, p.c), label: s ? rowLabel(s, p.r, p.c) : undefined };
-  };
-  for (const [side, other] of [['main', 'branch'], ['branch', 'main']] as const) {
-    const otherSet = new Map(changed[other].map((p) => [k(p), p]));
-    for (const p of changed[side]) {
-      const downstream = cone(deps, [p]);
-      for (const key of downstream) {
-        const q = otherSet.get(key);
-        if (q) out.push({ from: describe(side, p), to: describe(other, q) });
+  const directions: Array<[Side, Side]> = [
+    ['main', 'branch'],
+    ['branch', 'main'],
+  ];
+  for (const [side, other] of directions) {
+    const otherChanged = new Map(changed[other].map((pos) => [posKey(pos), pos]));
+    for (const pos of changed[side]) {
+      for (const key of cone(deps, [pos])) {
+        const fed = otherChanged.get(key);
+        if (fed) out.push({ from: describe(model, side, pos), to: describe(model, other, fed) });
         if (out.length >= limit) return out;
       }
     }
   }
   return out;
 }
-
-export { k as posKey };

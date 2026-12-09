@@ -1,13 +1,21 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+/**
+ * The app shell: top bar (brand, breadcrumbs, who you are acting as) and the
+ * routes. Every page reads its own data; the shell only provides the session,
+ * toasts and the breadcrumb trail.
+ */
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { APP_NAME } from '../shared/glossary';
-import { Avatar, SessionProvider, ToastProvider, useSession } from './components/ui';
+import { Avatar } from './components/ui';
+import { CrumbsProvider, useCrumbTrail } from './crumbs';
+import { SessionProvider, useSession } from './session';
+import { ToastProvider } from './toast';
 import { HomePage } from './pages/Home';
 import { WorkspacePage } from './pages/Workspace';
 import { FilePage } from './pages/File';
 import { DraftPage } from './pages/Draft';
-import { ChangeRequestPage } from './pages/ChangeRequest';
+import { ChangeRequestPage } from './pages/change-request/ChangeRequestPage';
 import { MergePage } from './pages/Merge';
 import { EditorPage } from './pages/Editor';
 import { VersionPage } from './pages/Version';
@@ -15,78 +23,137 @@ import { EvidencePage } from './pages/Evidence';
 import { ComparePage } from './pages/Compare';
 import { SincePage } from './pages/Since';
 
-export interface Crumb { label: string; to?: string }
-const CrumbCtx = createContext<(c: Crumb[]) => void>(() => undefined);
-export function useCrumbs(crumbs: Crumb[] | null) {
-  const set = useContext(CrumbCtx);
-  const key = JSON.stringify(crumbs);
-  useEffect(() => { if (crumbs) set(crumbs); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [key]);
-}
-
-function UserSwitcher() {
+function UserSwitcher(): ReactElement {
   const { boot, me, userId, switchUser } = useSession();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const h = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener('mousedown', h);
-    return () => document.removeEventListener('mousedown', h);
+    const closeOnOutsideClick = (e: MouseEvent): void => {
+      if (ref.current && e.target instanceof Node && !ref.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    return () => document.removeEventListener('mousedown', closeOnOutsideClick);
   }, []);
   return (
     <div className="user-switch" ref={ref}>
-      <button className="user-btn" onClick={() => setOpen((o) => !o)} data-testid="user-switcher">
+      <button
+        type="button"
+        className="user-btn"
+        onClick={() => setOpen((wasOpen) => !wasOpen)}
+        data-testid="user-switcher"
+      >
         <Avatar user={me} />
-        <span className="who"><span>{me?.name ?? '…'}</span><small>{me ? `${me.title} · ${me.team}` : ''}</small></span>
+        <span className="who">
+          <span>{me?.name ?? '…'}</span>
+          <small>{me ? `${me.title} · ${me.team}` : ''}</small>
+        </span>
         <ChevronDown size={15} />
       </button>
-      {open && (
+      {open ? (
         <div className="menu">
           <div className="menu-h">Act as (demo — no real sign-in)</div>
           {boot?.users.map((u) => (
-            <button key={u.id} className={`menu-item ${u.id === userId ? 'active' : ''}`} onClick={() => { switchUser(u.id); setOpen(false); }} data-testid={`as-${u.id}`}>
+            <button
+              type="button"
+              key={u.id}
+              className={`menu-item ${u.id === userId ? 'active' : ''}`}
+              onClick={() => {
+                switchUser(u.id);
+                setOpen(false);
+              }}
+              data-testid={`as-${u.id}`}
+            >
               <Avatar user={u} />
-              <span className="grow"><div className="bold">{u.name}</div><div className="small muted">{u.title} · {u.team}</div></span>
-              {u.id === userId && <Check size={16} />}
+              <span className="grow">
+                <div className="bold">{u.name}</div>
+                <div className="small muted">
+                  {u.title} · {u.team}
+                </div>
+              </span>
+              {u.id === userId ? <Check size={16} /> : null}
             </button>
           ))}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
 
-function Shell({ children }: { children: ReactNode }) {
-  const [crumbs, setCrumbs] = useState<Crumb[]>([]);
-  const loc = useLocation();
-  useEffect(() => { window.scrollTo(0, 0); }, [loc.pathname]);
+function Breadcrumbs(): ReactElement {
+  const crumbs = useCrumbTrail();
+  return (
+    <nav className="crumbs">
+      {crumbs.map((c) => (
+        <span key={`${c.to ?? ''}:${c.label}`} className="row" style={{ gap: 6 }}>
+          <ChevronRight size={14} className="sep" />
+          {c.to ? (
+            <Link to={c.to}>{c.label}</Link>
+          ) : (
+            <span className="ellipsis" style={{ color: '#fff' }}>
+              {c.label}
+            </span>
+          )}
+        </span>
+      ))}
+    </nav>
+  );
+}
+
+function BrandMark(): ReactElement {
+  return (
+    <span className="brand-mark">
+      <svg width="16" height="16" viewBox="0 0 32 32">
+        <path
+          d="M7 17l6 6 12-14"
+          stroke="white"
+          strokeWidth="3.6"
+          fill="none"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
+function Shell({ children }: { children: ReactNode }): ReactElement {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new page starts at the top: the effect runs on navigation, which pathname stands for
+  }, [pathname]);
   const { userId } = useSession();
   return (
-    <CrumbCtx.Provider value={setCrumbs}>
+    <CrumbsProvider>
       <header className="topbar">
         <Link to="/" className="brand" style={{ textDecoration: 'none' }}>
-          <span className="brand-mark">
-            <svg width="16" height="16" viewBox="0 0 32 32"><path d="M7 17l6 6 12-14" stroke="white" strokeWidth="3.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          </span>
+          <BrandMark />
           {APP_NAME}
         </Link>
-        <nav className="crumbs">
-          {crumbs.map((c, i) => (
-            <span key={i} className="row" style={{ gap: 6 }}>
-              <ChevronRight size={14} className="sep" />
-              {c.to ? <Link to={c.to}>{c.label}</Link> : <span className="ellipsis" style={{ color: '#fff' }}>{c.label}</span>}
-            </span>
-          ))}
-        </nav>
+        <Breadcrumbs />
         <div className="spacer" />
         <UserSwitcher />
       </header>
       {/* re-mount pages when the acting user changes so permissions refresh */}
       <div key={userId}>{children}</div>
-    </CrumbCtx.Provider>
+    </CrumbsProvider>
   );
 }
 
-export function App() {
+function NotFound(): ReactElement {
+  return (
+    <div className="page">
+      <h1>Page not found</h1>
+      <p className="mt">
+        <Link to="/">Go home</Link>
+      </p>
+    </div>
+  );
+}
+
+export function App(): ReactElement {
   return (
     <SessionProvider>
       <ToastProvider>
@@ -104,7 +171,7 @@ export function App() {
             <Route path="/cr/:id/merge" element={<MergePage />} />
             <Route path="/cr/:id/evidence" element={<EvidencePage />} />
             <Route path="/v/:id" element={<VersionPage />} />
-            <Route path="*" element={<div className="page"><h1>Page not found</h1><p className="mt"><Link to="/">Go home</Link></p></div>} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </Shell>
       </ToastProvider>

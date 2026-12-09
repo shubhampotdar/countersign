@@ -1,10 +1,12 @@
 /**
  * Checks: small deterministic rules that run on every new version of a change
  * request, like CI on a pull request. They only see parsed models and the diff,
- * never the network, so they can run in-process (POC) or on a remote VM
- * (production, see server/checks/BoatDevCheckRunner.ts) with the same code.
+ * never the network, so the same code can run in-process or on a remote VM
+ * (see server/checks/BoatDevCheckRunner.ts).
  */
-export type FileKind = 'xlsx' | 'docx';
+import type { FileKind } from '../types';
+
+export type { FileKind };
 
 export interface CheckFinding {
   /** Human location, e.g. "Cash Flow!F12" or "Paragraph 14". */
@@ -28,7 +30,7 @@ export interface CheckInput<M = unknown, D = unknown> {
   diff: D;
 }
 
-export interface CheckDefinition<M = any, D = any> {
+export interface CheckDefinition<M, D> {
   key: string;
   name: string;
   description: string;

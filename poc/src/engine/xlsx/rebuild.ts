@@ -1,0 +1,276 @@
+/**
+ * The fallback writer: rebuild the merged workbook with ExcelJS, on top of
+ * Main's file so workbook-level parts (theme, styles, defined names, calc
+ * settings) survive. Sheets whose rows and columns did not move are updated
+ * in place (keeping conditional formatting, validation and the like); sheets
+ * with inserted or deleted rows or columns are rebuilt cell by cell, copying
+ * styles, widths and heights from wherever each row and column came from.
+ * ExcelJS drops parts it does not model (charts, pivot tables, images...), so
+ * the patch writer (patch.ts) is always tried first.
+ */
+import ExcelJS from 'exceljs';
+import { must } from '../common/must';
+import { parseRange } from './a1';
+import { loadExcel } from './parse';
+import {
+  isIdentityAxis,
+  sourceSheetName,
+  type MergePlan,
+  type Origin,
+  type PlanSheet,
+  type SourceSide,
+} from './plan';
+import {
+  cellKey,
+  type CellModel,
+  type CellValue,
+  type SheetModel,
+  type WorkbookModel,
+} from './types';
+
+export interface WriteSources {
+  main: Buffer;
+  branch?: Buffer;
+  base?: Buffer;
+}
+
+/** A model value as ExcelJS takes it: dates as Date objects, errors as error values. */
+function excelValue(
+  value: CellValue,
+): null | number | string | boolean | Date | ExcelJS.CellErrorValue {
+  if (value === null || typeof value !== 'object') return value;
+  // ExcelJS lists the common error codes; a code read from a file is written back as it was
+  if ('error' in value) return { error: value.error } as ExcelJS.CellErrorValue;
+  return new Date(value.date);
+}
+
+/** A model cell as an ExcelJS value: a formula with its cached result, or the constant. */
+export function toExcelCellValue(cell: CellModel): ExcelJS.CellValue {
+  const value = excelValue(cell.value);
+  // ExcelJS treats a null result and no result alike
+  if (cell.formula) return { formula: cell.formula, result: value ?? undefined };
+  return value;
+}
+
+/** A deep copy of plain data: ExcelJS styles and sheet settings are plain JSON. */
+function copyOf<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function cloneStyle(style: Partial<ExcelJS.Style> | undefined): Partial<ExcelJS.Style> {
+  return style ? copyOf(style) : {};
+}
+
+/**
+ * A deep copy of a sheet setting. A sheet read from a file may lack one
+ * (ExcelJS then leaves it undefined, whatever its types say), and an empty
+ * object stands in.
+ */
+function settingCopy<T extends object>(value: T | undefined): T {
+  return value ? copyOf(value) : ({} as T);
+}
+
+type StyleLookup = (key: string) => ExcelJS.Cell | undefined;
+
+/** Rewrite one worksheet in place so its values and formulas match `sheet`. */
+function updateSheetInPlace(
+  worksheet: ExcelJS.Worksheet,
+  sheet: SheetModel,
+  styleFrom: StyleLookup,
+): void {
+  // clear cells that no longer have content (keep their styling)
+  worksheet.eachRow({ includeEmpty: false }, (row, r) => {
+    row.eachCell({ includeEmpty: false }, (cell, c) => {
+      if (cell.type === ExcelJS.ValueType.Merge) return;
+      if (!sheet.cells[cellKey(r, c)]) cell.value = null;
+    });
+  });
+  for (const [key, cell] of Object.entries(sheet.cells)) {
+    const target = worksheet.getCell(cell.r, cell.c);
+    const source = styleFrom(key);
+    if (source) target.style = cloneStyle(source.style);
+    target.value = toExcelCellValue(cell);
+    if (cell.numFmt && target.numFmt !== cell.numFmt) target.numFmt = cell.numFmt;
+  }
+}
+
+/** Old position -> merged position along one axis, for the positions `side` has. */
+function positionMap(origins: Origin[], side: SourceSide): Map<number, number> {
+  const map = new Map<number, number>();
+  origins.forEach((origin, i) => {
+    const position = origin[side];
+    if (position !== undefined) map.set(position, i + 1);
+  });
+  return map;
+}
+
+/** The source workbooks of a merge, loaded with ExcelJS. */
+class Sources {
+  private constructor(private readonly workbooks: Partial<Record<SourceSide, ExcelJS.Workbook>>) {}
+
+  static async load(sources: WriteSources): Promise<Sources> {
+    return new Sources({
+      main: await loadExcel(sources.main),
+      branch: sources.branch ? await loadExcel(sources.branch) : undefined,
+      base: sources.base ? await loadExcel(sources.base) : undefined,
+    });
+  }
+
+  worksheet(side: SourceSide, name: string | undefined): ExcelJS.Worksheet | undefined {
+    return name ? this.workbooks[side]?.getWorksheet(name) : undefined;
+  }
+
+  /** The source cell a merged cell takes its style from, per the plan. */
+  styleCell(planSheet: PlanSheet, key: string): ExcelJS.Cell | undefined {
+    const source = planSheet.styleFrom[key];
+    if (!source) return undefined;
+    const worksheet = this.worksheet(source.side, sourceSheetName(planSheet, source.side));
+    return worksheet?.findCell(source.r, source.c);
+  }
+}
+
+/** The side a merged row or column takes its width or height from: Main, else the draft, else the starting point. */
+function axisSource(
+  planSheet: PlanSheet,
+  origin: Origin,
+): { side: SourceSide; position: number } | null {
+  if (origin.main !== undefined && planSheet.mainName)
+    return { side: 'main', position: origin.main };
+  if (origin.branch !== undefined && planSheet.branchName)
+    return { side: 'branch', position: origin.branch };
+  if (origin.base !== undefined && planSheet.baseName)
+    return { side: 'base', position: origin.base };
+  return null;
+}
+
+/** The cell at the same place on Main (or else the draft), for cells with no style source of their own. */
+function fallbackStyleCell(
+  sources: Sources,
+  planSheet: PlanSheet,
+  row: Origin,
+  col: Origin,
+): ExcelJS.Cell | undefined {
+  if (row.main !== undefined && col.main !== undefined && planSheet.mainName)
+    return sources.worksheet('main', planSheet.mainName)?.findCell(row.main, col.main);
+  if (row.branch !== undefined && col.branch !== undefined && planSheet.branchName)
+    return sources.worksheet('branch', planSheet.branchName)?.findCell(row.branch, col.branch);
+  return undefined;
+}
+
+/** Fill a new worksheet with a planned sheet: widths and heights, styles, values, merged ranges. */
+function rebuildSheet(
+  worksheet: ExcelJS.Worksheet,
+  template: ExcelJS.Worksheet,
+  templateSide: SourceSide,
+  planSheet: PlanSheet,
+  sheet: SheetModel,
+  sources: Sources,
+): void {
+  planSheet.cols.forEach((origin, index) => {
+    const source = axisSource(planSheet, origin);
+    if (!source) return;
+    const sourceSheet = sources.worksheet(source.side, sourceSheetName(planSheet, source.side));
+    const column = sourceSheet?.getColumn(source.position);
+    if (column?.width) worksheet.getColumn(index + 1).width = column.width;
+    if (column?.hidden) worksheet.getColumn(index + 1).hidden = true;
+  });
+  planSheet.rows.forEach((origin, index) => {
+    const source = axisSource(planSheet, origin);
+    if (!source) return;
+    const sourceSheet = sources.worksheet(source.side, sourceSheetName(planSheet, source.side));
+    const row = sourceSheet?.findRow(source.position);
+    if (row?.height) worksheet.getRow(index + 1).height = row.height;
+    if (row?.hidden) worksheet.getRow(index + 1).hidden = true;
+  });
+  // styles for every position (including empty styled cells)
+  planSheet.rows.forEach((row, rowIndex) => {
+    planSheet.cols.forEach((col, colIndex) => {
+      const key = cellKey(rowIndex + 1, colIndex + 1);
+      const styleCell =
+        sources.styleCell(planSheet, key) ?? fallbackStyleCell(sources, planSheet, row, col);
+      if (styleCell?.style && Object.keys(styleCell.style).length)
+        worksheet.getCell(rowIndex + 1, colIndex + 1).style = cloneStyle(styleCell.style);
+    });
+  });
+  for (const cell of Object.values(sheet.cells)) {
+    const target = worksheet.getCell(cell.r, cell.c);
+    target.value = toExcelCellValue(cell);
+    if (cell.numFmt) target.numFmt = cell.numFmt;
+  }
+  // merged ranges from the template, remapped
+  const rowMap = positionMap(planSheet.rows, templateSide);
+  const colMap = positionMap(planSheet.cols, templateSide);
+  for (const merge of template.model.merges ?? []) {
+    const range = parseRange(merge);
+    const r1 = rowMap.get(range.r1);
+    const r2 = rowMap.get(range.r2);
+    const c1 = colMap.get(range.c1);
+    const c2 = colMap.get(range.c2);
+    if (!r1 || !r2 || !c1 || !c2) continue;
+    if (r1 === r2 && c1 === c2) continue;
+    try {
+      worksheet.mergeCells(r1, c1, r2, c2);
+    } catch {
+      // overlaps a merge already made: keep the first
+    }
+  }
+}
+
+/** Write a merged model to .xlsx using Main's file as the template. */
+export async function writeMergedXlsx(
+  model: WorkbookModel,
+  plan: MergePlan,
+  writeSources: WriteSources,
+): Promise<Buffer> {
+  const out = await loadExcel(writeSources.main);
+  const sources = await Sources.load(writeSources);
+  const finalOrder: ExcelJS.Worksheet[] = [];
+  let rebuiltCount = 0;
+
+  plan.sheets.forEach((planSheet, i) => {
+    const sheet = model.sheets[i];
+    const inPlace =
+      planSheet.mainName !== undefined &&
+      isIdentityAxis(planSheet.rows, 'main') &&
+      isIdentityAxis(planSheet.cols, 'main');
+    if (inPlace) {
+      const worksheet = must(
+        out.getWorksheet(planSheet.mainName),
+        `Main's file has the sheet “${planSheet.mainName}”`,
+      );
+      // style only needs copying where it came from the draft
+      updateSheetInPlace(worksheet, sheet, (key) =>
+        planSheet.styleFrom[key]?.side === 'branch' ? sources.styleCell(planSheet, key) : undefined,
+      );
+      finalOrder.push(worksheet);
+      return;
+    }
+    const templateSide: SourceSide = planSheet.mainName ? 'main' : 'branch';
+    const template = must(
+      sources.worksheet(templateSide, sourceSheetName(planSheet, templateSide)),
+      `“${planSheet.name}” is rebuilt from a sheet of the ${templateSide} file`,
+    );
+    // a temporary name: the final names may still be taken by sheets about to be removed
+    const worksheet = out.addWorksheet(`__countersign_tmp_${rebuiltCount++}`, {
+      properties: settingCopy(template.properties),
+      pageSetup: settingCopy(template.pageSetup),
+      views: settingCopy(template.views),
+      headerFooter: settingCopy(template.headerFooter),
+      state: template.state,
+    });
+    rebuildSheet(worksheet, template, templateSide, planSheet, sheet, sources);
+    finalOrder.push(worksheet);
+  });
+  // remove template sheets that were rebuilt or dropped (`worksheets` is a copy)
+  for (const worksheet of out.worksheets) {
+    if (!finalOrder.includes(worksheet)) out.removeWorksheet(worksheet.id);
+  }
+  finalOrder.forEach((worksheet, i) => {
+    const finalName = plan.sheets[i].name;
+    if (worksheet.name !== finalName) worksheet.name = finalName;
+    // ExcelJS writes sheets by this internal number, which its types do not declare
+    (worksheet as ExcelJS.Worksheet & { orderNo: number }).orderNo = i + 1;
+  });
+  out.calcProperties = { ...out.calcProperties, fullCalcOnLoad: true };
+  return Buffer.from(await out.xlsx.writeBuffer());
+}

@@ -1,0 +1,273 @@
+# Architecture
+
+Countersign is one Node.js process that serves a React app and a JSON API, keeps metadata in SQLite
+and file contents in a content-addressed blob store, and does everything specific to spreadsheets or
+documents in a file engine that knows nothing about the web or the database.
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    Web["React app<br/>src/web"]
+  end
+  subgraph Server["Node.js process"]
+    API["JSON API<br/>src/server/api"]
+    WF["Workflow<br/>src/server/workflow"]
+    Cache["Model cache"]
+    Runner["Check runner"]
+    Engine["File engines<br/>src/engine"]
+  end
+  DB[("SQLite<br/>data/countersign.db")]
+  Blobs[("Blob store<br/>data/blobs")]
+
+  Web -- "fetch /api/..." --> API
+  API --> WF
+  WF --> DB
+  WF --> Blobs
+  WF --> Cache
+  WF --> Runner
+  Cache --> Engine
+  Runner --> Engine
+  WF --> Engine
+```
+
+The dependency rule is one-way: `src/web` and `src/server` import the engine, the engine imports
+neither. The server reaches the engine through `src/engine/index.ts`; the web app through
+`src/engine/browser.ts`, which exports the engine's types and the few pure functions the browser needs
+(tracing an output to the edits that moved it), so ExcelJS, JSZip and HyperFormula stay out of the
+browser bundle. `src/shared` holds the few things both sides display the same way (the app name and
+the names of the kinds of change).
+
+## Data model
+
+The vocabulary maps onto Git and GitHub on purpose, but is written for people who do not use them.
+
+| Term           | Git/GitHub analogue | What it is                                                                                               |
+| -------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
+| Workspace      | repository          | A set of files and the rules for merging into them: approvals required, checks required, the impact rule |
+| File           | a file on `main`    | One workbook (.xlsx) or document (.docx). Its _Main_ is a line of versions                               |
+| Version        | commit              | Immutable bytes, identified by SHA-256. On Main or on a draft                                            |
+| Draft          | branch              | Starts from a version of Main (its _base_); each upload or browser edit adds a version (its _head_)      |
+| Change request | pull request        | Asks to merge a draft into Main. Numbered per workspace                                                  |
+| Review         | review              | Approve or request changes, bound to the SHA-256 of the head version at that moment                      |
+| Comment        | review comment      | A thread on the request, optionally anchored to a cell or a paragraph                                    |
+| Check          | CI check            | A rule run on every new head version (no new formula errors, no formulas typed over, ...)                |
+| Merge record   | merge commit        | Every merge attempt: inputs, conflict decisions, writer used, self-check result, output impact           |
+| Key output     | (none)              | A cell the team watches (IRR, DSCR). Followed through row and column changes to every version            |
+| Event          | activity log        | Append-only record of everything that happened, shown on each page and in the evidence pack              |
+
+```mermaid
+erDiagram
+  WORKSPACE ||--o{ FILE : contains
+  FILE ||--o{ VERSION : "has (Main and drafts)"
+  FILE ||--o{ DRAFT : has
+  FILE ||--o{ KEY_OUTPUT : watches
+  DRAFT ||--o{ VERSION : "adds"
+  DRAFT ||--o| CHANGE_REQUEST : "proposed by (one open at a time)"
+  CHANGE_REQUEST ||--o{ REVIEW : receives
+  CHANGE_REQUEST ||--o{ COMMENT : has
+  CHANGE_REQUEST ||--o{ CHECK_RUN : runs
+  CHANGE_REQUEST ||--o{ MERGE : "attempts"
+  VERSION ||--o{ REVIEW : "approved as"
+  MERGE ||--o| VERSION : "creates on Main"
+```
+
+A version of Main has `draft_id = NULL`; a version on a draft has the draft's id. A merged version
+also records the request it came from (`change_request_id`) and both parents (`parent_id` is Main
+before the merge, `merge_parent_id` the draft head), the same shape as a merge commit.
+
+The tables are defined in [`src/server/db.ts`](../src/server/db.ts); one TypeScript interface per
+table is in [`src/server/rows.ts`](../src/server/rows.ts).
+
+## Storage
+
+**Metadata** is SQLite through Node's built-in `node:sqlite` (Node 22.13 or newer), so there is no
+native module to compile. The database is in `data/countersign.db` (`COUNTERSIGN_DATA` moves the
+folder). The schema has a version number; a database written by an older layout is refused with a
+message to run `npm run reset`, rather than migrated.
+
+**File contents** are stored by the SHA-256 of their bytes (`data/blobs/ab/cdef...`). The database
+only ever refers to a hash. This makes versions immutable by construction, de-duplicates identical
+uploads, and lets the evidence pack identify every file by a hash anyone can recompute. The storage
+interface ([`StorageAdapter`](../src/server/storage/StorageAdapter.ts)) has four methods (`put`,
+`get`, `has`, `size`); [`SpacefsStorage`](../src/server/storage/SpacefsStorage.ts) is an unconnected
+stub showing where a streaming object store would plug in.
+
+**Derived data** is kept apart from records. `diff_summaries` stores the counts and one-line summary
+of a diff per pair of blob hashes, so lists of requests and versions can say "4 formulas changed · 2
+rows inserted" without parsing every file; it can be deleted at any time and is rebuilt on demand.
+
+## The workflow layer
+
+[`src/server/workflow/`](../src/server/workflow) holds the rules, one concern per file, as plain
+functions of a shared core (database, blob store, check runner, record lookups, model cache):
+
+| File                 | Concern                                                                         |
+| -------------------- | ------------------------------------------------------------------------------- |
+| `records.ts`         | Typed lookups (a missing id becomes a 404) and the event log                    |
+| `model-cache.ts`     | Parsed models, alignments, diffs and merge results, cached by content hash      |
+| `files.ts`           | Workspaces, files, and the checks every upload goes through                     |
+| `drafts.ts`          | Starting drafts, adding versions (upload or browser edit), closing              |
+| `comparisons.ts`     | Diffs between versions, stored summaries, following comment anchors             |
+| `key-outputs.ts`     | Key outputs, their impact between two models, tracing moves to edits            |
+| `change-requests.ts` | Opening, reviewers, reviews, comment threads, closing and reopening             |
+| `checks.ts`          | Running checks on the head version and reading the latest results               |
+| `merge-plan.ts`      | The three-way merge as a dry run, the file it would write, formula interactions |
+| `merge-rules.ts`     | What blocks a merge: approvals, requested changes, checks, the impact rule      |
+| `merge.ts`           | Writing, self-checking and committing a merge                                   |
+| `history.ts`         | Locking and naming versions, "what changed since", "who last changed this"      |
+| `copies.ts`          | Stamping downloads, placing a returned copy, turning it into a draft            |
+
+`Workflow` in `index.ts` builds the core once and exposes these operations as methods; the API
+routes, the seed scripts and the tests all go through it.
+
+### From upload to merge
+
+```mermaid
+sequenceDiagram
+  actor Author
+  actor Reviewer
+  participant API
+  participant Workflow
+  participant Engine
+  participant Store as SQLite + blobs
+
+  Author->>API: POST /drafts/:id/versions (file)
+  API->>Workflow: addDraftVersion
+  Workflow->>Engine: parse (refuse unreadable files)
+  Workflow->>Store: put blob, insert version, move draft head
+  Note over Workflow: if the draft has an open request:<br/>dismiss approvals of older versions, run checks
+
+  Author->>API: POST /drafts/:id/change-request
+  Workflow->>Engine: run checks on base -> head
+  Reviewer->>API: POST /change-requests/:id/reviews
+  Workflow->>Store: review bound to the head's SHA-256
+
+  Author->>API: POST /change-requests/:id/merge (conflict decisions)
+  Workflow->>Workflow: blockers: approvals, changes requested, checks, impact rule
+  Workflow->>Engine: three-way merge base / Main / draft head
+  alt Main has not moved since the draft started
+    Workflow->>Store: the draft head becomes Main, byte for byte
+  else Main has moved
+    Workflow->>Engine: write merged file (patch Main's package, or rebuild)
+    Workflow->>Engine: parse the written bytes, self-check against both sides
+    alt self-check fails
+      Workflow->>Store: record refused attempt, Main unchanged (409)
+    end
+  end
+  Workflow->>Store: new Main version, merge record, events
+  Workflow->>Workflow: move key outputs onto the new Main version
+```
+
+Rules worth knowing:
+
+- **Uploads are checked before they are stored**: the name must be `.xlsx` or `.docx` and match the
+  file's kind, the bytes must start like a zip archive (which rules out old binary Office files and
+  password-protected files), and the engine must be able to parse them. The upload limit is 100 MB.
+- **An approval is of bytes, not of a request.** Each review stores the SHA-256 of the head version it
+  saw. With _dismiss stale approvals_ on (the default), a new version dismisses earlier approvals.
+- **The author cannot approve their own request**, and the impact rule names one approver for large
+  moves in a percentage key output (for example, more than 50 bps in levered IRR needs the managing
+  partner).
+- **A merge proves itself before Main moves.** The written file is parsed again and compared with both
+  sides; any difference that neither side made, or any change of either side that is missing, refuses
+  the merge and is kept as a refused attempt in the merge record. See
+  [how the diff works](how-the-diff-works.md) for what is compared.
+
+## The API
+
+[`src/server/api/`](../src/server/api) has one module per record type (`workspaces.ts`, `files.ts`,
+`drafts.ts`, `versions.ts`, `change-requests.ts`). Every value a route reads from the URL or the body
+goes through a reader in [`http.ts`](../src/server/api/http.ts), which returns it in the type the
+workflow expects or answers 400 with what was wrong. Every failure under `/api` is JSON,
+`{ "error": "..." }` plus details where the client needs them (the blockers that stopped a merge,
+the conflicts still undecided); unexpected errors are logged and answered with a generic message.
+
+There is no authentication. The web app sends the person picked in its header as `x-user-id`, and
+the server acts as that person. This is a demo convenience, listed in [limitations](limitations.md).
+
+## Caching
+
+On a laptop, parsing the largest demo workbook (12 sheets, 4,622 cells) takes 25 to 50 ms and
+diffing two versions of it about 180 ms; production models are tens of times larger, and one change
+request page needs the same three or four models, their alignment, the diff and the merge several
+times.
+[`ModelCache`](../src/server/workflow/model-cache.ts) keeps parsed models by blob hash (up to 200) and
+results such as diffs, merges and written merge files by a key that names every input (up to 300).
+Because every key is a content hash, an entry is never stale; the limits only bound memory. On start
+the server prepares every open change request in the background so the first visit is fast.
+
+## Copies that leave and come back
+
+Files are emailed to lenders and counterparties and come back edited.
+[`copies.ts`](../src/server/workflow/copies.ts) handles both directions. Every download is stamped
+with the version it came from (file, version, label, the SHA-256 of the stored bytes, who downloaded
+it and when), in a custom document property (`docProps/custom.xml`, written by
+[`engine/stamp.ts`](../src/engine/stamp.ts)). An uploaded copy is placed on the version its stamp
+names, but only if that version belongs to this file and still has the same bytes. Without a valid
+stamp, the copy is compared with every stored version of the file and placed on the most similar one,
+and the page says it is a guess and how similar. Either way it can be opened as a draft from that
+version, so the change request shows only what changed in the copy, not what Main did since.
+
+![A returned lease recognised from its stamp, ready to open as a draft from the version that was sent](images/returned-copy.png)
+
+## The evidence pack
+
+[`evidence.ts`](../src/server/evidence.ts) assembles, for one change request, the record an auditor or
+model validator asks for: the reason, the base, head and merged files by SHA-256, every input and
+formula change (or paragraph change), the impact on key outputs and which rule it triggered, who
+authored and who approved which exact version, the checks, each conflict and its decision, the
+self-check, and the audit trail. Everything in it comes from stored records and stored files. It is
+served as a printable page (`/cr/:id/evidence`) and as JSON (`GET /api/change-requests/:id/evidence`).
+
+![The evidence pack of a merged change request](images/evidence-pack.png)
+
+## Checks
+
+A check is a pure function from (base model, head model, diff) to passed, failed or neutral with
+findings ([`src/engine/checks`](../src/engine/checks)). Workbooks have three: no new formula errors,
+no formulas replaced by typed numbers, balance checks equal zero. Documents have two: no unfilled
+placeholders, section references are valid. A [`CheckRunner`](../src/server/checks/CheckRunner.ts)
+decides where they run: in-process here;
+[`BoatDevCheckRunner`](../src/server/checks/BoatDevCheckRunner.ts) is an unconnected stub for running
+them on throw-away VMs, where heavier checks (recalculating in real Excel, customer-written rules)
+would belong.
+
+## The web app
+
+React 19 with React Router. Most pages load from one API endpoint that returns everything they show
+(the change request page adds a second for the diff, the merge page one per set of decisions). The
+routes are stable and linked from the README:
+
+| Route                               | Page                                                   |
+| ----------------------------------- | ------------------------------------------------------ |
+| `/`                                 | Workspaces, and one example request per kind of change |
+| `/compare`                          | Compare two files without storing them                 |
+| `/w/:id`                            | A workspace: files, change requests, activity, rules   |
+| `/f/:id`, `/f/:id/since/:vid`       | A file: Main, history, drafts; "what changed since"    |
+| `/d/:id`, `/d/:id/edit`             | A draft; the in-browser editor                         |
+| `/cr/:id`, `/cr/:id/changes`        | A change request: conversation, and the diff           |
+| `/cr/:id/merge`, `/cr/:id/evidence` | Conflict resolution; the evidence pack                 |
+| `/v/:id`                            | One version, read-only                                 |
+
+The diff views render the engine's models and diffs directly: a sheet grid with every changed cell
+coloured by kind, and an inline or side-by-side redline for documents.
+
+## Project layout
+
+```text
+src/engine/        file engines: parse, diff, merge, write, recalculate, checks (no web, no database)
+  xlsx/            workbooks
+  docx/            documents
+  common/          alignment and helpers both engines use
+  checks/          check definitions
+src/server/        Express server
+  api/             routes and request readers
+  workflow/        the rules: drafts, change requests, reviews, merge, history
+  checks/          where checks run
+  storage/         where file contents live
+src/web/           React app (pages, components)
+src/shared/        names both sides display
+scripts/           seed data, start, the browser test suite
+tests/             unit and integration tests (Vitest)
+vercel/            entry point for the hosted demo
+```

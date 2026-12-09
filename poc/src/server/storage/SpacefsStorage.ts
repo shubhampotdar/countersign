@@ -28,9 +28,17 @@ export interface SpacefsConfig {
 
 export class SpacefsStorage implements StorageAdapter {
   readonly name = 'spacefs (not connected)';
-  constructor(private readonly config: SpacefsConfig) {}
-  async put(_data: Buffer): Promise<string> { throw new Error('SpacefsStorage is a stub in this POC'); }
-  async get(_hash: string): Promise<Buffer> { throw new Error('SpacefsStorage is a stub in this POC'); }
-  async has(_hash: string): Promise<boolean> { throw new Error('SpacefsStorage is a stub in this POC'); }
-  async size(_hash: string): Promise<number> { throw new Error('SpacefsStorage is a stub in this POC'); }
+  constructor(readonly config: SpacefsConfig) {}
+  async put(_data: Buffer): Promise<string> {
+    throw new Error('SpacefsStorage is a stub in this POC');
+  }
+  async get(_hash: string): Promise<Buffer> {
+    throw new Error('SpacefsStorage is a stub in this POC');
+  }
+  async has(_hash: string): Promise<boolean> {
+    throw new Error('SpacefsStorage is a stub in this POC');
+  }
+  async size(_hash: string): Promise<number> {
+    throw new Error('SpacefsStorage is a stub in this POC');
+  }
 }

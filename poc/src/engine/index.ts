@@ -1,135 +1,116 @@
 /**
- * One interface per file type, so the workflow layer (drafts, change requests,
- * review, merge) does not care whether it is handling a workbook or a document.
+ * The engine's public surface for Node code (the server, the seed and test
+ * scripts). Everything here is independent of the workflow: it reads, compares,
+ * merges and writes workbooks and documents, and never touches the database.
+ *
+ * Browser code imports `./browser` instead, which exposes only types and pure
+ * functions, so the web bundle does not pull in ExcelJS, JSZip or HyperFormula.
  */
-import type { CheckDefinition, FileKind } from './checks/types';
-import { xlsxChecks } from './checks/xlsx-checks';
-import { parseXlsx } from './xlsx/parse';
-import { buildDiffContext, diffWorkbooks, type WorkbookDiff } from './xlsx/diff';
-import { mergeWorkbooks, type MergeConflict, type Resolutions } from './xlsx/merge';
-import { writeXlsxTiered } from './xlsx/write';
-import { selfCheckXlsx } from './xlsx/selfcheck';
-import { findInteractions, type Interaction, type Pos } from './xlsx/deps';
-export type { Interaction, Pos };
-import type { WorkbookModel } from './xlsx/types';
-import { toA1 } from './xlsx/a1';
 import { bagSimilarity } from './common/align';
+import { normText } from './docx/diff';
+import { docxEngine } from './docx/engine';
+import type { DocModel } from './docx/parse';
+import type { AnyModel, FileEngine, FileKind } from './types';
+import { xlsxEngine } from './xlsx/engine';
+import type { WorkbookModel } from './xlsx/types';
 
-export type { FileKind, MergeConflict, Resolutions };
+export * from './types';
+export { docxEngine } from './docx/engine';
+export { xlsxEngine } from './xlsx/engine';
 
-export interface Anchor {
-  /** xlsx */
-  sheet?: string; r?: number; c?: number; addr?: string;
-  /** docx: block (paragraph) index, 0-based */
-  block?: number;
-  /** short excerpt to display when the anchor cannot be mapped */
-  excerpt?: string;
+// workbooks
+export { colToLetters, parseA1, toA1 } from './xlsx/a1';
+export { cone, dependents, posKey, type Interaction } from './xlsx/deps';
+export {
+  buildDiffContext,
+  diffWorkbooks,
+  type AxisEntry,
+  type DiffContext,
+  type SheetDiff,
+  type StructuralChange,
+  type WorkbookDiff,
+} from './xlsx/diff';
+export type { CellChange } from './xlsx/classify';
+export type { ChangeRun } from './xlsx/runs';
+export {
+  mapOutputAnchors,
+  outputImpact,
+  type OutputAnchor,
+  type OutputImpact,
+} from './xlsx/outputs';
+export { parseXlsx } from './xlsx/parse';
+export { driversOf, editsOf, outputsFed, traceOutputs, type DriverRef } from './xlsx/trace';
+export {
+  cellKey,
+  type CellModel,
+  type CellValue,
+  type Pos,
+  type SheetModel,
+  type WorkbookModel,
+} from './xlsx/types';
+export { applyEdits, applyEditsDetailed, recalcXlsx, type CellEdit } from './xlsx/write';
+
+// documents
+export { diffDocs, type BlockDiff, type DocDiff, type Segment } from './docx/diff';
+export { parseDocx, type DocBlock, type DocModel } from './docx/parse';
+export { redlineDocx } from './docx/redline';
+export { applyParagraphEdits, type ParagraphEdit } from './docx/write';
+
+// packaging and checks
+export { readStamp, stampPackage, type Stamp } from './stamp';
+export type { CheckDefinition, CheckFinding, CheckInput, CheckOutcome } from './checks/types';
+
+const engines: { [K in FileKind]: FileEngine<K> } = { xlsx: xlsxEngine, docx: docxEngine };
+
+export function engineFor<K extends FileKind>(kind: K): FileEngine<K> {
+  return engines[kind];
 }
 
-export interface EngineMergeResult {
-  /** merged model (values recalculated for workbooks) */
-  model: any;
-  conflicts: MergeConflict[];
-  unresolved: MergeConflict[];
-  stats: Record<string, number>;
-  write(sources: { base: Buffer; main: Buffer; branch: Buffer }): Promise<WriteOutcome>;
-  /** non-blocking: changes on one side that feed cells the other side changed (workbooks only) */
-  interactions?: () => Interaction[];
-  /** cells each side changed, in merged coordinates (workbooks only) */
-  changedBy?: { main: Pos[]; branch: Pos[] };
-  /** verify a written file: re-diff it against both sides (see selfcheck.ts) */
-  selfCheck(written: any): SelfCheckResult;
-}
-
-export interface WriteOutcome {
-  buffer: Buffer;
-  writer: 'patch' | 'rebuild';
-  notices: string[];
-  reason?: string;
-}
-
-export interface SelfCheckResult {
-  ok: boolean;
-  /** changes from each side confirmed present in the merged file */
-  confirmed: { fromMain: number; fromDraft: number; decisions: number };
-  /** every discrepancy found; empty when ok */
-  residue: string[];
-}
-
-export interface FileEngine<M = any, D extends { summary: string } = any> {
-  kind: FileKind;
-  label: string;
-  mime: string;
-  parse(buf: Buffer): Promise<M>;
-  diff(a: M, b: M): D;
-  merge(base: M, main: M, branch: M, resolutions: Resolutions): EngineMergeResult;
-  checks: CheckDefinition<M, D>[];
-  /** Follow an anchor from one version to a later one; null if it was deleted. */
-  mapAnchor(from: M, to: M, anchor: Anchor): Anchor | null;
-}
-
-export const xlsxEngine: FileEngine<WorkbookModel, WorkbookDiff> = {
-  kind: 'xlsx',
-  label: 'Excel workbook',
-  mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  parse: parseXlsx,
-  diff: (a, b) => diffWorkbooks(a, b),
-  merge(base, main, branch, resolutions) {
-    const r = mergeWorkbooks(base, main, branch, resolutions);
-    return {
-      model: r.model,
-      conflicts: r.conflicts,
-      unresolved: r.unresolved,
-      stats: r.stats,
-      write: (src) => writeXlsxTiered(r.model, r.plan, src, main),
-      selfCheck: (written) => selfCheckXlsx(base, main, branch, written, r.conflicts),
-      interactions: () => findInteractions(r.model, r.changedBy),
-      changedBy: r.changedBy,
-    };
-  },
-  checks: xlsxChecks,
-  mapAnchor(from, to, anchor) {
-    if (!anchor.sheet || !anchor.r || !anchor.c) return anchor;
-    const ctx = buildDiffContext(from, to);
-    const tr = ctx.transforms.get(anchor.sheet.toLowerCase());
-    if (!tr || !tr.newName) return null;
-    const r = tr.rows.get(anchor.r), c = tr.cols.get(anchor.c);
-    if (!r || !c) return null;
-    return { ...anchor, sheet: tr.newName, r, c, addr: toA1(r, c) };
-  },
-};
-
-const engines: Partial<Record<FileKind, FileEngine>> = { xlsx: xlsxEngine };
-
-/** How alike two versions are (0..1), used to place an unstamped copy. */
-export function contentSimilarity(kind: FileKind, a: any, b: any): number {
-  if (kind === 'xlsx') {
-    const keys = (m: WorkbookModel) => {
-      const out = new Map<string, string>();
-      for (const s of m.sheets) for (const c of Object.values(s.cells)) out.set(`${s.name}|${c.r}|${c.c}`, c.formula ? `=${c.formula}` : JSON.stringify(c.value));
-      return out;
-    };
-    const ka = keys(a), kb = keys(b);
-    let same = 0;
-    for (const [k, v] of ka) if (kb.get(k) === v) same++;
-    const union = new Set([...ka.keys(), ...kb.keys()]).size;
-    return union ? same / union : 1;
-  }
-  const words = (m: any) => m.blocks.map((x: any) => x.text.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  return bagSimilarity(words(a), words(b));
-}
-
-export function registerEngine(e: FileEngine) {
-  engines[e.kind] = e;
-}
-
-export function engineFor(kind: FileKind): FileEngine {
-  const e = engines[kind];
-  if (!e) throw new Error(`No engine for ${kind}`);
-  return e;
-}
-
+/** The kind of file a name refers to, from its extension; null when it is neither. */
 export function kindFromName(name: string): FileKind | null {
   const ext = name.toLowerCase().split('.').pop();
-  return ext === 'xlsx' || ext === 'xlsm' ? 'xlsx' : ext === 'docx' ? 'docx' : null;
+  if (ext === 'xlsx' || ext === 'xlsm') return 'xlsx';
+  if (ext === 'docx') return 'docx';
+  return null;
+}
+
+/**
+ * How alike two versions of a file are, from 0 to 1: the share of cells with
+ * the same content at the same place, or of paragraphs with the same words.
+ * Used to guess which version a copy without a version stamp came from.
+ */
+export function contentSimilarity(a: AnyModel, b: AnyModel): number {
+  if ('sheets' in a && 'sheets' in b) return cellSimilarity(a, b);
+  if ('blocks' in a && 'blocks' in b) return paragraphSimilarity(a, b);
+  return 0;
+}
+
+/** Each cell's content (its formula, or its value as JSON) by sheet and position. */
+function cellContents(model: WorkbookModel): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const sheet of model.sheets) {
+    for (const cell of Object.values(sheet.cells)) {
+      const content = cell.formula ? `=${cell.formula}` : JSON.stringify(cell.value);
+      out.set(`${sheet.name}|${cell.r}|${cell.c}`, content);
+    }
+  }
+  return out;
+}
+
+function cellSimilarity(a: WorkbookModel, b: WorkbookModel): number {
+  const before = cellContents(a);
+  const after = cellContents(b);
+  let same = 0;
+  for (const [key, content] of before) if (after.get(key) === content) same++;
+  const union = new Set([...before.keys(), ...after.keys()]).size;
+  return union ? same / union : 1;
+}
+
+/** The text of each non-empty paragraph, whitespace collapsed. */
+function paragraphTexts(model: DocModel): string[] {
+  return model.blocks.map((block) => normText(block.text)).filter(Boolean);
+}
+
+function paragraphSimilarity(a: DocModel, b: DocModel): number {
+  return bagSimilarity(paragraphTexts(a), paragraphTexts(b));
 }

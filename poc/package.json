@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Countersign (codename) - change requests, review and merge for Excel workbooks and Word documents",
+  "description": "Change requests, review and three-way merge for Excel workbooks and Word documents",
   "scripts": {
     "start": "tsx scripts/start.ts",
     "dev": "tsx scripts/dev.ts",
@@ -13,6 +13,10 @@
     "server": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/server/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
+    "lint": "oxlint --deny-warnings",
+    "format": "prettier . --write --ignore-path ../.prettierignore --ignore-path .gitignore",
+    "format:check": "prettier . --check --ignore-path ../.prettierignore --ignore-path .gitignore",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
     "e2e": "tsx scripts/e2e.ts"
   },
   "engines": {
@@ -41,6 +45,8 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "1.94.0",
+    "prettier": "3.10.1",
     "puppeteer-core": "^25.19.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

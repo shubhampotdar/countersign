@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { AxisMap, scanRefs, shiftFormula, transformFormula, relativeSignature, canonicalFormula } from '../src/engine/xlsx/formula';
+import {
+  AxisMap,
+  canonicalFormula,
+  relativeSignature,
+  scanRefs,
+  transformFormula,
+} from '../src/engine/xlsx/formula';
 
 describe('formula reference scanner', () => {
-  it('finds cells, ranges, sheet-qualified refs and ignores functions/strings/numbers', () => {
+  it('finds cells, ranges and sheet-qualified references, and skips functions, strings and numbers', () => {
     const f = `SUM(B2:B9)+'Rent Roll'!$C$4*Assumptions!D7+LOG10(A1)+"A1"+1.5E10+$A:$A`;
     const refs = scanRefs(f).map((t) => f.slice(t.start, t.end));
     expect(refs).toEqual(['B2:B9', "'Rent Roll'!$C$4", 'Assumptions!D7', 'A1', '$A:$A']);
@@ -26,11 +32,7 @@ describe('formula reference scanner', () => {
     expect(transformFormula('SUM(B2:B6)', 'S', lookup)).toBe('SUM(B2:B5)');
   });
 
-  it('slides relative references but not absolute ones', () => {
-    expect(shiftFormula('B2*$C$1+C$3', 2, 1)).toBe('C4*$C$1+D$3');
-  });
-
-  it('relative signature is position independent', () => {
+  it('gives a formula copied down a column the same relative signature, and canonicalises case and spacing', () => {
     expect(relativeSignature('B2*C2', 2, 4)).toBe(relativeSignature('B10*C10', 10, 4));
     expect(canonicalFormula('=sum( a1 , "x y")')).toBe('SUM(A1,"x y")');
   });

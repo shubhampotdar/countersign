@@ -1,0 +1,199 @@
+/**
+ * A change request: header (title, status, what it merges, review actions),
+ * the Conversation and Changes tabs, and the review modal. Each tab, the
+ * merge box and the review modal have their own module in this folder.
+ */
+import { useState, type ReactElement } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import {
+  Check,
+  CheckCircle2,
+  Download,
+  FileCheck2,
+  FileDiff,
+  GitBranch,
+  MessageSquare,
+  XCircle,
+} from 'lucide-react';
+import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api-types';
+import { T } from '../../../shared/glossary';
+import { useApi } from '../../api';
+import { KindChips } from '../../components/Kinds';
+import { ErrorBox, FileIcon, Loading, Person, StatusPill } from '../../components/ui';
+import { useCrumbs } from '../../crumbs';
+import { plural } from '../../format';
+import { useSession } from '../../session';
+import { ChangesTab } from './ChangesTab';
+import { ConversationTab } from './ConversationTab';
+import { changeCount } from './counts';
+import { ReviewModal, type ReviewState } from './ReviewModal';
+
+export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }): ReactElement {
+  const { id } = useParams();
+  const { data, error, reload } = useApi<ChangeRequestPageData>(`/change-requests/${id}`);
+  const { userId } = useSession();
+  const [reviewing, setReviewing] = useState<ReviewState | null>(null);
+  useCrumbs(
+    data
+      ? [
+          { label: data.workspace.name, to: `/w/${data.workspace.id}` },
+          { label: data.file.name, to: `/f/${data.file.id}` },
+          { label: `${T.changeRequest} #${data.cr.number}` },
+        ]
+      : null,
+  );
+  if (error) {
+    return (
+      <div className="page">
+        <ErrorBox error={error} />
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div className="page">
+        <Loading />
+      </div>
+    );
+  }
+  const { cr } = data;
+  const isAuthor = cr.author_id === userId;
+  // the person looking has approved the version under review: show that instead of offering Approve again
+  const myApproval = data.reviewers.find(
+    (r) => r.user_id === userId && r.state === 'approved' && !r.stale,
+  );
+  const reviewDone = (): void => {
+    setReviewing(null);
+    reload();
+  };
+  return (
+    <div className={`page ${tab === 'changes' ? 'wide' : ''}`}>
+      <div className="ph" style={{ marginBottom: 12 }}>
+        <Header data={data} />
+        <div className="actions">
+          {data.file.kind === 'docx' ? (
+            <a
+              className="btn"
+              href={`/api/change-requests/${cr.id}/redline`}
+              data-testid="redline-button"
+              title="Word document with these changes as tracked changes"
+            >
+              <Download size={15} /> Redline (.docx)
+            </a>
+          ) : null}
+          <Link className="btn" to={`/cr/${cr.id}/evidence`} data-testid="evidence-button">
+            <FileCheck2 size={15} /> Evidence pack
+          </Link>
+        </div>
+        {cr.status === 'open' && !isAuthor ? (
+          <ReviewActions myApproval={myApproval} onReview={setReviewing} />
+        ) : null}
+      </div>
+      <div className="tabs">
+        <Link to={`/cr/${cr.id}`} className={`tab ${tab === 'conversation' ? 'active' : ''}`}>
+          <MessageSquare size={15} /> Conversation{' '}
+          <span className="count">{data.threads.length}</span>
+        </Link>
+        <Link
+          to={`/cr/${cr.id}/changes`}
+          className={`tab ${tab === 'changes' ? 'active' : ''}`}
+          data-testid="tab-changes"
+        >
+          <FileDiff size={15} /> Changes <span className="count">{changeCount(data.counts)}</span>
+        </Link>
+        <span className="grow" />
+        <span
+          className="small muted ellipsis"
+          style={{ alignSelf: 'center', maxWidth: '55%' }}
+          title={data.summary}
+        >
+          {data.summary}
+        </span>
+      </div>
+      {tab === 'conversation' ? (
+        <ConversationTab data={data} reload={reload} isAuthor={isAuthor} />
+      ) : (
+        <ChangesTab data={data} reload={reload} />
+      )}
+      {reviewing ? (
+        <ReviewModal
+          crId={cr.id}
+          initial={reviewing}
+          onClose={() => setReviewing(null)}
+          onDone={reviewDone}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function Header({ data }: { data: ChangeRequestPageData }): ReactElement {
+  const { cr } = data;
+  return (
+    <div className="grow" style={{ minWidth: 0 }}>
+      <div className="title-row">
+        <h1 data-testid="cr-title-h">
+          {cr.title} <span className="cr-num">#{cr.number}</span>
+        </h1>
+      </div>
+      <div className="sub">
+        <StatusPill status={cr.status} />
+        <span>
+          <Person id={cr.author_id} withAvatar={false} />{' '}
+          {cr.status === 'merged' ? 'merged' : 'wants to merge'}{' '}
+          {plural(data.versions.length, 'version')} from the draft{' '}
+          <Link to={`/d/${data.draft.id}`}>
+            <GitBranch size={12} /> {data.draft.name}
+          </Link>{' '}
+          into <span className="tag main">{T.main}</span> of
+        </span>
+        <Link to={`/f/${data.file.id}`} className="row" style={{ gap: 5 }}>
+          <FileIcon kind={data.file.kind} small /> {data.file.name}
+        </Link>
+      </div>
+      <div className="cr-kinds">
+        <KindChips kind={data.file.kind} counts={data.counts} testId="cr-kinds" />
+      </div>
+    </div>
+  );
+}
+
+function ReviewActions({
+  myApproval,
+  onReview,
+}: {
+  myApproval: ReviewerState | undefined;
+  onReview: (state: ReviewState) => void;
+}): ReactElement {
+  return (
+    <div className="actions" style={{ marginLeft: 0 }}>
+      <button
+        type="button"
+        className="btn"
+        onClick={() => onReview('changes_requested')}
+        data-testid="request-changes"
+      >
+        <XCircle size={15} /> {T.requestChanges}
+      </button>
+      {myApproval ? (
+        <span
+          className="you-approved"
+          data-testid="you-approved"
+          title={`Your approval covers draft version ${myApproval.version_number}`}
+        >
+          <CheckCircle2 size={15} /> You approved
+          {myApproval.version_number ? ` version ${myApproval.version_number}` : ''}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="btn ok"
+          onClick={() => onReview('approved')}
+          data-testid="approve"
+        >
+          <Check size={15} /> {T.approve}
+        </button>
+      )}
+    </div>
+  );
+}

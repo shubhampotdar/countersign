@@ -1,4 +1,4 @@
-import type { CheckOutcome, FileKind } from '../../engine/checks/types';
+import type { CheckOutcome, FileKind } from '../../engine';
 
 /** A unit of work for a runner: run every applicable check on one version. */
 export interface CheckJob {

@@ -29,7 +29,12 @@ export class LocalBlobStorage implements StorageAdapter {
   }
 
   async has(hash: string): Promise<boolean> {
-    try { await stat(this.pathFor(hash)); return true; } catch { return false; }
+    try {
+      await stat(this.pathFor(hash));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async size(hash: string): Promise<number> {

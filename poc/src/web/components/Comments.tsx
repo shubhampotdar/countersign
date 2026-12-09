@@ -1,104 +1,213 @@
-import { useState } from 'react';
-import { CheckCircle2, MessageSquare, RotateCcw, Grid3x3, Pilcrow } from 'lucide-react';
-import { api } from '../api';
-import { Avatar, Time, useSession, useToast } from './ui';
+/** Comment threads on a change request: one thread with its replies, and the box to start one. */
+import { useState, type ReactElement } from 'react';
+import { CheckCircle2, Grid3x3, MessageSquare, Pilcrow, RotateCcw } from 'lucide-react';
+import type { Anchor } from '../../engine/browser';
+import type { CommentThread } from '../../shared/api-types';
+import { api, errorMessage } from '../api';
+import { useSession } from '../session';
+import { useToast } from '../toast';
+import { Avatar, Time } from './ui';
 
-export interface Thread {
-  id: number; cr_id: number; author_id: string; body: string; created_at: string;
-  anchor: { sheet?: string; r?: number; c?: number; addr?: string; block?: number; excerpt?: string } | null;
-  outdated: boolean; resolved: boolean; resolved_by: string | null;
-  replies: { id: number; author_id: string; body: string; created_at: string }[];
-}
-
-export function anchorLabel(a: Thread['anchor']): string | null {
-  if (!a) return null;
-  if (a.sheet) return `${a.sheet}!${a.addr ?? ''}`;
-  if (a.block !== undefined) return `Paragraph ${a.block + 1}`;
+/** "Cash Flow!F12" or "Paragraph 14" (blocks are counted from 1 for people). */
+function anchorLabel(anchor: Anchor | null): string | null {
+  if (!anchor) return null;
+  if (anchor.sheet) return `${anchor.sheet}!${anchor.addr ?? ''}`;
+  if (anchor.block !== undefined) return `Paragraph ${anchor.block + 1}`;
   return null;
 }
 
-export function ThreadCard({ t, onChanged, compact, onJump, canWrite = true }: { t: Thread; onChanged: () => void; compact?: boolean; onJump?: () => void; canWrite?: boolean }) {
-  const { users } = useSession();
+function ReplyBox({
+  thread,
+  compact,
+  onChanged,
+}: {
+  thread: CommentThread;
+  compact?: boolean;
+  onChanged: () => void;
+}): ReactElement {
   const toast = useToast();
   const [reply, setReply] = useState('');
   const [busy, setBusy] = useState(false);
-  const label = anchorLabel(t.anchor);
-  const send = async () => {
+  const send = async (): Promise<void> => {
     if (!reply.trim()) return;
     setBusy(true);
     try {
-      await api(`/change-requests/${t.cr_id}/comments`, { body: { body: reply, parentId: t.id } });
+      await api(`/change-requests/${thread.cr_id}/comments`, {
+        body: { body: reply, parentId: thread.id },
+      });
       setReply('');
       onChanged();
-    } catch (e) { toast('error', (e as Error).message); } finally { setBusy(false); }
+    } catch (e) {
+      toast('error', errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
   };
-  const resolve = async (resolved: boolean) => {
-    try { await api(`/comments/${t.id}/resolve`, { body: { resolved } }); onChanged(); } catch (e) { toast('error', (e as Error).message); }
+  const setResolved = async (resolved: boolean): Promise<void> => {
+    try {
+      await api(`/comments/${thread.id}/resolve`, { body: { resolved } });
+      onChanged();
+    } catch (e) {
+      toast('error', errorMessage(e));
+    }
   };
+  // in a narrow column a one-line box saves room until someone starts typing
+  const multiline = !compact || reply !== '';
   return (
-    <div className={`comment-card ${t.resolved ? 'resolved' : ''}`} data-testid="thread">
-      <div className="ch">
-        <Avatar user={users[t.author_id]} size="sm" />
-        <b>{users[t.author_id]?.name ?? t.author_id}</b>
-        <span className="muted"><Time iso={t.created_at} /></span>
-        <span className="grow" />
-        {label && (
-          <button className="tag" style={{ cursor: onJump ? 'pointer' : 'default' }} onClick={onJump} title={t.outdated ? 'This cell or paragraph no longer exists in the latest version' : 'Show in the changes view'}>
-            {t.anchor?.sheet ? <Grid3x3 size={11} /> : <Pilcrow size={11} />} {label}
-          </button>
-        )}
-        {t.outdated && <span className="tag warn">Outdated</span>}
-        {t.resolved && <span className="tag ok"><CheckCircle2 size={11} /> Resolved</span>}
-      </div>
-      <div className="cb">{t.body}</div>
-      {t.replies.map((r) => (
-        <div key={r.id} className="reply">
-          <Avatar user={users[r.author_id]} size="sm" />
-          <div className="grow">
-            <div className="small"><b>{users[r.author_id]?.name}</b> <span className="muted"><Time iso={r.created_at} /></span></div>
-            <div className="body">{r.body}</div>
-          </div>
-        </div>
-      ))}
-      {canWrite && (
-        <div className="reply" style={{ flexDirection: 'column', gap: 8 }}>
-          {!compact || reply ? (
-            <textarea className="textarea" style={{ minHeight: 56 }} placeholder="Reply…" value={reply} onChange={(e) => setReply(e.target.value)} />
-          ) : (
-            <input className="input" placeholder="Reply…" value={reply} onChange={(e) => setReply(e.target.value)} />
-          )}
-          <div className="row">
-            <button className="btn sm" onClick={() => resolve(!t.resolved)}>
-              {t.resolved ? <><RotateCcw size={13} /> Reopen</> : <><CheckCircle2 size={13} /> Resolve</>}
-            </button>
-            <span className="grow" />
-            <button className="btn sm primary" disabled={!reply.trim() || busy} onClick={send}>Reply</button>
-          </div>
-        </div>
+    <div className="reply" style={{ flexDirection: 'column', gap: 8 }}>
+      {multiline ? (
+        <textarea
+          className="textarea"
+          style={{ minHeight: 56 }}
+          placeholder="Reply…"
+          aria-label="Reply"
+          value={reply}
+          onChange={(e) => setReply(e.target.value)}
+        />
+      ) : (
+        <input
+          className="input"
+          placeholder="Reply…"
+          aria-label="Reply"
+          value={reply}
+          onChange={(e) => setReply(e.target.value)}
+        />
       )}
+      <div className="row">
+        <button type="button" className="btn sm" onClick={() => setResolved(!thread.resolved)}>
+          {thread.resolved ? <RotateCcw size={13} /> : <CheckCircle2 size={13} />}{' '}
+          {thread.resolved ? 'Reopen' : 'Resolve'}
+        </button>
+        <span className="grow" />
+        <button
+          type="button"
+          className="btn sm primary"
+          disabled={!reply.trim() || busy}
+          onClick={send}
+        >
+          Reply
+        </button>
+      </div>
     </div>
   );
 }
 
-export function NewComment({ crId, anchor, onPosted, placeholder, autoFocus }: {
-  crId: number; anchor: Thread['anchor']; onPosted: () => void; placeholder?: string; autoFocus?: boolean;
-}) {
+export function ThreadCard({
+  t: thread,
+  onChanged,
+  compact,
+  onJump,
+  canWrite = true,
+}: {
+  t: CommentThread;
+  onChanged: () => void;
+  compact?: boolean;
+  onJump?: () => void;
+  canWrite?: boolean;
+}): ReactElement {
+  const { users } = useSession();
+  const label = anchorLabel(thread.anchor);
+  const author = users[thread.author_id];
+  return (
+    <div className={`comment-card ${thread.resolved ? 'resolved' : ''}`} data-testid="thread">
+      <div className="ch">
+        <Avatar user={author} size="sm" />
+        <b>{author?.name ?? thread.author_id}</b>
+        <span className="muted">
+          <Time iso={thread.created_at} />
+        </span>
+        <span className="grow" />
+        {label ? (
+          <button
+            type="button"
+            className="tag"
+            style={{ cursor: onJump ? 'pointer' : 'default' }}
+            onClick={onJump}
+            title={
+              thread.outdated
+                ? 'This cell or paragraph no longer exists in the latest version'
+                : 'Show in the changes view'
+            }
+          >
+            {thread.anchor?.sheet ? <Grid3x3 size={11} /> : <Pilcrow size={11} />} {label}
+          </button>
+        ) : null}
+        {thread.outdated ? <span className="tag warn">Outdated</span> : null}
+        {thread.resolved ? (
+          <span className="tag ok">
+            <CheckCircle2 size={11} /> Resolved
+          </span>
+        ) : null}
+      </div>
+      <div className="cb">{thread.body}</div>
+      {thread.replies.map((r) => (
+        <div key={r.id} className="reply">
+          <Avatar user={users[r.author_id]} size="sm" />
+          <div className="grow">
+            <div className="small">
+              <b>{users[r.author_id]?.name}</b>{' '}
+              <span className="muted">
+                <Time iso={r.created_at} />
+              </span>
+            </div>
+            <div className="body">{r.body}</div>
+          </div>
+        </div>
+      ))}
+      {canWrite ? <ReplyBox thread={thread} compact={compact} onChanged={onChanged} /> : null}
+    </div>
+  );
+}
+
+export function NewComment({
+  crId,
+  anchor,
+  onPosted,
+  placeholder = 'Leave a comment…',
+}: {
+  crId: number;
+  anchor: Anchor | null;
+  onPosted: () => void;
+  placeholder?: string;
+}): ReactElement {
   const toast = useToast();
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
-  const post = async () => {
+  const post = async (): Promise<void> => {
     setBusy(true);
     try {
       await api(`/change-requests/${crId}/comments`, { body: { body, anchor } });
       setBody('');
       onPosted();
       toast('ok', 'Comment added');
-    } catch (e) { toast('error', (e as Error).message); } finally { setBusy(false); }
+    } catch (e) {
+      toast('error', errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div className="col" style={{ gap: 8 }}>
-      <textarea className="textarea" autoFocus={autoFocus} placeholder={placeholder ?? 'Leave a comment…'} value={body} onChange={(e) => setBody(e.target.value)} data-testid="new-comment" />
-      <div className="row"><span className="grow" /><button className="btn primary sm" disabled={!body.trim() || busy} onClick={post} data-testid="post-comment"><MessageSquare size={13} /> Comment</button></div>
+      <textarea
+        className="textarea"
+        placeholder={placeholder}
+        aria-label="Comment"
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+        data-testid="new-comment"
+      />
+      <div className="row">
+        <span className="grow" />
+        <button
+          type="button"
+          className="btn primary sm"
+          disabled={!body.trim() || busy}
+          onClick={post}
+          data-testid="post-comment"
+        >
+          <MessageSquare size={13} /> Comment
+        </button>
+      </div>
     </div>
   );
 }

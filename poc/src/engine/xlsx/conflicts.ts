@@ -1,0 +1,250 @@
+/**
+ * The conflicts a workbook merge can raise, as a person sees them: what each
+ * side did, in words, and the choices offered. The ids are stable across
+ * merges of the same versions, so a decision recorded once is found again.
+ */
+import type { ConflictVersion, MergeConflict } from '../types';
+import { colToLetters, toA1 } from './a1';
+import type { Side } from './plan';
+import { cellKey, isEmptyCell, type CellModel, type SheetModel } from './types';
+import { formatValue } from './values';
+
+export type Axis = 'row' | 'col';
+
+/** A row or column summary shows this many values, enough to recognise the line. */
+const LINE_SUMMARY_VALUES = 6;
+
+/** A side as the subject of a sentence. */
+function sideSubject(side: Side): string {
+  return side === 'main' ? 'Main' : 'This draft';
+}
+
+/** A side later in a sentence. */
+function sideObject(side: Side): string {
+  return side === 'main' ? 'Main' : 'this draft';
+}
+
+/** A side as the owner of edits ("Main’s edits", "the draft’s edits"). */
+function sideOwner(side: Side): string {
+  return side === 'main' ? 'Main' : 'the draft';
+}
+
+function otherSide(side: Side): Side {
+  return side === 'main' ? 'branch' : 'main';
+}
+
+/** What a conflict shows of one cell. */
+export function describeCell(cell: CellModel | undefined, address?: string): ConflictVersion {
+  const empty = isEmptyCell(cell);
+  return {
+    exists: !empty,
+    text: !cell || empty ? '(empty)' : (cell.text ?? formatValue(cell.value, cell.numFmt)),
+    formula: cell?.formula ? '=' + cell.formula : undefined,
+    address,
+  };
+}
+
+/** The first few values of a row or column, joined: how a conflict shows a whole line. */
+export function lineSummary(sheet: SheetModel, axis: Axis, index: number): string {
+  const parts: string[] = [];
+  const length = axis === 'row' ? sheet.colCount : sheet.rowCount;
+  for (let i = 1; i <= length && parts.length < LINE_SUMMARY_VALUES; i++) {
+    const cell = axis === 'row' ? sheet.cells[cellKey(index, i)] : sheet.cells[cellKey(i, index)];
+    if (cell && !isEmptyCell(cell)) parts.push(cell.text ?? formatValue(cell.value, cell.numFmt));
+  }
+  return parts.join(' · ') || '(empty)';
+}
+
+/** One side deleted a sheet the other side edited. Decisions: 'delete' or 'keep'. */
+export function sheetDeleteEditConflict(sheetName: string, deletedBy: Side): MergeConflict {
+  const keptBy = otherSide(deletedBy);
+  const version = (side: Side): ConflictVersion => ({
+    exists: side === keptBy,
+    text: side === keptBy ? 'Sheet kept and edited' : 'Sheet deleted',
+  });
+  return {
+    id: `sheet|${sheetName}`,
+    kind: 'sheet-delete-edit',
+    sheet: sheetName,
+    location: 'Whole sheet',
+    description: `${sideSubject(deletedBy)} deleted the sheet “${sheetName}”, but ${sideObject(keptBy)} changed it.`,
+    base: { exists: true, text: 'Sheet present' },
+    main: version('main'),
+    branch: version('branch'),
+    options: [
+      { key: 'delete', label: 'Delete the sheet' },
+      { key: 'keep', label: `Keep the sheet with ${sideOwner(keptBy)}’s edits` },
+    ],
+    allowCustom: false,
+  };
+}
+
+/** Both sides renamed a sheet, differently. Decisions: 'main', 'branch' or a typed name. */
+export function sheetRenameConflict(
+  baseName: string,
+  mainName: string,
+  branchName: string,
+): MergeConflict {
+  return {
+    id: `rename|${baseName}`,
+    kind: 'sheet-rename',
+    sheet: baseName,
+    location: 'Sheet name',
+    description: `Both sides renamed the sheet “${baseName}” differently.`,
+    base: { exists: true, text: baseName },
+    main: { exists: true, text: mainName },
+    branch: { exists: true, text: branchName },
+    options: [
+      { key: 'main', label: `Use “${mainName}”` },
+      { key: 'branch', label: `Use “${branchName}”` },
+    ],
+    allowCustom: true,
+  };
+}
+
+/** Both sides added a sheet with the same name and different contents. Decisions: 'main' or 'branch'. */
+export function sheetAddAddConflict(sheetName: string): MergeConflict {
+  return {
+    id: `addadd|${sheetName}`,
+    kind: 'sheet-add-add',
+    sheet: sheetName,
+    location: 'Whole sheet',
+    description: `Both sides added a sheet called “${sheetName}” with different contents.`,
+    main: { exists: true, text: 'Main’s new sheet' },
+    branch: { exists: true, text: 'Draft’s new sheet' },
+    options: [
+      { key: 'main', label: 'Keep Main’s sheet' },
+      { key: 'branch', label: 'Keep the draft’s sheet' },
+    ],
+    allowCustom: false,
+  };
+}
+
+export interface LineDeleteEdit {
+  axis: Axis;
+  /** the merged sheet's name */
+  sheetName: string;
+  base: SheetModel;
+  main: SheetModel;
+  branch: SheetModel;
+  /** 1-based position at the starting point */
+  basePosition: number;
+  /** 1-based positions on each side; 0 on the side that deleted the line */
+  mainPosition: number;
+  branchPosition: number;
+  deletedBy: Side;
+  label: string | undefined;
+}
+
+/** One side deleted a row or column the other side edited. Decisions: 'delete' or 'keep'. */
+export function lineDeleteEditConflict(line: LineDeleteEdit): MergeConflict {
+  const { axis, basePosition, deletedBy, label } = line;
+  const word = axis === 'row' ? 'row' : 'column';
+  const capitalised = axis === 'row' ? 'Row' : 'Column';
+  const where =
+    axis === 'row'
+      ? `${capitalised} ${basePosition}`
+      : `${capitalised} ${colToLetters(basePosition)}`;
+  const named = label ? ` (“${label}”)` : '';
+  const version = (sheet: SheetModel, position: number): ConflictVersion => ({
+    exists: !!position,
+    text: position ? lineSummary(sheet, axis, position) : `${capitalised} deleted`,
+  });
+  return {
+    id: `${axis}|${line.base.name}|${basePosition}`,
+    kind: axis === 'row' ? 'row-delete-edit' : 'col-delete-edit',
+    sheet: line.sheetName,
+    location: `${where} (at the starting point)`,
+    label,
+    description: `${sideSubject(deletedBy)} deleted this ${word}${named}, but ${sideObject(otherSide(deletedBy))} edited it.`,
+    base: { exists: true, text: lineSummary(line.base, axis, basePosition) },
+    main: version(line.main, line.mainPosition),
+    branch: version(line.branch, line.branchPosition),
+    options: [
+      { key: 'delete', label: `Delete the ${word}` },
+      { key: 'keep', label: `Keep the ${word} with ${sideOwner(otherSide(deletedBy))}’s edits` },
+    ],
+    allowCustom: false,
+  };
+}
+
+/** One cell on each side, and its position there. */
+export interface CellVersion {
+  cell: CellModel | undefined;
+  r: number;
+  c: number;
+}
+
+export interface CellEditEdit {
+  /** the merged sheet's name and the cell's position in it */
+  sheetName: string;
+  r: number;
+  c: number;
+  /** the starting point's sheet name, which keeps the id stable when a side renames the sheet */
+  baseSheetName: string;
+  label: string | undefined;
+  base: CellVersion;
+  main: CellVersion;
+  branch: CellVersion;
+}
+
+function describeVersion({ cell, r, c }: CellVersion): ConflictVersion {
+  return describeCell(cell, toA1(r, c));
+}
+
+/** Both sides changed a cell to different things. Decisions: 'main', 'branch', 'base' or a typed value. */
+export function cellConflict(edit: CellEditEdit): MergeConflict {
+  return {
+    id: `cell|${edit.baseSheetName}|${edit.base.r}|${edit.base.c}`,
+    kind: 'cell',
+    sheet: edit.sheetName,
+    location: toA1(edit.r, edit.c),
+    label: edit.label,
+    description: 'Both Main and this draft changed this cell to different things.',
+    base: describeVersion(edit.base),
+    main: describeVersion(edit.main),
+    branch: describeVersion(edit.branch),
+    options: [
+      { key: 'main', label: 'Keep Main' },
+      { key: 'branch', label: 'Use the draft' },
+      { key: 'base', label: 'Revert to the starting point' },
+    ],
+    allowCustom: true,
+  };
+}
+
+export interface DanglingReference {
+  side: Side;
+  /** the merged sheet's name and the cell's position in it */
+  sheetName: string;
+  r: number;
+  c: number;
+  /** the cell as it is on `side`, in that side's sheet */
+  source: CellModel;
+  sourceSheetName: string;
+  label: string | undefined;
+}
+
+/**
+ * A formula taken from one side refers to a row, column or sheet the other
+ * side deleted, so it would become #REF!. Decisions: 'accept', 'clear' or a
+ * typed value.
+ */
+export function danglingReferenceConflict(ref: DanglingReference): MergeConflict {
+  const { side, source } = ref;
+  const version = describeCell(source, toA1(source.r, source.c));
+  return {
+    id: `ref|${side}|${ref.sourceSheetName}|${source.r}|${source.c}`,
+    kind: 'cell',
+    sheet: ref.sheetName,
+    location: toA1(ref.r, ref.c),
+    label: ref.label,
+    description: `${sideSubject(side)} has a formula here that refers to cells the other side deleted, so it would break (#REF!).`,
+    ...(side === 'main' ? { main: version } : { branch: version }),
+    options: [
+      { key: 'accept', label: 'Keep it as merged (#REF!)' },
+      { key: 'clear', label: 'Clear the cell' },
+    ],
+    allowCustom: true,
+  };
+}

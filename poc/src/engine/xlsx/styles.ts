@@ -8,74 +8,115 @@
  * font, fill, border, number format and xf in Main's styles.xml and returns
  * the index there, so a formatting change from the draft survives a merge.
  */
+import { attributesOf } from '../common/xml';
 
-const attrsOf = (text: string): Record<string, string> => {
-  const out: Record<string, string> = {};
-  for (const m of text.matchAll(/([\w:.-]+)\s*=\s*"([^"]*)"/g)) out[m[1]] = m[2];
-  return out;
-};
+/** Number formats below this id are built in and mean the same in every file. */
+const FIRST_CUSTOM_NUMFMT_ID = 164;
 
-function setAttr(tag: string, name: string, value: string): string {
-  const re = new RegExp(`(\\s)${name}\\s*=\\s*"[^"]*"`);
-  if (re.test(tag)) return tag.replace(re, `$1${name}="${value}"`);
+type SectionName = 'numFmts' | 'fonts' | 'fills' | 'borders' | 'cellXfs';
+type IndexedSection = 'fonts' | 'fills' | 'borders';
+
+/** One list in styles.xml (e.g. <fonts>) and its items as XML text. */
+interface Section {
+  name: string;
+  element: string;
+  items: string[];
+}
+
+type Sections = Record<SectionName, Section>;
+
+/** Set one attribute in a start tag, adding it after the element name when it is missing. */
+function setTagAttribute(tag: string, name: string, value: string): string {
+  const pattern = new RegExp(`(\\s)${name}\\s*=\\s*"[^"]*"`);
+  if (pattern.test(tag)) return tag.replace(pattern, `$1${name}="${value}"`);
   return tag.replace(/^<(\w+)/, `<$1 ${name}="${value}"`);
 }
 
-interface Section { name: string; el: string; items: string[] }
-
-function readSection(xml: string, name: string, el: string): Section | null {
-  const m = new RegExp(`<${name}\\b[^>]*?(?:/>|>([\\s\\S]*?)</${name}>)`).exec(xml);
-  if (!m) return null;
-  const inner = m[1] ?? '';
-  const items = [...inner.matchAll(new RegExp(`<${el}\\b[^>]*?/>|<${el}\\b[^>]*?>[\\s\\S]*?</${el}>`, 'g'))].map((x) => x[0]);
-  return { name, el, items };
+/** A list and its items; null when styles.xml does not have it. */
+function readSection(xml: string, name: string, element: string): Section | null {
+  const match = new RegExp(`<${name}\\b[^>]*?(?:/>|>([\\s\\S]*?)</${name}>)`).exec(xml);
+  if (!match) return null;
+  const inner = match[1] ?? '';
+  const itemPattern = new RegExp(
+    `<${element}\\b[^>]*?/>|<${element}\\b[^>]*?>[\\s\\S]*?</${element}>`,
+    'g',
+  );
+  return { name, element, items: [...inner.matchAll(itemPattern)].map((item) => item[0]) };
 }
 
-function writeSection(xml: string, s: Section): string {
-  const body = `<${s.name} count="${s.items.length}">${s.items.join('')}</${s.name}>`;
-  const re = new RegExp(`<${s.name}\\b[^>]*?(?:/>|>[\\s\\S]*?</${s.name}>)`);
-  if (re.test(xml)) return xml.replace(re, () => body);
+function writeSection(xml: string, section: Section): string {
+  const { name, items } = section;
+  const body = `<${name} count="${items.length}">${items.join('')}</${name}>`;
+  const existing = new RegExp(`<${name}\\b[^>]*?(?:/>|>[\\s\\S]*?</${name}>)`);
+  if (existing.test(xml)) return xml.replace(existing, () => body);
   // numFmts must be the first child of styleSheet
-  return xml.replace(/(<styleSheet\b[^>]*>)/, (_m, open) => open + body);
+  return xml.replace(/(<styleSheet\b[^>]*>)/, (_match, open: string) => open + body);
+}
+
+/** A list that may be missing, as an empty one. */
+function readList(xml: string, name: SectionName, element: string): Section {
+  return readSection(xml, name, element) ?? { name, element, items: [] };
+}
+
+function readSections(xml: string): Sections {
+  return {
+    numFmts: readList(xml, 'numFmts', 'numFmt'),
+    fonts: readList(xml, 'fonts', 'font'),
+    fills: readList(xml, 'fills', 'fill'),
+    borders: readList(xml, 'borders', 'border'),
+    cellXfs: readList(xml, 'cellXfs', 'xf'),
+  };
 }
 
 export class StyleImporter {
-  private t: Record<'numFmts' | 'fonts' | 'fills' | 'borders' | 'cellXfs', Section>;
-  private s: Record<'numFmts' | 'fonts' | 'fills' | 'borders' | 'cellXfs', Section>;
-  private cellStyleXfs: number;
-  private cache = new Map<string, string | undefined>();
+  /** Main's style lists, appended to as styles are imported */
+  private readonly target: Sections;
+  /** the draft's style lists */
+  private readonly source: Sections;
+  /** number of cell style xfs in Main: an xf's xfId must stay below it */
+  private readonly cellStyleXfs: number;
+  private readonly imported = new Map<string, string | undefined>();
+  /** whether anything was added to Main's styles */
   changed = false;
 
-  constructor(private targetXml: string, sourceXml: string) {
-    const read = (xml: string) => ({
-      numFmts: readSection(xml, 'numFmts', 'numFmt') ?? { name: 'numFmts', el: 'numFmt', items: [] },
-      fonts: readSection(xml, 'fonts', 'font') ?? { name: 'fonts', el: 'font', items: [] },
-      fills: readSection(xml, 'fills', 'fill') ?? { name: 'fills', el: 'fill', items: [] },
-      borders: readSection(xml, 'borders', 'border') ?? { name: 'borders', el: 'border', items: [] },
-      cellXfs: readSection(xml, 'cellXfs', 'xf') ?? { name: 'cellXfs', el: 'xf', items: [] },
-    });
-    this.t = read(targetXml);
-    this.s = read(sourceXml);
+  constructor(
+    private readonly targetXml: string,
+    sourceXml: string,
+  ) {
+    this.target = readSections(targetXml);
+    this.source = readSections(sourceXml);
+    // a file without the list has the one implied Normal style
     this.cellStyleXfs = readSection(targetXml, 'cellStyleXfs', 'xf')?.items.length ?? 1;
   }
 
-  private findOrAdd(sec: 'fonts' | 'fills' | 'borders' | 'cellXfs', item: string): number {
-    const i = this.t[sec].items.indexOf(item);
-    if (i >= 0) return i;
-    this.t[sec].items.push(item);
+  private findOrAdd(section: IndexedSection | 'cellXfs', item: string): number {
+    const items = this.target[section].items;
+    const index = items.indexOf(item);
+    if (index >= 0) return index;
+    items.push(item);
     this.changed = true;
-    return this.t[sec].items.length - 1;
+    return items.length - 1;
   }
 
+  /** Main's id for the draft's number format `id`, adding the format to Main when it is new. */
   private numFmt(id: string | undefined): string {
-    const n = Number(id ?? 0);
-    if (n < 164) return String(n); // built-in formats share ids across files
-    const src = this.s.numFmts.items.map(attrsOf).find((a) => Number(a.numFmtId) === n);
-    if (!src) return '0';
-    const existing = this.t.numFmts.items.map(attrsOf).find((a) => a.formatCode === src.formatCode);
+    const numFmtId = Number(id ?? 0);
+    if (numFmtId < FIRST_CUSTOM_NUMFMT_ID) return String(numFmtId);
+    const source = this.source.numFmts.items
+      .map((item) => attributesOf(item))
+      .find((attributes) => Number(attributes.numFmtId) === numFmtId);
+    if (!source) return '0';
+    const existing = this.target.numFmts.items
+      .map((item) => attributesOf(item))
+      .find((attributes) => attributes.formatCode === source.formatCode);
     if (existing) return existing.numFmtId;
-    const next = Math.max(163, ...this.t.numFmts.items.map((x) => Number(attrsOf(x).numFmtId) || 0)) + 1;
-    this.t.numFmts.items.push(`<numFmt numFmtId="${next}" formatCode="${src.formatCode}"/>`);
+    const usedIds = this.target.numFmts.items.map(
+      (item) => Number(attributesOf(item).numFmtId) || 0,
+    );
+    const next = Math.max(FIRST_CUSTOM_NUMFMT_ID - 1, ...usedIds) + 1;
+    this.target.numFmts.items.push(
+      `<numFmt numFmtId="${next}" formatCode="${source.formatCode}"/>`,
+    );
     this.changed = true;
     return String(next);
   }
@@ -83,31 +124,41 @@ export class StyleImporter {
   /** Index in Main's cellXfs equivalent to the draft's style index `s` (undefined if the draft has no such style). */
   importXf(s: string | undefined): string | undefined {
     const key = s ?? '0';
-    if (this.cache.has(key)) return this.cache.get(key);
-    const xf = this.s.cellXfs.items[Number(key)];
-    if (!xf) { this.cache.set(key, undefined); return undefined; }
-    const open = /^<xf\b[^>]*?\/?>/.exec(xf)![0];
-    const a = attrsOf(open);
+    if (this.imported.has(key)) return this.imported.get(key);
+    const xf = this.source.cellXfs.items[Number(key)];
+    const open = xf ? /^<xf\b[^>]*?\/?>/.exec(xf)?.[0] : undefined;
+    if (!xf || !open) {
+      this.imported.set(key, undefined);
+      return undefined;
+    }
+    const attributes = attributesOf(open);
     let tag = open;
-    const sub = (sec: 'fonts' | 'fills' | 'borders', attr: string) => {
-      if (a[attr] === undefined) return;
-      const item = this.s[sec].items[Number(a[attr])];
-      if (item !== undefined) tag = setAttr(tag, attr, String(this.findOrAdd(sec, item)));
+    const remap = (section: IndexedSection, attribute: string): void => {
+      if (attributes[attribute] === undefined) return;
+      const item = this.source[section].items[Number(attributes[attribute])];
+      if (item !== undefined)
+        tag = setTagAttribute(tag, attribute, String(this.findOrAdd(section, item)));
     };
-    sub('fonts', 'fontId'); sub('fills', 'fillId'); sub('borders', 'borderId');
-    if (a.numFmtId !== undefined) tag = setAttr(tag, 'numFmtId', this.numFmt(a.numFmtId));
-    if (a.xfId !== undefined && Number(a.xfId) >= this.cellStyleXfs) tag = setAttr(tag, 'xfId', '0');
-    const out = String(this.findOrAdd('cellXfs', tag + xf.slice(open.length)));
-    this.cache.set(key, out);
-    return out;
+    remap('fonts', 'fontId');
+    remap('fills', 'fillId');
+    remap('borders', 'borderId');
+    if (attributes.numFmtId !== undefined)
+      tag = setTagAttribute(tag, 'numFmtId', this.numFmt(attributes.numFmtId));
+    // a named cell style Main does not have: fall back to Normal
+    if (attributes.xfId !== undefined && Number(attributes.xfId) >= this.cellStyleXfs)
+      tag = setTagAttribute(tag, 'xfId', '0');
+    const index = String(this.findOrAdd('cellXfs', tag + xf.slice(open.length)));
+    this.imported.set(key, index);
+    return index;
   }
 
+  /** Main's styles.xml with the imported styles added. */
   xml(): string {
-    let x = this.targetXml;
-    for (const sec of ['numFmts', 'fonts', 'fills', 'borders', 'cellXfs'] as const) {
-      if (sec === 'numFmts' && !this.t.numFmts.items.length) continue;
-      x = writeSection(x, this.t[sec]);
+    let xml = this.targetXml;
+    for (const name of ['numFmts', 'fonts', 'fills', 'borders', 'cellXfs'] as const) {
+      if (name === 'numFmts' && !this.target.numFmts.items.length) continue;
+      xml = writeSection(xml, this.target[name]);
     }
-    return x;
+    return xml;
   }
 }

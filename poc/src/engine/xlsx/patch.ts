@@ -9,7 +9,7 @@
  *   style index, and every address stored elsewhere in that sheet (merged
  *   cells, conditional formats, data validation, hyperlinks, autofilter,
  *   drawing anchors) plus chart series and defined names pointing at it are
- *   shifted the same way Excel would.
+ *   shifted the same way Excel would (shift-refs.ts).
  * - calcChain.xml is dropped and Excel is asked to recalculate on open.
  *
  * Anything we cannot patch safely (sheets added/removed/renamed, columns
@@ -17,13 +17,53 @@
  * restructured sheet...) returns a reason, and the caller falls back to the
  * ExcelJS rebuild, which is reported to the user.
  */
-import JSZip from 'jszip';
-import { colToLetters, lettersToCol, parseRange, toA1 } from './a1';
-import { AxisMap, refText, rewriteRefs, transformFormula, type SheetTransform } from './formula';
-import type { MergePlan, Origin, PlanSheet } from './merge';
-import { cellKey, type CellModel, type CellValue, type SheetModel, type WorkbookModel } from './types';
-import { dateToSerial, valuesEqual } from './values';
+import type JSZip from 'jszip';
+import { must } from '../common/must';
+import { escapeXml } from '../common/xml';
+import { toA1 } from './a1';
+import { AxisMap, transformFormula, type SheetTransform } from './formula';
+import {
+  folderOf,
+  openPackage,
+  partText,
+  readRels,
+  relsPathFor,
+  resolveTarget,
+  type XlsxPackage,
+} from './package';
+import { axisMapFromOrigins, isIdentityAxis, type MergePlan, type PlanSheet } from './plan';
+import {
+  cellXml,
+  findSheetData,
+  formulaInfo,
+  parseSheetData,
+  replaceSheetData,
+  rowAttributes,
+  rowXml,
+  setAttribute,
+  styleIndexAt,
+  styleIndexOf,
+  updateDimension,
+  type XmlCell,
+  type XmlRow,
+} from './sheet-xml';
+import {
+  shiftChartFormulas,
+  shiftDefinedNames,
+  shiftDrawingAnchors,
+  shiftSheetRanges,
+  type ShiftRefs,
+} from './shift-refs';
 import { StyleImporter } from './styles';
+import {
+  cellKey,
+  isEmptyCell,
+  splitCellKey,
+  type CellModel,
+  type SheetModel,
+  type WorkbookModel,
+} from './types';
+import { valuesEqual } from './values';
 
 export interface PatchResult {
   ok: true;
@@ -33,169 +73,10 @@ export interface PatchResult {
   restructured: string[];
   notices: string[];
 }
-export interface PatchRefusal { ok: false; reason: string }
-
-const REL_WORKSHEET = /\/worksheet$/;
-
-// ------------------------------------------------------------------ small XML helpers
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const unesc = (s: string) => s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&amp;/g, '&');
-
-function attrsOf(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const m of text.matchAll(/([\w:.-]+)\s*=\s*"([^"]*)"/g)) out[m[1]] = m[2];
-  return out;
+export interface PatchRefusal {
+  ok: false;
+  reason: string;
 }
-/** Set (or remove with null) one attribute in an attribute string, keeping the others in order. */
-function setAttr(text: string, name: string, value: string | null): string {
-  const re = new RegExp(`(\\s)${name.replace(/[.:]/g, '\\$&')}\\s*=\\s*"[^"]*"`);
-  if (re.test(text)) return value === null ? text.replace(re, '') : text.replace(re, `$1${name}="${value}"`);
-  return value === null ? text : `${text} ${name}="${value}"`;
-}
-
-interface XCell { r: number; c: number; attrText: string; inner: string | null; raw: string }
-interface XRow { r: number; attrText: string; cells: XCell[]; raw: string }
-
-function parseSheetData(inner: string): XRow[] | null {
-  const rows: XRow[] = [];
-  let lastRow = 0;
-  const rowRe = /<row\b([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g;
-  let consumed = 0;
-  for (const m of inner.matchAll(rowRe)) {
-    if (inner.slice(consumed, m.index).trim()) return null; // unexpected content between rows
-    consumed = m.index! + m[0].length;
-    const a = attrsOf(m[1]);
-    const r = a.r ? parseInt(a.r, 10) : lastRow + 1;
-    lastRow = r;
-    const cells: XCell[] = [];
-    let lastCol = 0;
-    if (m[3] !== undefined) {
-      let cc = 0;
-      for (const cm of m[3].matchAll(/<c\b([^>]*?)(\/>|>([\s\S]*?)<\/c>)/g)) {
-        if (m[3].slice(cc, cm.index).trim()) return null;
-        cc = cm.index! + cm[0].length;
-        const ca = attrsOf(cm[1]);
-        let c = lastCol + 1;
-        if (ca.r) {
-          const mm = /^([A-Z]+)(\d+)$/.exec(ca.r);
-          if (!mm) return null;
-          c = lettersToCol(mm[1]);
-        }
-        lastCol = c;
-        cells.push({ r, c, attrText: cm[1], inner: cm[3] ?? null, raw: cm[0] });
-      }
-      if (m[3].slice(cc).trim()) return null;
-    }
-    rows.push({ r, attrText: m[1], cells, raw: m[0] });
-  }
-  if (inner.slice(consumed).trim()) return null;
-  return rows;
-}
-
-function sharedInfo(cell: XCell): { type?: string; si?: string; ref?: string } | null {
-  if (!cell.inner) return null;
-  const m = /<f\b([^>]*)/.exec(cell.inner);
-  if (!m) return null;
-  const a = attrsOf(m[1]);
-  return { type: a.t, si: a.si, ref: a.ref };
-}
-
-function numberText(n: number): string {
-  return Number.isFinite(n) ? String(n) : '0';
-}
-
-/** XML for one cell. `keep` carries attributes to preserve (s, plus others when the formula is unchanged). */
-function cellXml(addr: string, cell: CellModel | undefined, keepAttrs: string): string {
-  let attrs = setAttr(setAttr(keepAttrs, 'r', null), 't', null);
-  attrs = ` r="${addr}"${attrs.trim() ? ' ' + attrs.trim() : ''}`;
-  if (!cell || (!cell.formula && (cell.value === null || cell.value === ''))) return `<c${attrs}/>`;
-  const v = cell.value;
-  const valueParts = (val: CellValue): { t: string | null; v: string | null } => {
-    if (val === null || val === undefined) return { t: null, v: null };
-    if (typeof val === 'number') return { t: null, v: numberText(val) };
-    if (typeof val === 'boolean') return { t: 'b', v: val ? '1' : '0' };
-    if (typeof val === 'string') return { t: cell.formula ? 'str' : 'inlineStr', v: val };
-    if ('error' in val) return { t: 'e', v: val.error };
-    return { t: null, v: numberText(dateToSerial(new Date(val.date))) };
-  };
-  const { t, v: vt } = valueParts(v);
-  const tAttr = t ? ` t="${t}"` : '';
-  if (cell.formula) {
-    return `<c${attrs}${tAttr}><f>${esc(cell.formula)}</f>${vt !== null ? `<v>${esc(vt)}</v>` : ''}</c>`;
-  }
-  if (t === 'inlineStr') return `<c${attrs}${tAttr}><is><t xml:space="preserve">${esc(vt!)}</t></is></c>`;
-  return `<c${attrs}${tAttr}><v>${esc(vt!)}</v></c>`;
-}
-
-function sameContent(a: CellModel | undefined, b: CellModel | undefined): boolean {
-  const ea = !a || (!a.formula && (a.value === null || a.value === ''));
-  const eb = !b || (!b.formula && (b.value === null || b.value === ''));
-  if (ea || eb) return ea && eb;
-  if ((a!.formula ?? '') !== (b!.formula ?? '')) return false;
-  if (typeof a!.value !== typeof b!.value) return a!.formula ? valuesEqual(a!.value, b!.value) : false;
-  return valuesEqual(a!.value, b!.value);
-}
-
-// ------------------------------------------------------------------ package
-
-interface Pkg {
-  zip: JSZip;
-  workbookPath: string;
-  sheetPaths: Map<string, string>; // sheet name -> part path
-  order: string[];
-}
-
-function resolveTarget(baseDir: string, target: string): string {
-  if (target.startsWith('/')) return target.slice(1);
-  const parts = `${baseDir}/${target}`.split('/');
-  const out: string[] = [];
-  for (const p of parts) { if (p === '..') out.pop(); else if (p && p !== '.') out.push(p); }
-  return out.join('/');
-}
-
-function relsPathFor(part: string): string {
-  const i = part.lastIndexOf('/');
-  return `${part.slice(0, i)}/_rels/${part.slice(i + 1)}.rels`;
-}
-
-async function readRels(zip: JSZip, part: string): Promise<Array<{ id: string; type: string; target: string; mode?: string }>> {
-  const xml = await zip.file(relsPathFor(part))?.async('string');
-  if (!xml) return [];
-  return [...xml.matchAll(/<Relationship\b([^>]*?)\/?>/g)].map((m) => {
-    const a = attrsOf(m[1]);
-    return { id: a.Id, type: a.Type, target: a.Target, mode: a.TargetMode };
-  });
-}
-
-async function openPackage(buf: Buffer): Promise<Pkg | null> {
-  const zip = await JSZip.loadAsync(buf);
-  const ct = await zip.file('[Content_Types].xml')?.async('string');
-  if (!ct) return null;
-  const rootRels = await zip.file('_rels/.rels')?.async('string');
-  const officeDoc = rootRels
-    ? [...rootRels.matchAll(/<Relationship\b([^>]*?)\/?>/g)].map((m) => attrsOf(m[1])).find((a) => /\/officeDocument$/.test(a.Type ?? ''))
-    : undefined;
-  const workbookPath = officeDoc ? resolveTarget('', officeDoc.Target) : 'xl/workbook.xml';
-  const wb = await zip.file(workbookPath)?.async('string');
-  if (!wb) return null;
-  const wbRels = await readRels(zip, workbookPath);
-  const dir = workbookPath.slice(0, workbookPath.lastIndexOf('/'));
-  const sheetPaths = new Map<string, string>();
-  const order: string[] = [];
-  for (const m of wb.matchAll(/<sheet\b([^>]*?)\/?>/g)) {
-    const a = attrsOf(m[1]);
-    const rid = a['r:id'] ?? Object.entries(a).find(([k]) => k.endsWith(':id'))?.[1];
-    const rel = wbRels.find((r) => r.id === rid);
-    if (!rel || !REL_WORKSHEET.test(rel.type)) return null; // chartsheets / dialog sheets: not supported here
-    const name = unesc(a.name);
-    sheetPaths.set(name, resolveTarget(dir, rel.target));
-    order.push(name);
-  }
-  return { zip, workbookPath, sheetPaths, order };
-}
-
-// ------------------------------------------------------------------ main entry
 
 export interface PatchInput {
   /** Main's original package (the template) */
@@ -209,293 +90,505 @@ export interface PatchInput {
   plan: MergePlan;
 }
 
-function identityOrigins(origins: Origin[], side: 'main'): boolean {
-  return origins.every((o, i) => o[side] === i + 1);
+/**
+ * Worksheet features whose stored addresses this writer does not shift: a
+ * sheet whose rows moved and that has one of them is left to the rebuild.
+ */
+const UNSHIFTED_FEATURES: Array<[needle: string, what: string]> = [
+  ['<tableParts', 'Excel tables'],
+  ['<legacyDrawing', 'cell comments'],
+  ['x14:conditionalFormatting', 'extended conditional formats'],
+  ['x14:dataValidation', 'extended data validation'],
+  ['sparkline', 'sparklines'],
+  ['<oleObjects', 'embedded objects'],
+  ['<controls', 'form controls'],
+];
+
+const PIVOT_CACHE_PART = /pivotCacheDefinition\d*\.xml$/;
+const CHART_PART = /^xl\/charts\/chart\d*\.xml$/;
+const CALC_CHAIN_PART = /calcChain\.xml$/;
+
+/** Style table of a package. */
+const STYLES_PART = 'xl/styles.xml';
+
+/** Compression of the written package: zlib's default, a balance of size and time. */
+const DEFLATE_LEVEL = 6;
+
+function refuse(reason: string): PatchRefusal {
+  return { ok: false, reason };
 }
 
-function originAxisMap(origins: Origin[], srcLen: number): AxisMap {
-  const map = new Array<number>(srcLen + 1).fill(0);
-  origins.forEach((o, i) => { if (o.main !== undefined && o.main <= srcLen) map[o.main] = i + 1; });
-  return new AxisMap(map, origins.length - srcLen);
+/** The first reason the plan cannot be written by patching Main's package, if there is one. */
+function planRefusal(plan: MergePlan, pkg: XlsxPackage): PatchRefusal | null {
+  if (plan.sheets.length !== pkg.order.length) return refuse('sheets were added or removed');
+  for (let i = 0; i < plan.sheets.length; i++) {
+    const planSheet = plan.sheets[i];
+    const sameSheet =
+      planSheet.kind !== 'branch' &&
+      planSheet.mainName === pkg.order[i] &&
+      planSheet.name === planSheet.mainName;
+    if (!sameSheet) return refuse('sheets were added, removed, renamed or reordered');
+    if (!isIdentityAxis(planSheet.cols, 'main'))
+      return refuse(`columns were inserted or deleted on “${planSheet.name}”`);
+  }
+  return null;
+}
+
+/**
+ * Formatting the draft changed is copied as a style index from the draft's
+ * package: as it is when both style tables are identical, otherwise imported
+ * into Main's style table.
+ */
+class DraftStyles {
+  private constructor(
+    readonly pkg: XlsxPackage | null,
+    private readonly sameTable: boolean,
+    readonly importer: StyleImporter | null,
+  ) {}
+
+  static async open(mainZip: JSZip, branch: Buffer | undefined): Promise<DraftStyles> {
+    const pkg = branch ? await openPackage(branch) : null;
+    if (!pkg) return new DraftStyles(null, false, null);
+    const mainStyles = await mainZip.file(STYLES_PART)?.async('nodebuffer');
+    const branchStyles = await pkg.zip.file(STYLES_PART)?.async('nodebuffer');
+    if (!mainStyles || !branchStyles) return new DraftStyles(pkg, false, null);
+    if (mainStyles.equals(branchStyles)) return new DraftStyles(pkg, true, null);
+    const importer = new StyleImporter(mainStyles.toString('utf8'), branchStyles.toString('utf8'));
+    return new DraftStyles(pkg, false, importer);
+  }
+
+  /** The draft's cells of one sheet by key, when their styles can be copied at all. */
+  async cellsOf(sheetName: string | undefined): Promise<Map<string, XmlCell>> {
+    const cells = new Map<string, XmlCell>();
+    const path = this.pkg && sheetName ? this.pkg.sheetPaths.get(sheetName) : undefined;
+    if (!this.pkg || !path || !(this.sameTable || this.importer)) return cells;
+    const span = findSheetData(await partText(this.pkg.zip, path));
+    for (const row of (span ? parseSheetData(span.inner) : null) ?? [])
+      for (const cell of row.cells) cells.set(cellKey(cell.r, cell.c), cell);
+    return cells;
+  }
+
+  /** The style index to write in Main's package for a draft cell with this attribute text. */
+  styleIndex(attrText: string): string | undefined {
+    const index = styleIndexOf(attrText);
+    if (this.sameTable) return index;
+    return this.importer?.importXf(index);
+  }
+}
+
+/** Everything needed to write the <sheetData> of one sheet. */
+interface SheetPatch {
+  planSheet: PlanSheet;
+  /** Main's rows as stored in its package */
+  rows: XmlRow[];
+  mainSheet: SheetModel;
+  result: SheetModel;
+  draftCells: Map<string, XmlCell>;
+  draftStyles: DraftStyles;
+  /** cells whose draft formatting could not be copied */
+  skippedStyles: number;
+}
+
+/** A cell to rewrite in place: its content in the result, and a new style index when one applies. */
+interface WantedCell {
+  cell: CellModel | undefined;
+  styleAttr?: string;
+}
+
+type WantedCells = Map<number, Map<number, WantedCell>>;
+
+function isWanted(wanted: WantedCells, r: number, c: number): boolean {
+  return wanted.get(r)?.has(c) ?? false;
+}
+
+function want(wanted: WantedCells, r: number, c: number, cell: WantedCell): void {
+  let row = wanted.get(r);
+  if (!row) {
+    row = new Map();
+    wanted.set(r, row);
+  }
+  row.set(c, cell);
+}
+
+/** Whether the merged cell needs rewriting at all (a different cached type alone does not count for a constant). */
+function sameCellContent(before: CellModel | undefined, after: CellModel | undefined): boolean {
+  const beforeEmpty = isEmptyCell(before);
+  const afterEmpty = isEmptyCell(after);
+  if (beforeEmpty || afterEmpty || !before || !after) return beforeEmpty && afterEmpty;
+  if ((before.formula ?? '') !== (after.formula ?? '')) return false;
+  if (typeof before.value !== typeof after.value)
+    return before.formula ? valuesEqual(before.value, after.value) : false;
+  return valuesEqual(before.value, after.value);
+}
+
+function formatChanged(before: CellModel | undefined, after: CellModel | undefined): boolean {
+  return (
+    (after?.numFmt ?? '') !== (before?.numFmt ?? '') ||
+    (after?.styleKey ?? '') !== (before?.styleKey ?? '')
+  );
+}
+
+/** The cells of a sheet whose rows did not move that differ from Main's, by row and column. */
+function wantedCells(sheet: SheetPatch): WantedCells {
+  const wanted: WantedCells = new Map();
+  const { mainSheet, result, planSheet } = sheet;
+  const keys = new Set([...Object.keys(mainSheet.cells), ...Object.keys(result.cells)]);
+  for (const key of keys) {
+    const before = mainSheet.cells[key];
+    const after = result.cells[key];
+    const { r, c } = splitCellKey(key);
+    const styleSource = planSheet.styleFrom[key];
+    const draftFormat = styleSource?.side === 'branch' && formatChanged(before, after);
+    if (sameCellContent(before, after) && !draftFormat) continue;
+    let styleAttr: string | undefined;
+    if (draftFormat) {
+      const draftCell = sheet.draftCells.get(cellKey(styleSource.r, styleSource.c));
+      // a style the importer cannot place falls back to the default style
+      if (draftCell) styleAttr = sheet.draftStyles.styleIndex(draftCell.attrText) ?? '0';
+      else sheet.skippedStyles++;
+    }
+    want(wanted, r, c, { cell: after, styleAttr });
+  }
+  return wanted;
+}
+
+/**
+ * Patch only the cells that changed, on a sheet whose rows did not move.
+ * Returns the new <sheetData> content, null when nothing changed, or a
+ * refusal when a changed cell is part of an array formula.
+ */
+function patchCells(sheet: SheetPatch): string | null | PatchRefusal {
+  const wanted = wantedCells(sheet);
+  // a touched cell inside a shared-formula group: write the whole group out explicitly
+  const sharedGroups = new Map<string, XmlCell[]>();
+  for (const row of sheet.rows) {
+    for (const cell of row.cells) {
+      const formula = formulaInfo(cell);
+      if (formula?.type === 'array' && isWanted(wanted, cell.r, cell.c))
+        return refuse(`an array formula on “${sheet.planSheet.name}” changed`);
+      if (formula?.type !== 'shared' || formula.si === undefined) continue;
+      const members = sharedGroups.get(formula.si);
+      if (members) members.push(cell);
+      else sharedGroups.set(formula.si, [cell]);
+    }
+  }
+  for (const members of sharedGroups.values()) {
+    if (!members.some((member) => isWanted(wanted, member.r, member.c))) continue;
+    for (const member of members) {
+      if (isWanted(wanted, member.r, member.c)) continue;
+      want(wanted, member.r, member.c, { cell: sheet.result.cells[cellKey(member.r, member.c)] });
+    }
+  }
+  if (!wanted.size) return null;
+
+  const rowsByNumber = new Map(sheet.rows.map((row) => [row.r, row]));
+  const rowNumbers = [...new Set([...rowsByNumber.keys(), ...wanted.keys()])];
+  rowNumbers.sort((x, y) => x - y);
+  const out: string[] = [];
+  for (const r of rowNumbers) {
+    const row = rowsByNumber.get(r);
+    const wantedHere = wanted.get(r);
+    if (!wantedHere) {
+      if (row) out.push(row.raw);
+      continue;
+    }
+    const cells = new Map<number, string>();
+    for (const cell of row?.cells ?? []) cells.set(cell.c, cell.raw);
+    for (const [c, { cell, styleAttr }] of wantedHere) {
+      const existing = row?.cells.find((candidate) => candidate.c === c);
+      // the formula changed: dynamic-array metadata no longer applies
+      let keep = setAttribute(setAttribute(existing?.attrText ?? '', 'cm', null), 'vm', null);
+      if (styleAttr !== undefined) keep = setAttribute(keep, 's', styleAttr);
+      cells.set(c, cellXml(toA1(r, c), cell, keep));
+    }
+    const ordered = [...cells.entries()];
+    ordered.sort((x, y) => x[0] - y[0]);
+    const body = ordered.map(([, xml]) => xml).join('');
+    out.push(rowXml(rowAttributes(row?.attrText ?? '', r), body));
+  }
+  return out.join('');
+}
+
+/** Columns that have a style source on each result row (an inserted row is styled like its source row even before it has values). */
+function styledColumnsByRow(planSheet: PlanSheet): Map<number, number[]> {
+  const columns = new Map<number, number[]>();
+  for (const key of Object.keys(planSheet.styleFrom)) {
+    const { r, c } = splitCellKey(key);
+    const list = columns.get(r);
+    if (list) list.push(c);
+    else columns.set(r, [c]);
+  }
+  return columns;
+}
+
+/** The result's columns that hold a cell, by row. */
+function filledColumnsByRow(sheet: SheetModel): Map<number, number[]> {
+  const columns = new Map<number, number[]>();
+  for (const cell of Object.values(sheet.cells)) {
+    const list = columns.get(cell.r);
+    if (list) list.push(cell.c);
+    else columns.set(cell.r, [cell.c]);
+  }
+  return columns;
+}
+
+/**
+ * Regenerate the <sheetData> of a sheet whose rows moved. Each cell keeps the
+ * style index it had in Main; a new row takes its row formatting, and the
+ * style of cells with no style source, from the nearest Main row above it.
+ */
+function regenerateRows(sheet: SheetPatch): string {
+  const { planSheet, result } = sheet;
+  const mainRows = new Map(sheet.rows.map((row) => [row.r, row]));
+  const styledColumns = styledColumnsByRow(planSheet);
+  const filledColumns = filledColumnsByRow(result);
+  const templateRow = (index: number): XmlRow | undefined => {
+    const own = planSheet.rows[index].main;
+    if (own !== undefined) return mainRows.get(own);
+    for (let above = index - 1; above >= 0; above--) {
+      const main = planSheet.rows[above].main;
+      if (main !== undefined) return mainRows.get(main);
+    }
+    return undefined;
+  };
+  const out: string[] = [];
+  planSheet.rows.forEach((origin, index) => {
+    const r = index + 1;
+    const template = templateRow(index);
+    const isNewRow = origin.main === undefined;
+    const columns = new Set(filledColumns.get(r) ?? []);
+    if (isNewRow) for (const c of styledColumns.get(r) ?? []) columns.add(c);
+    else for (const cell of template?.cells ?? []) columns.add(cell.c);
+    const cellsOut: string[] = [];
+    const ordered = [...columns];
+    ordered.sort((x, y) => x - y);
+    for (const c of ordered) {
+      const key = cellKey(r, c);
+      const styleSource = planSheet.styleFrom[key];
+      let style = isNewRow ? undefined : styleIndexAt(template, c);
+      if (styleSource?.side === 'branch') {
+        const draftCell = sheet.draftCells.get(cellKey(styleSource.r, styleSource.c));
+        if (draftCell) style = sheet.draftStyles.styleIndex(draftCell.attrText) ?? style;
+        else if (isNewRow && result.cells[key]) sheet.skippedStyles++;
+      } else if (isNewRow && styleSource?.side === 'main') {
+        style = styleIndexAt(mainRows.get(styleSource.r), styleSource.c);
+      }
+      if (style === undefined && isNewRow && template) style = styleIndexAt(template, c);
+      const cell = result.cells[key];
+      if (!cell && style === undefined) continue;
+      cellsOut.push(cellXml(toA1(r, c), cell, style !== undefined ? ` s="${style}"` : ''));
+    }
+    if (!cellsOut.length && !template) return;
+    out.push(rowXml(rowAttributes(template?.attrText ?? '', r), cellsOut.join('')));
+  });
+  return out.join('');
+}
+
+/** Ask Excel to recalculate on open (the cached values of untouched formulas may be stale). */
+function requestFullCalculation(workbookXml: string): string {
+  if (/<calcPr\b/.test(workbookXml)) {
+    return workbookXml.replace(
+      /<calcPr\b([^>]*?)(\/?)>/,
+      (_match, attributes: string, close: string) =>
+        `<calcPr${setAttribute(attributes, 'fullCalcOnLoad', '1')}${close}>`,
+    );
+  }
+  if (/<\/definedNames>/.test(workbookXml))
+    return workbookXml.replace('</definedNames>', '</definedNames><calcPr fullCalcOnLoad="1"/>');
+  return workbookXml.replace('</sheets>', '</sheets><calcPr fullCalcOnLoad="1"/>');
+}
+
+/** Remove the calculation chain, which no longer matches the formulas; returns the parts touched. */
+async function dropCalcChain(pkg: XlsxPackage): Promise<string[]> {
+  const { zip } = pkg;
+  const chain = Object.keys(zip.files).find((path) => CALC_CHAIN_PART.test(path));
+  if (!chain) return [];
+  zip.remove(chain);
+  const contentTypes = await partText(zip, '[Content_Types].xml');
+  zip.file(
+    '[Content_Types].xml',
+    contentTypes.replace(/<Override\b[^>]*calcChain\.xml"[^>]*\/>/, ''),
+  );
+  const relsPath = relsPathFor(pkg.workbookPath);
+  const rels = await partText(zip, relsPath);
+  zip.file(relsPath, rels.replace(/<Relationship\b[^>]*calcChain\.xml"[^>]*\/>/, ''));
+  return [chain, '[Content_Types].xml', relsPath];
+}
+
+/** Row transforms (Main's rows -> the result's) of the sheets whose rows moved, by lower-cased name. */
+function rowTransforms(plan: MergePlan, mainModel: WorkbookModel): Map<string, SheetTransform> {
+  const transforms = new Map<string, SheetTransform>();
+  for (const planSheet of plan.sheets) {
+    if (isIdentityAxis(planSheet.rows, 'main')) continue;
+    const mainSheet = must(
+      mainModel.sheets.find((sheet) => sheet.name === planSheet.mainName),
+      `Main's model has the sheet “${planSheet.mainName}”`,
+    );
+    const lastMainRow = planSheet.rows.reduce(
+      (last, origin) => Math.max(last, origin.main ?? 0),
+      0,
+    );
+    const mainLength = Math.max(mainSheet.rowCount, lastMainRow);
+    transforms.set(planSheet.name.toLowerCase(), {
+      newName: planSheet.name,
+      rows: axisMapFromOrigins(planSheet.rows, 'main', mainLength),
+      cols: AxisMap.identity(),
+    });
+  }
+  return transforms;
+}
+
+/** The first reason a sheet whose rows moved cannot be patched, if there is one. */
+async function restructureRefusal(
+  pkg: XlsxPackage,
+  planSheet: PlanSheet,
+  sheetPath: string,
+): Promise<PatchRefusal | null> {
+  const xml = await partText(pkg.zip, sheetPath);
+  for (const [needle, what] of UNSHIFTED_FEATURES) {
+    if (xml.includes(needle)) return refuse(`rows moved on “${planSheet.name}”, which has ${what}`);
+  }
+  for (const path of Object.keys(pkg.zip.files)) {
+    if (!PIVOT_CACHE_PART.test(path)) continue;
+    const pivotCache = await partText(pkg.zip, path);
+    if (pivotCache.includes(`sheet="${escapeXml(planSheet.name)}"`))
+      return refuse(`rows moved on “${planSheet.name}”, which feeds a pivot table`);
+  }
+  return null;
+}
+
+/** Shift the anchors in the drawings of a restructured sheet; returns the parts touched. */
+async function shiftDrawings(
+  zip: JSZip,
+  sheetPath: string,
+  sheetXml: string,
+  rows: AxisMap,
+): Promise<string[]> {
+  const drawingIds = [...sheetXml.matchAll(/<drawing\b[^>]*r:id="([^"]+)"/g)].map(
+    (match) => match[1],
+  );
+  if (!drawingIds.length) return [];
+  const touched: string[] = [];
+  const rels = await readRels(zip, sheetPath);
+  for (const id of drawingIds) {
+    const rel = rels.find((candidate) => candidate.id === id);
+    if (!rel) continue;
+    const drawingPath = resolveTarget(folderOf(sheetPath), rel.target);
+    const drawingXml = await zip.file(drawingPath)?.async('string');
+    if (!drawingXml) continue;
+    const shifted = shiftDrawingAnchors(drawingXml, rows);
+    if (shifted === drawingXml) continue;
+    zip.file(drawingPath, shifted);
+    touched.push(drawingPath);
+  }
+  return touched;
 }
 
 export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchRefusal> {
   const pkg = await openPackage(input.main);
-  if (!pkg) return { ok: false, reason: 'the package layout was not recognised' };
+  if (!pkg) return refuse('the package layout was not recognised');
   const { zip } = pkg;
   const plan = input.plan;
-  // ---- eligibility
-  if (plan.sheets.length !== pkg.order.length) return { ok: false, reason: 'sheets were added or removed' };
-  for (let i = 0; i < plan.sheets.length; i++) {
-    const ps = plan.sheets[i];
-    if (ps.kind === 'branch' || ps.mainName !== pkg.order[i] || ps.name !== ps.mainName) return { ok: false, reason: 'sheets were added, removed, renamed or reordered' };
-    if (!identityOrigins(ps.cols, 'main')) return { ok: false, reason: `columns were inserted or deleted on “${ps.name}”` };
-  }
-  const branchPkg = input.branch ? await openPackage(input.branch) : null;
-  let branchStylesSame = false;
-  // draft styles are copied into Main's style table when the two tables differ
-  let importer: StyleImporter | null = null;
-  if (branchPkg) {
-    const a = await zip.file('xl/styles.xml')?.async('nodebuffer');
-    const b = await branchPkg.zip.file('xl/styles.xml')?.async('nodebuffer');
-    branchStylesSame = !!a && !!b && a.equals(b);
-    if (a && b && !branchStylesSame) importer = new StyleImporter(a.toString('utf8'), b.toString('utf8'));
-  }
-  const branchStyle = (attrText: string): string | undefined => {
-    const s = attrsOf(attrText).s;
-    if (branchStylesSame) return s;
-    return importer?.importXf(s);
-  };
+  const refusal = planRefusal(plan, pkg);
+  if (refusal) return refusal;
+  const draftStyles = await DraftStyles.open(zip, input.branch);
   const notices: string[] = [];
   const touched: string[] = [];
   const restructured: string[] = [];
-  // transforms for sheets whose rows moved (main coordinates -> result coordinates)
-  const transforms = new Map<string, SheetTransform>();
-  for (const ps of plan.sheets) {
-    const ms = input.mainModel.sheets.find((s) => s.name === ps.mainName)!;
-    if (!identityOrigins(ps.rows, 'main')) {
-      transforms.set(ps.name.toLowerCase(), { newName: ps.name, rows: originAxisMap(ps.rows, Math.max(ms.rowCount, ps.rows.reduce((m, o) => Math.max(m, o.main ?? 0), 0))), cols: AxisMap.identity() });
-    }
-  }
-  const lookup = (n: string) => transforms.get(n.toLowerCase());
-  const shiftRefs = (text: string, ownSheet: string) => transformFormula(text, ownSheet, (n) => lookup(n) ?? undefined);
+  const transforms = rowTransforms(plan, input.mainModel);
+  const shiftRefs: ShiftRefs = (text, ownSheet) =>
+    transformFormula(text, ownSheet, (name) => transforms.get(name.toLowerCase()));
+  const sheetPathOf = (planSheet: PlanSheet): string =>
+    must(
+      planSheet.mainName && pkg.sheetPaths.get(planSheet.mainName),
+      `Main's package has the sheet “${planSheet.mainName}”`,
+    );
 
-  // ---- refuse structural patches on sheets with features we do not shift
-  for (const ps of plan.sheets) {
-    if (!transforms.has(ps.name.toLowerCase())) continue;
-    const xml = await zip.file(pkg.sheetPaths.get(ps.mainName!)!)!.async('string');
-    for (const [needle, what] of [
-      ['<tableParts', 'Excel tables'], ['<legacyDrawing', 'cell comments'], ['x14:conditionalFormatting', 'extended conditional formats'],
-      ['x14:dataValidation', 'extended data validation'], ['sparkline', 'sparklines'], ['<oleObjects', 'embedded objects'], ['<controls', 'form controls'],
-    ] as const) {
-      if (xml.includes(needle)) return { ok: false, reason: `rows moved on “${ps.name}”, which has ${what}` };
-    }
-    for (const f of Object.keys(zip.files)) {
-      if (/pivotCacheDefinition\d*\.xml$/.test(f)) {
-        const pc = await zip.file(f)!.async('string');
-        if (pc.includes(`sheet="${esc(ps.name)}"`)) return { ok: false, reason: `rows moved on “${ps.name}”, which feeds a pivot table` };
-      }
-    }
+  // refuse structural patches on sheets with features we do not shift
+  for (const planSheet of plan.sheets) {
+    if (!transforms.has(planSheet.name.toLowerCase())) continue;
+    const sheetRefusal = await restructureRefusal(pkg, planSheet, sheetPathOf(planSheet));
+    if (sheetRefusal) return sheetRefusal;
   }
 
-  // ---- sheets
-  for (const ps of plan.sheets) {
-    const path = pkg.sheetPaths.get(ps.mainName!)!;
-    const xml = await zip.file(path)!.async('string');
-    const ms = input.mainModel.sheets.find((s) => s.name === ps.mainName)!;
-    const ts = input.model.sheets.find((s) => s.name === ps.name)!;
-    const sd = /<sheetData\b[^>]*?(?:\/>|>([\s\S]*?)<\/sheetData>)/.exec(xml);
-    if (!sd) return { ok: false, reason: `could not read the cells of “${ps.name}”` };
-    const rows = parseSheetData(sd[1] ?? '');
-    if (!rows) return { ok: false, reason: `unusual cell markup on “${ps.name}”` };
-    const structural = transforms.has(ps.name.toLowerCase());
-    const branchSheetPath = branchPkg && ps.branchName ? branchPkg.sheetPaths.get(ps.branchName) : undefined;
-    const branchCells = new Map<string, XCell>();
-    if (branchPkg && branchSheetPath && (branchStylesSame || importer)) {
-      const bx = await branchPkg.zip.file(branchSheetPath)!.async('string');
-      const bsd = /<sheetData\b[^>]*?(?:\/>|>([\s\S]*?)<\/sheetData>)/.exec(bx);
-      for (const row of (bsd ? parseSheetData(bsd[1] ?? '') : null) ?? []) for (const cell of row.cells) branchCells.set(cellKey(cell.r, cell.c), cell);
-    }
-    const branchCell = (r: number, c: number) => branchCells.get(cellKey(r, c));
-    let skippedStyles = 0;
-
-    let newInner: string;
-    let changedAny = false;
-    if (!structural) {
-      // ---- cell patch
-      const byRow = new Map(rows.map((r) => [r.r, r]));
-      const want = new Map<number, Map<number, { cell: CellModel | undefined; styleAttr?: string }>>();
-      const mark = (r: number, c: number, cell: CellModel | undefined, styleAttr?: string) => {
-        if (!want.has(r)) want.set(r, new Map());
-        want.get(r)!.set(c, { cell, styleAttr });
-      };
-      const keys = new Set([...Object.keys(ms.cells), ...Object.keys(ts.cells)]);
-      for (const k of keys) {
-        const a = ms.cells[k], b = ts.cells[k];
-        const [r, c] = k.split(':').map(Number);
-        const sf = ps.styleFrom[k];
-        const fromBranch = sf?.side === 'branch' && ((b?.numFmt ?? '') !== (a?.numFmt ?? '') || (b?.styleKey ?? '') !== (a?.styleKey ?? ''));
-        if (sameContent(a, b) && !fromBranch) continue;
-        let styleAttr: string | undefined;
-        if (fromBranch) {
-          const bc = branchCell(sf.r, sf.c);
-          if (bc) styleAttr = branchStyle(bc.attrText) ?? '0';
-          else skippedStyles++;
-        }
-        mark(r, c, b, styleAttr);
-      }
-      // a touched cell inside a shared-formula group: write the whole group out explicitly
-      const groups = new Map<string, XCell[]>();
-      for (const row of rows) for (const cell of row.cells) {
-        const si = sharedInfo(cell);
-        if (si?.type === 'array' && want.get(cell.r)?.has(cell.c)) return { ok: false, reason: `an array formula on “${ps.name}” changed` };
-        if (si?.type === 'shared' && si.si !== undefined) groups.set(si.si, [...(groups.get(si.si) ?? []), cell]);
-      }
-      for (const members of groups.values()) {
-        if (!members.some((m) => want.get(m.r)?.has(m.c))) continue;
-        for (const m of members) if (!want.get(m.r)?.has(m.c)) mark(m.r, m.c, ts.cells[cellKey(m.r, m.c)]);
-      }
-      if (!want.size) continue;
-      changedAny = true;
-      const allRows = new Set([...byRow.keys(), ...want.keys()]);
-      const out: string[] = [];
-      for (const r of [...allRows].sort((x, y) => x - y)) {
-        const row = byRow.get(r);
-        const w = want.get(r);
-        if (row && !w) { out.push(row.raw); continue; }
-        const cells = new Map<number, string>();
-        for (const cell of row?.cells ?? []) cells.set(cell.c, cell.raw);
-        for (const [c, { cell, styleAttr }] of w!) {
-          const existing = row?.cells.find((x) => x.c === c);
-          let keep = existing ? existing.attrText : '';
-          // formula changed: dynamic-array metadata no longer applies
-          keep = setAttr(setAttr(keep, 'cm', null), 'vm', null);
-          if (styleAttr !== undefined) keep = setAttr(keep, 's', styleAttr);
-          cells.set(c, cellXml(toA1(r, c), cell, keep));
-        }
-        const rowAttrs = setAttr(setAttr(row ? row.attrText : '', 'r', String(r)), 'spans', null);
-        const body = [...cells.entries()].sort((x, y) => x[0] - y[0]).map(([, x]) => x).join('');
-        out.push(`<row${rowAttrs.startsWith(' ') ? rowAttrs : ' ' + rowAttrs}>${body}</row>`);
-      }
-      newInner = out.join('');
+  for (const planSheet of plan.sheets) {
+    const path = sheetPathOf(planSheet);
+    const xml = await partText(zip, path);
+    const span = findSheetData(xml);
+    if (!span) return refuse(`could not read the cells of “${planSheet.name}”`);
+    const rows = parseSheetData(span.inner);
+    if (!rows) return refuse(`unusual cell markup on “${planSheet.name}”`);
+    const transform = transforms.get(planSheet.name.toLowerCase());
+    const sheet: SheetPatch = {
+      planSheet,
+      rows,
+      mainSheet: must(
+        input.mainModel.sheets.find((candidate) => candidate.name === planSheet.mainName),
+        `Main's model has the sheet “${planSheet.mainName}”`,
+      ),
+      result: must(
+        input.model.sheets.find((candidate) => candidate.name === planSheet.name),
+        `the result has the sheet “${planSheet.name}”`,
+      ),
+      draftCells: await draftStyles.cellsOf(planSheet.branchName),
+      draftStyles,
+      skippedStyles: 0,
+    };
+    let inner: string;
+    if (transform) {
+      restructured.push(planSheet.name);
+      inner = regenerateRows(sheet);
     } else {
-      // ---- rows moved: regenerate sheetData, keeping each cell's style index
-      changedAny = true;
-      restructured.push(ps.name);
-      const mainRow = new Map(rows.map((r) => [r.r, r]));
-      const out: string[] = [];
-      for (let k = 0; k < ps.rows.length; k++) {
-        const o = ps.rows[k];
-        const R = k + 1;
-        const tmpl = o.main !== undefined ? mainRow.get(o.main)
-          : (() => { // a new row: take row formatting from the nearest Main row above it
-            for (let j = k - 1; j >= 0; j--) if (ps.rows[j].main !== undefined) return mainRow.get(ps.rows[j].main!);
-            return undefined;
-          })();
-        const cellsOut: string[] = [];
-        const cols = new Set<number>();
-        for (const cell of Object.values(ts.cells)) if (cell.r === R) cols.add(cell.c);
-        if (o.main !== undefined) for (const c of mainRow.get(o.main)?.cells ?? []) cols.add(c.c);
-        for (const c of [...cols].sort((x, y) => x - y)) {
-          const key = cellKey(R, c);
-          const sf = ps.styleFrom[key];
-          let s: string | undefined;
-          if (o.main !== undefined) s = attrsOf(mainRow.get(o.main)?.cells.find((x) => x.c === c)?.attrText ?? '').s;
-          if (sf?.side === 'branch') {
-            const bc = branchCell(sf.r, sf.c);
-            if (bc) s = branchStyle(bc.attrText) ?? s;
-            else if (o.main === undefined) skippedStyles++;
-          } else if (o.main === undefined && sf?.side === 'main') {
-            s = attrsOf(mainRow.get(sf.r)?.cells.find((x) => x.c === sf.c)?.attrText ?? '').s;
-          }
-          if (s === undefined && o.main === undefined && tmpl) s = attrsOf(tmpl.cells.find((x) => x.c === c)?.attrText ?? '').s;
-          const cell = ts.cells[key];
-          if (!cell && s === undefined) continue;
-          cellsOut.push(cellXml(toA1(R, c), cell, s !== undefined ? ` s="${s}"` : ''));
-        }
-        let rowAttrs = tmpl ? tmpl.attrText : '';
-        rowAttrs = setAttr(setAttr(rowAttrs, 'r', String(R)), 'spans', null);
-        if (!cellsOut.length && !tmpl) continue;
-        out.push(`<row${rowAttrs.startsWith(' ') ? rowAttrs : ' ' + rowAttrs}>${cellsOut.join('')}</row>`);
-      }
-      newInner = out.join('');
+      const patched = patchCells(sheet);
+      if (patched === null) continue;
+      if (typeof patched !== 'string') return patched;
+      inner = patched;
     }
-    if (!changedAny) continue;
-    if (skippedStyles) notices.push(`${skippedStyles} cell${skippedStyles === 1 ? '' : 's'} on “${ps.name}” kept Main’s formatting because the draft’s style table differs.`);
-    let newXml = xml.slice(0, sd.index) + `<sheetData>${newInner}</sheetData>` + xml.slice(sd.index + sd[0].length);
-    if (structural) newXml = shiftSheetRanges(newXml, ps.name, shiftRefs);
-    newXml = updateDimension(newXml, ts);
+    if (sheet.skippedStyles) {
+      const cells = sheet.skippedStyles === 1 ? 'cell' : 'cells';
+      notices.push(
+        `${sheet.skippedStyles} ${cells} on “${planSheet.name}” kept Main’s formatting because the draft’s style table differs.`,
+      );
+    }
+    let newXml = replaceSheetData(xml, span, inner);
+    if (transform) newXml = shiftSheetRanges(newXml, planSheet.name, shiftRefs);
+    newXml = updateDimension(newXml, sheet.result);
     zip.file(path, newXml);
     touched.push(path);
-    if (structural) {
-      const drawingIds = [...newXml.matchAll(/<drawing\b[^>]*r:id="([^"]+)"/g)].map((m) => m[1]);
-      if (drawingIds.length) {
-        const rels = await readRels(zip, path);
-        for (const id of drawingIds) {
-          const rel = rels.find((r) => r.id === id);
-          if (!rel) continue;
-          const dpath = resolveTarget(path.slice(0, path.lastIndexOf('/')), rel.target);
-          const dxml = await zip.file(dpath)?.async('string');
-          if (!dxml) continue;
-          const t = transforms.get(ps.name.toLowerCase())!;
-          const shifted = dxml.replace(/(<xdr:(?:from|to)>[\s\S]*?<xdr:row>)(\d+)(<\/xdr:row>)/g, (_m, a, n, b) => {
-            const nr = t.rows.rangeStart(+n + 1, +n + 1) ?? t.rows.get(+n + 1) ?? +n + 1;
-            return `${a}${nr - 1}${b}`;
-          });
-          if (shifted !== dxml) { zip.file(dpath, shifted); touched.push(dpath); }
-        }
-      }
-    }
+    if (transform) touched.push(...(await shiftDrawings(zip, path, newXml, transform.rows)));
   }
 
-  // ---- styles copied over from the draft
-  if (importer?.changed) {
-    zip.file('xl/styles.xml', importer.xml());
-    touched.push('xl/styles.xml');
+  if (draftStyles.importer?.changed) {
+    zip.file(STYLES_PART, draftStyles.importer.xml());
+    touched.push(STYLES_PART);
   }
 
-  // ---- references to moved rows stored outside the sheets: charts and defined names
+  // references to moved rows stored outside the sheets: charts and defined names
   if (transforms.size) {
-    for (const f of Object.keys(zip.files)) {
-      if (!/^xl\/charts\/chart\d*\.xml$/.test(f)) continue;
-      const cx = await zip.file(f)!.async('string');
-      const nx = cx.replace(/<c:f>([\s\S]*?)<\/c:f>/g, (_m, t) => `<c:f>${esc(shiftRefs(unesc(t), '\u0000'))}</c:f>`);
-      if (nx !== cx) { zip.file(f, nx); touched.push(f); }
+    for (const path of Object.keys(zip.files)) {
+      if (!CHART_PART.test(path)) continue;
+      const chartXml = await partText(zip, path);
+      const shifted = shiftChartFormulas(chartXml, shiftRefs);
+      if (shifted === chartXml) continue;
+      zip.file(path, shifted);
+      touched.push(path);
     }
   }
-  let wb = await zip.file(pkg.workbookPath)!.async('string');
-  const wb0 = wb;
-  if (transforms.size) {
-    wb = wb.replace(/(<definedName\b[^>]*>)([\s\S]*?)(<\/definedName>)/g, (_m, a, t, b) => `${a}${esc(shiftRefs(unesc(t), '\u0000'))}${b}`);
-  }
+  const originalWorkbookXml = await partText(zip, pkg.workbookPath);
+  let workbookXml = originalWorkbookXml;
+  if (transforms.size) workbookXml = shiftDefinedNames(workbookXml, shiftRefs);
   if (touched.length) {
-    // ask Excel to recalculate on open, and drop the (now stale) calculation chain
-    if (/<calcPr\b/.test(wb)) wb = wb.replace(/<calcPr\b([^>]*?)(\/?)>/, (_m, a, close) => `<calcPr${setAttr(a, 'fullCalcOnLoad', '1')}${close}>`);
-    else if (/<\/definedNames>/.test(wb)) wb = wb.replace('</definedNames>', '</definedNames><calcPr fullCalcOnLoad="1"/>');
-    else wb = wb.replace('</sheets>', '</sheets><calcPr fullCalcOnLoad="1"/>');
-    const chain = Object.keys(zip.files).find((f) => /calcChain\.xml$/.test(f));
-    if (chain) {
-      zip.remove(chain);
-      const ct = await zip.file('[Content_Types].xml')!.async('string');
-      zip.file('[Content_Types].xml', ct.replace(/<Override\b[^>]*calcChain\.xml"[^>]*\/>/, ''));
-      const relsPath = relsPathFor(pkg.workbookPath);
-      const wr = await zip.file(relsPath)!.async('string');
-      zip.file(relsPath, wr.replace(/<Relationship\b[^>]*calcChain\.xml"[^>]*\/>/, ''));
-      touched.push(chain, '[Content_Types].xml', relsPath);
-    }
+    workbookXml = requestFullCalculation(workbookXml);
+    touched.push(...(await dropCalcChain(pkg)));
   }
-  if (wb !== wb0) { zip.file(pkg.workbookPath, wb); touched.push(pkg.workbookPath); }
-  const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+  if (workbookXml !== originalWorkbookXml) {
+    zip.file(pkg.workbookPath, workbookXml);
+    touched.push(pkg.workbookPath);
+  }
+  const buffer = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: DEFLATE_LEVEL },
+  });
   return { ok: true, buffer, touched: [...new Set(touched)], restructured, notices };
 }
-
-function updateDimension(xml: string, s: SheetModel): string {
-  if (!s.rowCount || !s.colCount) return xml;
-  return xml.replace(/<dimension\b([^>]*?)ref="([^"]*)"/, (_m, a) => `<dimension${a}ref="A1:${colToLetters(s.colCount)}${s.rowCount}"`);
-}
-
-/** Shift every stored address in a worksheet part whose rows moved. */
-function shiftSheetRanges(xml: string, sheet: string, shift: (text: string, own: string) => string): string {
-  const sqref = (list: string) => list.split(/\s+/).filter(Boolean).map((r) => {
-    const t = shift(r, sheet);
-    return t.includes('#REF!') ? '' : t;
-  }).filter(Boolean).join(' ');
-  const fixAttr = (tag: string, attr: string) => (x: string) =>
-    x.replace(new RegExp(`(<${tag}\\b[^>]*?\\s${attr}=")([^"]*)(")`, 'g'), (_m, a, v, b) => `${a}${sqref(v)}${b}`);
-  let out = xml;
-  out = fixAttr('mergeCell', 'ref')(out);
-  out = fixAttr('conditionalFormatting', 'sqref')(out);
-  out = fixAttr('dataValidation', 'sqref')(out);
-  out = fixAttr('hyperlink', 'ref')(out);
-  out = fixAttr('autoFilter', 'ref')(out);
-  out = out.replace(/<mergeCell\b[^>]*ref=""[^>]*\/>/g, '');
-  out = out.replace(/(<(?:formula|formula1|formula2)>)([\s\S]*?)(<\/(?:formula|formula1|formula2)>)/g, (_m, a, t, b) => `${a}${esc(shift(unesc(t), sheet))}${b}`);
-  // keep counts right after removals
-  out = out.replace(/<mergeCells\b([^>]*?)count="\d+"([^>]*)>([\s\S]*?)<\/mergeCells>/, (_m, a, b, inner) => {
-    const n = (inner.match(/<mergeCell\b/g) ?? []).length;
-    return n ? `<mergeCells${a}count="${n}"${b}>${inner}</mergeCells>` : '';
-  });
-  return out;
-}
-
-export { refText, rewriteRefs, parseRange };

@@ -1,5 +1,16 @@
 node_modules
-data
-dist
-.vercel
 .env*
+.vercel
+
+# demo database and file store, recreated by `npm run reset`
+data
+data.backup-*
+# sample files the seed writes next to the data (their stamps point into that database)
+demo-files
+
+# build output
+dist
+dist-e2e
+
+# written by `npm run e2e`: screenshots and the results log of the last run
+test-results

@@ -4,71 +4,157 @@
  * the result, and every difference must be explained by the other side's
  * changes or by a recorded decision.
  */
-import type { MergeConflict } from '../xlsx/merge';
+import { typedText } from '../common/conflicts';
+import { must } from '../common/must';
+import type { MergeConflict, SelfCheckResult } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
 import type { DocModel } from './parse';
 
-export interface SelfCheckResult {
-  ok: boolean;
-  confirmed: { fromMain: number; fromDraft: number; decisions: number };
-  residue: string[];
+/** Messages quote at most this many characters of a paragraph. */
+const QUOTE_LENGTH = 70;
+
+function quote(text: string): string {
+  return text.length > QUOTE_LENGTH ? `${text.slice(0, QUOTE_LENGTH)}…` : text;
 }
 
-const short = (s: string) => (s.length > 70 ? `${s.slice(0, 70)}…` : s);
+/** The conflicts a person decided, by the starting point's paragraph index. */
+interface Decisions {
+  count: number;
+  /** paragraphs whose conflict was decided, whatever the choice */
+  decided: Set<number>;
+  /** paragraphs decided to be deleted */
+  deleted: Set<number>;
+  /** wording typed by a person, normalised */
+  typed: Set<string>;
+}
 
-export function selfCheckDocx(B: DocModel, O: DocModel, T: DocModel, M: DocModel, conflicts: MergeConflict[]): SelfCheckResult {
-  const residue: string[] = [];
-  const decidedBase = new Set<number>();
-  const decidedDelete = new Set<number>();
-  const customTexts = new Set<string>();
-  let decisions = 0;
-  for (const c of conflicts) {
-    if (c.resolution === undefined) continue;
-    decisions++;
-    const g = Number(c.id.split('|')[1]);
-    decidedBase.add(g);
-    if (c.resolution === 'delete') decidedDelete.add(g);
-    if (c.resolution.startsWith('custom:')) customTexts.add(normText(c.resolution.slice(7)));
-  }
-  const mTexts = new Map<string, number>();
-  for (const b of M.blocks) mTexts.set(normText(b.text), (mTexts.get(normText(b.text)) ?? 0) + 1);
-
-  const side = (S: DocModel, O2: DocModel, who: string, otherWho: string) => {
-    let confirmed = 0;
-    const dBS = diffDocs(B, S);
-    const expected = new Set<string>();
-    for (const b of dBS.blocks) {
-      if (b.status !== 'modified' && b.status !== 'inserted') continue;
-      const text = normText(S.blocks[b.newIndex!].text);
-      expected.add(text);
-      if (b.status === 'modified' && decidedBase.has(b.oldIndex!)) continue;
-      if (!text) continue;
-      if (!mTexts.has(text)) { residue.push(`${who}’s paragraph “${short(text)}” is missing from the merged document.`); continue; }
-      confirmed++;
-    }
-    const sDeletedBase = new Set(dBS.blocks.filter((b) => b.status === 'deleted').map((b) => b.oldIndex!));
-    const dOM = diffDocs(O2, M);
-    const o2ToBase = new Map<number, number>();
-    for (const p of alignBlocks(B, O2)) if (p.a !== null && p.b !== null) o2ToBase.set(p.b, p.a);
-    for (const b of dOM.blocks) {
-      if (b.status === 'modified' || b.status === 'inserted') {
-        const text = normText(M.blocks[b.newIndex!].text);
-        if (!text || expected.has(text) || customTexts.has(text)) continue;
-        // a paragraph the other side deleted but a person decided to keep
-        const kept = [...decidedBase].some((g) => !decidedDelete.has(g) && normText(S.blocks.find((x) => normText(x.text) === text)?.text ?? '\u0000') === text);
-        if (kept) continue;
-        residue.push(`Unexplained paragraph (compared with ${otherWho}): “${short(text)}”.`);
-      } else if (b.status === 'deleted') {
-        const text = normText(O2.blocks[b.oldIndex!].text);
-        if (!text) continue;
-        const g = o2ToBase.get(b.oldIndex!);
-        if (g === undefined) { residue.push(`${otherWho}’s new paragraph “${short(text)}” is missing from the merged document.`); continue; }
-        if (!sDeletedBase.has(g) && !decidedDelete.has(g) && !decidedBase.has(g)) residue.push(`Paragraph “${short(text)}” disappeared although ${who.toLowerCase()} did not delete it.`);
-      }
-    }
-    return confirmed;
+function decisionsOf(conflicts: MergeConflict[]): Decisions {
+  const decisions: Decisions = {
+    count: 0,
+    decided: new Set(),
+    deleted: new Set(),
+    typed: new Set(),
   };
-  const fromDraft = side(T, O, 'The draft', 'Main');
-  const fromMain = side(O, T, 'Main', 'the draft');
-  return { ok: residue.length === 0, confirmed: { fromMain, fromDraft, decisions }, residue: [...new Set(residue)] };
+  for (const conflict of conflicts) {
+    if (conflict.resolution === undefined) continue;
+    decisions.count++;
+    // document conflict ids are "<kind>|<paragraph index at the starting point>"
+    const index = Number(conflict.id.split('|')[1]);
+    decisions.decided.add(index);
+    if (conflict.resolution === 'delete') decisions.deleted.add(index);
+    const typed = typedText(conflict.resolution);
+    if (typed !== undefined) decisions.typed.add(normText(typed));
+  }
+  return decisions;
+}
+
+interface SideCheckInput {
+  base: DocModel;
+  /** the side whose changes must have arrived */
+  side: DocModel;
+  /** the other side, which the merged document is compared with */
+  other: DocModel;
+  merged: DocModel;
+  /** names for messages, e.g. "The draft" and "Main" */
+  sideName: string;
+  otherName: string;
+}
+
+/**
+ * Check one side's changes against the merged document; returns how many of
+ * them were confirmed and adds a message to `residue` for each problem.
+ */
+function checkSide(
+  input: SideCheckInput,
+  decisions: Decisions,
+  mergedTexts: Set<string>,
+  residue: string[],
+): number {
+  const { base, side, other, merged, sideName, otherName } = input;
+  let confirmed = 0;
+  const sideDiff = diffDocs(base, side);
+  const expected = new Set<string>();
+  for (const block of sideDiff.blocks) {
+    if (block.status !== 'modified' && block.status !== 'inserted') continue;
+    const text = normText(
+      side.blocks[must(block.newIndex, 'new index of a changed paragraph')].text,
+    );
+    expected.add(text);
+    if (block.status === 'modified' && decisions.decided.has(must(block.oldIndex, 'old index')))
+      continue;
+    if (!text) continue;
+    if (!mergedTexts.has(text)) {
+      residue.push(`${sideName}’s paragraph “${quote(text)}” is missing from the merged document.`);
+      continue;
+    }
+    confirmed++;
+  }
+  const deletedBySide = new Set(
+    sideDiff.blocks
+      .filter((block) => block.status === 'deleted')
+      .map((block) => must(block.oldIndex, 'old index of a deleted paragraph')),
+  );
+  const otherToBase = new Map<number, number>();
+  for (const pair of alignBlocks(base, other))
+    if (pair.a !== null && pair.b !== null) otherToBase.set(pair.b, pair.a);
+  const keptByDecision = [...decisions.decided].some((index) => !decisions.deleted.has(index));
+  for (const block of diffDocs(other, merged).blocks) {
+    if (block.status === 'modified' || block.status === 'inserted') {
+      const text = normText(merged.blocks[must(block.newIndex, 'new index')].text);
+      if (!text || expected.has(text) || decisions.typed.has(text)) continue;
+      // a paragraph the other side deleted but a person decided to keep
+      if (keptByDecision && side.blocks.some((sideBlock) => normText(sideBlock.text) === text))
+        continue;
+      residue.push(`Unexplained paragraph (compared with ${otherName}): “${quote(text)}”.`);
+    } else if (block.status === 'deleted') {
+      const otherIndex = must(block.oldIndex, 'old index of a deleted paragraph');
+      const text = normText(other.blocks[otherIndex].text);
+      if (!text) continue;
+      const baseIndex = otherToBase.get(otherIndex);
+      if (baseIndex === undefined) {
+        residue.push(
+          `${otherName}’s new paragraph “${quote(text)}” is missing from the merged document.`,
+        );
+        continue;
+      }
+      const explained =
+        deletedBySide.has(baseIndex) ||
+        decisions.deleted.has(baseIndex) ||
+        decisions.decided.has(baseIndex);
+      if (!explained)
+        residue.push(
+          `Paragraph “${quote(text)}” disappeared although ${sideName.toLowerCase()} did not delete it.`,
+        );
+    }
+  }
+  return confirmed;
+}
+
+export function selfCheckDocx(
+  base: DocModel,
+  main: DocModel,
+  draft: DocModel,
+  merged: DocModel,
+  conflicts: MergeConflict[],
+): SelfCheckResult {
+  const residue: string[] = [];
+  const decisions = decisionsOf(conflicts);
+  const mergedTexts = new Set(merged.blocks.map((block) => normText(block.text)));
+  const fromDraft = checkSide(
+    { base, side: draft, other: main, merged, sideName: 'The draft', otherName: 'Main' },
+    decisions,
+    mergedTexts,
+    residue,
+  );
+  const fromMain = checkSide(
+    { base, side: main, other: draft, merged, sideName: 'Main', otherName: 'the draft' },
+    decisions,
+    mergedTexts,
+    residue,
+  );
+  return {
+    ok: residue.length === 0,
+    confirmed: { fromMain, fromDraft, decisions: decisions.count },
+    residue: [...new Set(residue)],
+  };
 }

@@ -1,0 +1,85 @@
+/**
+ * Following formulas from the selected cell: for a recalculated cell, the
+ * edits that moved it; for an edited cell (or an inserted or deleted row or
+ * column), the key outputs it feeds.
+ */
+import {
+  driversOf,
+  outputsFed,
+  type Driver,
+  type CellChange,
+  type DriverRef,
+  type Pos,
+  type SheetDiff,
+  type WorkbookModel,
+} from '../../../engine/browser';
+import type { KeyOutputPlacement } from '../../../shared/api-types';
+import type { Selection } from '../SheetGrid';
+
+/** One edit of the diff with the cells it covers on each side. */
+export type Edit = Driver;
+
+export interface CellTrace {
+  /** a recalculated cell: the edits upstream of it */
+  movedBy?: DriverRef[];
+  /** an edited cell: the labels of the key outputs downstream of it */
+  feeds?: string[];
+}
+
+const STRUCTURAL_EDITS: ReadonlySet<Edit['kind']> = new Set([
+  'rowsInserted',
+  'rowsDeleted',
+  'colsInserted',
+  'colsDeleted',
+]);
+
+/** The inserted or deleted row or column the selection sits on, if any. */
+function structuralEditAt(edits: Edit[], sheet: SheetDiff, selected: Selection): Edit | undefined {
+  const onOldSide = selected.side === 'old';
+  const sheetName = onOldSide ? sheet.oldName : sheet.newName;
+  return edits.find((edit) => {
+    const { focus } = edit;
+    if (!focus || !STRUCTURAL_EDITS.has(edit.kind)) return false;
+    if ((focus.side === 'old') !== onOldSide || focus.sheet !== sheetName) return false;
+    return edit.kind.startsWith('rows') ? focus.r === selected.r : focus.c === selected.c;
+  });
+}
+
+export function traceCell({
+  selected,
+  sheet,
+  change,
+  edits,
+  before,
+  after,
+  outputs,
+}: {
+  selected: Selection;
+  sheet: SheetDiff;
+  /** the selected cell's change, if it changed */
+  change: CellChange | undefined;
+  edits: Edit[];
+  before: WorkbookModel;
+  after: WorkbookModel;
+  outputs: KeyOutputPlacement[] | null | undefined;
+}): CellTrace | null {
+  const here: Pos | null =
+    selected.side === 'new' && sheet.newName
+      ? { sheet: sheet.newName, r: selected.r, c: selected.c }
+      : null;
+  if (change?.type === 'recalc') {
+    const was = sheet.oldName ? { sheet: sheet.oldName, r: change.oldR, c: change.oldC } : null;
+    return { movedBy: driversOf(before, after, edits, { after: here, before: was }) };
+  }
+  if (!outputs?.length) return null;
+  let cells: { after?: Pos[]; before?: Pos[] } | null = null;
+  const edited = change?.type === 'input' || change?.type === 'formula';
+  if (edited && here) {
+    cells = { after: [here] };
+  } else {
+    const edit = structuralEditAt(edits, sheet, selected);
+    if (edit) cells = { after: edit.after, before: edit.before };
+  }
+  if (!cells) return null;
+  return { feeds: outputsFed(before, after, cells, outputs) };
+}

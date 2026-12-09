@@ -1,19 +1,25 @@
-import { describe, expect, it } from 'vitest';
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import JSZip from 'jszip';
-import { parseDocx } from '../src/engine/docx/parse';
+import { describe, expect, it } from 'vitest';
 import { diffDocs } from '../src/engine/docx/diff';
 import { mergeDocs } from '../src/engine/docx/merge';
-import { applyParagraphEdits, writeMergedDocx } from '../src/engine/docx/write';
+import { parseDocx } from '../src/engine/docx/parse';
 import { redlineDocx } from '../src/engine/docx/redline';
+import { applyParagraphEdits, writeMergedDocx } from '../src/engine/docx/write';
+import { must } from './helpers';
 
+/** A .docx of headings ('h') and paragraphs ('p'); a paragraph starting "Rent" is bold. */
 async function makeDocx(paras: Array<[string, 'h' | 'p']>): Promise<Buffer> {
   const doc = new Document({
-    sections: [{
-      children: paras.map(([t, k]) => (k === 'h'
-        ? new Paragraph({ text: t, heading: HeadingLevel.HEADING_1 })
-        : new Paragraph({ children: [new TextRun({ text: t, bold: t.startsWith('Rent') })] }))),
-    }],
+    sections: [
+      {
+        children: paras.map(([t, k]) =>
+          k === 'h'
+            ? new Paragraph({ text: t, heading: HeadingLevel.HEADING_1 })
+            : new Paragraph({ children: [new TextRun({ text: t, bold: t.startsWith('Rent') })] }),
+        ),
+      },
+    ],
   });
   return Buffer.from(await Packer.toBuffer(doc));
 }
@@ -28,29 +34,85 @@ const BASE: Array<[string, 'h' | 'p']> = [
   ['Tenant shall use the Premises only for a dental practice.', 'p'],
 ];
 
-const edit = async (buf: Buffer, prefix: string, from: string, to: string) => {
+/** Replace `from` with `to` in the paragraph starting with `prefix`. */
+const edit = async (buf: Buffer, prefix: string, from: string, to: string): Promise<Buffer> => {
   const m = await parseDocx(buf);
   const index = m.blocks.findIndex((b) => b.text.startsWith(prefix));
   return applyParagraphEdits(buf, [{ index, text: m.blocks[index].text.replace(from, to) }]);
 };
-const remove = async (buf: Buffer, prefix: string) => {
+/** Delete the paragraph starting with `prefix`. */
+const remove = async (buf: Buffer, prefix: string): Promise<Buffer> => {
   const m = await parseDocx(buf);
-  return applyParagraphEdits(buf, [{ index: m.blocks.findIndex((b) => b.text.startsWith(prefix)), text: '', op: 'delete' }]);
+  return applyParagraphEdits(buf, [
+    { index: m.blocks.findIndex((b) => b.text.startsWith(prefix)), text: '', op: 'delete' },
+  ]);
 };
 
+const isEarlyAccess = (block: { text: string }): boolean => block.text.startsWith('Early access');
+
+/** Insert paragraphs after the one starting with `prefix`, in the order given. */
+async function insertAfter(buf: Buffer, prefix: string, texts: string[]): Promise<Buffer> {
+  const m = await parseDocx(buf);
+  const index = m.blocks.findIndex((b) => b.text.startsWith(prefix));
+  const edits = texts.map((text) => ({ index, text, op: 'insertAfter' as const }));
+  // each is inserted right after the same paragraph, pushing earlier ones down: insert the last first
+  edits.reverse();
+  return applyParagraphEdits(buf, edits);
+}
+
+/** Simulate Word's "reject all changes": drop insertions, turn deletions back into text. */
+async function rejectAll(buf: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(buf);
+  let xml = await documentXml(buf);
+  xml = xml.replace(
+    /<w:p\b[^>]*>(?:(?!<\/w:p>)[\s\S])*?<w:rPr><w:ins [^>]*\/><\/w:rPr>[\s\S]*?<\/w:p>/g,
+    '',
+  ); // inserted paragraphs
+  xml = xml.replace(/<w:ins\b[^>]*>[\s\S]*?<\/w:ins>/g, '').replace(/<w:ins\b[^>]*\/>/g, '');
+  xml = xml
+    .replace(/<w:del\b[^>]*\/>/g, '')
+    .replace(/<w:del\b[^>]*>([\s\S]*?)<\/w:del>/g, '$1')
+    .replace(/w:delText/g, 'w:t');
+  zip.file('word/document.xml', xml);
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+/** The body XML of a .docx. */
+async function documentXml(buf: Buffer): Promise<string> {
+  const zip = await JSZip.loadAsync(buf);
+  return must(zip.file('word/document.xml'), 'word/document.xml').async('string');
+}
+
 describe('document diff', () => {
-  it('aligns paragraphs and diffs at word level', async () => {
+  it('aligns paragraphs and marks only the words that changed', async () => {
     const base = await makeDocx(BASE);
-    let after = await edit(base, 'Rent is', 'three percent (3%)', 'three and one-half percent (3.5%)');
+    let after = await edit(
+      base,
+      'Rent is',
+      'three percent (3%)',
+      'three and one-half percent (3.5%)',
+    );
     const m = await parseDocx(after);
-    after = await applyParagraphEdits(after, [{ index: m.blocks.findIndex((b) => b.text.startsWith('Tenant shall use')), text: 'Signage. Tenant may install one sign at the suite entrance.', op: 'insertAfter' }]);
+    after = await applyParagraphEdits(after, [
+      {
+        index: m.blocks.findIndex((b) => b.text.startsWith('Tenant shall use')),
+        text: 'Signage. Tenant may install one sign at the suite entrance.',
+        op: 'insertAfter',
+      },
+    ]);
     const d = diffDocs(await parseDocx(base), await parseDocx(after));
     expect(d.counts).toMatchObject({ modified: 1, inserted: 1, deleted: 0 });
-    const mod = d.blocks.find((b) => b.status === 'modified')!;
+    const mod = must(
+      d.blocks.find((b) => b.status === 'modified'),
+      'a modified paragraph',
+    );
     expect(mod.section).toBe('2. Rent');
     // only the words that changed are marked; 'three' and 'percent' stay as they were
     expect(mod.segments.filter((s) => s.op === 'del').map((s) => s.text.trim())).toEqual(['(3%)']);
-    expect(mod.segments.filter((s) => s.op === 'ins').map((s) => s.text.trim())).toEqual(['and one-half', '(3.5%)']);
+    expect(mod.segments.filter((s) => s.op === 'ins').map((s) => s.text.trim())).toEqual([
+      'and one-half',
+      '(3.5%)',
+    ]);
     expect(d.summary).toMatch(/^1 paragraph changed, 1 added \(\+13 \/ −1 words\)$/);
   });
 });
@@ -59,7 +121,12 @@ describe('document three-way merge', () => {
   it('merges non-overlapping paragraph changes and writes a real .docx that keeps formatting', async () => {
     const base = await makeDocx(BASE);
     const main = await edit(base, 'Rent is', '$52.00', '$53.00');
-    const branch = await edit(base, 'Tenant shall use', 'a dental practice', 'a dental practice and related offices');
+    const branch = await edit(
+      base,
+      'Tenant shall use',
+      'a dental practice',
+      'a dental practice and related offices',
+    );
     const r = mergeDocs(await parseDocx(base), await parseDocx(main), await parseDocx(branch));
     expect(r.conflicts).toEqual([]);
     const out = await writeMergedDocx(r.origins, { base, main, branch });
@@ -78,66 +145,105 @@ describe('document three-way merge', () => {
     // still a valid package Word can open: content types and body present
     const zip = await JSZip.loadAsync(out);
     expect(zip.file('[Content_Types].xml')).toBeTruthy();
-    expect(await zip.file('word/document.xml')!.async('string')).toContain('w:sectPr');
+    expect(await documentXml(out)).toContain('w:sectPr');
   });
 
   it('reports a paragraph changed on both sides and applies a typed resolution', async () => {
     const base = await makeDocx(BASE);
-    const main = await edit(base, 'The term begins', 'begins on January 1, 2027', 'begins on the later of January 1, 2027 and delivery');
+    const main = await edit(
+      base,
+      'The term begins',
+      'begins on January 1, 2027',
+      'begins on the later of January 1, 2027 and delivery',
+    );
     const branch = await edit(base, 'The term begins', 'December 31, 2031', 'December 31, 2036');
-    const B = await parseDocx(base), M = await parseDocx(main), T = await parseDocx(branch);
-    const r = mergeDocs(B, M, T);
+    const baseModel = await parseDocx(base);
+    const mainModel = await parseDocx(main);
+    const branchModel = await parseDocx(branch);
+    const r = mergeDocs(baseModel, mainModel, branchModel);
     expect(r.conflicts).toHaveLength(1);
     expect(r.conflicts[0]).toMatchObject({ kind: 'paragraph', label: '1. Term' });
     expect(r.unresolved).toHaveLength(1);
-    const typed = 'The term begins on the later of January 1, 2027 and delivery and ends on December 31, 2036.';
-    const r2 = mergeDocs(B, M, T, { [r.conflicts[0].id]: `custom:${typed}` });
+    const typed =
+      'The term begins on the later of January 1, 2027 and delivery and ends on December 31, 2036.';
+    const r2 = mergeDocs(baseModel, mainModel, branchModel, {
+      [r.conflicts[0].id]: `custom:${typed}`,
+    });
     expect(r2.unresolved).toHaveLength(0);
     const out = await parseDocx(await writeMergedDocx(r2.origins, { base, main, branch }));
     expect(out.blocks[1].text).toBe(typed);
-    const r3 = mergeDocs(B, M, T, { [r.conflicts[0].id]: 'branch' });
+    const r3 = mergeDocs(baseModel, mainModel, branchModel, { [r.conflicts[0].id]: 'branch' });
     expect(r3.model.blocks[1].text).toContain('2036');
   });
 
-  it('reports delete-versus-edit for a paragraph', async () => {
+  it('reports delete-versus-edit for a paragraph and applies either decision', async () => {
     const base = await makeDocx(BASE);
     const main = await remove(base, 'Early access');
     const branch = await edit(base, 'Early access', 'thirty (30)', 'forty-five (45)');
-    const B = await parseDocx(base), M = await parseDocx(main), T = await parseDocx(branch);
-    const r = mergeDocs(B, M, T);
+    const baseModel = await parseDocx(base);
+    const mainModel = await parseDocx(main);
+    const branchModel = await parseDocx(branch);
+    const r = mergeDocs(baseModel, mainModel, branchModel);
     expect(r.conflicts.map((c) => c.kind)).toEqual(['paragraph-delete-edit']);
-    expect(mergeDocs(B, M, T, { [r.conflicts[0].id]: 'delete' }).model.blocks.some((b) => b.text.startsWith('Early access'))).toBe(false);
-    expect(mergeDocs(B, M, T, { [r.conflicts[0].id]: 'keep' }).model.blocks.find((b) => b.text.startsWith('Early access'))!.text).toContain('forty-five');
+    const decide = (choice: string) =>
+      mergeDocs(baseModel, mainModel, branchModel, { [r.conflicts[0].id]: choice }).model.blocks;
+    expect(decide('delete').some(isEarlyAccess)).toBe(false);
+    expect(must(decide('keep').find(isEarlyAccess), 'the kept paragraph').text).toContain(
+      'forty-five',
+    );
+  });
+});
+
+describe('document three-way merge of insertions', () => {
+  it('keeps a paragraph both sides inserted at the same place once, with Main’s insertions first', async () => {
+    const base = await makeDocx(BASE);
+    const signage = 'Signage. Tenant may install one sign at the suite entrance.';
+    const parking = 'Parking. Tenant may use four spaces in the garage.';
+    const main = await insertAfter(base, 'Tenant shall use', [signage]);
+    const branch = await insertAfter(base, 'Tenant shall use', [signage, parking]);
+    const r = mergeDocs(await parseDocx(base), await parseDocx(main), await parseDocx(branch));
+    expect(r.conflicts).toEqual([]);
+    expect(r.stats.inserted).toBe(2);
+    expect(r.model.blocks.slice(-3).map((b) => b.text)).toEqual([
+      'Tenant shall use the Premises only for a dental practice.',
+      signage,
+      parking,
+    ]);
+    expect(r.origins.slice(-2).map((o) => o.side)).toEqual(['main', 'branch']);
   });
 });
 
 describe('tracked-changes export', () => {
-  /** Simulate Word's "reject all changes": drop insertions, turn deletions back into text. */
-  async function rejectAll(buf: Buffer): Promise<Buffer> {
-    const zip = await JSZip.loadAsync(buf);
-    let xml = await zip.file('word/document.xml')!.async('string');
-    xml = xml.replace(/<w:p\b[^>]*>(?:(?!<\/w:p>)[\s\S])*?<w:rPr><w:ins [^>]*\/><\/w:rPr>[\s\S]*?<\/w:p>/g, ''); // inserted paragraphs
-    xml = xml.replace(/<w:ins\b[^>]*>[\s\S]*?<\/w:ins>/g, '').replace(/<w:ins\b[^>]*\/>/g, '');
-    xml = xml.replace(/<w:del\b[^>]*\/>/g, '').replace(/<w:del\b[^>]*>([\s\S]*?)<\/w:del>/g, '$1').replace(/w:delText/g, 'w:t');
-    zip.file('word/document.xml', xml);
-    return zip.generateAsync({ type: 'nodebuffer' });
-  }
-
   it('writes real w:ins / w:del revisions: accept-all gives the draft, reject-all gives the starting point', async () => {
     const base = await makeDocx(BASE);
-    let head = await edit(base, 'Rent is', 'three percent (3%)', 'three and one-half percent (3.5%)');
+    let head = await edit(
+      base,
+      'Rent is',
+      'three percent (3%)',
+      'three and one-half percent (3.5%)',
+    );
     head = await remove(head, 'Early access');
     const m = await parseDocx(head);
-    head = await applyParagraphEdits(head, [{ index: m.blocks.findIndex((b) => b.text.startsWith('Tenant shall use')), text: 'Signage. Tenant may install one sign.', op: 'insertAfter' }]);
+    head = await applyParagraphEdits(head, [
+      {
+        index: m.blocks.findIndex((b) => b.text.startsWith('Tenant shall use')),
+        text: 'Signage. Tenant may install one sign.',
+        op: 'insertAfter',
+      },
+    ]);
     const red = await redlineDocx(base, head, 'Marcus Chen', new Date('2026-11-26T10:00:00Z'));
-    const xml = await (await JSZip.loadAsync(red)).file('word/document.xml')!.async('string');
+    const xml = await documentXml(red);
     expect(xml).toMatch(/<w:ins w:id="\d+" w:author="Marcus Chen" w:date="2026-11-26T10:00:00Z">/);
     expect(xml).toContain('<w:delText xml:space="preserve">(3%)</w:delText>');
     const ids = [...xml.matchAll(/<w:(?:ins|del) w:id="(\d+)"/g)].map((x) => x[1]);
     expect(new Set(ids).size).toBe(ids.length);
     // accept all: our parser shows inserted text and hides deleted text
-    expect((await parseDocx(red)).blocks.map((b) => b.text)).toEqual((await parseDocx(head)).blocks.map((b) => b.text));
+    expect((await parseDocx(red)).blocks.map((b) => b.text)).toEqual(
+      (await parseDocx(head)).blocks.map((b) => b.text),
+    );
     // reject all: back to the starting point
-    expect((await parseDocx(await rejectAll(red))).blocks.map((b) => b.text)).toEqual((await parseDocx(base)).blocks.map((b) => b.text));
+    expect((await parseDocx(await rejectAll(red))).blocks.map((b) => b.text)).toEqual(
+      (await parseDocx(base)).blocks.map((b) => b.text),
+    );
   });
 });

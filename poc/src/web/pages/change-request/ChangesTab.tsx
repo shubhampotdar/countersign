@@ -1,0 +1,89 @@
+/**
+ * The Changes tab: the diff of the draft against its starting point, with
+ * comments on cells and paragraphs. A link can point at a place with
+ * ?sheet=&r=&c= (or &addr=, and &side=old for something deleted) or ?block=.
+ */
+import { useMemo, type ReactElement } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import type { ChangeRequestDiff, ChangeRequestPageData } from '../../../shared/api-types';
+import { useApi } from '../../api';
+import { DocDiffView } from '../../components/doc-diff/DocDiffView';
+import { ImpactPanel, changeLink } from '../../components/Impact';
+import { columnNumber } from '../../components/SheetGrid';
+import { ErrorBox, Loading } from '../../components/ui';
+import type { Place } from '../../components/xlsx-diff/items';
+import { XlsxDiffView } from '../../components/xlsx-diff/XlsxDiffView';
+
+/** The cell a link points at: ?sheet= with r and c, or an A1 address (which wins); null without a sheet. */
+export function focusFromParams(params: URLSearchParams): Required<Place> | null {
+  const sheet = params.get('sheet');
+  if (!sheet) return null;
+  let r = Number(params.get('r'));
+  let c = Number(params.get('c'));
+  const match = /^([A-Z]+)(\d+)$/.exec(params.get('addr') ?? '');
+  if (match) {
+    r = Number(match[2]);
+    c = columnNumber(match[1]);
+  }
+  return { sheet, r, c, side: params.get('side') === 'old' ? 'old' : 'new' };
+}
+
+export function ChangesTab({
+  data,
+  reload,
+}: {
+  data: ChangeRequestPageData;
+  reload: () => void;
+}): ReactElement {
+  const [params] = useSearchParams();
+  const crId = data.cr.id;
+  const {
+    data: diff,
+    error,
+    reload: reloadDiff,
+  } = useApi<ChangeRequestDiff>(`/change-requests/${crId}/diff`);
+  const focus = useMemo(() => focusFromParams(params), [params]);
+  if (error) return <ErrorBox error={error} />;
+  if (!diff) return <Loading label="Comparing versions…" />;
+  // a new comment changes both the threads in the diff and the counts on the page
+  const refresh = (): void => {
+    reloadDiff();
+    reload();
+  };
+  const canComment = data.cr.status === 'open';
+  if (diff.kind === 'docx') {
+    const block = params.get('block');
+    return (
+      <DocDiffView
+        diff={diff.diff}
+        before={diff.before}
+        after={diff.after}
+        threads={diff.threads}
+        crId={crId}
+        canComment={canComment}
+        onThreadsChanged={refresh}
+        initialBlock={block === null ? null : Number(block)}
+      />
+    );
+  }
+  return (
+    <>
+      {data.impact ? (
+        <div className="mb">
+          <ImpactPanel impact={data.impact} rule={data.rule} compact linkFor={changeLink(crId)} />
+        </div>
+      ) : null}
+      <XlsxDiffView
+        diff={diff.diff}
+        before={diff.before}
+        after={diff.after}
+        threads={diff.threads}
+        crId={crId}
+        canComment={canComment}
+        onThreadsChanged={refresh}
+        initialFocus={focus}
+        outputs={diff.outputs}
+      />
+    </>
+  );
+}

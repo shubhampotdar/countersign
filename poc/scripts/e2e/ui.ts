@@ -1,0 +1,167 @@
+/**
+ * Steps in the browser that the flows repeat: going to a page, clicking and
+ * typing into elements by their data-testid, waiting for text, acting as
+ * another person, approving and taking screenshots.
+ */
+import path from 'node:path';
+import type { ElementHandle, Page } from 'puppeteer-core';
+import { BASE, SHOTS, sleep } from './harness';
+
+// pauses that let the page settle: a CSS transition before a screenshot, a re-render after
+// switching person
+const BEFORE_SHOT_MS = 350;
+const AFTER_SWITCH_MS = 600;
+const CLICK_TIMEOUT_MS = 15000;
+const TEXT_TIMEOUT_MS = 20000;
+const MENU_ITEM_TIMEOUT_MS = 3000;
+const SWITCH_ATTEMPTS = 4;
+
+const byTestId = (testId: string): string => `[data-testid="${testId}"]`;
+
+export class Ui {
+  constructor(readonly page: Page) {}
+
+  async go(appPath: string): Promise<void> {
+    await this.page.goto(`${BASE}${appPath}`, { waitUntil: 'networkidle0' });
+  }
+
+  async shot(name: string, fullPage = false): Promise<void> {
+    // full-page captures start from the top so the sticky header is not caught mid-page
+    if (fullPage) await this.page.evaluate(() => window.scrollTo(0, 0));
+    await sleep(BEFORE_SHOT_MS);
+    await this.page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage });
+    console.log(`    screenshot ${name}.png`);
+  }
+
+  /** The element with this data-testid once it is visible. */
+  async visible(testId: string, timeout?: number): Promise<ElementHandle> {
+    const element = await this.page.waitForSelector(byTestId(testId), { visible: true, timeout });
+    if (!element) throw new Error(`${testId} did not appear`);
+    return element;
+  }
+
+  async click(testId: string): Promise<void> {
+    const element = await this.visible(testId, CLICK_TIMEOUT_MS);
+    await element.click();
+  }
+
+  /** Replaces the contents of an input with `text`, as a person typing would. */
+  async type(testId: string, text: string): Promise<void> {
+    const element = await this.visible(testId);
+    await element.click();
+    await element.evaluate((input) => (input as HTMLInputElement).select?.());
+    await element.type(text);
+  }
+
+  async upload(testId: string, file: string): Promise<void> {
+    const input = (await this.page.waitForSelector(
+      byTestId(testId),
+    )) as ElementHandle<HTMLInputElement> | null;
+    if (!input) throw new Error(`${testId} did not appear`);
+    await input.uploadFile(file);
+  }
+
+  async waitText(text: string, timeout = TEXT_TIMEOUT_MS): Promise<void> {
+    await this.page.waitForFunction(
+      (wanted) => document.body.innerText.includes(wanted),
+      { timeout },
+      text,
+    );
+  }
+
+  /** Clicks the first element matching `selector` whose text includes `text`. */
+  async clickText(selector: string, text: string): Promise<void> {
+    await this.page.waitForFunction(
+      (sel, wanted) =>
+        [...document.querySelectorAll(sel)].some((element) =>
+          (element as HTMLElement).innerText.includes(wanted),
+        ),
+      {},
+      selector,
+      text,
+    );
+    await this.page.evaluate(
+      (sel, wanted) => {
+        const match = [...document.querySelectorAll(sel)].find((element) =>
+          (element as HTMLElement).innerText.includes(wanted),
+        );
+        (match as HTMLElement | undefined)?.click();
+      },
+      selector,
+      text,
+    );
+  }
+
+  /** The visible text of the first element matching `selector`. */
+  async textOf(selector: string): Promise<string> {
+    return this.page.$eval(selector, (element) => (element as HTMLElement).innerText);
+  }
+
+  /** The id at the end of the current address, after `prefix` ('/d/' or '/cr/'). */
+  idInUrl(prefix: '/d/' | '/cr/'): number {
+    return Number(this.page.url().split(prefix)[1]);
+  }
+
+  async scrollIntoView(selector: string, block: ScrollLogicalPosition): Promise<void> {
+    await this.page.evaluate(
+      (sel, position) => document.querySelector(sel)?.scrollIntoView({ block: position }),
+      selector,
+      block,
+    );
+  }
+
+  async switchUser(id: string): Promise<void> {
+    // The switcher is a toggle, so a click that lands while the menu is already open closes it.
+    // Retry until the menu item is actually visible instead of assuming one click opens it.
+    let switched = false;
+    for (let attempt = 0; attempt < SWITCH_ATTEMPTS && !switched; attempt++) {
+      await this.click('user-switcher');
+      const item = await this.page
+        .waitForSelector(byTestId(`as-${id}`), { visible: true, timeout: MENU_ITEM_TIMEOUT_MS })
+        .catch(() => null);
+      if (item) {
+        await item.click();
+        switched = true;
+      }
+    }
+    if (!switched) throw new Error(`Could not open the person menu to act as ${id}`);
+    await sleep(AFTER_SWITCH_MS);
+  }
+
+  async approveAs(user: string, crId: number): Promise<void> {
+    await this.switchUser(user);
+    await this.go(`/cr/${crId}`);
+    await this.click('approve');
+    await this.click('submit-review');
+    await this.waitText('Approved');
+  }
+
+  async mergeEnabled(): Promise<void> {
+    await this.page.waitForFunction(
+      () =>
+        !(document.querySelector('[data-testid="merge-button"]') as HTMLButtonElement)?.disabled,
+    );
+  }
+
+  /** The kinds of change tagged inside `selector`, in order. */
+  async kindsIn(selector: string): Promise<string[]> {
+    return this.page.$$eval(`${selector} .kchip`, (chips) =>
+      chips.map((chip) => (chip as HTMLElement).dataset.kind ?? ''),
+    );
+  }
+
+  /** The kinds of the entries in the list of changes, in order. */
+  async listedKinds(): Promise<string[]> {
+    return this.page.$$eval('[data-testid="change-item"]', (items) =>
+      items.map((item) => (item as HTMLElement).dataset.kind ?? ''),
+    );
+  }
+
+  /** Scrolls so the kind filter is at the top of a screenshot, with a little room above it. */
+  async scrollToFilter(): Promise<void> {
+    await this.page.evaluate(() => {
+      document.querySelector('[data-testid="kind-filter"]')?.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, -12);
+    });
+  }
+}

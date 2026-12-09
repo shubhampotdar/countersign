@@ -1,0 +1,89 @@
+/**
+ * The merge plan: for every sheet of a merged workbook, where each row and
+ * column came from (the starting point, Main or the draft) and where each
+ * cell takes its visual style from. The merge produces it and the writers
+ * follow it, so formatting, widths and heights travel with the rows and
+ * columns they belong to.
+ */
+import { AxisMap } from './formula';
+
+export type Side = 'main' | 'branch';
+export type SourceSide = Side | 'base';
+
+/** Where one row or column of the result came from: its 1-based position on each side that has it. */
+export interface Origin {
+  base?: number;
+  main?: number;
+  branch?: number;
+}
+
+export interface StyleSource {
+  side: SourceSide;
+  r: number;
+  c: number;
+}
+
+export interface PlanSheet {
+  name: string;
+  kind: 'three-way' | Side;
+  baseName?: string;
+  mainName?: string;
+  branchName?: string;
+  rows: Origin[];
+  cols: Origin[];
+  /** merged cell key -> where to copy visual style from */
+  styleFrom: Record<string, StyleSource>;
+}
+
+export interface MergePlan {
+  sheets: PlanSheet[];
+}
+
+/** The name of the sheet on `side` that a planned sheet comes from, if that side has one. */
+export function sourceSheetName(sheet: PlanSheet, side: SourceSide): string | undefined {
+  switch (side) {
+    case 'main':
+      return sheet.mainName;
+    case 'branch':
+      return sheet.branchName;
+    case 'base':
+      return sheet.baseName;
+  }
+}
+
+function originAt(side: SourceSide, position: number): Origin {
+  switch (side) {
+    case 'main':
+      return { main: position };
+    case 'branch':
+      return { branch: position };
+    case 'base':
+      return { base: position };
+  }
+}
+
+/** An axis taken over unchanged from one side: positions 1..length. */
+export function sequentialOrigins(length: number, side: SourceSide): Origin[] {
+  const out: Origin[] = [];
+  for (let position = 1; position <= length; position++) out.push(originAt(side, position));
+  return out;
+}
+
+/** Whether every position of the axis is `side`'s own position, in place. */
+export function isIdentityAxis(origins: Origin[], side: SourceSide): boolean {
+  return origins.every((origin, i) => origin[side] === i + 1);
+}
+
+/** Positions on `side` (1..sourceLength) -> positions in the result, as formulas need them rewritten. */
+export function axisMapFromOrigins(
+  origins: Origin[],
+  side: SourceSide,
+  sourceLength: number,
+): AxisMap {
+  const map = Array.from({ length: sourceLength + 1 }, () => 0);
+  origins.forEach((origin, i) => {
+    const position = origin[side];
+    if (position !== undefined && position <= sourceLength) map[position] = i + 1;
+  });
+  return new AxisMap(map, origins.length - sourceLength);
+}

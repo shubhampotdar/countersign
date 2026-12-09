@@ -1,0 +1,144 @@
+/**
+ * Calls to the app's HTTP API, made as a given person, and the parts of each
+ * response the end-to-end checks read. The types describe only those parts.
+ */
+import { createHash } from 'node:crypto';
+import JSZip from 'jszip';
+import type { MergeConflict } from '../../src/engine';
+import { BASE } from './harness';
+
+export interface OutputRow {
+  label: string;
+  before: { text: string };
+  after: { text: string };
+  deltaText: string;
+  drivers: Array<{ label: string; kind: string; count: number }>;
+}
+
+export interface ChangeRequestJson {
+  head: { id: number };
+  impact?: { rows?: OutputRow[] };
+  rule?: {
+    triggered?: Array<{ label: string; deltaText: string }>;
+    bps: number;
+    approverName: string;
+  };
+  interactions?: { sharedOutputs?: string[] };
+  mergeRecord: {
+    self_check: { ok: boolean; confirmed: { fromDraft: number; fromMain: number } };
+  };
+}
+
+export interface MergePreviewJson {
+  conflicts: MergeConflict[];
+  impact?: { mode: string; rows: OutputRow[] };
+  blockers: string[];
+}
+
+export interface FileJson {
+  main: { id: number };
+  versions: Array<{
+    id: number;
+    number: number;
+    cr?: { id: number; number: number } | null;
+    write_mode: string;
+    tag: string | null;
+    locked: number;
+  }>;
+}
+
+export interface DraftJson {
+  base: { number: number };
+  head: { id: number };
+  mainMoved: boolean;
+  mainVersion: { number: number };
+  versions: Array<{ write_mode: string }>;
+}
+
+export interface EvidenceJson {
+  fileHashes: { mergedMain: { sha256: string }; finalDraftVersion: { sha256: string } };
+  reviews: Array<{ reviewer: { id: string }; sha256: string; matchesFinalDraft: boolean }>;
+  conflicts: Array<{ decision: string; decidedBy: { id: string } }>;
+  merge: { selfCheck: { ok: boolean } };
+  checks: unknown[];
+  keyOutputImpact?: { outputs?: unknown[] };
+  whatChanged: { cells: Array<{ cell: string; after: { value: string } }> };
+}
+
+export interface SinceJson {
+  crs: unknown[];
+  impact: { rows: unknown[] };
+  diff: { summary: string };
+}
+
+export interface WorkspaceJson {
+  requests: Array<{ id: number; title: string }>;
+  files: Array<{ id: number; kind: string }>;
+}
+
+interface BootstrapJson {
+  workspaces: Array<{ id: number; name: string }>;
+}
+
+export interface DiffJson {
+  after: { sheets: Array<{ cells: Record<string, { formula?: string }> }> };
+}
+
+/** A request to the API as `user`; any status other than 2xx fails the run. */
+export async function api(
+  apiPath: string,
+  user = 'elena',
+  init: RequestInit = {},
+): Promise<Response> {
+  const response = await fetch(`${BASE}/api${apiPath}`, {
+    ...init,
+    headers: { 'x-user-id': user, ...init.headers },
+  });
+  if (!response.ok) throw new Error(`${apiPath}: ${response.status} ${await response.text()}`);
+  return response;
+}
+
+/** A response body, typed as the caller expects it. */
+export async function json<T>(apiPath: string, user = 'elena'): Promise<T> {
+  const response = await api(apiPath, user);
+  return (await response.json()) as T;
+}
+
+export async function post<T>(apiPath: string, body: unknown, user = 'elena'): Promise<T> {
+  const response = await api(apiPath, user, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return (await response.json()) as T;
+}
+
+/** The stored bytes of a version, without a download stamp. */
+export async function rawVersion(versionId: number): Promise<Buffer> {
+  const response = await api(`/versions/${versionId}/download?raw=1`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+export async function hasChart(workbook: Buffer): Promise<boolean> {
+  const zip = await JSZip.loadAsync(workbook);
+  return Object.keys(zip.files).includes('xl/charts/chart1.xml');
+}
+
+export function sha256(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** The workspace called `name`, with its files and change requests. */
+export async function workspaceNamed(name: string): Promise<WorkspaceJson & { id: number }> {
+  const bootstrap = await json<BootstrapJson>('/bootstrap');
+  const workspace = bootstrap.workspaces.find((candidate) => candidate.name === name);
+  if (!workspace) throw new Error(`No workspace “${name}”`);
+  return { id: workspace.id, ...(await json<WorkspaceJson>(`/workspaces/${workspace.id}`)) };
+}
+
+/** The first of `requests` whose title starts with `start`. */
+export function requestTitled<R extends { title: string }>(requests: R[], start: string): R {
+  const request = requests.find((candidate) => candidate.title.startsWith(start));
+  if (!request) throw new Error(`No change request “${start}”`);
+  return request;
+}
