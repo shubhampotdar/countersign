@@ -1,0 +1,18 @@
+name: Feature request
+description: Something Countersign should do and does not
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to get done, and where the current behaviour gets in the way. A real example helps more than a general description.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How you picture it working. Say what you tried instead, if anything.
+    validations:
+      required: true

@@ -1,0 +1,44 @@
+name: Bug report
+description: Something works differently from what the documentation or the screen says
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got instead. For a wrong diff or merge, say which cells or paragraphs are wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The shortest sequence that shows the problem. Attach the files if you can share them; a small made-up workbook or document that shows the same thing is ideal.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release, or the commit if you run from source (shown on the About page and by `countersign --version`).
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Workbook diff or merge
+        - Document diff or merge
+        - Review, approvals and rules
+        - Accounts and permissions
+        - Command line
+        - Installation and hosting
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: How you run it (Docker, from source), the Node.js version, the browser, and which program wrote the file (Excel, Word, LibreOffice, a script).
