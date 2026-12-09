@@ -1,6 +1,8 @@
 # Countersign: consolidated plan
 
-"GitHub for knowledge work": change requests, review, sign-off, merge and conflict resolution for Excel models and Word documents. Written 2026-11-26 by the master session from three research reports and a working proof of concept. "Countersign" is a placeholder name.
+"GitHub for knowledge work": change requests, review, sign-off, merge and conflict resolution for Excel models and Word documents. Written 2026-11-26 from three research reports and a working proof of concept. "Countersign" is a placeholder name.
+
+> **Read this with the fourth report.** This plan is a snapshot from 26 November 2026. A later piece of research, [why this does not exist yet](research/04-why-this-does-not-exist-yet.md), found products the first survey missed and revises the verdict in section 1: merge has been on sale for a decade and stayed small, so the open question is review, not merge. The proof of concept has also moved on since section 4 was written; [its README](poc/README.md) is current.
 
 Sources: [market landscape](research/01-market-landscape.md), [use cases and USPs](research/02-use-cases-and-usps.md), [technical architecture](research/03-technical-architecture.md), [builder's short version](research/03a-poc-recommendations.md), and the [POC](poc/README.md). Claims about the outside world below come from those reports, which link their own sources; I did not re-verify them.
 
@@ -69,7 +71,7 @@ Checked by me, not just reported: 37 engine unit tests pass, the type check is c
 
 ## 5. How Space and boat fit
 
-Read from the public sites and docs by the research sessions.
+Read from the public sites and docs during the research.
 
 | Product concept | Platform piece | The product must add |
 |---|---|---|
@@ -136,7 +138,7 @@ Ninety-day go or no-go from the use-case report: at least three paying teams, at
 
 ## 9. Open points
 
-Decided by the master session, easy to reverse:
+Decided so far, easy to reverse:
 
 - **Vocabulary.** The POC says Main, draft, change request, approve, merge. The use-case report prefers Master, working copy, sign-off, "accept into Master" and "overlapping changes", because "merge" means merge cells in Excel and "conflict" means conflict of interest to lawyers. The market report prefers "draft". Kept as is for now; all terms live in one file. Settle it in the interviews.
 - **Word engine.** The POC has its own. For production the reports recommend Docxodus or a partnership with Version Story, since trust on real contracts took that company five years.
@@ -150,4 +152,4 @@ Yours to settle:
 ## Hosting (26 November 2026)
 
 - Hosted demo: https://countersign-poc.vercel.app (Vercel project `countersign-demo`). Built here in Vercel's prebuilt format and deployed with `cd poc && node vercel/build.mjs && vercel deploy --prebuilt --prod`. The API runs as one Vercel function on a copy of freshly seeded demo data in /tmp, so visitors' changes last only while the function stays warm, then the demo resets. Uploads over 4.5 MB fail there (Vercel's request limit).
-- Source in the private GitHub repository `shubhampotdar/countersign`. No Xcode git on this Mac: commit and push with `isogit` (`~/.local/bin`).
+- Source: the GitHub repository `shubhampotdar/countersign`.
