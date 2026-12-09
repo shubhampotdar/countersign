@@ -1,6 +1,6 @@
 /** Who approved what, the rules in force, the checks, and each conflict with its decision. */
 import type { ReactElement } from 'react';
-import type { EvidencePack } from '../../../shared/api-types';
+import type { EvidencePack } from '../../../shared/api/evidence';
 import { resolutionText } from '../../components/timeline/resolutions';
 import { absTime } from '../../format';
 import { Sha, who, type ChangeRequestFacts } from './parts';

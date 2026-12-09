@@ -1,5 +1,5 @@
 /** A read-only workbook: one sheet at a time, and the details of the cell picked. */
-import { useState, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement } from 'react';
 import type { WorkbookModel } from '../../../engine/browser';
 import { plainAxis, type Selection } from '../sheet-grid/addresses';
 import { Grid } from '../sheet-grid/Grid';
@@ -29,12 +29,15 @@ export function WorkbookPreview({
   const [selected, setSelected] = useSelectionFor<Selection>(versionId);
   // a version with fewer sheets than the last one shown starts on its first sheet
   const sheet = model.sheets[sheetIndex] ?? model.sheets[0];
+  // the same axes while the sheet is the same, so picking a cell redraws only the cells it changes
+  const rows = useMemo(() => plainAxis(sheet.rowCount, EXTRA_ROWS), [sheet.rowCount]);
+  const cols = useMemo(() => plainAxis(sheet.colCount, EXTRA_COLS), [sheet.colCount]);
   return (
     <div className="diff-layout no-side" style={{ height: PREVIEW_HEIGHT }}>
       <div className="pane">
         <Grid
-          rows={plainAxis(sheet.rowCount, EXTRA_ROWS)}
-          cols={plainAxis(sheet.colCount, EXTRA_COLS)}
+          rows={rows}
+          cols={cols}
           before={sheet}
           after={sheet}
           selected={selected}

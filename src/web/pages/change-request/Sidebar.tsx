@@ -2,7 +2,7 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, CircleDashed, Download, GitBranch, XCircle } from 'lucide-react';
-import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api-types';
+import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { downloadUrl } from '../../api/client';
 import { Person } from '../../components/ui';
@@ -29,9 +29,9 @@ const SHA_PREFIX = 10;
 function ReviewerRow({ reviewer }: { reviewer: ReviewerState }): ReactElement {
   const { icon, label } = REVIEWER_STATE[reviewer.state];
   return (
-    <div style={{ marginBottom: 10 }} data-testid={`reviewer-state-${reviewer.user_id}`}>
+    <div style={{ marginBottom: 10 }} data-testid={`reviewer-state-${reviewer.userId}`}>
       <div className="row small">
-        <Person id={reviewer.user_id} />
+        <Person id={reviewer.userId} />
         <span className="grow" />
         <span title={label}>
           {icon}
@@ -39,15 +39,15 @@ function ReviewerRow({ reviewer }: { reviewer: ReviewerState }): ReactElement {
         </span>
       </div>
       {reviewer.state === 'approved' ? (
-        <div className="tiny muted" style={UNDER_NAME} title={reviewer.version_sha ?? undefined}>
-          approved draft v{reviewer.version_number} · sha-256{' '}
-          {reviewer.version_sha?.slice(0, SHA_PREFIX)}…
+        <div className="tiny muted" style={UNDER_NAME} title={reviewer.versionSha ?? undefined}>
+          approved draft v{reviewer.versionNumber} · sha-256{' '}
+          {reviewer.versionSha?.slice(0, SHA_PREFIX)}…
           {reviewer.stale ? ' · out of date: the draft changed since' : ''}
         </div>
       ) : null}
       {reviewer.state === 'dismissed' ? (
         <div className="tiny muted" style={UNDER_NAME}>
-          {reviewer.dismissed_reason}
+          {reviewer.dismissedReason}
         </div>
       ) : null}
       {reviewer.requiredByRule ? (
@@ -71,7 +71,7 @@ export function Sidebar({ data }: { data: ChangeRequestPageData }): ReactElement
         </h4>
         {data.reviewers.length === 0 ? <div className="small muted">No reviewers yet</div> : null}
         {data.reviewers.map((reviewer) => (
-          <ReviewerRow key={reviewer.user_id} reviewer={reviewer} />
+          <ReviewerRow key={reviewer.userId} reviewer={reviewer} />
         ))}
       </div>
       <div className="sidebar-section">

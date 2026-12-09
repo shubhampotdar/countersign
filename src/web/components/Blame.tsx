@@ -1,7 +1,7 @@
 /** "Last changed by": who last changed a cell or paragraph on Main, and in which change request. */
 import type { ReactElement } from 'react';
 import { History } from 'lucide-react';
-import type { BlameResult } from '../../shared/api-types';
+import type { Blame as BlameResult } from '../../shared/api/files';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
 import { Person, Time } from './ui';
@@ -45,7 +45,7 @@ export function Blame({
         )}
       </div>
       <div className="muted tiny mt-sm">
-        Main version {blame.version.number} · <Time iso={blame.version.created_at} />
+        Main version {blame.version.number} · <Time iso={blame.version.createdAt} />
       </div>
     </div>
   );

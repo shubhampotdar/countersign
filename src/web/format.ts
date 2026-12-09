@@ -25,10 +25,32 @@ export function fmtBytes(n: number): string {
   return `${(n / MB).toFixed(1)} MB`;
 }
 
-/** "just now", "5 min ago", "yesterday", "3 days ago", then the date. */
+/** When something ends, in words: "in 5 min", "tomorrow", "in 6 days". */
+function timeUntil(seconds: number): string | null {
+  if (seconds < HOUR) return `in ${Math.round(seconds / MINUTE)} min`;
+  if (seconds < DAY) return `in ${Math.round(seconds / HOUR)} h`;
+  if (seconds < 7.5 * DAY) {
+    const days = Math.round(seconds / DAY);
+    return days === 1 ? 'tomorrow' : `in ${days} days`;
+  }
+  return null;
+}
+
+/** A day on the calendar: "Dec 17", with the year when it is not this year. */
+function calendarDay(date: Date): string {
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: thisYear ? undefined : 'numeric',
+  });
+}
+
+/** When something happened ("5 min ago", "yesterday") or ends ("in 3 h", "tomorrow"). */
 export function relTime(iso: string): string {
   const date = new Date(iso);
   const seconds = (Date.now() - date.getTime()) / SECOND;
+  if (seconds < -JUST_NOW) return timeUntil(-seconds) ?? calendarDay(date);
   if (seconds < JUST_NOW) return 'just now';
   if (seconds < HOUR) return `${Math.round(seconds / MINUTE)} min ago`;
   if (seconds < DAY) return `${Math.round(seconds / HOUR)} h ago`;
@@ -36,12 +58,7 @@ export function relTime(iso: string): string {
     const days = Math.round(seconds / DAY);
     return days === 1 ? 'yesterday' : `${days} days ago`;
   }
-  const thisYear = date.getFullYear() === new Date().getFullYear();
-  return date.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: thisYear ? undefined : 'numeric',
-  });
+  return calendarDay(date);
 }
 
 export function absTime(iso: string): string {

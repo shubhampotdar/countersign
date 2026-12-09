@@ -12,7 +12,7 @@ import {
   type WorkbookDiff,
   type WorkbookModel,
 } from '../../../engine/browser';
-import type { CommentThread, KeyOutputPlacement } from '../../../shared/api-types';
+import type { CommentThread, KeyOutputPlacement } from '../../../shared/api/change-requests';
 import type { KindKey } from '../../../shared/kinds';
 import { plural } from '../../format';
 import { a1, cellKey, type CellRange, type Selection } from '../sheet-grid/addresses';

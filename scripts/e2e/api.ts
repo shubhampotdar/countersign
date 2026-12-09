@@ -25,7 +25,7 @@ export interface ChangeRequestJson {
   };
   interactions?: { sharedOutputs?: string[] };
   mergeRecord: {
-    self_check: { ok: boolean; confirmed: { fromDraft: number; fromMain: number } };
+    selfCheck: { ok: boolean; confirmed: { fromDraft: number; fromMain: number } };
   };
 }
 
@@ -41,9 +41,9 @@ export interface FileJson {
     id: number;
     number: number;
     cr?: { id: number; number: number } | null;
-    write_mode: string;
+    writeMode: string;
     tag: string | null;
-    locked: number;
+    locked: boolean;
   }>;
 }
 
@@ -52,7 +52,7 @@ export interface DraftJson {
   head: { id: number };
   mainMoved: boolean;
   mainVersion: { number: number };
-  versions: Array<{ write_mode: string }>;
+  versions: Array<{ writeMode: string }>;
 }
 
 export interface EvidenceJson {

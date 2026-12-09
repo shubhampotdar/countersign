@@ -2,7 +2,8 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { GitCompare, Info } from 'lucide-react';
-import type { ChangeRequestRecord, DraftPageData } from '../../../shared/api-types';
+import type { DraftPageData } from '../../../shared/api/drafts';
+import type { ChangeRequestRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { KindChips } from '../../components/Kinds';
 

@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { ArrowLeftRight, Lock, RotateCcw, Wand2 } from 'lucide-react';
 import type { FileKind } from '../../../engine/browser';
-import type { CompareResult } from '../../../shared/api-types';
+import type { CompareResult } from '../../../shared/api/workspaces';
 import { errorMessage, request, requestFile } from '../../api/client';
 import { ErrorState, Loading } from '../../components/states';
 import { useCrumbs } from '../../crumbs';

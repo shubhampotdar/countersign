@@ -3,7 +3,9 @@ import type { ReactElement } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download } from 'lucide-react';
 import type { DocDiff, WorkbookDiff } from '../../engine/browser';
-import type { FilePageData, VersionModel, VersionView } from '../../shared/api-types';
+import type { FilePageData } from '../../shared/api/files';
+import type { VersionView } from '../../shared/api/records';
+import type { VersionModel } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
 import { downloadUrl } from '../api/client';
@@ -14,7 +16,7 @@ import { VersionPreview } from '../components/version-preview/VersionPreview';
 import { useCrumbs } from '../crumbs';
 
 function versionTitle(version: VersionView): string {
-  return version.draft_id ? `Draft version ${version.number}` : `Version ${version.number}`;
+  return version.draftId ? `Draft version ${version.number}` : `Version ${version.number}`;
 }
 
 export function VersionPage(): ReactElement {
@@ -22,7 +24,7 @@ export function VersionPage(): ReactElement {
   const [params] = useSearchParams();
   const compare = params.get('compare');
   const { data: view, error, reload } = useApi<VersionModel>(`/versions/${id}/view`);
-  const { data: file } = useApi<FilePageData>(view ? `/files/${view.version.file_id}` : null);
+  const { data: file } = useApi<FilePageData>(view ? `/files/${view.version.fileId}` : null);
   const { data: diff } = useApi<WorkbookDiff | DocDiff>(
     compare ? `/versions/${compare}/compare/${id}` : null,
   );
@@ -40,9 +42,7 @@ export function VersionPage(): ReactElement {
   const { version } = view;
   let body: ReactElement;
   if (!compare) {
-    body = (
-      <VersionPreview versionId={version.id} fileId={file.file.id} blame={!version.draft_id} />
-    );
+    body = <VersionPreview versionId={version.id} fileId={file.file.id} blame={!version.draftId} />;
   } else if (!diff || !before) {
     body = <Loading label="Comparing…" />;
   } else {
@@ -53,13 +53,13 @@ export function VersionPage(): ReactElement {
       <div className="ph" style={{ marginBottom: 12 }}>
         <div className="grow">
           <h1>
-            {version.draft_id
+            {version.draftId
               ? `Draft version ${version.number}`
               : `${T.main} version ${version.number}`}
             {compare && before ? (
               <span className="muted" style={{ fontWeight: 400 }}>
                 {' '}
-                compared with {before.version.draft_id ? 'draft ' : ''}version{' '}
+                compared with {before.version.draftId ? 'draft ' : ''}version{' '}
                 {before.version.number}
               </span>
             ) : null}
@@ -68,8 +68,8 @@ export function VersionPage(): ReactElement {
             <Link to={`/f/${file.file.id}`}>
               <ArrowLeft size={13} /> {file.file.name}
             </Link>{' '}
-            · {version.message} · <Person id={version.author_id} withAvatar={false} />{' '}
-            <Time iso={version.created_at} />
+            · {version.message} · <Person id={version.authorId} withAvatar={false} />{' '}
+            <Time iso={version.createdAt} />
             {diff ? (
               <>
                 {' '}

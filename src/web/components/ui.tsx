@@ -2,7 +2,7 @@
 import type { KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { CircleDot, CircleSlash, FileSpreadsheet, FileText, GitMerge } from 'lucide-react';
 import type { FileKind } from '../../engine/browser';
-import type { RequestStatus, User } from '../../shared/api-types';
+import type { RequestStatus, User } from '../../shared/api/records';
 import { absTime, relTime } from '../format';
 import { useSession } from '../session';
 

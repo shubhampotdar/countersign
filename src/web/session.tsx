@@ -1,6 +1,6 @@
 /**
- * Who is acting, and what every page needs to know about the demo (its users
- * and workspaces), loaded once from /bootstrap and shared through context.
+ * What every page of a signed-in person needs: who they are, and the people and workspaces they
+ * can see, loaded once from /bootstrap and shared through context.
  */
 import {
   createContext,
@@ -12,9 +12,9 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import type { Bootstrap, User, UsersById } from '../shared/api-types';
+import type { User, UsersById } from '../shared/api/records';
+import type { Bootstrap } from '../shared/api/workspaces';
 import { type ApiError, request, toApiError } from './api/client';
-import { getActingUser, setActingUser } from './api/identity';
 
 interface Session {
   boot: Bootstrap | null;
@@ -23,7 +23,6 @@ interface Session {
   me: User | null;
   userId: string;
   users: UsersById;
-  switchUser: (id: string) => void;
   /** load /bootstrap again, after something it summarises changed (a file was added) */
   refreshBoot: () => void;
 }
@@ -36,10 +35,18 @@ export function useSession(): Session {
   return session;
 }
 
-export function SessionProvider({ children }: { children: ReactNode }): ReactElement {
+export function SessionProvider({
+  userId,
+  account,
+  children,
+}: {
+  userId: string;
+  /** the signed-in account; null in the demo, where `userId` is one of the sample people */
+  account: User | null;
+  children: ReactNode;
+}): ReactElement {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<ApiError | null>(null);
-  const [userId, setUserId] = useState(getActingUser);
   const refreshBoot = useCallback(() => {
     request<Bootstrap>('/bootstrap')
       .then((loaded) => {
@@ -50,14 +57,12 @@ export function SessionProvider({ children }: { children: ReactNode }): ReactEle
         setBootError(toApiError(e));
       });
   }, []);
-  useEffect(refreshBoot, [refreshBoot]);
-  const switchUser = useCallback((id: string) => {
-    setActingUser(id);
-    setUserId(id);
-  }, []);
+  // what a person can see depends on who they are
+  useEffect(refreshBoot, [refreshBoot, userId]);
   const session = useMemo((): Session => {
     const users: UsersById = Object.fromEntries((boot?.users ?? []).map((u) => [u.id, u]));
-    return { boot, bootError, me: users[userId] ?? null, userId, users, switchUser, refreshBoot };
-  }, [boot, bootError, userId, switchUser, refreshBoot]);
+    const me = users[userId] ?? account;
+    return { boot, bootError, me, userId, users, refreshBoot };
+  }, [boot, bootError, userId, account, refreshBoot]);
   return <SessionContext.Provider value={session}>{children}</SessionContext.Provider>;
 }

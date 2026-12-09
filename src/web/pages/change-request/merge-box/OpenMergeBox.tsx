@@ -2,7 +2,8 @@
 import type { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Check, GitMerge } from 'lucide-react';
-import type { ChangeRequestPageData, VersionView } from '../../../../shared/api-types';
+import type { ChangeRequestPageData } from '../../../../shared/api/change-requests';
+import type { VersionView } from '../../../../shared/api/records';
 import { T } from '../../../../shared/glossary';
 import { request, type ApiError } from '../../../api/client';
 import { useAction } from '../../../api/hooks';
@@ -32,13 +33,15 @@ export function OpenMergeBox({
 }): ReactElement {
   const toast = useToast();
   const navigate = useNavigate();
-  const { busy, run } = useAction();
+  const merging = useAction();
+  const closing = useAction();
+  const busy = merging.busy || closing.busy;
   const { cr, rule, merge: mergeState } = data;
   const conflicts = mergeState.conflicts;
   const otherBlockers = data.blockers.length > 0;
   const status = mainStatus(mergeState);
   const merge = (): Promise<boolean> =>
-    run(
+    merging.run(
       async () => {
         const version = await request<VersionView>(`/change-requests/${cr.id}/merge`, {
           body: { resolutions: {} },
@@ -54,7 +57,7 @@ export function OpenMergeBox({
       },
     );
   const close = (): Promise<boolean> =>
-    run(async () => {
+    closing.run(async () => {
       await request(`/change-requests/${cr.id}/close`, { body: {} });
       reload();
     });
@@ -99,14 +102,14 @@ export function OpenMergeBox({
             onClick={() => void merge()}
             data-testid="merge-button"
           >
-            <GitMerge size={15} /> {busy ? 'Merging…' : T.merge}
+            <GitMerge size={15} /> {merging.busy ? 'Merging…' : T.merge}
           </button>
         )}
         <span className="grow small muted" style={{ alignSelf: 'center' }}>
           {otherBlockers ? data.blockers.join(' ') : ''}
         </span>
         <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void close()}>
-          Close request
+          {closing.busy ? 'Closing…' : 'Close request'}
         </button>
       </div>
     </div>

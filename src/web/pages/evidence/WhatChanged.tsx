@@ -1,6 +1,6 @@
 /** What the request changes: cells, rows, columns and sheets, or paragraphs; and the key outputs. */
 import type { ReactElement } from 'react';
-import type { EvidencePack, EvidenceStructuralChange } from '../../../shared/api-types';
+import type { EvidencePack, EvidenceStructuralChange } from '../../../shared/api/evidence';
 import type { KeyOutputImpact } from './parts';
 
 /** "row insert on “Model” at row 14: Total opex". */

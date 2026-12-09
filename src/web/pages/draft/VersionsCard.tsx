@@ -1,7 +1,7 @@
 /** The versions added to a draft, newest first, down to the version of Main it started from. */
 import type { ReactElement } from 'react';
 import { Download, GitBranch } from 'lucide-react';
-import type { VersionView } from '../../../shared/api-types';
+import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { downloadUrl } from '../../api/client';
 import { Empty } from '../../components/states';
@@ -26,7 +26,7 @@ export function VersionsCard({
         {versions.length === 0 ? <Empty small>None yet</Empty> : null}
         {versions.map((v) => (
           <div key={v.id} className="list-item" style={{ alignItems: 'flex-start' }}>
-            <Avatar user={users[v.author_id]} size="sm" />
+            <Avatar user={users[v.authorId]} size="sm" />
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="small">
                 <b>Draft version {v.number}</b>{' '}
@@ -36,9 +36,9 @@ export function VersionsCard({
               </div>
               <div className="small mt-sm">{v.message}</div>
               <div className="tiny muted mt-sm">
-                <Time iso={v.created_at} /> · {fmtBytes(v.size)}
+                <Time iso={v.createdAt} /> · {fmtBytes(v.size)}
               </div>
-              {v.write_mode === 'rebuild' ? (
+              {v.writeMode === 'rebuild' ? (
                 <div className="tiny warn-text mt-sm">
                   Saved by rebuilding the file: charts, pivot tables, images or macros may have been
                   lost.

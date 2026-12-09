@@ -1,6 +1,6 @@
 /** Pieces every section of the evidence pack uses: a person, a fingerprint, a numbered section. */
 import type { ReactElement, ReactNode } from 'react';
-import type { EvidencePack, EvidencePerson } from '../../../shared/api-types';
+import type { EvidencePack, EvidencePerson } from '../../../shared/api/evidence';
 
 export type ChangeRequestFacts = EvidencePack['changeRequest'];
 export type MergeFacts = NonNullable<EvidencePack['merge']>;

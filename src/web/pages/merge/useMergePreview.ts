@@ -1,6 +1,6 @@
 /** The merge as it would come out with the decisions so far, asked again after every decision. */
 import { useEffect, useState } from 'react';
-import type { MergePreview } from '../../../shared/api-types';
+import type { MergePreview } from '../../../shared/api/change-requests';
 import { isCancelled, request, toApiError, type ApiError } from '../../api/client';
 import type { Resolutions } from './decisions';
 

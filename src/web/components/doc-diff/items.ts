@@ -3,7 +3,7 @@
  * changed paragraph, Previous/Next arithmetic, and which paragraphs fold away.
  */
 import type { BlockDiff } from '../../../engine/browser';
-import type { CommentThread } from '../../../shared/api-types';
+import type { CommentThread } from '../../../shared/api/change-requests';
 
 /** How much of the changed wording a list row previews. */
 const PREVIEW_CHARS = 90;

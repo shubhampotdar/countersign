@@ -2,7 +2,8 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { Download, Eye, GitCompare, GitMerge, History, Lock } from 'lucide-react';
-import type { FileHistoryVersion, FilePageData, VersionView } from '../../../shared/api-types';
+import type { FileHistoryVersion, FilePageData } from '../../../shared/api/files';
+import type { VersionView } from '../../../shared/api/records';
 import { downloadUrl } from '../../api/client';
 import { KindChips } from '../../components/Kinds';
 import { Person, Time } from '../../components/ui';
@@ -67,15 +68,15 @@ function HistoryRow({
               <Link to={`/cr/${version.cr.id}`}>
                 #{version.cr.number} {version.cr.title}
               </Link>{' '}
-              (by <Person id={version.cr.author_id} withAvatar={false} />)
+              (by <Person id={version.cr.authorId} withAvatar={false} />)
             </>
           ) : (
             version.message
           )}
         </div>
         <div className="small muted mt-sm">
-          {merged ? 'Merged' : 'Added'} by <Person id={version.author_id} withAvatar={false} /> ·{' '}
-          <Time iso={version.created_at} />
+          {merged ? 'Merged' : 'Added'} by <Person id={version.authorId} withAvatar={false} /> ·{' '}
+          <Time iso={version.createdAt} />
         </div>
         {counts ? (
           <div className="mt-sm">

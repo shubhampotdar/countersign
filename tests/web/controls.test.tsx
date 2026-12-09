@@ -5,6 +5,7 @@ import { useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../src/web/api/client';
+import { ConfirmDialog } from '../../src/web/components/ConfirmDialog';
 import { Modal } from '../../src/web/components/Modal';
 import { ErrorState } from '../../src/web/components/states';
 import { TabButton, TabList } from '../../src/web/components/ui';
@@ -140,5 +141,28 @@ describe('ErrorState', () => {
     expect(screen.getByRole('link', { name: 'Go to your workspaces' }).getAttribute('href')).toBe(
       '/',
     );
+  });
+});
+
+describe('ConfirmDialog', () => {
+  it('starts on Cancel, so Enter never destroys anything by accident', () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    render(
+      <ConfirmDialog
+        title="Discard this draft?"
+        confirmLabel="Discard draft"
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      >
+        Its versions stay in the history.
+      </ConfirmDialog>,
+    );
+    expect(screen.getByRole('dialog', { name: 'Discard this draft?' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 });

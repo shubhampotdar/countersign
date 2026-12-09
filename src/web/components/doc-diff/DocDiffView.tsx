@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { BlockDiff, DocDiff, DocModel } from '../../../engine/browser';
-import type { CommentThread } from '../../../shared/api-types';
+import type { CommentThread } from '../../../shared/api/change-requests';
 import { OtherChanges } from '../other-changes/OtherChanges';
 import { KNOWN_DIFF_PARTS, otherChanges } from '../other-changes/other-changes';
 import { scrollWithin } from '../sheet-grid/scroll';

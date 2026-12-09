@@ -2,7 +2,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import type { DraftPageData } from '../../../shared/api-types';
+import type { DraftPageData } from '../../../shared/api/drafts';
 
 export function EditorHeader({
   draft,

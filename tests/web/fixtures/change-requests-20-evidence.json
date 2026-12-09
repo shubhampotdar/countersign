@@ -1,19 +1,21 @@
 {
   "format": "countersign.evidence/1",
-  "generatedAt": "2026-12-09T19:18:00.363Z",
+  "generatedAt": "2026-12-09T20:07:49.265Z",
   "generatedBy": {
-    "id": "marcus",
-    "name": "Marcus Chen",
-    "title": "Associate"
+    "id": "priya",
+    "name": "Priya Raman",
+    "title": "Analyst"
   },
-  "generator": "Countersign proof of concept",
+  "generator": "Countersign",
   "changeRequest": {
     "number": 11,
     "title": "Purchase agreement: buyer comments, round 1",
     "reason": "Our first comments on the seller’s draft: 45-day inspection period, $750,000 deposit, estoppels from 80% of each building, 12-month survival of the seller’s representations and 90 days to sue for specific performance.",
     "status": "merged",
     "workspace": "Bayview Medical Portfolio",
+    "workspaceId": 2,
     "file": "Purchase and Sale Agreement - Bayview Portfolio.docx",
+    "fileId": 4,
     "fileType": "docx",
     "author": {
       "id": "david",
@@ -62,14 +64,6 @@
   },
   "whatChanged": {
     "summary": "5 paragraphs changed (+13 / −11 words)",
-    "counts": {
-      "modified": 5,
-      "inserted": 0,
-      "deleted": 0,
-      "moved": 0,
-      "wordsAdded": 13,
-      "wordsRemoved": 11
-    },
     "paragraphs": [
       {
         "change": "modified",

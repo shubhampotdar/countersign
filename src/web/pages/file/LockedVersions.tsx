@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { GitCompare, Lock } from 'lucide-react';
-import type { FilePageData } from '../../../shared/api-types';
+import type { FilePageData } from '../../../shared/api/files';
 import { T } from '../../../shared/glossary';
 import { Person, Time } from '../../components/ui';
 
@@ -18,8 +18,8 @@ export function LockedVersions({ data }: { data: FilePageData }): ReactElement |
               <Lock size={11} /> {v.tag}
             </span>
             <span className="small muted grow">
-              {T.main} version {v.number} · locked {v.locked_at ? <Time iso={v.locked_at} /> : null}{' '}
-              by {v.locked_by ? <Person id={v.locked_by} withAvatar={false} /> : null}
+              {T.main} version {v.number} · locked {v.lockedAt ? <Time iso={v.lockedAt} /> : null}{' '}
+              by {v.lockedBy ? <Person id={v.lockedBy} withAvatar={false} /> : null}
             </span>
             <Link
               className="btn sm primary"

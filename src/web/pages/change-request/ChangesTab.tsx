@@ -5,7 +5,7 @@
  */
 import { useMemo, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { ChangeRequestDiff, ChangeRequestPageData } from '../../../shared/api-types';
+import type { ChangeRequestDiff, ChangeRequestPageData } from '../../../shared/api/change-requests';
 import { useApi } from '../../api/hooks';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { ImpactPanel, changeLink } from '../../components/Impact';

@@ -6,9 +6,11 @@ import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileInput, Fingerprint, GitBranch, Search, Upload } from 'lucide-react';
 import type { FileKind } from '../../engine/browser';
-import type { DraftRecord, PlacedCopy, VersionView } from '../../shared/api-types';
+import type { PlacedCopy } from '../../shared/api/files';
+import type { DraftRecord, VersionView } from '../../shared/api/records';
 import { T } from '../../shared/glossary';
-import { errorMessage, request } from '../api/client';
+import { request } from '../api/client';
+import { useAction } from '../api/hooks';
 import { absTime } from '../format';
 import { useToast } from '../toast';
 import { FileDrop } from './FileDrop';
@@ -24,7 +26,7 @@ function openButtonText({ placed }: Examined): string {
   if (placed.suggestion === 'add-to-draft' && placed.draft) {
     return `Add as a new version of “${placed.draft.name}”`;
   }
-  const from = placed.version.draft_id ? 'its starting point' : `version ${placed.version.number}`;
+  const from = placed.version.draftId ? 'its starting point' : `version ${placed.version.number}`;
   return `Open as a new draft from ${from}`;
 }
 
@@ -41,32 +43,26 @@ export function PlaceCopyModal({
   const toast = useToast();
   const [reading, setReading] = useState<File | null>(null);
   const [examined, setExamined] = useState<Examined | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, failure, run } = useAction({ inDialog: true });
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
 
   const examine = async (file: File): Promise<void> => {
     setReading(file);
-    setBusy(true);
     setExamined(null);
     const form = new FormData();
     form.append('file', file);
-    try {
+    const read = await run(async () => {
       const placed = await request<PlacedCopy>(`/files/${fileId}/place`, { form });
       setExamined({ file, placed });
       setName(`Returned copy: ${file.name.replace(/\.(xlsx|docx)$/i, '')}`);
-    } catch (e) {
-      toast('error', errorMessage(e));
-      setReading(null);
-    } finally {
-      setBusy(false);
-    }
+    });
+    if (!read) setReading(null);
   };
 
   const openAsDraft = async (): Promise<void> => {
     if (!examined) return;
-    setBusy(true);
-    try {
+    await run(async () => {
       const opened = await request<{ draft: DraftRecord; version: VersionView }>(
         `/files/${fileId}/place/draft`,
         {
@@ -81,10 +77,7 @@ export function PlaceCopyModal({
       );
       toast('ok', `Opened as draft “${opened.draft.name}”`);
       navigate(`/d/${opened.draft.id}`);
-    } catch (e) {
-      toast('error', errorMessage(e));
-      setBusy(false);
-    }
+    });
   };
 
   const canOpen = examined !== null && !examined.placed.unchanged;
@@ -92,18 +85,20 @@ export function PlaceCopyModal({
     <Modal
       title="Upload a returned copy"
       onClose={onClose}
+      busy={busy}
+      failure={failure}
       width={640}
       footer={
         canOpen ? (
           <>
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn" onClick={onClose} disabled={busy}>
               Cancel
             </button>
             <button
               type="button"
               className="btn primary"
               disabled={busy}
-              onClick={openAsDraft}
+              onClick={() => void openAsDraft()}
               data-testid="place-open"
             >
               <GitBranch size={15} /> {openButtonText(examined)}

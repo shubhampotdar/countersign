@@ -2,7 +2,7 @@
 import type { ReactElement } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, Printer } from 'lucide-react';
-import type { ChangeRequestPageData, EvidencePack } from '../../../shared/api-types';
+import type { EvidencePack } from '../../../shared/api/evidence';
 import { useApi } from '../../api/hooks';
 import { PageState } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
@@ -57,14 +57,12 @@ function sections(pack: EvidencePack): { title: string; body: ReactElement }[] {
 export function EvidencePage(): ReactElement {
   const { id } = useParams();
   const { data: pack, error, reload } = useApi<EvidencePack>(`/change-requests/${id}/evidence`);
-  // the pack names the workspace for its readers; the link to it needs the request's record
-  const { data: record } = useApi<ChangeRequestPageData>(`/change-requests/${id}`);
   useCrumbs(
     pack
       ? [
           {
             label: pack.changeRequest.workspace,
-            to: record ? `/w/${record.workspace.id}` : undefined,
+            to: `/w/${pack.changeRequest.workspaceId}`,
           },
           { label: `Change request #${pack.changeRequest.number}`, to: `/cr/${id}` },
           { label: 'Evidence pack' },

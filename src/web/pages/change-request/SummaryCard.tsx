@@ -2,7 +2,7 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileDiff } from 'lucide-react';
-import type { ChangeRequestPageData } from '../../../shared/api-types';
+import type { ChangeRequestPageData } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { isWorkbookCounts } from './counts';
 

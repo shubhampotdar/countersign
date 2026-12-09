@@ -1,7 +1,7 @@
 /** The conditions listed in the merge box: reviews, checks, the impact rule, and Main moving on. */
 import type { ReactElement, ReactNode } from 'react';
 import { AlertTriangle, Check, XCircle } from 'lucide-react';
-import type { ChangeRequestPageData, ImpactRule } from '../../../../shared/api-types';
+import type { ChangeRequestPageData, ImpactRule } from '../../../../shared/api/change-requests';
 import { T } from '../../../../shared/glossary';
 import { Person } from '../../../components/ui';
 import { approvalCount, plural } from '../../../format';
@@ -43,7 +43,7 @@ export function ReviewCondition({ data }: { data: ChangeRequestPageData }): Reac
         detail={
           <>
             {requesters.map((r) => (
-              <Person key={r.user_id} id={r.user_id} withAvatar={false} />
+              <Person key={r.userId} id={r.userId} withAvatar={false} />
             ))}{' '}
             asked for changes.
           </>

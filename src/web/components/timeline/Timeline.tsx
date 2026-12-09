@@ -6,7 +6,8 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { MessageSquare } from 'lucide-react';
-import type { ActivityEvent, CommentThread } from '../../../shared/api-types';
+import type { CommentThread } from '../../../shared/api/change-requests';
+import type { ActivityEvent } from '../../../shared/api/records';
 import { ThreadCard } from '../Comments';
 import { Time } from '../ui';
 import { describe } from './describe';
@@ -16,7 +17,7 @@ import { ResolutionLine } from './resolutions';
 function EventMeta({ event }: { event: ActivityEvent }): ReactElement {
   return (
     <span className="muted small">
-      · <Time iso={event.created_at} />
+      · <Time iso={event.createdAt} />
     </span>
   );
 }
@@ -35,11 +36,11 @@ export function EventLine({
       <span className={`tl-icon ${icon.tone ?? ''}`}>{icon.node}</span>
       <div className="tl-body">
         {describe(event)} <EventMeta event={event} />
-        {showContext && event.cr_id ? (
+        {showContext && event.crId ? (
           <>
             {' '}
             ·{' '}
-            <Link to={`/cr/${event.cr_id}`} className="small">
+            <Link to={`/cr/${event.crId}`} className="small">
               view request
             </Link>
           </>

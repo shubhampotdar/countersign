@@ -15,7 +15,7 @@ import {
   MessageSquare,
   XCircle,
 } from 'lucide-react';
-import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api-types';
+import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { useApi } from '../../api/hooks';
 import { KindChips } from '../../components/Kinds';
@@ -45,10 +45,10 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
   );
   if (error || !data) return <PageState error={error} onRetry={reload} />;
   const { cr } = data;
-  const isAuthor = cr.author_id === userId;
+  const isAuthor = cr.authorId === userId;
   // the person looking has approved the version under review: show that instead of offering Approve again
   const myApproval = data.reviewers.find(
-    (r) => r.user_id === userId && r.state === 'approved' && !r.stale,
+    (r) => r.userId === userId && r.state === 'approved' && !r.stale,
   );
   const reviewDone = (): void => {
     setReviewing(null);
@@ -132,7 +132,7 @@ function Header({ data }: { data: ChangeRequestPageData }): ReactElement {
       <div className="sub">
         <StatusPill status={cr.status} />
         <span>
-          <Person id={cr.author_id} withAvatar={false} />{' '}
+          <Person id={cr.authorId} withAvatar={false} />{' '}
           {cr.status === 'merged' ? 'merged' : 'wants to merge'}{' '}
           {plural(data.versions.length, 'version')} from the draft{' '}
           <Link to={`/d/${data.draft.id}`}>
@@ -172,10 +172,10 @@ function ReviewActions({
         <span
           className="you-approved"
           data-testid="you-approved"
-          title={`Your approval covers draft version ${myApproval.version_number}`}
+          title={`Your approval covers draft version ${myApproval.versionNumber}`}
         >
           <CheckCircle2 size={15} /> You approved
-          {myApproval.version_number ? ` version ${myApproval.version_number}` : ''}
+          {myApproval.versionNumber ? ` version ${myApproval.versionNumber}` : ''}
         </span>
       ) : (
         <button

@@ -2,7 +2,7 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeftRight, ArrowRight, Briefcase, FileStack, GitPullRequest } from 'lucide-react';
-import type { Bootstrap, KindExample } from '../../shared/api-types';
+import type { Bootstrap, KindExample } from '../../shared/api/workspaces';
 import { APP_NAME, APP_TAGLINE, T } from '../../shared/glossary';
 import { DOCX_KINDS, XLSX_KINDS, type KindDef } from '../../shared/kinds';
 import { PageState } from '../components/states';

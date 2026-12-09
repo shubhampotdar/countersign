@@ -47,3 +47,14 @@ export const T = {
   colInserted: 'Column inserted',
   colDeleted: 'Column deleted',
 } as const;
+
+/** A workspace role in words: its name with an article, and what it lets a person do (D8). */
+export const WORKSPACE_ROLE: Record<
+  'owner' | 'editor' | 'reviewer' | 'viewer',
+  { aName: string; can: string }
+> = {
+  owner: { aName: 'an owner', can: 'manage the workspace, its members and its rules' },
+  editor: { aName: 'an editor', can: 'start drafts and open change requests' },
+  reviewer: { aName: 'a reviewer', can: 'comment on and review change requests' },
+  viewer: { aName: 'a viewer', can: 'read its files and change requests' },
+};

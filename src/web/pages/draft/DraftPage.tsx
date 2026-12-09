@@ -5,10 +5,11 @@
 import { useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Download, GitBranch, GitPullRequest, Info, PencilLine, Trash2 } from 'lucide-react';
-import type { DraftPageData } from '../../../shared/api-types';
+import type { DraftPageData } from '../../../shared/api/drafts';
 import { T } from '../../../shared/glossary';
 import { downloadUrl, request } from '../../api/client';
 import { useAction, useApi } from '../../api/hooks';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { PageState } from '../../components/states';
 import { FileIcon, Person, Time } from '../../components/ui';
@@ -23,9 +24,10 @@ export function DraftPage(): ReactElement {
   const { id } = useParams();
   const { data, error, reload } = useApi<DraftPageData>(`/drafts/${id}`);
   const [asking, setAsking] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const toast = useToast();
   const navigate = useNavigate();
-  const { run } = useAction();
+  const discardAction = useAction({ inDialog: true });
   useCrumbs(
     data
       ? [
@@ -38,17 +40,10 @@ export function DraftPage(): ReactElement {
   if (error || !data) return <PageState error={error} onRetry={reload} />;
   const { draft, file } = data;
   const active = draft.status === 'active';
-  const hasChanges = draft.head_version_id !== draft.base_version_id;
+  const hasChanges = draft.headVersionId !== draft.baseVersionId;
   const openCr = data.cr?.status === 'open' ? data.cr : null;
   const discard = async (): Promise<void> => {
-    if (
-      !confirm(
-        'Discard this draft? Its versions stay in the history but it can no longer be merged.',
-      )
-    ) {
-      return;
-    }
-    await run(async () => {
+    await discardAction.run(async () => {
       await request(`/drafts/${draft.id}/close`, { body: {} });
       toast('ok', 'Draft discarded');
       navigate(`/f/${file.id}`);
@@ -72,8 +67,8 @@ export function DraftPage(): ReactElement {
             </span>
             ·
             <span>
-              started by <Person id={draft.created_by} withAvatar={false} />{' '}
-              <Time iso={draft.created_at} /> from {T.main} version {data.base.number}
+              started by <Person id={draft.createdBy} withAvatar={false} />{' '}
+              <Time iso={draft.createdAt} /> from {T.main} version {data.base.number}
             </span>
           </div>
         </div>
@@ -130,7 +125,7 @@ export function DraftPage(): ReactElement {
         <div className="col">
           <VersionsCard versions={data.versions} base={data.base} />
           {active && !openCr ? (
-            <button type="button" className="btn danger sm" onClick={() => void discard()}>
+            <button type="button" className="btn danger sm" onClick={() => setDiscarding(true)}>
               <Trash2 size={13} /> Discard draft
             </button>
           ) : null}
@@ -138,6 +133,19 @@ export function DraftPage(): ReactElement {
       </div>
       {asking ? (
         <AskReviewModal draft={draft} file={file} onClose={() => setAsking(false)} />
+      ) : null}
+      {discarding ? (
+        <ConfirmDialog
+          title="Discard this draft?"
+          confirmLabel="Discard draft"
+          busy={discardAction.busy}
+          failure={discardAction.failure}
+          onConfirm={() => void discard()}
+          onCancel={() => setDiscarding(false)}
+          testId="confirm-discard"
+        >
+          Its versions stay in the history, but it can no longer be merged.
+        </ConfirmDialog>
       ) : null}
     </div>
   );

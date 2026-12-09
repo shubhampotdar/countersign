@@ -1,6 +1,6 @@
 /** The top of the evidence pack: what the request is, where, by whom, and when the pack was made. */
 import type { ReactElement } from 'react';
-import type { EvidencePack } from '../../../shared/api-types';
+import type { EvidencePack } from '../../../shared/api/evidence';
 import { absTime } from '../../format';
 import { who, type ChangeRequestFacts } from './parts';
 

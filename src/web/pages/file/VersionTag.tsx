@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { Lock, Tag } from 'lucide-react';
-import type { VersionView } from '../../../shared/api-types';
+import type { VersionView } from '../../../shared/api/records';
 
 /** A version's name: a padlock when it is locked, a tag otherwise; nothing when unnamed. */
 export function VersionTag({ version }: { version: VersionView }): ReactElement | null {

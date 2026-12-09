@@ -81,7 +81,7 @@ export async function structuralMerge(ui: Ui): Promise<void> {
     `total formula covers every tenant: =${totalFormula}`,
   );
   assert(
-    file.versions[0].write_mode === 'patch',
+    file.versions[0].writeMode === 'patch',
     'written by patching Main’s package (rows shifted in place), not rebuilt',
   );
   assert(await hasChart(merged), 'the chart in the model survived the structural merge');
@@ -92,8 +92,7 @@ export async function structuralMerge(ui: Ui): Promise<void> {
     /conditionalFormatting sqref="B20:F20"/.test(cashFlowSheet ?? ''),
     'the conditional format on debt service coverage survived',
   );
-  const { self_check: selfCheck } = (await json<ChangeRequestJson>('/change-requests/3'))
-    .mergeRecord;
+  const { selfCheck } = (await json<ChangeRequestJson>('/change-requests/3')).mergeRecord;
   assert(
     selfCheck.ok && selfCheck.confirmed.fromDraft > 0 && selfCheck.confirmed.fromMain > 0,
     `merge verified: ${selfCheck.confirmed.fromDraft} draft changes and ${selfCheck.confirmed.fromMain} Main changes confirmed in the written file`,

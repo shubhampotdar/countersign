@@ -2,7 +2,7 @@
 import { useState, type ReactElement } from 'react';
 import { CheckCircle2, Grid3x3, MessageSquare, Pilcrow, RotateCcw } from 'lucide-react';
 import type { Anchor } from '../../engine/browser';
-import type { CommentThread } from '../../shared/api-types';
+import type { CommentThread } from '../../shared/api/change-requests';
 import { errorMessage, request } from '../api/client';
 import { useSession } from '../session';
 import { useToast } from '../toast';
@@ -32,7 +32,7 @@ function ReplyBox({
     if (!reply.trim()) return;
     setBusy(true);
     try {
-      await request(`/change-requests/${thread.cr_id}/comments`, {
+      await request(`/change-requests/${thread.crId}/comments`, {
         body: { body: reply, parentId: thread.id },
       });
       setReply('');
@@ -107,14 +107,14 @@ export function ThreadCard({
 }): ReactElement {
   const { users } = useSession();
   const label = anchorLabel(thread.anchor);
-  const author = users[thread.author_id];
+  const author = users[thread.authorId];
   return (
     <div className={`comment-card ${thread.resolved ? 'resolved' : ''}`} data-testid="thread">
       <div className="ch">
         <Avatar user={author} size="sm" />
-        <b>{author?.name ?? thread.author_id}</b>
+        <b>{author?.name ?? thread.authorId}</b>
         <span className="muted">
-          <Time iso={thread.created_at} />
+          <Time iso={thread.createdAt} />
         </span>
         <span className="grow" />
         {label ? (
@@ -142,12 +142,12 @@ export function ThreadCard({
       <div className="cb">{thread.body}</div>
       {thread.replies.map((r) => (
         <div key={r.id} className="reply">
-          <Avatar user={users[r.author_id]} size="sm" />
+          <Avatar user={users[r.authorId]} size="sm" />
           <div className="grow">
             <div className="small">
-              <b>{users[r.author_id]?.name}</b>{' '}
+              <b>{users[r.authorId]?.name}</b>{' '}
               <span className="muted">
-                <Time iso={r.created_at} />
+                <Time iso={r.createdAt} />
               </span>
             </div>
             <div className="body">{r.body}</div>

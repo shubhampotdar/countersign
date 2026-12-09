@@ -1,0 +1,984 @@
+{
+  "workspace": {
+    "id": 1,
+    "name": "120 Harbor Way Acquisition",
+    "description": "Medical office building, 62,000 SF, closing January 2027. Deal model and the Suite 410 lease with Brightline Dental.",
+    "requiredApprovals": 1,
+    "requireChecks": true,
+    "dismissStaleApprovals": true,
+    "impactBps": 50,
+    "impactApprover": "sarah",
+    "createdAt": "2026-11-12T17:05:00.000Z"
+  },
+  "files": [
+    {
+      "id": 1,
+      "workspaceId": 1,
+      "name": "Harbor Way Acquisition Model.xlsx",
+      "kind": "xlsx",
+      "createdBy": "priya",
+      "createdAt": "2026-11-12T17:05:00.000Z",
+      "mainVersionId": 14,
+      "main": {
+        "id": 14,
+        "fileId": 1,
+        "number": 4,
+        "draftId": null,
+        "message": "Merged change request #8: Remove Coastal Title Co. (early termination at closing)",
+        "authorId": "elena",
+        "createdAt": "2026-11-20T23:25:00.000Z",
+        "changeRequestId": 8,
+        "source": "merge",
+        "tag": null,
+        "size": 16272,
+        "originalName": null,
+        "writeMode": "copy",
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "41a016933d7c88641cc53e0db4b276ebb693781588a90bba318f540fc16df83b"
+      },
+      "openRequests": 2,
+      "activeDrafts": 2
+    },
+    {
+      "id": 2,
+      "workspaceId": 1,
+      "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+      "kind": "docx",
+      "createdBy": "david",
+      "createdAt": "2026-11-12T17:20:00.000Z",
+      "mainVersionId": 16,
+      "main": {
+        "id": 16,
+        "fileId": 2,
+        "number": 3,
+        "draftId": null,
+        "message": "Merged change request #9: Commencement date tied to delivery; remove early access",
+        "authorId": "david",
+        "createdAt": "2026-11-21T19:05:00.000Z",
+        "changeRequestId": 9,
+        "source": "merge",
+        "tag": null,
+        "size": 11503,
+        "originalName": null,
+        "writeMode": "copy",
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "2fc9e6a733cb1eafa89c77bb058e2b26727cbbc5c6a6578cc7c2e607b15e7f0b"
+      },
+      "openRequests": 2,
+      "activeDrafts": 2
+    }
+  ],
+  "requests": [
+    {
+      "id": 9,
+      "number": 9,
+      "workspaceId": 1,
+      "fileId": 2,
+      "draftId": 9,
+      "title": "Commencement date tied to delivery; remove early access",
+      "description": "Ties commencement to delivery of the Landlord Work so we are not exposed to construction delays, and removes early access (insurance and liability concerns during our own works).",
+      "authorId": "david",
+      "status": "merged",
+      "createdAt": "2026-11-21T18:15:00.000Z",
+      "updatedAt": "2026-11-21T19:05:00.000Z",
+      "mergedAt": "2026-11-21T19:05:00.000Z",
+      "mergedBy": "david",
+      "mergeVersionId": 16,
+      "file": {
+        "id": 2,
+        "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+        "kind": "docx"
+      },
+      "draftName": "Commencement mechanics",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": { "total": 2, "failed": 0 },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 1,
+          "inserted": 0,
+          "deleted": 1,
+          "moved": 0,
+          "wordsAdded": 16,
+          "wordsRemoved": 34
+        },
+        "summary": "1 paragraph changed, 1 removed (+16 / −34 words)"
+      }
+    },
+    {
+      "id": 8,
+      "number": 8,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 8,
+      "title": "Remove Coastal Title Co. (early termination at closing)",
+      "description": "Coastal Title delivered its termination notice; the termination fee is credited at closing. Removes the row from the rent roll.",
+      "authorId": "marcus",
+      "status": "merged",
+      "createdAt": "2026-11-20T22:35:00.000Z",
+      "updatedAt": "2026-11-20T23:25:00.000Z",
+      "mergedAt": "2026-11-20T23:25:00.000Z",
+      "mergedBy": "elena",
+      "mergeVersionId": 14,
+      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "draftName": "Coastal Title termination",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 1,
+      "checks": { "total": 3, "failed": 0 },
+      "reviewers": ["elena", "priya"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 0,
+          "recalc": 72,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 1,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3
+        },
+        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted"
+      }
+    },
+    {
+      "id": 7,
+      "number": 7,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 7,
+      "title": "Lender term sheet: 6.10% fixed",
+      "description": "Bank of the Pacific signed term sheet: 6.10% fixed, 5-year term, 30-year amortization, 60% LTV.",
+      "authorId": "marcus",
+      "status": "merged",
+      "createdAt": "2026-11-19T17:25:00.000Z",
+      "updatedAt": "2026-11-19T18:10:00.000Z",
+      "mergedAt": "2026-11-19T18:10:00.000Z",
+      "mergedBy": "elena",
+      "mergeVersionId": 12,
+      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "draftName": "Lender term sheet",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": { "total": 3, "failed": 0 },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 2,
+          "formula": 0,
+          "recalc": 31,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3
+        },
+        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated"
+      }
+    },
+    {
+      "id": 6,
+      "number": 6,
+      "workspaceId": 1,
+      "fileId": 2,
+      "draftId": 6,
+      "title": "Tenant redline: affiliate transfers and waiver of subrogation",
+      "description": "Brightline’s counsel asks for (1) permitted transfers to affiliates and to a successor practice and (2) a mutual waiver of subrogation. Both are market for a medical tenant of this size.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-18T21:45:00.000Z",
+      "updatedAt": "2026-11-19T00:20:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 2,
+        "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+        "kind": "docx"
+      },
+      "draftName": "Tenant redline: assignment",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 1,
+      "checks": { "total": 2, "failed": 0 },
+      "reviewers": ["david"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 1,
+          "inserted": 1,
+          "deleted": 0,
+          "moved": 0,
+          "wordsAdded": 80,
+          "wordsRemoved": 0
+        },
+        "summary": "1 paragraph changed, 1 added (+80 / −0 words)"
+      }
+    },
+    {
+      "id": 5,
+      "number": 5,
+      "workspaceId": 1,
+      "fileId": 2,
+      "draftId": 5,
+      "title": "Extend initial term to ten years",
+      "description": "IC asked for a longer initial term to support the Brightline TI package. Ten years, two five-year renewals, and 45 days of early access for the dental build-out.",
+      "authorId": "elena",
+      "status": "open",
+      "createdAt": "2026-11-17T19:35:00.000Z",
+      "updatedAt": "2026-11-18T18:00:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 2,
+        "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+        "kind": "docx"
+      },
+      "draftName": "Ten-year term",
+      "approvals": 1,
+      "required": 1,
+      "ready": true,
+      "comments": 0,
+      "checks": { "total": 2, "failed": 0 },
+      "reviewers": ["david"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 3,
+          "inserted": 0,
+          "deleted": 0,
+          "moved": 0,
+          "wordsAdded": 8,
+          "wordsRemoved": 7
+        },
+        "summary": "3 paragraphs changed (+8 / −7 words)"
+      }
+    },
+    {
+      "id": 4,
+      "number": 4,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 4,
+      "title": "Refinance case: 6.25% rate at 65% LTV",
+      "description": "Pacific Western quoted 6.25% fixed at 65% LTV. Also tightens the exit cap to 6.00% to match the broker opinion of value, and picks up the Coastal Title rent bump to $46.00/SF agreed last week.",
+      "authorId": "priya",
+      "status": "open",
+      "createdAt": "2026-11-17T18:20:00.000Z",
+      "updatedAt": "2026-11-18T17:00:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "draftName": "Refinance case",
+      "approvals": 1,
+      "required": 1,
+      "ready": true,
+      "comments": 0,
+      "checks": { "total": 3, "failed": 0 },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 4,
+          "formula": 0,
+          "recalc": 83,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 4
+        },
+        "summary": "87 cells changed on 4 sheets: 4 inputs, 83 recalculated"
+      }
+    },
+    {
+      "id": 3,
+      "number": 3,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 3,
+      "title": "Add Brightline Dental (Suite 410) and reduce vacancy to 5.5%",
+      "description": "Brightline signed the LOI for Suite 410: 2,150 SF, 5 years from 1 Jan 2027 at $52.00/SF. With the suite leased, occupancy goes above 93%, so I reduced the vacancy and credit loss assumption from 7.0% to 5.5%.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-16T18:50:00.000Z",
+      "updatedAt": "2026-11-16T23:30:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "draftName": "Brightline Dental lease",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": { "total": 3, "failed": 0 },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 1,
+          "formula": 0,
+          "recalc": 73,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 1,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 4
+        },
+        "summary": "74 cells changed on 4 sheets: 1 input, 73 recalculated; 1 row inserted"
+      }
+    },
+    {
+      "id": 2,
+      "number": 2,
+      "workspaceId": 1,
+      "fileId": 2,
+      "draftId": 2,
+      "title": "Landlord comments, round 1",
+      "description": "Round 1 landlord comments from Harbor Way Owner’s counsel: 3.5% annual bumps, permitted lab use, shorter monetary cure period.",
+      "authorId": "david",
+      "status": "merged",
+      "createdAt": "2026-11-13T17:45:00.000Z",
+      "updatedAt": "2026-11-13T19:40:00.000Z",
+      "mergedAt": "2026-11-13T19:40:00.000Z",
+      "mergedBy": "david",
+      "mergeVersionId": 6,
+      "file": {
+        "id": 2,
+        "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+        "kind": "docx"
+      },
+      "draftName": "Landlord comments round 1",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 1,
+      "checks": { "total": 2, "failed": 0 },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 3,
+          "inserted": 0,
+          "deleted": 0,
+          "moved": 0,
+          "wordsAdded": 14,
+          "wordsRemoved": 3
+        },
+        "summary": "3 paragraphs changed (+14 / −3 words)"
+      }
+    },
+    {
+      "id": 1,
+      "number": 1,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 1,
+      "title": "Meridian Wealth renewal: 5 years at $49.50/SF",
+      "description": "Meridian signed the renewal LOI on 8 Nov. New expiry 31 Mar 2032, starting rent $49.50/SF with the usual 3% bumps. No TI, two months free already reflected in the purchase price adjustment.",
+      "authorId": "priya",
+      "status": "merged",
+      "createdAt": "2026-11-12T19:10:00.000Z",
+      "updatedAt": "2026-11-12T22:20:00.000Z",
+      "mergedAt": "2026-11-12T22:20:00.000Z",
+      "mergedBy": "elena",
+      "mergeVersionId": 4,
+      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "draftName": "Meridian renewal",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": { "total": 3, "failed": 0 },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 2,
+          "formula": 0,
+          "recalc": 71,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3
+        },
+        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated"
+      }
+    }
+  ],
+  "activity": [
+    {
+      "id": 62,
+      "workspaceId": 1,
+      "fileId": null,
+      "crId": null,
+      "type": "workspace.rules_changed",
+      "actorId": "elena",
+      "data": {
+        "text": "A move of more than 50 bps in a percentage key output now needs approval from Sarah Whitfield (Managing Partner)."
+      },
+      "createdAt": "2026-11-22T17:00:00.000Z"
+    },
+    {
+      "id": 61,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 9,
+      "type": "cr.merged",
+      "actorId": "david",
+      "data": {
+        "versionId": 16,
+        "number": 3,
+        "mainMoved": false,
+        "conflictsResolved": 0,
+        "writer": "copy",
+        "resolutions": []
+      },
+      "createdAt": "2026-11-21T19:05:00.000Z"
+    },
+    {
+      "id": 60,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 9,
+      "type": "cr.merge_verified",
+      "actorId": null,
+      "data": {
+        "confirmed": { "fromMain": 0, "fromDraft": 2, "decisions": 0 },
+        "writer": "copy",
+        "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
+        "notices": []
+      },
+      "createdAt": "2026-11-21T19:05:00.000Z"
+    },
+    {
+      "id": 59,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 9,
+      "type": "cr.approved",
+      "actorId": "elena",
+      "data": { "body": "", "versionId": 15 },
+      "createdAt": "2026-11-21T19:00:00.000Z"
+    },
+    {
+      "id": 58,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 9,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": { "versionId": 15, "passed": 2, "failed": 0, "total": 2 },
+      "createdAt": "2026-11-21T18:15:00.000Z"
+    },
+    {
+      "id": 57,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 9,
+      "type": "cr.opened",
+      "actorId": "david",
+      "data": {
+        "title": "Commencement date tied to delivery; remove early access",
+        "reviewers": ["elena"]
+      },
+      "createdAt": "2026-11-21T18:15:00.000Z"
+    },
+    {
+      "id": 56,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "david",
+      "data": { "draftId": 9, "name": "Commencement mechanics" },
+      "createdAt": "2026-11-21T17:30:00.000Z"
+    },
+    {
+      "id": 55,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.merged",
+      "actorId": "elena",
+      "data": {
+        "versionId": 14,
+        "number": 4,
+        "mainMoved": false,
+        "conflictsResolved": 0,
+        "writer": "copy",
+        "resolutions": []
+      },
+      "createdAt": "2026-11-20T23:25:00.000Z"
+    },
+    {
+      "id": 54,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.merge_verified",
+      "actorId": null,
+      "data": {
+        "confirmed": { "fromMain": 0, "fromDraft": 1, "decisions": 0 },
+        "writer": "copy",
+        "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
+        "notices": []
+      },
+      "createdAt": "2026-11-20T23:25:00.000Z"
+    },
+    {
+      "id": 53,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.approved",
+      "actorId": "elena",
+      "data": {
+        "body": "Approved; we will revisit vacancy in the Brightline request.",
+        "versionId": 13
+      },
+      "createdAt": "2026-11-20T23:20:00.000Z"
+    },
+    {
+      "id": 52,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.comment",
+      "actorId": "priya",
+      "data": {
+        "commentId": 7,
+        "parentId": null,
+        "excerpt": "This drops occupancy to about 83%. Should vacancy stay at 7% given the bigger vacant block?",
+        "anchor": null
+      },
+      "createdAt": "2026-11-20T23:00:00.000Z"
+    },
+    {
+      "id": 51,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": { "versionId": 13, "passed": 3, "failed": 0, "total": 3 },
+      "createdAt": "2026-11-20T22:35:00.000Z"
+    },
+    {
+      "id": 50,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.opened",
+      "actorId": "marcus",
+      "data": {
+        "title": "Remove Coastal Title Co. (early termination at closing)",
+        "reviewers": ["elena", "priya"]
+      },
+      "createdAt": "2026-11-20T22:35:00.000Z"
+    },
+    {
+      "id": 49,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "marcus",
+      "data": { "draftId": 8, "name": "Coastal Title termination" },
+      "createdAt": "2026-11-20T22:00:00.000Z"
+    },
+    {
+      "id": 48,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.merged",
+      "actorId": "elena",
+      "data": {
+        "versionId": 12,
+        "number": 3,
+        "mainMoved": false,
+        "conflictsResolved": 0,
+        "writer": "copy",
+        "resolutions": []
+      },
+      "createdAt": "2026-11-19T18:10:00.000Z"
+    },
+    {
+      "id": 47,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.merge_verified",
+      "actorId": null,
+      "data": {
+        "confirmed": { "fromMain": 0, "fromDraft": 2, "decisions": 0 },
+        "writer": "copy",
+        "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
+        "notices": []
+      },
+      "createdAt": "2026-11-19T18:10:00.000Z"
+    },
+    {
+      "id": 46,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.approved",
+      "actorId": "elena",
+      "data": { "body": "", "versionId": 11 },
+      "createdAt": "2026-11-19T18:05:00.000Z"
+    },
+    {
+      "id": 45,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": { "versionId": 11, "passed": 3, "failed": 0, "total": 3 },
+      "createdAt": "2026-11-19T17:25:00.000Z"
+    },
+    {
+      "id": 44,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.opened",
+      "actorId": "marcus",
+      "data": { "title": "Lender term sheet: 6.10% fixed", "reviewers": ["elena"] },
+      "createdAt": "2026-11-19T17:25:00.000Z"
+    },
+    {
+      "id": 43,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "marcus",
+      "data": { "draftId": 7, "name": "Lender term sheet" },
+      "createdAt": "2026-11-19T17:00:00.000Z"
+    },
+    {
+      "id": 42,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 6,
+      "type": "cr.comment",
+      "actorId": "david",
+      "data": {
+        "commentId": 6,
+        "parentId": null,
+        "excerpt": "The successor-practice carve-out needs a net-worth test. I will propose language; otherwise this is acceptable.",
+        "anchor": {
+          "block": 19,
+          "excerpt": "Tenant shall not assign this Lease or sublet any part of the Premises without La"
+        }
+      },
+      "createdAt": "2026-11-19T00:20:00.000Z"
+    },
+    {
+      "id": 41,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 6,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": { "versionId": 10, "passed": 2, "failed": 0, "total": 2 },
+      "createdAt": "2026-11-18T21:45:00.000Z"
+    },
+    {
+      "id": 40,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 6,
+      "type": "cr.opened",
+      "actorId": "marcus",
+      "data": {
+        "title": "Tenant redline: affiliate transfers and waiver of subrogation",
+        "reviewers": ["david"]
+      },
+      "createdAt": "2026-11-18T21:45:00.000Z"
+    },
+    {
+      "id": 39,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "marcus",
+      "data": { "draftId": 6, "name": "Tenant redline: assignment" },
+      "createdAt": "2026-11-18T21:00:00.000Z"
+    },
+    {
+      "id": 38,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 5,
+      "type": "cr.approved",
+      "actorId": "david",
+      "data": { "body": "Fine from a legal standpoint.", "versionId": 9 },
+      "createdAt": "2026-11-18T18:00:00.000Z"
+    },
+    {
+      "id": 37,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 5,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": { "versionId": 9, "passed": 2, "failed": 0, "total": 2 },
+      "createdAt": "2026-11-17T19:35:00.000Z"
+    },
+    {
+      "id": 36,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 5,
+      "type": "cr.opened",
+      "actorId": "elena",
+      "data": { "title": "Extend initial term to ten years", "reviewers": ["david"] },
+      "createdAt": "2026-11-17T19:35:00.000Z"
+    },
+    {
+      "id": 35,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "elena",
+      "data": { "draftId": 5, "name": "Ten-year term" },
+      "createdAt": "2026-11-17T19:00:00.000Z"
+    },
+    {
+      "id": 34,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 4,
+      "type": "cr.approved",
+      "actorId": "elena",
+      "data": { "body": "Approved. Merge once the lender term sheet lands.", "versionId": 8 },
+      "createdAt": "2026-11-18T17:00:00.000Z"
+    },
+    {
+      "id": 33,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 4,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": { "versionId": 8, "passed": 3, "failed": 0, "total": 3 },
+      "createdAt": "2026-11-17T18:20:00.000Z"
+    },
+    {
+      "id": 32,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 4,
+      "type": "cr.opened",
+      "actorId": "priya",
+      "data": { "title": "Refinance case: 6.25% rate at 65% LTV", "reviewers": ["elena"] },
+      "createdAt": "2026-11-17T18:20:00.000Z"
+    },
+    {
+      "id": 31,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "priya",
+      "data": { "draftId": 4, "name": "Refinance case" },
+      "createdAt": "2026-11-17T17:30:00.000Z"
+    },
+    {
+      "id": 30,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 3,
+      "type": "cr.reply",
+      "actorId": "marcus",
+      "data": {
+        "commentId": 5,
+        "parentId": 4,
+        "excerpt": "Fair point. I left it at 5.5% because both roll-overs have renewal notices in hand. Happy to discuss before IC.",
+        "anchor": null
+      },
+      "createdAt": "2026-11-16T23:30:00.000Z"
+    },
+    {
+      "id": 29,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 3,
+      "type": "cr.comment",
+      "actorId": "elena",
+      "data": {
+        "commentId": 4,
+        "parentId": null,
+        "excerpt": "5.5% feels aggressive for a medical building with two roll-overs in year 2. Can we see 6.0%?",
+        "anchor": { "sheet": "Assumptions", "addr": "B19", "r": 19, "c": 2 }
+      },
+      "createdAt": "2026-11-16T23:10:00.000Z"
+    },
+    {
+      "id": 28,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 3,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": { "versionId": 7, "passed": 3, "failed": 0, "total": 3 },
+      "createdAt": "2026-11-16T18:50:00.000Z"
+    },
+    {
+      "id": 27,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 3,
+      "type": "cr.opened",
+      "actorId": "marcus",
+      "data": {
+        "title": "Add Brightline Dental (Suite 410) and reduce vacancy to 5.5%",
+        "reviewers": ["elena"]
+      },
+      "createdAt": "2026-11-16T18:50:00.000Z"
+    },
+    {
+      "id": 26,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "marcus",
+      "data": { "draftId": 3, "name": "Brightline Dental lease" },
+      "createdAt": "2026-11-16T18:00:00.000Z"
+    },
+    {
+      "id": 25,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": null,
+      "type": "version.locked",
+      "actorId": "david",
+      "data": { "versionId": 6, "number": 2, "tag": "Sent to tenant" },
+      "createdAt": "2026-11-13T22:00:00.000Z"
+    },
+    {
+      "id": 24,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 2,
+      "type": "cr.merged",
+      "actorId": "david",
+      "data": {
+        "versionId": 6,
+        "number": 2,
+        "mainMoved": false,
+        "conflictsResolved": 0,
+        "writer": "copy",
+        "resolutions": []
+      },
+      "createdAt": "2026-11-13T19:40:00.000Z"
+    },
+    {
+      "id": 23,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 2,
+      "type": "cr.merge_verified",
+      "actorId": null,
+      "data": {
+        "confirmed": { "fromMain": 0, "fromDraft": 3, "decisions": 0 },
+        "writer": "copy",
+        "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
+        "notices": []
+      },
+      "createdAt": "2026-11-13T19:40:00.000Z"
+    }
+  ],
+  "users": {
+    "priya": {
+      "id": "priya",
+      "name": "Priya Raman",
+      "title": "Analyst",
+      "team": "Acquisitions",
+      "initials": "PR",
+      "color": "#2563eb"
+    },
+    "marcus": {
+      "id": "marcus",
+      "name": "Marcus Chen",
+      "title": "Associate",
+      "team": "Acquisitions",
+      "initials": "MC",
+      "color": "#0d9488"
+    },
+    "elena": {
+      "id": "elena",
+      "name": "Elena Vasquez",
+      "title": "Vice President",
+      "team": "Acquisitions",
+      "initials": "EV",
+      "color": "#9333ea"
+    },
+    "david": {
+      "id": "david",
+      "name": "David Okafor",
+      "title": "General Counsel",
+      "team": "Legal",
+      "initials": "DO",
+      "color": "#c2410c"
+    },
+    "sarah": {
+      "id": "sarah",
+      "name": "Sarah Whitfield",
+      "title": "Managing Partner",
+      "team": "Investment Committee",
+      "initials": "SW",
+      "color": "#b45309"
+    }
+  }
+}

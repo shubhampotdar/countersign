@@ -14,7 +14,7 @@ import type {
   SheetDiff,
   SheetModel,
 } from '../../../engine/browser';
-import type { CommentThread } from '../../../shared/api-types';
+import type { CommentThread } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { XLSX_KINDS } from '../../../shared/kinds';
 import { capitalize, plural } from '../../format';

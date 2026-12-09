@@ -2,9 +2,10 @@
  * Every call to the server goes through `request`. It adds who is acting, sends JSON or a form,
  * and turns every way a call can fail into one `ApiError` whose message can be shown as it is:
  * the server's own explanation, a signed-out session, a cancelled request, an unreachable server,
- * or an answer that is not the JSON the app expects.
+ * or an answer that is not the JSON the app expects. A 401 from any call is also passed to whoever
+ * listens with `onSignedOut`, so a session that ends mid-work is noticed in one place; once the
+ * person signs in again, `announceSignedIn` tells whatever failed meanwhile to load again.
  */
-import { identityHeaders } from './identity';
 
 export type FailureReason =
   /** the server refused with an explanation (`{ error }`), kept in the message */
@@ -26,6 +27,8 @@ export class ApiError extends Error {
     readonly status: number,
     /** the parsed JSON error body, for the few callers that read details from it */
     readonly body: unknown = null,
+    /** the server's id for the request, to quote when reporting a problem; null without an answer */
+    readonly requestId: string | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -42,6 +45,37 @@ export interface RequestOptions {
 }
 
 const SIGNED_OUT = 'Your session has ended. Sign in again to continue.';
+
+/** Headers added to every request, such as the person the demo acts as (D9). */
+const extraHeaders = new Map<string, string>();
+
+/** Send `value` as header `name` with every request from now on; null stops sending it. */
+export function setRequestHeader(name: string, value: string | null): void {
+  if (value === null) extraHeaders.delete(name);
+  else extraHeaders.set(name, value);
+}
+
+type SignedOutListener = (error: ApiError) => void;
+const signedOutListeners = new Set<SignedOutListener>();
+
+/** Be told of every 401 answer, until the returned function is called. */
+export function onSignedOut(listener: SignedOutListener): () => void {
+  signedOutListeners.add(listener);
+  return () => signedOutListeners.delete(listener);
+}
+
+const signedInListeners = new Set<() => void>();
+
+/** Be told when someone signs in, until the returned function is called. */
+export function onSignedIn(listener: () => void): () => void {
+  signedInListeners.add(listener);
+  return () => signedInListeners.delete(listener);
+}
+
+/** Someone has just signed in: what was refused for want of a session can be asked for again. */
+export function announceSignedIn(): void {
+  for (const listener of signedInListeners) listener();
+}
 const UNREACHABLE = 'The server could not be reached. Check your connection and try again.';
 
 /** The text to show for anything a request, or other async work, threw. */
@@ -71,7 +105,7 @@ function serverExplanation(body: unknown): string | null {
 }
 
 async function send(path: string, opts: RequestOptions): Promise<Response> {
-  const headers: Record<string, string> = { ...identityHeaders() };
+  const headers: Record<string, string> = Object.fromEntries(extraHeaders);
   let body: BodyInit | undefined;
   if (opts.form) {
     body = opts.form;
@@ -103,15 +137,32 @@ async function readJson(res: Response): Promise<{ json: unknown } | null> {
   }
 }
 
+function requestIdOf(res: Response, body: unknown): string | null {
+  if (typeof body === 'object' && body !== null && 'requestId' in body) {
+    const { requestId } = body;
+    if (typeof requestId === 'string' && requestId) return requestId;
+  }
+  return res.headers.get('x-request-id');
+}
+
 async function failure(res: Response): Promise<ApiError> {
-  if (res.status === 401) return new ApiError(SIGNED_OUT, 'signed-out', 401);
   const read = await readJson(res).catch(() => null);
-  const explanation = read ? serverExplanation(read.json) : null;
-  if (explanation) return new ApiError(explanation, 'refused', res.status, read?.json);
+  const body = read?.json ?? null;
+  const explanation = serverExplanation(body);
+  const requestId = requestIdOf(res, body);
+  if (res.status === 401) {
+    // a wrong password is a 401 with its own explanation; a lapsed session may have none
+    const error = new ApiError(explanation ?? SIGNED_OUT, 'signed-out', 401, body, requestId);
+    for (const listener of signedOutListeners) listener(error);
+    return error;
+  }
+  if (explanation) return new ApiError(explanation, 'refused', res.status, body, requestId);
   return new ApiError(
     `The server could not complete this (${res.status} ${res.statusText}). Try again in a moment.`,
     'unreadable',
     res.status,
+    body,
+    requestId,
   );
 }
 
@@ -125,6 +176,8 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
       'The server sent an answer the app could not read.',
       'unreadable',
       res.status,
+      null,
+      res.headers.get('x-request-id'),
     );
   }
   // the response's shape is the server's contract for this path

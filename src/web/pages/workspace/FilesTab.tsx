@@ -2,7 +2,7 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { GitPullRequest } from 'lucide-react';
-import type { WorkspaceFile } from '../../../shared/api-types';
+import type { WorkspaceFile } from '../../../shared/api/workspaces';
 import { T } from '../../../shared/glossary';
 import { FileIcon, Person, Time } from '../../components/ui';
 import { plural } from '../../format';
@@ -31,8 +31,8 @@ function FileRow({ file }: { file: WorkspaceFile }): ReactElement {
       <div className="grow">
         <div className="bold">{file.name}</div>
         <div className="small muted mt-sm">
-          {T.main} · version {file.main.number} · updated <Time iso={file.main.created_at} /> by{' '}
-          <Person id={file.main.author_id} withAvatar={false} />
+          {T.main} · version {file.main.number} · updated <Time iso={file.main.createdAt} /> by{' '}
+          <Person id={file.main.authorId} withAvatar={false} />
         </div>
       </div>
       <div className="row small muted" style={{ gap: 14 }}>

@@ -1,7 +1,7 @@
 /** What happened in an event, said in a line: "Priya uploaded draft version 3". */
 import type { ReactElement, ReactNode } from 'react';
 import { Lock, Tag } from 'lucide-react';
-import type { ActivityEvent, EventData, MergeWriter } from '../../../shared/api-types';
+import type { ActivityEvent, EventData, MergeWriter } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { plural } from '../../format';
 import { Person } from '../ui';
@@ -59,7 +59,7 @@ function MergeVerified({ data }: { data: EventData }): ReactElement {
 
 export function describe(event: ActivityEvent): ReactNode {
   const data = event.data;
-  const who = event.actor_id ? <Person id={event.actor_id} withAvatar={false} /> : <b>System</b>;
+  const who = event.actorId ? <Person id={event.actorId} withAvatar={false} /> : <b>System</b>;
   switch (event.type) {
     case 'file.added':
       return (

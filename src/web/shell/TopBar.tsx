@@ -1,12 +1,18 @@
 /** The top bar: the app's name, the breadcrumb trail of the current page, and who is acting. */
-import type { ReactElement } from 'react';
+import { lazy, Suspense, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { APP_NAME } from '../../shared/glossary';
 import { useCrumbTrail } from '../crumbs';
-import { UserSwitcher } from './UserSwitcher';
+import { useIdentity } from '../identity/IdentityProvider';
+import { PersonMenu } from './PersonMenu';
 
-function BrandMark(): ReactElement {
+// loaded only when the server runs the demo (D9)
+const DemoCorner = lazy(() =>
+  import('../demo/DemoCorner').then((m) => ({ default: m.DemoCorner })),
+);
+
+export function BrandMark(): ReactElement {
   return (
     <span className="brand-mark" aria-hidden>
       <svg width="16" height="16" viewBox="0 0 32 32">
@@ -43,6 +49,17 @@ function Breadcrumbs(): ReactElement {
   );
 }
 
+function WhoIsActing(): ReactElement | null {
+  const { state } = useIdentity();
+  if (state.status === 'signed-in') return <PersonMenu me={state.me} />;
+  if (state.status !== 'demo') return null;
+  return (
+    <Suspense fallback={null}>
+      <DemoCorner />
+    </Suspense>
+  );
+}
+
 export function TopBar(): ReactElement {
   return (
     <header className="topbar">
@@ -52,7 +69,7 @@ export function TopBar(): ReactElement {
       </Link>
       <Breadcrumbs />
       <div className="spacer" />
-      <UserSwitcher />
+      <WhoIsActing />
     </header>
   );
 }

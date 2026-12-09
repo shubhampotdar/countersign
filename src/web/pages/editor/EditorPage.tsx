@@ -5,7 +5,8 @@
  */
 import type { ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
-import type { DraftPageData, VersionModel } from '../../../shared/api-types';
+import type { DraftPageData } from '../../../shared/api/drafts';
+import type { VersionModel } from '../../../shared/api/versions';
 import { T } from '../../../shared/glossary';
 import { useApi } from '../../api/hooks';
 import { ErrorState, PageState } from '../../components/states';

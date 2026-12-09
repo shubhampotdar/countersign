@@ -39,7 +39,6 @@ export function styleOf(cell: CellModel | undefined): { cls: string; style: CSSP
 }
 
 /**
-
  * A cell's own colours under the diff's highlights. A cell with its own fill
  * (a dark header, say) keeps fill and text colour inside a tinted inserted or
  * deleted row or column (the tint shows as an edge instead), and a highlighted

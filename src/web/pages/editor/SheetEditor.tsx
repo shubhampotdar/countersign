@@ -3,7 +3,7 @@ import { useMemo, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Info, Save, Undo2 } from 'lucide-react';
 import type { SheetModel, WorkbookModel } from '../../../engine/browser';
-import type { DraftPageData } from '../../../shared/api-types';
+import type { DraftPageData } from '../../../shared/api/drafts';
 import { request } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { cellKey, plainAxis, type Selection } from '../../components/sheet-grid/addresses';
@@ -49,6 +49,9 @@ export function SheetEditor({
   const sheet = sheets[sheetIndex];
   const sheetTyped = typed[sheet.name];
   const editedMap = useMemo(() => new Map(Object.entries(sheetTyped ?? {})), [sheetTyped]);
+  // the same axes until the sheet's size changes, so typing redraws no cell
+  const rows = useMemo(() => plainAxis(sheet.rowCount, EXTRA_ROWS), [sheet.rowCount]);
+  const cols = useMemo(() => plainAxis(sheet.colCount, EXTRA_COLS), [sheet.colCount]);
   const editCount =
     Object.values(typed).reduce((n, cells) => n + Object.keys(cells).length, 0) + rowEdits.length;
 
@@ -97,7 +100,7 @@ export function SheetEditor({
       toast('ok', 'Saved as a new draft version');
       navigate(`/d/${draft.draft.id}`);
     });
-  const editing = draft.head.draft_id
+  const editing = draft.head.draftId
     ? `draft version ${draft.head.number}`
     : `Main version ${draft.head.number} (no draft versions yet)`;
 
@@ -150,8 +153,8 @@ export function SheetEditor({
             onShiftRows={shiftRows}
           />
           <Grid
-            rows={plainAxis(sheet.rowCount, EXTRA_ROWS)}
-            cols={plainAxis(sheet.colCount, EXTRA_COLS)}
+            rows={rows}
+            cols={cols}
             before={sheet}
             after={sheet}
             selected={selected}

@@ -7,7 +7,8 @@
 import { useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Info } from 'lucide-react';
-import type { ChangeRequestPageData, VersionView } from '../../../shared/api-types';
+import type { ChangeRequestPageData } from '../../../shared/api/change-requests';
+import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { request } from '../../api/client';
 import { useAction, useApi } from '../../api/hooks';

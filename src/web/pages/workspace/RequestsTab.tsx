@@ -1,8 +1,9 @@
 /** The change requests of a workspace, open, merged or closed, with their state at a glance. */
-import { useState, type ReactElement } from 'react';
-import { Link } from 'react-router-dom';
+import type { ReactElement } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, MessageSquare, XCircle } from 'lucide-react';
-import type { ChangeRequestSummary, RequestStatus } from '../../../shared/api-types';
+import type { RequestStatus } from '../../../shared/api/records';
+import type { ChangeRequestSummary } from '../../../shared/api/workspaces';
 import { KindChips } from '../../components/Kinds';
 import { Empty } from '../../components/states';
 import { FileIcon, Person, StatusPill, Time } from '../../components/ui';
@@ -15,8 +16,27 @@ const FILTER_LABEL: Record<RequestStatus, string> = {
   closed: 'Closed',
 };
 
+/** The filter named in the address (`?status=merged`), so it survives leaving the tab, reloads and links. */
+function useStatusFilter(): [RequestStatus, (status: RequestStatus) => void] {
+  const [params, setParams] = useSearchParams();
+  const named = params.get('status');
+  const filter = REQUEST_FILTERS.find((status) => status === named) ?? 'open';
+  const setFilter = (status: RequestStatus): void =>
+    setParams(
+      (was) => {
+        const next = new URLSearchParams(was);
+        if (status === 'open') next.delete('status');
+        else next.set('status', status);
+        return next;
+      },
+      // choosing a filter is not a place to come back to with Back
+      { replace: true },
+    );
+  return [filter, setFilter];
+}
+
 export function RequestsTab({ requests }: { requests: ChangeRequestSummary[] }): ReactElement {
-  const [filter, setFilter] = useState<RequestStatus>('open');
+  const [filter, setFilter] = useStatusFilter();
   const countOf = (status: RequestStatus): number =>
     requests.filter((r) => r.status === status).length;
   const shown = requests.filter((r) => r.status === filter);
@@ -74,8 +94,8 @@ function RequestRow({ request }: { request: ChangeRequestSummary }): ReactElemen
           <span>#{request.number}</span>·<FileIcon kind={request.file.kind} small />
           <span>{request.file.name}</span>·
           <span>
-            opened <Time iso={request.created_at} /> by{' '}
-            <Person id={request.author_id} withAvatar={false} />
+            opened <Time iso={request.createdAt} /> by{' '}
+            <Person id={request.authorId} withAvatar={false} />
           </span>
         </div>
         {counts ? (

@@ -3,12 +3,9 @@ import { useState, type ReactElement } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, GitMerge, Lock } from 'lucide-react';
 import type { DriverRef, OutputImpact, OutputReading, Pos } from '../../engine/browser';
-import type {
-  FilePageData,
-  KeyOutputPlacement,
-  MergedSince,
-  SinceData,
-} from '../../shared/api-types';
+import type { KeyOutputPlacement } from '../../shared/api/change-requests';
+import type { FilePageData } from '../../shared/api/files';
+import type { MergedSince, SinceData } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
 import { ComparisonView } from '../components/ComparisonView';
@@ -80,11 +77,11 @@ export function SincePage(): ReactElement {
             ·
             <span>
               {T.main} version {from.number}
-              {from.locked_at && from.locked_by ? (
+              {from.lockedAt && from.lockedBy ? (
                 <>
                   {' '}
-                  (locked <Time iso={from.locked_at} /> by{' '}
-                  <Person id={from.locked_by} withAvatar={false} />)
+                  (locked <Time iso={from.lockedAt} /> by{' '}
+                  <Person id={from.lockedBy} withAvatar={false} />)
                 </>
               ) : null}{' '}
               compared with {T.main} now (version {data.to.number})
@@ -135,15 +132,15 @@ function MergedSinceCard({
         ) : null}
         {requests.map((request) => (
           <div key={request.id} className="list-item" style={{ alignItems: 'flex-start' }}>
-            <span className="tag merged">v{request.version_number}</span>
+            <span className="tag merged">v{request.versionNumber}</span>
             <div className="grow small">
               <Link to={`/cr/${request.id}`} className="bold">
                 #{request.number} {request.title}
               </Link>
               <div className="muted mt-sm">
-                by <Person id={request.author_id} withAvatar={false} />, merged{' '}
-                <Time iso={request.merged_at} /> by{' '}
-                <Person id={request.merged_by} withAvatar={false} />
+                by <Person id={request.authorId} withAvatar={false} />, merged{' '}
+                <Time iso={request.mergedAt} /> by{' '}
+                <Person id={request.mergedBy} withAvatar={false} />
               </div>
             </div>
           </div>

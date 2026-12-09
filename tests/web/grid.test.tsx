@@ -5,13 +5,13 @@
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState, type ReactElement } from 'react';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { AxisEntry } from '../../src/engine/browser';
 import type { Selection } from '../../src/web/components/sheet-grid/addresses';
 import { Grid } from '../../src/web/components/sheet-grid/Grid';
+import { drawnCell, layOutGrids } from './grid-layout';
 
 const VIEW_PX = 400;
-const ROW_PX = 25;
 const ROWS = 200;
 
 const same = (n: number): AxisEntry => ({ old: n, new: n, status: 'same' });
@@ -20,48 +20,11 @@ const cols = [same(1), same(2), same(3)];
 
 function Harness(): ReactElement {
   const [selected, setSelected] = useState<Selection | null>(null);
-  return <Grid rows={rows} cols={cols} selected={selected} onSelect={setSelected} />;
+  return <Grid rows={rows} cols={cols} selected={selected} onSelect={setSelected} testId="grid" />;
 }
 
-// jsdom lays nothing out and keeps no scroll position: give the scrolled view and its rows the
-// sizes a browser would, and remember where each element was scrolled to
-const sizes = {
-  clientHeight: VIEW_PX,
-  clientWidth: 800,
-  offsetHeight: ROW_PX,
-  scrollHeight: (ROWS + 1) * ROW_PX,
-};
-const scrolled = new WeakMap<HTMLElement, number>();
-const saved = new Map<string, PropertyDescriptor | undefined>();
-beforeAll(() => {
-  for (const name of [...Object.keys(sizes), 'scrollTop']) {
-    saved.set(name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name));
-  }
-  for (const [name, value] of Object.entries(sizes)) {
-    Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => value });
-  }
-  Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
-    configurable: true,
-    get(this: HTMLElement) {
-      return scrolled.get(this) ?? 0;
-    },
-    set(this: HTMLElement, top: number) {
-      scrolled.set(this, top);
-    },
-  });
-});
-afterAll(() => {
-  for (const [name, descriptor] of saved) {
-    if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
-    else Reflect.deleteProperty(HTMLElement.prototype, name);
-  }
-});
-
-const cell = (r: number, c: number): HTMLElement => {
-  const found = document.querySelector<HTMLElement>(`td[data-k="new:${r}:${c}"]`);
-  if (!found) throw new Error(`cell ${r},${c} is not drawn`);
-  return found;
-};
+layOutGrids({ viewPx: VIEW_PX, rows: ROWS });
+const cell = drawnCell;
 
 describe('the sheet grid', () => {
   it('describes its size and draws only the rows in view', () => {
@@ -69,7 +32,7 @@ describe('the sheet grid', () => {
     const grid = screen.getByRole('grid');
     expect(grid.getAttribute('aria-rowcount')).toBe(String(ROWS + 1));
     expect(grid.getAttribute('aria-colcount')).toBe('4');
-    const drawn = document.querySelectorAll('tbody tr[data-index]').length;
+    const drawn = document.querySelectorAll('tbody tr[aria-rowindex]').length;
     expect(drawn).toBeGreaterThan(0);
     expect(drawn).toBeLessThan(ROWS / 2);
   });
@@ -116,5 +79,60 @@ describe('scrolling to a cell asked for', () => {
 
   it('scrolls a cell further down into view', async () => {
     expect(await scrollTopAfter(150)).toBeGreaterThan(0);
+  });
+});
+
+/** Scroll the grid's view as a person would, and let the virtualiser draw. */
+async function scrollView(top: number): Promise<void> {
+  const view = screen.getByTestId('grid');
+  await act(async () => {
+    view.scrollTop = top;
+    view.dispatchEvent(new Event('scroll'));
+    await new Promise((done) => setTimeout(done, 20));
+  });
+}
+
+/** A workbook's sheets, reduced to a wide one and a narrow one. */
+function Sheets({ wide }: { wide: boolean }): ReactElement {
+  const [selected, setSelected] = useState<Selection | null>(null);
+  return (
+    <Grid
+      rows={rows}
+      cols={wide ? [...cols, same(4), same(5), same(6)] : [same(1), same(2)]}
+      selected={selected}
+      onSelect={setSelected}
+    />
+  );
+}
+
+describe('keeping the keyboard in the grid (review of B1)', () => {
+  it('keeps the focused cell drawn, and focused, when its row scrolls far out of view', async () => {
+    render(<Harness />);
+    act(() => cell(1, 1).focus());
+    fireEvent.keyDown(cell(1, 1), { key: 'ArrowRight' });
+    await waitFor(() => expect(document.activeElement).toBe(cell(1, 2)));
+    await scrollView(3000);
+    expect(document.activeElement).toBe(cell(1, 2));
+    fireEvent.keyDown(cell(1, 2), { key: 'ArrowDown' });
+    await waitFor(() => expect(document.activeElement).toBe(cell(2, 2)));
+  });
+
+  it('offers the first row in view to Tab when nothing was chosen yet', async () => {
+    render(<Grid rows={rows} cols={cols} testId="grid" />);
+    await scrollView(1000);
+    // 1000 px down, the first whole row below the column letters is row 41
+    const tabbable = document.querySelectorAll('td[tabindex="0"]');
+    expect(tabbable).toHaveLength(1);
+    expect(tabbable[0]).toBe(cell(41, 1));
+  });
+
+  it('keeps a cell in the Tab order after switching to a narrower sheet', async () => {
+    const { rerender } = render(<Sheets wide />);
+    act(() => cell(1, 1).focus());
+    fireEvent.keyDown(cell(1, 1), { key: 'End' });
+    await waitFor(() => expect(document.activeElement).toBe(cell(1, 6)));
+    // the selection stays on column F, which the narrow sheet does not have
+    rerender(<Sheets wide={false} />);
+    expect(document.querySelectorAll('td[tabindex="0"]')).toHaveLength(1);
   });
 });

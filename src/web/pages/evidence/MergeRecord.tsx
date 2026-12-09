@@ -1,12 +1,15 @@
 /** How the merge went (writer, self-check, refused attempts) and the audit trail. */
 import type { ReactElement } from 'react';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
-import type { EventData, EvidencePack, SelfCheck } from '../../../shared/api-types';
+// the contract's engine group, by its namespace: a direct path to it reads as the engine itself
+import type { engine } from '../../../shared/api';
+import type { EvidencePack } from '../../../shared/api/evidence';
+import type { EventData } from '../../../shared/api/records';
 import { absTime } from '../../format';
 import { who, type MergeFacts } from './parts';
 
 /** What follows the verdict: the note of a copy merge, or what a successful check confirmed. */
-function selfCheckDetail(check: SelfCheck | null): string {
+function selfCheckDetail(check: engine.SelfCheck | null): string {
   if (check?.note) return `: ${check.note}`;
   if (!check?.ok) return '';
   const { fromDraft, fromMain, decisions } = check.confirmed;

@@ -26,13 +26,18 @@ export function ErrorState({
   onRetry,
 }: {
   error: ApiError | string;
-  /** offered when trying again can help: the server was unreachable or answered strangely */
+  /**
+   * offered when trying again can help: the server was unreachable or answered strangely, or the
+   * session had ended (and the person has signed in again over the page)
+   */
   onRetry?: () => void;
 }): ReactElement {
   const message = typeof error === 'string' ? error : error.message;
   const retryable =
-    error instanceof ApiError && (error.reason === 'network' || error.reason === 'unreadable');
+    error instanceof ApiError &&
+    (error.reason === 'network' || error.reason === 'unreadable' || error.reason === 'signed-out');
   const missing = error instanceof ApiError && error.status === 404;
+  const requestId = error instanceof ApiError ? error.requestId : null;
   return (
     <div className="banner bad" role="alert">
       <AlertCircle size={18} />
@@ -43,6 +48,11 @@ export function ErrorState({
             {' '}
             <Link to="/">Go to your workspaces</Link>.
           </>
+        ) : null}
+        {requestId ? (
+          <div className="small request-ref" data-testid="request-id">
+            Reference <code>{requestId}</code>
+          </div>
         ) : null}
       </div>
       {retryable && onRetry ? (

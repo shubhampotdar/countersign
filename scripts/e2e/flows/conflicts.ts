@@ -96,7 +96,7 @@ export async function conflicts(ui: Ui): Promise<void> {
     `IRR recalculated after merge: ${((irrValue as number) * 100).toFixed(1)}%`,
   );
   assert(
-    file.versions[0].write_mode === 'patch' && (await hasChart(merged)),
+    file.versions[0].writeMode === 'patch' && (await hasChart(merged)),
     'cell-only merge patched Main’s file; chart intact',
   );
 

@@ -1,6 +1,6 @@
 /** The rules for merging into Main: approvals, checks, stale approvals and sign-off by impact. */
 import { useState, type ReactElement } from 'react';
-import type { WorkspaceRecord } from '../../../shared/api-types';
+import type { WorkspaceRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { request } from '../../api/client';
 import { useAction } from '../../api/hooks';
@@ -22,11 +22,11 @@ interface RulesForm {
 
 function rulesForm(workspace: WorkspaceRecord): RulesForm {
   return {
-    requiredApprovals: workspace.required_approvals,
-    requireChecks: Boolean(workspace.require_checks),
-    dismissStale: Boolean(workspace.dismiss_stale_approvals),
-    impactBps: workspace.impact_bps === null ? '' : String(workspace.impact_bps),
-    impactApprover: workspace.impact_approver ?? '',
+    requiredApprovals: workspace.requiredApprovals,
+    requireChecks: Boolean(workspace.requireChecks),
+    dismissStale: Boolean(workspace.dismissStaleApprovals),
+    impactBps: workspace.impactBps === null ? '' : String(workspace.impactBps),
+    impactApprover: workspace.impactApprover ?? '',
   };
 }
 

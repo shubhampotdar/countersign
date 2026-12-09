@@ -1,7 +1,7 @@
 /** Two compared files: the summary line, the kinds of change, and the full comparison. */
 import type { ReactElement } from 'react';
 import { FileSpreadsheet, FileText } from 'lucide-react';
-import type { CompareResult } from '../../../shared/api-types';
+import type { CompareResult } from '../../../shared/api/workspaces';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { KindChips } from '../../components/Kinds';
 import { XlsxDiffView } from '../../components/xlsx-diff/XlsxDiffView';

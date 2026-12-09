@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Seam 6: kinds of change the app has no view for yet still show, as plain before-and-after rows. */
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { OtherChanges } from '../../src/web/components/other-changes/OtherChanges';
 import {
   KNOWN_DIFF_PARTS,
@@ -22,9 +22,27 @@ const diff = {
 describe('otherChanges', () => {
   it('reads every list the app does not already read, and skips items without a kind and label', () => {
     expect(otherChanges(diff, KNOWN_DIFF_PARTS.xlsx)).toEqual([
-      { kind: 'definedName', label: 'DiscountRate', before: '0.08', after: '0.075' },
-      { kind: 'definedName', label: 'ExitCap', before: null, after: '0.0625' },
-      { kind: 'data-validation', label: 'B4:B9', before: null, after: null },
+      {
+        id: 'definedNames:0',
+        kind: 'definedName',
+        label: 'DiscountRate',
+        before: '0.08',
+        after: '0.075',
+      },
+      {
+        id: 'definedNames:1',
+        kind: 'definedName',
+        label: 'ExitCap',
+        before: null,
+        after: '0.0625',
+      },
+      {
+        id: 'dataValidations:0',
+        kind: 'data-validation',
+        label: 'B4:B9',
+        before: null,
+        after: null,
+      },
     ]);
   });
 
@@ -50,6 +68,27 @@ describe('OtherChanges', () => {
     expect(first.getByText('DiscountRate')).toBeTruthy();
     expect(first.getByText('0.08')).toBeTruthy();
     expect(first.getByText('0.075')).toBeTruthy();
+  });
+
+  it('shows the label alone for an item with no before or after (review of B1)', () => {
+    render(<OtherChanges changes={otherChanges(diff, KNOWN_DIFF_PARTS.xlsx)} />);
+    const validation = screen.getAllByTestId('other-change')[2];
+    expect(validation.textContent).not.toMatch(/not there|removed|→/);
+    expect(within(validation).getByText('B4:B9')).toBeTruthy();
+  });
+
+  it('keeps two items with the same kind and label apart (review of B1)', () => {
+    const twice = {
+      dataValidations: [
+        { kind: 'data-validation', label: 'B4:B9', after: 'Rent Roll' },
+        { kind: 'data-validation', label: 'B4:B9', after: 'Assumptions' },
+      ],
+    };
+    const warned = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    render(<OtherChanges changes={otherChanges(twice, KNOWN_DIFF_PARTS.xlsx)} />);
+    expect(warned).not.toHaveBeenCalled();
+    warned.mockRestore();
+    expect(screen.getAllByTestId('other-change')).toHaveLength(2);
   });
 
   it('shows nothing when there are no other changes', () => {

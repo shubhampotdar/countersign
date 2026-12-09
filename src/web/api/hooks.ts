@@ -5,66 +5,93 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '../toast';
-import { type ApiError, isCancelled, request, toApiError } from './client';
+import { type ApiError, isCancelled, onSignedIn, request, toApiError } from './client';
 
 export interface ApiState<T> {
-  /** the last response; kept while a reload is in flight so the page does not flash */
+  /** the response for this path; kept while a reload of the same path is in flight */
   data: T | null;
+  /** why this path could not be loaded; null while it is loading again */
   error: ApiError | null;
   loading: boolean;
   /** load the same path again */
   reload: () => void;
 }
 
+/** What one request answered, and which request it was. */
+interface Answer<T> {
+  path: string;
+  generation: number;
+  data: T | null;
+  error: ApiError | null;
+}
+
 /**
  * Load a GET endpoint and keep its response. A new `path` loads again (null loads nothing); a
- * request that a newer one replaced is aborted, so a slow response never overwrites a newer one.
+ * request that a newer one replaced is aborted, so a slow response never overwrites a newer one,
+ * and nothing loaded for an earlier path is ever returned for this one.
  */
 export function useApi<T>(path: string | null): ApiState<T> {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<ApiError | null>(null);
+  const [answer, setAnswer] = useState<Answer<T> | null>(null);
   /** bumped by reload, so the same path is requested again */
   const [generation, setGeneration] = useState(0);
-  /** the request the current data or error answers */
-  const [settled, setSettled] = useState<{ path: string; generation: number } | null>(null);
 
   useEffect(() => {
     if (path === null) return;
     const controller = new AbortController();
     request<T>(path, { signal: controller.signal })
-      .then((result) => {
+      .then((data) => {
         if (controller.signal.aborted) return;
-        setData(result);
-        setError(null);
-        setSettled({ path, generation });
+        setAnswer({ path, generation, data, error: null });
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted || isCancelled(e)) return;
-        setError(toApiError(e));
-        setSettled({ path, generation });
+        // a failed reload keeps what the path showed before
+        setAnswer((was) => ({
+          path,
+          generation,
+          data: was?.path === path ? was.data : null,
+          error: toApiError(e),
+        }));
       });
     return () => controller.abort();
   }, [path, generation]);
 
   const reload = useCallback(() => setGeneration((n) => n + 1), []);
+  const forPath = answer?.path === path ? answer : null;
+  // refused because the session had ended: load again once the person is signed back in
+  const waitingForSignIn = forPath?.error?.reason === 'signed-out';
+  useEffect(() => (waitingForSignIn ? onSignedIn(reload) : undefined), [waitingForSignIn, reload]);
   // loading from the first render with a new path, not one render later when the request starts
-  const loading = path !== null && (settled?.path !== path || settled.generation !== generation);
-  return { data, error, loading, reload };
+  const loading = path !== null && forPath?.generation !== generation;
+  return {
+    data: forPath?.data ?? null,
+    error: loading ? null : (forPath?.error ?? null),
+    loading,
+    reload,
+  };
 }
 
 export interface Action {
   /** true while a run is in flight; buttons that start one are disabled meanwhile */
   busy: boolean;
+  /** the last run's failure, for a dialog to show inside itself; null once a new run starts */
+  failure: ApiError | null;
   /**
-   * Run `work`, which also does whatever follows success. A failure is shown as a toast, unless
-   * `handled` returns true for it; a cancelled request is ignored. Resolves to whether it succeeded.
+   * Run `work`, which also does whatever follows success. A failure is shown as a toast (or kept
+   * in `failure` for a dialog), unless `handled` returns true for it; a cancelled request is
+   * ignored. Resolves to whether it succeeded.
    */
   run: (work: () => Promise<void>, handled?: (e: ApiError) => boolean) => Promise<boolean>;
 }
 
-export function useAction(): Action {
+/**
+ * `inDialog`: the action belongs to an open dialog, which shows its own failure. A toast would sit
+ * under the dialog's backdrop, out of reach and hidden from screen readers.
+ */
+export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Action {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<ApiError | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -75,20 +102,23 @@ export function useAction(): Action {
   const run = useCallback(
     async (work: () => Promise<void>, handled?: (e: ApiError) => boolean) => {
       setBusy(true);
+      setFailure(null);
       try {
         await work();
         return true;
       } catch (e) {
         if (isCancelled(e)) return false;
         const error = toApiError(e);
-        if (!handled?.(error)) toast('error', error.message);
+        if (handled?.(error)) return false;
+        if (!inDialog) toast('error', error.message);
+        else if (mounted.current) setFailure(error);
         return false;
       } finally {
         // the work may have navigated away from the component that started it
         if (mounted.current) setBusy(false);
       }
     },
-    [toast],
+    [toast, inDialog],
   );
-  return { busy, run };
+  return { busy, failure, run };
 }

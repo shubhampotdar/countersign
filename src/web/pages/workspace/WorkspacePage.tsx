@@ -1,8 +1,8 @@
 /** A workspace: its files, change requests, activity and the rules for merging into Main. */
 import { useState, type ReactElement } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Activity, FileStack, GitPullRequest, Settings, Upload } from 'lucide-react';
-import type { WorkspacePageData } from '../../../shared/api-types';
+import type { WorkspacePageData } from '../../../shared/api/workspaces';
 import { T } from '../../../shared/glossary';
 import { useApi } from '../../api/hooks';
 import { PageState } from '../../components/states';
@@ -19,7 +19,9 @@ type WorkspaceTab = 'files' | 'requests' | 'activity' | 'settings';
 export function WorkspacePage(): ReactElement {
   const { id } = useParams();
   const { data, error, reload } = useApi<WorkspacePageData>(`/workspaces/${id}`);
-  const [tab, setTab] = useState<WorkspaceTab>('files');
+  // a link to a filtered list of requests (`?status=merged`) opens on the requests
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<WorkspaceTab>(params.has('status') ? 'requests' : 'files');
   const [adding, setAdding] = useState(false);
   useCrumbs(data ? [{ label: data.workspace.name }] : null);
   if (error || !data) return <PageState error={error} onRetry={reload} />;

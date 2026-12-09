@@ -2,7 +2,8 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { GitBranch } from 'lucide-react';
-import type { DraftRecord, FileDraft } from '../../../shared/api-types';
+import type { FileDraft } from '../../../shared/api/files';
+import type { DraftRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { Empty } from '../../components/states';
 import { Person, StatusPill, Time } from '../../components/ui';
@@ -25,8 +26,8 @@ export function DraftsTab({ drafts }: { drafts: FileDraft[] }): ReactElement {
                 {draft.name}
               </Link>
               <div className="small muted mt-sm">
-                started by <Person id={draft.created_by} withAvatar={false} />{' '}
-                <Time iso={draft.created_at} /> from {T.main} version {draft.base.number} ·{' '}
+                started by <Person id={draft.createdBy} withAvatar={false} />{' '}
+                <Time iso={draft.createdAt} /> from {T.main} version {draft.base.number} ·{' '}
                 {plural(draft.versions, 'draft version')}
               </div>
             </div>

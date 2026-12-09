@@ -1,7 +1,7 @@
 /** The key outputs of a workbook: what each reads on Main now, and removing one. */
 import type { ReactElement } from 'react';
 import { Gauge, Trash2 } from 'lucide-react';
-import type { KeyOutputValue } from '../../../shared/api-types';
+import type { KeyOutputValue } from '../../../shared/api/files';
 import { T } from '../../../shared/glossary';
 
 export function OutputsTab({

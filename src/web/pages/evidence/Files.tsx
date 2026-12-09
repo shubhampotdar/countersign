@@ -1,6 +1,6 @@
 /** The exact files the request is about, and every version of the draft, each by its SHA-256. */
 import type { ReactElement } from 'react';
-import type { EvidencePack } from '../../../shared/api-types';
+import type { EvidencePack } from '../../../shared/api/evidence';
 import { absTime } from '../../format';
 import { Sha, who } from './parts';
 

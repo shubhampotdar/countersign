@@ -3,7 +3,7 @@ import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GitPullRequest } from 'lucide-react';
 import type { FileKind } from '../../../engine/browser';
-import type { ChangeRequestRecord, DraftRecord, FileRecord } from '../../../shared/api-types';
+import type { ChangeRequestRecord, DraftRecord, FileRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { request } from '../../api/client';
 import { useAction } from '../../api/hooks';
@@ -37,7 +37,7 @@ export function AskReviewModal({
     setReviewers((current) =>
       on ? [...current, reviewerId] : current.filter((r) => r !== reviewerId),
     );
-  const { busy, run } = useAction();
+  const { busy, failure, run } = useAction({ inDialog: true });
   const submit = (): Promise<boolean> =>
     run(async () => {
       const cr = await request<ChangeRequestRecord>(`/drafts/${draft.id}/change-request`, {
@@ -50,11 +50,13 @@ export function AskReviewModal({
     <Modal
       title={T.openChangeRequest}
       onClose={onClose}
+      busy={busy}
+      failure={failure}
       onSubmit={() => void submit()}
       width={600}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button

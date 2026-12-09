@@ -2,7 +2,9 @@
 import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle2, Loader2, MinusCircle, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
-import type { ChangeRequestPageData, CheckFinding, CheckRun } from '../../../shared/api-types';
+import type { ChangeRequestPageData, CheckRun } from '../../../shared/api/change-requests';
+// the contract's engine group, by its namespace: a direct path to it reads as the engine itself
+import type { engine } from '../../../shared/api';
 import { T } from '../../../shared/glossary';
 import { errorMessage, request } from '../../api/client';
 import { plural } from '../../format';
@@ -16,7 +18,7 @@ function CheckIcon({ status }: { status: CheckRun['status'] }): ReactElement {
 }
 
 /** Where a finding is in the Changes view, when it names a cell or a paragraph. */
-function findingLink(crId: number, finding: CheckFinding): string | null {
+function findingLink(crId: number, finding: engine.CheckFinding): string | null {
   if (finding.sheet) {
     return `/cr/${crId}/changes?sheet=${encodeURIComponent(finding.sheet)}&addr=${finding.addr}`;
   }
@@ -25,11 +27,17 @@ function findingLink(crId: number, finding: CheckFinding): string | null {
 }
 
 /** A check reports each place once, so where and what together name a finding. */
-function findingKey(finding: CheckFinding): string {
+function findingKey(finding: engine.CheckFinding): string {
   return `${finding.location}|${finding.message}`;
 }
 
-function Findings({ crId, findings }: { crId: number; findings: CheckFinding[] }): ReactElement {
+function Findings({
+  crId,
+  findings,
+}: {
+  crId: number;
+  findings: engine.CheckFinding[];
+}): ReactElement {
   return (
     <>
       {findings.map((finding) => {

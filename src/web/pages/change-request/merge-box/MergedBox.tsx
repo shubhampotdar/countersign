@@ -1,7 +1,8 @@
 /** The merge box of a merged request: the version it made, and the merge's self-check. */
 import type { ReactElement } from 'react';
 import { Download, GitMerge, ShieldCheck, XCircle } from 'lucide-react';
-import type { ChangeRequestPageData, MergeRecord, MergeWriter } from '../../../../shared/api-types';
+import type { ChangeRequestPageData, MergeRecord } from '../../../../shared/api/change-requests';
+import type { MergeWriter } from '../../../../shared/api/records';
 import { T } from '../../../../shared/glossary';
 import { downloadUrl } from '../../../api/client';
 import { Person, Time } from '../../../components/ui';
@@ -19,9 +20,9 @@ export function MergedBox({ data }: { data: ChangeRequestPageData }): ReactEleme
           <b>
             Merged into {T.main} as version {mergedVersion?.number}
           </b>
-          {cr.merged_by && cr.merged_at ? (
+          {cr.mergedBy && cr.mergedAt ? (
             <div className="small muted mt-sm">
-              by <Person id={cr.merged_by} withAvatar={false} /> <Time iso={cr.merged_at} />
+              by <Person id={cr.mergedBy} withAvatar={false} /> <Time iso={cr.mergedAt} />
             </div>
           ) : null}
         </div>
@@ -31,7 +32,7 @@ export function MergedBox({ data }: { data: ChangeRequestPageData }): ReactEleme
           </a>
         ) : null}
       </div>
-      {mergeRecord?.self_check ? (
+      {mergeRecord?.selfCheck ? (
         <div className="mb-row">
           <VerifiedLine record={mergeRecord} />
         </div>
@@ -49,7 +50,7 @@ const WRITER_NOTE: Record<MergeWriter, string> = {
 
 /** The self-check of a merge: what was confirmed present in the merged file, or why it was refused. */
 function VerifiedLine({ record }: { record: MergeRecord }): ReactElement | null {
-  const check = record.self_check;
+  const check = record.selfCheck;
   if (!check) return null;
   if (!check.ok) {
     return (

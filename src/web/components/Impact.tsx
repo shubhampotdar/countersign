@@ -7,7 +7,8 @@ import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { Gauge, Info, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { DriverRef, OutputImpact } from '../../engine/browser';
-import type { Impact, ImpactRule } from '../../shared/api-types';
+import type { ImpactRule } from '../../shared/api/change-requests';
+import type { Impact } from '../../shared/api/records';
 import { XLSX_KINDS, type KindDef } from '../../shared/kinds';
 
 const KIND_BY_KEY = new Map<string, KindDef>(XLSX_KINDS.map((def) => [def.key, def]));

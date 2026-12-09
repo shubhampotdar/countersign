@@ -1,5 +1,5 @@
 /** Decisions on merge conflicts: what counts as decided, and what was combined without asking. */
-import type { MergePreview } from '../../../shared/api-types';
+import type { MergePreview } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { CUSTOM_CHOICE_PREFIX, plural } from '../../format';
 

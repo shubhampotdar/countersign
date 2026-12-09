@@ -21,7 +21,7 @@ export function AddFileModal({
   const toast = useToast();
   const { refreshBoot } = useSession();
   const [file, setFile] = useState<File | null>(null);
-  const { busy, run } = useAction();
+  const { busy, failure, run } = useAction({ inDialog: true });
   const submit = (chosen: File): Promise<boolean> =>
     run(async () => {
       const form = new FormData();
@@ -36,9 +36,11 @@ export function AddFileModal({
     <Modal
       title="Add a file"
       onClose={onClose}
+      busy={busy}
+      failure={failure}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button

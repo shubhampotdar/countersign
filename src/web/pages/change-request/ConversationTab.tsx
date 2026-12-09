@@ -5,7 +5,7 @@
  */
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { ChangeRequestPageData, CommentThread } from '../../../shared/api-types';
+import type { ChangeRequestPageData, CommentThread } from '../../../shared/api/change-requests';
 import { NewComment } from '../../components/Comments';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { Conversation } from '../../components/timeline/Timeline';
@@ -56,12 +56,12 @@ export function ConversationTab({
           linkFor={changeLink(cr.id)}
         />
         <div className="tl-item" style={{ paddingTop: 0 }}>
-          <Avatar user={users[cr.author_id]} size="lg" />
+          <Avatar user={users[cr.authorId]} size="lg" />
           <div className="comment-card grow" style={{ marginTop: 0 }}>
             <div className="ch">
-              <Person id={cr.author_id} withAvatar={false} />{' '}
+              <Person id={cr.authorId} withAvatar={false} />{' '}
               <span className="muted">
-                opened <Time iso={cr.created_at} />
+                opened <Time iso={cr.createdAt} />
               </span>
             </div>
             <div className="cb">

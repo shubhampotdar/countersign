@@ -49,7 +49,7 @@ export async function cleanPath(ui: Ui): Promise<void> {
   writeFileSync(editedPath, edited);
   const stamp = await readStamp(edited);
   assert(
-    stamp?.label.startsWith('Main version 4'),
+    stamp?.stamp.label.startsWith('Main version 4'),
     'the downloaded copy carries a version stamp (Main version 4)',
   );
   await ui.upload('upload-input', editedPath);
@@ -130,7 +130,7 @@ export async function cleanPath(ui: Ui): Promise<void> {
     `Main version ${merged.number} links back to change request #${merged.cr?.number}`,
   );
   assert(
-    merged.write_mode === 'copy',
+    merged.writeMode === 'copy',
     'Main had not moved, so the reviewed draft bytes became Main unchanged',
   );
   await ui.go('/f/1');

@@ -21,7 +21,7 @@ export function ReviewModal({
   onDone: () => void;
 }): ReactElement {
   const toast = useToast();
-  const { busy, run } = useAction();
+  const { busy, failure, run } = useAction({ inDialog: true });
   const [state, setState] = useState(initial);
   const [body, setBody] = useState('');
   const approving = state === 'approved';
@@ -35,10 +35,12 @@ export function ReviewModal({
     <Modal
       title="Submit your review"
       onClose={onClose}
+      busy={busy}
+      failure={failure}
       onSubmit={() => void submit()}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button

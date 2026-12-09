@@ -3,7 +3,7 @@ import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Save, Undo2 } from 'lucide-react';
 import type { DocModel } from '../../../engine/browser';
-import type { DraftPageData } from '../../../shared/api-types';
+import type { DraftPageData } from '../../../shared/api/drafts';
 import { request } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { DocView } from '../../components/doc-diff/DocView';

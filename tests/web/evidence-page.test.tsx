@@ -6,7 +6,6 @@ import { describe, expect, it } from 'vitest';
 import { App } from '../../src/web/App';
 import { fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
-import changeRequest from './fixtures/change-requests-20.json';
 import evidence from './fixtures/change-requests-20-evidence.json';
 
 describe('the evidence page', () => {
@@ -14,7 +13,6 @@ describe('the evidence page', () => {
     // request 20 is in the second workspace, Bayview
     fakeApi({
       '/bootstrap': bootstrap,
-      '/change-requests/20': changeRequest,
       '/change-requests/20/evidence': evidence,
     });
     render(
@@ -22,7 +20,7 @@ describe('the evidence page', () => {
         <App />
       </MemoryRouter>,
     );
-    const trail = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
+    const trail = within(await screen.findByRole('navigation', { name: 'Breadcrumb' }));
     const workspace = await trail.findByRole('link', { name: 'Bayview Medical Portfolio' });
     expect(workspace.getAttribute('href')).toBe('/w/2');
   });

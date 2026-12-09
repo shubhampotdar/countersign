@@ -1,7 +1,7 @@
 /** Starting a draft of a file: a name for the work, then the draft's page. */
 import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { DraftRecord } from '../../../shared/api-types';
+import type { DraftRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { request } from '../../api/client';
 import { useAction } from '../../api/hooks';
@@ -17,7 +17,7 @@ export function StartDraftModal({
   onClose: () => void;
 }): ReactElement {
   const navigate = useNavigate();
-  const { busy, run } = useAction();
+  const { busy, failure, run } = useAction({ inDialog: true });
   const [name, setName] = useState('');
   const start = (): Promise<boolean> =>
     run(async () => {
@@ -28,10 +28,12 @@ export function StartDraftModal({
     <Modal
       title={T.startDraft}
       onClose={onClose}
+      busy={busy}
+      failure={failure}
       onSubmit={() => void start()}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button

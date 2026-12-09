@@ -8,7 +8,17 @@
  * one cell is in the Tab order, and the arrow keys, Home, End, Page Up and
  * Page Down move between cells and select them.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { AxisEntry } from '../../../engine/browser';
 import { colLetters, type Selection } from './addresses';
@@ -29,8 +39,9 @@ import {
 import { GridCell, type CellLayers, type SelectedBy } from './GridCell';
 import { isMoveKey, nextPosition, type GridPosition } from './keyboard';
 import { revealCell, scrollWithin } from './scroll';
+import { firstCellFrom, onSheet, rowsToDraw, withSpaces } from './tab-stop';
 
-/** A row's height in CSS pixels: 24 plus its bottom border, as styled in sheet-grid.css. */
+/** A row's height in CSS pixels: 24 plus its bottom border, fixed by sheet-grid.css. */
 const ROW_PX = 25;
 /** The column-letter header row above the first row. */
 const HEADER_PX = 25;
@@ -101,6 +112,11 @@ export function Grid({
     () => ({ before, after, changes, marks, edited, highlight, runRange }),
     [before, after, changes, marks, edited, highlight, runRange],
   );
+  // where the keyboard last was; kept within this sheet, since a narrower one may follow
+  const [lastFocus, setCursor] = useState<GridPosition | null>(null);
+  const cursor = onSheet(lastFocus, rows, cols);
+  // the cell the Tab key reaches: the selection, else where the keyboard last was
+  const chosen = (selected ? positionOf(rows, cols, selected) : null) ?? cursor;
   // what the virtualiser returns only reaches DOM elements, never a memoised child
   // oxlint-disable-next-line react/incompatible-library
   const rowsInView = useVirtualizer({
@@ -110,16 +126,27 @@ export function Grid({
     overscan: OVERSCAN_ROWS,
     paddingStart: HEADER_PX,
     getItemKey: (index) => axisKey(rows[index]),
+    // the Tab stop and the focused cell stay drawn however far the view scrolls from them,
+    // so the focus is never lost to the page
+    rangeExtractor: (range) => rowsToDraw(range, [chosen?.ri, cursor?.ri]),
   });
   const drawn = rowsInView.getVirtualItems();
-  // the cell the Tab key reaches: the selection, else where the keyboard last was
-  const [cursor, setCursor] = useState<GridPosition | null>(null);
-  const tabStop = (selected ? positionOf(rows, cols, selected) : null) ?? cursor;
+  // with nothing chosen yet, Tab lands on the first row in view
+  const firstInView = Math.ceil((rowsInView.scrollOffset ?? 0) / ROW_PX);
+  const tabStop = chosen ?? firstCellFrom(firstInView, rows, cols);
   const firstDrawn = drawn.length ? drawn[0].index : 0;
   const lastDrawn = drawn.length ? drawn[drawn.length - 1].index : -1;
-  // a tab stop scrolled out of the drawn rows falls back to the first drawn cell
-  const tabRow = tabStop && tabStop.ri >= firstDrawn && tabStop.ri <= lastDrawn ? tabStop : null;
-  const firstCellCi = drawn.length ? cols.findIndex((col) => cellAt(rows[firstDrawn], col)) : -1;
+
+  // the cells get one function for the life of the grid, so a caller passing a new one on every
+  // render (as an inline handler does) does not redraw every cell; it calls the latest
+  const latestSelect = useRef(onSelect);
+  useLayoutEffect(() => {
+    latestSelect.current = onSelect;
+  });
+  const selectCell = useCallback(
+    (selection: Selection, by: SelectedBy) => latestSelect.current?.(selection, by),
+    [],
+  );
 
   // cells to focus or scroll to once their rows are drawn
   const pendingFocus = useRef<GridPosition | null>(null);
@@ -187,8 +214,13 @@ export function Grid({
     onSelect?.(at, 'keyboard');
   };
 
-  const spaceAbove = drawn.length ? drawn[0].start - HEADER_PX : 0;
-  const spaceBelow = drawn.length ? rowsInView.getTotalSize() - drawn[drawn.length - 1].end : 0;
+  // a cell focused by a click or by Tab is where the keyboard is
+  const onFocus = (e: FocusEvent<HTMLTableElement>): void => {
+    const at = positionFrom(e.target);
+    if (at && (at.ri !== cursor?.ri || at.ci !== cursor.ci)) setCursor(at);
+  };
+
+  const parts = withSpaces(drawn, HEADER_PX, rowsInView.getTotalSize());
   return (
     <div className="grid-wrap" ref={ref} data-testid={testId}>
       <table
@@ -201,6 +233,7 @@ export function Grid({
         aria-rowcount={rows.length + 1}
         aria-colcount={cols.length + 1}
         onKeyDown={onKeyDown}
+        onFocus={onFocus}
       >
         <colgroup>
           <col style={{ width: rowHeaderWidth }} />
@@ -231,17 +264,17 @@ export function Grid({
           </tr>
         </thead>
         <tbody>
-          {spaceAbove > 0 ? <tr aria-hidden style={{ height: spaceAbove }} /> : null}
-          {drawn.map((item, n) => {
-            const ri = item.index;
+          {parts.map((part) => {
+            if (part.kind === 'space') {
+              return <tr key={part.key} aria-hidden style={{ height: part.height }} />;
+            }
+            const ri = part.index;
             const rowEntry = rows[ri];
             const rowTint = rowClass(rowEntry.status);
             const rowSelected = isSelectedAxis(rowEntry, selected, 'r');
             return (
               <tr
-                key={item.key}
-                ref={rowsInView.measureElement}
-                data-index={ri}
+                key={part.key}
                 aria-rowindex={ri + 2}
                 className={`${rowTint} ${rowSelected ? 'sel-row' : ''}`}
               >
@@ -266,9 +299,7 @@ export function Grid({
                     selected?.side === at.side &&
                     selected.r === at.r &&
                     selected.c === at.c;
-                  const tabbable = tabRow
-                    ? tabRow.ri === ri && tabRow.ci === ci
-                    : n === 0 && ci === firstCellCi;
+                  const tabbable = tabStop?.ri === ri && tabStop.ci === ci;
                   return (
                     <GridCell
                       key={axisKey(colEntry)}
@@ -280,14 +311,13 @@ export function Grid({
                       layers={layers}
                       selected={isSelected}
                       tabbable={tabbable}
-                      onSelect={onSelect}
+                      onSelect={onSelect ? selectCell : undefined}
                     />
                   );
                 })}
               </tr>
             );
           })}
-          {spaceBelow > 0 ? <tr aria-hidden style={{ height: spaceBelow }} /> : null}
         </tbody>
       </table>
     </div>

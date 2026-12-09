@@ -1,0 +1,269 @@
+{
+  "cr": {
+    "id": 5,
+    "number": 5,
+    "workspaceId": 1,
+    "fileId": 2,
+    "draftId": 5,
+    "title": "Extend initial term to ten years",
+    "description": "IC asked for a longer initial term to support the Brightline TI package. Ten years, two five-year renewals, and 45 days of early access for the dental build-out.",
+    "authorId": "elena",
+    "status": "open",
+    "createdAt": "2026-11-17T19:35:00.000Z",
+    "updatedAt": "2026-11-18T18:00:00.000Z",
+    "mergedAt": null,
+    "mergedBy": null,
+    "mergeVersionId": null
+  },
+  "file": {
+    "id": 2,
+    "workspaceId": 1,
+    "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+    "kind": "docx",
+    "createdBy": "david",
+    "createdAt": "2026-11-12T17:20:00.000Z",
+    "mainVersionId": 16
+  },
+  "workspace": {
+    "id": 1,
+    "name": "120 Harbor Way Acquisition",
+    "description": "Medical office building, 62,000 SF, closing January 2027. Deal model and the Suite 410 lease with Brightline Dental.",
+    "requiredApprovals": 1,
+    "requireChecks": true,
+    "dismissStaleApprovals": true,
+    "impactBps": 50,
+    "impactApprover": "sarah",
+    "createdAt": "2026-11-12T17:05:00.000Z"
+  },
+  "draft": {
+    "id": 5,
+    "fileId": 2,
+    "name": "Ten-year term",
+    "createdBy": "elena",
+    "createdAt": "2026-11-17T19:00:00.000Z",
+    "baseVersionId": 6,
+    "headVersionId": 9,
+    "status": "active"
+  },
+  "base": {
+    "id": 6,
+    "fileId": 2,
+    "number": 2,
+    "draftId": null,
+    "message": "Merged change request #2: Landlord comments, round 1",
+    "authorId": "david",
+    "createdAt": "2026-11-13T19:40:00.000Z",
+    "changeRequestId": 2,
+    "source": "merge",
+    "tag": "Sent to tenant",
+    "size": 11549,
+    "originalName": null,
+    "writeMode": "copy",
+    "locked": true,
+    "lockedBy": "david",
+    "lockedAt": "2026-11-13T22:00:00.000Z",
+    "sha256": "4a90493da2a9618611d98b1b47f14d48801a7427d9f6fe0b811b15cb132b41ea"
+  },
+  "head": {
+    "id": 9,
+    "fileId": 2,
+    "number": 1,
+    "draftId": 5,
+    "message": "Ten-year initial term per IC feedback",
+    "authorId": "elena",
+    "createdAt": "2026-11-17T19:30:00.000Z",
+    "changeRequestId": null,
+    "source": "upload",
+    "tag": null,
+    "size": 11559,
+    "originalName": "Office Lease - Suite 410 (Brightline Dental).docx",
+    "writeMode": "upload",
+    "locked": false,
+    "lockedBy": null,
+    "lockedAt": null,
+    "sha256": "1b5843ea9b153e6ad3f369a3baefcf02051e7a3bb0e56a453ef45a976a8f9118"
+  },
+  "main": {
+    "id": 16,
+    "fileId": 2,
+    "number": 3,
+    "draftId": null,
+    "message": "Merged change request #9: Commencement date tied to delivery; remove early access",
+    "authorId": "david",
+    "createdAt": "2026-11-21T19:05:00.000Z",
+    "changeRequestId": 9,
+    "source": "merge",
+    "tag": null,
+    "size": 11503,
+    "originalName": null,
+    "writeMode": "copy",
+    "locked": false,
+    "lockedBy": null,
+    "lockedAt": null,
+    "sha256": "2fc9e6a733cb1eafa89c77bb058e2b26727cbbc5c6a6578cc7c2e607b15e7f0b"
+  },
+  "mergedVersion": null,
+  "writerPlan": null,
+  "interactions": null,
+  "mergeRecord": null,
+  "reviewers": [
+    {
+      "userId": "david",
+      "state": "approved",
+      "at": "2026-11-18T18:00:00.000Z",
+      "body": "Fine from a legal standpoint.",
+      "requiredByRule": false,
+      "versionNumber": 1,
+      "versionSha": "1b5843ea9b153e6ad3f369a3baefcf02051e7a3bb0e56a453ef45a976a8f9118",
+      "stale": false,
+      "dismissedReason": null
+    }
+  ],
+  "approvals": 1,
+  "required": 1,
+  "blockers": [],
+  "rule": {
+    "bps": 50,
+    "approver": "sarah",
+    "approverName": "Sarah Whitfield",
+    "triggered": [],
+    "satisfied": true,
+    "applies": false
+  },
+  "impact": null,
+  "checks": [
+    {
+      "id": 12,
+      "crId": 5,
+      "versionId": 9,
+      "checkKey": "docx.placeholders",
+      "name": "No unfilled placeholders",
+      "status": "passed",
+      "summary": "No [●] / [TBD] placeholders",
+      "details": [],
+      "runner": "In-process runner",
+      "startedAt": "2026-11-17T19:35:00.000Z",
+      "completedAt": "2026-11-17T19:35:00.000Z"
+    },
+    {
+      "id": 13,
+      "crId": 5,
+      "versionId": 9,
+      "checkKey": "docx.cross-references",
+      "name": "Section references are valid",
+      "status": "passed",
+      "summary": "2 section references all valid",
+      "details": [],
+      "runner": "In-process runner",
+      "startedAt": "2026-11-17T19:35:00.000Z",
+      "completedAt": "2026-11-17T19:35:00.000Z"
+    }
+  ],
+  "requireChecks": true,
+  "timeline": [
+    {
+      "id": 36,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 5,
+      "type": "cr.opened",
+      "actorId": "elena",
+      "data": { "title": "Extend initial term to ten years", "reviewers": ["david"] },
+      "createdAt": "2026-11-17T19:35:00.000Z"
+    },
+    {
+      "id": 37,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 5,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": { "versionId": 9, "passed": 2, "failed": 0, "total": 2 },
+      "createdAt": "2026-11-17T19:35:00.000Z"
+    },
+    {
+      "id": 38,
+      "workspaceId": 1,
+      "fileId": 2,
+      "crId": 5,
+      "type": "cr.approved",
+      "actorId": "david",
+      "data": { "body": "Fine from a legal standpoint.", "versionId": 9 },
+      "createdAt": "2026-11-18T18:00:00.000Z"
+    }
+  ],
+  "versions": [
+    {
+      "id": 9,
+      "fileId": 2,
+      "number": 1,
+      "draftId": 5,
+      "message": "Ten-year initial term per IC feedback",
+      "authorId": "elena",
+      "createdAt": "2026-11-17T19:30:00.000Z",
+      "changeRequestId": null,
+      "source": "upload",
+      "tag": null,
+      "size": 11559,
+      "originalName": "Office Lease - Suite 410 (Brightline Dental).docx",
+      "writeMode": "upload",
+      "locked": false,
+      "lockedBy": null,
+      "lockedAt": null,
+      "sha256": "1b5843ea9b153e6ad3f369a3baefcf02051e7a3bb0e56a453ef45a976a8f9118"
+    }
+  ],
+  "summary": "3 paragraphs changed (+8 / −7 words)",
+  "counts": {
+    "modified": 3,
+    "inserted": 0,
+    "deleted": 0,
+    "moved": 0,
+    "wordsAdded": 8,
+    "wordsRemoved": 7
+  },
+  "merge": { "mainMoved": true, "conflicts": 2, "mainVersionsSince": 1 },
+  "threads": [],
+  "users": {
+    "priya": {
+      "id": "priya",
+      "name": "Priya Raman",
+      "title": "Analyst",
+      "team": "Acquisitions",
+      "initials": "PR",
+      "color": "#2563eb"
+    },
+    "marcus": {
+      "id": "marcus",
+      "name": "Marcus Chen",
+      "title": "Associate",
+      "team": "Acquisitions",
+      "initials": "MC",
+      "color": "#0d9488"
+    },
+    "elena": {
+      "id": "elena",
+      "name": "Elena Vasquez",
+      "title": "Vice President",
+      "team": "Acquisitions",
+      "initials": "EV",
+      "color": "#9333ea"
+    },
+    "david": {
+      "id": "david",
+      "name": "David Okafor",
+      "title": "General Counsel",
+      "team": "Legal",
+      "initials": "DO",
+      "color": "#c2410c"
+    },
+    "sarah": {
+      "id": "sarah",
+      "name": "Sarah Whitfield",
+      "title": "Managing Partner",
+      "team": "Investment Committee",
+      "initials": "SW",
+      "color": "#b45309"
+    }
+  }
+}

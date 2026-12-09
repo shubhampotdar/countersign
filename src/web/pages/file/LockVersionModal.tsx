@@ -1,7 +1,7 @@
 /** Naming and locking a version of Main, so "what changed since" can be asked of it later. */
 import { useState, type ReactElement } from 'react';
 import { Lock } from 'lucide-react';
-import type { VersionView } from '../../../shared/api-types';
+import type { VersionView } from '../../../shared/api/records';
 import { request } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { Modal } from '../../components/Modal';
@@ -17,7 +17,7 @@ export function LockVersionModal({
   onDone: () => void;
 }): ReactElement {
   const toast = useToast();
-  const { busy, run } = useAction();
+  const { busy, failure, run } = useAction({ inDialog: true });
   const [name, setName] = useState('');
   const save = (): Promise<boolean> =>
     run(async () => {
@@ -29,10 +29,12 @@ export function LockVersionModal({
     <Modal
       title={`Name and lock version ${version.number}`}
       onClose={onClose}
+      busy={busy}
+      failure={failure}
       onSubmit={() => void save()}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           <button

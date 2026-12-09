@@ -1,0 +1,152 @@
+/**
+ * Who is using the app. On start it asks the server what it is (a fresh install that needs its
+ * first administrator, the demo, or a normal instance) and, outside the demo, who is signed in.
+ * A 401 from any request while someone is signed in means their session ended mid-work: the
+ * page stays as it is and `sessionEnded` asks them to sign in again.
+ */
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import type { Me } from '../../shared/api/identity';
+import type { InstanceInfo } from '../../shared/api/instance';
+import { type ApiError, announceSignedIn, onSignedOut, request, toApiError } from '../api/client';
+import type * as ActingPerson from '../demo/acting-person';
+import { loadInstance } from './instance';
+
+type DemoModule = typeof ActingPerson;
+
+export type IdentityState =
+  | { status: 'loading' }
+  | { status: 'failed'; error: ApiError }
+  /** a fresh install: only the setup page can be shown */
+  | { status: 'setup'; instance: InstanceInfo }
+  | { status: 'signed-out'; instance: InstanceInfo }
+  | { status: 'signed-in'; instance: InstanceInfo; me: Me; sessionEnded: boolean }
+  /** the demo: no accounts, requests act as one of the sample people */
+  | { status: 'demo'; instance: InstanceInfo; actingAs: string };
+
+export interface Identity {
+  state: IdentityState;
+  /** after setup, sign-in, a password reset or an accepted invitation: `me` is signed in */
+  signedIn: (me: Me) => void;
+  /** end this browser's session; resolves once the app shows the sign-in page */
+  signOut: () => Promise<void>;
+  /** the demo only: act as another sample person */
+  actAs: (id: string) => Promise<void>;
+  /** ask the server again after it could not be reached */
+  retry: () => void;
+}
+
+const IdentityContext = createContext<Identity | null>(null);
+
+export function useIdentity(): Identity {
+  const identity = useContext(IdentityContext);
+  if (!identity) throw new Error('useIdentity() is used outside <IdentityProvider>');
+  return identity;
+}
+
+/** What the app is and who is signed in, from the server. */
+async function startingState(): Promise<{ state: IdentityState; demo: DemoModule | null }> {
+  const instance = await loadInstance();
+  if (instance.setupRequired) return { state: { status: 'setup', instance }, demo: null };
+  if (instance.demo) {
+    // the demo's code is loaded only when the server runs the demo (D9)
+    const demo = await import('../demo/acting-person');
+    const actingAs = await demo.startActing(instance);
+    return { state: { status: 'demo', instance, actingAs }, demo };
+  }
+  try {
+    const me = await request<Me>('/me');
+    return { state: { status: 'signed-in', instance, me, sessionEnded: false }, demo: null };
+  } catch (e) {
+    const error = toApiError(e);
+    if (error.reason !== 'signed-out') throw error;
+    return { state: { status: 'signed-out', instance }, demo: null };
+  }
+}
+
+export function IdentityProvider({ children }: { children: ReactNode }): ReactElement {
+  const [state, setState] = useState<IdentityState>({ status: 'loading' });
+  const demo = useRef<DemoModule | null>(null);
+  const mounted = useRef(true);
+
+  const start = useCallback(() => {
+    startingState()
+      .then((started) => {
+        if (!mounted.current) return;
+        demo.current = started.demo;
+        setState(started.state);
+      })
+      .catch((e: unknown) => {
+        if (mounted.current) setState({ status: 'failed', error: toApiError(e) });
+      });
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    start();
+    return () => {
+      mounted.current = false;
+    };
+  }, [start]);
+
+  useEffect(
+    () =>
+      onSignedOut(() =>
+        setState((was) =>
+          was.status === 'signed-in' && !was.sessionEnded ? { ...was, sessionEnded: true } : was,
+        ),
+      ),
+    [],
+  );
+
+  const signedIn = useCallback((me: Me) => {
+    announceSignedIn();
+    setState((was) =>
+      'instance' in was
+        ? {
+            status: 'signed-in',
+            instance: { ...was.instance, setupRequired: false },
+            me,
+            sessionEnded: false,
+          }
+        : was,
+    );
+  }, []);
+
+  const signOut = useCallback(async () => {
+    // the session ends on the server even if this browser cannot hear back; show sign-in anyway
+    await request('/auth/sign-out', { method: 'POST' }).catch(() => undefined);
+    setState((was) =>
+      was.status === 'signed-in' ? { status: 'signed-out', instance: was.instance } : was,
+    );
+  }, []);
+
+  const actAs = useCallback(
+    async (id: string) => {
+      if (state.status !== 'demo' || !demo.current) return;
+      await demo.current.actAs(state.instance, id);
+      setState((was) => (was.status === 'demo' ? { ...was, actingAs: id } : was));
+    },
+    [state],
+  );
+
+  const retry = useCallback(() => {
+    setState({ status: 'loading' });
+    start();
+  }, [start]);
+
+  const identity = useMemo(
+    (): Identity => ({ state, signedIn, signOut, actAs, retry }),
+    [state, signedIn, signOut, actAs, retry],
+  );
+  return <IdentityContext.Provider value={identity}>{children}</IdentityContext.Provider>;
+}

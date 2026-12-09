@@ -6,6 +6,8 @@
 
 /** The least every item of a new kind carries, whatever else it holds. */
 export interface OtherChange {
+  /** where on the diff it came from (list name and position), which no other item shares */
+  id: string;
   /** a camel-case name for the kind, e.g. "definedName" */
   kind: string;
   /** which item, e.g. "DiscountRate" or "Header (first page)" */
@@ -25,7 +27,7 @@ function isTextOrNone(value: unknown): value is string | null | undefined {
   return value === undefined || value === null || typeof value === 'string';
 }
 
-function asOtherChange(item: unknown): OtherChange | null {
+function asOtherChange(item: unknown, id: string): OtherChange | null {
   if (typeof item !== 'object' || item === null) return null;
   if (!('kind' in item) || !('label' in item)) return null;
   const { kind, label } = item;
@@ -33,7 +35,7 @@ function asOtherChange(item: unknown): OtherChange | null {
   const after = 'after' in item ? item.after : undefined;
   if (typeof kind !== 'string' || typeof label !== 'string') return null;
   if (!isTextOrNone(before) || !isTextOrNone(after)) return null;
-  return { kind, label, before: before ?? null, after: after ?? null };
+  return { id, kind, label, before: before ?? null, after: after ?? null };
 }
 
 /** Items of kinds the app does not know, from every list on the diff it does not already read. */
@@ -41,7 +43,7 @@ export function otherChanges(diff: object, known: readonly string[]): OtherChang
   const parts: [string, unknown][] = Object.entries(diff);
   return parts.flatMap(([part, value]) => {
     if (known.includes(part) || !Array.isArray(value)) return [];
-    return value.flatMap((item: unknown) => asOtherChange(item) ?? []);
+    return value.flatMap((item: unknown, i) => asOtherChange(item, `${part}:${i}`) ?? []);
   });
 }
 

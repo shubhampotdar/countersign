@@ -1,6 +1,6 @@
 /** Read-only view of one version (a workbook or a document), with "last changed by" for versions on Main. */
 import type { ReactElement } from 'react';
-import type { VersionModel } from '../../../shared/api-types';
+import type { VersionModel } from '../../../shared/api/versions';
 import { useApi } from '../../api/hooks';
 import { ErrorState, Loading } from '../states';
 import type { OutputMarker } from './CellDetails';

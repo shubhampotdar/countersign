@@ -92,3 +92,10 @@ fieldset.plain > legend {
   white-space: nowrap;
   border: 0;
 }
+
+/* A column of a form's parts, evenly spaced. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}

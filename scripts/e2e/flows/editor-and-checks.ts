@@ -41,7 +41,7 @@ export async function editorAndChecks(ui: Ui): Promise<void> {
   const draftId = ui.idInUrl('/d/');
   const draft = await json<DraftJson>(`/drafts/${draftId}`);
   assert(
-    draft.versions[0].write_mode === 'patch' && (await hasChart(await rawVersion(draft.head.id))),
+    draft.versions[0].writeMode === 'patch' && (await hasChart(await rawVersion(draft.head.id))),
     'the browser edit patched the file; the chart is intact',
   );
 

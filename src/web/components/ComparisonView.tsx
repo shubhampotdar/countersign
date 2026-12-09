@@ -5,7 +5,7 @@
  */
 import type { ReactElement } from 'react';
 import type { DocDiff, DocModel, WorkbookDiff, WorkbookModel } from '../../engine/browser';
-import type { KeyOutputPlacement } from '../../shared/api-types';
+import type { KeyOutputPlacement } from '../../shared/api/change-requests';
 import { DocDiffView } from './doc-diff/DocDiffView';
 import { ErrorState } from './states';
 import type { Place } from './xlsx-diff/items';

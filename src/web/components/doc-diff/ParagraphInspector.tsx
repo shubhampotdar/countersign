@@ -2,7 +2,7 @@
 import type { ReactElement } from 'react';
 import { MessageSquare } from 'lucide-react';
 import type { BlockDiff, DocDiff, DocModel, Segment } from '../../../engine/browser';
-import type { CommentThread } from '../../../shared/api-types';
+import type { CommentThread } from '../../../shared/api/change-requests';
 import { NewComment, ThreadCard } from '../Comments';
 import { paragraphTitle, sectionName, typeBadge } from './items';
 import { Segs } from './text';

@@ -1,6 +1,6 @@
 /** Merge decisions in words, for the activity log and the evidence record. */
 import type { ReactElement } from 'react';
-import type { ResolvedConflict } from '../../../shared/api-types';
+import type { ResolvedConflict } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { CUSTOM_CHOICE_PREFIX, conflictPlace } from '../../format';
 

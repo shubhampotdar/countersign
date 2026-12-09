@@ -1,0 +1,68 @@
+/** A fresh install's first page: the person setting it up becomes its administrator. */
+import { useState, type ReactElement } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { MIN_PASSWORD_LENGTH } from '../../../shared/api/common';
+import { type Me, SetupBody } from '../../../shared/api/identity';
+import { APP_NAME } from '../../../shared/glossary';
+import { FormFailure, PasswordField, TextField } from '../../identity/fields';
+import { post, useCheckedForm } from '../../identity/form';
+import { useIdentity } from '../../identity/IdentityProvider';
+import { AuthFrame } from '../../shell/AuthFrame';
+
+export function SetupPage(): ReactElement {
+  const { signedIn } = useIdentity();
+  const navigate = useNavigate();
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const form = useCheckedForm(SetupBody, { name, email, password }, async (body) => {
+    const me = await post<Me>('/auth/setup', body);
+    navigate('/', { replace: true });
+    signedIn(me);
+  });
+  return (
+    <AuthFrame
+      title={`Welcome to ${APP_NAME}`}
+      intro="Create the administrator's account. You can invite everyone else once you are in."
+    >
+      <form className="stack" onSubmit={form.onSubmit} noValidate>
+        <FormFailure failure={form.failure} />
+        <TextField
+          label="Your name"
+          value={name}
+          onChange={setName}
+          error={form.errors.name}
+          autoComplete="name"
+          first
+          testId="setup-name"
+        />
+        <TextField
+          label="Email"
+          type="email"
+          value={email}
+          onChange={setEmail}
+          error={form.errors.email}
+          autoComplete="email"
+          testId="setup-email"
+        />
+        <PasswordField
+          label="Password"
+          value={password}
+          onChange={setPassword}
+          error={form.errors.password}
+          hint={`At least ${MIN_PASSWORD_LENGTH} characters. A few words you will remember work well.`}
+          autoComplete="new-password"
+          testId="setup-password"
+        />
+        <button
+          type="submit"
+          className="btn primary lg"
+          disabled={form.busy}
+          data-testid="setup-submit"
+        >
+          Create account
+        </button>
+      </form>
+    </AuthFrame>
+  );
+}

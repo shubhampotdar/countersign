@@ -5,7 +5,8 @@
 import { useState, type ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
 import { Activity, Download, FileInput, FileSearch, Gauge, GitBranch, History } from 'lucide-react';
-import type { FilePageData, VersionView } from '../../../shared/api-types';
+import type { FilePageData } from '../../../shared/api/files';
+import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { downloadUrl, request } from '../../api/client';
 import { useAction, useApi } from '../../api/hooks';
@@ -67,8 +68,8 @@ export function FilePage(): ReactElement {
             </span>
             <VersionTag version={main} />
             <span>
-              updated <Time iso={main.created_at} /> by{' '}
-              <Person id={main.author_id} withAvatar={false} />
+              updated <Time iso={main.createdAt} /> by{' '}
+              <Person id={main.authorId} withAvatar={false} />
             </span>
           </div>
         </div>

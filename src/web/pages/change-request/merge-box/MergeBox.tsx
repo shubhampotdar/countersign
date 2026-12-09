@@ -6,7 +6,7 @@
  */
 import type { ReactElement } from 'react';
 import { RotateCcw, XCircle } from 'lucide-react';
-import type { ChangeRequestPageData } from '../../../../shared/api-types';
+import type { ChangeRequestPageData } from '../../../../shared/api/change-requests';
 import { request } from '../../../api/client';
 import { useAction } from '../../../api/hooks';
 import { MergedBox } from './MergedBox';

@@ -1,7 +1,11 @@
 /** The notice that two sides' changes meet in the formulas even though they touch different cells. */
 import type { ReactElement } from 'react';
 import { Workflow } from 'lucide-react';
-import type { InteractionEnd, Interactions } from '../../shared/api-types';
+import type { Interaction } from '../../engine/browser';
+import type { Interactions } from '../../shared/api/change-requests';
+
+/** One end of an interaction: a cell one side changed. */
+type InteractionEnd = Interaction['from'];
 
 /** A long list would bury the point; the count of the rest is enough. */
 const MAX_PAIRS_LISTED = 5;
