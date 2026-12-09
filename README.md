@@ -10,11 +10,9 @@ TypeScript 7 · React 19 · Express 5 · SQLite · ExcelJS · HyperFormula · Vi
 
 ## The explainer, in seven minutes
 
-<!-- explainer-video -->
+https://github.com/user-attachments/assets/1c98263e-fa2e-4c15-a4cb-9e7eba19f576
 
-[![The explainer video: how the diff, the review and the merge work](docs/media/explainer-poster.jpg)](https://github.com/shubhampotdar/countersign/releases/latest)
-
-Recorded from the running app. How it is produced, by driving the real app in a browser, is in [`video/`](video/).
+Narrated, and recorded from the running app; GitHub's player starts muted, so turn the sound on. This is a 720p copy sized for the player, and the 1080p original is on the [release page](https://github.com/shubhampotdar/countersign/releases/latest). How it is produced, by driving the real app in a browser, is in [`video/`](video/).
 
 ## The problem
 
