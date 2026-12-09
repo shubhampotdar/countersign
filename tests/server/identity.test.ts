@@ -12,6 +12,8 @@ import { ErrorBody } from '../../src/shared/api/common';
 import type { Me } from '../../src/shared/api/identity';
 import type { InvitationCreated } from '../../src/shared/api/invitations';
 import type { TokenCreated } from '../../src/shared/api/tokens';
+import { tokenAdmits } from '../../src/server/auth/gate';
+import { loadConfig } from '../../src/server/config';
 import { allEndpoints } from './schema-walk';
 import {
   ApiClient,
@@ -168,7 +170,7 @@ describe('signing in', () => {
     expect(browser.cookie).toBeUndefined();
   });
 
-  it('limits attempts on an account, and says when to try again', async () => {
+  it('limits attempts on an account from one address, and says when to try again', async () => {
     await account('Lim Ited', 'limited@example.com', 'the right password');
     const browser = new ApiClient(server);
     const attempt = () =>
@@ -180,7 +182,7 @@ describe('signing in', () => {
     expect(refused.status).toBe(429);
     expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(800);
     expect(error(refused).error).toMatch(
-      /^Too many sign-in attempts for this account\. Try again in 15 minutes\.$/,
+      /^Too many sign-in attempts for this account from this network address\. Try again in 15 minutes\.$/,
     );
     // even the right password waits
     const right = await browser.call('POST', '/auth/sign-in', {
@@ -243,6 +245,32 @@ describe('sessions', () => {
     await signedIn('pat@example.com', 'second password');
   });
 
+  it('follow the base URL as a browser reads it: its origin for the cross-site check, its scheme for Secure', async () => {
+    for (const [setting, origin, secure] of [
+      ['HTTP://Intranet:80/', 'http://intranet', false],
+      ['HTTPS://Countersign.Example.com', 'https://countersign.example.com', true],
+    ] as const) {
+      const site = await startTestServer(services, {
+        baseUrl: loadConfig({ COUNTERSIGN_BASE_URL: setting }).baseUrl,
+      });
+      try {
+        const reply = await new ApiClient(site).call('POST', '/auth/sign-in', {
+          json: { email: ADMIN.email, password: ADMIN.password },
+          headers: { origin },
+        });
+        expect(reply.status, setting).toBe(200);
+        expect(reply.headers.getSetCookie()[0].endsWith('; Secure'), setting).toBe(secure);
+        const elsewhere = await new ApiClient(site).call('POST', '/auth/sign-in', {
+          json: { email: ADMIN.email, password: ADMIN.password },
+          headers: { origin: site.origin },
+        });
+        expect(elsewhere.status, setting).toBe(403);
+      } finally {
+        await site.close();
+      }
+    }
+  });
+
   it('are Secure, with the __Host- prefix, when the app is served over HTTPS', async () => {
     const https = await startTestServer(services, { baseUrl: 'https://countersign.example.com' });
     try {
@@ -258,9 +286,11 @@ describe('sessions', () => {
   });
 });
 
-// D7: members, invitations, tokens, sessions, passwords, the account, settings and rules
+// D7: members, invitations, tokens, sessions, passwords, the account, settings and rules, and
+// creating a workspace
 const governing = (e: { group: string; method: string; path: string }): boolean =>
   ['members', 'invitations', 'tokens', 'sessions'].includes(e.group) ||
+  (e.method === 'POST' && e.path === '/workspaces') ||
   /^\/me(\/password|\/notification-preferences)?$|^\/workspaces\/:id\/(settings|rules|webhooks)|^\/admin\//.test(
     e.path,
   );
@@ -325,14 +355,45 @@ describe('API tokens', () => {
     // reads the workflow needs: who can be asked to review
     const workflowReads = new Set(['GET /workspaces/:id/members', 'GET /me']);
     const wrong = allEndpoints()
-      .filter((e) => e.access !== 'public')
       .filter((e) => {
         const key = `${e.method} ${e.path}`;
-        const needsSession = governing(e) && !workflowReads.has(key);
-        return (e.access === 'session') !== needsSession;
+        // every write a person can make without signing in is about identity: never a token's
+        const workflow =
+          e.access === 'public' ? e.method === 'GET' : !governing(e) || workflowReads.has(key);
+        return tokenAdmits(e, 'write') !== workflow;
       })
-      .map((e) => `${e.method} ${e.path} is ${e.access}`);
+      .map((e) => `${e.method} ${e.path} (${e.access})`);
     expect(wrong).toEqual([]);
+  });
+
+  it('cannot accept an invitation, or make any other write anyone may make signed out', async () => {
+    const token = tokenOf(await invite('reader@example.com', 'owner'));
+    for (const secret of [read.secret, write.secret]) {
+      const reply = await as(secret).call('POST', '/invitations/accept', {
+        json: { token, name: 'Reader', password: 'a reader password' },
+        headers: { origin: 'https://elsewhere.example' },
+      });
+      expect(reply.status).toBe(403);
+      expect(error(reply).error).toMatch(/An API token cannot do this/);
+    }
+    expect(services.db.users.byEmail('reader@example.com')).toBeUndefined();
+  });
+
+  it('stop working when their owner’s password is reset', async () => {
+    const id = await account('Reset Me', 'reset-me@example.com', 'the old password');
+    const browser = await signedIn('reset-me@example.com', 'the old password');
+    const { secret } = await ok<TokenCreated>(browser, 'POST', '/me/tokens', {
+      name: 'Kept',
+      scope: 'write',
+      expiresAt: null,
+    });
+    expect((await as(secret).call('GET', '/me')).status).toBe(200);
+    const link = createPasswordReset(services.identity, id, server.origin).split('#')[1];
+    await ok(new ApiClient(server), 'POST', '/auth/password-reset/complete', {
+      token: link,
+      password: 'the new password',
+    });
+    expect((await as(secret).call('GET', '/me')).status).toBe(401);
   });
 
   it('are refused when wrong, revoked or expired, with 401 and not as nobody', async () => {
@@ -373,6 +434,16 @@ describe('API tokens', () => {
 });
 
 describe('the cross-site check', () => {
+  it('is skipped only for a request an API token authenticated, never for a header that looks like one', async () => {
+    const foreign = { origin: 'https://elsewhere.example' };
+    for (const authorization of ['Bearer a b', 'Bearer', 'Basic YWRhOnB3', 'csk_1_x']) {
+      const reply = await post({ ...foreign, authorization });
+      expect(reply.status, authorization).toBe(401);
+      expect(error(reply).error, authorization).toMatch(/Authorization header/);
+    }
+    expect(services.db.workspaces.get(workspaceId)?.requireChecks).toBe(true);
+  });
+
   it('lets through the app itself, and clients that are not browsers', async () => {
     expect((await post({ 'sec-fetch-site': 'same-origin' })).status).toBe(200);
     expect((await post({ origin: server.origin })).status).toBe(200);
@@ -400,7 +471,7 @@ describe('the cross-site check', () => {
 describe('invitations', () => {
   it('link to the app, with the token after # so no server log sees it', async () => {
     const created = await invite('new@example.com');
-    expect(created.link).toMatch(new RegExp(`^${server.origin}/accept-invitation#[\\w-]{43}$`));
+    expect(created.link).toMatch(new RegExp(`^${server.origin}/invite#[\\w-]{43}$`));
   });
 
   it('need the account signed in when the address has one', async () => {

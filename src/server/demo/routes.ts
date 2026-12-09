@@ -12,7 +12,8 @@ import * as api from '../../shared/api/demo';
 import { me } from '../auth/accounts';
 import type { IdentityCore } from '../auth/core';
 import { FileReply, type Route, route } from '../api/route';
-import { engineRefusal, HttpError, messageOf } from '../errors';
+import { engineRefusal, HttpError } from '../errors';
+import { addressKey } from '../auth/rate-limit';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { sampleEditDocx, sampleEditXlsx } from './sample-edits';
@@ -35,12 +36,11 @@ export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: st
   const { db } = identity;
   return [
     route(api.demoSignIn, (ctx) => {
-      identity.limits.demoSignIn.take(ctx.client.address);
+      identity.limits.demoSignIn.take(addressKey(ctx.client.address));
+      // only the people the demo's seed made, never anyone just because they have no password
       const user =
-        ctx.body.userId === undefined ? db.users.firstSample() : db.users.get(ctx.body.userId);
-      // a person with a password is a real account, never one to become without it
-      if (!user || db.users.passwordHash(user.id) !== null)
-        throw new HttpError('not_found', 'There is no sample person with this id.');
+        ctx.body.userId === undefined ? db.users.firstSample() : db.users.sample(ctx.body.userId);
+      if (!user) throw new HttpError('not_found', 'There is no sample person with this id.');
       ctx.signIn(user.id);
       return me(identity, user.id);
     }),
@@ -68,7 +68,15 @@ export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: st
             : await sampleEditDocx(downloaded);
       } catch (e) {
         // the sample edit only knows the layout of the sample files
-        throw engineRefusal(e) ?? new HttpError('invalid_request', messageOf(e));
+        throw (
+          engineRefusal(e) ??
+          new HttpError(
+            'invalid_request',
+            'The sample edit only knows the sample files, and this is not one of them.',
+            {},
+            { cause: e },
+          )
+        );
       }
       return new FileReply(
         edited,

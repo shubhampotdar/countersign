@@ -293,6 +293,9 @@ describe('every route of identity', () => {
       currentPassword: 'first password',
       newPassword: 'second password',
     });
+    expect(await okAs(admin, 'POST', '/workspaces', { name: 'Fund II' })).toMatchObject({
+      name: 'Fund II',
+    });
   });
 
   it('lists and ends sessions, and signs out and in', async () => {

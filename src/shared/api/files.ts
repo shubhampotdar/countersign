@@ -7,7 +7,15 @@ import { z } from 'zod';
 import type { OutputImpact as OutputImpactType } from '../../engine/browser';
 import { Id, IdParam, Ok, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
-import { ColumnNumber, OutputReading, RowNumber, SheetName } from './engine';
+import {
+  ColumnNumber,
+  ColumnParam,
+  OutputReading,
+  ParagraphIndex,
+  RowNumber,
+  RowParam,
+  SheetName,
+} from './engine';
 import {
   ActivityEvent,
   DiffSummary,
@@ -169,12 +177,13 @@ export const blame = endpoint({
   params: FileParams,
   query: z.object({
     sheet: z.string().max(200).optional(),
-    r: IdParam.optional(),
-    c: IdParam.optional(),
+    r: RowParam.optional(),
+    c: ColumnParam.optional(),
     block: z
       .string()
       .regex(/^\d{1,9}$/, 'must be a whole number')
       .transform(Number)
+      .pipe(ParagraphIndex)
       .optional(),
   }),
   // null when it cannot be told

@@ -26,7 +26,7 @@ export type Auth =
 
 export interface GateOptions {
   core: IdentityCore;
-  /** COUNTERSIGN_BASE_URL; undefined takes the origin of each request */
+  /** COUNTERSIGN_BASE_URL, as the origin config.ts keeps; undefined takes the origin of each request */
   baseUrl: string | undefined;
   /** in the demo only: who a request without a session acts as */
   visitor?: () => UserRow | undefined;
@@ -40,7 +40,7 @@ export class Gate {
   /** The app is served over HTTPS, so its cookie must be Secure. */
   secure(req: Request): boolean {
     const { baseUrl } = this.options;
-    return baseUrl ? baseUrl.startsWith('https:') : req.secure;
+    return baseUrl ? new URL(baseUrl).protocol === 'https:' : req.secure;
   }
 
   /** Where the app is opened, for links and the same-origin check. */
@@ -52,11 +52,21 @@ export class Gate {
     return { address: req.ip ?? '', device: describeDevice(req.get('user-agent')) };
   }
 
-  /** Who is making the request, or null. A token that does not work is a 401, not "nobody". */
+  /**
+   * Who is making the request, or null. An Authorization header must hold a
+   * token that works: anything else in it is a 401, never "nobody" and never
+   * a fall back to the cookie.
+   */
   authenticate(req: Request, res: Response): Auth | null {
     const { core, visitor } = this.options;
-    const bearer = BEARER.exec(req.header('authorization') ?? '');
-    if (bearer) {
+    const authorization = req.header('authorization');
+    if (authorization !== undefined) {
+      const bearer = BEARER.exec(authorization);
+      if (!bearer)
+        throw new HttpError(
+          'unauthenticated',
+          'The Authorization header must be "Bearer" and an API token, and nothing else.',
+        );
       const { token, user } = authenticateToken(core, bearer[1]);
       return { via: 'token', user, tokenId: token.id, scope: token.scope };
     }
@@ -91,19 +101,37 @@ export class Gate {
   }
 }
 
-/** Refuse a request the endpoint's access does not admit. */
+/**
+ * Whether the endpoint is for a person in the browser only (D7): one marked
+ * `session`, and every write anyone may make signed out (setup, signing in,
+ * reset links, accepting an invitation), which are all about identity.
+ */
+function browserOnly(endpoint: EndpointSpec): boolean {
+  return (
+    endpoint.access === 'session' || (endpoint.access === 'public' && endpoint.method !== 'GET')
+  );
+}
+
+/** Whether an API token with `scope` may call the endpoint: within the workflow, and a read token only reads. */
+export function tokenAdmits(endpoint: EndpointSpec, scope: TokenScope): boolean {
+  return !browserOnly(endpoint) && (scope === 'write' || endpoint.method === 'GET');
+}
+
+/** Refuse a request the endpoint's access does not admit. A token's rules hold on every route. */
 export function admit(endpoint: EndpointSpec, auth: Auth | null): void {
-  if (endpoint.access === 'public') return;
-  if (!auth) throw new HttpError('unauthenticated', 'Sign in to continue.');
-  if (auth.via !== 'token') return;
-  if (endpoint.access === 'session')
-    throw new HttpError(
-      'forbidden',
-      'An API token cannot do this. Sign in to the app in a browser to do it.',
-    );
-  if (auth.scope === 'read' && endpoint.method !== 'GET')
-    throw new HttpError(
-      'forbidden',
-      'This API token can only read. Make a token with the write scope to change things.',
-    );
+  if (auth?.via === 'token') {
+    if (browserOnly(endpoint))
+      throw new HttpError(
+        'forbidden',
+        'An API token cannot do this. Sign in to the app in a browser to do it.',
+      );
+    if (!tokenAdmits(endpoint, auth.scope))
+      throw new HttpError(
+        'forbidden',
+        'This API token can only read. Make a token with the write scope to change things.',
+      );
+    return;
+  }
+  if (endpoint.access !== 'public' && !auth)
+    throw new HttpError('unauthenticated', 'Sign in to continue.');
 }

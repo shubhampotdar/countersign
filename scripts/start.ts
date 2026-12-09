@@ -1,16 +1,21 @@
 /**
- * One command for the demo: seed (first run only), build the web app, start the server in demo
- * mode (COUNTERSIGN_DEMO=true unless it is set: no sign-in, a menu of sample people).
- *   npm start            -> http://localhost:4300
+ * This checkout as a real instance: build the web app, then `countersign serve` with the
+ * settings in COUNTERSIGN_* variables (docs/configuration.md). A new data folder opens on the
+ * page that makes the first administrator. Never demo mode: that is `npm run demo`.
+ *   npm start
  *   npm start -- --no-build   (serve the existing build)
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { loadConfig } from '../src/server/config';
+
+if (process.env.COUNTERSIGN_DEMO === 'true') {
+  console.error(
+    'npm start runs a real instance, never the demo: unset COUNTERSIGN_DEMO, or run `npm run demo`.',
+  );
+  process.exit(2);
+}
 
 const env = {
   ...process.env,
-  COUNTERSIGN_DEMO: process.env.COUNTERSIGN_DEMO ?? 'true',
   NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --disable-warning=ExperimentalWarning`.trim(),
 };
 
@@ -25,12 +30,8 @@ function run(command: string, args: string[]): void {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-if (!existsSync(loadConfig().databaseFile)) {
-  console.log('First run: creating demo data…');
-  run('npx', ['tsx', 'scripts/seed.ts']);
-}
 if (!process.argv.includes('--no-build')) {
   console.log('Building the web app…');
   run('npx', ['vite', 'build', '--logLevel', 'warn']);
 }
-run('npx', ['tsx', 'src/server/index.ts']);
+run('npx', ['tsx', 'src/cli/bin.ts', 'serve']);

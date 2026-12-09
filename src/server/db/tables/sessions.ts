@@ -63,6 +63,17 @@ export class Sessions {
       .changes;
   }
 
+  /**
+   * Every session of anyone without a password, who cannot have signed in
+   * with one: a session left from demo mode, or a sign-in before a reset that
+   * cleared it. Returns how many ended.
+   */
+  deleteOfPasswordless(): number {
+    return this.sql.run(
+      'DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE password_hash IS NULL)',
+    ).changes;
+  }
+
   /** Sessions unused since `idleBefore`, or started before `startedBefore`. */
   deleteExpired(idleBefore: string, startedBefore: string): number {
     return this.sql.run(

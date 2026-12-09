@@ -2,6 +2,7 @@
 import { type IdentityCore, identityLimits, type IdentitySettings } from './auth/core';
 import { Passwords } from './auth/passwords';
 import { sweepSessions } from './auth/sessions';
+import { existsSync } from 'node:fs';
 import type { BlobStore } from './blobs/blob-store';
 import { DiskBlobStore } from './blobs/disk-blob-store';
 import type { Config } from './config';
@@ -11,6 +12,8 @@ import { Workflow } from './workflow';
 
 /** How often ended sessions and reset links are deleted. */
 const SWEEP_EVERY_MS = 60 * 60 * 1000;
+/** How often the limits on attempts forget windows that have ended. */
+const SWEEP_LIMITS_EVERY_MS = 60 * 1000;
 
 export interface Services {
   db: Db;
@@ -31,12 +34,72 @@ export function openIdentity(
   return { db, passwords, limits: identityLimits(now), settings, now };
 }
 
-/** Open the database (bringing its schema up to date) and the blob store. */
-export function openServices(
-  config: Pick<Config, 'databaseFile' | 'blobDir' | 'sessionIdleMs' | 'sessionMaxMs' | 'demo'>,
-  log: Logger,
-): Services {
+/**
+ * The data folder holds the wrong kind of database for the mode: real data in
+ * demo mode, or the demo's sample data outside it (D9).
+ */
+export class DatabaseKindError extends Error {
+  override name = 'DatabaseKindError';
+}
+
+type OpenConfig = Pick<
+  Config,
+  'dataDir' | 'databaseFile' | 'blobDir' | 'sessionIdleMs' | 'sessionMaxMs' | 'demo'
+>;
+
+/** Why demo mode cannot open this database, or null when it can. */
+function demoProblem(db: Db, dataDir: string): string | null {
+  if (!db.instance.isDemo())
+    return `COUNTERSIGN_DEMO is true, but the data in ${dataDir} is not the demo's sample data, and demo mode would let anyone act as anyone in it. Set COUNTERSIGN_DEMO=false to run it as a real instance, or point COUNTERSIGN_DATA at another folder for the demo.`;
+  const accounts = db.users.countAccounts();
+  if (accounts)
+    return `COUNTERSIGN_DEMO is true, but the data in ${dataDir} has ${accounts} account${accounts === 1 ? '' : 's'} with a password, and demo mode would let anyone act as them. Set COUNTERSIGN_DEMO=false, or point COUNTERSIGN_DATA at another folder for the demo.`;
+  return null;
+}
+
+/**
+ * A database is the demo's or a real instance's for life (D9). Demo mode lets
+ * anyone act as anyone, so it opens only a database the demo's seed made; a
+ * real instance never opens one, since its sample people need no password and
+ * its stamp key is public. Throws a DatabaseKindError, with the database closed.
+ */
+function checkKind(db: Db, config: OpenConfig): void {
+  const problem = config.demo
+    ? demoProblem(db, config.dataDir)
+    : db.instance.isDemo()
+      ? `The data in ${config.dataDir} is the demo's sample data, which never runs as a real instance. Set COUNTERSIGN_DEMO=true to run the demo, or point COUNTERSIGN_DATA at another folder to start a real instance.`
+      : null;
+  if (!problem) return;
+  db.close();
+  throw new DatabaseKindError(problem);
+}
+
+/**
+ * Outside demo mode, nobody without a password can have signed in with one:
+ * any session or token such a person has is left from demo mode or from
+ * before a reset, and ends here. A second line of defence behind checkKind.
+ */
+function endPasswordlessAccess(db: Db, log: Logger): void {
+  const ended = db.tx(() => ({
+    sessions: db.sessions.deleteOfPasswordless(),
+    tokens: db.apiTokens.deleteOfPasswordless(),
+  }));
+  if (ended.sessions || ended.tokens)
+    log.warn('Ended the sessions and API tokens of people without a password', ended);
+}
+
+/**
+ * Open the database (bringing its schema up to date) and the blob store.
+ * Demo mode never creates a database: the demo's seed makes it.
+ */
+export function openServices(config: OpenConfig, log: Logger): Services {
+  if (config.demo && config.databaseFile !== ':memory:' && !existsSync(config.databaseFile))
+    throw new DatabaseKindError(
+      `COUNTERSIGN_DEMO is true, but there is no demo data in ${config.dataDir} yet: \`npm run demo\` seeds it and starts the demo.`,
+    );
   const db = Db.open(config.databaseFile);
+  checkKind(db, config);
+  if (!config.demo) endPasswordlessAccess(db, log);
   const blobs = new DiskBlobStore(config.blobDir);
   const { sessionIdleMs, sessionMaxMs, demo } = config;
   return {
@@ -47,7 +110,10 @@ export function openServices(
   };
 }
 
-/** Delete ended sessions and reset links every hour, and once now; returns a function that stops it. */
+/**
+ * Delete ended sessions and reset links every hour, and once now, and forget
+ * ended windows of the limits every minute; returns a function that stops it.
+ */
 export function startSweeping(identity: IdentityCore, log: Logger): () => void {
   const sweep = (): void => {
     try {
@@ -60,9 +126,30 @@ export function startSweeping(identity: IdentityCore, log: Logger): () => void {
       log.error('Deleting ended sessions failed', errorFields(e));
     }
   };
+  const sweepLimits = (): void => {
+    for (const limit of Object.values(identity.limits)) limit.sweep();
+  };
   sweep();
-  const timer = setInterval(sweep, SWEEP_EVERY_MS);
+  const timers = [
+    setInterval(sweep, SWEEP_EVERY_MS),
+    setInterval(sweepLimits, SWEEP_LIMITS_EVERY_MS),
+  ];
   // a sweep due is no reason to keep the process alive
-  timer.unref();
-  return () => clearInterval(timer);
+  for (const timer of timers) timer.unref();
+  return () => {
+    for (const timer of timers) clearInterval(timer);
+  };
+}
+
+/**
+ * For tools that read a data folder as it is (scripts/dev): open it in the
+ * mode its database was made for, the demo's or a real instance's.
+ */
+export function openAsItIs(config: OpenConfig, log: Logger): Services {
+  if (!existsSync(config.databaseFile))
+    throw new Error(`There is no database in ${config.dataDir}.`);
+  const probe = Db.open(config.databaseFile);
+  const demo = probe.instance.isDemo();
+  probe.close();
+  return openServices({ ...config, demo }, log);
 }

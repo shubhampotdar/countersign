@@ -15,6 +15,7 @@ import type { IdentitySettings } from '../../src/server/auth/core';
 import { Passwords } from '../../src/server/auth/passwords';
 import { DiskBlobStore } from '../../src/server/blobs/disk-blob-store';
 import { Db } from '../../src/server/db';
+import { makeDemoDatabase } from '../../src/server/demo/data';
 import type { UserRow } from '../../src/server/db/tables/users';
 import { createLogger, type Logger } from '../../src/server/log';
 import { openIdentity, type Services } from '../../src/server/services';
@@ -34,10 +35,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** scrypt at 2^10 instead of 2^17: the same code, a thousandth of the work. */
 export const CHEAP_PASSWORDS = { N: 2 ** 10, r: 8, p: 1 };
 
-/** `demo`: the demo (D9), as `npm start` runs it; otherwise an installation with accounts. */
+/**
+ * `demo`: the demo (D9), as `npm run demo` runs it, on a database marked as
+ * the demo's; otherwise an installation with accounts.
+ */
 export function openTestServices(settings: Partial<IdentitySettings> = {}): TestServices {
   const root = mkdtempSync(path.join(tmpdir(), 'countersign-test-'));
   const db = Db.open(':memory:');
+  if (settings.demo) makeDemoDatabase(db);
   const blobs = new DiskBlobStore(path.join(root, 'blobs'));
   const lines: Array<Record<string, unknown>> = [];
   const log = createLogger('debug', (line) => lines.push(JSON.parse(line)));
@@ -61,14 +66,16 @@ export function openTestServices(settings: Partial<IdentitySettings> = {}): Test
   };
 }
 
-/** Add people; each is [id, name, title]. */
+/** Add people; each is [id, name, title]. In the demo, they are its sample people. */
 export function addPeople(
   services: Pick<Services, 'db'>,
   people: Array<[string, string, string]>,
 ): void {
+  const { users, instance } = services.db;
   for (const [id, name, title] of people) {
     const user: UserRow = { id, name, title, team: 'Team', initials: name[0], color: '#000' };
-    services.db.users.insert(user);
+    if (instance.isDemo()) users.insertSample(user);
+    else users.insert(user);
   }
 }
 

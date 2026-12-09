@@ -2,15 +2,14 @@
  * The JSON API under /api: every route of the contract, mounted from the
  * route groups in this folder, and one error shape for every failure
  * (`ErrorBody` in src/shared/api/common.ts). Writes from other sites are
- * refused before anything else (D6); the demo's routes exist only in the
- * demo (D9).
+ * refused by each route once it knows how the request was authenticated
+ * (D6, route.ts); the demo's routes exist only in the demo (D9).
  */
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { MulterError } from 'multer';
 import type { EndpointSpec } from '../../shared/api/endpoint';
 import { ERROR_STATUS, type ErrorBody } from '../../shared/api/common';
 import type { IdentityCore } from '../auth/core';
-import { sameOriginWrites } from '../auth/cross-site';
 import type { Gate } from '../auth/gate';
 import { demoRoutes } from '../demo/routes';
 import { engineRefusal, HttpError } from '../errors';
@@ -118,7 +117,6 @@ function describeError(err: unknown, maxUploadBytes: number, exposeBugs: boolean
 export function apiRouter(options: ApiOptions): express.Router {
   const { log, maxUploadBytes, gate } = options;
   const router = express.Router();
-  router.use(sameOriginWrites((req) => gate.origin(req)));
   mountRoutes(router, apiRoutes(options), {
     gate,
     maxUploadBytes,

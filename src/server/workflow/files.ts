@@ -44,15 +44,22 @@ export function createWorkspace(
   core: WorkflowCore,
   name: string,
   description: string,
-  opts: { requiredApprovals?: number; requireChecks?: boolean } = {},
+  opts: { requiredApprovals?: number; requireChecks?: boolean; owner?: string } = {},
 ): WorkspaceRow {
-  const id = core.db.workspaces.insert({
-    name,
-    description,
-    requiredApprovals: opts.requiredApprovals ?? 1,
-    requireChecks: opts.requireChecks !== false,
+  const { db, records } = core;
+  const id = db.tx(() => {
+    if (opts.owner) records.user(opts.owner);
+    const created = db.workspaces.insert({
+      name,
+      description,
+      requiredApprovals: opts.requiredApprovals ?? 1,
+      requireChecks: opts.requireChecks !== false,
+    });
+    // the person who creates a workspace owns it (D8)
+    if (opts.owner) db.members.put(created, opts.owner, 'owner');
+    return created;
   });
-  return core.records.workspace(id);
+  return records.workspace(id);
 }
 
 /**

@@ -13,8 +13,9 @@ import type {
 } from '../../shared/api/invitations';
 import type { InvitationRow } from '../db/tables/invitations';
 import { HttpError } from '../errors';
-import { createAccount } from './accounts';
+import { insertAccount } from './accounts';
 import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
+import { addressKey } from './rate-limit';
 import { hashSecret, newSecret } from './secrets';
 
 export const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
@@ -61,7 +62,7 @@ export function createInvitation(
   });
   const row = core.db.invitations.get(id);
   if (!row) throw new Error(`Invitation ${id} was not stored`);
-  return { invitation: view(core, row), link: `${origin}/accept-invitation#${token}` };
+  return { invitation: view(core, row), link: `${origin}/invite#${token}` };
 }
 
 export function revokeInvitation(core: IdentityCore, id: number): void {
@@ -72,7 +73,7 @@ export function revokeInvitation(core: IdentityCore, id: number): void {
 /** The invitation a token names, if it can still be accepted; 404 otherwise. */
 function findInvitation(core: IdentityCore, token: string, client: Client): InvitationRow {
   notInDemo(core, 'Invitations');
-  core.limits.invitationLinks.take(client.address);
+  core.limits.invitationLinks.take(addressKey(client.address));
   const row = core.db.invitations.byTokenHash(hashSecret(token));
   if (!row || Date.parse(row.expiresAt) <= core.now())
     throw new HttpError(
@@ -111,7 +112,6 @@ export async function acceptInvitation(
 ): Promise<{ userId: string; workspaceId: number; created: boolean }> {
   const row = findInvitation(core, body.token, client);
   const account = core.db.users.byEmail(row.email);
-  let userId: string;
   if (account) {
     if (signedIn === null)
       throw new HttpError('unauthenticated', `Sign in as ${row.email} to accept this invitation.`);
@@ -120,7 +120,6 @@ export async function acceptInvitation(
         'forbidden',
         `This invitation is for ${row.email}. Sign in with that address to accept it.`,
       );
-    userId = account.id;
   } else {
     const missing = (['name', 'password'] as const).filter((field) => body[field] === undefined);
     if (missing.length)
@@ -131,16 +130,27 @@ export async function acceptInvitation(
           fields: missing.map((path) => ({ path, message: 'is required' })),
         },
       );
-    userId = await createAccount(core, {
-      name: body.name ?? '',
-      email: row.email,
-      role: 'member',
-      password: body.password ?? null,
-    });
   }
-  core.db.tx(() => {
+  const passwordHash =
+    !account && body.password !== undefined ? await core.passwords.hash(body.password) : null;
+  // read again under the write lock: of several people accepting at once, one joins and the
+  // others are told it was just used
+  return core.db.immediate(() => {
+    const current = core.db.invitations.get(row.id);
+    if (current?.tokenHash !== row.tokenHash)
+      throw new HttpError(
+        'conflict',
+        'This invitation was accepted or withdrawn a moment ago. Ask for a new one if you still need it.',
+      );
+    const userId =
+      account?.id ??
+      insertAccount(
+        core,
+        { name: body.name ?? '', email: row.email, role: 'member' },
+        passwordHash,
+      );
     core.db.members.put(row.workspaceId, userId, row.role);
     core.db.invitations.delete(row.id);
+    return { userId, workspaceId: row.workspaceId, created: !account };
   });
-  return { userId, workspaceId: row.workspaceId, created: !account };
 }

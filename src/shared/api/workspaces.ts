@@ -116,6 +116,29 @@ export type WorkspaceSettingsBody = z.infer<typeof WorkspaceSettingsBody>;
 
 const WorkspaceParams = z.object({ id: IdParam });
 
+export const MAX_WORKSPACE_NAME = 80;
+export const MAX_WORKSPACE_DESCRIPTION = 500;
+
+export const CreateWorkspaceBody = z.strictObject({
+  name: z.string().trim().min(1).max(MAX_WORKSPACE_NAME),
+  description: z.string().trim().max(MAX_WORKSPACE_DESCRIPTION).default(''),
+});
+export type CreateWorkspaceBody = z.infer<typeof CreateWorkspaceBody>;
+
+/**
+ * The person creating it becomes its owner, and it starts with the default
+ * merge rules: one approval, checks required, approvals dismissed when the
+ * draft changes. Needs a session (D7).
+ */
+export const createWorkspace = endpoint({
+  method: 'POST',
+  path: '/workspaces',
+  summary: 'Create a workspace, with you as its owner',
+  access: 'session',
+  body: CreateWorkspaceBody,
+  response: WorkspaceRecord,
+});
+
 export const getBootstrap = endpoint({
   method: 'GET',
   path: '/bootstrap',

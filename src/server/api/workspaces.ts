@@ -88,6 +88,10 @@ export function workspaceRoutes(wf: Workflow): Route[] {
       return { workspace, files, requests, activity, users: usersById(wf) };
     }),
 
+    route(api.createWorkspace, ({ body, actor }) =>
+      wf.createWorkspace(body.name, body.description, { owner: actor() }),
+    ),
+
     route(api.updateWorkspaceSettings, ({ params, body }) =>
       wf.updateWorkspaceSettings(params.id, body),
     ),

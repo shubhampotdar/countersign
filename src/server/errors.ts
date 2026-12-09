@@ -32,11 +32,6 @@ export class HttpError extends Error {
   }
 }
 
-/** The message of anything thrown, for errors whose wording is safe to pass on. */
-export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * The engine's refusal of a file, in its own words, which are written for the
  * person who sent the file and never quote it: over a limit (413), not a

@@ -126,3 +126,29 @@ export function looseParts(schema: unknown, at: string, strict: boolean): string
 }
 
 export type AnySchema = z.ZodType;
+
+/** The schema a value ends up checked by: through optional, default, and a pipe's far end. */
+function settled(schema: unknown): unknown {
+  const { def } = schema as Schema;
+  if (def.type === 'pipe') return settled(def.out);
+  if ('innerType' in def) return settled(def.innerType);
+  return schema;
+}
+
+/** Every field of every object in `schema`, as [path, key, the schema its value ends up checked by]. */
+export function fieldsOf(schema: unknown, at: string): Array<[string, string, unknown]> {
+  const { def } = settled(schema) as Schema;
+  switch (def.type) {
+    case 'object':
+      return Object.entries(def.shape as Record<string, unknown>).flatMap(([key, s]) => {
+        const path = at ? `${at}.${key}` : key;
+        return [[path, key, settled(s)] as [string, string, unknown], ...fieldsOf(s, path)];
+      });
+    case 'array':
+      return fieldsOf(def.element, `${at}[]`);
+    case 'union':
+      return (def.options as unknown[]).flatMap((s) => fieldsOf(s, at));
+    default:
+      return [];
+  }
+}

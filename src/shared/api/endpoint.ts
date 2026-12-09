@@ -17,8 +17,8 @@ export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
  * reviews, merges, checks) as far as its owner's role and its scope allow,
  * and never changes who has access or what the rules are. So members,
  * invitations, tokens, sessions, passwords and the account, workspace
- * settings and review rules, webhooks and instance administration are
- * `session`. identity.test.ts holds every endpoint to this.
+ * settings and review rules, creating a workspace, webhooks and instance
+ * administration are `session`. identity.test.ts holds every endpoint to this.
  */
 export type Access = 'public' | 'user' | 'session';
 

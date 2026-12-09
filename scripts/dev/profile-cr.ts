@@ -6,7 +6,7 @@
  */
 import { loadConfig } from '../../src/server/config';
 import { createLogger } from '../../src/server/log';
-import { openServices } from '../../src/server/services';
+import { openAsItIs } from '../../src/server/services';
 
 const LABEL_WIDTH = 22;
 
@@ -15,7 +15,7 @@ if (!Number.isInteger(id)) {
   console.error('Usage: npx tsx scripts/dev/profile-cr.ts <change request id>');
   process.exit(1);
 }
-const { wf } = openServices(loadConfig(), createLogger('warn'));
+const { wf } = openAsItIs(loadConfig(), createLogger('warn'));
 
 async function time(label: string, step: () => unknown): Promise<void> {
   const started = performance.now();

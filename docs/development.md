@@ -10,13 +10,17 @@ Requires Node.js 22.13 or newer (it uses the built-in `node:sqlite`).
 
 ```bash
 npm install
-npm start
+npm run demo
 ```
 
-Open http://localhost:4300. The first start creates the demo data in `data/` (about 10 seconds)
-and builds the web app. `npm start` runs the server in demo mode (`COUNTERSIGN_DEMO=true`), so there
-is no sign-in: the menu at the top right switches between five sample people, so the same browser can
-author, review and approve.
+Open http://localhost:4300. The first run creates the demo data in `data/` (about 10 seconds)
+and builds the web app. `npm run demo` runs the server in demo mode (`COUNTERSIGN_DEMO=true`), so
+there is no sign-in: the menu at the top right switches between five sample people, so the same
+browser can author, review and approve. Like every start, it listens on this machine only unless
+`COUNTERSIGN_HOST` is set.
+
+The demo's database is the demo's for life: the seed marks it, demo mode opens nothing else, and a
+real instance refuses it. `npm start` is a real instance (below) and never the demo.
 
 | Person          | Role                                   |
 | --------------- | -------------------------------------- |
@@ -30,19 +34,24 @@ author, review and approve.
 
 ### With accounts
 
-Outside demo mode the server needs people to sign in. Point it at a new data folder and the first
-page asks for the administrator's name, address and password:
+Outside demo mode the server needs people to sign in, and it never opens the demo's data. Point
+it at a new data folder and the first page asks for the administrator's name, address and password:
 
 ```bash
 COUNTERSIGN_DEMO=false COUNTERSIGN_DATA=data-accounts npm run dev
 ```
 
-The seeded people have addresses (`priya@example.com` and so on) but no passwords. To sign in as
-one on a seeded folder, have the server print a link that sets a password:
+For the demo's story behind real sign-in, seed a real instance into a folder of its own. The five
+people become accounts with random passwords, printed once; Sarah is the administrator, and the
+stamp key is the instance's own:
 
 ```bash
-COUNTERSIGN_DEMO=false npm run countersign -- user reset-password priya@example.com
+COUNTERSIGN_DATA=data-real npm run seed -- --real
+COUNTERSIGN_DEMO=false COUNTERSIGN_DATA=data-real npm run dev
 ```
+
+`npm run countersign -- user reset-password priya@example.com` (with the same `COUNTERSIGN_DATA`)
+prints a link that sets a new password.
 
 ### Signing in from scripts
 
@@ -117,7 +126,9 @@ npm run reset -- --write-examples
 
 | Command                    | What it does                                                      |
 | -------------------------- | ----------------------------------------------------------------- |
-| `npm start`                | Seed if there is no data, build the web app, serve on port 4300   |
+| `npm run demo`             | Seed the demo if there is no data, build the web app, serve it    |
+| `npm start`                | Build the web app and run a real instance (`countersign serve`)   |
+| `npm run seed -- --real`   | Seed the demo's story as a real instance, with accounts           |
 | `npm run reset`            | Delete `data/` and seed the demo again                            |
 | `npm run dev`              | API with reload on port 4300, Vite with hot reload on port 5173   |
 | `npm run server`           | The server alone, with the settings in `COUNTERSIGN_*` variables  |
@@ -133,18 +144,21 @@ npm run reset -- --write-examples
 | `npm run lint`             | oxlint; warnings fail                                             |
 | `npm run format`           | Prettier, with the repository's config                            |
 
-`npm start`, `npm run dev` and the hosted demo run in demo mode unless `COUNTERSIGN_DEMO` is set;
-`npm run server` and `countersign serve` do not.
+`npm run demo` always runs in demo mode, and `npm run dev` and the hosted demo do unless
+`COUNTERSIGN_DEMO` is set; `npm start`, `npm run server` and `countersign serve` never turn it on.
+After a change to the schema of migrations 2 or 3 (before 1.0), an old `data/` refuses to open with
+a message naming the migration: `npm run reset` seeds it again.
 
 The operator commands read the same settings as the server:
 
-| Command                                             | What it does                                                    |
-| --------------------------------------------------- | --------------------------------------------------------------- |
-| `countersign migrate`                               | Bring the database up to date (the server does it too)          |
-| `countersign user list`                             | Everyone, with their address, role and whether they can sign in |
-| `countersign user create <email> <name> [--admin]`  | An account, and a one-time link to choose its password          |
-| `countersign user reset-password <email>`           | A link to choose a new password (24 hours, once)                |
-| `countersign user set-role <email> <admin\|member>` | Make someone an administrator, or not                           |
+| Command                                             | What it does                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `countersign migrate`                               | Bring the database up to date (the server does it too)                                        |
+| `countersign user list`                             | Everyone, with their address, role and whether they can sign in                               |
+| `countersign user create <email> <name> [--admin]`  | An account, and a one-time link to choose its password                                        |
+| `countersign user reset-password <email>`           | End their sessions and API tokens, and print a link to choose a new password (24 hours, once) |
+| `countersign user sign-out <email>`                 | End their sessions and API tokens, without a reset                                            |
+| `countersign user set-role <email> <admin\|member>` | Make someone an administrator, or not; never the last administrator a member                  |
 
 The server reads its settings from `COUNTERSIGN_` variables, listed with their defaults in
 [configuration](configuration.md) and `.env.example`; the port also falls back to `PORT`. The console tools in [`scripts/dev/`](../scripts/dev)

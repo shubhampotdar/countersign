@@ -15,6 +15,7 @@ import { DiffSummaries } from './tables/diff-summaries';
 import { Drafts } from './tables/drafts';
 import { Events } from './tables/events';
 import { Files } from './tables/files';
+import { Instance } from './tables/instance';
 import { InstanceKeys } from './tables/instance-keys';
 import { Invitations } from './tables/invitations';
 import { KeyOutputs } from './tables/key-outputs';
@@ -52,6 +53,7 @@ export class Db {
   readonly members: Members;
   readonly invitations: Invitations;
   readonly instanceKeys: InstanceKeys;
+  readonly instance: Instance;
 
   private constructor(private readonly sql: Connection) {
     this.users = new Users(sql);
@@ -61,6 +63,7 @@ export class Db {
     this.members = new Members(sql);
     this.invitations = new Invitations(sql);
     this.instanceKeys = new InstanceKeys(sql);
+    this.instance = new Instance(sql);
     this.workspaces = new Workspaces(sql);
     this.files = new Files(sql);
     this.drafts = new Drafts(sql);
@@ -101,6 +104,15 @@ export class Db {
   /** Run `fn` in one transaction: all of its writes happen, or none. */
   tx<T>(fn: () => T): T {
     return this.sql.tx(fn);
+  }
+
+  /**
+   * Run `fn` in a transaction that takes the write lock first, so what it
+   * reads cannot change before it writes, even from another process: for a
+   * check and the write it allows (first-run setup, accepting an invitation).
+   */
+  immediate<T>(fn: () => T): T {
+    return this.sql.immediate(fn);
   }
 
   close(): void {

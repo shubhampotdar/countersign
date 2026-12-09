@@ -30,6 +30,18 @@ export class PasswordResets {
     );
   }
 
+  /**
+   * Use the reset a token names, if it has not expired: it is deleted at once,
+   * so of two people using one link together only one gets its person's id.
+   */
+  claim(tokenHash: string, now: string): string | undefined {
+    return this.sql.get<{ userId: string }>(
+      'DELETE FROM password_resets WHERE token_hash = ? AND expires_at > ? RETURNING user_id AS userId',
+      tokenHash,
+      now,
+    )?.userId;
+  }
+
   /** Every reset of a person: one is used, so none of the others may be. */
   deleteAllOf(userId: string): void {
     this.sql.run('DELETE FROM password_resets WHERE user_id = ?', userId);

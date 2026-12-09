@@ -13,7 +13,7 @@ import {
 import type { DraftRow } from '../db/tables/drafts';
 import type { EventScope } from '../db/tables/events';
 import type { VersionRow, WriteMode } from '../db/tables/versions';
-import { engineRefusal, HttpError, messageOf } from '../errors';
+import { engineRefusal, HttpError } from '../errors';
 import { plural } from '../text';
 import { runChecks } from './checks';
 import type { WorkflowCore } from './core';
@@ -143,9 +143,18 @@ export async function editDraft(
   try {
     written = await applyEditsDetailed(buf, edits);
   } catch (e) {
-    // the edits name a sheet or cell that does not exist, or a formula that cannot be parsed;
-    // their wording quotes only what the person typed
-    throw engineRefusal(e) ?? new HttpError('invalid_request', messageOf(e));
+    // the engine's refusals (a sheet or cell that does not exist, a row past the end) quote only
+    // what the person typed
+    // anything else may quote the workbook
+    throw (
+      engineRefusal(e) ??
+      new HttpError(
+        'invalid_request',
+        'The edits could not be applied to the workbook.',
+        {},
+        { cause: e },
+      )
+    );
   }
   return addDraftVersion(
     core,

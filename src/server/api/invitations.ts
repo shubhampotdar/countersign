@@ -32,7 +32,8 @@ export function invitationRoutes(core: IdentityCore): Route[] {
     route(api.lookUpInvitation, (ctx) => lookUpInvitation(core, ctx.body.token, ctx.client)),
 
     route(api.acceptInvitation, async (ctx) => {
-      const signedIn = ctx.auth && ctx.auth.via !== 'demo' ? ctx.auth.user.id : null;
+      // only a person in the browser accepts: a token never changes who has access (D7)
+      const signedIn = ctx.auth?.via === 'session' ? ctx.auth.user.id : null;
       const accepted = await acceptInvitation(core, ctx.body, signedIn, ctx.client);
       if (accepted.created) ctx.signIn(accepted.userId);
       return { me: me(core, accepted.userId), workspaceId: accepted.workspaceId };

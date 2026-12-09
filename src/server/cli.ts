@@ -6,7 +6,9 @@
  *   countersign user list                      everyone, with their address and role
  *   countersign user create <email> <name> [--admin]
  *                                              an account, and a link to set its password
- *   countersign user reset-password <email>    a link to set a new password
+ *   countersign user reset-password <email>    end their sessions and tokens, and a link
+ *                                              to set a new password
+ *   countersign user sign-out <email>          end their sessions and tokens
  *   countersign user set-role <email> <admin|member>
  *
  * They read the same settings as the server (COUNTERSIGN_DATA above all). A
@@ -15,11 +17,13 @@
  * The file commands (diff, merge, stamp, verify-evidence) are the command
  * line's own (src/cli); src/cli/bin.ts puts both sets together.
  */
+import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import type { z } from 'zod';
 import { Email, PersonName } from '../shared/api/common';
+import { fieldIssues } from '../shared/api/issues';
 import { InstanceRole } from '../shared/api/identity';
-import { createAccount, createPasswordReset } from './auth/accounts';
+import { createAccount, createPasswordReset, endAccess, setInstanceRole } from './auth/accounts';
 import type { IdentityCore } from './auth/core';
 import type { Config } from './config';
 import { Db } from './db';
@@ -60,7 +64,14 @@ function origin(config: Config): string {
   return config.baseUrl ?? `http://localhost:${config.port}`;
 }
 
-/** Open the database and the identity core with the server's settings, run `work`, close. */
+const CANNOT_OPEN = 'The data cannot be opened:';
+
+/**
+ * Open the database and the identity core with the server's settings, run
+ * `work`, close. Only `serve` and `migrate` make a database: a data folder
+ * without one is named, so a mistyped COUNTERSIGN_DATA is not taken for a new
+ * instance. The demo has no accounts to manage.
+ */
 async function withIdentity(
   io: Output,
   work: (identity: IdentityCore, config: Config) => Promise<number> | number,
@@ -69,7 +80,19 @@ async function withIdentity(
   let services;
   try {
     config = settingsOrFail();
-    services = servicesOrFail(config, createLogger('warn'));
+    if (config.demo) {
+      io.err(
+        'The demo has no accounts: these commands work on a real instance, with COUNTERSIGN_DEMO unset.',
+      );
+      return FAILED;
+    }
+    if (!existsSync(config.databaseFile)) {
+      io.err(
+        `There is no database in ${config.dataDir}. Check COUNTERSIGN_DATA; \`countersign migrate\` or \`countersign serve\` makes a new one.`,
+      );
+      return FAILED;
+    }
+    services = servicesOrFail(config, createLogger('warn'), CANNOT_OPEN);
   } catch (e) {
     if (!(e instanceof StartupError)) throw e;
     io.err(e.message);
@@ -103,7 +126,10 @@ function argument<S extends z.ZodType>(
 ): z.output<S> {
   const parsed = schema.safeParse(value);
   if (!parsed.success)
-    throw new BadArgument(`The ${what} ${parsed.error.issues[0]?.message ?? 'is not valid'}.`);
+    // the same words as the API's: "must be one of: admin, member"
+    throw new BadArgument(
+      `The ${what} ${fieldIssues(parsed.error)[0]?.message ?? 'is not valid'}.`,
+    );
   return parsed.data;
 }
 
@@ -112,8 +138,16 @@ const USER_USAGE = [
   '  countersign user list',
   '  countersign user create <email> <name> [--admin]',
   '  countersign user reset-password <email>',
+  '  countersign user sign-out <email>',
   '  countersign user set-role <email> <admin|member>',
 ];
+
+const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** "Ended 1 session and 2 API tokens of ada@example.com." */
+function ended(email: string, access: { sessions: number; tokens: number }): string {
+  return `Ended ${plural(access.sessions, 'session')} and ${plural(access.tokens, 'API token')} of ${email}.`;
+}
 
 function findAccount(identity: IdentityCore, email: string): { id: string; email: string } {
   const account = identity.db.users.byEmail(email);
@@ -166,10 +200,6 @@ async function runUser(argv: string[], io: Output): Promise<number> {
       const email = argument(Email, 'address', args[0]);
       const name = argument(PersonName, 'name', args[1]);
       return withIdentity(io, async (identity, config) => {
-        if (config.demo) {
-          io.err('The demo has no accounts: unset COUNTERSIGN_DEMO to manage them.');
-          return FAILED;
-        }
         const role = parsed.values.admin ? 'admin' : 'member';
         const id = await createAccount(identity, { name, email, role, password: null });
         io.out(
@@ -184,10 +214,22 @@ async function runUser(argv: string[], io: Output): Promise<number> {
       const email = argument(Email, 'address', args[0]);
       return withIdentity(io, (identity, config) => {
         const account = findAccount(identity, email);
+        // whoever knows the old password, or holds a token made with it, is out now, not when
+        // the link is used
+        const access = endAccess(identity, account.id);
         io.out(
-          `A link for ${account.email} to choose a new password (it works once, for 24 hours):`,
+          `${ended(account.email, access)} A link for them to choose a new password (it works once, for 24 hours):`,
         );
         io.out(createPasswordReset(identity, account.id, origin(config)));
+        return OK;
+      });
+    }
+    case 'sign-out': {
+      if (args.length !== 1) return usage(io, USER_USAGE);
+      const email = argument(Email, 'address', args[0]);
+      return withIdentity(io, (identity) => {
+        const account = findAccount(identity, email);
+        io.out(ended(account.email, endAccess(identity, account.id)));
         return OK;
       });
     }
@@ -197,7 +239,7 @@ async function runUser(argv: string[], io: Output): Promise<number> {
       const role = argument(InstanceRole, 'role', args[1]);
       return withIdentity(io, (identity) => {
         const account = findAccount(identity, email);
-        identity.db.users.setRole(account.id, role);
+        setInstanceRole(identity, account.id, role);
         io.out(`${account.email} is now ${role === 'admin' ? 'an administrator' : 'a member'}.`);
         return OK;
       });

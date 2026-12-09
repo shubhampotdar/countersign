@@ -29,33 +29,39 @@ export class ApiTokens {
     );
   }
 
-  /**
-   * The token's row is made before its secret's hash is known, since the
-   * token names its row: `csk_<id>_<secret>`. Both happen in one transaction.
-   */
+  /** Returns the new token's id, which its full form names: `csk_<id>_<secret>`. */
   insert(t: {
     userId: string;
     name: string;
     scope: TokenScope;
     expiresAt: string | null;
-    secretHash: (id: number) => string;
+    secretHash: string;
   }): number {
-    return this.sql.tx(() => {
-      const id = this.sql.run(
-        "INSERT INTO api_tokens (user_id, name, scope, secret_hash, created_at, expires_at) VALUES (?,?,?,'',?,?)",
-        t.userId,
-        t.name,
-        t.scope,
-        timestamp(),
-        t.expiresAt,
-      ).id;
-      this.sql.run('UPDATE api_tokens SET secret_hash = ? WHERE id = ?', t.secretHash(id), id);
-      return id;
-    });
+    return this.sql.run(
+      'INSERT INTO api_tokens (user_id, name, scope, secret_hash, created_at, expires_at) VALUES (?,?,?,?,?,?)',
+      t.userId,
+      t.name,
+      t.scope,
+      t.secretHash,
+      timestamp(),
+      t.expiresAt,
+    ).id;
   }
 
   touch(id: number): void {
     this.sql.run('UPDATE api_tokens SET last_used_at = ? WHERE id = ?', timestamp(), id);
+  }
+
+  /** Every token of a person. Returns how many ended. */
+  deleteAllOf(userId: string): number {
+    return this.sql.run('DELETE FROM api_tokens WHERE user_id = ?', userId).changes;
+  }
+
+  /** Every token of anyone without a password (see Sessions.deleteOfPasswordless). */
+  deleteOfPasswordless(): number {
+    return this.sql.run(
+      'DELETE FROM api_tokens WHERE user_id IN (SELECT id FROM users WHERE password_hash IS NULL)',
+    ).changes;
   }
 
   /** Returns whether this person had such a token. */

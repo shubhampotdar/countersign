@@ -15,6 +15,7 @@
   },
   "scripts": {
     "start": "tsx scripts/start.ts",
+    "demo": "tsx scripts/demo.ts",
     "dev": "tsx scripts/dev.ts",
     "seed": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/seed.ts",
     "reset": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/seed.ts --force",

@@ -40,8 +40,9 @@ const Flag = z
   .enum(['true', 'false'], 'must be true or false')
   .transform((value) => value === 'true');
 
-function noQueryOrHash(url: URL): boolean {
-  return !url.search && !url.hash;
+/** Nothing after the host and port but a lone `/`, and no user name or password. */
+function isOriginOnly(url: URL): boolean {
+  return url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password;
 }
 
 /** A folder or file path: not empty, and not only spaces (a quoting slip in a compose file). */
@@ -54,6 +55,9 @@ const PathSetting = (fallback: string) =>
 /** A label of a host name: letters, digits and hyphens, not starting or ending with a hyphen. */
 const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 
+/** Where the server listens unless COUNTERSIGN_HOST says otherwise: this machine only. */
+export const DEFAULT_HOST = '127.0.0.1';
+
 /** The address to listen on: an IP address, or a host name such as localhost. */
 const Host = z
   .string()
@@ -64,15 +68,21 @@ const Host = z
     'must be a host name or an IP address, such as 127.0.0.1 or 0.0.0.0',
   );
 
-/** The address people open the app at, as http(s)://host[:port][/path], without a trailing slash. */
+/**
+ * The address people open the app at: http(s)://host[:port] and nothing more.
+ * Parsed once here and kept as its origin, written as a browser writes the
+ * Origin header (scheme and host in lower case, no default port): the
+ * cross-site check compares with it, links start with it, and its scheme
+ * decides whether the cookie is Secure.
+ */
 const BaseUrl = z
   .url({ protocol: /^https?$/, error: 'must be a web address starting with http:// or https://' })
   // zod checks this even when the value is not a URL, which the check before has said already
   .refine(
-    (url) => !URL.canParse(url) || noQueryOrHash(new URL(url)),
-    'must not have a query or a #',
+    (url) => !URL.canParse(url) || isOriginOnly(new URL(url)),
+    'must be the address alone, such as https://countersign.example.com, with no path, query, # or password; serving Countersign under a path is not supported',
   )
-  .transform((url) => url.replace(/\/+$/, ''));
+  .transform((url) => new URL(url).origin);
 
 /** Every setting, by its variable name. Defaults are what an unset variable means. */
 const Settings = z.object({
@@ -100,13 +110,16 @@ export interface Config {
   databaseFile: string;
   blobDir: string;
   port: number;
-  /** the address to listen on; undefined listens on every interface */
-  host: string | undefined;
+  /** the address to listen on: this machine only unless set; 0.0.0.0 is every interface */
+  host: string;
   logLevel: LogLevel;
   /** the built web app */
   webDir: string;
   maxUploadBytes: number;
-  /** where people open the app, for links and secure cookies; undefined: taken from each request */
+  /**
+   * where people open the app, as its origin (https://host[:port]), for links, the cross-site
+   * check and secure cookies; undefined: taken from each request
+   */
   baseUrl: string | undefined;
   /** how many reverse proxies in front of the server to believe about the client's address */
   trustProxy: number;
@@ -159,7 +172,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     databaseFile: path.join(dataDir, DATABASE_FILE),
     blobDir: path.join(dataDir, 'blobs'),
     port: s.COUNTERSIGN_PORT,
-    host: s.COUNTERSIGN_HOST,
+    // nothing is reachable from the network until the operator says so; the container image
+    // sets 0.0.0.0, since its network is its own
+    host: s.COUNTERSIGN_HOST ?? DEFAULT_HOST,
     logLevel: s.COUNTERSIGN_LOG_LEVEL,
     webDir: path.resolve(cwd, s.COUNTERSIGN_DIST),
     maxUploadBytes: s.COUNTERSIGN_MAX_UPLOAD_MB * MEGABYTE,

@@ -40,10 +40,21 @@ export class Users {
     return this.sql.all<UserRow>(`SELECT ${PROFILE} FROM users ORDER BY rowid`);
   }
 
-  /** The first person without a password: who the demo's visitor is until they choose. */
+  /** The first sample person: who the demo's visitor is until they choose. */
   firstSample(): UserRow | undefined {
     return this.sql.get<UserRow>(
-      `SELECT ${PROFILE} FROM users WHERE password_hash IS NULL ORDER BY rowid LIMIT 1`,
+      `SELECT ${PROFILE} FROM users WHERE sample = 1 AND password_hash IS NULL ORDER BY rowid LIMIT 1`,
+    );
+  }
+
+  /**
+   * Sample person `id`, whom demo mode lets a visitor become: one the demo's
+   * seed made, never inferred from a missing password.
+   */
+  sample(id: string): UserRow | undefined {
+    return this.sql.get<UserRow>(
+      `SELECT ${PROFILE} FROM users WHERE id = ? AND sample = 1 AND password_hash IS NULL`,
+      id,
     );
   }
 
@@ -65,21 +76,36 @@ export class Users {
     return row?.passwordHash ?? null;
   }
 
-  /** People who can sign in with a password. None means a fresh install. */
+  /** People who can sign in with a password. */
   countAccounts(): number {
     return this.sql.scalar('SELECT COUNT(*) AS n FROM users WHERE password_hash IS NOT NULL');
   }
 
-  /** A person without an account, such as a sample person. */
+  /** Administrators, with or without a password yet. None means a fresh install. */
+  countAdmins(): number {
+    return this.sql.scalar("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'");
+  }
+
+  /** A person without an account, who cannot sign in. */
   insert(user: UserRow): void {
+    this.insertPerson(user, 0);
+  }
+
+  /** One of the demo's sample people (D9); only the demo's seed makes them. */
+  insertSample(user: UserRow): void {
+    this.insertPerson(user, 1);
+  }
+
+  private insertPerson(user: UserRow, sample: 0 | 1): void {
     this.sql.run(
-      'INSERT INTO users (id, name, title, team, initials, color, created_at) VALUES (?,?,?,?,?,?,?)',
+      'INSERT INTO users (id, name, title, team, initials, color, sample, created_at) VALUES (?,?,?,?,?,?,?,?)',
       user.id,
       user.name,
       user.title,
       user.team,
       user.initials,
       user.color,
+      sample,
       timestamp(),
     );
   }

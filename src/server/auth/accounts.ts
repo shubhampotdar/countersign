@@ -9,6 +9,7 @@ import type { AccountRow } from '../db/tables/users';
 import { HttpError } from '../errors';
 import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
 import { colorFor, initialsOf } from './people';
+import { addressKey } from './rate-limit';
 import { hashSecret, newSecret, newUserId } from './secrets';
 
 /** How long a password-reset link works. */
@@ -25,22 +26,37 @@ export function me(core: IdentityCore, userId: string): Me {
   return meOf(account);
 }
 
-/** A fresh install has no account yet; the demo never needs one. */
+/**
+ * A fresh install has no administrator yet; the demo never needs one. One
+ * made by `countersign user create --admin` counts before their password is set.
+ */
 export function setupRequired(core: IdentityCore): boolean {
-  return !core.settings.demo && core.db.users.countAccounts() === 0;
+  return !core.settings.demo && core.db.users.countAdmins() === 0;
 }
 
-/** Make an account; `password` null leaves it to a reset link. Returns the new person's id. */
-export async function createAccount(
+interface NewAccount {
+  name: string;
+  email: string;
+  role: Me['role'];
+}
+
+function addressTaken(): HttpError {
+  return new HttpError('conflict', 'There is already an account with this email address.', {
+    fields: [{ path: 'email', message: 'already has an account' }],
+  });
+}
+
+/**
+ * Store an account whose password is already hashed. Call it inside the
+ * transaction that makes the account, which checks the address again there.
+ */
+export function insertAccount(
   core: IdentityCore,
-  account: { name: string; email: string; role: Me['role']; password: string | null },
-): Promise<string> {
-  const { db, passwords } = core;
-  if (db.users.byEmail(account.email))
-    throw new HttpError('conflict', 'There is already an account with this email address.', {
-      fields: [{ path: 'email', message: 'already has an account' }],
-    });
-  const passwordHash = account.password === null ? null : await passwords.hash(account.password);
+  account: NewAccount,
+  passwordHash: string | null,
+): string {
+  const { db } = core;
+  if (db.users.byEmail(account.email)) throw addressTaken();
   const id = newUserId();
   db.users.insertAccount({
     id,
@@ -56,16 +72,43 @@ export async function createAccount(
   return id;
 }
 
-/** The first administrator. Refused once any account exists, so it cannot be used twice. */
+/**
+ * Make an account; `password` null leaves it to a reset link. The password is
+ * hashed first, then the address is checked again as the account is stored.
+ * Returns the new person's id.
+ */
+export async function createAccount(
+  core: IdentityCore,
+  account: NewAccount & { password: string | null },
+): Promise<string> {
+  const { db, passwords } = core;
+  // said early, before the slow hash; checked again below
+  if (db.users.byEmail(account.email)) throw addressTaken();
+  const passwordHash = account.password === null ? null : await passwords.hash(account.password);
+  return db.immediate(() => insertAccount(core, account, passwordHash));
+}
+
+function alreadySetUp(): HttpError {
+  return new HttpError(
+    'conflict',
+    'This installation already has an administrator. Sign in instead.',
+  );
+}
+
+/**
+ * The first administrator. Refused once an administrator exists, checked
+ * again after the password is hashed, in the transaction that stores the
+ * account, so two people setting up at once make one administrator.
+ */
 export async function setup(core: IdentityCore, body: SetupBody, client: Client): Promise<string> {
   notInDemo(core, 'Accounts');
-  core.limits.setup.take(client.address);
-  if (!setupRequired(core))
-    throw new HttpError(
-      'conflict',
-      'This installation already has an administrator. Sign in instead.',
-    );
-  return createAccount(core, { ...body, role: 'admin' });
+  core.limits.setup.take(addressKey(client.address));
+  if (!setupRequired(core)) throw alreadySetUp();
+  const passwordHash = await core.passwords.hash(body.password);
+  return core.db.immediate(() => {
+    if (!setupRequired(core)) throw alreadySetUp();
+    return insertAccount(core, { name: body.name, email: body.email, role: 'admin' }, passwordHash);
+  });
 }
 
 /** The person whose email and password these are; 401 otherwise, without saying which was wrong. */
@@ -77,15 +120,22 @@ export async function signIn(
   const { db, passwords, limits } = core;
   if (core.settings.demo)
     throw new HttpError('forbidden', 'The demo has no passwords: choose a person from the menu.');
-  limits.signInByAddress.take(client.address);
+  const address = addressKey(client.address);
+  const accountFromAddress = `${body.email} ${address}`;
+  limits.signInByAddress.take(address);
+  limits.signInByAccountAndAddress.take(accountFromAddress);
   limits.signInByAccount.take(body.email);
   const account = db.users.byEmail(body.email);
   const stored = account ? db.users.passwordHash(account.id) : null;
-  if (!account || !(await passwords.verify(body.password, stored)) || stored === null)
+  // always derive a key, against a decoy when there is no password, so how long the answer
+  // takes says nothing about whether the address has an account
+  const matches = await passwords.verify(body.password, stored);
+  if (!account || stored === null || !matches)
     throw new HttpError('unauthenticated', 'The email address or the password is not right.');
-  limits.signInByAccount.clear(body.email);
+  limits.signInByAccountAndAddress.clear(accountFromAddress);
   // an office behind one address signs in many times a morning: only failures count against it
-  limits.signInByAddress.refund(client.address);
+  limits.signInByAccount.refund(body.email);
+  limits.signInByAddress.refund(address);
   if (passwords.isOutdated(stored))
     db.users.setPasswordHash(account.id, await passwords.hash(body.password));
   return account.id;
@@ -142,14 +192,17 @@ function findReset(
   token: string,
   client: Client,
 ): { userId: string; expiresAt: string } {
-  core.limits.resetLinks.take(client.address);
+  core.limits.resetLinks.take(addressKey(client.address));
   const reset = core.db.passwordResets.byTokenHash(hashSecret(token));
-  if (!reset || Date.parse(reset.expiresAt) <= core.now())
-    throw new HttpError(
-      'not_found',
-      'This password-reset link does not work: it was used, or it has expired. Ask for a new one.',
-    );
+  if (!reset || Date.parse(reset.expiresAt) <= core.now()) throw resetGone();
   return reset;
+}
+
+function resetGone(): HttpError {
+  return new HttpError(
+    'not_found',
+    'This password-reset link does not work: it was used, or it has expired. Ask for a new one.',
+  );
 }
 
 export function lookUpPasswordReset(
@@ -162,27 +215,67 @@ export function lookUpPasswordReset(
   return { email: account?.email ?? '', expiresAt: reset.expiresAt };
 }
 
-/** Set the new password; every session of the person ends, and every other reset link. */
+/**
+ * Set the new password. The link is used up before the password is hashed,
+ * so of two people using it together one succeeds and the other gets 404.
+ * Every session and API token of the person ends, and every other reset
+ * link: whoever had the old password, or a token made with it, is out.
+ */
 export async function completePasswordReset(
   core: IdentityCore,
   body: { token: string; password: string },
   client: Client,
 ): Promise<string> {
   notInDemo(core, 'Passwords');
-  const { userId } = findReset(core, body.token, client);
+  const { db } = core;
+  core.limits.resetLinks.take(addressKey(client.address));
+  const userId = db.passwordResets.claim(
+    hashSecret(body.token),
+    new Date(core.now()).toISOString(),
+  );
+  if (!userId) throw resetGone();
   const hash = await core.passwords.hash(body.password);
-  core.db.tx(() => {
-    core.db.users.setPasswordHash(userId, hash);
-    core.db.sessions.deleteAllOf(userId, null);
-    core.db.passwordResets.deleteAllOf(userId);
+  db.tx(() => {
+    db.users.setPasswordHash(userId, hash);
+    endAccess(core, userId);
+    db.passwordResets.deleteAllOf(userId);
   });
   return userId;
+}
+
+/**
+ * Make a person an administrator or a member. The last administrator stays
+ * one: an instance nobody can administer has no way back but the database.
+ */
+export function setInstanceRole(core: IdentityCore, userId: string, role: Me['role']): void {
+  const { db } = core;
+  db.immediate(() => {
+    const account = db.users.account(userId);
+    if (account?.role === 'admin' && role !== 'admin' && db.users.countAdmins() === 1)
+      throw new HttpError(
+        'conflict',
+        `${account.email ?? account.name} is the only administrator. Make someone else an administrator first.`,
+      );
+    db.users.setRole(userId, role);
+  });
+}
+
+/** End every session and every API token of a person. */
+export function endAccess(
+  core: IdentityCore,
+  userId: string,
+): { sessions: number; tokens: number } {
+  return core.db.tx(() => ({
+    sessions: core.db.sessions.deleteAllOf(userId, null),
+    tokens: core.db.apiTokens.deleteAllOf(userId),
+  }));
 }
 
 /** Without email (D18 comes later) nobody can be sent a link; an administrator makes one instead. */
 export function requestPasswordReset(core: IdentityCore, client: Client): never {
   notInDemo(core, 'Passwords');
-  core.limits.resetLinks.take(client.address);
+  // its own limit: asking for links must not stop anyone using one
+  core.limits.resetRequests.take(addressKey(client.address));
   throw new HttpError(
     'conflict',
     'This server cannot send email, so it cannot send a reset link. Ask an administrator for one.',

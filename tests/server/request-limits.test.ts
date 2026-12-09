@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ErrorBody } from '../../src/shared/api/common';
+import { ColumnNumber, RowNumber } from '../../src/shared/api/engine';
 import type { ChangeRequestRecord, DraftRecord, FileRecord } from '../../src/shared/api/records';
 import {
   addPeople,
@@ -18,7 +19,7 @@ import {
   type TestServer,
   type TestServices,
 } from './harness';
-import { allEndpoints, looseParts } from './schema-walk';
+import { allEndpoints, fieldsOf, looseParts } from './schema-walk';
 
 const EXAMPLES = path.resolve('examples');
 
@@ -81,6 +82,12 @@ afterAll(async () => {
   services.close();
 });
 
+/** The schema a field must have when its name says it is a row or a column; null for any other. */
+function expected(key: string): unknown {
+  if (/^(r|row)$/i.test(key)) return RowNumber;
+  return /^(c|col|column)$/i.test(key) ? ColumnNumber : null;
+}
+
 describe('the contract', () => {
   it('limits every number, string and array a request may carry', () => {
     const loose = allEndpoints().flatMap((e) =>
@@ -91,6 +98,19 @@ describe('the contract', () => {
       ].map((part) => `${e.method} ${e.path} ${part}`),
     );
     expect(loose).toEqual([]);
+  });
+
+  it('types every field named like a row or a column as a row or a column', () => {
+    const wrong = allEndpoints().flatMap((e) =>
+      [
+        ...(e.params ? fieldsOf(e.params, 'params') : []),
+        ...(e.query ? fieldsOf(e.query, 'query') : []),
+        ...(e.body ? fieldsOf(e.body, '') : []),
+      ]
+        .filter(([, key, schema]) => expected(key) !== null && schema !== expected(key))
+        .map(([at]) => `${e.method} ${e.path} ${at}`),
+    );
+    expect(wrong).toEqual([]);
   });
 
   it('makes every request body refuse keys it does not declare', () => {
@@ -124,6 +144,40 @@ describe('workbook edits', () => {
         { path: 'edits.0.addr', message: 'must be a cell from A1 to XFD1048576, such as B4' },
       ]);
     }
+  });
+});
+
+describe('the words of a refusal', () => {
+  it('are the server’s own, never the schema library’s', async () => {
+    const many = Array.from({ length: 10_001 }, () => ({
+      kind: 'set',
+      sheet: 'Assumptions',
+      addr: 'B4',
+      input: '1',
+    }));
+    expect(
+      refusal(await client.call('POST', `/drafts/${bookDraft.id}/edits`, { json: { edits: many } }))
+        .fields,
+    ).toEqual([{ path: 'edits', message: 'must have at most 10,000 items' }]);
+    const empty = await client.call('PUT', `/change-requests/${bookCr.id}/reviewers`, {
+      json: { reviewers: [''] },
+    });
+    expect(refusal(empty).fields).toEqual([{ path: 'reviewers.0', message: 'must not be empty' }]);
+  });
+});
+
+const blameOf = (query: string): Promise<Reply> =>
+  client.call('GET', `/files/${bookDraft.fileId}/blame?sheet=Assumptions&${query}`);
+
+describe('who last changed a cell', () => {
+  it('is asked of a row and a column of a sheet, never past its edges', async () => {
+    expect((await blameOf('r=4&c=2')).status).toBe(200);
+    expect(refusal(await blameOf('r=99999999&c=2')).fields).toEqual([
+      { path: 'r', message: 'must be a row from 1 to 1,048,576' },
+    ]);
+    expect(refusal(await blameOf('r=4&c=16385')).fields).toEqual([
+      { path: 'c', message: 'must be a column from 1 to 16,384 (A to XFD)' },
+    ]);
   });
 });
 

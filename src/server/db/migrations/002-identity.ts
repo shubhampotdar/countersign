@@ -5,25 +5,32 @@
  * with their roles, which accepting an invitation adds to.
  *
  * Secrets are never stored: a session, token, reset or invitation is found by
- * the SHA-256 of its secret. People from before this migration (the sample
- * people) keep no email and no password: they cannot sign in with one.
+ * the SHA-256 of its secret. People from before this migration keep no email
+ * and no password: they cannot sign in with one. `sample` marks the people
+ * the demo's seed makes, the only ones demo mode lets a visitor become; it is
+ * never inferred from a missing password.
+ *
+ * Ids of sessions, tokens, resets and invitations are AUTOINCREMENT, so an id
+ * the audit log names is never given to another row after this one is
+ * deleted.
  */
 import type { Migration } from '../migrate';
 
 export const identity: Migration = {
   version: 2,
-  name: 'accounts, sessions, tokens, invitations and members',
+  name: 'accounts, sample people, sessions, tokens, invitations and members',
   up: `
 ALTER TABLE users ADD COLUMN email TEXT;
 ALTER TABLE users ADD COLUMN password_hash TEXT;
 ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('admin', 'member'));
 ALTER TABLE users ADD COLUMN created_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN sample INTEGER NOT NULL DEFAULT 0 CHECK (sample IN (0, 1));
 UPDATE users SET created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
 -- addresses are stored lower-cased, so one address is one account
 CREATE UNIQUE INDEX idx_users_email ON users (email) WHERE email IS NOT NULL;
 
 CREATE TABLE sessions (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL,
@@ -34,7 +41,7 @@ CREATE TABLE sessions (
 CREATE INDEX idx_sessions_user ON sessions (user_id);
 
 CREATE TABLE api_tokens (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   scope TEXT NOT NULL CHECK (scope IN ('read', 'write')),
@@ -46,7 +53,7 @@ CREATE TABLE api_tokens (
 CREATE INDEX idx_api_tokens_user ON api_tokens (user_id);
 
 CREATE TABLE password_resets (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   token_hash TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL,
@@ -64,7 +71,7 @@ CREATE TABLE workspace_members (
 CREATE INDEX idx_workspace_members_user ON workspace_members (user_id);
 
 CREATE TABLE invitations (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
   email TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'reviewer', 'viewer')),

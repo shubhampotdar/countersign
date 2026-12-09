@@ -9,9 +9,9 @@ import JSZip from 'jszip';
 import { loadConfig } from '../../src/server/config';
 import type { ChangeRequestRow } from '../../src/server/db/tables/change-requests';
 import { createLogger } from '../../src/server/log';
-import { openServices } from '../../src/server/services';
+import { openAsItIs } from '../../src/server/services';
 
-const { db, wf, blobs } = openServices(loadConfig(), createLogger('warn'));
+const { db, wf, blobs } = openAsItIs(loadConfig(), createLogger('warn'));
 
 async function mergeState(cr: ChangeRequestRow): Promise<string> {
   if (cr.status === 'open') {

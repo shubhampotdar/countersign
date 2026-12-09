@@ -5,7 +5,7 @@
  * database from a newer server is refused rather than damaged.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -177,6 +177,68 @@ describe('migrations', () => {
     sql.close();
   }, 20_000);
 
+  it('never gives an id the audit log can name to another row', () => {
+    const db = Db.open(':memory:');
+    db.users.insertAccount({
+      id: 'u1',
+      name: 'Ada',
+      title: '',
+      team: '',
+      initials: 'A',
+      color: '#000',
+      email: 'ada@example.com',
+      role: 'admin',
+      passwordHash: null,
+    });
+    const session = (): number =>
+      db.sessions.insert({
+        userId: 'u1',
+        tokenHash: String(Math.random()),
+        device: '',
+        address: '',
+      });
+    const token = (): number =>
+      db.apiTokens.insert({
+        userId: 'u1',
+        name: 't',
+        scope: 'read',
+        expiresAt: null,
+        secretHash: String(Math.random()),
+      });
+    const first = [session(), token()];
+    db.sessions.deleteAllOf('u1', null);
+    db.apiTokens.deleteAllOf('u1');
+    expect([session(), token()]).toEqual(first.map((id) => id + 1));
+    db.close();
+  });
+
+  it('lets nothing delete from a table whose integer ids could then be given again', () => {
+    // SQLite gives a deleted row's id again unless the table is AUTOINCREMENT; tables nothing deletes
+    // from never do. Those the audit log never names may do either.
+    const NOT_NAMED = new Set(['key_outputs', 'cr_reviewers', 'diff_summaries']);
+    const sql = new Connection(databaseFile());
+    migrate(sql, MIGRATIONS);
+    const reused = sql
+      .all<{ name: string; sql: string }>(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table'",
+      )
+      .filter((t) => /\bid INTEGER PRIMARY KEY\b/.test(t.sql) && !/AUTOINCREMENT/.test(t.sql))
+      .map((t) => t.name);
+    sql.close();
+    const tables = path.resolve('src/server/db/tables');
+    const deleted = new Set(
+      readdirSync(tables).flatMap((file) =>
+        [...readFileSync(path.join(tables, file), 'utf8').matchAll(/DELETE\s+FROM\s+(\w+)/gi)].map(
+          (m) => m[1],
+        ),
+      ),
+    );
+    expect(reused.filter((name) => deleted.has(name) && !NOT_NAMED.has(name))).toEqual([]);
+    expect(
+      [...deleted].filter((name) => !reused.includes(name) && !NOT_NAMED.has(name)).toSorted(),
+    ).toEqual(['api_tokens', 'invitations', 'password_resets', 'sessions']);
+  });
+
   it('numbers the migrations 1 to n, each once', () => {
     expect(MIGRATIONS.map((m) => m.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
   });
@@ -188,7 +250,7 @@ describe('migrations', () => {
     sql.run("UPDATE schema_migrations SET name = 'something else' WHERE version = 2");
     sql.close();
     expect(() => Db.open(file)).toThrow(
-      /migration 2 was recorded as “something else”, but this version of Countersign knows it as “accounts, sessions, tokens, invitations and members”/,
+      /migration 2 was recorded as “something else”, but this version of Countersign knows it as “accounts, sample people, sessions, tokens, invitations and members”/,
     );
   });
 

@@ -9,7 +9,14 @@ const webPort = Number(process.env.WEB_PORT ?? 5173);
 export default defineConfig({
   root: 'src/web',
   plugins: [react()],
-  build: { outDir: '../../dist/web', emptyOutDir: true, chunkSizeWarningLimit: 1500 },
+  build: {
+    outDir: '../../dist/web',
+    emptyOutDir: true,
+    chunkSizeWarningLimit: 1500,
+    // the code uses ES2023 (toSorted, findLast) and nothing polyfills it: these are the first
+    // versions with all of it. Vite's default would also allow Firefox 114, which has not.
+    target: ['chrome111', 'edge111', 'firefox115', 'safari16.4'],
+  },
   server: {
     port: webPort,
     strictPort: true,

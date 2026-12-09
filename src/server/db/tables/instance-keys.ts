@@ -31,11 +31,14 @@ export class InstanceKeys {
   }
 
   /**
-   * Set a key before anything has used it. Only the demo's seed does this: its
-   * stamp key is fixed, so the committed sample files verify against every
-   * freshly seeded demo database. A real installation never sets one.
+   * Set a key before anything has used it. Only the demo's seed does this
+   * (src/server/demo/data.ts): its stamp key is fixed, so the committed sample
+   * files verify against every freshly seeded demo database. Refused on a
+   * database not marked as the demo's, so a real instance never has it.
    */
   preset(name: InstanceKeyName, value: string): void {
+    const kind = this.sql.get<{ value: string }>("SELECT value FROM instance WHERE name = 'kind'");
+    if (kind?.value !== 'demo') throw new Error('Only the demo’s database has a preset key.');
     this.sql.run(
       'INSERT INTO instance_keys (name, value, created_at) VALUES (?,?,?)',
       name,

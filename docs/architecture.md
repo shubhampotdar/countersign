@@ -99,8 +99,12 @@ then finds the work done. A migration that rebuilds a table (create, copy, drop,
 changes a `CHECK` or a column) sets `foreignKeys: 'off'`; foreign keys are then off while it runs
 and `PRAGMA foreign_key_check` must find nothing before it commits. Migrations only move forward: a
 migration is never edited once released, and a database that a newer version (or a build whose
-migration of the same number has another name) has upgraded is refused rather than changed. Migration 1 is the schema of the proof of concept
-exactly, so a database it made (schema version 2) is adopted as it is.
+migration of the same number has another name) has upgraded is refused rather than changed.
+Migration 1 is the schema of the proof of concept exactly, so a database it made (schema version 2)
+is adopted as it is. An id the audit log can name is never given to a second row: SQLite would give
+a deleted row's id again, so the tables rows are deleted from (sessions, API tokens, invitations,
+reset links) have `AUTOINCREMENT` ids, people have random ones, and a test fails if code deletes
+from any other table with integer ids that the log can name.
 
 **File contents** are stored by the SHA-256 of their bytes (`data/blobs/ab/cdef...`). The database
 only ever refers to a hash. This makes versions immutable by construction, de-duplicates identical
@@ -227,57 +231,80 @@ made it, the route's pattern (never the URL), the status and the time taken.
 before reading anything else of the request, an upload included.
 
 **Who is asking**, in this order: an API token in `Authorization: Bearer csk_<id>_<secret>`; the
-session cookie; in demo mode only, the demo's visitor; otherwise nobody. Each endpoint in the
-contract declares its access: `public`, `user` (a person, by session or by a token whose scope
-covers the method: `read` for GET, `write` for everything) or `session` (a person in a browser;
-tokens are refused, so a leaked token cannot make more tokens, end sessions or change a password).
+session cookie; in demo mode only, the demo's visitor; otherwise nobody. Any other
+`Authorization` header is a 401. Each endpoint in the contract declares its access: `public`,
+`user` (a person, by session or by a token whose scope covers the method: `read` for GET, `write`
+for everything) or `session` (a person in a browser; tokens are refused, so a leaked token cannot
+make more tokens, end sessions or change a password). A public endpoint that changes something
+(setup, sign-in, accepting an invitation, reset links) refuses tokens as well.
 What a person may then do in a workspace is the policy's, which roles will add.
 
-**Accounts.** A fresh installation has none; `GET /api/instance` says `setupRequired` and the setup
-page creates the first administrator. There is no open sign-up: after that, accounts come from
-invitations or from an operator (`countersign user create`). Passwords are hashed with scrypt
-(N = 2^17, r = 8, p = 1, a salt per password), the parameters stored with each hash so a later
-increase rehashes at the next sign-in; at most two hashes run at once. A wrong address and a wrong
-password get the same answer and take the same time.
+**Accounts.** While no one is an administrator, `GET /api/instance` says `setupRequired` and the
+setup page creates the first; `countersign user create --admin` closes it too. Setup hashes the
+password first, then checks again and inserts inside one `BEGIN IMMEDIATE` transaction, so two at
+once make one administrator. There is no open sign-up: after that, accounts come from invitations
+or from an operator (`countersign user create`). Passwords are hashed with scrypt (N = 2^17, r = 8,
+p = 1, a salt per password), the parameters stored with each hash so a later increase rehashes at
+the next sign-in; at most two hashes run at once. Sign-in derives a key before it looks at whether
+the account exists, against a decoy hash when there is no password, so a wrong address and a wrong
+password get the same answer after the same work.
 
 **Sessions.** Signing in sets an opaque 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie,
 `Secure` and named `__Host-countersign_session` when the app is served over HTTPS. The database
 keeps only the token's SHA-256. A session ends after 14 days unused or 30 days in all
 (configurable), when its person signs out or ends it from their list, and, for every other session,
-when their password changes. Every sign-in starts a new token. Ended sessions are deleted hourly.
+when they change their password. A reset link, `countersign user reset-password` and
+`countersign user sign-out` end every session and every API token of the person. Every sign-in
+starts a new token. Ended sessions are deleted hourly.
 
 **API tokens** (`csk_<id>_<secret>`) are shown once, stored as hashes, and carry a scope, an optional
 expiry and the time they were last used. A token acts as its owner, never with more access.
 
-**Other sites.** A request that changes something and carries no API token must come from the app
-itself: `Sec-Fetch-Site: same-origin`, or, from a browser too old to send that, an `Origin` equal to
-`COUNTERSIGN_BASE_URL` (or the request's own origin when that is unset). A request with neither
-header is not from a browser and is let through: no other site can make it on a person's behalf.
-CORS stays off.
+**Other sites.** A request that changes something and was not authenticated by an API token must
+come from the app itself: `Sec-Fetch-Site: same-origin` (or `none`), or, from a browser too old to
+send that, an `Origin` equal to the origin of `COUNTERSIGN_BASE_URL` (or the request's own when
+that is unset). The base URL is parsed once at start-up and kept as its origin, as a browser writes
+it. A request with neither header is not from a browser and is let through: no other site can make
+it on a person's behalf. The check runs in the route layer after authentication, so the exemption
+follows how a request was authenticated, not what its headers say. CORS stays off.
 
-**Limits on attempts** are counted in memory per network address and per account: failed sign-ins
-(10 per account and 30 per address in 15 minutes), setup, password checks, reset and invitation
-links, invitations sent. Over a limit the answer is 429 with `Retry-After`.
+**Limits on attempts** ([`rate-limit.ts`](../src/server/auth/rate-limit.ts)) are counted in memory,
+by network address (an IPv6 address by its /64), by account, or both: failed sign-ins (10 per
+account from one address, 100 per account and 30 per address in 15 minutes), setup, password
+checks, asking for reset links and using them (apart), invitation links, invitations sent. Over a
+limit the answer is 429 with `Retry-After`. Each limit holds at most 10,000 keys, forgetting ended
+windows first and then the oldest, and ended windows are swept every minute; what that leaves an
+attacker is in [security](security.md#limits-on-attempts).
 
 **Links.** Invitations (seven days) and password resets (24 hours) are links whose token follows a
-`#`, so it never reaches a server log or a `Referer`; each works once. Without email the link is
+`#`, so it never reaches a server log or a `Referer`; each works once. A reset is claimed (its row
+deleted) before the new password is hashed, and an invitation is read again inside the transaction
+that accepts it, so two uses at once get one success and one refusal. Without email the link is
 given to the inviter, or printed by `countersign user reset-password` for the operator to pass on.
 
-**Demo mode** (`COUNTERSIGN_DEMO=true`, set by `npm start`, `npm run dev` and the hosted demo)
-needs no sign-in. A request without a session acts as the first sample person (a person with no
-password), and `POST /api/demo/sign-in {"userId"}` gives the browser a session as another one, which
-is how the menu of people works and how scripts and the browser suite become a sample person. Setup,
-password sign-in, password changes and resets, invitations, API tokens and session lists answer 403
-in the demo, and the demo's routes (`src/server/demo/`) are mounted only in it. Demo sign-in never
-becomes a person who has a password.
+**Demo mode** (`COUNTERSIGN_DEMO=true`, set by `npm run demo`, `npm run dev` and the hosted demo)
+needs no sign-in. A request without a session acts as the first sample person, and
+`POST /api/demo/sign-in {"userId"}` gives the browser a session as another one, which is how the
+menu of people works and how scripts and the browser suite become a sample person. The sample
+people are the ones the demo's seed made (`users.sample`), never inferred from a missing password.
+Setup, password sign-in, password changes and resets, invitations, API tokens and session lists
+answer 403 in the demo, and the demo's routes (`src/server/demo/`) are mounted only in it.
+
+A database is the demo's or a real instance's for life: the seed marks the demo's
+([`src/server/demo/data.ts`](../src/server/demo/data.ts), the `instance` table) and gives it the
+demo's public stamp key, which no unmarked database can be given. `openServices` refuses a database
+of the wrong kind for the mode, demo mode never creates one, and a start outside demo mode ends the
+sessions and tokens of anyone without a password ([security](security.md#demo-mode)).
 
 **Operator commands** ([`src/server/cli.ts`](../src/server/cli.ts)): `countersign serve`, `migrate`
-and `user list | create | reset-password | set-role`, reading the same settings as the server.
+and `user list | create | reset-password | sign-out | set-role`, reading the same settings as the
+server. Only `serve` and `migrate` create a database; the others refuse a data folder without one,
+so a mistyped `COUNTERSIGN_DATA` is an error, not a new empty instance.
 
 ## Caching
 
-On a laptop, parsing the largest demo workbook (12 sheets, 4,622 cells) takes 25 to 50 ms and
-diffing two versions of it about 180 ms; production models are tens of times larger, and one change
+On a laptop, parsing the largest demo workbook (12 sheets, 4,622 cells) takes about 20 ms (75 ms
+the first time) and diffing two versions of it 150 to 180 ms; production models are tens of times larger, and one change
 request page needs the same three or four models, their alignment, the diff and the merge several
 times.
 [`ModelCache`](../src/server/workflow/model-cache.ts) keeps parsed models by blob hash (up to 200) and
@@ -292,7 +319,8 @@ Files are emailed to lenders and counterparties and come back edited.
 with the version it came from (file, version, label, the SHA-256 of the stored bytes, who downloaded
 it and when), in a custom document property (`docProps/custom.xml`, written by
 [`engine/stamp.ts`](../src/engine/stamp.ts)), signed with an HMAC under the installation's own key
-(kept in the `instance_keys` table, made on first use). A returned copy's stamp is reported as
+(kept in the `instance_keys` table, made at random on first use; only the demo's database is given
+the demo's public key). A returned copy's stamp is reported as
 `verified` only when its HMAC matches, so an edited or forged stamp shows as unverified. An uploaded copy is placed on the version its stamp
 names, but only if that version belongs to this file and still has the same bytes. Without a valid
 stamp, the copy is compared with every stored version of the file and placed on the most similar one,
@@ -361,7 +389,7 @@ src/web/           React app (pages, components)
 src/shared/        the API contract (api/) and names both sides display
 src/cli/bin.ts     the countersign command (npm run countersign -- <command>)
 tests/             unit and integration tests (Vitest), one folder per area: engine/, server/, web/
-scripts/           seed data, start, the browser test suite, developer tools
+scripts/           seed data, start and demo, the browser test suite, developer tools
 examples/          sample files to upload in the demo (see development.md)
 deploy/vercel/     build and entry point of the hosted demo
 ```

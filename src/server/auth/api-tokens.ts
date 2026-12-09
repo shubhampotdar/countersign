@@ -46,7 +46,7 @@ export function createToken(
     name: body.name,
     scope: body.scope,
     expiresAt: body.expiresAt,
-    secretHash: () => hashSecret(secret),
+    secretHash: hashSecret(secret),
   });
   const row = core.db.apiTokens.get(id);
   if (!row) throw new Error(`API token ${id} was not stored`);

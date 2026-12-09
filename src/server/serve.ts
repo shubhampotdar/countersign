@@ -13,7 +13,7 @@ import { createApp } from './app';
 import { type Config, ConfigError, loadConfig, unknownSettings } from './config';
 import { DatabaseVersionError, MigrationError } from './db/migrate';
 import { createLogger, errorFields, type Logger } from './log';
-import { openServices, type Services, startSweeping } from './services';
+import { DatabaseKindError, openServices, type Services, startSweeping } from './services';
 
 /** Why the server cannot start, in words for the operator. */
 export class StartupError extends Error {
@@ -94,12 +94,14 @@ export function databaseProblem(
 }
 
 /** The database and file store, or a StartupError when the data folder or the database cannot be used. */
-export function servicesOrFail(config: Config, log: Logger): Services {
-  dataFolderOrFail(config);
+export function servicesOrFail(config: Config, log: Logger, lead = CANNOT_START): Services {
+  dataFolderOrFail(config, lead);
   try {
     return openServices(config, log);
   } catch (e) {
-    throw databaseProblem(e, config);
+    if (e instanceof DatabaseKindError)
+      throw new StartupError(`${lead} ${e.message}`, { cause: e });
+    throw databaseProblem(e, config, lead);
   }
 }
 
@@ -109,14 +111,13 @@ async function listen(server: Server, config: Pick<Config, 'port' | 'host'>): Pr
   try {
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      // without a host, every interface
       server.listen({ port, host }, () => {
         server.off('error', reject);
         resolve();
       });
     });
   } catch (e) {
-    const on = host ? ` on ${host}` : '';
+    const on = ` on ${host}`;
     const problems: Record<string, string> = {
       EADDRINUSE: `port ${port}${on} is already in use. Stop what is using it, or set COUNTERSIGN_PORT to another port.`,
       EACCES: `the server is not allowed to listen on port ${port}${on}. Ports below 1024 need special permission; set COUNTERSIGN_PORT to 1024 or above.`,
@@ -129,21 +130,29 @@ async function listen(server: Server, config: Pick<Config, 'port' | 'host'>): Pr
   }
 }
 
+/** Logged first whenever demo mode starts. */
+export const DEMO_WARNING =
+  'Demo mode: serving the sample data without sign-in. Anyone who can reach this server can act as any of the sample people. It never opens real data.';
+
 export interface ServeOptions {
   /** the settings; process.env when left out */
   env?: NodeJS.ProcessEnv;
   /** where lines go; standard output at the configured level when left out */
   log?: Logger;
+  /** stops the server as SIGTERM does, for a caller that runs it in its own process (tests) */
+  signal?: AbortSignal;
 }
 
 /**
- * Serve until SIGTERM or SIGINT; resolves with the exit code once requests in
- * flight are done. Rejects with a StartupError when the server cannot start.
+ * Serve until SIGTERM, SIGINT or `options.signal`; resolves with the exit code
+ * once requests in flight are done. Rejects with a StartupError when the server cannot start.
  */
 export async function serve(options: ServeOptions = {}): Promise<number> {
   const env = options.env ?? process.env;
   const config = settingsOrFail(env);
   const log = options.log ?? createLogger(config.logLevel);
+  // the first line, so nobody misses it (D9)
+  if (config.demo) log.warn(DEMO_WARNING);
   for (const name of unknownSettings(env))
     log.warn('Ignoring an environment variable that is not a setting', { variable: name });
   const services = servicesOrFail(config, log);
@@ -160,6 +169,7 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
 
   log.info(`${APP_NAME} is running`, {
     url: config.baseUrl ?? `http://localhost:${config.port}`,
+    listening: `${config.host}:${config.port}`,
     demo: config.demo,
   });
   // prepare open change requests in the background so first views of large workbooks are quick
@@ -169,16 +179,23 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
     .catch((e: unknown) => log.error('Preparing open change requests failed', errorFields(e)));
 
   return new Promise((resolve) => {
+    const onTerm = (): void => shutDown('SIGTERM');
+    const onInt = (): void => shutDown('SIGINT');
+    const onAbort = (): void => shutDown('abort');
     /** Finish the requests in flight, then close the database. */
-    const shutDown = (signal: string): void => {
+    function shutDown(signal: string): void {
+      process.off('SIGTERM', onTerm);
+      process.off('SIGINT', onInt);
+      options.signal?.removeEventListener('abort', onAbort);
       log.info('Shutting down', { signal });
       stopSweeping();
       server.close(() => {
         db.close();
         resolve(0);
       });
-    };
-    process.once('SIGTERM', () => shutDown('SIGTERM'));
-    process.once('SIGINT', () => shutDown('SIGINT'));
+    }
+    process.once('SIGTERM', onTerm);
+    process.once('SIGINT', onInt);
+    options.signal?.addEventListener('abort', onAbort, { once: true });
   });
 }

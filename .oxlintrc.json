@@ -81,7 +81,27 @@
                 "message": "The web app may not import the server; use the API."
               },
               {
-                "group": ["**/engine", "**/engine/**", "!**/engine/browser"],
+                // src/engine itself, however far up: not the contract's src/shared/api/engine.ts
+                "group": [
+                  "../engine",
+                  "../engine/**",
+                  "!../engine/browser",
+                  "../../engine",
+                  "../../engine/**",
+                  "!../../engine/browser",
+                  "../../../engine",
+                  "../../../engine/**",
+                  "!../../../engine/browser",
+                  "../../../../engine",
+                  "../../../../engine/**",
+                  "!../../../../engine/browser",
+                  "../../../../../engine",
+                  "../../../../../engine/**",
+                  "!../../../../../engine/browser",
+                  "../../../../../../engine",
+                  "../../../../../../engine/**",
+                  "!../../../../../../engine/browser"
+                ],
                 "message": "The web app imports the engine only through src/engine/browser.ts."
               }
             ]
@@ -124,10 +144,10 @@
               {
                 "group": [
                   "../engine",
-                  "../engine/*",
+                  "../engine/**",
                   "!../engine/browser",
                   "../../engine",
-                  "../../engine/*",
+                  "../../engine/**",
                   "!../../engine/browser"
                 ],
                 "message": "src/shared imports the engine only through src/engine/browser.ts."

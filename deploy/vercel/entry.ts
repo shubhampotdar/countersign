@@ -14,6 +14,13 @@ import { createLogger } from '../../src/server/log';
 import { openServices } from '../../src/server/services';
 
 const LIVE = '/tmp/countersign';
+
+/** The deployment's production address, which Vercel sets without the scheme. */
+function productionUrl(): string | undefined {
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return host ? `https://${host}` : undefined;
+}
+
 const config = loadConfig({
   ...process.env,
   // the hosted demo: sample people, no accounts (D9)
@@ -21,6 +28,11 @@ const config = loadConfig({
   COUNTERSIGN_DATA: LIVE,
   // the web app is served by Vercel's CDN, not by Express
   COUNTERSIGN_DIST: '/nonexistent',
+  // Vercel's edge is the one proxy in front, and it writes X-Forwarded-For itself: without this
+  // every visitor would share one address, and with it the limit on demo sign-ins
+  COUNTERSIGN_TRUST_PROXY: process.env.COUNTERSIGN_TRUST_PROXY ?? '1',
+  // links and the cross-site check use the production address, not the function's own
+  COUNTERSIGN_BASE_URL: process.env.COUNTERSIGN_BASE_URL ?? productionUrl(),
 });
 if (!existsSync(config.databaseFile)) {
   mkdirSync(LIVE, { recursive: true });

@@ -6,15 +6,20 @@
  */
 import { type CheckOutcome, engineFor, type FileKind } from '../../engine';
 import type { CheckRun } from '../../shared/api/change-requests';
-import { messageOf } from '../errors';
+import { errorFields } from '../log';
 import type { WorkflowCore } from './core';
 
 /** The runner recorded for the built-in checks. */
 export const BUILT_IN_RUNNER = 'In-process runner';
 
-/** Run every built-in check of the file's kind on base -> head. A check that throws has failed. */
+/**
+ * Run every built-in check of the file's kind on base -> head. A check that
+ * throws has failed; what it threw can quote the file, so the record says only
+ * that it could not finish, and the log has the error's class.
+ */
 async function runBuiltInChecks<K extends FileKind>(
   core: WorkflowCore,
+  crId: number,
   kind: K,
   baseBlob: string,
   headBlob: string,
@@ -29,7 +34,8 @@ async function runBuiltInChecks<K extends FileKind>(
     try {
       return check.run({ kind, base, head, diff });
     } catch (error) {
-      return { status: 'failed', summary: `Check crashed: ${messageOf(error)}`, findings: [] };
+      core.log.error('A check crashed', { crId, check: check.key, ...errorFields(error) });
+      return { status: 'failed', summary: 'The check could not finish.', findings: [] };
     }
   });
 }
@@ -51,7 +57,7 @@ export async function runChecks(core: WorkflowCore, crId: number): Promise<void>
       runner: BUILT_IN_RUNNER,
     }),
   );
-  const outcomes = await runBuiltInChecks(core, file.kind, base.blob, head.blob);
+  const outcomes = await runBuiltInChecks(core, crId, file.kind, base.blob, head.blob);
   // one outcome per check, in the order of the engine's list
   for (const [i, outcome] of outcomes.entries()) db.checkRuns.finish(runIds[i], outcome);
   const count = (status: string): number => outcomes.filter((o) => o.status === status).length;

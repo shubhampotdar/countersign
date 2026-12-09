@@ -21,6 +21,7 @@ import type { Ok } from '../../shared/api/common';
 import type { Body, EndpointSpec, Params, Query } from '../../shared/api/endpoint';
 import { fieldIssues, issueSummary } from '../../shared/api/issues';
 import type { Client } from '../auth/core';
+import { checkSameOrigin } from '../auth/cross-site';
 import { admit, type Auth, type Gate } from '../auth/gate';
 import { HttpError } from '../errors';
 import { safeFileName } from '../text';
@@ -195,6 +196,8 @@ function guard(endpoint: EndpointSpec, gate: Gate): RequestHandler {
     const auth = gate.authenticate(req, res);
     if (auth) res.locals.userId = auth.user.id;
     authOf.set(res, auth);
+    // only what a token authenticated is exempt (D6), whatever the headers say
+    if (auth?.via !== 'token') checkSameOrigin(req, gate.origin(req));
     admit(endpoint, auth);
     next();
   };

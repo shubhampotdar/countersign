@@ -61,6 +61,15 @@ export const RowNumber = z.number().int().min(1, NOT_A_ROW).max(MAX_ROW, NOT_A_R
 /** 1-based: A is 1, XFD is 16,384 */
 const NOT_A_COLUMN = 'must be a column from 1 to 16,384 (A to XFD)';
 export const ColumnNumber = z.number().int().min(1, NOT_A_COLUMN).max(MAX_COLUMN, NOT_A_COLUMN);
+/** A row or column as it arrives in a query string: digits, then checked as a number. */
+const digits = (most: number, message: string) =>
+  z
+    .string()
+    .regex(new RegExp(`^\\d{1,${most}}$`), message)
+    .transform(Number);
+export const RowParam = digits(7, NOT_A_ROW).pipe(RowNumber);
+export const ColumnParam = digits(5, NOT_A_COLUMN).pipe(ColumnNumber);
+
 /** 0-based, in the order the paragraphs appear, those in tables included */
 const NOT_A_PARAGRAPH = 'must be a paragraph number from 0 to 999,999';
 export const ParagraphIndex = z

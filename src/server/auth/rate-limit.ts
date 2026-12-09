@@ -1,15 +1,34 @@
 /**
- * Counting attempts in memory, by key (an address, or an account), in fixed
- * windows. One server process (D1) means one count; a restart forgets it,
- * which only gives an attacker a fresh window, not a way around the limit.
+ * Counting attempts in memory, by key (an address, an account, or both), in
+ * fixed windows. One server process (D1) means one count; a restart forgets
+ * it, which only gives an attacker a fresh window, not a way around the limit.
+ *
+ * Memory is bounded: a limit holds at most MAX_KEYS windows. When it is full,
+ * windows that have ended go first, and if none has, the thousand that
+ * started first. Windows are kept in the order they started, so sweeping
+ * (every minute, from services.ts) and dropping stop at the first window they
+ * keep; an attempt never scans the rest.
  */
+import { isIP } from 'node:net';
 import { HttpError } from '../errors';
 
-/** Above this many keys, windows that have ended are dropped on the next attempt. */
-const SWEEP_ABOVE = 10_000;
+/** At most this many keys per limit: about 2 MB. */
+export const MAX_KEYS = 10_000;
+/**
+ * How many live windows go at once when a limit is full. A Map keeps deleted
+ * entries as holes until it compacts, so finding the oldest walks past them:
+ * dropping a batch at a time pays that walk once per thousand new keys.
+ */
+const DROP_AT_ONCE = 1_000;
+
+interface Window {
+  count: number;
+  endsAt: number;
+}
 
 export class RateLimit {
-  private readonly windows = new Map<string, { count: number; endsAt: number }>();
+  /** oldest window first: a key whose window starts again moves to the end */
+  private readonly windows = new Map<string, Window>();
 
   constructor(
     /** attempts allowed in a window */
@@ -20,12 +39,19 @@ export class RateLimit {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
+  /** How many keys are held. */
+  get size(): number {
+    return this.windows.size;
+  }
+
   /** Count an attempt for `key`; over the limit, refuse it with 429 and when to try again. */
   take(key: string): void {
     const now = this.now();
-    if (this.windows.size > SWEEP_ABOVE) this.sweep(now);
     let window = this.windows.get(key);
     if (!window || window.endsAt <= now) {
+      this.windows.delete(key);
+      // full: drop what has ended, and only then the live window that started first
+      if (this.windows.size >= MAX_KEYS && this.sweep() === 0) this.dropOldest();
       window = { count: 0, endsAt: now + this.windowMs };
       this.windows.set(key, window);
     }
@@ -53,7 +79,53 @@ export class RateLimit {
     if (window && window.count > 0) window.count--;
   }
 
-  private sweep(now: number): void {
-    for (const [key, window] of this.windows) if (window.endsAt <= now) this.windows.delete(key);
+  /** Forget every window that has ended. Returns how many. */
+  sweep(): number {
+    const now = this.now();
+    let swept = 0;
+    for (const [key, window] of this.windows) {
+      // the rest started later, so they end later
+      if (window.endsAt > now) break;
+      this.windows.delete(key);
+      swept++;
+    }
+    return swept;
   }
+
+  private dropOldest(): void {
+    let dropped = 0;
+    for (const key of this.windows.keys()) {
+      if (dropped++ === DROP_AT_ONCE) break;
+      this.windows.delete(key);
+    }
+  }
+}
+
+/**
+ * The key a network address is limited by: an IPv4 address as it is, and an
+ * IPv6 address by its /64, the block one subscriber is usually given, so
+ * moving within it does not buy fresh attempts.
+ */
+export function addressKey(address: string): string {
+  const ip = address.replace(/%.*$/, '');
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (mapped) return mapped[1];
+  if (isIP(ip) !== 6) return ip;
+  return `${ipv6Groups(ip).slice(0, 4).join(':')}::/64`;
+}
+
+/** The eight groups of an IPv6 address, in lower case without leading zeros. */
+function ipv6Groups(ip: string): string[] {
+  let text = ip.toLowerCase();
+  // a dotted IPv4 ending is the last two groups
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number);
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = text.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const zeros = tail === undefined ? [] : Array<string>(8 - left.length - right.length).fill('0');
+  return [...left, ...zeros, ...right].map((group) => Number.parseInt(group, 16).toString(16));
 }

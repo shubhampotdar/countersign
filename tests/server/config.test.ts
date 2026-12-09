@@ -23,7 +23,7 @@ describe('configuration', () => {
       databaseFile: path.resolve(CWD, 'data', 'countersign.db'),
       blobDir: path.resolve(CWD, 'data', 'blobs'),
       port: 4300,
-      host: undefined,
+      host: '127.0.0.1',
       logLevel: 'info',
       webDir: path.resolve(CWD, 'dist/web'),
       maxUploadBytes: 100 * 1024 * 1024,
@@ -57,9 +57,23 @@ describe('configuration', () => {
     expect(() => loadConfig({ COUNTERSIGN_BASE_URL: 'countersign.example.com' }, CWD)).toThrow(
       'COUNTERSIGN_BASE_URL must be a web address starting with http:// or https://.',
     );
-    expect(() => loadConfig({ COUNTERSIGN_BASE_URL: 'https://a.example/?x=1' }, CWD)).toThrow(
-      'COUNTERSIGN_BASE_URL must not have a query or a #.',
-    );
+    // kept as the origin a browser sends: scheme and host in lower case, no default port
+    for (const [value, origin] of [
+      ['HTTPS://Countersign.Example.com', 'https://countersign.example.com'],
+      ['https://countersign.example.com:443/', 'https://countersign.example.com'],
+      ['http://intranet:80', 'http://intranet'],
+      ['http://intranet:8080/', 'http://intranet:8080'],
+    ])
+      expect(loadConfig({ COUNTERSIGN_BASE_URL: value }, CWD).baseUrl, value).toBe(origin);
+    for (const value of [
+      'https://a.example/?x=1',
+      'https://a.example/#top',
+      'https://example.com/countersign/',
+      'https://ada:secret@a.example',
+    ])
+      expect(() => loadConfig({ COUNTERSIGN_BASE_URL: value }, CWD), value).toThrow(
+        'COUNTERSIGN_BASE_URL must be the address alone, such as https://countersign.example.com, with no path, query, # or password; serving Countersign under a path is not supported.',
+      );
     expect(() => loadConfig({ COUNTERSIGN_DEMO: 'yes' }, CWD)).toThrow(
       'COUNTERSIGN_DEMO must be true or false.',
     );

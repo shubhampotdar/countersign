@@ -5,9 +5,16 @@
  * ones that conflict with later changes on Main). It can also write the sample
  * files in examples/ for the "download, edit in Excel, upload" walkthrough.
  *
+ * The database is marked as the demo's for life (D9): demo mode opens nothing else, and a
+ * real instance never opens it. For working on sign-in and administration with the same
+ * story, `--real` makes a real instance instead: the five people are accounts with random
+ * passwords, printed once (Sarah is the administrator), and the stamp key is the
+ * instance's own.
+ *
  *   npm run seed                          (only if no database exists yet)
  *   npm run reset                         (wipe data/ and seed again)
  *   npm run reset -- --write-examples     (and write examples/ again)
+ *   COUNTERSIGN_DATA=data-real npm run seed -- --real
  *
  * Every run writes the same bytes (see lib/story-clock.ts), so the version stamps
  * in the committed examples/ match any freshly seeded database. examples/ only
@@ -16,10 +23,13 @@
  *   seed-harbor-way.ts      the Harbor Way deal model and office lease
  *   seed-portfolio.ts       the Bayview portfolio model, its purchase agreement, and the Fund II budget
  */
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { applyEdits, applyParagraphEdits, parseDocx } from '../src/engine';
 import { loadConfig } from '../src/server/config';
+import { Db } from '../src/server/db';
+import { makeDemoDatabase } from '../src/server/demo/data';
 import { sampleEditDocx, sampleEditXlsx } from '../src/server/demo/sample-edits';
 import { createLogger } from '../src/server/log';
 import { openServices, type Services } from '../src/server/services';
@@ -30,11 +40,13 @@ import { seedHarborWay, type HarborWay } from './seed-harbor-way';
 import { StoryClock } from './lib/story-clock';
 import { seedPortfolio } from './seed-portfolio';
 
-/** Not a secret: the demo's data is public, and so is the key its sample files are stamped with. */
-const DEMO_STAMP_KEY = 'Y291bnRlcnNpZ24gZGVtbyBzdGFtcHMsIG5vdCBhIHNlY3JldA==';
-
 const force = process.argv.includes('--force');
 const writeExamples = process.argv.includes('--write-examples');
+const real = process.argv.includes('--real');
+if (real && writeExamples) {
+  console.error('The sample files are stamped with the demo’s key: write them from the demo seed.');
+  process.exit(2);
+}
 const EXAMPLES_DIR = path.resolve(process.cwd(), 'examples');
 const config = loadConfig();
 if (existsSync(config.databaseFile) && !force) {
@@ -48,10 +60,13 @@ if (existsSync(config.databaseFile) && !force) {
 if (force) rmSync(config.dataDir, { recursive: true, force: true });
 mkdirSync(config.dataDir, { recursive: true });
 
-const services = openServices(config, createLogger('warn'));
+// the demo's own database, marked before anything is in it and with the demo's public stamp key,
+// so examples/ verify against any seeded demo; or, with --real, an unmarked one with its own key
+const fresh = Db.open(config.databaseFile);
+if (!real) makeDemoDatabase(fresh);
+fresh.close();
+const services = openServices({ ...config, demo: !real }, createLogger('warn'));
 const { db } = services;
-// the demo's stamp key is public and fixed, so examples/ verify against any seeded database
-db.instanceKeys.preset('stamp-hmac', DEMO_STAMP_KEY);
 
 // every record and every file is stamped with the time the story says it happened, not the
 // time of seeding
@@ -60,8 +75,8 @@ clock.pin();
 const at = (iso: string): void => clock.at(iso);
 
 // id, name, title, team, initials, avatar colour; each has an address at example.com (reserved for
-// examples, so no mail ever reaches anyone) and no password: in demo mode a visitor becomes one of
-// them from the menu, and `countersign user reset-password` gives one a password outside it
+// examples, so no mail ever reaches anyone). In the demo they are its sample people, with no
+// password: a visitor becomes one from the menu. With --real each is an account.
 const PEOPLE: Array<[string, string, string, string, string, string]> = [
   ['priya', 'Priya Raman', 'Analyst', 'Acquisitions', 'PR', '#2563eb'],
   ['marcus', 'Marcus Chen', 'Associate', 'Acquisitions', 'MC', '#0d9488'],
@@ -69,9 +84,22 @@ const PEOPLE: Array<[string, string, string, string, string, string]> = [
   ['david', 'David Okafor', 'General Counsel', 'Legal', 'DO', '#c2410c'],
   ['sarah', 'Sarah Whitfield', 'Managing Partner', 'Investment Committee', 'SW', '#b45309'],
 ];
+/** The administrator of a --real database. */
+const ADMIN = 'sarah';
+const accounts: Array<[email: string, password: string]> = [];
 for (const [id, name, title, team, initials, color] of PEOPLE) {
-  db.users.insert({ id, name, title, team, initials, color });
-  db.users.setEmail(id, `${id}@example.com`);
+  const person = { id, name, title, team, initials, color };
+  const email = `${id}@example.com`;
+  if (real) {
+    const password = randomBytes(12).toString('base64url');
+    const passwordHash = await services.identity.passwords.hash(password);
+    const role = id === ADMIN ? 'admin' : 'member';
+    db.users.insertAccount({ ...person, email, role, passwordHash });
+    accounts.push([email, password]);
+  } else {
+    db.users.insertSample(person);
+    db.users.setEmail(id, email);
+  }
 }
 
 const harborWay = await seedHarborWay(services, at);
@@ -89,8 +117,14 @@ const crCount = sum((id) => db.changeRequests.inWorkspace(id).length);
 const openCount = sum((id) => db.changeRequests.countOpenInWorkspace(id));
 db.close();
 console.log(
-  `Seeded: ${PEOPLE.length} people, ${workspaceCount} workspaces, ${fileCount} files, ${crCount} change requests (${openCount} open).${writeExamples ? ' Sample files in examples/.' : ''}`,
+  `Seeded${real ? ' a real instance' : ' the demo'}: ${PEOPLE.length} people, ${workspaceCount} workspaces, ${fileCount} files, ${crCount} change requests (${openCount} open).${writeExamples ? ' Sample files in examples/.' : ''}`,
 );
+if (real) {
+  console.log(
+    `Sign in as any of them; these passwords are shown only now (${ADMIN}@example.com is the administrator):`,
+  );
+  for (const [email, password] of accounts) console.log(`  ${email.padEnd(22)} ${password}`);
+}
 
 /** The files a presenter downloads, edits or uploads during the demo. */
 async function writeExampleFiles(

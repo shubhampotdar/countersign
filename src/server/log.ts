@@ -67,16 +67,41 @@ export function createLogger(
   };
 }
 
+/** The class an error was made by; its `name` can be set to anything by whoever threw it. */
+function classOf(error: Error): string {
+  const made = (Object.getPrototypeOf(error) as { constructor?: { name?: unknown } } | null)
+    ?.constructor?.name;
+  return typeof made === 'string' && made ? made : 'Error';
+}
+
+/** A frame as V8 writes it: `at fn (/path/file.js:1:2)`, `at node:internal/...`, `at file:///...`. */
+const FRAME = /^at (?:[^()]+ \()?(?:node:|file:\/\/|\/|[A-Za-z]:\\)[^()]*\)?$/;
+
 /**
- * What to log about an error: its type, and its stack without the message
- * line, which can quote whatever the failing code was reading.
+ * The stack frames of an error. The stack starts with the message as it was
+ * when the error was made, which can run over several lines and even contain
+ * lines that look like frames; it is cut off first when it can be found, and
+ * only lines shaped like real frames are kept.
+ */
+function framesOf(error: Error): string {
+  const stack = error.stack ?? '';
+  const header = String(error);
+  const rest = stack.startsWith(header) ? stack.slice(header.length) : stack;
+  return rest
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => FRAME.test(line))
+    .join(' | ');
+}
+
+/**
+ * What to log about an error: the class it was made by and its stack frames,
+ * never its message. An error from the engine or a library it uses (a zip
+ * reader, an XML parser, the formula engine) can quote the file it was
+ * reading, and the log must never hold file contents; the line's own message
+ * and fields say what the server was doing.
  */
 export function errorFields(error: unknown): LogFields {
   if (!(error instanceof Error)) return { errorType: typeof error };
-  const frames = (error.stack ?? '')
-    .split('\n')
-    .filter((line) => line.trimStart().startsWith('at '))
-    .map((line) => line.trim())
-    .join(' | ');
-  return { errorType: error.name, stack: frames };
+  return { errorType: classOf(error), stack: framesOf(error) };
 }

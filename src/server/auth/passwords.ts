@@ -48,6 +48,8 @@ export class Passwords {
   private readonly waiting: Array<() => void> = [];
   /** compared against when there is no account, so a wrong address takes as long as a wrong password */
   private decoy: Promise<string> | undefined;
+  /** how many keys this has derived, for tests that check a sign-in does the same work either way */
+  derivations = 0;
 
   /** `cost` is lowered only by tests; the server always uses PASSWORD_COST. */
   constructor(private readonly cost: ScryptCost = PASSWORD_COST) {}
@@ -78,6 +80,7 @@ export class Passwords {
   private async limited<T>(work: () => Promise<T>): Promise<T> {
     if (this.running >= PARALLEL) await new Promise<void>((resolve) => this.waiting.push(resolve));
     this.running++;
+    this.derivations++;
     try {
       return await work();
     } finally {

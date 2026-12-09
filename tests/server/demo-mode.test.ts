@@ -93,6 +93,36 @@ describe('demo mode', () => {
       ).toBe(404);
   });
 
+  it('never becomes someone the seed did not make, even without a password', async () => {
+    // an administrator made by `countersign user create --admin`, whose link is unused
+    services.db.users.insertAccount({
+      id: 'pending',
+      name: 'Pending Admin',
+      title: '',
+      team: '',
+      initials: 'PA',
+      color: '#000',
+      email: 'pending@example.com',
+      role: 'admin',
+      passwordHash: null,
+    });
+    services.db.users.insert({
+      id: 'plain',
+      name: 'Plain',
+      title: '',
+      team: '',
+      initials: 'P',
+      color: '#000',
+    });
+    const visitor = new ApiClient(server);
+    for (const userId of ['pending', 'plain'])
+      expect(
+        (await visitor.call('POST', '/demo/sign-in', { json: { userId } })).status,
+        userId,
+      ).toBe(404);
+    expect(services.db.users.firstSample()?.id).toBe('priya');
+  });
+
   it('turns off accounts, passwords, invitations, tokens and session lists', async () => {
     const visitor = await new ApiClient(server).demoSignIn('marcus');
     const refused: Array<[string, string, unknown?]> = [

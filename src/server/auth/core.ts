@@ -25,11 +25,20 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
   const make = (max: number, minutes: number, what: string): RateLimit =>
     new RateLimit(max, minutes * MINUTE, what, now);
   return {
+    // failures only: a success takes its attempt back. Ten per account from one address, so a
+    // stranger cannot lock the owner out from theirs; a hundred per account from everywhere,
+    // a ceiling only many addresses together can reach
     signInByAddress: make(30, 15, 'Too many sign-in attempts from this network address'),
-    signInByAccount: make(10, 15, 'Too many sign-in attempts for this account'),
+    signInByAccountAndAddress: make(
+      10,
+      15,
+      'Too many sign-in attempts for this account from this network address',
+    ),
+    signInByAccount: make(100, 15, 'Too many sign-in attempts for this account'),
     setup: make(10, 15, 'Too many attempts'),
     password: make(10, 15, 'Too many password attempts'),
     resetLinks: make(20, 15, 'Too many attempts with password-reset links'),
+    resetRequests: make(20, 15, 'Too many requests for a password-reset link'),
     invitationLinks: make(30, 15, 'Too many attempts with invitation links'),
     invite: make(50, 60, 'Too many invitations sent'),
     demoSignIn: make(120, 1, 'Too many changes of person'),
@@ -38,10 +47,12 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
 
 export type LimitName =
   | 'signInByAddress'
+  | 'signInByAccountAndAddress'
   | 'signInByAccount'
   | 'setup'
   | 'password'
   | 'resetLinks'
+  | 'resetRequests'
   | 'invitationLinks'
   | 'invite'
   | 'demoSignIn';
