@@ -1,0 +1,18 @@
+{
+  // The engine on its own: its source and tests, plus the workbook and document builders that
+  // its tests share with the seed (scripts/lib, scripts/seed-files.ts), which import only the
+  // engine. "composite" fails the check (TS6307) when a file here imports one not listed, which
+  // proves the engine imports nothing from src/server, src/web or src/shared.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsc/engine.tsbuildinfo"
+  },
+  "include": [
+    "src/engine",
+    "tests/engine",
+    "tests/helpers.ts",
+    "scripts/lib",
+    "scripts/seed-files.ts"
+  ]
+}

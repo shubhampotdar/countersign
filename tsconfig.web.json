@@ -1,0 +1,12 @@
+{
+  // The web app: src/web with src/shared and the engine code it runs in the browser, and the web
+  // tests. "composite" fails the check when a file here imports one not listed, which proves the
+  // web app imports nothing from src/server. That it uses only the engine's browser entry
+  // (src/engine/browser.ts) is enforced by the linter (.oxlintrc.json).
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsc/web.tsbuildinfo"
+  },
+  "include": ["src/web", "src/shared", "src/engine", "tests/web", "tests/helpers.ts"]
+}

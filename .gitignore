@@ -4,11 +4,14 @@ dist/
 dist-e2e/
 coverage/
 
-# The demo database and file store; `npm run reset` in poc/ makes it again
-poc/data/
-poc/data.backup-*/
+# The demo database and file store; `npm run reset` makes them again
+/data/
+/data.backup-*/
 
-# Local deployment state
+# Written by `npm run e2e`: each run's screenshots and log of passed checks
+/test-results/
+
+# Local deployment state: the link to the Vercel project and the prebuilt output
 .vercel/
 
 # Secrets and machine-specific settings

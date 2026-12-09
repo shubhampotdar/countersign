@@ -38,7 +38,7 @@ Every change is classified, and the list filters down to any one kind.
 
 A formula filled across 120 monthly columns and then rewritten is one entry in the list, not 120.
 
-![A rent formula rewritten across 120 months, shown as one entry: the run outlined in the grid, the formula before and after](poc/docs/images/formula-run.png)
+![A rent formula rewritten across 120 months, shown as one entry: the run outlined in the grid, the formula before and after](docs/images/formula-run.png)
 
 ### Structure without the noise
 
@@ -62,7 +62,7 @@ Paragraphs are aligned first and changed paragraphs are compared word by word. A
 
 An approval records the SHA-256 of the file that was approved. Upload a new version and earlier approvals are dismissed. A workspace can require a named senior approver when an output moves by more than a set amount, and checks can block a merge: a formula typed over with a number, a new formula error, a balance check that no longer equals zero.
 
-![A change request: what it does to the key outputs, the checks, and who has to approve](poc/docs/images/change-request.png)
+![A change request: what it does to the key outputs, the checks, and who has to approve](docs/images/change-request.png)
 
 ### Conflicts decided on screen
 
@@ -75,12 +75,12 @@ If Main moved while a draft was open, both sets of changes are merged cell by ce
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="poc/docs/images/merged-and-verified.png" alt="A merged change request: which writer was used and what the self-check confirmed from each side">
+      <img src="docs/images/merged-and-verified.png" alt="A merged change request: which writer was used and what the self-check confirmed from each side">
       <br>
       <b>Self-check.</b> The merged file is written, read back from its bytes and compared with both sides. If anything was lost or invented, the merge is refused and Main does not move.
     </td>
     <td width="50%" valign="top">
-      <img src="poc/docs/images/evidence-pack.png" alt="The evidence pack of a merged change request">
+      <img src="docs/images/evidence-pack.png" alt="The evidence pack of a merged change request">
       <br>
       <b>Evidence pack.</b> One page per change request: every file by hash, every change, who approved which exact version, the checks, each conflict and its decision. Also served as JSON.
     </td>
@@ -95,7 +95,7 @@ Files get emailed to lenders and counterparties and come back edited. Every down
 
 ## How it works
 
-The engine is about 8,000 lines of TypeScript in [`poc/src/engine`](poc/src/engine) with no dependency on the server or the web app. The alignment, the formula rewriting, the classification, the tracing, the merge and the writer are this project's own code; libraries are used to read and write the file formats and to recalculate.
+The engine is about 8,000 lines of TypeScript in [`src/engine`](src/engine) with no dependency on the server or the web app. The alignment, the formula rewriting, the classification, the tracing, the merge and the writer are this project's own code; libraries are used to read and write the file formats and to recalculate.
 
 ![The ten steps: parse, align, rewrite, classify, group and trace to compare two versions; then three-way merge, recalculate, write and self-check to merge](docs/media/pipeline.svg)
 
@@ -112,13 +112,13 @@ Before any cell is compared, the engine decides which row of the old sheet is wh
 
 What is left unpaired is an insertion or a deletion. Sheets are matched by name, then by content, so a renamed sheet is recognised as renamed.
 
-Code: [`common/align.ts`](poc/src/engine/common/align.ts), [`xlsx/align.ts`](poc/src/engine/xlsx/align.ts)
+Code: [`common/align.ts`](src/engine/common/align.ts), [`xlsx/align.ts`](src/engine/xlsx/align.ts)
 
 ### 2. Formulas compared the way Excel moves them
 
 When a row is inserted, Excel rewrites every reference that points past it. So before an old formula is compared with a new one, the old formula is rewritten through the alignment: `=SUM(K5:K53)` becomes `=SUM(K5:K54)` if a row was inserted inside the range, a reference to a deleted cell becomes `#REF!`, and a reference to a renamed sheet takes the new name. Only if the rewritten formula still differs is it a formula change.
 
-Code: [`xlsx/formula.ts`](poc/src/engine/xlsx/formula.ts)
+Code: [`xlsx/formula.ts`](src/engine/xlsx/formula.ts)
 
 ### 3. Causes and effects
 
@@ -142,7 +142,7 @@ before  ='Rent Roll'!$J$54/12*(1+Assumptions!$B$24)^(B$4-1)
 after   ='Rent Roll'!$J$54/12*INDEX('Annual CF'!$B$6:$K$6,1,B$4)
 ```
 
-Code: [`xlsx/classify.ts`](poc/src/engine/xlsx/classify.ts), [`xlsx/runs.ts`](poc/src/engine/xlsx/runs.ts)
+Code: [`xlsx/classify.ts`](src/engine/xlsx/classify.ts), [`xlsx/runs.ts`](src/engine/xlsx/runs.ts)
 
 ### 4. Tracing an output to its drivers
 
@@ -150,7 +150,7 @@ A key output is recorded by position and followed through every later version wi
 
 In the request above, levered IRR moves from 11.0% to 11.6% (+58 bps), and the drivers are the 120-month formula run and two rows inserted on the sheet it reads. Tracing stops at references built at run time (`INDIRECT`, `OFFSET`), whole-column references, other workbooks and defined names. An output that moved with no driver found is shown as moved and unexplained, not with a guess.
 
-Code: [`xlsx/trace.ts`](poc/src/engine/xlsx/trace.ts), [`xlsx/deps.ts`](poc/src/engine/xlsx/deps.ts)
+Code: [`xlsx/trace.ts`](src/engine/xlsx/trace.ts), [`xlsx/deps.ts`](src/engine/xlsx/deps.ts)
 
 ### 5. Three-way merge
 
@@ -164,7 +164,7 @@ A merge diffs base to Main and base to the draft with everything above, then com
 
 Conflicts compare formulas, not values. In the example, both sides rewrote the loan sizing formula and both versions evaluate to $50,700,000, which a value comparison would have merged silently. A formula from one side that refers to cells the other side deleted is also raised, not written as `#REF!`. After the cell merge, every formula is recalculated, because a merged workbook can hold a combination of inputs that neither side ever calculated.
 
-Code: [`xlsx/merge.ts`](poc/src/engine/xlsx/merge.ts), [`xlsx/merge-axis.ts`](poc/src/engine/xlsx/merge-axis.ts), [`xlsx/merge-cells.ts`](poc/src/engine/xlsx/merge-cells.ts), [`xlsx/recalc.ts`](poc/src/engine/xlsx/recalc.ts)
+Code: [`xlsx/merge.ts`](src/engine/xlsx/merge.ts), [`xlsx/merge-axis.ts`](src/engine/xlsx/merge-axis.ts), [`xlsx/merge-cells.ts`](src/engine/xlsx/merge-cells.ts), [`xlsx/recalc.ts`](src/engine/xlsx/recalc.ts)
 
 ### 6. Patch, do not regenerate
 
@@ -172,7 +172,7 @@ Every library that writes `.xlsx` from scratch drops something: charts, pivot ta
 
 When it cannot do that safely, it falls back to a rebuild with ExcelJS, which can lose charts and pivot tables, and the change request page says so before anyone merges.
 
-Code: [`xlsx/patch.ts`](poc/src/engine/xlsx/patch.ts), [`xlsx/rebuild.ts`](poc/src/engine/xlsx/rebuild.ts)
+Code: [`xlsx/patch.ts`](src/engine/xlsx/patch.ts), [`xlsx/rebuild.ts`](src/engine/xlsx/rebuild.ts)
 
 ### 7. Do not trust the merge
 
@@ -180,15 +180,15 @@ Before Main moves, the written bytes are parsed again and diffed against each si
 
 The self-check uses the same diff as everything else, so it cannot catch a mistake the diff itself makes. It does catch writer mistakes, which is what it is for.
 
-Code: [`xlsx/selfcheck.ts`](poc/src/engine/xlsx/selfcheck.ts)
+Code: [`xlsx/selfcheck.ts`](src/engine/xlsx/selfcheck.ts)
 
 ### Documents
 
 Word splits a paragraph into runs unpredictably on every save, so the document engine never compares XML. It reads the body into paragraphs and tables, aligns them with the same two-pass alignment as rows, and diffs changed paragraphs word by word, where a token is a whole word with its punctuation: _(3%)_ to _(3.5%)_ reads as one replaced word, the way a lawyer marks it up. Deleted and inserted paragraphs of eight words or more whose words overlap by 60% are paired as a move. The merge is paragraph by paragraph, and the merged file is rebuilt from the original paragraph XML of whichever side each paragraph came from, so numbering and styles survive.
 
-Code: [`poc/src/engine/docx`](poc/src/engine/docx)
+Code: [`src/engine/docx`](src/engine/docx)
 
-The full explanation, with every threshold and the places where it is approximate or wrong, is in [how the diff works](poc/docs/how-the-diff-works.md).
+The full explanation, with every threshold and the places where it is approximate or wrong, is in [how the diff works](docs/how-the-diff-works.md).
 
 ## Architecture
 
@@ -226,36 +226,40 @@ The dependency rule is one-way: the server and the web app import the engine, an
 
 **Because every cache key is a content hash, nothing is ever stale.** Parsing the largest demo workbook (12 sheets, 4,622 cells) takes 25 to 50 ms on a laptop and diffing two versions about 180 ms. Parsed models, alignments, diffs and merge results are cached by the hashes of their inputs, so a page that needs the same three models several times parses each once.
 
-More in [architecture](poc/docs/architecture.md): the data model, the request lifecycle from upload to merge, storage, the API and the evidence pack.
+More in [architecture](docs/architecture.md): the data model, the request lifecycle from upload to merge, storage, the API and the evidence pack.
 
 ### The code
 
-| Area                           | Files | Lines  | What is there                                                       |
-| ------------------------------ | ----- | ------ | ------------------------------------------------------------------- |
-| [`src/engine`](poc/src/engine) | 48    | 8,200  | Parse, align, diff, trace, merge, write, self-check, checks         |
-| [`src/server`](poc/src/server) | 37    | 4,900  | API, the workflow rules, storage and check adapters                 |
-| [`src/web`](poc/src/web)       | 48    | 10,200 | Pages, the sheet grid, the redline, conflict resolution             |
-| [`tests`](poc/tests)           | 16    | 2,700  | Engines, writer fidelity, tracing, workflow rules, API input checks |
-| [`scripts`](poc/scripts)       | 38    | 7,300  | The seeded demo models and documents, and the browser suite         |
+| Area                       | Files | Lines  | What is there                                                       |
+| -------------------------- | ----- | ------ | ------------------------------------------------------------------- |
+| [`src/engine`](src/engine) | 48    | 8,200  | Parse, align, diff, trace, merge, write, self-check, checks         |
+| [`src/server`](src/server) | 37    | 4,900  | API, the workflow rules, storage and check adapters                 |
+| [`src/web`](src/web)       | 48    | 10,200 | Pages, the sheet grid, the redline, conflict resolution             |
+| [`tests`](tests)           | 16    | 2,700  | Engines, writer fidelity, tracing, workflow rules, API input checks |
+| [`scripts`](scripts)       | 38    | 7,300  | The seeded demo models and documents, and the browser suite         |
 
 No `any`, no non-null assertions and no lint findings. The unit tests include the patch writer's fidelity (untouched package parts stay byte for byte identical) and every kind of change on the 12-sheet model. The browser suite drives the whole workflow in Chrome, including merges with conflicts, and reads every merged file back.
 
 ## Repository layout
 
-| Path                         | What is there                                                                                                              |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| [`poc/`](poc/)               | The application. Start with its [README](poc/README.md), which has a tour of the demo with a link for each kind of change. |
-| [`research/`](research/)     | Four reports: the market, the first use case, the technical approach, and why this product does not already exist.         |
-| [`video/`](video/)           | The pipeline that produced the explainer video by driving the real app in a browser.                                       |
-| [`docs/media/`](docs/media/) | The diagrams and recordings on this page.                                                                                  |
-| [`PLAN.md`](PLAN.md)         | The product plan as it stood after the first three reports.                                                                |
+| Path                               | What is there                                                                                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`src/`](src/)                     | The application: the file engine, the server and the web app.                                                                                                                   |
+| [`tests/`](tests/)                 | Unit and integration tests, one folder per area of `src/`.                                                                                                                      |
+| [`scripts/`](scripts/)             | The seeded demo, the browser suite and developer tools.                                                                                                                         |
+| [`examples/`](examples/)           | Sample workbooks and documents to upload to the demo.                                                                                                                           |
+| [`docs/`](docs/)                   | Start with [development](docs/development.md), which has a tour of the demo with a link for each kind of change; then the architecture, how the diff works and the limitations. |
+| [`deploy/vercel/`](deploy/vercel/) | The build of the hosted demo.                                                                                                                                                   |
+| [`docs/research/`](docs/research/) | Four reports: the market, the first use case, the technical approach, and why this product does not already exist.                                                              |
+| [`video/`](video/)                 | The pipeline that produced the explainer video by driving the real app in a browser.                                                                                            |
+| [`docs/media/`](docs/media/)       | The diagrams and recordings on this page.                                                                                                                                       |
+| [`PLAN.md`](PLAN.md)               | The product plan as it stood after the first three reports.                                                                                                                     |
 
 ## Run it
 
 Requires Node.js 22.13 or newer. There are no native build steps, API keys or external services.
 
 ```bash
-cd poc
 npm install
 npm start
 ```
@@ -269,7 +273,7 @@ npm run e2e     # the whole workflow in a local Chrome: 83 checks
 
 ## What the research found
 
-The idea looks obvious, so the last report asks why it does not already exist. The short version: it has been tried many times. Merge for Excel has been on sale for a decade and stayed small, because people arrange their work so they never need it: one person holds the file and others take turns. What people feel is the lack of review, and that is served cheaply enough today (a redline tool, two slides flipped back and forth) that nobody has paid for more. The thing that may change it is AI agents editing these files, since an agent working on a copy is exactly the parallel editor that people avoided being. The reports are in [`research/`](research/), each with its sources and a list of what could not be verified.
+The idea looks obvious, so the last report asks why it does not already exist. The short version: it has been tried many times. Merge for Excel has been on sale for a decade and stayed small, because people arrange their work so they never need it: one person holds the file and others take turns. What people feel is the lack of review, and that is served cheaply enough today (a redline tool, two slides flipped back and forth) that nobody has paid for more. The thing that may change it is AI agents editing these files, since an agent working on a copy is exactly the parallel editor that people avoided being. The reports are in [`docs/research/`](docs/research/), each with its sources and a list of what could not be verified.
 
 ## Status and limits
 
@@ -282,7 +286,7 @@ This is a proof of concept, and it is honest about what that means:
 - **One process, one SQLite file.** Storage and check execution sit behind interfaces, but only the local implementations exist.
 - Charts, pivot tables, defined names and cell comments are not compared. Documents merge paragraph by paragraph, not word by word.
 
-The complete list is in [limitations](poc/docs/limitations.md).
+The complete list is in [limitations](docs/limitations.md).
 
 ## How this was built
 

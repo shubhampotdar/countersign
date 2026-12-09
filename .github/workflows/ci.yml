@@ -1,5 +1,5 @@
-# Typecheck, lint, format check, unit tests and build of the app in poc/.
-# The browser suite (npm run e2e) is not run here; see poc/README.md, "Testing".
+# Typecheck (all of it, then each area on its own), lint, format check, unit tests and build.
+# The browser suite (npm run e2e) is not run here; see docs/development.md, "Testing".
 name: CI
 
 on:
@@ -18,17 +18,13 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: poc
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version-file: poc/.nvmrc
+          node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: poc/package-lock.json
 
       - run: npm ci
 

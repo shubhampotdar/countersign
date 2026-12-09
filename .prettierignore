@@ -3,10 +3,13 @@ node_modules/
 dist/
 dist-e2e/
 .vercel/
-poc/data/
-video/work/
+/data/
+/data.backup-*/
 package-lock.json
 
+# The explainer video, a separate project with its own scripts (moving to tools/explainer-video/)
+video/
+
 # Long-form research reports: wide tables that a formatter would only churn
-research/
+docs/research/
 PLAN.md

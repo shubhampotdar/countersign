@@ -1,0 +1,6 @@
+{
+  // Everything: what `npm run typecheck` and editors use. The tsconfig.<area>.json files check
+  // each area on its own and prove what it may import.
+  "extends": "./tsconfig.base.json",
+  "include": ["src", "scripts", "tests", "deploy"]
+}

@@ -1,0 +1,109 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "jsx-a11y", "import", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "env": {
+    "browser": true,
+    "node": true,
+    "es2024": true
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "dist-e2e/**",
+    "data/**",
+    "data.backup-*/**",
+    "test-results/**",
+    ".vercel/**",
+    // the explainer video and the research prototype are separate projects with their own code
+    "video/**",
+    "docs/research/**"
+  ],
+  "rules": {
+    "eqeqeq": ["error", "always", { "null": "ignore" }],
+    "no-unused-vars": [
+      "error",
+      { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_", "caughtErrors": "none" }
+    ],
+    // Express 5 passes a promise rejected by a route handler to the error middleware,
+    // which is what this rule (written for Express 4) asks handlers to do by hand.
+    "oxc/no-async-endpoint-handlers": "off",
+    // The automatic JSX runtime ("jsx": "react-jsx") imports React itself, so files need not.
+    "react/react-in-jsx-scope": "off",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/explicit-module-boundary-types": "error",
+    "typescript/consistent-type-imports": "error",
+    "react-hooks/rules-of-hooks": "error",
+    "react-hooks/exhaustive-deps": "error",
+    "react/button-has-type": "error",
+    "react/jsx-key": "error",
+    "react/no-array-index-key": "error",
+    "jsx-a11y/label-has-associated-control": "error",
+    "import/no-cycle": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/engine/**", "src/shared/**", "src/web/**"],
+      "rules": { "no-console": "error" }
+    },
+    // Import boundaries. tsconfig.<area>.json proves the same for whole areas; these name the
+    // offending import in the editor.
+    {
+      // the engine stands alone: it is used by the server, the web app and the command line
+      "files": ["src/engine/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(server|web|shared)(/|$)",
+                "message": "The engine may not import the server, the web app or src/shared."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // the web app runs in the browser: no server code, and only the engine's browser entry
+      "files": ["src/web/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+server(/|$)",
+                "message": "The web app may not import the server; use the API."
+              },
+              {
+                "group": ["**/engine", "**/engine/**", "!**/engine/browser"],
+                "message": "The web app imports the engine only through src/engine/browser.ts."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/server/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+web(/|$)",
+                "message": "The server may not import the web app."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
