@@ -134,6 +134,15 @@ select {
   color: rgba(255, 255, 255, 0.75);
   font-size: 13.5px;
   min-width: 0;
+  overflow: hidden;
+}
+/* When the bar is too narrow, the current page's name shortens first, then the rest. */
+.crumbs > span {
+  min-width: 0;
+}
+.crumbs > span:last-child {
+  flex-shrink: 100;
+  min-width: 64px;
 }
 .crumbs a {
   color: rgba(255, 255, 255, 0.9);
@@ -144,6 +153,7 @@ select {
 }
 .crumbs .sep {
   opacity: 0.5;
+  flex-shrink: 0;
 }
 .topbar .spacer {
   flex: 1;
@@ -538,6 +548,7 @@ label.field .hint {
 /* ------------------------------------------------------------ user switcher */
 .user-switch {
   position: relative;
+  flex-shrink: 0;
 }
 .user-btn {
   display: flex;
