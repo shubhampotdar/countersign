@@ -18,7 +18,7 @@
     "test-results/**",
     ".vercel/**",
     // the explainer video and the research prototype are separate projects with their own code
-    "video/**",
+    "tools/**",
     "docs/research/**"
   ],
   "rules": {
@@ -102,6 +102,35 @@
               {
                 "regex": "^(\\.\\./)+(server|web|shared)(/|$)",
                 "message": "File commands may import only the engine; operator commands live in src/server/cli.ts."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // the contract and the words shared by the server and the web app run in both: neither
+      // side's code, and the engine only through its browser entry
+      "files": ["src/shared/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.\\./)+(server|web)(/|$)",
+                "message": "src/shared may not import the server or the web app."
+              },
+              {
+                "group": [
+                  "../engine",
+                  "../engine/*",
+                  "!../engine/browser",
+                  "../../engine",
+                  "../../engine/*",
+                  "!../../engine/browser"
+                ],
+                "message": "src/shared imports the engine only through src/engine/browser.ts."
               }
             ]
           }

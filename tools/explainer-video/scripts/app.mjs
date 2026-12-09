@@ -1,13 +1,14 @@
 /**
  * A private, frozen copy of the Countersign app to record against.
  *
- *   node scripts/app.mjs snapshot   copy the app (POC_DIR) into work/app and build its web front end
+ *   node scripts/app.mjs snapshot   copy the app (APP_DIR) into work/app and build its web front end
  *   node scripts/app.mjs seed       wipe work/data and seed the demo data into it
  *   node scripts/app.mjs start      start the copy on VIDEO_PORT (default 4320) and wait until it answers
  *   node scripts/app.mjs stop       stop it
  *
  * Why a copy: the app may be edited while a recording runs, and recording approves and merges change
- * requests, so it needs its own code and its own data. The copy shares the app's node_modules through a
+ * requests, so it needs its own code and its own data. Only what the app needs to seed, build and run is
+ * copied (never this tool, the docs or anyone's data); the copy shares the app's node_modules through a
  * symlink. Everything the recording creates lands in work/data.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -22,21 +23,24 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BASE, POC, PORT, VIDEO, WORK } from './lib/config.mjs';
+import { APP_DIR, BASE, PORT, VIDEO, WORK } from './lib/config.mjs';
 
 export const APP = path.join(WORK, 'app');
 export const DATA = path.join(WORK, 'data');
 const PIDFILE = path.join(WORK, 'server.pid');
 const SERVER_LOG = path.join(WORK, 'server.log');
-/** Not needed to run the app, or large: dependencies, data, builds, screenshots, deploy output. */
-const SNAPSHOT_EXCLUDES = [
-  'node_modules',
-  'data',
-  'data.backup-*',
-  'dist',
-  'dist-e2e',
-  'docs/screenshots',
-  '.vercel',
+/**
+ * What the snapshot copies from the app, as rsync patterns from its root. Everything else is left out:
+ * the app's root also holds this tool (tools/), the docs, its data and build output.
+ */
+const SNAPSHOT_INCLUDES = [
+  '/src/***',
+  '/scripts/***',
+  '/examples/***',
+  '/package.json',
+  '/package-lock.json',
+  '/tsconfig*.json',
+  '/vite.config.ts',
 ];
 const START_TIMEOUT_MS = 40_000;
 const POLL_MS = 500;
@@ -54,21 +58,23 @@ function run(cmd, args, cwd = APP) {
 }
 
 export function snapshot() {
+  rmSync(APP, { recursive: true, force: true }); // a symlink inside is removed, not followed
   mkdirSync(APP, { recursive: true });
-  const excludes = SNAPSHOT_EXCLUDES.flatMap((p) => ['--exclude', p]);
-  run('rsync', ['-a', '--delete', ...excludes, `${POC}/`, `${APP}/`], VIDEO);
-  const nodeModules = path.join(APP, 'node_modules');
-  if (!existsSync(nodeModules)) symlinkSync(path.join(POC, 'node_modules'), nodeModules);
+  const includes = SNAPSHOT_INCLUDES.flatMap((p) => ['--include', p]);
+  run('rsync', ['-a', ...includes, '--exclude', '*', `${APP_DIR}/`, `${APP}/`], VIDEO);
+  symlinkSync(path.join(APP_DIR, 'node_modules'), path.join(APP, 'node_modules'));
   run('npx', ['vite', 'build', '--logLevel', 'warn']);
   writeFileSync(path.join(WORK, 'snapshot.txt'), `${new Date().toISOString()}\n`);
-  console.log(`snapshot of ${path.relative(VIDEO, POC)} in ${path.relative(VIDEO, APP)}`);
+  console.log(`snapshot of ${path.relative(VIDEO, APP_DIR)} in ${path.relative(VIDEO, APP)}`);
 }
 
 export function seed() {
   stop();
   rmSync(DATA, { recursive: true, force: true });
   mkdirSync(DATA, { recursive: true });
-  run('npx', ['tsx', 'scripts/seed.ts', '--force']);
+  // --write-examples rewrites the copy's examples/ from this database, so the files the GIFs upload
+  // always match it. It writes inside work/app only.
+  run('npx', ['tsx', 'scripts/seed.ts', '--force', '--write-examples']);
 }
 
 const answers = async () => {

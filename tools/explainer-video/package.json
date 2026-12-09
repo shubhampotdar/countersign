@@ -16,6 +16,6 @@
     "check": "node scripts/check.mjs",
     "gifs": "node scripts/app.mjs snapshot && node scripts/app.mjs seed && node scripts/app.mjs start && node scripts/prepare.mjs && node scripts/gifs.mjs",
     "inline": "node scripts/inline.mjs",
-    "format": "../poc/node_modules/.bin/prettier --config ../.prettierrc.json --write scripts scene"
+    "format": "../../node_modules/.bin/prettier --config ../../.prettierrc.json --write scripts scene"
   }
 }

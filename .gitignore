@@ -17,12 +17,13 @@ coverage/
 # Secrets and machine-specific settings
 .env
 .env.*
+!.env.example
 .claude/settings.local.json
 .DS_Store
 
-# The explainer video's intermediate files and renders (large; video/scripts makes them again).
+# The explainer video's intermediate files and renders (large; its scripts make them again).
 # The finished video is attached to a GitHub release, not stored in the tree.
-video/work/
-video/out/
+tools/explainer-video/work/
+tools/explainer-video/out/
 *.mp4
 *.wav

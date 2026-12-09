@@ -3,7 +3,7 @@
  * function per GIF, and encodes them with a two-pass palette. No captions or titles: app footage and a
  * drawn pointer only. Each GIF ends with a short cross-fade back to its first frame, so it loops cleanly.
  *
- * Writes ../docs/media/<name>.gif, and a contact sheet of four frames per GIF to work/gif-review/.
+ * Writes the repository's docs/media/<name>.gif, and a contact sheet of four frames per GIF to work/gif-review/.
  *
  *   node scripts/gifs.mjs [name ...]   (needs the copy running and prepared: app.mjs start, prepare.mjs)
  *
@@ -14,10 +14,10 @@ import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  APP_DIR,
   BASE,
   CHROME,
   FFMPEG,
-  VIDEO,
   WORK,
   loadPuppeteer,
   readJson,
@@ -26,13 +26,13 @@ import {
 import { APP } from './app.mjs';
 import { FPS, VIEWPORT, createFrames, preparePage } from './lib/frames.mjs';
 
-const MEDIA = path.resolve(VIDEO, '../docs/media');
+const MEDIA = path.join(APP_DIR, 'docs/media');
 const FRAMES = path.join(WORK, 'gif-frames');
 const REVIEW = path.join(WORK, 'gif-review');
 const PAGE_TIMEOUT_MS = 20_000;
 const SLOW_TIMEOUT_MS = 30_000; // merges recalculate and rewrite whole workbooks
-/** A lease that went out stamped and came back edited; the seed writes it to demo-files. */
-const RETURNED_COPY = path.join(APP, 'demo-files', 'Office Lease - tenant comments.docx');
+/** A lease that went out stamped and came back edited, from the copy's examples/ (see app.mjs seed). */
+const RETURNED_COPY = path.join(APP, 'examples', 'Office Lease - tenant comments.docx');
 const LOOP_FADE_FRAMES = 4; // cross-fade from the last frame back to the first
 const DITHER = 'dither=bayer:bayer_scale=4:diff_mode=rectangle'; // a light ordered dither
 const SIZE_WARNING = 4 * 1024 * 1024;

@@ -1,6 +1,6 @@
 /**
  * Settings shared by every step: where things are, which port the private app copy uses, and which
- * external tools to call. Each setting can be overridden from the environment or from `video/.env`
+ * external tools to call. Each setting can be overridden from the environment or from `.env` in this folder
  * (KEY=value lines, not committed; see `env.example`; a leading ~/ means the home folder). Values already
  * in the environment win.
  */
@@ -17,8 +17,8 @@ export const WORK = path.join(VIDEO, 'work');
 loadDotEnv(path.join(VIDEO, '.env'));
 const env = process.env;
 
-/** The Countersign app the video films. It is copied into work/app and never written to. */
-export const POC = path.resolve(VIDEO, env.POC_DIR ?? '../poc');
+/** The Countersign app the video films: the repository root. It is copied into work/app and never written to. */
+export const APP_DIR = path.resolve(VIDEO, env.APP_DIR ?? '../..');
 
 /**
  * Port of the private copy of the app. The app's own default (4300) is refused: recording approves
@@ -69,7 +69,7 @@ export const OUTPUT = {
 
 /** puppeteer-core comes from the app's own dependencies; this folder has none at run time. */
 export function loadPuppeteer() {
-  const require = createRequire(path.join(POC, 'package.json'));
+  const require = createRequire(path.join(APP_DIR, 'package.json'));
   return require('puppeteer-core');
 }
 
@@ -104,9 +104,9 @@ const runs = (cmd, args) => {
 
 const TOOLS = {
   app: () =>
-    existsSync(path.join(POC, 'package.json')) && existsSync(path.join(POC, 'node_modules'))
+    existsSync(path.join(APP_DIR, 'package.json')) && existsSync(path.join(APP_DIR, 'node_modules'))
       ? null
-      : `The app is not at ${POC}, or its dependencies are not installed. Set POC_DIR, or run npm install there.`,
+      : `The app is not at ${APP_DIR}, or its dependencies are not installed. Set APP_DIR, or run npm install there.`,
   rsync: () =>
     runs('rsync', ['--version']) ? null : 'rsync is not installed (used to copy the app).',
   chrome: () =>
@@ -118,7 +118,7 @@ const TOOLS = {
       loadPuppeteer();
       return null;
     } catch {
-      return `puppeteer-core is not installed in ${POC}/node_modules. Run npm install there.`;
+      return `puppeteer-core is not installed in ${APP_DIR}/node_modules. Run npm install there.`;
     }
   },
   ffmpeg: () =>

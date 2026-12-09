@@ -1,6 +1,6 @@
 # Countersign explainer video
 
-A 6 minute 42 second explainer of the Countersign proof of concept (`../poc`): change requests for Excel
+A 6 minute 42 second explainer of Countersign, the app at this repository's root (`../..`): change requests for Excel
 workbooks and Word documents, reviewed and merged the way software teams handle pull requests.
 
 Every screen in the video is a real screenshot of the app, taken while a script clicked and typed in it.
@@ -43,9 +43,11 @@ the app ──► snapshot, seed ──► prepare ──► capture (Chrome) �
                                                                                          ffmpeg)
 ```
 
-1. **A private copy of the app.** `scripts/app.mjs` copies `../poc` into `work/app`, builds its web front
-   end, seeds fresh demo data into `work/data` and starts it on its own port (4320). Recording approves
-   and merges change requests, so it never runs against anyone else's instance or data.
+1. **A private copy of the app.** `scripts/app.mjs` copies what the app needs to run from the repository
+   root (`src`, `scripts`, `examples`, `package.json`, the lockfile, the TypeScript and Vite configs; never
+   `tools/`, `docs/` or data) into `work/app`, builds its web front end, seeds fresh demo data into
+   `work/data` and starts it on its own port (4320). Recording approves and merges change requests, so it
+   never runs against anyone else's instance or data.
 2. **Examples.** `scripts/prepare.mjs` finds the seeded change requests the video films (by title, since ids
    are not fixed) and adds the one example the seed lacks: a lease change request that removes a
    paragraph. It uses the app's own API, the same call its document editor makes.
@@ -77,7 +79,7 @@ Nothing is downloaded and no outside service is called at any step.
 You need:
 
 - Node.js 22.13 or later.
-- The app in `../poc` with its dependencies installed (`npm install` there). This folder has no
+- The app's dependencies installed (`npm install` at the repository root). This folder has no
   dependencies of its own; it uses the app's `puppeteer-core`.
 - Google Chrome or Chromium.
 - ffmpeg with libx264 (the `loudnorm`, `ebur128` and `drawtext` filters are used).
@@ -118,7 +120,7 @@ Everything intermediate goes to `work/`, which is not committed and can be delet
 npm run gifs
 ```
 
-records the six product GIFs in `../docs/media/` (about two minutes): a fresh copy of the app is
+records the six product GIFs in `../../docs/media/` (about two minutes): a fresh copy of the app is
 seeded first, because two of them merge and upload. Each is 1200x720 at 12 fps, recorded at that
 viewport so the app's text is at its real size, with a drawn pointer and no captions, and ends with a
 short fade back to its first frame so it loops. `node scripts/gifs.mjs diff-tour` records one; four-frame
@@ -134,11 +136,11 @@ player (720p, 15 fps, mono speech audio, two-pass H.264). It is not committed.
 
 ### Settings
 
-Set these in the environment or in `video/.env` (not committed; copy `env.example`).
+Set these in the environment or in `.env` in this folder (not committed; copy `env.example`).
 
 | Variable         | Default                                           | Meaning                                                        |
 | ---------------- | ------------------------------------------------- | -------------------------------------------------------------- |
-| `POC_DIR`        | `../poc`                                          | the app to film                                                |
+| `APP_DIR`        | `../..` (the repository root)                     | the app to film                                                |
 | `VIDEO_PORT`     | `4320`                                            | port for the private copy; 4300, the app's default, is refused |
 | `CHROME_PATH`    | the usual install path on macOS, Linux or Windows | Chrome or Chromium binary                                      |
 | `FFMPEG`         | `ffmpeg` on `PATH`                                | ffmpeg binary                                                  |

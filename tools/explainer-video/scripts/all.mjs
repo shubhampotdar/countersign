@@ -9,7 +9,7 @@ import {
   KOKORO_NARRATE,
   KOKORO_PYTHON,
   NARRATED,
-  POC,
+  APP_DIR,
   PORT,
   VIDEO,
   VOICE_TIMING,
@@ -44,8 +44,8 @@ ${STEPS.map((s) => `  ${s.id.padEnd(9)} ${s.label}`).join('\n')}
   --no-snapshot    keep the current copy of the app in work/app
   --help           this text
 
-Settings (environment or video/.env; see env.example):
-  POC_DIR         the app to film (now ${path.relative(VIDEO, POC) || '.'})
+Settings (environment or .env; see env.example):
+  APP_DIR         the app to film (now ${path.relative(VIDEO, APP_DIR) || '.'})
   VIDEO_PORT      port for the private copy (now ${PORT})
   CHROME_PATH     Chrome or Chromium binary
   FFMPEG          ffmpeg binary (default: ffmpeg on PATH)

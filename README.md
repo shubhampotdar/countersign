@@ -242,18 +242,18 @@ No `any`, no non-null assertions and no lint findings. The unit tests include th
 
 ## Repository layout
 
-| Path                               | What is there                                                                                                                                                                   |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`src/`](src/)                     | The application: the file engine, the server and the web app.                                                                                                                   |
-| [`tests/`](tests/)                 | Unit and integration tests, one folder per area of `src/`.                                                                                                                      |
-| [`scripts/`](scripts/)             | The seeded demo, the browser suite and developer tools.                                                                                                                         |
-| [`examples/`](examples/)           | Sample workbooks and documents to upload to the demo.                                                                                                                           |
-| [`docs/`](docs/)                   | Start with [development](docs/development.md), which has a tour of the demo with a link for each kind of change; then the architecture, how the diff works and the limitations. |
-| [`deploy/vercel/`](deploy/vercel/) | The build of the hosted demo.                                                                                                                                                   |
-| [`docs/research/`](docs/research/) | Four reports: the market, the first use case, the technical approach, and why this product does not already exist.                                                              |
-| [`video/`](video/)                 | The pipeline that produced the explainer video by driving the real app in a browser.                                                                                            |
-| [`docs/media/`](docs/media/)       | The diagrams and recordings on this page.                                                                                                                                       |
-| [`PLAN.md`](PLAN.md)               | The plan for building version 1.0 out from the proof of concept.                                                                                                                |
+| Path                                               | What is there                                                                                                                                                                   |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`src/`](src/)                                     | The application: the file engine, the server and the web app.                                                                                                                   |
+| [`tests/`](tests/)                                 | Unit and integration tests, one folder per area of `src/`.                                                                                                                      |
+| [`scripts/`](scripts/)                             | The seeded demo, the browser suite and developer tools.                                                                                                                         |
+| [`examples/`](examples/)                           | Sample workbooks and documents to upload to the demo.                                                                                                                           |
+| [`docs/`](docs/)                                   | Start with [development](docs/development.md), which has a tour of the demo with a link for each kind of change; then the architecture, how the diff works and the limitations. |
+| [`deploy/vercel/`](deploy/vercel/)                 | The build of the hosted demo.                                                                                                                                                   |
+| [`docs/research/`](docs/research/)                 | Four reports: the market, the first use case, the technical approach, and why this product does not already exist.                                                              |
+| [`tools/explainer-video/`](tools/explainer-video/) | The pipeline that produced the explainer video and the recordings on this page by driving the real app in a browser.                                                            |
+| [`docs/media/`](docs/media/)                       | The diagrams and recordings on this page.                                                                                                                                       |
+| [`PLAN.md`](PLAN.md)                               | The plan for building version 1.0 out from the proof of concept.                                                                                                                |
 
 ## Run it
 
