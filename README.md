@@ -253,7 +253,7 @@ No `any`, no non-null assertions and no lint findings. The unit tests include th
 | [`docs/research/`](docs/research/) | Four reports: the market, the first use case, the technical approach, and why this product does not already exist.                                                              |
 | [`video/`](video/)                 | The pipeline that produced the explainer video by driving the real app in a browser.                                                                                            |
 | [`docs/media/`](docs/media/)       | The diagrams and recordings on this page.                                                                                                                                       |
-| [`PLAN.md`](PLAN.md)               | The product plan as it stood after the first three reports.                                                                                                                     |
+| [`PLAN.md`](PLAN.md)               | The plan for building version 1.0 out from the proof of concept.                                                                                                                |
 
 ## Run it
 

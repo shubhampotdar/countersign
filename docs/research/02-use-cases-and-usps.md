@@ -1,6 +1,6 @@
 # 02 · Use cases, differentiators and go-to-market for "GitHub for knowledge work"
 
-Report 2 of 4 · written 2026-11-26 · companions: the market-landscape report, `research/03-technical-architecture.md` and `research/03a-poc-recommendations.md`.
+Report 2 of 4 · written 2026-11-26 · companions: the market-landscape report, `docs/research/03-technical-architecture.md` and `docs/research/03a-poc-recommendations.md`.
 
 **How to read this.** A sentence that carries a link is a sourced fact. Everything else is one of two things: industry background I did not re-verify in this session (mostly the "how work moves today" descriptions), or my own reasoning (mappings, scores, prices, recommendations). Each vertical ends with a "Sourced" line so the split stays visible. Nobody was interviewed for this report, so the workflow descriptions are hypotheses to test with customers.
 
@@ -20,7 +20,7 @@ Git words (branch, pull request, merge) are used here for the reader's convenien
 ## Assumptions
 
 1. The product is a web app plus Excel and Word add-ins on top of the two platforms. End users never see git vocabulary.
-2. Cell-level diff and three-way merge of `.xlsx`, and paragraph/word-level for `.docx`, are feasible to the level described in `research/03a-poc-recommendations.md`. I did not re-examine that.
+2. Cell-level diff and three-way merge of `.xlsx`, and paragraph/word-level for `.docx`, are feasible to the level described in `docs/research/03a-poc-recommendations.md`. I did not re-examine that.
 3. First customers are firms of roughly 10 to 500 people that can buy without a year-long security review.
 4. Both platforms are available on favourable terms and their roadmaps can be influenced.
 5. All prices are my estimates anchored on public list prices. No willingness-to-pay interviews exist yet.

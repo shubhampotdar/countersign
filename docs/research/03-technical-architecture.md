@@ -1,6 +1,6 @@
 # Technical architecture: change requests for Excel and Word files
 
-Research report 03, dated 2026-11-26. Scope: the technical foundations for diffing, three-way merging and conflict resolution of `.xlsx` and `.docx` files, and the system around them (version store, integration surfaces, checks, security), built on Space (spacefs.com) for storage and boat (boat.dev) for compute. The builder-facing short version is `research/03a-poc-recommendations.md`.
+Research report 03, dated 2026-11-26. Scope: the technical foundations for diffing, three-way merging and conflict resolution of `.xlsx` and `.docx` files, and the system around them (version store, integration surfaces, checks, security), built on Space (spacefs.com) for storage and boat (boat.dev) for compute. The builder-facing short version is `docs/research/03a-poc-recommendations.md`.
 
 How to read the evidence: a link means the claim was read from that page during this research, by me or by a research agent working for this session. "Tested" means the code was run here; Appendix A lists every test. Appendix B lists what could not be verified. Effort estimates and design recommendations are judgement.
 
@@ -162,7 +162,7 @@ One gap in all of this work: R1C1 neutralises the movement of the formula's own 
 **What this means.** Among everything verified, nothing combines a review workflow with content merge. xltrail has the pull-request comment and explicitly cannot merge. xlCompare can merge but is a Windows GUI tool. xlgit is the first open-source merge driver for workbook cells and is two months old. Several adjacent products (Equals, Rows, Quadratic, Coda, Macabacus, Datarails, Vena, Arixcel) were not researched here; the market-landscape report covers that ground.
 ### 2.2 Recommended diff algorithm
 
-The algorithm below was prototyped during this research (about 120 lines of JavaScript on `@borgar/fx` and jsdiff; code in `research/technical-architecture-prototype/`). On a 12-month toy P&L with a row inserted, a column inserted, two inputs changed, one formula changed and a growth assumption changed, it reported exactly: 1 inserted row, 1 inserted column, 2 input changes, 1 formula change, 9 auto-adjusted formulas and 73 recalculated-only cells, with no false formula changes.
+The algorithm below was prototyped during this research (about 120 lines of JavaScript on `@borgar/fx` and jsdiff; code in `docs/research/technical-architecture-prototype/`). On a 12-month toy P&L with a row inserted, a column inserted, two inputs changed, one formula changed and a growth assumption changed, it reported exactly: 1 inserted row, 1 inserted column, 2 input changes, 1 formula change, 9 auto-adjusted formulas and 73 recalculated-only cells, with no false formula changes.
 
 **Step 0: a resolved cell model.** Per sheet, a sparse map from (row, column) to `{formula?, value, styleKey}`. Resolve shared strings to text, expand shared formulas to each cell, and resolve the style index to a hash of the actual font, fill, border, number format and alignment. Indices are not comparable across saves (1.1).
 
@@ -222,7 +222,7 @@ Two properties of spreadsheets make this harder than merging text:
 
 ### 3.2 Merge procedure
 
-Prototyped and tested (code in `research/technical-architecture-prototype/`). Merging "ours changed an input and a formula" with "theirs inserted a row, inserted a column and changed an assumption" produced formulas, constants and recalculated values identical to applying all edits in sequence, and the conflict cases below were detected.
+Prototyped and tested (code in `docs/research/technical-architecture-prototype/`). Merging "ours changed an input and a formula" with "theirs inserted a row, inserted a column and changed an assumption" produced formulas, constants and recalculated values identical to applying all edits in sequence, and the conflict cases below were detected.
 
 1. **Diff twice.** B→O and B→T, each with its row, column and sheet alignment (section 2).
 2. **Assign identities.** Every base row and column gets an id; rows and columns inserted by a side get fresh ids. Each side is now a sequence of ids per sheet.
@@ -825,7 +825,7 @@ Principles:
 | Commercial document comparers (Aspose, Litera, Draftable) | **Do not buy** for the MVP | Two-way only; none merges |
 ## Appendix A: what was run
 
-All on 2026-11-26, Node 22.23, macOS. Code for the first two rows is in `research/technical-architecture-prototype/`.
+All on 2026-11-26, Node 22.23, macOS. Code for the first two rows is in `docs/research/technical-architecture-prototype/`.
 
 | Test | Packages | Result |
 |---|---|---|

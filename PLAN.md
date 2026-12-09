@@ -1,155 +1,237 @@
-# Countersign: consolidated plan
+# Countersign 1.0: build plan
 
-"GitHub for knowledge work": change requests, review, sign-off, merge and conflict resolution for Excel models and Word documents. Written 2026-11-26 from three research reports and a working proof of concept. "Countersign" is a placeholder name.
+This is the plan for turning the proof of concept into a product a team can install and rely on. It replaces the earlier strategy plan, which now lives in `docs/research/product-strategy.md`.
 
-> **Read this with the fourth report.** This plan is a snapshot from 26 November 2026. A later piece of research, [why this does not exist yet](research/04-why-this-does-not-exist-yet.md), found products the first survey missed and revises the verdict in section 1: merge has been on sale for a decade and stayed small, so the open question is review, not merge. The proof of concept has also moved on since section 4 was written; [its README](poc/README.md) is current.
+Written 10 December 2026. When 1.0 ships, what was built moves to `CHANGELOG.md`, what was left out moves to `docs/roadmap.md`, and this file is deleted.
 
-Sources: [market landscape](research/01-market-landscape.md), [use cases and USPs](research/02-use-cases-and-usps.md), [technical architecture](research/03-technical-architecture.md), [builder's short version](research/03a-poc-recommendations.md), and the [POC](poc/README.md). Claims about the outside world below come from those reports, which link their own sources; I did not re-verify them.
+## 1. What 1.0 is
 
-## 1. The verdict
+A self-hosted web application and a command line. A team installs it with Docker or Node, signs in, keeps workbooks and documents in workspaces, and changes them through drafts and change requests that are reviewed, approved and merged. The diff and merge engine already exists and stays the centre of it. What the proof of concept lacks is everything around the engine that makes software safe to put real files in:
 
-Build it, with three changes to the original framing.
+- people can sign in, and can only do what their role allows;
+- the database upgrades in place, and can be backed up and restored;
+- a hostile or oversized file cannot take the server down;
+- heavy work does not block other users;
+- an operator can configure, deploy, monitor and upgrade it from documentation alone;
+- other tools can talk to it (API tokens, webhooks, external checks, a command line, Git drivers).
 
-1. **The gap is real.** No product combines an isolated draft, a semantic diff, an approval bound to that diff, an ancestor-aware merge and checks on native `.xlsx` or `.docx` for non-coders. The oldest vendor (xltrail) says it cannot merge Excel content. The closest competitor (SheetDelta) is in closed beta and SharePoint-only.
-2. **Do not sell it as "GitHub" or "version control".** That pitch has failed repeatedly (Layer discontinued, Datarails twice, xltrail small after about 13 years). What has sold is review and approval evidence. The product is the same; the pitch is "know exactly what changed since the version your committee approved, and who signed off".
-3. **Merge is plumbing, not the headline.** Non-coders use a branch as a private workspace, a scenario, or a unit to send for review. Merge should stay invisible until two people changed the same cell, and then it must be flawless.
+### Not in 1.0
 
-## 2. What the research did to your starting hunches
+Single sign-on (OIDC, SAML) and two-factor sign-in, more than one server process, PostgreSQL or object storage, live co-editing, Office add-ins and desktop sync, PowerPoint, comparing charts and pivot tables, third-party timestamps on evidence. These go to `docs/roadmap.md`. Nothing in 1.0 may be a stub for them: no unused adapters, no unreachable code.
 
-| Your hunch | What was found | Decision |
-|---|---|---|
-| Goldman removed Claude for non-engineers | Partly true. Bloomberg (2 Nov 2026) reported Goldman limited AI *coding tools* (Claude Code, GitHub's) to engineers and strats; bankers and traders lost them. Nothing says they lost Claude as a chat assistant. The research session read syndicated copies, not the original. | Use the corrected version. It is a better argument: the tools stayed with people whose output already passes through pull requests and were taken from people whose output does not. Give a banker's model a change request and that asymmetry weakens. |
-| AI review inside the pull request, on a fork | Sound, and both platforms supply the pieces: instant zero-copy fork, read-only key, one VM per review with outbound network blocked from outside. | Keep as an add-on. Lead it with containment and the log of exactly what the model saw, not with the model. |
-| (new) | Users cannot see what an AI agent changed in a workbook, and each AI vendor gates only its own agent. | Add a second AI angle: be the vendor-neutral review gate. Agents submit change requests instead of editing live files. |
-| Pipelines of checks on every request | Rated the differentiator Microsoft is least likely to ship. Compute is about $0.0006 for a two-minute check at boat's list price. | Checks are unmetered and sold as vertical check packs (real-estate underwriting, LBO, SOX key spreadsheet, contract hygiene). |
-| Finance, legal and publishing as markets | Real-estate underwriting ranks first as a wedge, PE and private credit second, legal third, large banks fourth (biggest prize, slowest sale). Newsrooms rank near the bottom: review is bundled into their CMS and budgets are shrinking. | Excel first, Word second. Treat editorial as a use of the Word product, not a market. |
-| US bank regulation as a driver | The US model-risk letter SR 11-7 was replaced in April 2026 by SR 26-2, which is non-binding and excludes spreadsheet arithmetic. UK and EU supervisors (PRA, ECB) do ask for four-eyes checks and audit-trailed changes. | The forced buyer is a UK or EU control function or a SOX finance team, reached later and probably through channels. |
+## 2. The bar
 
-## 3. Who it is for and what it does first
+Every change is held to these. A milestone is not done until they hold.
 
-**Wedge:** real-estate investment firms (acquisitions, lending, asset management) and their underwriting models. Reasons: a house template copied per deal, scenario copies, an investment committee approving a specific set of numbers, light IT, many live models. Mid-market PE and private credit follow with the same product. Large banks are the destination.
+1. **Strict TypeScript, no `any`, no non-null assertions without a comment saying why they are safe.** Types describe the domain; a function that can fail says so in its return type or throws a typed error.
+2. **Small modules with one job.** A file that needs a table of contents is two files. No abstraction with a single user. No dead code, no commented-out code, no stubs.
+3. **Deny by default.** A route without a declared permission fails a test. Input is validated at the boundary with a schema, and code behind the boundary trusts its types.
+4. **Tests come with the change.** Every route has an integration test, every permission rule has a row in the role matrix test, every limit has a test that hits it, every bug fix has a test that failed before it.
+5. **Nothing secret in logs, errors or the repository.** No passwords, tokens, file contents or formula text in a log line.
+6. **Measured, not assumed.** Performance claims in the documentation come from a script in the repository that anyone can run.
+7. **Documentation changes with the code.** A new setting is in `docs/configuration.md` and `.env.example` in the same change.
+8. **Few dependencies, each justified.** The list in section 4 is the whole list. Adding one needs a reason written in the milestone report.
+9. **Writing.** Comments say why, not what. User-facing text is plain and specific: what happened and what to do next.
 
-**Killer workflow:** sign-off for investment committee. Two people work on the model at once, each submits a change request showing what changed and what it did to IRR, equity multiple and coverage, checks run, the VP signs off from a browser, and the result is locked as "IC version". Afterwards anyone can ask "what changed since IC?".
+`npm run check` (types, lint, format, tests) passes at every milestone.
 
-**Differentiators, ranked by the research (differentiation times feasibility):**
+## 3. Repository layout
 
-1. Protected official copy with sign-off rules that key off impact ("an IRR move over 50 basis points needs the partner").
-2. Sign-offs bound to content, so an approval goes stale when the approved cells change.
-3. Gated AI reviewer (isolated VM, read-only fork, full log).
-4. Evidence pack: one click produces the change-control record an auditor asks for.
-5. Checks as a gate, sold as check packs.
-6. Owners per sheet, range or clause.
-7. "Who changed this?" for a cell or clause.
-8. External change requests: a copy sent to a lender or counterparty comes back by email and becomes a change request against exactly what was sent.
-9. Named locked versions and "what changed since".
-10. Scenario branches and template updates.
+```
+src/
+  engine/      reads, compares, merges and writes files; imports nothing else in src/
+  server/      HTTP API, database, workflow, identity, workers
+  web/         React app
+  shared/      the API contract (schemas and types) and UI vocabulary, used by server and web
+  cli/         the `countersign` command
+tests/
+  engine/  server/  web/
+scripts/       dev server, seed, browser suite (scripts/e2e), developer tools
+benchmarks/    engine and server timing scripts and their recorded results
+examples/      sample workbooks and documents
+deploy/        Dockerfile support files, compose example, the Vercel demo build
+docs/          guides, architecture, API, images, media, research
+tools/explainer-video/   the pipeline that records the README's video and GIFs
+```
 
-**Pricing sketch (estimates, untested):** editors pay, reviewers are free. About $49 per editor per month for teams, $99 for firms, enterprise from $150 or a platform fee, with an alternative per-controlled-spreadsheet price for SOX and governance buyers. Seat revenue alone is small (the market report estimates $45M to $109M a year for US analysts); the budgets sit with products that sell control evidence, so test per-portfolio pricing with unlimited reviewers.
+Root files: `README.md`, `LICENSE`, `CHANGELOG.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `package.json` and the tool configuration.
 
-## 4. What exists today
+Import boundaries are enforced by lint and by per-area type checking: the engine imports nothing outside itself; the web app imports only `src/shared` and `src/engine/browser`; the server never imports the web app.
 
-A working local app in [poc/](poc/README.md), built in two rounds. Round 1:
+## 4. Decisions
 
-- **Excel engine:** semantic diff that separates input changes, formula changes and recalculated-only cells, and follows inserted and deleted rows and columns so shifted references are not counted as changes. Three-way merge with conflicts for same-cell edits, delete-versus-edit, sheet renames and dangling references. Writes a real `.xlsx`.
-- **Word engine:** paragraph alignment, word-level redline, side-by-side view, paragraph-level three-way merge, writes a real `.docx`.
-- **Workflow:** protected Main, drafts, versions by upload or in-browser edit, change requests with reviewers, comments anchored to cells and paragraphs, approvals (authors cannot approve their own), checks that can block a merge, conflict resolution screen, audit timeline, version history, "last changed by" for any cell.
-- **Demo data:** a real-estate acquisition model and an office lease with nine change requests, including clean merges and conflicts.
+Each is settled. If one turns out to be wrong during the build, say so in the milestone report with the evidence, and propose the replacement before building on it.
 
-**Round 2, built from the research findings:**
+**D1. One package, one process.** Node 22.13 or later, one server process plus worker threads. Production runs bundled JavaScript from `dist/`, never `tsx`.
 
-- **Output impact:** every draft and change request opens with "What this does to the outputs" (IRR, equity multiple, NPV, NOI, coverage, before and after). A workspace rule requires a named senior approver when a key output moves more than a set number of basis points, enforced on the server.
-- **A merge that proves itself:** after every merge the written file is read back and compared with both sides; any unexplained difference blocks the merge. Where possible the writer patches Main's original file and copies untouched content byte for byte, so the chart and conditional formatting in the demo model survive. It falls back to rebuilding the file for column insertions, sheet changes and some other cases, and says so.
-- **Evidence pack:** one click gives a printable change-control record and a JSON file: stated reason, SHA-256 of every file involved, what changed, output impact, who approved which exact version, checks, each conflict and who decided it, and the self-check result.
-- **Compare two files:** drop two workbooks or two documents on the home page and get the diff, with no workspace and nothing stored.
-- **Locked versions:** name and lock a version ("IC version", "Sent to tenant") and ask "what changed since" in one click.
-- **Returned copies:** files the app hands out carry a stamp of the version they came from, so a copy that went out by email and came back edited becomes a change request against exactly what was sent. An unstamped copy is matched by content and labelled as a guess.
-- **Also built:** a non-blocking warning when both sides' changes feed the same outputs, and a tracked-changes `.docx` export of a document redline.
+**D2. SQLite through `node:sqlite`.** No native module to compile. WAL mode, foreign keys on, busy timeout set. Forward-only numbered migrations in `src/server/db/migrations/`, each applied in a transaction at startup and recorded in a `schema_migrations` table. Migration 1 is today's schema exactly, so an existing proof-of-concept database is adopted and upgraded in place. Every foreign key the schema implies is declared, and every column a query filters or orders by is indexed.
 
-Checked by me, not just reported: 37 engine unit tests pass, the type check is clean, and the 47-check browser run passes, including re-opening every merged file and checking values, formulas and file hashes. One of my four browser runs timed out on a click in the test script's person switcher (the menu is a toggle); I made that helper retry and the next two runs passed.
+**D3. Files on disk, addressed by SHA-256,** behind one small `BlobStore` interface with one implementation. Uploads are streamed to a temporary file and hashed as they arrive, never held whole in memory by the request. Blobs that no version, copy or pending upload refers to are collected by a periodic sweep.
 
-**Not verified anywhere:** no output has been opened in real Excel or Word. Neither is installed on this machine, nor is LibreOffice. The seed files were generated by a library, not saved by Excel. This is the first test to run on a machine with Office. Recalculated numbers come from HyperFormula, not Excel.
+**D4. Accounts.** Email and password. Passwords are hashed with scrypt from `node:crypto` (N=2^17, r=8, p=1, per-user salt, parameters stored with the hash so they can be raised later), compared in constant time. Minimum length 10, no composition rules, never logged. The first visit to a fresh install is a setup page that creates the administrator. After that, accounts are created by invitation or by an administrator; there is no open sign-up.
 
-## 5. How Space and boat fit
+**D5. Sessions.** An opaque 256-bit random token in an `HttpOnly`, `SameSite=Lax` cookie, `Secure` whenever the configured base URL is HTTPS. The database stores only the SHA-256 of the token. Idle timeout 14 days, absolute lifetime 30 days, both configurable. A password change ends every other session. Users can see and end their sessions.
 
-Read from the public sites and docs during the research.
+**D6. Cross-site requests.** Every state-changing request authenticated by cookie must come from the app's own origin (`Origin` or `Sec-Fetch-Site` checked on the server); anything else is refused. Requests authenticated by an API token are exempt. CORS stays off.
 
-| Product concept | Platform piece | The product must add |
-|---|---|---|
-| Project | A Space drive | Membership, sign-off rules |
-| Working copy | Drive fork: instant, zero bytes copied | Naming, lifecycle |
-| Version | A version on every save, per file | Grouping across files, author, note |
-| Diff and merge | Nothing | The engine: this is the core IP |
-| Check runner | A boat VM per check, per-second billing | Orchestration, check packs |
-| AI review room | Fork, read-only key, VM with network denied | Context selection, output format, log |
+**D7. API tokens.** Personal tokens of the form `csk_<id>_<secret>`, shown once, stored as a hash, with a scope (`read` or `write`), an optional expiry and a last-used time. A token never has more access than its owner.
 
-What this buys that a competitor on ordinary storage and CI cannot easily match: a free branch of an entire deal folder, no commit ritual (people keep pressing Save), checks that see the whole project without copying it, hard isolation per check for a fraction of a cent, and exact replay of what a check or an AI saw.
+**D8. Roles.** Instance: `admin`, `member`. Workspace: `owner`, `editor`, `reviewer`, `viewer`.
 
-**Gaps to raise with both teams**
+| Action | viewer | reviewer | editor | owner |
+|---|---|---|---|---|
+| Read files, versions, diffs, change requests, evidence | yes | yes | yes | yes |
+| Comment, review (approve or request changes) | | yes | yes | yes |
+| Upload files, start drafts, add versions to own draft, open change requests | | | yes | yes |
+| Close or reopen own change request, set its reviewers, close own draft | | | yes | yes |
+| Merge when the rules are satisfied | | | yes (unless the workspace restricts merging to owners) | yes |
+| Act on other people's drafts and change requests, lock and tag versions, key outputs | | | | yes |
+| Workspace settings, rules, members, invitations, webhooks | | | | yes |
 
-- Space: no Windows drive yet (finance runs Excel on Windows), no change feed, no author on versions, no multi-file commit, no path-scoped keys, no public statement on encryption or compliance. `.xlsx` files are zip archives, so chunk deduplication will save little; versioning every autosave of a large model needs a storage-cost test.
-- boat: Linux only, so real Excel cannot recalculate there; machines in the EU only; SOC 2 in progress; no audit-log feature found.
-- At list price Space Teams storage ($30 per member per month) would consume most of a $49 seat. Internal pricing has to be settled before the price list.
+Instance administrators manage users, instance settings and the audit log, and can make themselves owner of any workspace (which is audited). Someone who is not a member of a workspace gets 404 for everything in it, not 403. All of this lives in one module, `src/server/auth/policy.ts`, as data plus one `can(actor, action, resource)` function. Each route declares its action. Self-approval stays forbidden.
 
-## 6. Technical plan
+**D9. Demo mode.** `COUNTERSIGN_DEMO=true` starts the sample data with the five sample people, signs a visitor in as one of them without a password, and shows the "act as" menu with a banner saying the data is a demo. Invitations, tokens, webhooks, email and administration are off in demo mode. Every demo-only route and module lives under `src/server/demo/` and `src/web/demo/` and is registered only when the mode is on. The hosted demo and the README's recordings run in demo mode. Outside demo mode none of that code is reachable.
 
-Principles from the architecture report:
+**D10. One contract.** `src/shared/api/` holds a zod schema for every request and response. The server validates every request with them, and in tests validates its responses too. The web client's types come from the same schemas. An OpenAPI 3.1 document is generated from them, served at `/api/openapi.json`, and checked into `docs/api/openapi.json` by a script that fails the build when it is stale. The hand-written readers in `api/http.ts` and the duplicate view types on the server go away.
 
-1. **Identity, not address.** Align versions to decide which rows and columns are the same, give them ids, express formulas against ids, merge cell by cell, print addresses last.
-2. **Never regenerate a file.** Patch the original package and copy untouched parts byte for byte.
-3. **Every merge proves itself** by re-diffing the result against both sides.
-4. **No headless engine is Excel.** Use IronCalc (MIT/Apache) in production, calibrated per workbook against the values Excel left in the file, and read authoritative numbers back from the user's own Excel through an add-in. The POC uses HyperFormula, which is GPLv3 and must be replaced or licensed before anything ships.
-5. **Git's data model, not git:** immutable content-addressed snapshots and a commit graph in Postgres plus an object store.
-6. **Excel and Word stay the editors.**
+**D11. Routes are data.** Each route is declared as an object: method, path, who may call it (public, signed-in, token scope), the permission action, request and response schemas, and the handler. One function mounts them. This is what makes the permission test, the contract test and the OpenAPI document possible without hand-kept lists.
 
-Build the spreadsheet parser, diff, merge and patch writer. Adopt `@borgar/fx` for formulas, IronCalc for recalculation and Docxodus (MIT) for Word redlines. Buy identity (SSO) and managed Postgres. Do not build a sync client, a spreadsheet, or a Word comparison engine from scratch.
+**D12. Engine work runs in workers.** A pool of worker threads (piscina) runs every parse, diff, merge, write, recalculation and check. Each task has a time limit and a memory limit; a task that exceeds one is terminated and reported as a clear error. The pool has a bounded queue; when it is full the server answers 503 with `Retry-After`. The request thread never calls the engine directly, which a lint rule enforces.
 
-| Phase | Scope | Exit test |
-|---|---|---|
-| 0. POC (done) | Local app, both formats, full workflow, output impact, evidence pack, self-checked merges | Scripted demo on sample files |
-| 1. Excel MVP, 10 to 14 weeks | Hosted service on Space, lossless write-back with self-check, output-impact table, commit stamping, audit log | Ten real customer models round-trip through diff, merge and Excel with no repair dialog |
-| 2. Word and add-ins, 8 to 12 weeks | Redline export, prose merge, Excel and Word task-pane add-ins, checks v1, calibrated recalculation | A contract through three rounds; a model signed off with checks green |
-| 3. Pipelines and governance, 10 to 14 weeks | Custom checks on boat VMs, owners, structural merge replayed through Excel, SharePoint connector, AI reviewer as an optional check | A firm's own check pack runs on every change request |
-| 4. Enterprise | SSO, customer-managed keys, residency, retention, private deployment | A regulated customer's security review passes |
+**D13. Bounded caches.** Parsed models and derived results are cached by content hash, bounded by bytes (not entry count), least recently used out first. Diff summaries stay persisted in the database. Cache sizes are settings.
 
-## 7. Validate before building further
+**D14. Limits on what a file may contain,** enforced by the engine before anything is inflated: number of zip entries, total uncompressed size, compression ratio, size of a single part, number of sheets, cells, paragraphs. Entry names that climb out of the archive are refused. XML with a document type declaration is refused. Defaults are safe for a small server and every limit is a setting. A file over a limit is refused with a message that names the limit.
 
-Cheapest first:
+**D15. HTTP hardening.** `helmet` with a strict Content-Security-Policy (no inline script, no third-party origins), HSTS when on HTTPS, no framing. Rate limits on sign-in, password reset, invitations, uploads and the stateless compare, kept in memory and keyed by address and account. Downloads set `Content-Disposition` safely for any file name and are never cached by shared caches. Errors returned to clients never include stack traces or internal paths.
 
-1. Open the POC's merged files in real Excel and Word. One afternoon on a machine with Office.
-2. Fifteen to twenty interviews: deal-team modellers, fund finance leads, model auditors. The key unknown is how often people truly edit in parallel as opposed to taking turns; that decides whether merge or sign-off leads.
-3. A file census at five design partners: share of models on shared drives, macro-enabled, on manual calculation, over 100 MB. This is the segment Microsoft's cloud features do not reach, and nobody has measured it.
-4. Diff twenty real (sanitised) models; measure noise, false overlaps and run time.
-5. A concierge pilot: produce the diff and a signed change record by hand for live models and see who asks again and who would pay.
+**D16. Audit log.** An append-only `audit_events` table records security-relevant actions: sign-in and failed sign-in, password and role changes, invitations, token creation and revocation, settings and rule changes, merges, locks, administrator access to a workspace. It records who, what, the target, when, the address and the request id. It is separate from the activity feed people see on a file. Administrators can read and export it.
 
-Ninety-day go or no-go from the use-case report: at least three paying teams, at least 60% of model changes at pilot teams going through change requests, review time halved, no file-damage incident.
+**D17. Evidence that can be checked.** Each instance creates an Ed25519 key pair on first start. Evidence packs are signed with it over a canonical form of their content, and `countersign verify-evidence` checks a pack and, optionally, the files it names, offline. Version stamps carry an HMAC so the app can tell a stamp it wrote from one that was edited; the screen says which.
 
-## 8. Risks
+**D18. Notifications.** In the app: a bell, an inbox, read and unread. By email when SMTP is configured (nodemailer), with per-person preferences. Events: review requested, review submitted, comment or reply on your change request, mention, approvals dismissed by a new version, merged, closed, invited. Without SMTP, invitation and password-reset links are shown to the person who created them, to pass on themselves.
 
-| Risk | Mitigation |
+**D19. Webhooks.** Per workspace, signed with HMAC-SHA256, delivered from a queue stored in the database with retries and backoff, with a delivery log and a redeliver button. The sender refuses private, loopback and link-local addresses (resolved before connecting, no redirects followed) unless the operator allows them.
+
+**D20. External checks.** Other systems can report a named check on a version of a change request through the API, the way commit statuses work. They appear beside the built-in checks, and a workspace can name the checks that must pass before merging. This replaces the unconnected remote-runner stub, which is deleted along with the unused storage stub.
+
+**D21. Review rules.** Per workspace: required approvals, required checks by name, dismiss approvals when a new version arrives, the key-output impact rule, who may merge (editors or owners only), and default reviewers per file who are requested automatically.
+
+**D22. Configuration.** Environment variables prefixed `COUNTERSIGN_`, parsed and validated once at startup by a schema. A bad value stops the server with a message naming the variable. Documented in `docs/configuration.md` and `.env.example`.
+
+**D23. Logs.** One JSON object per line on standard output: time, level, message, request id, user id, route, status, duration. A small logger in the repository, no dependency.
+
+**D24. Operations.** `/healthz` (the process is up) and `/readyz` (database open, migrations applied, worker pool alive). On SIGTERM the server stops accepting connections, lets requests finish within a deadline, then closes the pool and the database. `countersign backup` writes a consistent copy of the database and the files while the server runs; `countersign restore` puts one back.
+
+**D25. Packaging.** A multi-stage `Dockerfile` producing a small image that runs as a non-root user with one volume, `/data`, and a health check. `docker-compose.yml` for a one-command start. `npm run build` produces `dist/` (web assets, server bundle, worker bundle, command-line bundle) and `npm start` runs it.
+
+**D26. The command line.** `countersign serve | migrate | user | backup | restore` for operators, and `countersign diff | merge | verify-evidence | stamp` for files, which need no server. `diff` prints a readable summary or JSON. Git integration: a diff driver and a merge driver, documented in `docs/git.md`, so `git diff` and `git merge` work on `.xlsx` and `.docx`.
+
+**D27. The web app.** Routes are loaded on demand. The sheet grid is virtualised (`@tanstack/react-virtual`) and is a real grid for assistive technology, with arrow-key movement. Dialogs use the native `<dialog>` with `showModal`. Every page has designed loading, empty and error states, and a fresh install without sample data is welcoming, not blank. Forms validate with the shared schemas. The stylesheet is split into design tokens and per-feature files. WCAG 2.1 AA for contrast, focus and labels. The look of the existing pages does not change.
+
+**D28. Licence.** GPL-3.0-only, the licence of HyperFormula, which the recalculation step depends on. Every other dependency is compatible with it.
+
+**D29. Versions.** Semantic versioning. The version and commit are shown on an About page, by `countersign --version` and at `/api/instance`.
+
+### Dependencies
+
+Runtime: `express`, `multer` (or its replacement by a streaming parser if D3 needs it), `exceljs`, `jszip`, `@xmldom/xmldom`, `hyperformula`, `diff`, `ssf`, `zod`, `helmet`, `nodemailer`, `piscina`, `react`, `react-dom`, `react-router-dom`, `@tanstack/react-virtual`, `lucide-react`, `@fontsource-variable/inter`.
+
+Development: `typescript`, `tsx`, `vite`, `@vitejs/plugin-react`, `vitest`, `@vitest/coverage-v8`, `jsdom`, `@testing-library/react`, `@testing-library/user-event`, `fast-check`, `puppeteer-core`, `esbuild`, `oxlint`, `prettier`, `docx` (builds sample documents), and type packages.
+
+## 5. Tracks and who owns which files
+
+Milestone 0 is done by one track, alone. After it, three tracks run in parallel. A track edits only the files it owns. To change a file another track owns, ask through the coordinator; do not edit it.
+
+| | Track A: platform | Track B: web | Track C: engine and command line |
+|---|---|---|---|
+| Owns | `src/server/**`, `src/shared/api/**`, `tests/server/**`, `scripts/**` except `scripts/e2e`, `examples/**`, `deploy/**`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `.github/workflows/**`, `package.json`, lockfile, tool configuration | `src/web/**`, `src/shared/kinds.ts`, `src/shared/glossary.ts`, `tests/web/**`, `scripts/e2e/**` | `src/engine/**`, `src/cli/**` except `src/server/cli.ts`, `tests/engine/**`, `benchmarks/**` |
+| Docs | `docs/self-hosting.md`, `configuration.md`, `security.md`, `api.md`, `api/`, `architecture.md`, `development.md` | `docs/images/**`, `docs/accessibility.md` | `docs/how-the-diff-works.md`, `limitations.md`, `cli.md`, `git.md` |
+
+`README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `docs/roadmap.md`, `docs/media/**` and `tools/**` belong to the coordinator.
+
+### Seams between tracks
+
+These interfaces are fixed here so tracks can build against them before the other side exists.
+
+1. **The API contract** (`src/shared/api/**`, Track A). Track A publishes the schemas for a group of endpoints before implementing them, starting with identity (A1). Track B builds against the schemas. Changing a published schema is called out in the milestone report.
+2. **Engine limits** (Track C delivers in C1, Track A wires in A4). `src/engine/common/limits.ts` exports `type Limits`, `DEFAULT_LIMITS` and `class EngineLimitError extends Error { code: LimitCode; limit: number; actual: number }`. Every entry point that reads bytes (`parseXlsx`, `parseDocx`, `readStamp`, `stampPackage`, each engine's `parse`) takes `{ limits?: Limits }`.
+3. **Evidence signatures** (Track C delivers in C4, Track A calls in A5). `src/engine/evidence.ts` exports `canonicalJson(value)`, `signEvidence(pack, privateKeyPem)` and `verifyEvidence(signedPack, publicKeyPem)`. Pure functions; the server owns the keys.
+4. **Signed stamps** (Track C in C4, Track A in A5). `stampPackage(bytes, stamp, { secret })` and `readStamp(bytes, { secret })`, which returns the stamp and whether its HMAC verified.
+5. **The command line** (Track C owns the entry). `src/cli/main.ts` dispatches `serve`, `migrate`, `user`, `backup` and `restore` to `src/server/cli.ts` (Track A), which exports `serverCommands: Record<string, { summary: string; run(argv: string[]): Promise<number> }>`. Track C imports it lazily so file commands start fast and work without a data folder.
+6. **New kinds of change** (Track C adds them to the engine's types in C3; Track B shows them). Until Track B has a designed rendering, the web app shows any kind it does not know with a generic row: label, before, after. Track B adds that fallback in B1.
+7. **Package changes.** Only Track A edits `package.json`. The dependencies in section 4 are installed in Milestone 0.
+
+### Working side by side
+
+- Check your own area: `npm run typecheck:<area>`, `npm run test:<area>`, and lint and format on your own paths. Run the full `npm run check` only when asked at an integration point. If your area's check fails because of a file you do not own, wait a minute and run it again; if it still fails, report it and carry on with something else.
+- Format only your own files (`prettier --write <paths>`), never the whole repository.
+- Ports and data folders: Track A uses port 4300 and `./data`. Track B uses 4320 for its own API process with `COUNTERSIGN_DATA` in the system temp folder, 5174 for Vite, and `E2E_PORT=4330`. Track C uses 4340 if it needs a server. The coordinator uses 4390. Nobody stops a process they did not start.
+
+## 6. Milestones
+
+Each ends with its area's checks passing and a short report: what was built, decisions made, numbers measured, what is not done.
+
+### Milestone 0: layout (one track, before anything else)
+
+Move the app from `poc/` to the layout in section 3 with no change in behaviour; per-area type checking and tests; import boundaries in lint; install the dependencies in section 4; make seeding stop rewriting `examples/` as a side effect; let the browser suite run twice at once.
+
+### Track A: platform
+
+- **A1. Foundations and the first contracts.** Configuration (D22), logger and request ids (D23), typed errors and one error shape, the route table (D11), migrations with migration 1 adopting today's database (D2), the database module split by table, the blob store interface with the stubs deleted (D3, D20). Then publish the contract (D10) for identity, sessions, invitations, members, tokens, notifications and instance information, before implementing them, and convert the existing routes to schemas.
+- **A2. Identity.** Setup, sign-in and sign-out, sessions, password change and reset, invitations, API tokens, rate limits, the cross-site check (D4 to D7). Demo mode isolated (D9), the seed adapted to it. Operator commands in `src/server/cli.ts`.
+- **A3. Permissions and audit.** Workspace membership and roles, the policy module, every route guarded, 404 for non-members, ownership rules (D8). The audit log and the administrator API (D16). A test that walks the route table and fails on any route without a permission, and a role matrix test.
+- **A4. Hardening and speed.** Streamed uploads (D3), engine limits wired to settings (D14, seam 2), the worker pool (D12), byte-bounded caches (D13), blob collection, indexes, pagination on every list, HTTP hardening (D15), health endpoints and graceful shutdown (D24).
+- **A5. Working together.** Notifications and email (D18), mentions, review rules (D21), external checks (D20), webhooks (D19), search and filtered lists of change requests, signed evidence and stamps (D17, seams 3 and 4), the OpenAPI document (D10).
+- **A6. Packaging.** The production build, Docker image and compose file (D25), backup and restore (D24), the Vercel demo in demo mode, the CI and release workflows.
+- **A7. Documentation for operators:** self-hosting, configuration, security (what it defends against and what it leaves to the operator), API, architecture, development.
+
+### Track B: web
+
+- **B1. Foundations (needs no new API).** On-demand routes; an error boundary and shared loading, empty and error components; an API client that handles non-JSON bodies, expired sessions and cancelled requests; the stylesheet split into tokens and per-feature files with no visual change; the virtualised, keyboard-navigable grid; native dialogs with focus kept inside; an accessibility pass; the generic row for unknown kinds (seam 6); the 400 to 600 line pages broken into components with one job each; component tests. Fix two known bugs: the evidence page's breadcrumb always links to the first workspace, and expanding a folded run of unchanged paragraphs shows only the first.
+- **B2. Identity.** Setup, sign-in, sign-out, accept an invitation, forgot and reset password, what happens when a session ends mid-work. The "act as" menu only in demo mode, with its banner (D9).
+- **B3. Settings and administration.** Profile, password, sessions, tokens, notification preferences. Workspace: general, members and invitations, review rules, required checks, webhooks and their deliveries. Instance: users, audit log, settings. Creating a workspace. Controls a role cannot use are hidden or disabled with the reason.
+- **B4. Working together.** The notification bell and inbox, mention completion in comments, the change request list with filters and search, external checks, designed rows for the new kinds from C3, the verified-stamp and signed-evidence indicators.
+- **B5. Finish.** First-run experience on an empty install, an About page, print styles for evidence, a keyboard shortcut sheet, tablet widths.
+- **B6. Browser suite.** Flows for sign-in, invitation, each role's limits, and every new screen, alongside the existing flows, which now sign in for real.
+
+### Track C: engine and command line
+
+- **C1. Limits and safe reading (D14, seam 2).** One guarded function opens every archive. Tests with hostile files: a zip bomb, a quine, thousands of entries, traversal names, a document type declaration, a sheet of ten million declared cells.
+- **C2. Known bugs.** The Word merge self-check can excuse an unexplained difference in another paragraph. The patch writer leaves a drawing anchored on a deleted row. The Word redline export leaves out a deleted table.
+- **C3. Compare more of the file.** Workbooks: defined names, cell notes, data validation, conditional formats, sheet order and visibility. Documents: headers and footers, footnotes and endnotes, and a clear notice when a document arrives with tracked changes (they are still read as accepted). Each is diffed, shown as its own kind, merged three ways at the level of the item, and kept by both writers.
+- **C4. Signatures (D17, seams 3 and 4).**
+- **C5. The command line (D26, seam 5):** the entry point, `diff`, `merge`, `verify-evidence`, `stamp`, a readable text rendering of a diff, JSON output, exit codes, and the Git diff and merge drivers.
+- **C6. Proof.** Property tests with `fast-check` for the invariants: a file compared with itself has no changes; merging a draft into an unchanged Main gives the draft; merging is symmetric when there are no conflicts; a written file read back equals the model that was written; a patch-written file differs from Main only in the parts the plan names. Benchmarks in `benchmarks/` on the sample model and on generated workbooks of 50,000 and 500,000 cells, with the numbers recorded, and fixes where a number is poor.
+- **C7. Documentation:** how the diff works (the new kinds), limitations (rewritten for 1.0), the command line, Git.
+
+Stretch for Track C, only after C1 to C7: detect rows moved within a sheet and report them as moved rather than deleted and inserted.
+
+### Integration (coordinator, with all tracks)
+
+Full `npm run check`, the browser suite, a security review of the whole change, the benchmarks, a clean install from the documentation in Docker, the README brought in line with the code, the GIFs re-recorded where the screen changed, the hosted demo redeployed in demo mode, version 1.0.0 tagged and released.
+
+## 7. Targets
+
+Measured by scripts in `benchmarks/` on the machine the build runs on, reported with the hardware. Missing a target is a finding to report with the number, not a reason to change the target quietly.
+
+| What | Target |
 |---|---|
-| A merge damages a workbook; one incident ends trust | Patch instead of regenerate, self-check every merge, refuse to merge what cannot be proven, keep every prior version restorable |
-| Not owning the editor (Abstract raised about $55M and was still sunset when designers moved to Figma) | Build where Microsoft's one-live-file design does not reach: approvals bound to a change set, merge of diverged copies, checks, desktop files, review across AI vendors |
-| Microsoft closes the "what changed" gap with Copilot | A readable diff alone is not the product; lead with sign-off, isolation and checks |
-| People will not adopt process | Saving never requires the workflow; reviewers need no install; start with compare-two-files |
-| No proven budget line | Attach to a job with an owner (IC sign-off, SOX control), not to version control |
-| Row identity is inferred, so a wrong alignment yields a believable but false diff | Show alignment decisions, let reviewers correct them, self-check |
-| Platform readiness for regulated buyers | Start mid-market; private deployment before banks |
-| SheetDelta leaves beta | Watch it, along with any Microsoft move to bind approvals to a version and AI modelling vendors adding team review |
+| Event-loop delay while a 20 MB workbook is parsed | p99 under 50 ms (proves the work is off the request thread) |
+| A cached change-request page's API calls | p95 under 100 ms |
+| The 12-sheet sample model: parse, diff | under 100 ms, under 250 ms |
+| A 500,000-cell workbook: parse, diff, peak worker memory | under 8 s, under 8 s, under 1.5 GB |
+| JavaScript needed to show the sign-in page | under 120 kB gzipped |
+| Scrolling a 50,000-row sheet | no frame over 32 ms on the build machine |
+| Server start to ready, existing database | under 2 s |
 
-## 9. Open points
+## 8. Done
 
-Decided so far, easy to reverse:
+1.0 is done when all of this is true:
 
-- **Vocabulary.** The POC says Main, draft, change request, approve, merge. The use-case report prefers Master, working copy, sign-off, "accept into Master" and "overlapping changes", because "merge" means merge cells in Excel and "conflict" means conflict of interest to lawyers. The market report prefers "draft". Kept as is for now; all terms live in one file. Settle it in the interviews.
-- **Word engine.** The POC has its own. For production the reports recommend Docxodus or a partnership with Version Story, since trust on real contracts took that company five years.
-
-Yours to settle:
-
-- The commercial terms with Space and boat, and whether their roadmaps can take the gaps in section 5.
-- The Windows path: the first release should reach users through the web app and an Excel add-in, not the mounted drive.
-- Where the two reports disagree on a fact: the use-case report says Excel's Show Changes covers 60 days, the market report says 365. Unresolved.
-
-## Hosting (26 November 2026)
-
-- Hosted demo: https://countersign-poc.vercel.app (Vercel project `countersign-demo`). Built here in Vercel's prebuilt format and deployed with `cd poc && node vercel/build.mjs && vercel deploy --prebuilt --prod`. The API runs as one Vercel function on a copy of freshly seeded demo data in /tmp, so visitors' changes last only while the function stays warm, then the demo resets. Uploads over 4.5 MB fail there (Vercel's request limit).
-- Source: the GitHub repository `shubhampotdar/countersign`.
+- A stranger can go from `docker compose up` to a merged change request using only `docs/self-hosting.md`.
+- Every route declares a permission and has an integration test; the role matrix test covers every action in D8.
+- A database from the proof of concept upgrades in place and its change requests still open.
+- The hostile-file tests pass, and none of them makes another request slower than the event-loop target.
+- `npm run check` and the browser suite pass; the production build runs under Docker as a non-root user.
+- No stub, no demo code reachable outside demo mode, no dependency that is not used.
+- The documentation in section 5 exists and matches the code, and the README's claims are true of the code on `main`.

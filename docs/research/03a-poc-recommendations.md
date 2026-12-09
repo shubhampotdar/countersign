@@ -1,6 +1,6 @@
 # POC recommendations: xlsx/docx diff, three-way merge, write-back
 
-Status: FINAL (2026-11-26), consistent with `research/03-technical-architecture.md`, which has the sources. Library behaviour below was run on Node 22 (`xlsx` 0.20.3, `exceljs` 4.4.0, `@borgar/fx` 5.1.4, `hyperformula` 3.5.0, `@ironcalc/nodejs` 0.9.1, `node-diff3` 4.0.0, `diff` 9.0.0, `docxodus` 17.0.0). The algorithms in sections 2 and 3 were prototyped and pass on a toy 12-month model; code is in `research/technical-architecture-prototype/`. Not tested: opening any output in real Excel or Word.
+Status: FINAL (2026-11-26), consistent with `docs/research/03-technical-architecture.md`, which has the sources. Library behaviour below was run on Node 22 (`xlsx` 0.20.3, `exceljs` 4.4.0, `@borgar/fx` 5.1.4, `hyperformula` 3.5.0, `@ironcalc/nodejs` 0.9.1, `node-diff3` 4.0.0, `diff` 9.0.0, `docxodus` 17.0.0). The algorithms in sections 2 and 3 were prototyped and pass on a toy 12-month model; code is in `docs/research/technical-architecture-prototype/`. Not tested: opening any output in real Excel or Word.
 
 ## 1. Libraries
 
