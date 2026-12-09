@@ -13,11 +13,14 @@ import {
   type SelfCheckResult,
 } from '../../engine';
 import { HttpError } from '../errors';
-import type { VersionRow } from '../rows';
+import type { Interactions } from '../../shared/api/change-requests';
+import type { Impact } from '../../shared/api/records';
+import type { MergeWriter } from '../db/tables/merges';
+import type { VersionRow } from '../db/tables/versions';
 import { plural } from '../text';
 import { compareVersions } from './comparisons';
 import type { WorkflowCore } from './core';
-import { type ImpactReport, keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
+import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import { computeMerge, interactions, type MergePlan, writeMerge } from './merge-plan';
 import { allBlockers } from './merge-rules';
 import { asWorkbook } from './model-cache';
@@ -25,11 +28,9 @@ import { asWorkbook } from './model-cache';
 /** How many self-check discrepancies the event log keeps; the merge record keeps all of them. */
 const LOGGED_RESIDUE = 20;
 
-type Writer = 'copy' | 'patch' | 'rebuild';
-
 interface WrittenMerge {
   buf: Buffer;
-  writer: Writer;
+  writer: MergeWriter;
   notices: string[];
   check: SelfCheckResult & { note?: string };
 }
@@ -77,7 +78,7 @@ async function writeAndCheck(
     // nothing new on Main: the merged file is the reviewed draft version, byte for byte
     const diff = await compareVersions(core, plan.base.id, plan.head.id);
     return {
-      buf: await core.storage.get(plan.head.blob),
+      buf: await core.blobs.get(plan.head.blob),
       writer: 'copy',
       notices: [],
       check: {
@@ -105,23 +106,23 @@ export async function merge(
   resolutions: Resolutions,
   actor: string,
 ): Promise<VersionRow> {
-  const { db, records, models, storage } = core;
+  const { db, records, models, blobs } = core;
   const cr = records.cr(crId);
   const { blockers } = await allBlockers(core, crId, resolutions);
-  if (blockers.length) throw new HttpError(409, blockers.join(' '), { blockers });
+  if (blockers.length) throw new HttpError('conflict', blockers.join(' '), { blockers });
   const plan = await computeMerge(core, crId, resolutions);
   if (plan.unresolved.length)
     throw new HttpError(
-      409,
+      'conflict',
       `${plural(plan.unresolved.length, 'conflict')} still need a decision.`,
       { conflicts: plan.unresolved },
     );
   const file = records.file(cr.file_id);
   const draft = records.draft(cr.draft_id);
   const { buf, writer, notices, check } = await writeAndCheck(core, plan, file.kind);
-  const blob = await storage.put(buf);
+  const blob = await blobs.put(buf);
 
-  let impact: ImpactReport | null = null;
+  let impact: Impact | null = null;
   if (file.kind === 'xlsx' && keyOutputs(core, file.id).length) {
     const mainModel = await models.get('xlsx', plan.main.blob);
     const mergedModel = await models.get('xlsx', blob);
@@ -146,86 +147,66 @@ export async function merge(
     choice: c.resolution,
     decidedBy: actor,
   }));
-  const recordMerge = (ok: boolean, versionId: number | null): void => {
-    db.run(
-      `INSERT INTO merges (cr_id, base_version_id, main_version_id, draft_version_id, merged_version_id, merged_by, created_at, ok, decisions, self_check, writer, notices, impact)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      crId,
-      plan.base.id,
-      plan.main.id,
-      plan.head.id,
-      versionId,
-      actor,
-      db.now(),
-      ok ? 1 : 0,
-      JSON.stringify(decisions),
-      JSON.stringify(check),
+  const recordMerge = (versionId: number | null, found: Interactions | null): void => {
+    db.merges.insert({
+      cr_id: crId,
+      base_version_id: plan.base.id,
+      main_version_id: plan.main.id,
+      draft_version_id: plan.head.id,
+      merged_version_id: versionId,
+      merged_by: actor,
+      ok: versionId === null ? 0 : 1,
+      decisions: JSON.stringify(decisions),
+      self_check: JSON.stringify(check),
       writer,
-      JSON.stringify(notices),
-      impact ? JSON.stringify(impact) : null,
-    );
+      notices: JSON.stringify(notices),
+      impact: impact ? JSON.stringify(impact) : null,
+      interactions: found ? JSON.stringify(found) : null,
+    });
   };
   const scope = { workspace: file.workspace_id, file: file.id, cr: crId };
 
   if (!check.ok) {
-    recordMerge(false, null);
+    recordMerge(null, null);
     records.event('cr.merge_check_failed', actor, scope, {
       residue: check.residue.slice(0, LOGGED_RESIDUE),
       writer,
     });
     throw new HttpError(
-      409,
+      'conflict',
       `The merged file did not pass its self-check, so Main was not changed: ${check.residue[0]}`,
       { residue: check.residue },
     );
   }
 
   const found = file.kind === 'xlsx' ? await interactions(core, crId, resolutions) : null;
-  const number = db.scalar(
-    'SELECT COALESCE(MAX(number),0)+1 AS n FROM versions WHERE file_id = ? AND draft_id IS NULL',
-    file.id,
-  );
+  const number = db.versions.nextMainNumber(file.id);
   const versionId = db.tx(() => {
-    const { id } = db.run(
-      `INSERT INTO versions (file_id, draft_id, number, blob, size, parent_id, merge_parent_id, message, author_id, created_at, change_request_id, source, write_mode, notices)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'merge', ?, ?)`,
-      file.id,
+    const id = db.versions.insert({
+      file_id: file.id,
+      draft_id: null,
       number,
       blob,
-      buf.length,
-      plan.main.id,
-      plan.head.id,
-      `Merged change request #${cr.number}: ${cr.title}`,
-      actor,
-      db.now(),
-      cr.id,
-      writer,
-      JSON.stringify(notices),
-    );
-    db.run('UPDATE files SET main_version_id = ? WHERE id = ?', id, file.id);
-    db.run(
-      "UPDATE change_requests SET status = 'merged', merged_at = ?, merged_by = ?, merge_version_id = ?, updated_at = ? WHERE id = ?",
-      db.now(),
-      actor,
-      id,
-      db.now(),
-      crId,
-    );
-    db.run("UPDATE drafts SET status = 'merged' WHERE id = ?", draft.id);
-    recordMerge(true, id);
+      size: buf.length,
+      parent_id: plan.main.id,
+      merge_parent_id: plan.head.id,
+      message: `Merged change request #${cr.number}: ${cr.title}`,
+      author_id: actor,
+      change_request_id: cr.id,
+      source: 'merge',
+      write_mode: writer,
+      notices: JSON.stringify(notices),
+    });
+    db.files.setMainVersion(file.id, id);
+    db.changeRequests.markMerged(crId, actor, id);
+    db.drafts.setStatus(draft.id, 'merged');
+    recordMerge(id, found);
     records.event('cr.merge_verified', null, scope, {
       confirmed: check.confirmed,
       writer,
       note: check.note ?? null,
       notices,
     });
-    if (found)
-      db.run(
-        'UPDATE merges SET interactions = ? WHERE cr_id = ? AND ok = 1 AND merged_version_id = ?',
-        JSON.stringify(found),
-        crId,
-        id,
-      );
     records.event('cr.merged', actor, scope, {
       versionId: id,
       number,

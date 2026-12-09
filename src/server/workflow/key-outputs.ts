@@ -14,7 +14,7 @@ import {
   type WorkbookModel,
 } from '../../engine';
 import { HttpError } from '../errors';
-import type { KeyOutputRow } from '../rows';
+import type { KeyOutputRow } from '../db/tables/key-outputs';
 import type { WorkflowCore } from './core';
 
 /** A key output's value in one workbook; null when its cell no longer exists there. */
@@ -27,21 +27,8 @@ export interface OutputPosition {
   pos: { sheet: string; r: number; c: number } | null;
 }
 
-/** A comparison of key outputs between two states of a workbook, as shown on a page. */
-export interface ImpactReport {
-  /** merge: Main now vs after merging; draft: starting point vs draft; merged: recorded at merge; since: a locked version vs Main now */
-  mode: 'merge' | 'draft' | 'merged' | 'since';
-  from: string;
-  to: string;
-  rows: OutputImpact[];
-  note: string | null;
-}
-
 export function keyOutputs(core: WorkflowCore, fileId: number): KeyOutputRow[] {
-  return core.db.all<KeyOutputRow>(
-    'SELECT * FROM key_outputs WHERE file_id = ? ORDER BY position, id',
-    fileId,
-  );
+  return core.db.keyOutputs.ofFile(fileId);
 }
 
 function positionOf(reading: Reading): { sheet: string; r: number; c: number } | null {
@@ -73,46 +60,43 @@ export async function addKeyOutput(
   fileId: number,
   o: { sheet: string; r: number; c: number; label: string },
   actor: string,
-): Promise<KeyOutputRow | undefined> {
+): Promise<KeyOutputRow> {
   const { db, records, models } = core;
   const file = records.file(fileId);
-  if (file.kind !== 'xlsx') throw new HttpError(400, 'Key outputs apply to workbooks.');
+  if (file.kind !== 'xlsx')
+    throw new HttpError('invalid_request', 'Key outputs apply to workbooks.');
   const label = o.label.trim();
-  if (!label) throw new HttpError(400, 'Give the output a label, e.g. “Levered IRR”.');
+  if (!label)
+    throw new HttpError('invalid_request', 'Give the output a label, e.g. “Levered IRR”.');
   const main = records.version(file.main_version_id);
   const model = await models.get('xlsx', main.blob);
   if (!model.sheets.some((s) => s.name === o.sheet))
-    throw new HttpError(400, `No sheet named ${o.sheet}`);
-  const position = db.scalar(
-    'SELECT COALESCE(MAX(position),0)+1 AS n FROM key_outputs WHERE file_id = ?',
-    fileId,
-  );
-  const { id } = db.run(
-    'INSERT INTO key_outputs (file_id, label, sheet, r, c, version_id, position, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    throw new HttpError('invalid_request', `No sheet named ${o.sheet}`);
+  const id = db.keyOutputs.insert({
     fileId,
     label,
-    o.sheet,
-    o.r,
-    o.c,
-    main.id,
-    position,
-    actor,
-    db.now(),
-  );
+    sheet: o.sheet,
+    r: o.r,
+    c: o.c,
+    versionId: main.id,
+    createdBy: actor,
+  });
   records.event(
     'file.key_output_added',
     actor,
     { workspace: file.workspace_id, file: fileId },
     { label, sheet: o.sheet, addr: `${colToLetters(o.c)}${o.r}` },
   );
-  return db.get<KeyOutputRow>('SELECT * FROM key_outputs WHERE id = ?', id);
+  const added = db.keyOutputs.get(id);
+  if (!added) throw new Error(`Key output ${id} was not stored`);
+  return added;
 }
 
 export function removeKeyOutput(core: WorkflowCore, id: number, actor: string): void {
   const { db, records } = core;
-  const output = db.get<KeyOutputRow>('SELECT * FROM key_outputs WHERE id = ?', id);
-  if (!output) throw new HttpError(404, 'Key output not found');
-  db.run('DELETE FROM key_outputs WHERE id = ?', id);
+  const output = db.keyOutputs.get(id);
+  if (!output) throw new HttpError('not_found', 'Key output not found');
+  db.keyOutputs.remove(id);
   const file = records.file(output.file_id);
   records.event(
     'file.key_output_removed',
@@ -209,14 +193,7 @@ export async function reanchorOutputs(
     const mapped = await locateOutput(core, o, target);
     // an output whose cell was deleted keeps its old anchor and reads as "no longer exists"
     if (!mapped) continue;
-    core.db.run(
-      'UPDATE key_outputs SET sheet = ?, r = ?, c = ?, version_id = ? WHERE id = ?',
-      mapped.sheet,
-      mapped.r,
-      mapped.c,
-      newVersionId,
-      o.id,
-    );
+    core.db.keyOutputs.move(o.id, mapped, newVersionId);
   }
 }
 

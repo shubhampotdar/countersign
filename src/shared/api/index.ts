@@ -1,0 +1,24 @@
+/**
+ * The API contract. Each group of endpoints is a namespace
+ * (`identity.signIn`); the building blocks every group shares are exported
+ * as they are. README.md explains the conventions.
+ */
+export * from './common';
+export * from './endpoint';
+export * from './issues';
+export * as changeRequests from './change-requests';
+export * as demo from './demo';
+export * as drafts from './drafts';
+export * as engine from './engine';
+export * as evidence from './evidence';
+export * as files from './files';
+export * as identity from './identity';
+export * as instance from './instance';
+export * as invitations from './invitations';
+export * as members from './members';
+export * as notifications from './notifications';
+export * as records from './records';
+export * as sessions from './sessions';
+export * as tokens from './tokens';
+export * as versions from './versions';
+export * as workspaces from './workspaces';

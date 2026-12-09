@@ -1,75 +1,76 @@
 /**
  * Checks run on the head version of a change request each time it changes,
- * like CI on a pull request. The runner decides where they run; results are
- * stored per version so the page shows the checks of what is being reviewed.
+ * like CI on a pull request. The built-in checks come with each file's
+ * engine. Every check is recorded as running first, then with its outcome,
+ * per version, so the page shows the checks of what is being reviewed.
  */
-import { type CheckFinding, engineFor } from '../../engine';
-import type { CheckRunRow } from '../rows';
+import { type CheckOutcome, engineFor, type FileKind } from '../../engine';
+import type { CheckRun } from '../../shared/api/change-requests';
+import { messageOf } from '../errors';
 import type { WorkflowCore } from './core';
 
-export interface CheckRunView extends Omit<CheckRunRow, 'details'> {
-  details: CheckFinding[];
+/** The runner recorded for the built-in checks. */
+export const BUILT_IN_RUNNER = 'In-process runner';
+
+/** Run every built-in check of the file's kind on base -> head. A check that throws has failed. */
+async function runBuiltInChecks<K extends FileKind>(
+  core: WorkflowCore,
+  kind: K,
+  baseBlob: string,
+  headBlob: string,
+): Promise<CheckOutcome[]> {
+  const engine = engineFor(kind);
+  const [base, head] = await Promise.all([
+    core.models.get(kind, baseBlob),
+    core.models.get(kind, headBlob),
+  ]);
+  const diff = engine.diff(base, head);
+  return engine.checks.map((check): CheckOutcome => {
+    try {
+      return check.run({ kind, base, head, diff });
+    } catch (error) {
+      return { status: 'failed', summary: `Check crashed: ${messageOf(error)}`, findings: [] };
+    }
+  });
 }
 
 export async function runChecks(core: WorkflowCore, crId: number): Promise<void> {
-  const { db, records, runner } = core;
+  const { db, records } = core;
   const cr = records.cr(crId);
   const draft = records.draft(cr.draft_id);
   const file = records.file(cr.file_id);
   const head = records.version(draft.head_version_id);
   const base = records.version(draft.base_version_id);
-  const started = db.now();
-  // record every check as running first, so a slow runner shows progress
-  const runIds = engineFor(file.kind).checks.map(
-    (check) =>
-      db.run(
-        `INSERT INTO check_runs (cr_id, version_id, check_key, name, status, runner, started_at) VALUES (?,?,?,?, 'running', ?, ?)`,
-        crId,
-        head.id,
-        check.key,
-        check.name,
-        runner.name,
-        started,
-      ).id,
+  const checks = engineFor(file.kind).checks;
+  const runIds = checks.map((check) =>
+    db.checkRuns.start({
+      crId,
+      versionId: head.id,
+      key: check.key,
+      name: check.name,
+      runner: BUILT_IN_RUNNER,
+    }),
   );
-  const results = await runner.run({
-    crId,
-    versionId: head.id,
-    kind: file.kind,
-    baseBlob: base.blob,
-    headBlob: head.blob,
-  });
-  // the runner returns one result per check, in the order of the engine's list
-  for (const [i, result] of results.entries()) {
-    db.run(
-      'UPDATE check_runs SET status = ?, summary = ?, details = ?, completed_at = ? WHERE id = ?',
-      result.outcome.status,
-      result.outcome.summary,
-      JSON.stringify(result.outcome.findings),
-      db.now(),
-      runIds[i],
-    );
-  }
-  const count = (status: string): number =>
-    results.filter((r) => r.outcome.status === status).length;
+  const outcomes = await runBuiltInChecks(core, file.kind, base.blob, head.blob);
+  // one outcome per check, in the order of the engine's list
+  for (const [i, outcome] of outcomes.entries()) db.checkRuns.finish(runIds[i], outcome);
+  const count = (status: string): number => outcomes.filter((o) => o.status === status).length;
   records.event(
     'cr.checks',
     null,
     { workspace: file.workspace_id, file: file.id, cr: crId },
-    { versionId: head.id, passed: count('passed'), failed: count('failed'), total: results.length },
+    {
+      versionId: head.id,
+      passed: count('passed'),
+      failed: count('failed'),
+      total: outcomes.length,
+    },
   );
 }
 
 /** The latest run of each check on one version. */
-export function latestChecks(core: WorkflowCore, crId: number, versionId: number): CheckRunView[] {
-  return core.db
-    .all<CheckRunRow>(
-      `SELECT * FROM check_runs WHERE cr_id = ? AND version_id = ? AND id IN
-        (SELECT MAX(id) FROM check_runs WHERE cr_id = ? AND version_id = ? GROUP BY check_key) ORDER BY id`,
-      crId,
-      versionId,
-      crId,
-      versionId,
-    )
+export function latestChecks(core: WorkflowCore, crId: number, versionId: number): CheckRun[] {
+  return core.db.checkRuns
+    .latest(crId, versionId)
     .map((run) => ({ ...run, details: run.details ? JSON.parse(run.details) : [] }));
 }

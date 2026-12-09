@@ -15,15 +15,13 @@ import type {
 } from '../engine';
 import { APP_NAME } from '../shared/glossary';
 import type {
-  CheckRunRow,
-  CommentRow,
-  EventRow,
-  MergeRow,
-  ReviewRow,
-  VersionRow,
-  WorkspaceRow,
-} from './rows';
-import type { ImpactReport, Workflow } from './workflow';
+  EvidenceCellChange,
+  EvidencePack,
+  EvidenceStructuralChange,
+} from '../shared/api/evidence';
+import type { Impact } from '../shared/api/records';
+import type { WorkspaceRow } from './db/tables/workspaces';
+import type { Workflow } from './workflow';
 import type { MergeDecision } from './workflow/merge';
 
 export const EVIDENCE_FORMAT = 'countersign.evidence/1';
@@ -48,7 +46,7 @@ interface VersionRef {
   size: number;
 }
 
-function cellEntry(sheet: string | undefined, c: CellChange) {
+function cellEntry(sheet: string, c: CellChange): EvidenceCellChange {
   let type = c.type === 'input' ? 'input changed' : 'formula changed';
   if (c.hardcoded) type = 'formula replaced by a typed value';
   return {
@@ -69,21 +67,21 @@ function cellEntry(sheet: string | undefined, c: CellChange) {
 }
 
 /** Typed-in and formula changes cell by cell, and structural changes; recalculated values are only counted. */
-function workbookChanges(diff: WorkbookDiff) {
-  const cells = [];
-  const structural = [];
+function workbookChanges(diff: WorkbookDiff): EvidencePack['whatChanged'] {
+  const cells: EvidenceCellChange[] = [];
+  const structural: EvidenceStructuralChange[] = [];
   for (const s of diff.sheets) {
-    const sheet = s.newName ?? s.oldName;
+    // a sheet diff names the sheet on at least one side
+    const sheet = s.newName ?? s.oldName ?? '';
     if (s.status === 'added' || s.status === 'removed' || s.status === 'renamed')
       structural.push({ kind: `sheet-${s.status}`, sheet, from: s.oldName });
     for (const st of s.structural)
       structural.push({ kind: st.kind, sheet, index: st.index, label: st.label ?? null });
     for (const c of s.changes)
-      if (c.type === 'input' || c.type === 'formula') cells.push(cellEntry(s.newName, c));
+      if (c.type === 'input' || c.type === 'formula') cells.push(cellEntry(sheet, c));
   }
   return {
     summary: diff.summary,
-    counts: diff.counts,
     recalculatedCells: diff.counts.recalc,
     cells,
     structural,
@@ -96,7 +94,11 @@ function changeOf(b: BlockDiff): string {
 }
 
 /** Changed paragraphs with their text before and after. A move is listed once, at its new place. */
-function documentChanges(diff: DocDiff, before: DocModel, after: DocModel) {
+function documentChanges(
+  diff: DocDiff,
+  before: DocModel,
+  after: DocModel,
+): EvidencePack['whatChanged'] {
   const textBefore = (b: BlockDiff): string | null => {
     if (b.oldIndex !== null) return before.blocks[b.oldIndex]?.text ?? null;
     // the inserted half of a move: the old text is at the deleted half
@@ -107,7 +109,6 @@ function documentChanges(diff: DocDiff, before: DocModel, after: DocModel) {
   };
   return {
     summary: diff.summary,
-    counts: diff.counts,
     paragraphs: diff.blocks
       .filter((b) => b.status !== 'same' && !(b.move && b.status === 'deleted'))
       .map((b) => ({
@@ -125,7 +126,7 @@ function cellOf(r: OutputImpact): string | null {
   return at ? `${at.sheet}!${at.addr}` : null;
 }
 
-function outputImpactSection(impact: ImpactReport | null) {
+function outputImpactSection(impact: Impact | null): EvidencePack['keyOutputImpact'] {
   if (!impact) return null;
   return {
     comparison: `${impact.from} → ${impact.to}`,
@@ -142,7 +143,7 @@ function outputImpactSection(impact: ImpactReport | null) {
 }
 
 /** Outputs whose move is larger than the workspace's impact rule allows. */
-function ruleTriggers(w: WorkspaceRow, impact: ImpactReport | null): string[] {
+function ruleTriggers(w: WorkspaceRow, impact: Impact | null): string[] {
   const limit = w.impact_bps;
   if (!limit || !impact) return [];
   return impact.rows
@@ -150,9 +151,11 @@ function ruleTriggers(w: WorkspaceRow, impact: ImpactReport | null): string[] {
     .map((r) => `${r.label} ${r.deltaText}`);
 }
 
-// The return type is the evidence format itself; it is inferred so the format is written once.
-// oxlint-disable-next-line typescript/explicit-module-boundary-types -- see the line above
-export async function buildEvidence(wf: Workflow, crId: number, viewer: string) {
+export async function buildEvidence(
+  wf: Workflow,
+  crId: number,
+  viewer: string,
+): Promise<EvidencePack> {
   const { db } = wf;
   const cr = wf.cr(crId);
   const file = wf.file(cr.file_id);
@@ -178,14 +181,8 @@ export async function buildEvidence(wf: Workflow, crId: number, viewer: string) 
   };
   const base = wf.version(draft.base_version_id);
   const head = wf.version(draft.head_version_id);
-  const merge = db.get<MergeRow>(
-    'SELECT * FROM merges WHERE cr_id = ? AND ok = 1 ORDER BY id DESC LIMIT 1',
-    crId,
-  );
-  const failedMerges = db.all<MergeRow>(
-    'SELECT * FROM merges WHERE cr_id = ? AND ok = 0 ORDER BY id',
-    crId,
-  );
+  const merge = db.merges.succeeded(crId);
+  const failedMerges = db.merges.refused(crId);
 
   // what changed: starting point -> final draft version
   const diff = await wf.compareVersions(base.id, head.id);
@@ -202,64 +199,53 @@ export async function buildEvidence(wf: Workflow, crId: number, viewer: string) 
 
   const impact = await wf.crImpact(crId);
   const rule = cr.status === 'open' ? await wf.impactRule(crId) : null;
-  const reviews = db
-    .all<ReviewRow>('SELECT * FROM reviews WHERE cr_id = ? ORDER BY id', crId)
-    .map((r) => ({
-      reviewer: person(r.user_id),
-      decision: r.state === 'approved' ? 'approved' : 'changes requested',
-      at: r.created_at,
-      comment: r.body || null,
-      reviewedVersion: versionRef(r.version_id),
-      sha256: r.version_sha,
-      matchesFinalDraft: r.version_sha === head.blob,
-      dismissed: !!r.dismissed,
-      dismissedReason: r.dismissed_reason ?? null,
-      dismissedAt: r.dismissed_at ?? null,
-    }));
-  const checks = db
-    .all<CheckRunRow>('SELECT * FROM check_runs WHERE cr_id = ? ORDER BY id', crId)
-    .map((c) => ({
-      check: c.name,
-      key: c.check_key,
-      result: c.status,
-      summary: c.summary,
-      findings: c.details ? JSON.parse(c.details) : [],
-      ranOn: versionRef(c.version_id),
-      runner: c.runner,
-      startedAt: c.started_at,
-      completedAt: c.completed_at,
-    }));
-  const versions = db
-    .all<VersionRow>('SELECT * FROM versions WHERE draft_id = ? ORDER BY number', draft.id)
-    .map((v) => ({
-      version: v.number,
-      author: person(v.author_id),
-      at: v.created_at,
-      message: v.message,
-      how: v.source === 'editor' ? 'edited in the browser' : 'uploaded',
-      originalFileName: v.original_name ?? null,
-      sha256: v.blob,
-      size: v.size,
-    }));
-  const auditTrail = db
-    .all<EventRow>('SELECT * FROM events WHERE cr_id = ? ORDER BY id', crId)
-    .map((e) => ({
-      at: e.created_at,
-      by: person(e.actor_id),
-      event: e.type,
-      data: e.data ? JSON.parse(e.data) : {},
-    }));
-  const threads = db.all<CommentRow>(
-    'SELECT * FROM comments WHERE cr_id = ? AND parent_id IS NULL',
-    crId,
-  );
+  const reviews = db.reviews.ofChangeRequest(crId).map((r) => ({
+    reviewer: person(r.user_id),
+    decision: r.state === 'approved' ? 'approved' : 'changes requested',
+    at: r.created_at,
+    comment: r.body || null,
+    reviewedVersion: versionRef(r.version_id),
+    sha256: r.version_sha,
+    matchesFinalDraft: r.version_sha === head.blob,
+    dismissed: !!r.dismissed,
+    dismissedReason: r.dismissed_reason ?? null,
+    dismissedAt: r.dismissed_at ?? null,
+  }));
+  const checks = db.checkRuns.ofChangeRequest(crId).map((c) => ({
+    check: c.name,
+    key: c.check_key,
+    result: c.status,
+    summary: c.summary,
+    findings: c.details ? JSON.parse(c.details) : [],
+    ranOn: versionRef(c.version_id),
+    runner: c.runner,
+    startedAt: c.started_at,
+    completedAt: c.completed_at,
+  }));
+  const versions = db.versions.ofDraft(draft.id, 'oldest first').map((v) => ({
+    version: v.number,
+    author: person(v.author_id),
+    at: v.created_at,
+    message: v.message,
+    how: v.source === 'editor' ? 'edited in the browser' : 'uploaded',
+    originalFileName: v.original_name ?? null,
+    sha256: v.blob,
+    size: v.size,
+  }));
+  const auditTrail = db.events.ofChangeRequest(crId).map((e) => ({
+    at: e.created_at,
+    by: person(e.actor_id),
+    event: e.type,
+    data: e.data ? JSON.parse(e.data) : {},
+  }));
+  const threads = db.comments.ofChangeRequest(crId).filter((c) => c.parent_id === null);
   const decisions: MergeDecision[] = merge ? JSON.parse(merge.decisions ?? '[]') : [];
 
   return {
     format: EVIDENCE_FORMAT,
     generatedAt: new Date().toISOString(),
     generatedBy: person(viewer),
-    generator: `${APP_NAME} proof of concept`,
+    generator: APP_NAME,
     changeRequest: {
       number: cr.number,
       title: cr.title,
@@ -305,7 +291,8 @@ export async function buildEvidence(wf: Workflow, crId: number, viewer: string) 
           startingPoint: c.base ?? null,
           main: c.main ?? null,
           draft: c.branch ?? null,
-          decision: c.choice,
+          // a merge goes through only when every conflict has a decision
+          decision: c.choice ?? '',
           decidedBy: person(c.decidedBy),
           decidedAt: merge.created_at,
         }))

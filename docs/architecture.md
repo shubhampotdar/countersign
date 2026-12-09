@@ -34,8 +34,10 @@ The dependency rule is one-way: `src/web` and `src/server` import the engine, th
 neither. The server reaches the engine through `src/engine/index.ts`; the web app through
 `src/engine/browser.ts`, which exports the engine's types and the few pure functions the browser needs
 (tracing an output to the edits that moved it), so ExcelJS, JSZip and HyperFormula stay out of the
-browser bundle. `src/shared` holds the few things both sides display the same way (the app name and
-the names of the kinds of change).
+browser bundle. `src/shared` holds what both sides must agree on: the API contract
+([`src/shared/api`](../src/shared/api), described below) and the few things both display the same
+way (the app name and the names of the kinds of change). It imports neither the server nor the web
+app, and the engine only through `src/engine/browser.ts`.
 
 ## Data model
 
@@ -75,22 +77,33 @@ A version of Main has `draft_id = NULL`; a version on a draft has the draft's id
 also records the request it came from (`change_request_id`) and both parents (`parent_id` is Main
 before the merge, `merge_parent_id` the draft head), the same shape as a merge commit.
 
-The tables are defined in [`src/server/db.ts`](../src/server/db.ts); one TypeScript interface per
-table is in [`src/server/rows.ts`](../src/server/rows.ts).
+The tables are created by the migrations in
+[`src/server/db/migrations/`](../src/server/db/migrations). Each table has one module in
+[`src/server/db/tables/`](../src/server/db/tables) holding its row type and every query on it; no
+other code writes SQL. `Db` in [`src/server/db/index.ts`](../src/server/db/index.ts) opens the
+database, brings it up to date and gathers the tables (`db.versions.mainOf(fileId)`,
+`db.reviews.dismissApprovals(crId, reason)`).
 
 ## Storage
 
 **Metadata** is SQLite through Node's built-in `node:sqlite` (Node 22.13 or newer), so there is no
 native module to compile. The database is in `data/countersign.db` (`COUNTERSIGN_DATA` moves the
-folder). The schema has a version number; a database written by an older layout is refused with a
-message to run `npm run reset`, rather than migrated.
+folder; see [configuration](configuration.md)). It runs in WAL mode, so readers do not wait for the
+writer, with foreign keys on and a busy timeout of five seconds.
+
+**Migrations** ([`src/server/db/migrate.ts`](../src/server/db/migrate.ts)) are numbered and applied
+in order when the server starts, each in one transaction, and recorded in `schema_migrations`. They
+only move forward: a migration is never edited once released, and a database that a newer version
+has upgraded is refused rather than changed. Migration 1 is the schema of the proof of concept
+exactly, so a database it made (schema version 2) is adopted as it is.
 
 **File contents** are stored by the SHA-256 of their bytes (`data/blobs/ab/cdef...`). The database
 only ever refers to a hash. This makes versions immutable by construction, de-duplicates identical
-uploads, and lets the evidence pack identify every file by a hash anyone can recompute. The storage
-interface ([`StorageAdapter`](../src/server/storage/StorageAdapter.ts)) has four methods (`put`,
-`get`, `has`, `size`); [`SpacefsStorage`](../src/server/storage/SpacefsStorage.ts) is an unconnected
-stub showing where a streaming object store would plug in.
+uploads, and lets the evidence pack identify every file by a hash anyone can recompute. The
+[`BlobStore`](../src/server/blobs/blob-store.ts) interface has three methods (`put`, `get`, `has`);
+[`DiskBlobStore`](../src/server/blobs/disk-blob-store.ts) keeps them in the data folder, writing each
+to a temporary file and renaming it so a reader never sees half a file, and refusing any name that is
+not a hash.
 
 **Derived data** is kept apart from records. `diff_summaries` stores the counts and one-line summary
 of a diff per pair of blob hashes, so lists of requests and versions can say "4 formulas changed · 2
@@ -99,7 +112,7 @@ rows inserted" without parsing every file; it can be deleted at any time and is 
 ## The workflow layer
 
 [`src/server/workflow/`](../src/server/workflow) holds the rules, one concern per file, as plain
-functions of a shared core (database, blob store, check runner, record lookups, model cache):
+functions of a shared core (database, blob store, record lookups, model cache, log):
 
 | File                 | Concern                                                                         |
 | -------------------- | ------------------------------------------------------------------------------- |
@@ -162,7 +175,8 @@ Rules worth knowing:
 
 - **Uploads are checked before they are stored**: the name must be `.xlsx` or `.docx` and match the
   file's kind, the bytes must start like a zip archive (which rules out old binary Office files and
-  password-protected files), and the engine must be able to parse them. The upload limit is 100 MB.
+  password-protected files), and the engine must be able to parse them. The upload limit is 100 MB
+  unless `COUNTERSIGN_MAX_UPLOAD_MB` sets another.
 - **An approval is of bytes, not of a request.** Each review stores the SHA-256 of the head version it
   saw. With _dismiss stale approvals_ on (the default), a new version dismisses earlier approvals.
 - **The author cannot approve their own request**, and the impact rule names one approver for large
@@ -175,12 +189,31 @@ Rules worth knowing:
 
 ## The API
 
-[`src/server/api/`](../src/server/api) has one module per record type (`workspaces.ts`, `files.ts`,
-`drafts.ts`, `versions.ts`, `change-requests.ts`). Every value a route reads from the URL or the body
-goes through a reader in [`http.ts`](../src/server/api/http.ts), which returns it in the type the
-workflow expects or answers 400 with what was wrong. Every failure under `/api` is JSON,
-`{ "error": "..." }` plus details where the client needs them (the blockers that stopped a merge,
-the conflicts still undecided); unexpected errors are logged and answered with a generic message.
+**One contract.** [`src/shared/api/`](../src/shared/api) holds a zod schema for every endpoint: its
+method and path, its parameters, query, body, uploaded files and response. Its
+[README](../src/shared/api/README.md) explains the conventions. The server validates every request
+against it before a handler runs, and in tests validates every response too; the web app uses the
+same schemas' types, so a change to the API is a change to one file that both sides must then
+satisfy.
+
+**Routes as data.** [`src/server/api/`](../src/server/api) has one module per record type
+(`workspaces.ts`, `files.ts`, `drafts.ts`, `versions.ts`, `change-requests.ts`), each a list of
+`route(endpoint, handler)` pairs. A handler receives its parameters, query and body already parsed
+and typed by the endpoint's schemas, and returns the response, or a `FileReply` for a download.
+[`route.ts`](../src/server/api/route.ts) mounts the list on Express, refusing two routes for the same
+method and path, and [`index.ts`](../src/server/api/index.ts) gathers every group in one table, which
+a test walks to prove each route is called.
+
+**One error shape.** Every failure under `/api` is JSON: `{ "error", "code", "requestId" }`, plus
+`fields` (what was wrong with each part of the request), `blockers` (what stopped a merge) or
+`conflicts` (decisions still missing) where they apply. `code` is one of a short list
+(`invalid_request`, `not_found`, `conflict`, `too_large`, ...), each with one HTTP status. An
+unexpected error is logged with its type and stack and answered with a generic message and the
+request id, so a person can quote the id and the operator find the line.
+
+**The log** is one JSON object per line on standard output: one line per request with its id, who
+made it, the route's pattern (never the URL), the status and the time taken.
+[Configuration](configuration.md#the-log) lists the fields.
 
 There is no authentication. The web app sends the person picked in its header as `x-user-id`, and
 the server acts as that person. This is a demo convenience, listed in [limitations](limitations.md).
@@ -226,11 +259,9 @@ served as a printable page (`/cr/:id/evidence`) and as JSON (`GET /api/change-re
 A check is a pure function from (base model, head model, diff) to passed, failed or neutral with
 findings ([`src/engine/checks`](../src/engine/checks)). Workbooks have three: no new formula errors,
 no formulas replaced by typed numbers, balance checks equal zero. Documents have two: no unfilled
-placeholders, section references are valid. A [`CheckRunner`](../src/server/checks/CheckRunner.ts)
-decides where they run: in-process here;
-[`BoatDevCheckRunner`](../src/server/checks/BoatDevCheckRunner.ts) is an unconnected stub for running
-them on throw-away VMs, where heavier checks (recalculating in real Excel, customer-written rules)
-would belong.
+placeholders, section references are valid. They run in the server's process
+([`workflow/checks.ts`](../src/server/workflow/checks.ts)) on every new head version; a check that
+throws counts as failed, and says so in its summary.
 
 ## The web app
 
@@ -260,13 +291,14 @@ src/engine/        file engines: parse, diff, merge, write, recalculate, checks 
   docx/            documents
   common/          alignment and helpers both engines use
   checks/          check definitions
-src/server/        Express server
-  api/             routes and request readers
+src/server/        Express server: index.ts starts it, app.ts builds it, config.ts reads settings
+  api/             the route table, one module per record type
   workflow/        the rules: drafts, change requests, reviews, merge, history
-  checks/          where checks run
-  storage/         where file contents live
+  db/              the database: connection, migrations, one module per table
+  blobs/           where file contents live
+  demo/            the demo's sample files and sample edits
 src/web/           React app (pages, components)
-src/shared/        names both sides display
+src/shared/        the API contract (api/) and names both sides display
 tests/             unit and integration tests (Vitest), one folder per area: engine/, server/, web/
 scripts/           seed data, start, the browser test suite, developer tools
 examples/          sample files to upload in the demo (see development.md)

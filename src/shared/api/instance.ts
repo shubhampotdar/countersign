@@ -1,0 +1,32 @@
+/**
+ * Facts about this installation that the web app needs before anyone signs
+ * in: which version runs, whether it still needs its first administrator,
+ * whether it is the demo, and whether it can send email.
+ */
+import { z } from 'zod';
+import { endpoint } from './endpoint';
+
+export const InstanceInfo = z.object({
+  name: z.string(),
+  /** semantic version of the running server */
+  version: z.string(),
+  /** the commit it was built from; null when built outside a Git checkout */
+  commit: z.string().nullable(),
+  /** the sample data, sign-in as a sample person and no administration (COUNTERSIGN_DEMO) */
+  demo: z.boolean(),
+  /** a fresh install: the setup page must create the first administrator */
+  setupRequired: z.boolean(),
+  /** the instance can send email: invitations and password resets go by email */
+  emailEnabled: z.boolean(),
+  /** the largest file an upload may be */
+  maxUploadBytes: z.number().int().positive(),
+});
+export type InstanceInfo = z.infer<typeof InstanceInfo>;
+
+export const getInstance = endpoint({
+  method: 'GET',
+  path: '/instance',
+  summary: 'Version and setup state of this installation',
+  access: 'public',
+  response: InstanceInfo,
+});

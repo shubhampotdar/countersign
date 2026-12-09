@@ -1,0 +1,347 @@
+/**
+ * Change requests: the page, the Changes view, the Word redline, comments,
+ * reviews, reviewers, checks, the merge preview and the merge itself,
+ * closing and reopening. The evidence pack is in evidence.ts.
+ */
+import { z } from 'zod';
+import type {
+  DocDiff as DocDiffType,
+  WorkbookDiff as WorkbookDiffType,
+} from '../../engine/browser';
+import { Id, IdParam, Ok, Timestamp, UserId } from './common';
+import { endpoint } from './endpoint';
+import { Anchor, CheckFinding, Interaction, MergeConflict, Pos, SelfCheck } from './engine';
+import {
+  ActivityEvent,
+  ChangeRequestRecord,
+  DraftRecord,
+  FileRecord,
+  Impact,
+  MergeWriter,
+  UsersById,
+  VersionView,
+  WorkspaceRecord,
+} from './records';
+import { DocxComparison, XlsxComparison } from './versions';
+
+export const ReviewerState = z.object({
+  user_id: UserId,
+  state: z.enum(['approved', 'changes_requested', 'dismissed', 'pending']),
+  at: Timestamp.nullable(),
+  body: z.string(),
+  requiredByRule: z.boolean(),
+  version_number: z.number().int().nullable(),
+  version_sha: z.string().nullable(),
+  /** approved an earlier draft version than the one under review */
+  stale: z.boolean(),
+  dismissed_reason: z.string().nullable(),
+});
+export type ReviewerState = z.infer<typeof ReviewerState>;
+
+export const CheckStatus = z.enum(['running', 'passed', 'failed', 'neutral']);
+
+export const CheckRun = z.object({
+  id: Id,
+  check_key: z.string(),
+  name: z.string(),
+  status: CheckStatus,
+  summary: z.string(),
+  details: z.array(CheckFinding),
+  runner: z.string(),
+  started_at: Timestamp,
+  completed_at: Timestamp.nullable(),
+});
+export type CheckRun = z.infer<typeof CheckRun>;
+
+/** Changes that do not overlap but meet in the formulas, so the merged numbers are new. */
+export const Interactions = z.object({
+  pairs: z.array(Interaction),
+  sharedOutputs: z.array(z.string()),
+});
+export type Interactions = z.infer<typeof Interactions>;
+
+/** The latest merge attempt. */
+export const MergeRecord = z.object({
+  id: Id,
+  created_at: Timestamp,
+  merged_by: UserId,
+  writer: MergeWriter.nullable(),
+  notices: z.array(z.string()),
+  self_check: SelfCheck.nullable(),
+});
+export type MergeRecord = z.infer<typeof MergeRecord>;
+
+/** Which writer a merge would use, and what to warn about before merging. */
+export const WriterPlan = z.object({
+  writer: MergeWriter,
+  notices: z.array(z.string()),
+  reason: z.string().optional(),
+});
+export type WriterPlan = z.infer<typeof WriterPlan>;
+
+export const CommentReply = z.object({
+  id: Id,
+  author_id: UserId,
+  body: z.string(),
+  created_at: Timestamp,
+});
+export type CommentReply = z.infer<typeof CommentReply>;
+
+/** A comment thread, its anchor followed onto the latest draft version. */
+export const CommentThread = z.object({
+  id: Id,
+  cr_id: Id,
+  author_id: UserId,
+  body: z.string(),
+  created_at: Timestamp,
+  anchor: Anchor.nullable(),
+  originalAnchor: Anchor.nullable(),
+  /** the cell or paragraph it was left on no longer exists */
+  outdated: z.boolean(),
+  resolved: z.boolean(),
+  resolved_by: UserId.nullable(),
+  replies: z.array(CommentReply),
+});
+export type CommentThread = z.infer<typeof CommentThread>;
+
+/** A comment as it was stored. */
+export const CommentRecord = z.object({
+  id: Id,
+  cr_id: Id,
+  /** set on replies; threads are one level deep */
+  parent_id: Id.nullable(),
+  author_id: UserId,
+  body: z.string(),
+  anchor: Anchor.nullable(),
+  version_id: Id.nullable(),
+  created_at: Timestamp,
+});
+export type CommentRecord = z.infer<typeof CommentRecord>;
+
+/** The workspace's impact rule applied to one change request. */
+export const ImpactRule = z.object({
+  bps: z.number(),
+  approver: UserId,
+  approverName: z.string(),
+  approverTitle: z.string().optional(),
+  applies: z.boolean(),
+  /** the outputs that move more than the rule allows */
+  triggered: z.array(
+    z.object({ id: Id, label: z.string(), bps: z.number().nullable(), deltaText: z.string() }),
+  ),
+  satisfied: z.boolean(),
+});
+export type ImpactRule = z.infer<typeof ImpactRule>;
+
+export const ChangeRequestPageData = z.object({
+  cr: ChangeRequestRecord,
+  file: FileRecord,
+  workspace: WorkspaceRecord,
+  draft: DraftRecord,
+  base: VersionView,
+  head: VersionView,
+  main: VersionView,
+  mergedVersion: VersionView.nullable(),
+  writerPlan: WriterPlan.nullable(),
+  interactions: Interactions.nullable(),
+  mergeRecord: MergeRecord.nullable(),
+  reviewers: z.array(ReviewerState),
+  approvals: z.number().int().min(0),
+  required: z.number().int().min(0),
+  blockers: z.array(z.string()),
+  rule: ImpactRule.nullable(),
+  impact: Impact.nullable(),
+  checks: z.array(CheckRun),
+  requireChecks: z.boolean(),
+  timeline: z.array(ActivityEvent),
+  versions: z.array(VersionView),
+  summary: z.string(),
+  counts: z.custom<WorkbookDiffType['counts'] | DocDiffType['counts']>(
+    (value) => typeof value === 'object' && value !== null,
+  ),
+  merge: z.object({
+    mainMoved: z.boolean(),
+    conflicts: z.number().int().min(0),
+    mainVersionsSince: z.number().int().min(0),
+  }),
+  threads: z.array(CommentThread),
+  users: UsersById,
+});
+export type ChangeRequestPageData = z.infer<typeof ChangeRequestPageData>;
+
+/** Where a key output sits in the two versions a diff compares. */
+export const KeyOutputPlacement = z.object({
+  id: Id,
+  label: z.string(),
+  before: Pos.nullable(),
+  after: Pos.nullable(),
+});
+export type KeyOutputPlacement = z.infer<typeof KeyOutputPlacement>;
+
+const DiffExtra = {
+  from: VersionView,
+  to: VersionView,
+  /** workbooks only */
+  outputs: z.array(KeyOutputPlacement).nullable(),
+  threads: z.array(CommentThread),
+  users: UsersById,
+};
+export const ChangeRequestDiff = z.discriminatedUnion('kind', [
+  XlsxComparison.extend(DiffExtra),
+  DocxComparison.extend(DiffExtra),
+]);
+export type ChangeRequestDiff = z.infer<typeof ChangeRequestDiff>;
+
+/** Conflict id to decision: main, branch, base, keep, delete, or `custom:<typed input>`. */
+export const Resolutions = z.record(z.string().max(200), z.string().max(32_767));
+
+export const MergeBody = z.object({ resolutions: Resolutions.default({}) });
+
+export const MergePreview = z.object({
+  mainMoved: z.boolean(),
+  conflicts: z.array(MergeConflict),
+  unresolved: z.number().int().min(0),
+  /** what was combined automatically: cells or paragraphs from each side, rows inserted */
+  stats: z.record(z.string(), z.number()),
+  impact: Impact.nullable(),
+  writer: WriterPlan.nullable(),
+  interactions: Interactions.nullable(),
+  blockers: z.array(z.string()),
+  approvals: z.number().int().min(0),
+  required: z.number().int().min(0),
+  rule: ImpactRule.nullable(),
+});
+export type MergePreview = z.infer<typeof MergePreview>;
+
+export const AddCommentBody = z.object({
+  body: z.string().trim().max(20_000).default(''),
+  /** where a new thread points; replies inherit their thread's */
+  anchor: Anchor.nullable().optional(),
+  /** the thread this replies to */
+  parentId: Id.nullable().optional(),
+});
+
+export const ReviewBody = z.object({
+  state: z.enum(['approved', 'changes_requested']).default('approved'),
+  body: z.string().trim().max(20_000).default(''),
+});
+
+const CrParams = z.object({ id: IdParam });
+
+export const getChangeRequest = endpoint({
+  method: 'GET',
+  path: '/change-requests/:id',
+  summary: 'A change request: reviews, checks, rules, timeline, threads and merge state',
+  access: 'user',
+  params: CrParams,
+  response: ChangeRequestPageData,
+});
+
+/** Between two versions of the draft; the default is its starting point to its latest version. */
+export const getChangeRequestDiff = endpoint({
+  method: 'GET',
+  path: '/change-requests/:id/diff',
+  summary: 'What a change request changes',
+  access: 'user',
+  params: CrParams,
+  query: z.object({ from: IdParam.optional(), to: IdParam.optional() }),
+  response: ChangeRequestDiff,
+});
+
+/** Documents only. */
+export const downloadRedline = endpoint({
+  method: 'GET',
+  path: '/change-requests/:id/redline',
+  summary: 'A Word redline (tracked changes) of a document change request',
+  access: 'user',
+  params: CrParams,
+  response: 'file',
+});
+
+export const addComment = endpoint({
+  method: 'POST',
+  path: '/change-requests/:id/comments',
+  summary: 'Start a comment thread, or reply to one',
+  access: 'user',
+  params: CrParams,
+  body: AddCommentBody,
+  response: CommentRecord,
+});
+
+export const resolveComment = endpoint({
+  method: 'POST',
+  path: '/comments/:id/resolve',
+  summary: 'Resolve a comment thread, or reopen it with `resolved: false`',
+  access: 'user',
+  params: z.object({ id: IdParam }),
+  body: z.object({ resolved: z.boolean().default(true) }),
+  response: Ok,
+});
+
+export const review = endpoint({
+  method: 'POST',
+  path: '/change-requests/:id/reviews',
+  summary: 'Approve a change request, or request changes',
+  access: 'user',
+  params: CrParams,
+  body: ReviewBody,
+  response: Ok,
+});
+
+export const setReviewers = endpoint({
+  method: 'PUT',
+  path: '/change-requests/:id/reviewers',
+  summary: 'Set who is asked to review a change request',
+  access: 'user',
+  params: CrParams,
+  body: z.object({ reviewers: z.array(UserId).max(50) }),
+  response: Ok,
+});
+
+export const rerunChecks = endpoint({
+  method: 'POST',
+  path: '/change-requests/:id/rerun-checks',
+  summary: "Run the built-in checks again on the draft's latest version",
+  access: 'user',
+  params: CrParams,
+  response: Ok,
+});
+
+export const previewMerge = endpoint({
+  method: 'POST',
+  path: '/change-requests/:id/merge-preview',
+  summary: 'What merging with these conflict decisions would do, without merging',
+  access: 'user',
+  params: CrParams,
+  body: MergeBody,
+  response: MergePreview,
+});
+
+/** Refused with 409 and `blockers`, `conflicts` or `residue` in the error body. */
+export const merge = endpoint({
+  method: 'POST',
+  path: '/change-requests/:id/merge',
+  summary: 'Merge a change request into Main',
+  access: 'user',
+  params: CrParams,
+  body: MergeBody,
+  response: VersionView,
+});
+
+export const closeChangeRequest = endpoint({
+  method: 'POST',
+  path: '/change-requests/:id/close',
+  summary: 'Close a change request without merging',
+  access: 'user',
+  params: CrParams,
+  response: Ok,
+});
+
+export const reopenChangeRequest = endpoint({
+  method: 'POST',
+  path: '/change-requests/:id/reopen',
+  summary: 'Reopen a closed change request',
+  access: 'user',
+  params: CrParams,
+  response: Ok,
+});

@@ -18,9 +18,10 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { applyEdits, applyParagraphEdits, parseDocx } from '../src/engine';
-import { DATA_DIR } from '../src/server/db';
-import { sampleEditDocx, sampleEditXlsx } from '../src/server/demo';
-import { createServices, type Services } from '../src/server/services';
+import { loadConfig } from '../src/server/config';
+import { sampleEditDocx, sampleEditXlsx } from '../src/server/demo/sample-edits';
+import { createLogger } from '../src/server/log';
+import { openServices, type Services } from '../src/server/services';
 import { paragraphIndex } from './lib/anchors';
 import { baseConfig, buildBayview } from './lib/bayview';
 import { bayview as scenarios } from './lib/scenarios';
@@ -31,8 +32,8 @@ import { seedPortfolio } from './seed-portfolio';
 const force = process.argv.includes('--force');
 const writeExamples = process.argv.includes('--write-examples');
 const EXAMPLES_DIR = path.resolve(process.cwd(), 'examples');
-const dbFile = path.join(DATA_DIR, 'countersign.db');
-if (existsSync(dbFile) && !force) {
+const config = loadConfig();
+if (existsSync(config.databaseFile) && !force) {
   console.log(
     writeExamples
       ? 'Database already seeded; `npm run reset -- --write-examples` seeds it again and writes examples/.'
@@ -40,17 +41,16 @@ if (existsSync(dbFile) && !force) {
   );
   process.exit(0);
 }
-if (force) rmSync(DATA_DIR, { recursive: true, force: true });
-mkdirSync(DATA_DIR, { recursive: true });
+if (force) rmSync(config.dataDir, { recursive: true, force: true });
+mkdirSync(config.dataDir, { recursive: true });
 
-const services = createServices();
+const services = openServices(config, createLogger('warn'));
 const { db } = services;
 
 // every record and every file is stamped with the time the story says it happened, not the
 // time of seeding
 const clock = new StoryClock('2026-11-12T09:05:00-08:00');
 clock.pin();
-db.clock = () => clock.now();
 const at = (iso: string): void => clock.at(iso);
 
 // id, name, title, team, initials, avatar colour
@@ -61,12 +61,8 @@ const PEOPLE: Array<[string, string, string, string, string, string]> = [
   ['david', 'David Okafor', 'General Counsel', 'Legal', 'DO', '#c2410c'],
   ['sarah', 'Sarah Whitfield', 'Managing Partner', 'Investment Committee', 'SW', '#b45309'],
 ];
-for (const person of PEOPLE) {
-  db.run(
-    'INSERT INTO users (id, name, title, team, initials, color) VALUES (?,?,?,?,?,?)',
-    ...person,
-  );
-}
+for (const [id, name, title, team, initials, color] of PEOPLE)
+  db.users.insert({ id, name, title, team, initials, color });
 
 const harborWay = await seedHarborWay(services, at);
 await seedPortfolio(services.wf, at);
@@ -74,12 +70,14 @@ if (writeExamples) await writeExampleFiles(EXAMPLES_DIR, services, harborWay);
 await storeDiffSummaries(services);
 
 clock.release();
-db.clock = () => new Date();
-const count = (sql: string): number => db.get<{ n: number }>(sql)?.n ?? 0;
-const workspaceCount = count('SELECT COUNT(*) AS n FROM workspaces');
-const fileCount = count('SELECT COUNT(*) AS n FROM files');
-const crCount = count('SELECT COUNT(*) AS n FROM change_requests');
-const openCount = count("SELECT COUNT(*) AS n FROM change_requests WHERE status = 'open'");
+const workspaces = db.workspaces.all();
+const sum = (count: (workspaceId: number) => number): number =>
+  workspaces.reduce((total, w) => total + count(w.id), 0);
+const workspaceCount = workspaces.length;
+const fileCount = sum((id) => db.files.countInWorkspace(id));
+const crCount = sum((id) => db.changeRequests.inWorkspace(id).length);
+const openCount = sum((id) => db.changeRequests.countOpenInWorkspace(id));
+db.close();
 console.log(
   `Seeded: ${PEOPLE.length} people, ${workspaceCount} workspaces, ${fileCount} files, ${crCount} change requests (${openCount} open).${writeExamples ? ' Sample files in examples/.' : ''}`,
 );
@@ -87,7 +85,7 @@ console.log(
 /** The files a presenter downloads, edits or uploads during the demo. */
 async function writeExampleFiles(
   dir: string,
-  { wf, storage }: Services,
+  { wf, blobs }: Services,
   { modelId, leaseId, leaseAsSent, modelBeforeLender }: HarborWay,
 ): Promise<void> {
   mkdirSync(dir, { recursive: true });
@@ -137,7 +135,7 @@ async function writeExampleFiles(
   write('Office Lease - tenant comments.docx', tenantComments);
 
   // what came back from the lender: a copy that went out before stamping, so it has no stamp
-  const beforeLender = await storage.get(wf.version(modelBeforeLender).blob);
+  const beforeLender = await blobs.get(wf.version(modelBeforeLender).blob);
   const lenderEdits = await applyEdits(beforeLender, [
     { kind: 'set', sheet: 'Assumptions', addr: 'B11', input: '55%' },
     { kind: 'set', sheet: 'Assumptions', addr: 'B14', input: '25' },
@@ -150,19 +148,17 @@ async function writeExampleFiles(
  * "each kind of change" index load instantly.
  */
 async function storeDiffSummaries({ db: database, wf }: Services): Promise<void> {
-  const changeRequests = database.all<{ base_version_id: number; head_version_id: number }>(
-    'SELECT d.base_version_id, d.head_version_id FROM change_requests cr JOIN drafts d ON d.id = cr.draft_id',
-  );
-  for (const draft of changeRequests) {
-    await wf.diffSummary(draft.base_version_id, draft.head_version_id);
-  }
-  for (const file of database.all<{ id: number }>('SELECT id FROM files')) {
-    const mainVersions = database.all<{ id: number }>(
-      'SELECT id FROM versions WHERE file_id = ? AND draft_id IS NULL ORDER BY number',
-      file.id,
-    );
-    for (let i = 1; i < mainVersions.length; i++) {
-      await wf.diffSummary(mainVersions[i - 1].id, mainVersions[i].id);
+  for (const workspace of database.workspaces.all()) {
+    for (const cr of database.changeRequests.inWorkspace(workspace.id)) {
+      const draft = wf.draft(cr.draft_id);
+      await wf.diffSummary(draft.base_version_id, draft.head_version_id);
+    }
+    for (const file of database.files.inWorkspace(workspace.id)) {
+      const mainVersions = database.versions.mainOf(file.id);
+      mainVersions.sort((a, b) => a.number - b.number);
+      for (let i = 1; i < mainVersions.length; i++) {
+        await wf.diffSummary(mainVersions[i - 1].id, mainVersions[i].id);
+      }
     }
   }
 }

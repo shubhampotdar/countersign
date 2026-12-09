@@ -1,0 +1,195 @@
+/**
+ * The evidence pack of a change request: one JSON document saying what
+ * changed, who reviewed which exact bytes, what the checks found, how each
+ * conflict was decided and how the merge was verified, for an auditor who
+ * has neither the app nor the files.
+ */
+import { z } from 'zod';
+import { IdParam, Timestamp, UserId } from './common';
+import { endpoint } from './endpoint';
+import { CheckFinding, FileKind, SelfCheck } from './engine';
+import { EventData, RequestStatus } from './records';
+
+export const EvidencePerson = z.object({ id: UserId, name: z.string(), title: z.string() });
+export type EvidencePerson = z.infer<typeof EvidencePerson>;
+
+export const EvidenceVersionRef = z.object({
+  id: z.number().int(),
+  label: z.string(),
+  number: z.number().int(),
+  sha256: z.string(),
+  size: z.number().int(),
+});
+export type EvidenceVersionRef = z.infer<typeof EvidenceVersionRef>;
+
+const CellSide = z.object({ value: z.string(), formula: z.string().nullable() });
+
+export const EvidenceCellChange = z.object({
+  sheet: z.string(),
+  cell: z.string(),
+  wasCell: z.string().optional(),
+  label: z.string().nullable(),
+  type: z.string(),
+  before: CellSide,
+  after: CellSide,
+});
+export type EvidenceCellChange = z.infer<typeof EvidenceCellChange>;
+
+export const EvidenceStructuralChange = z.object({
+  kind: z.string(),
+  sheet: z.string(),
+  from: z.string().optional(),
+  index: z.number().optional(),
+  label: z.string().nullable().optional(),
+});
+export type EvidenceStructuralChange = z.infer<typeof EvidenceStructuralChange>;
+
+export const EvidenceParagraphChange = z.object({
+  change: z.string(),
+  section: z.string().nullable(),
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+});
+export type EvidenceParagraphChange = z.infer<typeof EvidenceParagraphChange>;
+
+const Person = EvidencePerson.nullable();
+const VersionRef = EvidenceVersionRef.nullable();
+
+export const EvidencePack = z.object({
+  format: z.string(),
+  generatedAt: Timestamp,
+  generatedBy: Person,
+  generator: z.string(),
+  changeRequest: z.object({
+    number: z.number().int(),
+    title: z.string(),
+    reason: z.string().nullable(),
+    status: RequestStatus,
+    workspace: z.string(),
+    file: z.string(),
+    fileType: FileKind,
+    author: Person,
+    openedAt: Timestamp,
+    mergedAt: Timestamp.nullable(),
+    mergedBy: Person,
+    draft: z.string(),
+  }),
+  fileHashes: z.object({
+    algorithm: z.string(),
+    startingPoint: VersionRef,
+    finalDraftVersion: VersionRef,
+    mainBeforeMerge: VersionRef,
+    mergedMain: VersionRef,
+  }),
+  whatChanged: z.object({
+    summary: z.string(),
+    recalculatedCells: z.number().int().optional(),
+    /** workbooks */
+    cells: z.array(EvidenceCellChange).optional(),
+    structural: z.array(EvidenceStructuralChange).optional(),
+    /** documents */
+    paragraphs: z.array(EvidenceParagraphChange).optional(),
+  }),
+  keyOutputImpact: z
+    .object({
+      comparison: z.string(),
+      outputs: z.array(
+        z.object({
+          output: z.string(),
+          cell: z.string().nullable(),
+          before: z.string().nullable(),
+          after: z.string().nullable(),
+          change: z.string(),
+          bps: z.number().nullable(),
+        }),
+      ),
+      note: z.string().nullable(),
+    })
+    .nullable(),
+  rules: z.object({
+    requiredApprovals: z.number().int(),
+    checksMustPass: z.boolean(),
+    approvalsDismissedOnNewVersion: z.boolean(),
+    impactRule: z.string().nullable(),
+    impactRuleTriggeredBy: z.array(z.string()),
+    impactRuleSatisfied: z.boolean().optional(),
+  }),
+  versions: z.array(
+    z.object({
+      version: z.number().int(),
+      author: Person,
+      at: Timestamp,
+      message: z.string(),
+      how: z.string(),
+      originalFileName: z.string().nullable(),
+      sha256: z.string(),
+      size: z.number().int(),
+    }),
+  ),
+  reviews: z.array(
+    z.object({
+      reviewer: Person,
+      decision: z.string(),
+      at: Timestamp,
+      comment: z.string().nullable(),
+      reviewedVersion: VersionRef,
+      sha256: z.string().nullable(),
+      matchesFinalDraft: z.boolean(),
+      dismissed: z.boolean(),
+      dismissedReason: z.string().nullable(),
+      dismissedAt: Timestamp.nullable(),
+    }),
+  ),
+  checks: z.array(
+    z.object({
+      check: z.string(),
+      key: z.string(),
+      result: z.string(),
+      summary: z.string(),
+      findings: z.array(CheckFinding),
+      ranOn: VersionRef,
+      runner: z.string(),
+      startedAt: Timestamp,
+      completedAt: Timestamp.nullable(),
+    }),
+  ),
+  conflicts: z.array(
+    z.object({
+      location: z.string(),
+      label: z.string().nullable(),
+      problem: z.string(),
+      startingPoint: z.string().nullable(),
+      main: z.string().nullable(),
+      draft: z.string().nullable(),
+      decision: z.string(),
+      decidedBy: Person,
+      decidedAt: Timestamp,
+    }),
+  ),
+  merge: z
+    .object({
+      at: Timestamp,
+      by: Person,
+      writer: z.string(),
+      notices: z.array(z.string()),
+      selfCheck: SelfCheck.nullable(),
+      refusedAttempts: z.array(
+        z.object({ at: Timestamp, by: Person, residue: z.array(z.string()) }),
+      ),
+    })
+    .nullable(),
+  comments: z.object({ threads: z.number().int(), resolved: z.number().int() }),
+  auditTrail: z.array(z.object({ at: Timestamp, by: Person, event: z.string(), data: EventData })),
+});
+export type EvidencePack = z.infer<typeof EvidencePack>;
+
+/** With `?download=1` the same pack is sent as a file to save, named for the change request. */
+export const getEvidence = endpoint({
+  method: 'GET',
+  path: '/change-requests/:id/evidence',
+  summary: 'The evidence pack of a change request',
+  access: 'user',
+  params: z.object({ id: IdParam }),
+  query: z.object({ download: z.string().optional() }),
+  response: EvidencePack,
+});

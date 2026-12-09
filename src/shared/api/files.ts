@@ -1,0 +1,228 @@
+/**
+ * A file: its page (Main's history, drafts, activity, key outputs), who last
+ * changed a cell or paragraph, key outputs, placing a returned copy, and
+ * starting a draft.
+ */
+import { z } from 'zod';
+import type { OutputImpact as OutputImpactType } from '../../engine/browser';
+import { Id, IdParam, Ok, Timestamp, UserId } from './common';
+import { endpoint } from './endpoint';
+import { OutputReading } from './engine';
+import {
+  ActivityEvent,
+  DiffSummary,
+  DraftRecord,
+  DraftStatus,
+  FileRecord,
+  RequestStatus,
+  User,
+  UsersById,
+  VersionView,
+  WorkspaceRecord,
+} from './records';
+
+export const FileHistoryVersion = VersionView.extend({
+  /** the change request whose merge produced this version */
+  cr: z
+    .object({ id: Id, number: z.number().int(), title: z.string(), author_id: UserId })
+    .nullable(),
+  /** what this version changed compared with the one before it */
+  changes: DiffSummary.nullable(),
+});
+export type FileHistoryVersion = z.infer<typeof FileHistoryVersion>;
+
+export const FileDraft = DraftRecord.extend({
+  head: VersionView,
+  base: VersionView,
+  /** number of versions in the draft */
+  versions: z.number().int().min(0),
+  /** the draft's latest change request, if it has one */
+  cr: z
+    .object({ id: Id, number: z.number().int(), title: z.string(), status: RequestStatus })
+    .optional(),
+});
+export type FileDraft = z.infer<typeof FileDraft>;
+
+export const KeyOutputValue = z.object({
+  id: Id,
+  label: z.string(),
+  kind: z.custom<OutputImpactType['kind']>((value) => typeof value === 'string'),
+  reading: OutputReading.nullable(),
+});
+export type KeyOutputValue = z.infer<typeof KeyOutputValue>;
+
+export const FilePageData = z.object({
+  file: FileRecord,
+  workspace: WorkspaceRecord,
+  main: VersionView,
+  /** versions on Main, newest first */
+  versions: z.array(FileHistoryVersion),
+  drafts: z.array(FileDraft),
+  activity: z.array(ActivityEvent),
+  keyOutputs: z.array(KeyOutputValue),
+  users: UsersById,
+});
+export type FilePageData = z.infer<typeof FilePageData>;
+
+/** Who last changed a cell or paragraph on Main. */
+export const Blame = z.object({
+  version: z.object({
+    id: Id,
+    number: z.number().int(),
+    created_at: Timestamp,
+    message: z.string(),
+  }),
+  cr: z.object({ id: Id, number: z.number().int(), title: z.string() }).nullable(),
+  author: User,
+});
+export type Blame = z.infer<typeof Blame>;
+
+/** A cell of a workbook whose value matters, followed through every change. */
+export const KeyOutputRecord = z.object({
+  id: Id,
+  file_id: Id,
+  label: z.string(),
+  sheet: z.string(),
+  r: z.number().int(),
+  c: z.number().int(),
+  /** the version whose coordinates sheet, r and c refer to */
+  version_id: Id,
+  position: z.number().int(),
+  created_by: UserId,
+  created_at: Timestamp,
+});
+export type KeyOutputRecord = z.infer<typeof KeyOutputRecord>;
+
+export const AddKeyOutputBody = z.object({
+  sheet: z.string().min(1).max(200),
+  r: z.number().int().positive(),
+  c: z.number().int().positive(),
+  label: z.string().trim().max(100).default(''),
+});
+
+/** Which version a returned copy was based on. */
+export const PlacedCopy = z.object({
+  /** content hash of the upload, to open it as a draft next */
+  token: z.string(),
+  how: z.enum(['stamp', 'guess']),
+  /** share of matching content, for a guess */
+  similarity: z.number().nullable(),
+  stamp: z
+    .object({
+      downloadedAt: Timestamp,
+      /** the name of who downloaded it */ downloadedBy: z.string().nullable(),
+    })
+    .nullable(),
+  /** a stamp from another file, ignored */
+  foreignStamp: z.object({ fileName: z.string(), label: z.string() }).nullable(),
+  version: z.object({
+    id: Id,
+    number: z.number().int(),
+    draft_id: Id.nullable(),
+    tag: z.string().nullable(),
+    locked: z.boolean(),
+    created_at: Timestamp,
+    label: z.string(),
+  }),
+  draft: z
+    .object({ id: Id, name: z.string(), status: DraftStatus, base_version_id: Id })
+    .nullable(),
+  isCurrentMain: z.boolean(),
+  mainNumber: z.number().int(),
+  summary: z.string(),
+  unchanged: z.boolean(),
+  suggestion: z.enum(['new-draft', 'add-to-draft', 'new-draft-from-base']),
+  originalName: z.string(),
+});
+export type PlacedCopy = z.infer<typeof PlacedCopy>;
+
+export const DraftFromCopyBody = z.object({
+  /** `token` from placing the copy */
+  token: z.string().regex(/^[a-f0-9]{64}$/, 'must be the token returned when the copy was placed'),
+  versionId: Id,
+  name: z.string().trim().max(100).default(''),
+  message: z.string().trim().max(500).default(''),
+  originalName: z.string().max(255).default('returned copy'),
+});
+
+const FileParams = z.object({ id: IdParam });
+
+export const getFile = endpoint({
+  method: 'GET',
+  path: '/files/:id',
+  summary: "A file's history on Main, drafts, activity and key outputs",
+  access: 'user',
+  params: FileParams,
+  response: FilePageData,
+});
+
+/** Workbooks name a cell with sheet, r and c; documents a paragraph with block (0-based). */
+export const blame = endpoint({
+  method: 'GET',
+  path: '/files/:id/blame',
+  summary: 'Who last changed a cell or paragraph on Main',
+  access: 'user',
+  params: FileParams,
+  query: z.object({
+    sheet: z.string().max(200).optional(),
+    r: IdParam.optional(),
+    c: IdParam.optional(),
+    block: z
+      .string()
+      .regex(/^\d{1,9}$/, 'must be a whole number')
+      .transform(Number)
+      .optional(),
+  }),
+  // null when it cannot be told
+  response: Blame.nullable(),
+});
+
+export const addKeyOutput = endpoint({
+  method: 'POST',
+  path: '/files/:id/key-outputs',
+  summary: 'Follow a cell of a workbook as a key output',
+  access: 'user',
+  params: FileParams,
+  body: AddKeyOutputBody,
+  response: KeyOutputRecord,
+});
+
+export const removeKeyOutput = endpoint({
+  method: 'DELETE',
+  path: '/key-outputs/:id',
+  summary: 'Stop following a key output',
+  access: 'user',
+  params: z.object({ id: IdParam }),
+  response: Ok,
+});
+
+/** Read by its stamp when it has one, otherwise by the closest content. Stores the upload. */
+export const placeCopy = endpoint({
+  method: 'POST',
+  path: '/files/:id/place',
+  summary: 'Find which version a returned copy was based on',
+  access: 'user',
+  params: FileParams,
+  files: ['file'],
+  response: PlacedCopy,
+});
+
+export const draftFromCopy = endpoint({
+  method: 'POST',
+  path: '/files/:id/place/draft',
+  summary: 'Start a draft from a placed copy',
+  access: 'user',
+  params: FileParams,
+  body: DraftFromCopyBody,
+  response: z.object({ draft: DraftRecord, version: VersionView }),
+});
+
+export const startDraft = endpoint({
+  method: 'POST',
+  path: '/files/:id/drafts',
+  summary: "Start a draft from Main's latest version",
+  access: 'user',
+  params: FileParams,
+  body: z.object({ name: z.string().trim().max(100).default('') }),
+  response: DraftRecord,
+});

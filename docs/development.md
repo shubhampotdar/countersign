@@ -104,22 +104,22 @@ npm run reset -- --write-examples
 | `npm run lint`             | oxlint; warnings fail                                             |
 | `npm run format`           | Prettier, with the repository's config                            |
 
-The server reads `PORT` (default 4300), `COUNTERSIGN_DATA` (default `./data`) and
-`COUNTERSIGN_DIST` (default `./dist/web`). The console tools in [`scripts/dev/`](../scripts/dev)
+The server reads its settings from `COUNTERSIGN_` variables, listed with their defaults in
+[configuration](configuration.md) and `.env.example`; the port also falls back to `PORT`. The console tools in [`scripts/dev/`](../scripts/dev)
 are described in their own [README](../scripts/dev/README.md).
 
 ## Project layout
 
 ```text
 src/engine/        file engines: parse, diff, merge, write, recalculate, checks; no web, no database
-src/server/        Express server: api/ (routes), workflow/ (the rules), storage/ and checks/ (adapters)
+src/server/        Express server: api/ (the route table), workflow/ (the rules), db/ (tables, migrations), blobs/
 src/web/           React app
-src/shared/        API types and the names the server and the web app both display
+src/shared/        the API contract (api/) and the names the server and the web app both display
 tests/             Vitest: engine/, server/, web/, and helpers.ts they share
 scripts/           demo data (seed, lib/), start, the browser suite (e2e/), developer tools (dev/)
 examples/          the sample files above
 deploy/vercel/     build and entry point of the hosted demo
-docs/              this page, architecture, how the diff works, limitations, images
+docs/              this page, architecture, configuration, how the diff works, limitations, images
 ```
 
 ### Areas and what they may import

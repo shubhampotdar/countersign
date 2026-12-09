@@ -13,7 +13,7 @@ import {
   parseXlsx,
   type SheetModel,
   type WorkbookModel,
-} from '../engine';
+} from '../../engine';
 
 const rowOf = (sheet: SheetModel, label: string) =>
   Object.values(sheet.cells).find((c) => c.c === 1 && c.value === label)?.r;

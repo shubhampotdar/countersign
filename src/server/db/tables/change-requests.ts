@@ -1,0 +1,179 @@
+/** Change requests, like pull requests, and the people asked to review each. */
+import type { FileKind } from '../../../engine';
+import type { Connection } from '../connection';
+import { timestamp } from '../time';
+
+export type ChangeRequestStatus = 'open' | 'merged' | 'closed';
+
+export interface ChangeRequestRow {
+  id: number;
+  /** numbered per workspace, like pull requests per repository */
+  number: number;
+  workspace_id: number;
+  file_id: number;
+  draft_id: number;
+  title: string;
+  description: string;
+  author_id: string;
+  status: ChangeRequestStatus;
+  created_at: string;
+  updated_at: string;
+  merged_at: string | null;
+  merged_by: string | null;
+  merge_version_id: number | null;
+}
+
+/** A change request with the stored diff counts of its draft, for picking examples. */
+export interface ChangeRequestWithCounts {
+  id: number;
+  number: number;
+  title: string;
+  status: ChangeRequestStatus;
+  workspace_id: number;
+  kind: FileKind;
+  /** JSON diff counts */
+  counts: string;
+}
+
+export class ChangeRequests {
+  constructor(private readonly sql: Connection) {}
+
+  get(id: number): ChangeRequestRow | undefined {
+    return this.sql.get<ChangeRequestRow>('SELECT * FROM change_requests WHERE id = ?', id);
+  }
+
+  /** Newest first. */
+  inWorkspace(workspaceId: number): ChangeRequestRow[] {
+    return this.sql.all<ChangeRequestRow>(
+      'SELECT * FROM change_requests WHERE workspace_id = ? ORDER BY id DESC',
+      workspaceId,
+    );
+  }
+
+  /** The draft's latest change request, whatever its status. */
+  latestOfDraft(draftId: number): ChangeRequestRow | undefined {
+    return this.sql.get<ChangeRequestRow>(
+      'SELECT * FROM change_requests WHERE draft_id = ? ORDER BY id DESC LIMIT 1',
+      draftId,
+    );
+  }
+
+  /** The draft's open change request; a draft has at most one. */
+  openOfDraft(draftId: number): ChangeRequestRow | undefined {
+    return this.sql.get<ChangeRequestRow>(
+      "SELECT * FROM change_requests WHERE draft_id = ? AND status = 'open'",
+      draftId,
+    );
+  }
+
+  /** Ids of every open change request, newest first. */
+  openIds(): number[] {
+    return this.sql
+      .all<{ id: number }>("SELECT id FROM change_requests WHERE status = 'open' ORDER BY id DESC")
+      .map((row) => row.id);
+  }
+
+  countOpenInWorkspace(workspaceId: number): number {
+    return this.sql.scalar(
+      "SELECT COUNT(*) AS n FROM change_requests WHERE workspace_id = ? AND status = 'open'",
+      workspaceId,
+    );
+  }
+
+  countOpenForFile(fileId: number): number {
+    return this.sql.scalar(
+      "SELECT COUNT(*) AS n FROM change_requests WHERE file_id = ? AND status = 'open'",
+      fileId,
+    );
+  }
+
+  nextNumber(workspaceId: number): number {
+    return this.sql.scalar(
+      'SELECT COALESCE(MAX(number),0)+1 AS n FROM change_requests WHERE workspace_id = ?',
+      workspaceId,
+    );
+  }
+
+  insert(cr: {
+    number: number;
+    workspaceId: number;
+    fileId: number;
+    draftId: number;
+    title: string;
+    description: string;
+    authorId: string;
+  }): number {
+    const now = timestamp();
+    return this.sql.run(
+      `INSERT INTO change_requests (number, workspace_id, file_id, draft_id, title, description, author_id, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      cr.number,
+      cr.workspaceId,
+      cr.fileId,
+      cr.draftId,
+      cr.title,
+      cr.description,
+      cr.authorId,
+      now,
+      now,
+    ).id;
+  }
+
+  /** Something happened on it: a version, a review, a comment. */
+  touch(id: number): void {
+    this.sql.run('UPDATE change_requests SET updated_at = ? WHERE id = ?', timestamp(), id);
+  }
+
+  setStatus(id: number, status: 'open' | 'closed'): void {
+    this.sql.run(
+      'UPDATE change_requests SET status = ?, updated_at = ? WHERE id = ?',
+      status,
+      timestamp(),
+      id,
+    );
+  }
+
+  markMerged(id: number, by: string, versionId: number): void {
+    const now = timestamp();
+    this.sql.run(
+      "UPDATE change_requests SET status = 'merged', merged_at = ?, merged_by = ?, merge_version_id = ?, updated_at = ? WHERE id = ?",
+      now,
+      by,
+      versionId,
+      now,
+      id,
+    );
+  }
+
+  /** Change requests that are not closed and whose diff summary is stored under `engine`. */
+  withStoredCounts(engine: string): ChangeRequestWithCounts[] {
+    return this.sql.all<ChangeRequestWithCounts>(
+      `SELECT cr.id, cr.number, cr.title, cr.status, cr.workspace_id, f.kind, s.counts
+       FROM change_requests cr JOIN drafts d ON d.id = cr.draft_id JOIN files f ON f.id = cr.file_id
+       JOIN versions b ON b.id = d.base_version_id JOIN versions h ON h.id = d.head_version_id
+       JOIN diff_summaries s ON s.a_blob = b.blob AND s.b_blob = h.blob AND s.engine = ?
+       WHERE cr.status != 'closed'`,
+      engine,
+    );
+  }
+}
+
+/** Who is asked to review each change request. */
+export class Reviewers {
+  constructor(private readonly sql: Connection) {}
+
+  of(crId: number): string[] {
+    return this.sql
+      .all<{ user_id: string }>('SELECT user_id FROM cr_reviewers WHERE cr_id = ?', crId)
+      .map((row) => row.user_id);
+  }
+
+  /** Asking someone already asked changes nothing. */
+  add(crId: number, userId: string): void {
+    this.sql.run('INSERT OR IGNORE INTO cr_reviewers (cr_id, user_id) VALUES (?,?)', crId, userId);
+  }
+
+  clear(crId: number): void {
+    this.sql.run('DELETE FROM cr_reviewers WHERE cr_id = ?', crId);
+  }
+}

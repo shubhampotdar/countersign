@@ -4,22 +4,20 @@
  * merging. File-type specifics live behind `FileEngine` (src/engine).
  *
  * `Workflow` is the one object the API routes, the seed scripts and the
- * tests use. It holds the shared core (database, blob storage, check runner,
- * caches) and exposes the operations, which live one concern per file in
- * this folder as plain functions of that core.
+ * tests use. It holds the shared core (database, blob store, caches) and
+ * exposes the operations, which live one concern per file in this folder as
+ * plain functions of that core.
  */
 import type { FileKind, ModelOf } from '../../engine';
-import type { CheckRunner } from '../checks/CheckRunner';
+import type { BlobStore } from '../blobs/blob-store';
 import type { Db } from '../db';
-import type {
-  ChangeRequestRow,
-  DraftRow,
-  FileRow,
-  UserRow,
-  VersionRow,
-  WorkspaceRow,
-} from '../rows';
-import type { StorageAdapter } from '../storage/StorageAdapter';
+import type { ChangeRequestRow } from '../db/tables/change-requests';
+import type { DraftRow } from '../db/tables/drafts';
+import type { FileRow } from '../db/tables/files';
+import type { UserRow } from '../db/tables/users';
+import type { VersionRow } from '../db/tables/versions';
+import type { WorkspaceRow } from '../db/tables/workspaces';
+import { errorFields, type Logger } from '../log';
 import * as changeRequests from './change-requests';
 import * as checks from './checks';
 import * as comparisons from './comparisons';
@@ -35,7 +33,6 @@ import * as mergeRules from './merge-rules';
 import { ModelCache } from './model-cache';
 import { Records } from './records';
 
-export type { ImpactReport } from './key-outputs';
 export type { MergePlan } from './merge-plan';
 
 /** Yield to the event loop between change requests, so warming up never delays a request. */
@@ -48,14 +45,12 @@ export class Workflow {
 
   constructor(
     readonly db: Db,
-    readonly storage: StorageAdapter,
-    readonly runner: CheckRunner,
-    /** pass one to share parsed models with the check runner */
-    models: ModelCache = new ModelCache(storage),
+    readonly blobs: BlobStore,
+    private readonly log: Logger,
   ) {
     this.records = new Records(db);
-    this.models = models;
-    this.core = { db, storage, runner, records: this.records, models: this.models };
+    this.models = new ModelCache(blobs);
+    this.core = { db, blobs, log, records: this.records, models: this.models };
   }
 
   /** Bind an operation to this workflow's core, keeping its parameter names and types. */
@@ -145,10 +140,7 @@ export class Workflow {
    * reports it when opened.
    */
   async warmUp(): Promise<void> {
-    const open = this.db.all<{ id: number }>(
-      "SELECT id FROM change_requests WHERE status = 'open' ORDER BY id DESC",
-    );
-    for (const { id } of open) {
+    for (const id of this.db.changeRequests.openIds()) {
       try {
         const cr = this.cr(id);
         const draft = this.draft(cr.draft_id);
@@ -157,7 +149,7 @@ export class Workflow {
         await this.plannedWriter(id);
         if (this.file(cr.file_id).kind === 'xlsx') await this.interactions(id);
       } catch (e) {
-        console.warn(`Could not prepare change request ${id}:`, e);
+        this.log.warn('Could not prepare a change request', { crId: id, ...errorFields(e) });
       }
       await nextTick();
     }

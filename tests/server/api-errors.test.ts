@@ -1,83 +1,147 @@
 /**
- * Every failure under /api is answered as JSON `{ error }` with a status
- * that says whose fault it was, and never with server internals.
+ * Every failure under /api is answered with the contract's error shape
+ * (`{ error, code, requestId }` and the fields that apply), with the status
+ * its code stands for, and never with server internals.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
-import type { Server } from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ErrorBody } from '../../src/shared/api/common';
+import {
+  addPeople,
+  openTestServices,
+  startTestServer,
+  type TestServer,
+  type TestServices,
+} from './harness';
 
-let server: Server;
-let base = '';
-let root = '';
+let services: TestServices;
+let server: TestServer;
 
 beforeAll(async () => {
-  root = mkdtempSync(path.join(os.tmpdir(), 'countersign-api-'));
-  process.env.COUNTERSIGN_DATA = path.join(root, 'data');
-  process.env.COUNTERSIGN_DIST = path.join(root, 'no-web-build');
-  const { createApp } = await import('../../src/server/index');
-  const { app, wf } = createApp();
-  wf.db.run(
-    "INSERT INTO users (id, name, title, team, initials, color) VALUES ('ana', 'Ana', 'Analyst', 'Deals', 'A', '#000')",
-  );
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, () => resolve());
-  });
-  const addr = server.address();
-  base = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}/api`;
+  services = openTestServices();
+  addPeople(services, [['ana', 'Ana', 'Analyst']]);
+  server = await startTestServer(services);
 });
 
-afterAll(() => {
-  server?.close();
-  rmSync(root, { recursive: true, force: true });
+afterAll(async () => {
+  await server.close();
+  services.close();
 });
 
 async function call(
   method: string,
   url: string,
   body?: string,
-): Promise<{ status: number; json: unknown }> {
-  const res = await fetch(base + url, {
+  headers: Record<string, string> = {},
+): Promise<{ status: number; json: ErrorBody; requestId: string | null }> {
+  const res = await fetch(server.api + url, {
     method,
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body,
   });
   expect(res.headers.get('content-type')).toMatch(/application\/json/);
-  return { status: res.status, json: await res.json() };
+  const json = ErrorBody.parse(await res.json());
+  return { status: res.status, json, requestId: res.headers.get('x-request-id') };
 }
 
 describe('API errors', () => {
-  it('answers a missing record with 404', async () => {
-    expect(await call('GET', '/change-requests/41')).toEqual({
-      status: 404,
-      json: { error: 'Change request not found' },
-    });
+  it('answers a missing record with 404 and the request id it sent in the header', async () => {
+    const { status, json, requestId } = await call('GET', '/change-requests/41');
+    expect(status).toBe(404);
+    expect(json).toEqual({ error: 'Change request not found', code: 'not_found', requestId });
+    expect(requestId).toMatch(/^[a-f0-9]{16}$/);
   });
 
-  it('answers a malformed id with 400 before touching the database', async () => {
-    expect(await call('GET', '/files/abc')).toEqual({ status: 400, json: { error: 'Bad id' } });
+  it('keeps a request id passed on by a proxy, and replaces one that is not safe to log', async () => {
+    const kept = await call('GET', '/change-requests/41', undefined, {
+      'x-request-id': 'edge-7.a_b',
+    });
+    expect(kept.requestId).toBe('edge-7.a_b');
+    expect(kept.json.requestId).toBe('edge-7.a_b');
+    const replaced = await call('GET', '/change-requests/41', undefined, {
+      'x-request-id': 'two words',
+    });
+    expect(replaced.requestId).toMatch(/^[a-f0-9]{16}$/);
+  });
+
+  it('answers a malformed id with 400 naming the parameter, before touching the database', async () => {
+    const { status, json } = await call('GET', '/files/abc');
+    expect(status).toBe(400);
+    expect(json).toMatchObject({
+      code: 'invalid_request',
+      error: 'id must be a positive whole number.',
+      fields: [{ path: 'id', message: 'must be a positive whole number' }],
+    });
   });
 
   it('answers malformed JSON with 400 and no parser details', async () => {
     const { status, json } = await call('POST', '/change-requests/1/comments', '{not json');
     expect(status).toBe(400);
-    expect(json).toEqual({ error: 'The request body is not valid JSON.' });
+    expect(json).toMatchObject({
+      code: 'invalid_request',
+      error: 'The request body is not valid JSON.',
+    });
   });
 
-  it('answers a body of the wrong shape with 400 naming the field', async () => {
+  it('answers a body of the wrong shape with 400 naming each field', async () => {
     const { status, json } = await call(
       'PUT',
       '/change-requests/1/reviewers',
       JSON.stringify({ reviewers: 'ana' }),
     );
     expect(status).toBe(400);
-    expect(json).toEqual({ error: 'reviewers must be a list of text values' });
+    expect(json).toMatchObject({
+      code: 'invalid_request',
+      error: 'reviewers must be a list.',
+      fields: [{ path: 'reviewers', message: 'must be a list' }],
+    });
+  });
+
+  it('says a required field is missing rather than of the wrong type', async () => {
+    const { json } = await call('PUT', '/change-requests/1/reviewers', '{}');
+    expect(json.fields).toEqual([{ path: 'reviewers', message: 'is required' }]);
+  });
+
+  it('answers an upload without its file with 400 naming the field', async () => {
+    const res = await fetch(`${server.api}/workspaces/1/files`, {
+      method: 'POST',
+      body: new FormData(),
+    });
+    expect(res.status).toBe(400);
+    expect(ErrorBody.parse(await res.json())).toMatchObject({
+      code: 'invalid_request',
+      fields: [{ path: 'file', message: 'is required' }],
+    });
+  });
+
+  it('answers an upload over the size limit with 413', async () => {
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.alloc(6 * 1024 * 1024)]), 'Big.xlsx');
+    const res = await fetch(`${server.api}/workspaces/1/files`, { method: 'POST', body: form });
+    expect(res.status).toBe(413);
+    expect(ErrorBody.parse(await res.json())).toMatchObject({
+      code: 'too_large',
+      error: 'The file is larger than 5 MB.',
+    });
   });
 
   it('answers an unknown API path with 404 rather than the web app', async () => {
     const { status, json } = await call('GET', '/no-such-thing');
     expect(status).toBe(404);
-    expect(json).toEqual({ error: 'No API route for GET /no-such-thing' });
+    expect(json).toMatchObject({ code: 'not_found', error: 'No API route for GET /no-such-thing' });
+  });
+
+  it('logs one line per request with its route pattern, never its URL', async () => {
+    await call('GET', '/change-requests/41');
+    const line = services.lines.filter((l) => l.message === 'Request').at(-1);
+    expect(line).toMatchObject({
+      level: 'info',
+      method: 'GET',
+      route: 'GET /api/change-requests/:id',
+      status: 404,
+    });
+    // nobody acted: the route failed before asking who was acting
+    expect(line).not.toHaveProperty('userId');
+    expect(typeof line?.durationMs).toBe('number');
+    expect(JSON.stringify(line)).not.toContain('/change-requests/41');
   });
 });

@@ -6,10 +6,12 @@
  *   COUNTERSIGN_DATA=<data folder> npx tsx scripts/dev/inspect-db.ts
  */
 import JSZip from 'jszip';
-import type { ChangeRequestRow, FileRow, MergeRow, VersionRow } from '../../src/server/rows';
-import { createServices } from '../../src/server/services';
+import { loadConfig } from '../../src/server/config';
+import type { ChangeRequestRow } from '../../src/server/db/tables/change-requests';
+import { createLogger } from '../../src/server/log';
+import { openServices } from '../../src/server/services';
 
-const { db, wf, storage } = createServices();
+const { db, wf, blobs } = openServices(loadConfig(), createLogger('warn'));
 
 async function mergeState(cr: ChangeRequestRow): Promise<string> {
   if (cr.status === 'open') {
@@ -23,13 +25,17 @@ async function mergeState(cr: ChangeRequestRow): Promise<string> {
     return `mainMoved=${plan.mainMoved} conflicts=${conflicts}\n   writer=${writer} blockers=${blockers.join(' | ')}`;
   }
   if (cr.status === 'merged') {
-    const merge = db.get<MergeRow>('SELECT * FROM merges WHERE cr_id = ? AND ok = 1', cr.id);
+    const merge = db.merges.succeeded(cr.id);
     return `merge: writer=${merge?.writer} selfcheck=${merge?.self_check}`;
   }
   return '';
 }
 
-for (const cr of db.all<ChangeRequestRow>('SELECT * FROM change_requests ORDER BY id')) {
+const workspaces = db.workspaces.all();
+// oldest first
+const changeRequests = workspaces.flatMap((w) => db.changeRequests.inWorkspace(w.id));
+changeRequests.sort((a, b) => a.id - b.id);
+for (const cr of changeRequests) {
   const draft = wf.draft(cr.draft_id);
   const diff = await wf.compareVersions(draft.base_version_id, draft.head_version_id);
   const checks = wf
@@ -45,13 +51,9 @@ for (const cr of db.all<ChangeRequestRow>('SELECT * FROM change_requests ORDER B
   );
 }
 
-for (const file of db.all<FileRow>('SELECT * FROM files')) {
-  const versions = db.all<VersionRow>(
-    'SELECT * FROM versions WHERE file_id = ? ORDER BY id',
-    file.id,
-  );
-  for (const version of versions) {
-    const zip = await JSZip.loadAsync(await storage.get(version.blob));
+for (const file of workspaces.flatMap((w) => db.files.inWorkspace(w.id))) {
+  for (const version of db.versions.allOf(file.id)) {
+    const zip = await JSZip.loadAsync(await blobs.get(version.blob));
     const charts = Object.keys(zip.files).filter((name) => name.includes('charts/chart')).length;
     const where = version.draft_id ? `draft${version.draft_id}` : 'main';
     console.log(

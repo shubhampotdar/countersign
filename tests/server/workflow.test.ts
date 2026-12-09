@@ -1,17 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import JSZip from 'jszip';
-import { Db } from '../../src/server/db';
-import { LocalBlobStorage } from '../../src/server/storage/LocalBlobStorage';
-import { InProcessCheckRunner } from '../../src/server/checks/InProcessCheckRunner';
-import type { MergeRow, ReviewRow } from '../../src/server/rows';
-import { Workflow } from '../../src/server/workflow';
+import type { Workflow } from '../../src/server/workflow';
 import { must } from '../../src/engine/common/must';
 import { readStamp, stampPackage } from '../../src/engine/stamp';
 import { applyEdits } from '../../src/engine/xlsx/write';
 import { makeXlsx } from '../helpers';
+import { addPeople, openTestServices } from './harness';
 
 const SPEC = {
   Assumptions: [
@@ -32,25 +26,13 @@ const SPEC = {
 
 let wf: Workflow;
 async function setup() {
-  const db = new Db(':memory:');
-  const storage = new LocalBlobStorage(mkdtempSync(path.join(tmpdir(), 'countersign-test-')));
-  let w: Workflow;
-  const runner = new InProcessCheckRunner((k, b) => w.model(k, b));
-  w = new Workflow(db, storage, runner);
-  for (const [id, name, title] of [
+  const services = openTestServices();
+  const w = services.wf;
+  addPeople(services, [
     ['ana', 'Ana', 'Analyst'],
     ['vp', 'Vera', 'VP'],
     ['pt', 'Pat', 'Partner'],
-  ])
-    db.run(
-      'INSERT INTO users (id, name, title, team, initials, color) VALUES (?,?,?,?,?,?)',
-      id,
-      name,
-      title,
-      'Team',
-      name[0],
-      '#000',
-    );
+  ]);
   const ws = w.createWorkspace('Test', '');
   const buf = await makeXlsx(SPEC, { 'Rent Roll!D6': '0.00%', 'Assumptions!B4': '0.00%' });
   const f = await w.addFile(ws.id, 'Model.xlsx', buf, 'ana');
@@ -65,7 +47,7 @@ async function mergeEdit(
   opts: { approver?: string } = {},
 ) {
   const d = w.startDraft(fileId, title, 'ana');
-  const head = await w.storage.get(w.version(d.head_version_id).blob);
+  const head = await w.blobs.get(w.version(d.head_version_id).blob);
   await w.addDraftVersion(
     d.id,
     await applyEdits(head, edits),
@@ -135,7 +117,7 @@ describe('locked versions and what changed since', () => {
     await wf.addKeyOutput(ctx.f.id, { label: 'Yield', sheet: 'Rent Roll', r: 6, c: 4 }, 'ana');
     wf.updateWorkspaceSettings(ctx.ws.id, { impactBps: 1, impactApprover: 'pt' });
     const d = wf.startDraft(ctx.f.id, 'Big move', 'ana');
-    const head = await wf.storage.get(wf.version(d.head_version_id).blob);
+    const head = await wf.blobs.get(wf.version(d.head_version_id).blob);
     await wf.addDraftVersion(
       d.id,
       await applyEdits(head, [{ kind: 'set', sheet: 'Rent Roll', addr: 'C2', input: '60' }]),
@@ -153,16 +135,13 @@ describe('locked versions and what changed since', () => {
     await expect(wf.merge(cr.id, {}, 'vp')).rejects.toThrow(/Pat/);
     await wf.review(cr.id, 'approved', '', 'pt');
     const v = await wf.merge(cr.id, {}, 'vp');
-    const rec = wf.db.get<MergeRow>('SELECT * FROM merges WHERE cr_id = ? AND ok = 1', cr.id);
+    const rec = wf.db.merges.succeeded(cr.id);
     expect(JSON.parse(rec?.self_check ?? 'null')).toMatchObject({ ok: true });
-    expect(
-      wf.db.get("SELECT * FROM events WHERE cr_id = ? AND type = 'cr.merge_verified'", cr.id),
-    ).toBeTruthy();
-    expect(v.blob).toBe(wf.version(wf.draft(d.id).head_version_id).blob); // Main had not moved: the reviewed bytes became Main
-    const review = wf.db.get<ReviewRow>(
-      "SELECT * FROM reviews WHERE cr_id = ? AND user_id = 'pt'",
-      cr.id,
+    expect(wf.db.events.ofChangeRequest(cr.id).some((e) => e.type === 'cr.merge_verified')).toBe(
+      true,
     );
+    expect(v.blob).toBe(wf.version(wf.draft(d.id).head_version_id).blob); // Main had not moved: the reviewed bytes became Main
+    const review = wf.db.reviews.ofChangeRequest(cr.id).find((r) => r.user_id === 'pt');
     expect(review?.version_sha).toBe(v.blob);
   });
 });
@@ -176,7 +155,7 @@ describe('version stamps and returned copies', () => {
 
   it('stamps a copy with the version it came from, touching only the custom properties', async () => {
     const vid = wf.file(ctx.f.id).main_version_id;
-    const stored = await wf.storage.get(wf.version(vid).blob);
+    const stored = await wf.blobs.get(wf.version(vid).blob);
     const out = await wf.stampedDownload(vid, 'vp');
     const s = await readStamp(out);
     expect(s).toMatchObject({
@@ -253,7 +232,7 @@ describe('version stamps and returned copies', () => {
 
   it('falls back to the closest version by content for an unstamped copy, and says it is a guess', async () => {
     const v1 = wf.file(ctx.f.id).main_version_id;
-    const raw1 = await wf.storage.get(wf.version(v1).blob);
+    const raw1 = await wf.blobs.get(wf.version(v1).blob);
     await mergeEdit(
       wf,
       ctx.f.id,

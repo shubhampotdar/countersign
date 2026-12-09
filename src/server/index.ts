@@ -1,73 +1,62 @@
 /**
- * The HTTP server: the JSON API under /api and the built web app for every
- * other path. `createApp` is also what the tests and the Vercel entry use.
- *
- * Environment:
- *   PORT               port to listen on (default 4300)
- *   COUNTERSIGN_DATA   folder for the database and file blobs (default ./data)
- *   COUNTERSIGN_DIST   folder of the built web app (default ./dist/web)
+ * Start the server: read the settings (docs/configuration.md), open the
+ * database and the file store, and listen. A setting with a bad value, or a
+ * database newer than this server, stops it with a message saying why.
  */
-import { existsSync } from 'node:fs';
-import path from 'node:path';
-import express, { type NextFunction, type Request, type Response } from 'express';
 import { APP_NAME } from '../shared/glossary';
-import { apiRouter } from './api';
-import { createServices } from './services';
-import type { Workflow } from './workflow';
+import { createApp } from './app';
+import { type Config, ConfigError, loadConfig, unknownSettings } from './config';
+import { DatabaseVersionError } from './db/migrate';
+import { createLogger, errorFields } from './log';
+import { openServices, type Services } from './services';
 
-const DEFAULT_PORT = 4300;
-const PORT = Number(process.env.PORT ?? DEFAULT_PORT);
-/** The built assets have content hashes in their names; index.html is sent fresh each time. */
-const STATIC_MAX_AGE = '1h';
-
-/** Answer anything outside /api that failed in plain words; never send a stack trace to the browser. */
-function plainErrorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
-  const { status: raw, statusCode } = (err ?? {}) as { status?: unknown; statusCode?: unknown };
-  const status = Number(raw ?? statusCode) || 500;
-  if (status >= 500) console.error(err);
-  if (res.headersSent) return;
-  let message = 'Something went wrong on the server. The details are in the server log.';
-  if (status === 404) message = 'Not found.';
-  else if (status < 500) message = 'Bad request.';
-  res.status(status).type('text/plain').send(message);
+function fail(message: string): never {
+  // the settings are not read yet, so this line goes out whatever the log level
+  createLogger('error').error(message);
+  process.exit(1);
 }
 
-export function createApp(): { app: express.Express; wf: Workflow } {
-  const { wf } = createServices();
-  const app = express();
-  app.use('/api', apiRouter(wf));
-  // COUNTERSIGN_DIST lets a test run serve its own build without touching the demo's
-  const dist = path.resolve(process.cwd(), process.env.COUNTERSIGN_DIST ?? 'dist/web');
-  if (existsSync(dist)) {
-    app.use(express.static(dist, { index: false, maxAge: STATIC_MAX_AGE }));
-    // `root` applies the dotfile rule to the requested path only, so a checkout under ~/.work/ is still served
-    app.get(/^(?!\/api).*/, (_req, res, next) => {
-      res.sendFile('index.html', { root: dist }, (err) => {
-        if (err) next(err);
-      });
-    });
-  }
-  app.use(plainErrorHandler);
-  return { app, wf };
+let config: Config;
+try {
+  config = loadConfig();
+} catch (e) {
+  if (e instanceof ConfigError) fail(e.message);
+  throw e;
 }
+const log = createLogger(config.logLevel);
+for (const name of unknownSettings())
+  log.warn('Ignoring an environment variable that is not a setting', { variable: name });
 
-function isEntryPoint(): boolean {
-  const script = process.argv[1] ?? '';
-  return import.meta.url === `file://${script}` || script.endsWith('server/index.ts');
+let services: Services;
+try {
+  services = openServices(config, log);
+} catch (e) {
+  if (e instanceof DatabaseVersionError) fail(e.message);
+  throw e;
 }
+const { wf, db } = services;
+const app = createApp({ config, services, log });
 
-if (isEntryPoint()) {
-  const { app, wf } = createApp();
-  app.listen(PORT, () => {
-    console.log(`\n  ${APP_NAME} is running:  http://localhost:${PORT}`);
-    console.log(`  storage: ${wf.storage.name} · checks: ${wf.runner.name}\n`);
-    // prepare open change requests in the background so first views of large workbooks are quick
-    const started = Date.now();
-    wf.warmUp()
-      .then(() => {
-        const seconds = ((Date.now() - started) / 1000).toFixed(1);
-        console.log(`  open change requests prepared in ${seconds} s`);
-      })
-      .catch((e: unknown) => console.error('Preparing open change requests failed:', e));
+function listening(): void {
+  log.info(`${APP_NAME} is running`, { url: `http://localhost:${config.port}` });
+  // prepare open change requests in the background so first views of large workbooks are quick
+  const started = Date.now();
+  wf.warmUp()
+    .then(() => log.info('Open change requests prepared', { durationMs: Date.now() - started }))
+    .catch((e: unknown) => log.error('Preparing open change requests failed', errorFields(e)));
+}
+// without a host, every interface
+const server = config.host
+  ? app.listen(config.port, config.host, listening)
+  : app.listen(config.port, listening);
+
+/** Finish the requests in flight, then close the database. */
+function shutDown(signal: string): void {
+  log.info('Shutting down', { signal });
+  server.close(() => {
+    db.close();
+    process.exit(0);
   });
 }
+process.once('SIGTERM', () => shutDown('SIGTERM'));
+process.once('SIGINT', () => shutDown('SIGINT'));

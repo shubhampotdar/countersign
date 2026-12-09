@@ -17,7 +17,7 @@ import {
   type WorkbookDiff,
   type WorkbookModel,
 } from '../../engine';
-import type { StorageAdapter } from '../storage/StorageAdapter';
+import type { BlobStore } from '../blobs/blob-store';
 
 /** Parsed models kept in memory. A large workbook model is tens of megabytes. */
 const MODEL_CACHE_SIZE = 200;
@@ -57,7 +57,7 @@ export class ModelCache {
   private readonly contexts = new PairCache<DiffContext>();
   private readonly diffs = new PairCache<WorkbookDiff>();
 
-  constructor(private readonly storage: StorageAdapter) {}
+  constructor(private readonly blobs: BlobStore) {}
 
   /** The parsed model of a stored file. */
   get<K extends FileKind>(kind: K, blob: string): Promise<ModelOf<K>> {
@@ -65,7 +65,7 @@ export class ModelCache {
     const cached = this.models.get(key);
     // the key includes the kind, so the entry was parsed by this kind's engine
     if (cached) return cached as Promise<ModelOf<K>>;
-    const parsed = this.storage.get(blob).then((buf) => engineFor(kind).parse(buf));
+    const parsed = this.blobs.get(blob).then((buf) => engineFor(kind).parse(buf));
     this.models.set(key, parsed);
     // a failed parse is not cached: the next request tries again and reports the error itself
     parsed.catch(() => this.models.delete(key));

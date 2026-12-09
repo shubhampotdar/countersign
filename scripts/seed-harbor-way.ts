@@ -15,7 +15,7 @@ import type { Services } from '../src/server/services';
 import { cellAnchor, paragraphAnchor, paragraphIndex } from './lib/anchors';
 import { buildLease, buildModel } from './seed-files';
 
-type SeedServices = Pick<Services, 'wf' | 'storage'>;
+type SeedServices = Pick<Services, 'wf' | 'blobs'>;
 
 const MODEL = 'Harbor Way Acquisition Model.xlsx';
 const LEASE = 'Office Lease - Suite 410 (Brightline Dental).docx';
@@ -37,8 +37,8 @@ type DocChange =
   | { find: string; insertAfter: string };
 
 async function headOf(services: SeedServices, draftId: number): Promise<Buffer> {
-  const { wf, storage } = services;
-  return storage.get(wf.version(wf.draft(draftId).head_version_id).blob);
+  const { wf, blobs } = services;
+  return blobs.get(wf.version(wf.draft(draftId).head_version_id).blob);
 }
 
 /** A comment anchor on the paragraph of a lease draft's head version that starts with `prefix`. */

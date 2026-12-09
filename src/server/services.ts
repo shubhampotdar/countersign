@@ -1,28 +1,23 @@
-/**
- * Wiring. To move to production infrastructure, swap the adapters here:
- *   new SpacefsStorage({...})      instead of LocalBlobStorage     (storage/SpacefsStorage.ts)
- *   new BoatDevCheckRunner({...})  instead of InProcessCheckRunner (checks/BoatDevCheckRunner.ts)
- */
-import path from 'node:path';
-import { InProcessCheckRunner } from './checks/InProcessCheckRunner';
-import { DATA_DIR, Db } from './db';
-import { LocalBlobStorage } from './storage/LocalBlobStorage';
-import { ModelCache } from './workflow/model-cache';
+/** The long-lived objects the server works with, opened once at startup. */
+import type { BlobStore } from './blobs/blob-store';
+import { DiskBlobStore } from './blobs/disk-blob-store';
+import type { Config } from './config';
+import { Db } from './db';
+import type { Logger } from './log';
 import { Workflow } from './workflow';
 
 export interface Services {
   db: Db;
-  storage: LocalBlobStorage;
-  runner: InProcessCheckRunner;
+  blobs: BlobStore;
   wf: Workflow;
 }
 
-export function createServices(dbFile?: string): Services {
-  const db = new Db(dbFile);
-  const storage = new LocalBlobStorage(path.join(DATA_DIR, 'blobs'));
-  // the in-process runner reads models through the same cache the workflow uses
-  const models = new ModelCache(storage);
-  const runner = new InProcessCheckRunner((kind, blob) => models.get(kind, blob));
-  const wf = new Workflow(db, storage, runner, models);
-  return { db, storage, runner, wf };
+/** Open the database (bringing its schema up to date) and the blob store. */
+export function openServices(
+  config: Pick<Config, 'databaseFile' | 'blobDir'>,
+  log: Logger,
+): Services {
+  const db = Db.open(config.databaseFile);
+  const blobs = new DiskBlobStore(config.blobDir);
+  return { db, blobs, wf: new Workflow(db, blobs, log) };
 }

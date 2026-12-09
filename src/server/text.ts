@@ -7,3 +7,8 @@ export function plural(n: number, noun: string): string {
 export function safeFileName(name: string): string {
   return name.replace(/[/\\?%*:|"<>]/g, '-');
 }
+
+/** A file name without its .xlsx or .docx extension. */
+export function stem(name: string): string {
+  return name.replace(/\.(xlsx|docx)$/i, '');
+}

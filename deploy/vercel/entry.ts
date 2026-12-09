@@ -6,19 +6,26 @@
  * visitor makes lives until the function goes cold. Then the demo starts clean again.
  */
 import { cpSync, existsSync, mkdirSync } from 'node:fs';
-import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import { createApp } from '../../src/server/app';
+import { loadConfig } from '../../src/server/config';
+import { createLogger } from '../../src/server/log';
+import { openServices } from '../../src/server/services';
 
 const LIVE = '/tmp/countersign';
-if (!existsSync(path.join(LIVE, 'countersign.db'))) {
+const config = loadConfig({
+  ...process.env,
+  COUNTERSIGN_DATA: LIVE,
+  // the web app is served by Vercel's CDN, not by Express
+  COUNTERSIGN_DIST: '/nonexistent',
+});
+if (!existsSync(config.databaseFile)) {
   mkdirSync(LIVE, { recursive: true });
   cpSync(path.join(process.cwd(), 'seed-data'), LIVE, { recursive: true });
 }
-process.env.COUNTERSIGN_DATA = LIVE; // read by src/server/db.ts when it loads, so set before the import below
-process.env.COUNTERSIGN_DIST = '/nonexistent'; // the web app is served by Vercel's CDN, not by Express
-
-const { createApp } = await import('../../src/server/index');
-const { app } = createApp();
+const log = createLogger(config.logLevel);
+const app = createApp({ config, services: openServices(config, log), log });
 
 export default function handler(req: IncomingMessage, res: ServerResponse): void {
   return app(req as never, res as never);

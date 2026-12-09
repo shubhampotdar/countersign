@@ -5,9 +5,10 @@
  * to parse every file to say what changed.
  */
 import { type Anchor, type AnyDiff, engineFor, type FileKind } from '../../engine';
-import { DOCX_KINDS, kindCounts, type KindKey, XLSX_KINDS } from '../../shared/kinds';
+import { DOCX_KINDS, kindCounts, XLSX_KINDS } from '../../shared/kinds';
 import { HttpError } from '../errors';
-import type { ChangeRequestStatus, DiffSummaryRow } from '../rows';
+import type { DiffSummary } from '../../shared/api/records';
+import type { KindExample } from '../../shared/api/workspaces';
 import type { WorkflowCore } from './core';
 
 /**
@@ -21,24 +22,6 @@ const OPEN_EXAMPLE_BONUS = 100;
 /** ...then the one with the fewest kinds of change in it, the most focused example. */
 const FOCUSED_EXAMPLE_WEIGHT = 50;
 
-export interface DiffSummary {
-  kind: FileKind;
-  counts: Record<string, number> | null;
-  summary: string;
-}
-
-/** The change request that best shows one kind of change, for the "where to look" list. */
-export interface KindExample {
-  kind: KindKey;
-  crId: number;
-  number: number;
-  title: string;
-  status: string;
-  workspaceId: number;
-  /** how many changes of this kind it has */
-  n: number;
-}
-
 /** The engine's diff of two versions of the same file. */
 export async function compareVersions(
   core: WorkflowCore,
@@ -48,19 +31,19 @@ export async function compareVersions(
   const { db, records, models } = core;
   const a = records.version(fromId);
   const b = records.version(toId);
-  if (a.file_id !== b.file_id) throw new HttpError(400, 'Versions belong to different files.');
+  if (a.file_id !== b.file_id)
+    throw new HttpError('invalid_request', 'Versions belong to different files.');
   const kind = records.file(a.file_id).kind;
   const [before, after] = await Promise.all([models.get(kind, a.blob), models.get(kind, b.blob)]);
   return models.memoize(`diff:${a.blob}:${b.blob}`, () => {
     const diff = engineFor(kind).diff(before, after);
-    db.run(
-      'INSERT OR IGNORE INTO diff_summaries (a_blob, b_blob, engine, counts, summary) VALUES (?,?,?,?,?)',
-      a.blob,
-      b.blob,
-      DIFF_SUMMARY_VERSION,
-      JSON.stringify(diff.counts),
-      diff.summary,
-    );
+    db.diffSummaries.put({
+      a_blob: a.blob,
+      b_blob: b.blob,
+      engine: DIFF_SUMMARY_VERSION,
+      counts: JSON.stringify(diff.counts),
+      summary: diff.summary,
+    });
     return diff;
   });
 }
@@ -76,12 +59,7 @@ export async function diffSummary(
   const b = records.version(toId);
   const kind = records.file(a.file_id).kind;
   if (a.blob === b.blob) return { kind, counts: null, summary: 'No changes yet' };
-  const stored = db.get<Pick<DiffSummaryRow, 'counts' | 'summary'>>(
-    'SELECT counts, summary FROM diff_summaries WHERE a_blob = ? AND b_blob = ? AND engine = ?',
-    a.blob,
-    b.blob,
-    DIFF_SUMMARY_VERSION,
-  );
+  const stored = db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION);
   if (stored) return { kind, counts: JSON.parse(stored.counts), summary: stored.summary };
   const diff = await compareVersions(core, fromId, toId);
   return { kind, counts: { ...diff.counts }, summary: diff.summary };
@@ -112,23 +90,7 @@ export async function mapAnchorToVersion(
  * stored summaries, so it never parses a file.
  */
 export function kindExamples(core: WorkflowCore): KindExample[] {
-  const candidates = core.db.all<{
-    id: number;
-    number: number;
-    title: string;
-    status: ChangeRequestStatus;
-    workspace_id: number;
-    kind: FileKind;
-    counts: string;
-  }>(
-    `
-      SELECT cr.id, cr.number, cr.title, cr.status, cr.workspace_id, f.kind, s.counts
-      FROM change_requests cr JOIN drafts d ON d.id = cr.draft_id JOIN files f ON f.id = cr.file_id
-      JOIN versions b ON b.id = d.base_version_id JOIN versions h ON h.id = d.head_version_id
-      JOIN diff_summaries s ON s.a_blob = b.blob AND s.b_blob = h.blob AND s.engine = ?
-      WHERE cr.status != 'closed'`,
-    DIFF_SUMMARY_VERSION,
-  );
+  const candidates = core.db.changeRequests.withStoredCounts(DIFF_SUMMARY_VERSION);
   const withCounts = candidates.map((c) => ({ ...c, n: kindCounts(c.kind, JSON.parse(c.counts)) }));
   const examples: KindExample[] = [];
   for (const def of [...XLSX_KINDS, ...DOCX_KINDS]) {

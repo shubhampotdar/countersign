@@ -5,8 +5,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import path from 'node:path';
-import { DATA_DIR } from '../src/server/db';
+import { loadConfig } from '../src/server/config';
 
 const env = {
   ...process.env,
@@ -24,7 +23,7 @@ function run(command: string, args: string[]): void {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-if (!existsSync(path.join(DATA_DIR, 'countersign.db'))) {
+if (!existsSync(loadConfig().databaseFile)) {
   console.log('First run: creating demo data…');
   run('npx', ['tsx', 'scripts/seed.ts']);
 }

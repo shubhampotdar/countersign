@@ -1,16 +1,13 @@
 /**
- * Metadata store: SQLite via Node's built-in `node:sqlite` (no native build step).
- * File contents never live here, only content hashes (see storage/).
+ * The schema of the proof of concept, exactly as it was (schema version 2 there), so a
+ * database it made is adopted without change. Never edit this migration: add a new one.
  */
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import path from 'node:path';
+import type { Migration } from '../migrate';
 
-export const DATA_DIR = process.env.COUNTERSIGN_DATA ?? path.resolve(process.cwd(), 'data');
-
-const SCHEMA_VERSION = 2;
-
-const SCHEMA = `
+export const initial: Migration = {
+  version: 1,
+  name: 'initial schema',
+  up: `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, title TEXT NOT NULL, team TEXT NOT NULL,
   initials TEXT NOT NULL, color TEXT NOT NULL
@@ -108,73 +105,5 @@ CREATE TABLE IF NOT EXISTS diff_summaries (
 CREATE INDEX IF NOT EXISTS idx_versions_file ON versions(file_id);
 CREATE INDEX IF NOT EXISTS idx_events_cr ON events(cr_id);
 CREATE INDEX IF NOT EXISTS idx_comments_cr ON comments(cr_id);
-`;
-
-export class Db {
-  readonly raw: DatabaseSync;
-  /** Clock override so the seed script can write a realistic history. */
-  clock: () => Date = () => new Date();
-
-  constructor(file = path.join(DATA_DIR, 'countersign.db')) {
-    if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true });
-    this.raw = new DatabaseSync(file);
-    this.raw.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
-    const v = Number(
-      (this.raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-    );
-    const hasTables = !!this.raw
-      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'")
-      .get();
-    if (hasTables && v < SCHEMA_VERSION) {
-      throw new Error(
-        'The demo database was created by an older version of this app. Run `npm run reset` to recreate it.',
-      );
-    }
-    this.raw.exec(SCHEMA);
-    this.raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-  }
-
-  now(): string {
-    return this.clock().toISOString();
-  }
-
-  /** Every row of a query. `T` is the row type the caller expects (see rows.ts); it is not checked. */
-  all<T extends object>(sql: string, ...params: SQLInputValue[]): T[] {
-    return this.raw
-      .prepare(sql)
-      .all(...params)
-      .map((r) => ({ ...r })) as T[];
-  }
-  /** The first row of a query, or undefined. */
-  get<T extends object>(sql: string, ...params: SQLInputValue[]): T | undefined {
-    const r = this.raw.prepare(sql).get(...params);
-    return r ? ({ ...r } as T) : undefined;
-  }
-  /**
-   * The single number an aggregate query returns (`SELECT COUNT(*)`,
-   * `SELECT COALESCE(MAX(x), 0)`). Aggregates always return one row.
-   */
-  scalar(sql: string, ...params: SQLInputValue[]): number {
-    const row = this.raw.prepare(sql).get(...params);
-    const value = row ? Object.values(row)[0] : undefined;
-    if (typeof value !== 'number') throw new Error(`Expected one number from: ${sql}`);
-    return value;
-  }
-
-  /** Run a statement; `id` is the rowid of an inserted row. */
-  run(sql: string, ...params: SQLInputValue[]): { id: number; changes: number } {
-    const r = this.raw.prepare(sql).run(...params);
-    return { id: Number(r.lastInsertRowid), changes: Number(r.changes) };
-  }
-  tx<T>(fn: () => T): T {
-    this.raw.exec('BEGIN');
-    try {
-      const out = fn();
-      this.raw.exec('COMMIT');
-      return out;
-    } catch (e) {
-      this.raw.exec('ROLLBACK');
-      throw e;
-    }
-  }
-}
+`,
+};

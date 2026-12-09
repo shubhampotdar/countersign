@@ -4,13 +4,12 @@
  */
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { StorageAdapter } from '../../src/server/storage/StorageAdapter';
+import type { BlobStore } from '../../src/server/blobs/blob-store';
 import { ModelCache } from '../../src/server/workflow/model-cache';
 import { makeXlsx, type Spec } from '../helpers';
 
 /** In-memory blob store that counts reads. */
-class CountingStorage implements StorageAdapter {
-  readonly name = 'memory';
+class CountingStorage implements BlobStore {
   reads = 0;
   private readonly blobs = new Map<string, Buffer>();
 
@@ -29,10 +28,6 @@ class CountingStorage implements StorageAdapter {
 
   async has(hash: string): Promise<boolean> {
     return this.blobs.has(hash);
-  }
-
-  async size(hash: string): Promise<number> {
-    return (await this.get(hash)).length;
   }
 }
 

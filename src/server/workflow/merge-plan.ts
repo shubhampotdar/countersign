@@ -11,13 +11,13 @@ import {
   dependents,
   type EngineMergeResult,
   engineFor,
-  type Interaction,
   type MergeConflict,
   posKey,
   type Resolutions,
   type WriteOutcome,
 } from '../../engine';
-import type { VersionRow } from '../rows';
+import type { Interactions, WriterPlan } from '../../shared/api/change-requests';
+import type { VersionRow } from '../db/tables/versions';
 import type { WorkflowCore } from './core';
 import { keyOutputs, locateOutput } from './key-outputs';
 import { asWorkbook } from './model-cache';
@@ -33,20 +33,6 @@ export interface MergePlan {
   stats: Record<string, number>;
   /** null when Main has not moved */
   result: EngineMergeResult<AnyModel> | null;
-}
-
-/** What the merge page warns about before merging. */
-export interface Interactions {
-  /** changes on one side that feed a cell the other side changed */
-  pairs: Interaction[];
-  /** key outputs fed by both sides' changes, so the merged number is one neither side has seen */
-  sharedOutputs: string[];
-}
-
-export interface PlannedWriter {
-  writer: 'copy' | WriteOutcome['writer'];
-  notices: string[];
-  reason?: string;
 }
 
 /** Three-way merge of the draft into Main, as a dry run. */
@@ -96,9 +82,9 @@ export function writeMerge(
   const key = `write:${plan.base.blob}:${plan.main.blob}:${plan.head.blob}:${decisions}`;
   return core.models.memoizeResult(key, async () => {
     const [base, main, branch] = await Promise.all([
-      core.storage.get(plan.base.blob),
-      core.storage.get(plan.main.blob),
-      core.storage.get(plan.head.blob),
+      core.blobs.get(plan.base.blob),
+      core.blobs.get(plan.main.blob),
+      core.blobs.get(plan.head.blob),
     ]);
     return plan.result.write({ base, main, branch });
   });
@@ -109,7 +95,7 @@ export async function plannedWriter(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
-): Promise<PlannedWriter | null> {
+): Promise<WriterPlan | null> {
   const plan = await computeMerge(core, crId, resolutions);
   if (!plan.result) return { writer: 'copy', notices: [] };
   if (plan.unresolved.length) return null;

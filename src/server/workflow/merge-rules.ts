@@ -5,11 +5,14 @@
  * to the key outputs, since the impact rule is judged on that.
  */
 import type { OutputImpact, Resolutions } from '../../engine';
-import type { MergeRow, ReviewRow } from '../rows';
+import type { ImpactRule } from '../../shared/api/change-requests';
+import type { Impact } from '../../shared/api/records';
+import type { MergeRow } from '../db/tables/merges';
+import type { ReviewRow } from '../db/tables/reviews';
 import { plural } from '../text';
 import { latestChecks } from './checks';
 import type { WorkflowCore } from './core';
-import { type ImpactReport, keyOutputs, outputImpact, refocusDrivers } from './key-outputs';
+import { keyOutputs, outputImpact, refocusDrivers } from './key-outputs';
 import { computeMerge } from './merge-plan';
 import { asWorkbook } from './model-cache';
 
@@ -20,22 +23,9 @@ export interface MergeBlockers {
   required: number;
 }
 
-export interface ImpactRuleStatus {
-  bps: number;
-  approver: string;
-  approverName: string;
-  approverTitle?: string;
-  /** false when the file has no key outputs to judge */
-  applies: boolean;
-  /** outputs that moved by more than `bps` */
-  triggered: Array<{ id: number; label: string; bps: number; deltaText: string }>;
-  /** the approver's latest review is a current approval */
-  satisfied: boolean;
-}
-
 /** The latest review of each user, dismissed ones included (callers check `dismissed`). */
 export function reviewState(core: WorkflowCore, crId: number): Map<string, ReviewRow> {
-  const reviews = core.db.all<ReviewRow>('SELECT * FROM reviews WHERE cr_id = ? ORDER BY id', crId);
+  const reviews = core.db.reviews.ofChangeRequest(crId);
   const latest = new Map<string, ReviewRow>();
   for (const review of reviews) latest.set(review.user_id, review);
   return latest;
@@ -87,16 +77,13 @@ export async function crImpact(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
-): Promise<ImpactReport | null> {
+): Promise<Impact | null> {
   const { records, models } = core;
   const cr = records.cr(crId);
   const file = records.file(cr.file_id);
   if (file.kind !== 'xlsx' || !keyOutputs(core, file.id).length) return null;
   if (cr.status === 'merged') {
-    const recorded = core.db.get<MergeRow>(
-      'SELECT * FROM merges WHERE cr_id = ? AND ok = 1 ORDER BY id DESC LIMIT 1',
-      crId,
-    );
+    const recorded = core.db.merges.succeeded(crId);
     if (recorded?.impact) return backfillDrivers(core, recorded, JSON.parse(recorded.impact));
   }
   const plan = await computeMerge(core, crId, resolutions);
@@ -146,8 +133,8 @@ export async function crImpact(
 async function backfillDrivers(
   core: WorkflowCore,
   recorded: MergeRow,
-  impact: ImpactReport,
-): Promise<ImpactReport> {
+  impact: Impact,
+): Promise<Impact> {
   const needsDrivers = impact.rows.some((r) => r.changed && !r.drivers);
   if (!needsDrivers || !recorded.merged_version_id) return impact;
   const { records, models } = core;
@@ -180,7 +167,7 @@ export async function impactRule(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
-): Promise<ImpactRuleStatus | null> {
+): Promise<ImpactRule | null> {
   const { records, models } = core;
   const cr = records.cr(crId);
   const workspace = records.workspace(cr.workspace_id);
@@ -238,7 +225,7 @@ export async function allBlockers(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
-): Promise<MergeBlockers & { rule: ImpactRuleStatus | null }> {
+): Promise<MergeBlockers & { rule: ImpactRule | null }> {
   const base = mergeBlockers(core, crId);
   const isOpen = core.records.cr(crId).status === 'open';
   const rule = isOpen ? await impactRule(core, crId, resolutions) : null;

@@ -4,7 +4,9 @@
  */
 import type { Anchor } from '../../engine';
 import { HttpError } from '../errors';
-import type { ChangeRequestRow, CommentRow, ReviewState } from '../rows';
+import type { ChangeRequestRow } from '../db/tables/change-requests';
+import type { CommentRow } from '../db/tables/comments';
+import type { ReviewState } from '../db/tables/reviews';
 import { runChecks } from './checks';
 import type { WorkflowCore } from './core';
 
@@ -21,35 +23,31 @@ export async function openChangeRequest(
 ): Promise<ChangeRequestRow> {
   const { db, records } = core;
   const draft = records.draft(draftId);
-  if (draft.status !== 'active') throw new HttpError(409, 'This draft is no longer active.');
+  if (draft.status !== 'active') throw new HttpError('conflict', 'This draft is no longer active.');
   if (draft.head_version_id === draft.base_version_id)
-    throw new HttpError(400, 'Add at least one version to the draft before asking for review.');
+    throw new HttpError(
+      'invalid_request',
+      'Add at least one version to the draft before asking for review.',
+    );
   if (records.openCrForDraft(draftId))
-    throw new HttpError(409, 'This draft already has an open change request.');
-  if (!title.trim()) throw new HttpError(400, 'Give the change request a title.');
+    throw new HttpError('conflict', 'This draft already has an open change request.');
+  if (!title.trim()) throw new HttpError('invalid_request', 'Give the change request a title.');
   const file = records.file(draft.file_id);
-  const number = db.scalar(
-    'SELECT COALESCE(MAX(number),0)+1 AS n FROM change_requests WHERE workspace_id = ?',
-    file.workspace_id,
-  );
+  const number = db.changeRequests.nextNumber(file.workspace_id);
   const invited = [...new Set(reviewers)].filter((r) => r !== actor);
   const crId = db.tx(() => {
-    const { id } = db.run(
-      `INSERT INTO change_requests (number, workspace_id, file_id, draft_id, title, description, author_id, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?)`,
+    const id = db.changeRequests.insert({
       number,
-      file.workspace_id,
-      file.id,
+      workspaceId: file.workspace_id,
+      fileId: file.id,
       draftId,
-      title.trim(),
-      description.trim(),
-      actor,
-      db.now(),
-      db.now(),
-    );
+      title: title.trim(),
+      description: description.trim(),
+      authorId: actor,
+    });
     for (const reviewer of invited) {
       records.user(reviewer);
-      db.run('INSERT INTO cr_reviewers (cr_id, user_id) VALUES (?,?)', id, reviewer);
+      db.reviewers.add(id, reviewer);
     }
     records.event(
       'cr.opened',
@@ -73,10 +71,9 @@ export function setReviewers(
   const { db, records } = core;
   const cr = records.cr(crId);
   for (const reviewer of reviewers) records.user(reviewer);
-  db.run('DELETE FROM cr_reviewers WHERE cr_id = ?', crId);
+  db.reviewers.clear(crId);
   for (const reviewer of new Set(reviewers))
-    if (reviewer !== cr.author_id)
-      db.run('INSERT INTO cr_reviewers (cr_id, user_id) VALUES (?,?)', crId, reviewer);
+    if (reviewer !== cr.author_id) db.reviewers.add(crId, reviewer);
   records.event(
     'cr.reviewers',
     actor,
@@ -95,26 +92,26 @@ export function review(
 ): void {
   const { db, records } = core;
   const cr = records.cr(crId);
-  if (cr.status !== 'open') throw new HttpError(409, 'This change request is not open.');
+  if (cr.status !== 'open') throw new HttpError('conflict', 'This change request is not open.');
   if (cr.author_id === actor)
-    throw new HttpError(403, 'You cannot approve or request changes on your own change request.');
+    throw new HttpError(
+      'forbidden',
+      'You cannot approve or request changes on your own change request.',
+    );
   if (state === 'changes_requested' && !body.trim())
-    throw new HttpError(400, 'Say what needs to change.');
+    throw new HttpError('invalid_request', 'Say what needs to change.');
   const draft = records.draft(cr.draft_id);
   const reviewed = records.version(draft.head_version_id);
-  db.run(
-    'INSERT INTO reviews (cr_id, user_id, state, body, version_id, version_sha, created_at) VALUES (?,?,?,?,?,?,?)',
+  db.reviews.insert({
     crId,
-    actor,
+    userId: actor,
     state,
-    body.trim(),
-    reviewed.id,
-    reviewed.blob,
-    db.now(),
-  );
-  if (!db.get('SELECT 1 FROM cr_reviewers WHERE cr_id = ? AND user_id = ?', crId, actor))
-    db.run('INSERT INTO cr_reviewers (cr_id, user_id) VALUES (?,?)', crId, actor);
-  db.run('UPDATE change_requests SET updated_at = ? WHERE id = ?', db.now(), crId);
+    body: body.trim(),
+    versionId: reviewed.id,
+    versionSha: reviewed.blob,
+  });
+  db.reviewers.add(crId, actor);
+  db.changeRequests.touch(crId);
   records.event(
     state === 'approved' ? 'cr.approved' : 'cr.changes_requested',
     actor,
@@ -137,35 +134,25 @@ export function addComment(
 ): CommentRow {
   const { db, records } = core;
   const cr = records.cr(crId);
-  if (!body.trim()) throw new HttpError(400, 'Comment is empty.');
+  if (!body.trim()) throw new HttpError('invalid_request', 'Comment is empty.');
   const draft = records.draft(cr.draft_id);
   let threadAnchor = anchor;
   if (parentId) {
-    const parent = db.get<CommentRow>(
-      'SELECT * FROM comments WHERE id = ? AND cr_id = ?',
-      parentId,
-      crId,
-    );
-    if (!parent) throw new HttpError(404, 'Thread not found');
+    const parent = db.comments.get(parentId);
+    if (parent?.cr_id !== crId) throw new HttpError('not_found', 'Thread not found');
     // replies take the thread's anchor
     threadAnchor = null;
-    if (parent.resolved)
-      db.run(
-        'UPDATE comments SET resolved = 0, resolved_by = NULL, resolved_at = NULL WHERE id = ?',
-        parentId,
-      );
+    if (parent.resolved) db.comments.setResolved(parentId, null);
   }
-  const { id } = db.run(
-    'INSERT INTO comments (cr_id, parent_id, author_id, body, anchor, version_id, created_at) VALUES (?,?,?,?,?,?,?)',
+  const id = db.comments.insert({
     crId,
     parentId,
-    actor,
-    body.trim(),
-    threadAnchor ? JSON.stringify(threadAnchor) : null,
-    draft.head_version_id,
-    db.now(),
-  );
-  db.run('UPDATE change_requests SET updated_at = ? WHERE id = ?', db.now(), crId);
+    authorId: actor,
+    body: body.trim(),
+    anchor: threadAnchor ? JSON.stringify(threadAnchor) : null,
+    versionId: draft.head_version_id,
+  });
+  db.changeRequests.touch(crId);
   records.event(
     parentId ? 'cr.reply' : 'cr.comment',
     actor,
@@ -177,7 +164,7 @@ export function addComment(
       anchor: threadAnchor,
     },
   );
-  const comment = db.get<CommentRow>('SELECT * FROM comments WHERE id = ?', id);
+  const comment = db.comments.get(id);
   if (!comment) throw new Error(`Comment ${id} was not stored`);
   return comment;
 }
@@ -190,16 +177,10 @@ export function resolveComment(
   actor: string,
 ): void {
   const { db, records } = core;
-  const comment = db.get<CommentRow>('SELECT * FROM comments WHERE id = ?', commentId);
-  if (!comment) throw new HttpError(404, 'Comment not found');
+  const comment = db.comments.get(commentId);
+  if (!comment) throw new HttpError('not_found', 'Comment not found');
   const rootId = comment.parent_id ?? comment.id;
-  db.run(
-    'UPDATE comments SET resolved = ?, resolved_by = ?, resolved_at = ? WHERE id = ?',
-    resolved ? 1 : 0,
-    resolved ? actor : null,
-    resolved ? db.now() : null,
-    rootId,
-  );
+  db.comments.setResolved(rootId, resolved ? actor : null);
   const cr = records.cr(comment.cr_id);
   records.event(
     resolved ? 'cr.thread_resolved' : 'cr.thread_reopened',
@@ -221,22 +202,14 @@ export function closeChangeRequest(
   const scope = { workspace: cr.workspace_id, file: cr.file_id, cr: crId };
   if (reopen) {
     if (cr.status !== 'closed')
-      throw new HttpError(409, 'Only closed change requests can be reopened.');
+      throw new HttpError('conflict', 'Only closed change requests can be reopened.');
     if (records.draft(cr.draft_id).status !== 'active')
-      throw new HttpError(409, 'The draft is no longer active.');
-    db.run(
-      "UPDATE change_requests SET status = 'open', updated_at = ? WHERE id = ?",
-      db.now(),
-      crId,
-    );
+      throw new HttpError('conflict', 'The draft is no longer active.');
+    db.changeRequests.setStatus(crId, 'open');
     records.event('cr.reopened', actor, scope);
     return;
   }
-  if (cr.status !== 'open') throw new HttpError(409, 'This change request is not open.');
-  db.run(
-    "UPDATE change_requests SET status = 'closed', updated_at = ? WHERE id = ?",
-    db.now(),
-    crId,
-  );
+  if (cr.status !== 'open') throw new HttpError('conflict', 'This change request is not open.');
+  db.changeRequests.setStatus(crId, 'closed');
   records.event('cr.closed', actor, scope);
 }

@@ -1,0 +1,127 @@
+/**
+ * What every group of endpoints is built from: ids, times, the error body,
+ * pages of a list and the empty success reply. README.md explains each.
+ */
+import { z } from 'zod';
+import type { MergeConflict } from '../../engine/browser';
+
+/** A record's id. */
+export const Id = z.number().int().positive();
+export type Id = z.infer<typeof Id>;
+
+/** A record's id as it arrives in a path or a query string. */
+export const IdParam = z
+  .string()
+  .regex(/^[1-9]\d{0,14}$/, 'must be a positive whole number')
+  .transform(Number);
+
+/** A person's id: a word in the sample data, a random string for accounts. */
+export const UserId = z.string().min(1).max(64);
+export type UserId = z.infer<typeof UserId>;
+
+/** A UTC instant as `Date.toISOString()` writes it. */
+export const Timestamp = z.iso.datetime();
+export type Timestamp = z.infer<typeof Timestamp>;
+
+/** An email address, trimmed and lower-cased so one address is one account. */
+export const Email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .pipe(z.email('must be an email address'));
+
+/** Shortest password accepted (D4). There are no rules about which characters it contains. */
+export const MIN_PASSWORD_LENGTH = 10;
+/** Long enough for any passphrase or password manager, short enough to hash quickly. */
+const MAX_PASSWORD_LENGTH = 256;
+
+export const Password = z
+  .string()
+  .min(MIN_PASSWORD_LENGTH, `must be at least ${MIN_PASSWORD_LENGTH} characters`)
+  .max(MAX_PASSWORD_LENGTH, `must be at most ${MAX_PASSWORD_LENGTH} characters`);
+
+/** A person's name as they want it shown. */
+export const PersonName = z.string().trim().min(1, 'must not be empty').max(100);
+
+/** The reply of a call that succeeds without returning a record. */
+export const Ok = z.object({ ok: z.literal(true) });
+export type Ok = z.infer<typeof Ok>;
+
+// ------------------------------------------------------------------ errors
+
+export const ErrorCode = z.enum([
+  'invalid_request',
+  'unauthenticated',
+  'forbidden',
+  'not_found',
+  'conflict',
+  'too_large',
+  'rate_limited',
+  'internal',
+  'unavailable',
+]);
+export type ErrorCode = z.infer<typeof ErrorCode>;
+
+/** The HTTP status each error code is sent with. */
+export const ERROR_STATUS = {
+  invalid_request: 400,
+  unauthenticated: 401,
+  forbidden: 403,
+  not_found: 404,
+  conflict: 409,
+  too_large: 413,
+  rate_limited: 429,
+  internal: 500,
+  unavailable: 503,
+} as const satisfies Record<ErrorCode, number>;
+
+/** What was wrong with one field of a request; `path` is dotted, `reviewers.0`. */
+export const FieldIssue = z.object({ path: z.string(), message: z.string() });
+export type FieldIssue = z.infer<typeof FieldIssue>;
+
+/** Every failure, from every route. */
+export const ErrorBody = z.object({
+  /** plain words for a person: what happened and what to do next */
+  error: z.string(),
+  code: ErrorCode,
+  /** also in the X-Request-Id header and the server log */
+  requestId: z.string(),
+  /** a request that did not match its schema: what was wrong with each field */
+  fields: z.array(FieldIssue).optional(),
+  /** a refused merge: the rules not yet met */
+  blockers: z.array(z.string()).optional(),
+  /** a refused merge: the conflicts that still need a decision */
+  conflicts: z.array(z.custom<MergeConflict>()).optional(),
+  /** a merge whose result failed its self-check: what the check found */
+  residue: z.array(z.string()).optional(),
+});
+export type ErrorBody = z.infer<typeof ErrorBody>;
+
+// ------------------------------------------------------------------ pages of a list
+
+export const DEFAULT_PAGE_SIZE = 50;
+export const MAX_PAGE_SIZE = 200;
+
+/** `?limit=` and `?cursor=` for any list endpoint. */
+export const PageQuery = z.object({
+  limit: z
+    .string()
+    .regex(/^\d{1,4}$/, 'must be a whole number')
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(MAX_PAGE_SIZE))
+    .default(DEFAULT_PAGE_SIZE),
+  cursor: z.string().max(200).optional(),
+});
+export type PageQuery = z.infer<typeof PageQuery>;
+
+/** One page of a list: the items, and the cursor of the next page (null on the last). */
+export function page<T extends z.ZodType>(
+  item: T,
+): z.ZodObject<{ items: z.ZodArray<T>; nextCursor: z.ZodNullable<z.ZodString> }> {
+  return z.object({ items: z.array(item), nextCursor: z.string().nullable() });
+}
+export interface Page<T> {
+  items: T[];
+  nextCursor: string | null;
+}

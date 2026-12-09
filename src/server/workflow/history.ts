@@ -4,10 +4,13 @@
  */
 import { type Anchor, type AnyDiff, type AnyModel, engineFor } from '../../engine';
 import { HttpError } from '../errors';
-import type { UserRow, VersionRow } from '../rows';
+import type { Blame } from '../../shared/api/files';
+import type { MergedSince } from '../../shared/api/versions';
+import type { Impact } from '../../shared/api/records';
+import type { VersionRow } from '../db/tables/versions';
 import { compareVersions } from './comparisons';
 import type { WorkflowCore } from './core';
-import { type ImpactReport, outputImpact } from './key-outputs';
+import { outputImpact } from './key-outputs';
 import { asWorkbook } from './model-cache';
 
 export interface ChangesSince {
@@ -17,22 +20,8 @@ export interface ChangesSince {
   before: AnyModel;
   after: AnyModel;
   /** change requests merged after `from` */
-  crs: Array<{
-    version_number: number;
-    merged_at: string;
-    merged_by: string;
-    id: number;
-    number: number;
-    title: string;
-    author_id: string;
-  }>;
-  impact: ImpactReport | null;
-}
-
-export interface BlameResult {
-  version: { id: number; number: number; created_at: string; message: string };
-  cr: { id: number; number: number; title: string } | null;
-  author: UserRow;
+  crs: MergedSince[];
+  impact: Impact | null;
 }
 
 /**
@@ -48,24 +37,15 @@ export function lockVersion(
 ): VersionRow {
   const { db, records } = core;
   const v = records.version(versionId);
-  if (v.draft_id) throw new HttpError(400, 'Only versions on Main can be locked.');
-  if (v.locked) throw new HttpError(409, `Version ${v.number} is already locked as “${v.tag}”.`);
+  if (v.draft_id) throw new HttpError('invalid_request', 'Only versions on Main can be locked.');
+  if (v.locked)
+    throw new HttpError('conflict', `Version ${v.number} is already locked as “${v.tag}”.`);
   const tag = name.trim();
-  if (!tag) throw new HttpError(400, 'Give the locked version a name, e.g. “IC version”.');
-  const taken = db.get(
-    'SELECT id FROM versions WHERE file_id = ? AND locked = 1 AND lower(tag) = lower(?)',
-    v.file_id,
-    tag,
-  );
-  if (taken)
-    throw new HttpError(409, `Another version of this file is already locked as “${tag}”.`);
-  db.run(
-    'UPDATE versions SET tag = ?, locked = 1, locked_by = ?, locked_at = ? WHERE id = ?',
-    tag,
-    actor,
-    db.now(),
-    versionId,
-  );
+  if (!tag)
+    throw new HttpError('invalid_request', 'Give the locked version a name, e.g. “IC version”.');
+  if (db.versions.lockedNameTaken(v.file_id, tag))
+    throw new HttpError('conflict', `Another version of this file is already locked as “${tag}”.`);
+  db.versions.lock(versionId, tag, actor);
   const file = records.file(v.file_id);
   records.event(
     'version.locked',
@@ -85,14 +65,15 @@ export function tagVersion(
 ): void {
   const { db, records } = core;
   const v = records.version(versionId);
-  if (v.draft_id) throw new HttpError(400, 'Only versions on Main can be marked as a release.');
+  if (v.draft_id)
+    throw new HttpError('invalid_request', 'Only versions on Main can be marked as a release.');
   if (v.locked)
     throw new HttpError(
-      409,
+      'conflict',
       `Version ${v.number} is locked as “${v.tag}”; its name cannot be changed.`,
     );
   const name = tag.trim() || null;
-  db.run('UPDATE versions SET tag = ? WHERE id = ?', name, versionId);
+  db.versions.setTag(versionId, name);
   const file = records.file(v.file_id);
   records.event(
     name ? 'version.tagged' : 'version.untagged',
@@ -112,7 +93,7 @@ export async function changesSince(
   const file = records.file(fileId);
   const from = records.version(versionId);
   if (from.file_id !== fileId || from.draft_id)
-    throw new HttpError(400, 'Pick a version of Main of this file.');
+    throw new HttpError('invalid_request', 'Pick a version of Main of this file.');
   const to = records.version(file.main_version_id);
   const [before, after] = await Promise.all([
     models.get(file.kind, from.blob),
@@ -123,14 +104,8 @@ export async function changesSince(
     file.kind === 'xlsx'
       ? await outputImpact(core, file.id, asWorkbook(before), asWorkbook(after))
       : [];
-  const crs = db.all<ChangesSince['crs'][number]>(
-    `SELECT v.number AS version_number, v.created_at AS merged_at, v.author_id AS merged_by, c.id, c.number, c.title, c.author_id
-       FROM versions v JOIN change_requests c ON c.id = v.change_request_id
-       WHERE v.file_id = ? AND v.draft_id IS NULL AND v.number > ? ORDER BY v.number`,
-    fileId,
-    from.number,
-  );
-  const impact: ImpactReport | null = rows.length
+  const crs = db.versions.mergedAfter(fileId, from.number);
+  const impact: Impact | null = rows.length
     ? {
         mode: 'since',
         from: from.tag ? `${from.tag} (v${from.number})` : `Main v${from.number}`,
@@ -151,13 +126,10 @@ export async function blame(
   core: WorkflowCore,
   fileId: number,
   anchor: Anchor,
-): Promise<BlameResult | null> {
+): Promise<Blame | null> {
   const { db, records, models } = core;
   const file = records.file(fileId);
-  const versions = db.all<VersionRow>(
-    'SELECT * FROM versions WHERE file_id = ? AND draft_id IS NULL ORDER BY number DESC',
-    fileId,
-  );
+  const versions = db.versions.mainOf(fileId);
   const engine = engineFor(file.kind);
   let current: Anchor | null = anchor;
   for (let i = 0; i < versions.length - 1 && current; i++) {
@@ -177,7 +149,7 @@ export async function blame(
   return current && oldest ? blameResult(core, oldest) : null;
 }
 
-function blameResult(core: WorkflowCore, v: VersionRow): BlameResult {
+function blameResult(core: WorkflowCore, v: VersionRow): Blame {
   const { records } = core;
   const cr = v.change_request_id ? records.cr(v.change_request_id) : null;
   const author = records.user(cr ? cr.author_id : v.author_id);

@@ -1,71 +1,60 @@
 /**
  * Typed lookups of single records, and the event log. Every operation starts
- * from these: a missing id becomes a 404 (or a 400 for an unknown user) here,
- * so callers can assume the record exists.
+ * from these: a missing id becomes a 404 (or a 400 for an unknown person)
+ * here, so callers can assume the record exists.
  */
 import type { Db } from '../db';
+import type { ChangeRequestRow } from '../db/tables/change-requests';
+import type { DraftRow } from '../db/tables/drafts';
+import type { EventScope } from '../db/tables/events';
+import type { FileRow } from '../db/tables/files';
+import type { UserRow } from '../db/tables/users';
+import type { VersionRow } from '../db/tables/versions';
+import type { WorkspaceRow } from '../db/tables/workspaces';
 import { HttpError } from '../errors';
-import type {
-  ChangeRequestRow,
-  DraftRow,
-  FileRow,
-  UserRow,
-  VersionRow,
-  WorkspaceRow,
-} from '../rows';
-
-/** What an event is about; stored so each page can list its own activity. */
-export interface EventScope {
-  workspace?: number;
-  file?: number;
-  cr?: number;
-}
 
 export class Records {
   constructor(private readonly db: Db) {}
 
   user(id: string): UserRow {
-    const row = this.db.get<UserRow>('SELECT * FROM users WHERE id = ?', id);
-    if (!row) throw new HttpError(400, `Unknown user ${id}`);
+    const row = this.db.users.get(id);
+    if (!row) throw new HttpError('invalid_request', `Unknown user ${id}`);
     return row;
   }
 
   workspace(id: number): WorkspaceRow {
-    const row = this.db.get<WorkspaceRow>('SELECT * FROM workspaces WHERE id = ?', id);
-    if (!row) throw new HttpError(404, 'Workspace not found');
+    const row = this.db.workspaces.get(id);
+    if (!row) throw new HttpError('not_found', 'Workspace not found');
     return row;
   }
 
   file(id: number): FileRow {
-    const row = this.db.get<FileRow>('SELECT * FROM files WHERE id = ?', id);
-    if (!row) throw new HttpError(404, 'File not found');
+    const row = this.db.files.get(id);
+    if (!row) throw new HttpError('not_found', 'File not found');
     return row;
   }
 
   draft(id: number): DraftRow {
-    const row = this.db.get<DraftRow>('SELECT * FROM drafts WHERE id = ?', id);
-    if (!row) throw new HttpError(404, 'Draft not found');
+    const row = this.db.drafts.get(id);
+    if (!row) throw new HttpError('not_found', 'Draft not found');
     return row;
   }
 
   version(id: number): VersionRow {
-    const row = this.db.get<VersionRow>('SELECT * FROM versions WHERE id = ?', id);
-    if (!row) throw new HttpError(404, 'Version not found');
+    const row = this.db.versions.get(id);
+    if (!row) throw new HttpError('not_found', 'Version not found');
     return row;
   }
 
   cr(id: number): ChangeRequestRow {
-    const row = this.db.get<ChangeRequestRow>('SELECT * FROM change_requests WHERE id = ?', id);
-    if (!row) throw new HttpError(404, 'Change request not found');
+    const row = this.db.changeRequests.get(id);
+    if (!row) throw new HttpError('not_found', 'Change request not found');
     return row;
   }
 
   /** The change request under review for a draft, if there is one (at most one is open). */
   openCrForDraft(draftId: number): ChangeRequestRow | undefined {
-    return this.db.get<ChangeRequestRow>(
-      "SELECT * FROM change_requests WHERE draft_id = ? AND status = 'open'",
-      draftId,
-    );
+    return this.db.changeRequests.openOfDraft(draftId);
   }
 
   /** "Main version 3 (IC version)" or "draft “Q3 update” version 2". */
@@ -81,15 +70,6 @@ export class Records {
     scope: EventScope,
     data: Record<string, unknown> = {},
   ): void {
-    this.db.run(
-      'INSERT INTO events (workspace_id, file_id, cr_id, type, actor_id, data, created_at) VALUES (?,?,?,?,?,?,?)',
-      scope.workspace ?? null,
-      scope.file ?? null,
-      scope.cr ?? null,
-      type,
-      actor,
-      JSON.stringify(data),
-      this.db.now(),
-    );
+    this.db.events.insert(type, actor, scope, data);
   }
 }
