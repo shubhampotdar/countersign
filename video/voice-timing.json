@@ -1,0 +1,5637 @@
+{
+ "duration": 399.873,
+ "lines": [
+  {
+   "id": "i1",
+   "beat": "intro",
+   "text": "Five people. One acquisition model. One lease.",
+   "start": 0.0,
+   "end": 2.857,
+   "words": [
+    {
+     "w": "Five",
+     "start": 0.0,
+     "end": 0.26
+    },
+    {
+     "w": "people.",
+     "start": 0.26,
+     "end": 0.822
+    },
+    {
+     "w": "One",
+     "start": 0.822,
+     "end": 1.039
+    },
+    {
+     "w": "acquisition",
+     "start": 1.039,
+     "end": 1.601
+    },
+    {
+     "w": "model.",
+     "start": 1.601,
+     "end": 2.121
+    },
+    {
+     "w": "One",
+     "start": 2.121,
+     "end": 2.337
+    },
+    {
+     "w": "lease.",
+     "start": 2.337,
+     "end": 2.857
+    }
+   ]
+  },
+  {
+   "id": "i2",
+   "beat": "intro",
+   "text": "Every week a new copy goes round by email, and someone has to ask: who changed what, and does it matter?",
+   "start": 3.357,
+   "end": 9.162,
+   "words": [
+    {
+     "w": "Every",
+     "start": 3.357,
+     "end": 3.655
+    },
+    {
+     "w": "week",
+     "start": 3.655,
+     "end": 3.912
+    },
+    {
+     "w": "a",
+     "start": 3.912,
+     "end": 4.04
+    },
+    {
+     "w": "new",
+     "start": 4.04,
+     "end": 4.253
+    },
+    {
+     "w": "copy",
+     "start": 4.253,
+     "end": 4.509
+    },
+    {
+     "w": "goes",
+     "start": 4.509,
+     "end": 4.765
+    },
+    {
+     "w": "round",
+     "start": 4.765,
+     "end": 5.064
+    },
+    {
+     "w": "by",
+     "start": 5.064,
+     "end": 5.235
+    },
+    {
+     "w": "email,",
+     "start": 5.235,
+     "end": 5.662
+    },
+    {
+     "w": "and",
+     "start": 5.662,
+     "end": 5.875
+    },
+    {
+     "w": "someone",
+     "start": 5.875,
+     "end": 6.26
+    },
+    {
+     "w": "has",
+     "start": 6.26,
+     "end": 6.473
+    },
+    {
+     "w": "to",
+     "start": 6.473,
+     "end": 6.644
+    },
+    {
+     "w": "ask:",
+     "start": 6.644,
+     "end": 6.985
+    },
+    {
+     "w": "who",
+     "start": 6.985,
+     "end": 7.199
+    },
+    {
+     "w": "changed",
+     "start": 7.199,
+     "end": 7.583
+    },
+    {
+     "w": "what,",
+     "start": 7.583,
+     "end": 7.967
+    },
+    {
+     "w": "and",
+     "start": 7.967,
+     "end": 8.181
+    },
+    {
+     "w": "does",
+     "start": 8.181,
+     "end": 8.437
+    },
+    {
+     "w": "it",
+     "start": 8.437,
+     "end": 8.607
+    },
+    {
+     "w": "matter?",
+     "start": 8.607,
+     "end": 9.162
+    }
+   ]
+  },
+  {
+   "id": "i3",
+   "beat": "intro",
+   "text": "Countersign answers that the way software teams do. Every change arrives as a change request, and people review it before it counts.",
+   "start": 9.762,
+   "end": 17.564,
+   "words": [
+    {
+     "w": "Countersign",
+     "start": 9.762,
+     "end": 10.377
+    },
+    {
+     "w": "answers",
+     "start": 10.377,
+     "end": 10.803
+    },
+    {
+     "w": "that",
+     "start": 10.803,
+     "end": 11.086
+    },
+    {
+     "w": "the",
+     "start": 11.086,
+     "end": 11.323
+    },
+    {
+     "w": "way",
+     "start": 11.323,
+     "end": 11.559
+    },
+    {
+     "w": "software",
+     "start": 11.559,
+     "end": 12.032
+    },
+    {
+     "w": "teams",
+     "start": 12.032,
+     "end": 12.363
+    },
+    {
+     "w": "do.",
+     "start": 12.363,
+     "end": 12.789
+    },
+    {
+     "w": "Every",
+     "start": 12.789,
+     "end": 13.12
+    },
+    {
+     "w": "change",
+     "start": 13.12,
+     "end": 13.498
+    },
+    {
+     "w": "arrives",
+     "start": 13.498,
+     "end": 13.923
+    },
+    {
+     "w": "as",
+     "start": 13.923,
+     "end": 14.113
+    },
+    {
+     "w": "a",
+     "start": 14.113,
+     "end": 14.254
+    },
+    {
+     "w": "change",
+     "start": 14.254,
+     "end": 14.633
+    },
+    {
+     "w": "request,",
+     "start": 14.633,
+     "end": 15.2
+    },
+    {
+     "w": "and",
+     "start": 15.2,
+     "end": 15.437
+    },
+    {
+     "w": "people",
+     "start": 15.437,
+     "end": 15.815
+    },
+    {
+     "w": "review",
+     "start": 15.815,
+     "end": 16.193
+    },
+    {
+     "w": "it",
+     "start": 16.193,
+     "end": 16.382
+    },
+    {
+     "w": "before",
+     "start": 16.382,
+     "end": 16.761
+    },
+    {
+     "w": "it",
+     "start": 16.761,
+     "end": 16.95
+    },
+    {
+     "w": "counts.",
+     "start": 16.95,
+     "end": 17.564
+    }
+   ]
+  },
+  {
+   "id": "i4",
+   "beat": "intro",
+   "text": "Let's open one.",
+   "start": 17.914,
+   "end": 18.965,
+   "words": [
+    {
+     "w": "Let's",
+     "start": 17.914,
+     "end": 18.201
+    },
+    {
+     "w": "open",
+     "start": 18.201,
+     "end": 18.487
+    },
+    {
+     "w": "one.",
+     "start": 18.487,
+     "end": 18.965
+    }
+   ]
+  },
+  {
+   "id": "t1",
+   "beat": "tour",
+   "text": "This is change request number four: Priya's refinance case for the Harbor Way acquisition model.",
+   "start": 20.165,
+   "end": 25.746,
+   "words": [
+    {
+     "w": "This",
+     "start": 20.165,
+     "end": 20.451
+    },
+    {
+     "w": "is",
+     "start": 20.451,
+     "end": 20.642
+    },
+    {
+     "w": "change",
+     "start": 20.642,
+     "end": 21.024
+    },
+    {
+     "w": "request",
+     "start": 21.024,
+     "end": 21.453
+    },
+    {
+     "w": "number",
+     "start": 21.453,
+     "end": 21.834
+    },
+    {
+     "w": "four:",
+     "start": 21.834,
+     "end": 22.264
+    },
+    {
+     "w": "Priya's",
+     "start": 22.264,
+     "end": 22.645
+    },
+    {
+     "w": "refinance",
+     "start": 22.645,
+     "end": 23.17
+    },
+    {
+     "w": "case",
+     "start": 23.17,
+     "end": 23.456
+    },
+    {
+     "w": "for",
+     "start": 23.456,
+     "end": 23.695
+    },
+    {
+     "w": "the",
+     "start": 23.695,
+     "end": 23.933
+    },
+    {
+     "w": "Harbor",
+     "start": 23.933,
+     "end": 24.315
+    },
+    {
+     "w": "Way",
+     "start": 24.315,
+     "end": 24.553
+    },
+    {
+     "w": "acquisition",
+     "start": 24.553,
+     "end": 25.174
+    },
+    {
+     "w": "model.",
+     "start": 25.174,
+     "end": 25.746
+    }
+   ]
+  },
+  {
+   "id": "t2",
+   "beat": "tour",
+   "text": "Her draft is compared with Main, the agreed version everyone works from.",
+   "start": 26.096,
+   "end": 29.915,
+   "words": [
+    {
+     "w": "Her",
+     "start": 26.096,
+     "end": 26.306
+    },
+    {
+     "w": "draft",
+     "start": 26.306,
+     "end": 26.6
+    },
+    {
+     "w": "is",
+     "start": 26.6,
+     "end": 26.767
+    },
+    {
+     "w": "compared",
+     "start": 26.767,
+     "end": 27.187
+    },
+    {
+     "w": "with",
+     "start": 27.187,
+     "end": 27.439
+    },
+    {
+     "w": "Main,",
+     "start": 27.439,
+     "end": 27.817
+    },
+    {
+     "w": "the",
+     "start": 27.817,
+     "end": 28.026
+    },
+    {
+     "w": "agreed",
+     "start": 28.026,
+     "end": 28.362
+    },
+    {
+     "w": "version",
+     "start": 28.362,
+     "end": 28.74
+    },
+    {
+     "w": "everyone",
+     "start": 28.74,
+     "end": 29.159
+    },
+    {
+     "w": "works",
+     "start": 29.159,
+     "end": 29.453
+    },
+    {
+     "w": "from.",
+     "start": 29.453,
+     "end": 29.915
+    }
+   ]
+  },
+  {
+   "id": "t3",
+   "beat": "tour",
+   "text": "The Changes screen has three parts.",
+   "start": 30.515,
+   "end": 32.352,
+   "words": [
+    {
+     "w": "The",
+     "start": 30.515,
+     "end": 30.715
+    },
+    {
+     "w": "Changes",
+     "start": 30.715,
+     "end": 31.074
+    },
+    {
+     "w": "screen",
+     "start": 31.074,
+     "end": 31.393
+    },
+    {
+     "w": "has",
+     "start": 31.393,
+     "end": 31.593
+    },
+    {
+     "w": "three",
+     "start": 31.593,
+     "end": 31.873
+    },
+    {
+     "w": "parts.",
+     "start": 31.873,
+     "end": 32.352
+    }
+   ]
+  },
+  {
+   "id": "t4",
+   "beat": "tour",
+   "text": "On the left, the list of changes, grouped by sheet.",
+   "start": 32.852,
+   "end": 35.604,
+   "words": [
+    {
+     "w": "On",
+     "start": 32.852,
+     "end": 33.009
+    },
+    {
+     "w": "the",
+     "start": 33.009,
+     "end": 33.206
+    },
+    {
+     "w": "left,",
+     "start": 33.206,
+     "end": 33.559
+    },
+    {
+     "w": "the",
+     "start": 33.559,
+     "end": 33.756
+    },
+    {
+     "w": "list",
+     "start": 33.756,
+     "end": 33.992
+    },
+    {
+     "w": "of",
+     "start": 33.992,
+     "end": 34.149
+    },
+    {
+     "w": "changes,",
+     "start": 34.149,
+     "end": 34.621
+    },
+    {
+     "w": "grouped",
+     "start": 34.621,
+     "end": 34.975
+    },
+    {
+     "w": "by",
+     "start": 34.975,
+     "end": 35.132
+    },
+    {
+     "w": "sheet.",
+     "start": 35.132,
+     "end": 35.604
+    }
+   ]
+  },
+  {
+   "id": "t5",
+   "beat": "tour",
+   "text": "In the middle, the sheet itself, with every changed cell coloured.",
+   "start": 35.954,
+   "end": 39.18,
+   "words": [
+    {
+     "w": "In",
+     "start": 35.954,
+     "end": 36.104
+    },
+    {
+     "w": "the",
+     "start": 36.104,
+     "end": 36.291
+    },
+    {
+     "w": "middle,",
+     "start": 36.291,
+     "end": 36.704
+    },
+    {
+     "w": "the",
+     "start": 36.704,
+     "end": 36.892
+    },
+    {
+     "w": "sheet",
+     "start": 36.892,
+     "end": 37.154
+    },
+    {
+     "w": "itself,",
+     "start": 37.154,
+     "end": 37.567
+    },
+    {
+     "w": "with",
+     "start": 37.567,
+     "end": 37.792
+    },
+    {
+     "w": "every",
+     "start": 37.792,
+     "end": 38.054
+    },
+    {
+     "w": "changed",
+     "start": 38.054,
+     "end": 38.392
+    },
+    {
+     "w": "cell",
+     "start": 38.392,
+     "end": 38.617
+    },
+    {
+     "w": "coloured.",
+     "start": 38.617,
+     "end": 39.18
+    }
+   ]
+  },
+  {
+   "id": "t6",
+   "beat": "tour",
+   "text": "On the right, the details of whichever cell you pick.",
+   "start": 39.53,
+   "end": 42.14,
+   "words": [
+    {
+     "w": "On",
+     "start": 39.53,
+     "end": 39.679
+    },
+    {
+     "w": "the",
+     "start": 39.679,
+     "end": 39.865
+    },
+    {
+     "w": "right,",
+     "start": 39.865,
+     "end": 40.238
+    },
+    {
+     "w": "the",
+     "start": 40.238,
+     "end": 40.425
+    },
+    {
+     "w": "details",
+     "start": 40.425,
+     "end": 40.76
+    },
+    {
+     "w": "of",
+     "start": 40.76,
+     "end": 40.91
+    },
+    {
+     "w": "whichever",
+     "start": 40.91,
+     "end": 41.32
+    },
+    {
+     "w": "cell",
+     "start": 41.32,
+     "end": 41.544
+    },
+    {
+     "w": "you",
+     "start": 41.544,
+     "end": 41.73
+    },
+    {
+     "w": "pick.",
+     "start": 41.73,
+     "end": 42.14
+    }
+   ]
+  },
+  {
+   "id": "t7",
+   "beat": "tour",
+   "text": "Click a change, and the sheet jumps straight to it.",
+   "start": 42.64,
+   "end": 45.013,
+   "words": [
+    {
+     "w": "Click",
+     "start": 42.64,
+     "end": 42.885
+    },
+    {
+     "w": "a",
+     "start": 42.885,
+     "end": 42.989
+    },
+    {
+     "w": "change,",
+     "start": 42.989,
+     "end": 43.373
+    },
+    {
+     "w": "and",
+     "start": 43.373,
+     "end": 43.548
+    },
+    {
+     "w": "the",
+     "start": 43.548,
+     "end": 43.722
+    },
+    {
+     "w": "sheet",
+     "start": 43.722,
+     "end": 43.966
+    },
+    {
+     "w": "jumps",
+     "start": 43.966,
+     "end": 44.211
+    },
+    {
+     "w": "straight",
+     "start": 44.211,
+     "end": 44.56
+    },
+    {
+     "w": "to",
+     "start": 44.56,
+     "end": 44.699
+    },
+    {
+     "w": "it.",
+     "start": 44.699,
+     "end": 45.013
+    }
+   ]
+  },
+  {
+   "id": "t8",
+   "beat": "tour",
+   "text": "Loan-to-value went from 60% to 65%. Cell details show the value before and after.",
+   "start": 45.613,
+   "end": 51.822,
+   "words": [
+    {
+     "w": "Loan-to-value",
+     "start": 45.613,
+     "end": 46.405
+    },
+    {
+     "w": "went",
+     "start": 46.405,
+     "end": 46.77
+    },
+    {
+     "w": "from",
+     "start": 46.77,
+     "end": 47.135
+    },
+    {
+     "w": "60%",
+     "start": 47.135,
+     "end": 47.439
+    },
+    {
+     "w": "to",
+     "start": 47.439,
+     "end": 47.683
+    },
+    {
+     "w": "65%.",
+     "start": 47.683,
+     "end": 48.291
+    },
+    {
+     "w": "Cell",
+     "start": 48.291,
+     "end": 48.657
+    },
+    {
+     "w": "details",
+     "start": 48.657,
+     "end": 49.205
+    },
+    {
+     "w": "show",
+     "start": 49.205,
+     "end": 49.57
+    },
+    {
+     "w": "the",
+     "start": 49.57,
+     "end": 49.874
+    },
+    {
+     "w": "value",
+     "start": 49.874,
+     "end": 50.3
+    },
+    {
+     "w": "before",
+     "start": 50.3,
+     "end": 50.787
+    },
+    {
+     "w": "and",
+     "start": 50.787,
+     "end": 51.091
+    },
+    {
+     "w": "after.",
+     "start": 51.091,
+     "end": 51.822
+    }
+   ]
+  },
+  {
+   "id": "t9",
+   "beat": "tour",
+   "text": "Next, the interest rate: 6.50% became 6.25%.",
+   "start": 52.422,
+   "end": 56.467,
+   "words": [
+    {
+     "w": "Next,",
+     "start": 52.422,
+     "end": 53.05
+    },
+    {
+     "w": "the",
+     "start": 53.05,
+     "end": 53.398
+    },
+    {
+     "w": "interest",
+     "start": 53.398,
+     "end": 54.096
+    },
+    {
+     "w": "rate:",
+     "start": 54.096,
+     "end": 54.723
+    },
+    {
+     "w": "6.50%",
+     "start": 54.723,
+     "end": 55.142
+    },
+    {
+     "w": "became",
+     "start": 55.142,
+     "end": 55.7
+    },
+    {
+     "w": "6.25%.",
+     "start": 55.7,
+     "end": 56.467
+    }
+   ]
+  },
+  {
+   "id": "t10",
+   "beat": "tour",
+   "text": "Along the bottom are the workbook's sheets, Assumptions first. The badges count the changes on each one.",
+   "start": 57.267,
+   "end": 62.922,
+   "words": [
+    {
+     "w": "Along",
+     "start": 57.267,
+     "end": 57.569
+    },
+    {
+     "w": "the",
+     "start": 57.569,
+     "end": 57.785
+    },
+    {
+     "w": "bottom",
+     "start": 57.785,
+     "end": 58.13
+    },
+    {
+     "w": "are",
+     "start": 58.13,
+     "end": 58.346
+    },
+    {
+     "w": "the",
+     "start": 58.346,
+     "end": 58.562
+    },
+    {
+     "w": "workbook's",
+     "start": 58.562,
+     "end": 59.037
+    },
+    {
+     "w": "sheets,",
+     "start": 59.037,
+     "end": 59.512
+    },
+    {
+     "w": "Assumptions",
+     "start": 59.512,
+     "end": 60.073
+    },
+    {
+     "w": "first.",
+     "start": 60.073,
+     "end": 60.591
+    },
+    {
+     "w": "The",
+     "start": 60.591,
+     "end": 60.807
+    },
+    {
+     "w": "badges",
+     "start": 60.807,
+     "end": 61.152
+    },
+    {
+     "w": "count",
+     "start": 61.152,
+     "end": 61.454
+    },
+    {
+     "w": "the",
+     "start": 61.454,
+     "end": 61.67
+    },
+    {
+     "w": "changes",
+     "start": 61.67,
+     "end": 62.059
+    },
+    {
+     "w": "on",
+     "start": 62.059,
+     "end": 62.231
+    },
+    {
+     "w": "each",
+     "start": 62.231,
+     "end": 62.49
+    },
+    {
+     "w": "one.",
+     "start": 62.49,
+     "end": 62.922
+    }
+   ]
+  },
+  {
+   "id": "t11",
+   "beat": "tour",
+   "text": "On Rent Roll, one tenant's rent went up, from $44.50 to $46.00 a square foot.",
+   "start": 63.322,
+   "end": 68.94,
+   "words": [
+    {
+     "w": "On",
+     "start": 63.322,
+     "end": 63.551
+    },
+    {
+     "w": "Rent",
+     "start": 63.551,
+     "end": 63.895
+    },
+    {
+     "w": "Roll,",
+     "start": 63.895,
+     "end": 64.411
+    },
+    {
+     "w": "one",
+     "start": 64.411,
+     "end": 64.698
+    },
+    {
+     "w": "tenant's",
+     "start": 64.698,
+     "end": 65.214
+    },
+    {
+     "w": "rent",
+     "start": 65.214,
+     "end": 65.558
+    },
+    {
+     "w": "went",
+     "start": 65.558,
+     "end": 65.902
+    },
+    {
+     "w": "up,",
+     "start": 65.902,
+     "end": 66.303
+    },
+    {
+     "w": "from",
+     "start": 66.303,
+     "end": 66.647
+    },
+    {
+     "w": "$44.50",
+     "start": 66.647,
+     "end": 67.048
+    },
+    {
+     "w": "to",
+     "start": 67.048,
+     "end": 67.277
+    },
+    {
+     "w": "$46.00",
+     "start": 67.277,
+     "end": 67.679
+    },
+    {
+     "w": "a",
+     "start": 67.679,
+     "end": 67.851
+    },
+    {
+     "w": "square",
+     "start": 67.851,
+     "end": 68.309
+    },
+    {
+     "w": "foot.",
+     "start": 68.309,
+     "end": 68.94
+    }
+   ]
+  },
+  {
+   "id": "k0",
+   "beat": "kinds",
+   "text": "Not every coloured cell means the same thing. Countersign sorts each change into one of five kinds.",
+   "start": 69.74,
+   "end": 75.642,
+   "words": [
+    {
+     "w": "Not",
+     "start": 69.74,
+     "end": 69.976
+    },
+    {
+     "w": "every",
+     "start": 69.976,
+     "end": 70.306
+    },
+    {
+     "w": "coloured",
+     "start": 70.306,
+     "end": 70.779
+    },
+    {
+     "w": "cell",
+     "start": 70.779,
+     "end": 71.062
+    },
+    {
+     "w": "means",
+     "start": 71.062,
+     "end": 71.392
+    },
+    {
+     "w": "the",
+     "start": 71.392,
+     "end": 71.628
+    },
+    {
+     "w": "same",
+     "start": 71.628,
+     "end": 71.912
+    },
+    {
+     "w": "thing.",
+     "start": 71.912,
+     "end": 72.478
+    },
+    {
+     "w": "Countersign",
+     "start": 72.478,
+     "end": 73.092
+    },
+    {
+     "w": "sorts",
+     "start": 73.092,
+     "end": 73.423
+    },
+    {
+     "w": "each",
+     "start": 73.423,
+     "end": 73.706
+    },
+    {
+     "w": "change",
+     "start": 73.706,
+     "end": 74.084
+    },
+    {
+     "w": "into",
+     "start": 74.084,
+     "end": 74.367
+    },
+    {
+     "w": "one",
+     "start": 74.367,
+     "end": 74.603
+    },
+    {
+     "w": "of",
+     "start": 74.603,
+     "end": 74.792
+    },
+    {
+     "w": "five",
+     "start": 74.792,
+     "end": 75.075
+    },
+    {
+     "w": "kinds.",
+     "start": 75.075,
+     "end": 75.642
+    }
+   ]
+  },
+  {
+   "id": "k1",
+   "beat": "kinds",
+   "text": "One: an input change. Someone typed a different number, or different text, into a cell.",
+   "start": 76.442,
+   "end": 81.398,
+   "words": [
+    {
+     "w": "One:",
+     "start": 76.442,
+     "end": 76.781
+    },
+    {
+     "w": "an",
+     "start": 76.781,
+     "end": 76.95
+    },
+    {
+     "w": "input",
+     "start": 76.95,
+     "end": 77.247
+    },
+    {
+     "w": "change.",
+     "start": 77.247,
+     "end": 77.798
+    },
+    {
+     "w": "Someone",
+     "start": 77.798,
+     "end": 78.179
+    },
+    {
+     "w": "typed",
+     "start": 78.179,
+     "end": 78.475
+    },
+    {
+     "w": "a",
+     "start": 78.475,
+     "end": 78.602
+    },
+    {
+     "w": "different",
+     "start": 78.602,
+     "end": 79.068
+    },
+    {
+     "w": "number,",
+     "start": 79.068,
+     "end": 79.534
+    },
+    {
+     "w": "or",
+     "start": 79.534,
+     "end": 79.704
+    },
+    {
+     "w": "different",
+     "start": 79.704,
+     "end": 80.169
+    },
+    {
+     "w": "text,",
+     "start": 80.169,
+     "end": 80.551
+    },
+    {
+     "w": "into",
+     "start": 80.551,
+     "end": 80.805
+    },
+    {
+     "w": "a",
+     "start": 80.805,
+     "end": 80.932
+    },
+    {
+     "w": "cell.",
+     "start": 80.932,
+     "end": 81.398
+    }
+   ]
+  },
+  {
+   "id": "k1b",
+   "beat": "kinds",
+   "text": "Bayview's change request thirteen has every kind in one place. The chips at the top filter by kind.",
+   "start": 81.898,
+   "end": 87.897,
+   "words": [
+    {
+     "w": "Bayview's",
+     "start": 81.898,
+     "end": 82.378
+    },
+    {
+     "w": "change",
+     "start": 82.378,
+     "end": 82.762
+    },
+    {
+     "w": "request",
+     "start": 82.762,
+     "end": 83.194
+    },
+    {
+     "w": "thirteen",
+     "start": 83.194,
+     "end": 83.674
+    },
+    {
+     "w": "has",
+     "start": 83.674,
+     "end": 83.914
+    },
+    {
+     "w": "every",
+     "start": 83.914,
+     "end": 84.25
+    },
+    {
+     "w": "kind",
+     "start": 84.25,
+     "end": 84.538
+    },
+    {
+     "w": "in",
+     "start": 84.538,
+     "end": 84.729
+    },
+    {
+     "w": "one",
+     "start": 84.729,
+     "end": 84.969
+    },
+    {
+     "w": "place.",
+     "start": 84.969,
+     "end": 85.545
+    },
+    {
+     "w": "The",
+     "start": 85.545,
+     "end": 85.785
+    },
+    {
+     "w": "chips",
+     "start": 85.785,
+     "end": 86.121
+    },
+    {
+     "w": "at",
+     "start": 86.121,
+     "end": 86.313
+    },
+    {
+     "w": "the",
+     "start": 86.313,
+     "end": 86.553
+    },
+    {
+     "w": "top",
+     "start": 86.553,
+     "end": 86.793
+    },
+    {
+     "w": "filter",
+     "start": 86.793,
+     "end": 87.177
+    },
+    {
+     "w": "by",
+     "start": 87.177,
+     "end": 87.369
+    },
+    {
+     "w": "kind.",
+     "start": 87.369,
+     "end": 87.897
+    }
+   ]
+  },
+  {
+   "id": "k1c",
+   "beat": "kinds",
+   "text": "Show only the inputs: vacancy went from 6% to 5.5%.",
+   "start": 88.297,
+   "end": 92.74,
+   "words": [
+    {
+     "w": "Show",
+     "start": 88.297,
+     "end": 88.695
+    },
+    {
+     "w": "only",
+     "start": 88.695,
+     "end": 89.093
+    },
+    {
+     "w": "the",
+     "start": 89.093,
+     "end": 89.425
+    },
+    {
+     "w": "inputs:",
+     "start": 89.425,
+     "end": 90.154
+    },
+    {
+     "w": "vacancy",
+     "start": 90.154,
+     "end": 90.751
+    },
+    {
+     "w": "went",
+     "start": 90.751,
+     "end": 91.149
+    },
+    {
+     "w": "from",
+     "start": 91.149,
+     "end": 91.547
+    },
+    {
+     "w": "6%",
+     "start": 91.547,
+     "end": 91.812
+    },
+    {
+     "w": "to",
+     "start": 91.812,
+     "end": 92.077
+    },
+    {
+     "w": "5.5%.",
+     "start": 92.077,
+     "end": 92.74
+    }
+   ]
+  },
+  {
+   "id": "k2",
+   "beat": "kinds",
+   "text": "Two: a formula change. The calculation itself was rewritten.",
+   "start": 93.54,
+   "end": 97.264,
+   "words": [
+    {
+     "w": "Two:",
+     "start": 93.54,
+     "end": 93.913
+    },
+    {
+     "w": "a",
+     "start": 93.913,
+     "end": 94.053
+    },
+    {
+     "w": "formula",
+     "start": 94.053,
+     "end": 94.471
+    },
+    {
+     "w": "change.",
+     "start": 94.471,
+     "end": 95.077
+    },
+    {
+     "w": "The",
+     "start": 95.077,
+     "end": 95.309
+    },
+    {
+     "w": "calculation",
+     "start": 95.309,
+     "end": 95.914
+    },
+    {
+     "w": "itself",
+     "start": 95.914,
+     "end": 96.287
+    },
+    {
+     "w": "was",
+     "start": 96.287,
+     "end": 96.52
+    },
+    {
+     "w": "rewritten.",
+     "start": 96.52,
+     "end": 97.264
+    }
+   ]
+  },
+  {
+   "id": "k2b",
+   "beat": "kinds",
+   "text": "Show only formula changes, and there they are. The going-in cap rate used to divide NOI by the purchase price; now it divides by the total cost, closing costs included.",
+   "start": 97.764,
+   "end": 109.045,
+   "words": [
+    {
+     "w": "Show",
+     "start": 97.764,
+     "end": 98.084
+    },
+    {
+     "w": "only",
+     "start": 98.084,
+     "end": 98.403
+    },
+    {
+     "w": "formula",
+     "start": 98.403,
+     "end": 98.882
+    },
+    {
+     "w": "changes,",
+     "start": 98.882,
+     "end": 99.52
+    },
+    {
+     "w": "and",
+     "start": 99.52,
+     "end": 99.786
+    },
+    {
+     "w": "there",
+     "start": 99.786,
+     "end": 100.159
+    },
+    {
+     "w": "they",
+     "start": 100.159,
+     "end": 100.478
+    },
+    {
+     "w": "are.",
+     "start": 100.478,
+     "end": 101.01
+    },
+    {
+     "w": "The",
+     "start": 101.01,
+     "end": 101.276
+    },
+    {
+     "w": "going-in",
+     "start": 101.276,
+     "end": 101.755
+    },
+    {
+     "w": "cap",
+     "start": 101.755,
+     "end": 102.021
+    },
+    {
+     "w": "rate",
+     "start": 102.021,
+     "end": 102.341
+    },
+    {
+     "w": "used",
+     "start": 102.341,
+     "end": 102.66
+    },
+    {
+     "w": "to",
+     "start": 102.66,
+     "end": 102.873
+    },
+    {
+     "w": "divide",
+     "start": 102.873,
+     "end": 103.299
+    },
+    {
+     "w": "NOI",
+     "start": 103.299,
+     "end": 103.565
+    },
+    {
+     "w": "by",
+     "start": 103.565,
+     "end": 103.777
+    },
+    {
+     "w": "the",
+     "start": 103.777,
+     "end": 104.044
+    },
+    {
+     "w": "purchase",
+     "start": 104.044,
+     "end": 104.576
+    },
+    {
+     "w": "price;",
+     "start": 104.576,
+     "end": 105.108
+    },
+    {
+     "w": "now",
+     "start": 105.108,
+     "end": 105.374
+    },
+    {
+     "w": "it",
+     "start": 105.374,
+     "end": 105.587
+    },
+    {
+     "w": "divides",
+     "start": 105.587,
+     "end": 106.066
+    },
+    {
+     "w": "by",
+     "start": 106.066,
+     "end": 106.278
+    },
+    {
+     "w": "the",
+     "start": 106.278,
+     "end": 106.545
+    },
+    {
+     "w": "total",
+     "start": 106.545,
+     "end": 106.917
+    },
+    {
+     "w": "cost,",
+     "start": 106.917,
+     "end": 107.396
+    },
+    {
+     "w": "closing",
+     "start": 107.396,
+     "end": 107.875
+    },
+    {
+     "w": "costs",
+     "start": 107.875,
+     "end": 108.247
+    },
+    {
+     "w": "included.",
+     "start": 108.247,
+     "end": 109.045
+    }
+   ]
+  },
+  {
+   "id": "k2c",
+   "beat": "kinds",
+   "text": "A formula copied across 120 months is listed once, not 120 times.",
+   "start": 109.645,
+   "end": 115.484,
+   "words": [
+    {
+     "w": "A",
+     "start": 109.645,
+     "end": 109.854
+    },
+    {
+     "w": "formula",
+     "start": 109.854,
+     "end": 110.48
+    },
+    {
+     "w": "copied",
+     "start": 110.48,
+     "end": 111.036
+    },
+    {
+     "w": "across",
+     "start": 111.036,
+     "end": 111.592
+    },
+    {
+     "w": "120",
+     "start": 111.592,
+     "end": 111.939
+    },
+    {
+     "w": "months",
+     "start": 111.939,
+     "end": 112.495
+    },
+    {
+     "w": "is",
+     "start": 112.495,
+     "end": 112.773
+    },
+    {
+     "w": "listed",
+     "start": 112.773,
+     "end": 113.329
+    },
+    {
+     "w": "once,",
+     "start": 113.329,
+     "end": 113.955
+    },
+    {
+     "w": "not",
+     "start": 113.955,
+     "end": 114.302
+    },
+    {
+     "w": "120",
+     "start": 114.302,
+     "end": 114.65
+    },
+    {
+     "w": "times.",
+     "start": 114.65,
+     "end": 115.484
+    }
+   ]
+  },
+  {
+   "id": "k3",
+   "beat": "kinds",
+   "text": "Three: recalculated. Nobody typed in these cells.",
+   "start": 116.284,
+   "end": 119.261,
+   "words": [
+    {
+     "w": "Three:",
+     "start": 116.284,
+     "end": 116.728
+    },
+    {
+     "w": "recalculated.",
+     "start": 116.728,
+     "end": 117.573
+    },
+    {
+     "w": "Nobody",
+     "start": 117.573,
+     "end": 117.928
+    },
+    {
+     "w": "typed",
+     "start": 117.928,
+     "end": 118.239
+    },
+    {
+     "w": "in",
+     "start": 118.239,
+     "end": 118.417
+    },
+    {
+     "w": "these",
+     "start": 118.417,
+     "end": 118.728
+    },
+    {
+     "w": "cells.",
+     "start": 118.728,
+     "end": 119.261
+    }
+   ]
+  },
+  {
+   "id": "k3b",
+   "beat": "kinds",
+   "text": "Their formulas did not change. Their results moved because something upstream did.",
+   "start": 119.761,
+   "end": 124.239,
+   "words": [
+    {
+     "w": "Their",
+     "start": 119.761,
+     "end": 120.066
+    },
+    {
+     "w": "formulas",
+     "start": 120.066,
+     "end": 120.501
+    },
+    {
+     "w": "did",
+     "start": 120.501,
+     "end": 120.718
+    },
+    {
+     "w": "not",
+     "start": 120.718,
+     "end": 120.935
+    },
+    {
+     "w": "change.",
+     "start": 120.935,
+     "end": 121.501
+    },
+    {
+     "w": "Their",
+     "start": 121.501,
+     "end": 121.805
+    },
+    {
+     "w": "results",
+     "start": 121.805,
+     "end": 122.196
+    },
+    {
+     "w": "moved",
+     "start": 122.196,
+     "end": 122.5
+    },
+    {
+     "w": "because",
+     "start": 122.5,
+     "end": 122.892
+    },
+    {
+     "w": "something",
+     "start": 122.892,
+     "end": 123.37
+    },
+    {
+     "w": "upstream",
+     "start": 123.37,
+     "end": 123.805
+    },
+    {
+     "w": "did.",
+     "start": 123.805,
+     "end": 124.239
+    }
+   ]
+  },
+  {
+   "id": "k3c",
+   "beat": "kinds",
+   "text": "So they are drawn in a paler colour, and folded away in the list. A reviewer reads the edits, not the ripple.",
+   "start": 124.739,
+   "end": 130.664,
+   "words": [
+    {
+     "w": "So",
+     "start": 124.739,
+     "end": 124.904
+    },
+    {
+     "w": "they",
+     "start": 124.904,
+     "end": 125.151
+    },
+    {
+     "w": "are",
+     "start": 125.151,
+     "end": 125.357
+    },
+    {
+     "w": "drawn",
+     "start": 125.357,
+     "end": 125.645
+    },
+    {
+     "w": "in",
+     "start": 125.645,
+     "end": 125.809
+    },
+    {
+     "w": "a",
+     "start": 125.809,
+     "end": 125.933
+    },
+    {
+     "w": "paler",
+     "start": 125.933,
+     "end": 126.221
+    },
+    {
+     "w": "colour,",
+     "start": 126.221,
+     "end": 126.673
+    },
+    {
+     "w": "and",
+     "start": 126.673,
+     "end": 126.879
+    },
+    {
+     "w": "folded",
+     "start": 126.879,
+     "end": 127.208
+    },
+    {
+     "w": "away",
+     "start": 127.208,
+     "end": 127.455
+    },
+    {
+     "w": "in",
+     "start": 127.455,
+     "end": 127.62
+    },
+    {
+     "w": "the",
+     "start": 127.62,
+     "end": 127.825
+    },
+    {
+     "w": "list.",
+     "start": 127.825,
+     "end": 128.278
+    },
+    {
+     "w": "A",
+     "start": 128.278,
+     "end": 128.401
+    },
+    {
+     "w": "reviewer",
+     "start": 128.401,
+     "end": 128.813
+    },
+    {
+     "w": "reads",
+     "start": 128.813,
+     "end": 129.101
+    },
+    {
+     "w": "the",
+     "start": 129.101,
+     "end": 129.306
+    },
+    {
+     "w": "edits,",
+     "start": 129.306,
+     "end": 129.718
+    },
+    {
+     "w": "not",
+     "start": 129.718,
+     "end": 129.924
+    },
+    {
+     "w": "the",
+     "start": 129.924,
+     "end": 130.129
+    },
+    {
+     "w": "ripple.",
+     "start": 130.129,
+     "end": 130.664
+    }
+   ]
+  },
+  {
+   "id": "k4",
+   "beat": "kinds",
+   "text": "Four: inserted rows or columns.",
+   "start": 131.464,
+   "end": 133.524,
+   "words": [
+    {
+     "w": "Four:",
+     "start": 131.464,
+     "end": 131.895
+    },
+    {
+     "w": "inserted",
+     "start": 131.895,
+     "end": 132.374
+    },
+    {
+     "w": "rows",
+     "start": 132.374,
+     "end": 132.662
+    },
+    {
+     "w": "or",
+     "start": 132.662,
+     "end": 132.853
+    },
+    {
+     "w": "columns.",
+     "start": 132.853,
+     "end": 133.524
+    }
+   ]
+  },
+  {
+   "id": "k4b",
+   "beat": "kinds",
+   "text": "Two new tenants signed, so two whole rows were added to the rent roll, marked in green.",
+   "start": 134.024,
+   "end": 138.817,
+   "words": [
+    {
+     "w": "Two",
+     "start": 134.024,
+     "end": 134.236
+    },
+    {
+     "w": "new",
+     "start": 134.236,
+     "end": 134.448
+    },
+    {
+     "w": "tenants",
+     "start": 134.448,
+     "end": 134.83
+    },
+    {
+     "w": "signed,",
+     "start": 134.83,
+     "end": 135.296
+    },
+    {
+     "w": "so",
+     "start": 135.296,
+     "end": 135.466
+    },
+    {
+     "w": "two",
+     "start": 135.466,
+     "end": 135.678
+    },
+    {
+     "w": "whole",
+     "start": 135.678,
+     "end": 135.975
+    },
+    {
+     "w": "rows",
+     "start": 135.975,
+     "end": 136.23
+    },
+    {
+     "w": "were",
+     "start": 136.23,
+     "end": 136.484
+    },
+    {
+     "w": "added",
+     "start": 136.484,
+     "end": 136.781
+    },
+    {
+     "w": "to",
+     "start": 136.781,
+     "end": 136.951
+    },
+    {
+     "w": "the",
+     "start": 136.951,
+     "end": 137.163
+    },
+    {
+     "w": "rent",
+     "start": 137.163,
+     "end": 137.417
+    },
+    {
+     "w": "roll,",
+     "start": 137.417,
+     "end": 137.799
+    },
+    {
+     "w": "marked",
+     "start": 137.799,
+     "end": 138.139
+    },
+    {
+     "w": "in",
+     "start": 138.139,
+     "end": 138.308
+    },
+    {
+     "w": "green.",
+     "start": 138.308,
+     "end": 138.817
+    }
+   ]
+  },
+  {
+   "id": "k4c",
+   "beat": "kinds",
+   "text": "On the Properties sheet, a whole column was inserted: parking spaces.",
+   "start": 139.417,
+   "end": 143.43,
+   "words": [
+    {
+     "w": "On",
+     "start": 139.417,
+     "end": 139.598
+    },
+    {
+     "w": "the",
+     "start": 139.598,
+     "end": 139.823
+    },
+    {
+     "w": "Properties",
+     "start": 139.823,
+     "end": 140.364
+    },
+    {
+     "w": "sheet,",
+     "start": 140.364,
+     "end": 140.815
+    },
+    {
+     "w": "a",
+     "start": 140.815,
+     "end": 140.95
+    },
+    {
+     "w": "whole",
+     "start": 140.95,
+     "end": 141.266
+    },
+    {
+     "w": "column",
+     "start": 141.266,
+     "end": 141.627
+    },
+    {
+     "w": "was",
+     "start": 141.627,
+     "end": 141.852
+    },
+    {
+     "w": "inserted:",
+     "start": 141.852,
+     "end": 142.438
+    },
+    {
+     "w": "parking",
+     "start": 142.438,
+     "end": 142.844
+    },
+    {
+     "w": "spaces.",
+     "start": 142.844,
+     "end": 143.43
+    }
+   ]
+  },
+  {
+   "id": "k5",
+   "beat": "kinds",
+   "text": "Five: deleted rows or columns.",
+   "start": 144.23,
+   "end": 146.247,
+   "words": [
+    {
+     "w": "Five:",
+     "start": 144.23,
+     "end": 144.662
+    },
+    {
+     "w": "deleted",
+     "start": 144.662,
+     "end": 145.095
+    },
+    {
+     "w": "rows",
+     "start": 145.095,
+     "end": 145.383
+    },
+    {
+     "w": "or",
+     "start": 145.383,
+     "end": 145.575
+    },
+    {
+     "w": "columns.",
+     "start": 145.575,
+     "end": 146.247
+    }
+   ]
+  },
+  {
+   "id": "k5b",
+   "beat": "kinds",
+   "text": "Lombard Behavioral Health moved out. Its row was removed, and it stays visible in red, struck through, so nothing disappears quietly.",
+   "start": 146.747,
+   "end": 155.226,
+   "words": [
+    {
+     "w": "Lombard",
+     "start": 146.747,
+     "end": 147.198
+    },
+    {
+     "w": "Behavioral",
+     "start": 147.198,
+     "end": 147.8
+    },
+    {
+     "w": "Health",
+     "start": 147.8,
+     "end": 148.202
+    },
+    {
+     "w": "moved",
+     "start": 148.202,
+     "end": 148.553
+    },
+    {
+     "w": "out.",
+     "start": 148.553,
+     "end": 149.055
+    },
+    {
+     "w": "Its",
+     "start": 149.055,
+     "end": 149.306
+    },
+    {
+     "w": "row",
+     "start": 149.306,
+     "end": 149.557
+    },
+    {
+     "w": "was",
+     "start": 149.557,
+     "end": 149.807
+    },
+    {
+     "w": "removed,",
+     "start": 149.807,
+     "end": 150.41
+    },
+    {
+     "w": "and",
+     "start": 150.41,
+     "end": 150.66
+    },
+    {
+     "w": "it",
+     "start": 150.66,
+     "end": 150.861
+    },
+    {
+     "w": "stays",
+     "start": 150.861,
+     "end": 151.212
+    },
+    {
+     "w": "visible",
+     "start": 151.212,
+     "end": 151.664
+    },
+    {
+     "w": "in",
+     "start": 151.664,
+     "end": 151.865
+    },
+    {
+     "w": "red,",
+     "start": 151.865,
+     "end": 152.266
+    },
+    {
+     "w": "struck",
+     "start": 152.266,
+     "end": 152.667
+    },
+    {
+     "w": "through,",
+     "start": 152.667,
+     "end": 153.27
+    },
+    {
+     "w": "so",
+     "start": 153.27,
+     "end": 153.47
+    },
+    {
+     "w": "nothing",
+     "start": 153.47,
+     "end": 153.922
+    },
+    {
+     "w": "disappears",
+     "start": 153.922,
+     "end": 154.524
+    },
+    {
+     "w": "quietly.",
+     "start": 154.524,
+     "end": 155.226
+    }
+   ]
+  },
+  {
+   "id": "k5c",
+   "beat": "kinds",
+   "text": "A deleted column shows the same way: here, the category column on the capital plan.",
+   "start": 155.826,
+   "end": 160.966,
+   "words": [
+    {
+     "w": "A",
+     "start": 155.826,
+     "end": 155.97
+    },
+    {
+     "w": "deleted",
+     "start": 155.97,
+     "end": 156.403
+    },
+    {
+     "w": "column",
+     "start": 156.403,
+     "end": 156.787
+    },
+    {
+     "w": "shows",
+     "start": 156.787,
+     "end": 157.123
+    },
+    {
+     "w": "the",
+     "start": 157.123,
+     "end": 157.363
+    },
+    {
+     "w": "same",
+     "start": 157.363,
+     "end": 157.652
+    },
+    {
+     "w": "way:",
+     "start": 157.652,
+     "end": 158.036
+    },
+    {
+     "w": "here,",
+     "start": 158.036,
+     "end": 158.468
+    },
+    {
+     "w": "the",
+     "start": 158.468,
+     "end": 158.708
+    },
+    {
+     "w": "category",
+     "start": 158.708,
+     "end": 159.189
+    },
+    {
+     "w": "column",
+     "start": 159.189,
+     "end": 159.573
+    },
+    {
+     "w": "on",
+     "start": 159.573,
+     "end": 159.765
+    },
+    {
+     "w": "the",
+     "start": 159.765,
+     "end": 160.005
+    },
+    {
+     "w": "capital",
+     "start": 160.005,
+     "end": 160.437
+    },
+    {
+     "w": "plan.",
+     "start": 160.437,
+     "end": 160.966
+    }
+   ]
+  },
+  {
+   "id": "k6",
+   "beat": "kinds",
+   "text": "The same request also flags formulas typed over with numbers, formatting-only changes, and whole sheets added, removed or renamed. Each has its own chip.",
+   "start": 162.566,
+   "end": 172.279,
+   "words": [
+    {
+     "w": "The",
+     "start": 162.566,
+     "end": 162.82
+    },
+    {
+     "w": "same",
+     "start": 162.82,
+     "end": 163.125
+    },
+    {
+     "w": "request",
+     "start": 163.125,
+     "end": 163.583
+    },
+    {
+     "w": "also",
+     "start": 163.583,
+     "end": 163.888
+    },
+    {
+     "w": "flags",
+     "start": 163.888,
+     "end": 164.244
+    },
+    {
+     "w": "formulas",
+     "start": 164.244,
+     "end": 164.753
+    },
+    {
+     "w": "typed",
+     "start": 164.753,
+     "end": 165.109
+    },
+    {
+     "w": "over",
+     "start": 165.109,
+     "end": 165.414
+    },
+    {
+     "w": "with",
+     "start": 165.414,
+     "end": 165.719
+    },
+    {
+     "w": "numbers,",
+     "start": 165.719,
+     "end": 166.329
+    },
+    {
+     "w": "formatting-only",
+     "start": 166.329,
+     "end": 167.143
+    },
+    {
+     "w": "changes,",
+     "start": 167.143,
+     "end": 167.753
+    },
+    {
+     "w": "and",
+     "start": 167.753,
+     "end": 168.007
+    },
+    {
+     "w": "whole",
+     "start": 168.007,
+     "end": 168.363
+    },
+    {
+     "w": "sheets",
+     "start": 168.363,
+     "end": 168.77
+    },
+    {
+     "w": "added,",
+     "start": 168.77,
+     "end": 169.279
+    },
+    {
+     "w": "removed",
+     "start": 169.279,
+     "end": 169.736
+    },
+    {
+     "w": "or",
+     "start": 169.736,
+     "end": 169.94
+    },
+    {
+     "w": "renamed.",
+     "start": 169.94,
+     "end": 170.652
+    },
+    {
+     "w": "Each",
+     "start": 170.652,
+     "end": 170.957
+    },
+    {
+     "w": "has",
+     "start": 170.957,
+     "end": 171.211
+    },
+    {
+     "w": "its",
+     "start": 171.211,
+     "end": 171.466
+    },
+    {
+     "w": "own",
+     "start": 171.466,
+     "end": 171.72
+    },
+    {
+     "w": "chip.",
+     "start": 171.72,
+     "end": 172.279
+    }
+   ]
+  },
+  {
+   "id": "k7",
+   "beat": "kinds",
+   "text": "And Previous and Next, or the J and K keys, step through every change, across all the sheets.",
+   "start": 172.879,
+   "end": 178.443,
+   "words": [
+    {
+     "w": "And",
+     "start": 172.879,
+     "end": 173.107
+    },
+    {
+     "w": "Previous",
+     "start": 173.107,
+     "end": 173.563
+    },
+    {
+     "w": "and",
+     "start": 173.563,
+     "end": 173.791
+    },
+    {
+     "w": "Next,",
+     "start": 173.791,
+     "end": 174.202
+    },
+    {
+     "w": "or",
+     "start": 174.202,
+     "end": 174.384
+    },
+    {
+     "w": "the",
+     "start": 174.384,
+     "end": 174.612
+    },
+    {
+     "w": "J",
+     "start": 174.612,
+     "end": 174.749
+    },
+    {
+     "w": "and",
+     "start": 174.749,
+     "end": 174.977
+    },
+    {
+     "w": "K",
+     "start": 174.977,
+     "end": 175.114
+    },
+    {
+     "w": "keys,",
+     "start": 175.114,
+     "end": 175.524
+    },
+    {
+     "w": "step",
+     "start": 175.524,
+     "end": 175.798
+    },
+    {
+     "w": "through",
+     "start": 175.798,
+     "end": 176.208
+    },
+    {
+     "w": "every",
+     "start": 176.208,
+     "end": 176.527
+    },
+    {
+     "w": "change,",
+     "start": 176.527,
+     "end": 177.029
+    },
+    {
+     "w": "across",
+     "start": 177.029,
+     "end": 177.394
+    },
+    {
+     "w": "all",
+     "start": 177.394,
+     "end": 177.622
+    },
+    {
+     "w": "the",
+     "start": 177.622,
+     "end": 177.85
+    },
+    {
+     "w": "sheets.",
+     "start": 177.85,
+     "end": 178.443
+    }
+   ]
+  },
+  {
+   "id": "o1",
+   "beat": "outputs",
+   "text": "So what does a change do to the deal? Above the diff, Countersign recalculates the key outputs, before and after.",
+   "start": 179.043,
+   "end": 185.779,
+   "words": [
+    {
+     "w": "So",
+     "start": 179.043,
+     "end": 179.227
+    },
+    {
+     "w": "what",
+     "start": 179.227,
+     "end": 179.504
+    },
+    {
+     "w": "does",
+     "start": 179.504,
+     "end": 179.781
+    },
+    {
+     "w": "a",
+     "start": 179.781,
+     "end": 179.919
+    },
+    {
+     "w": "change",
+     "start": 179.919,
+     "end": 180.288
+    },
+    {
+     "w": "do",
+     "start": 180.288,
+     "end": 180.473
+    },
+    {
+     "w": "to",
+     "start": 180.473,
+     "end": 180.657
+    },
+    {
+     "w": "the",
+     "start": 180.657,
+     "end": 180.888
+    },
+    {
+     "w": "deal?",
+     "start": 180.888,
+     "end": 181.396
+    },
+    {
+     "w": "Above",
+     "start": 181.396,
+     "end": 181.719
+    },
+    {
+     "w": "the",
+     "start": 181.719,
+     "end": 181.949
+    },
+    {
+     "w": "diff,",
+     "start": 181.949,
+     "end": 182.364
+    },
+    {
+     "w": "Countersign",
+     "start": 182.364,
+     "end": 182.964
+    },
+    {
+     "w": "recalculates",
+     "start": 182.964,
+     "end": 183.61
+    },
+    {
+     "w": "the",
+     "start": 183.61,
+     "end": 183.841
+    },
+    {
+     "w": "key",
+     "start": 183.841,
+     "end": 184.072
+    },
+    {
+     "w": "outputs,",
+     "start": 184.072,
+     "end": 184.625
+    },
+    {
+     "w": "before",
+     "start": 184.625,
+     "end": 184.994
+    },
+    {
+     "w": "and",
+     "start": 184.994,
+     "end": 185.225
+    },
+    {
+     "w": "after.",
+     "start": 185.225,
+     "end": 185.779
+    }
+   ]
+  },
+  {
+   "id": "o2",
+   "beat": "outputs",
+   "text": "In the refinance case, levered IRR rises from 13.3% to 16.2%: up 296 basis points.",
+   "start": 186.279,
+   "end": 195.701,
+   "words": [
+    {
+     "w": "In",
+     "start": 186.279,
+     "end": 186.641
+    },
+    {
+     "w": "the",
+     "start": 186.641,
+     "end": 187.094
+    },
+    {
+     "w": "refinance",
+     "start": 187.094,
+     "end": 188.091
+    },
+    {
+     "w": "case,",
+     "start": 188.091,
+     "end": 188.906
+    },
+    {
+     "w": "levered",
+     "start": 188.906,
+     "end": 189.721
+    },
+    {
+     "w": "IRR",
+     "start": 189.721,
+     "end": 190.174
+    },
+    {
+     "w": "rises",
+     "start": 190.174,
+     "end": 190.809
+    },
+    {
+     "w": "from",
+     "start": 190.809,
+     "end": 191.352
+    },
+    {
+     "w": "13.3%",
+     "start": 191.352,
+     "end": 191.896
+    },
+    {
+     "w": "to",
+     "start": 191.896,
+     "end": 192.258
+    },
+    {
+     "w": "16.2%:",
+     "start": 192.258,
+     "end": 193.073
+    },
+    {
+     "w": "up",
+     "start": 193.073,
+     "end": 193.436
+    },
+    {
+     "w": "296",
+     "start": 193.436,
+     "end": 193.889
+    },
+    {
+     "w": "basis",
+     "start": 193.889,
+     "end": 194.523
+    },
+    {
+     "w": "points.",
+     "start": 194.523,
+     "end": 195.701
+    }
+   ]
+  },
+  {
+   "id": "o3",
+   "beat": "outputs",
+   "text": "Under each output, Driven by names the edits that feed it. For levered IRR, that is all four inputs.",
+   "start": 196.101,
+   "end": 202.748,
+   "words": [
+    {
+     "w": "Under",
+     "start": 196.101,
+     "end": 196.453
+    },
+    {
+     "w": "each",
+     "start": 196.453,
+     "end": 196.755
+    },
+    {
+     "w": "output,",
+     "start": 196.755,
+     "end": 197.309
+    },
+    {
+     "w": "Driven",
+     "start": 197.309,
+     "end": 197.712
+    },
+    {
+     "w": "by",
+     "start": 197.712,
+     "end": 197.914
+    },
+    {
+     "w": "names",
+     "start": 197.914,
+     "end": 198.266
+    },
+    {
+     "w": "the",
+     "start": 198.266,
+     "end": 198.518
+    },
+    {
+     "w": "edits",
+     "start": 198.518,
+     "end": 198.87
+    },
+    {
+     "w": "that",
+     "start": 198.87,
+     "end": 199.172
+    },
+    {
+     "w": "feed",
+     "start": 199.172,
+     "end": 199.475
+    },
+    {
+     "w": "it.",
+     "start": 199.475,
+     "end": 199.928
+    },
+    {
+     "w": "For",
+     "start": 199.928,
+     "end": 200.18
+    },
+    {
+     "w": "levered",
+     "start": 200.18,
+     "end": 200.633
+    },
+    {
+     "w": "IRR,",
+     "start": 200.633,
+     "end": 201.036
+    },
+    {
+     "w": "that",
+     "start": 201.036,
+     "end": 201.338
+    },
+    {
+     "w": "is",
+     "start": 201.338,
+     "end": 201.539
+    },
+    {
+     "w": "all",
+     "start": 201.539,
+     "end": 201.791
+    },
+    {
+     "w": "four",
+     "start": 201.791,
+     "end": 202.093
+    },
+    {
+     "w": "inputs.",
+     "start": 202.093,
+     "end": 202.748
+    }
+   ]
+  },
+  {
+   "id": "o4",
+   "beat": "outputs",
+   "text": "Year-one NOI has just one driver: the Coastal Title rent. The financing does not touch NOI, and the exit cap rate does not touch debt service coverage.",
+   "start": 203.248,
+   "end": 213.622,
+   "words": [
+    {
+     "w": "Year-one",
+     "start": 203.248,
+     "end": 203.739
+    },
+    {
+     "w": "NOI",
+     "start": 203.739,
+     "end": 204.012
+    },
+    {
+     "w": "has",
+     "start": 204.012,
+     "end": 204.285
+    },
+    {
+     "w": "just",
+     "start": 204.285,
+     "end": 204.613
+    },
+    {
+     "w": "one",
+     "start": 204.613,
+     "end": 204.886
+    },
+    {
+     "w": "driver:",
+     "start": 204.886,
+     "end": 205.486
+    },
+    {
+     "w": "the",
+     "start": 205.486,
+     "end": 205.759
+    },
+    {
+     "w": "Coastal",
+     "start": 205.759,
+     "end": 206.251
+    },
+    {
+     "w": "Title",
+     "start": 206.251,
+     "end": 206.633
+    },
+    {
+     "w": "rent.",
+     "start": 206.633,
+     "end": 207.233
+    },
+    {
+     "w": "The",
+     "start": 207.233,
+     "end": 207.506
+    },
+    {
+     "w": "financing",
+     "start": 207.506,
+     "end": 208.107
+    },
+    {
+     "w": "does",
+     "start": 208.107,
+     "end": 208.435
+    },
+    {
+     "w": "not",
+     "start": 208.435,
+     "end": 208.708
+    },
+    {
+     "w": "touch",
+     "start": 208.708,
+     "end": 209.09
+    },
+    {
+     "w": "NOI,",
+     "start": 209.09,
+     "end": 209.527
+    },
+    {
+     "w": "and",
+     "start": 209.527,
+     "end": 209.8
+    },
+    {
+     "w": "the",
+     "start": 209.8,
+     "end": 210.073
+    },
+    {
+     "w": "exit",
+     "start": 210.073,
+     "end": 210.4
+    },
+    {
+     "w": "cap",
+     "start": 210.4,
+     "end": 210.673
+    },
+    {
+     "w": "rate",
+     "start": 210.673,
+     "end": 211.001
+    },
+    {
+     "w": "does",
+     "start": 211.001,
+     "end": 211.328
+    },
+    {
+     "w": "not",
+     "start": 211.328,
+     "end": 211.601
+    },
+    {
+     "w": "touch",
+     "start": 211.601,
+     "end": 211.984
+    },
+    {
+     "w": "debt",
+     "start": 211.984,
+     "end": 212.311
+    },
+    {
+     "w": "service",
+     "start": 212.311,
+     "end": 212.803
+    },
+    {
+     "w": "coverage.",
+     "start": 212.803,
+     "end": 213.622
+    }
+   ]
+  },
+  {
+   "id": "o5",
+   "beat": "outputs",
+   "text": "Each driver is a link. Click it, and you land on that edit in the diff, with the key outputs it feeds.",
+   "start": 214.222,
+   "end": 219.844,
+   "words": [
+    {
+     "w": "Each",
+     "start": 214.222,
+     "end": 214.468
+    },
+    {
+     "w": "driver",
+     "start": 214.468,
+     "end": 214.796
+    },
+    {
+     "w": "is",
+     "start": 214.796,
+     "end": 214.96
+    },
+    {
+     "w": "a",
+     "start": 214.96,
+     "end": 215.083
+    },
+    {
+     "w": "link.",
+     "start": 215.083,
+     "end": 215.535
+    },
+    {
+     "w": "Click",
+     "start": 215.535,
+     "end": 215.822
+    },
+    {
+     "w": "it,",
+     "start": 215.822,
+     "end": 216.109
+    },
+    {
+     "w": "and",
+     "start": 216.109,
+     "end": 216.315
+    },
+    {
+     "w": "you",
+     "start": 216.315,
+     "end": 216.52
+    },
+    {
+     "w": "land",
+     "start": 216.52,
+     "end": 216.766
+    },
+    {
+     "w": "on",
+     "start": 216.766,
+     "end": 216.93
+    },
+    {
+     "w": "that",
+     "start": 216.93,
+     "end": 217.177
+    },
+    {
+     "w": "edit",
+     "start": 217.177,
+     "end": 217.423
+    },
+    {
+     "w": "in",
+     "start": 217.423,
+     "end": 217.587
+    },
+    {
+     "w": "the",
+     "start": 217.587,
+     "end": 217.792
+    },
+    {
+     "w": "diff,",
+     "start": 217.792,
+     "end": 218.162
+    },
+    {
+     "w": "with",
+     "start": 218.162,
+     "end": 218.408
+    },
+    {
+     "w": "the",
+     "start": 218.408,
+     "end": 218.613
+    },
+    {
+     "w": "key",
+     "start": 218.613,
+     "end": 218.818
+    },
+    {
+     "w": "outputs",
+     "start": 218.818,
+     "end": 219.188
+    },
+    {
+     "w": "it",
+     "start": 219.188,
+     "end": 219.352
+    },
+    {
+     "w": "feeds.",
+     "start": 219.352,
+     "end": 219.844
+    }
+   ]
+  },
+  {
+   "id": "o6",
+   "beat": "outputs",
+   "text": "It works the other way too. On the Returns sheet, the IRR cell was recalculated, and Moved by lists the edits that moved it.",
+   "start": 220.644,
+   "end": 228.368,
+   "words": [
+    {
+     "w": "It",
+     "start": 220.644,
+     "end": 220.836
+    },
+    {
+     "w": "works",
+     "start": 220.836,
+     "end": 221.172
+    },
+    {
+     "w": "the",
+     "start": 221.172,
+     "end": 221.412
+    },
+    {
+     "w": "other",
+     "start": 221.412,
+     "end": 221.748
+    },
+    {
+     "w": "way",
+     "start": 221.748,
+     "end": 221.988
+    },
+    {
+     "w": "too.",
+     "start": 221.988,
+     "end": 222.467
+    },
+    {
+     "w": "On",
+     "start": 222.467,
+     "end": 222.659
+    },
+    {
+     "w": "the",
+     "start": 222.659,
+     "end": 222.899
+    },
+    {
+     "w": "Returns",
+     "start": 222.899,
+     "end": 223.331
+    },
+    {
+     "w": "sheet,",
+     "start": 223.331,
+     "end": 223.811
+    },
+    {
+     "w": "the",
+     "start": 223.811,
+     "end": 224.05
+    },
+    {
+     "w": "IRR",
+     "start": 224.05,
+     "end": 224.29
+    },
+    {
+     "w": "cell",
+     "start": 224.29,
+     "end": 224.578
+    },
+    {
+     "w": "was",
+     "start": 224.578,
+     "end": 224.818
+    },
+    {
+     "w": "recalculated,",
+     "start": 224.818,
+     "end": 225.634
+    },
+    {
+     "w": "and",
+     "start": 225.634,
+     "end": 225.873
+    },
+    {
+     "w": "Moved",
+     "start": 225.873,
+     "end": 226.209
+    },
+    {
+     "w": "by",
+     "start": 226.209,
+     "end": 226.401
+    },
+    {
+     "w": "lists",
+     "start": 226.401,
+     "end": 226.737
+    },
+    {
+     "w": "the",
+     "start": 226.737,
+     "end": 226.977
+    },
+    {
+     "w": "edits",
+     "start": 226.977,
+     "end": 227.313
+    },
+    {
+     "w": "that",
+     "start": 227.313,
+     "end": 227.6
+    },
+    {
+     "w": "moved",
+     "start": 227.6,
+     "end": 227.936
+    },
+    {
+     "w": "it.",
+     "start": 227.936,
+     "end": 228.368
+    }
+   ]
+  },
+  {
+   "id": "o7",
+   "beat": "outputs",
+   "text": "And because IRR moved by more than 50 basis points, a workspace rule asks for sign-off from Sarah, the managing partner.",
+   "start": 229.168,
+   "end": 236.937,
+   "words": [
+    {
+     "w": "And",
+     "start": 229.168,
+     "end": 229.429
+    },
+    {
+     "w": "because",
+     "start": 229.429,
+     "end": 229.898
+    },
+    {
+     "w": "IRR",
+     "start": 229.898,
+     "end": 230.159
+    },
+    {
+     "w": "moved",
+     "start": 230.159,
+     "end": 230.524
+    },
+    {
+     "w": "by",
+     "start": 230.524,
+     "end": 230.732
+    },
+    {
+     "w": "more",
+     "start": 230.732,
+     "end": 231.045
+    },
+    {
+     "w": "than",
+     "start": 231.045,
+     "end": 231.358
+    },
+    {
+     "w": "50",
+     "start": 231.358,
+     "end": 231.567
+    },
+    {
+     "w": "basis",
+     "start": 231.567,
+     "end": 231.932
+    },
+    {
+     "w": "points,",
+     "start": 231.932,
+     "end": 232.505
+    },
+    {
+     "w": "a",
+     "start": 232.505,
+     "end": 232.662
+    },
+    {
+     "w": "workspace",
+     "start": 232.662,
+     "end": 233.235
+    },
+    {
+     "w": "rule",
+     "start": 233.235,
+     "end": 233.548
+    },
+    {
+     "w": "asks",
+     "start": 233.548,
+     "end": 233.861
+    },
+    {
+     "w": "for",
+     "start": 233.861,
+     "end": 234.122
+    },
+    {
+     "w": "sign-off",
+     "start": 234.122,
+     "end": 234.591
+    },
+    {
+     "w": "from",
+     "start": 234.591,
+     "end": 234.904
+    },
+    {
+     "w": "Sarah,",
+     "start": 234.904,
+     "end": 235.425
+    },
+    {
+     "w": "the",
+     "start": 235.425,
+     "end": 235.686
+    },
+    {
+     "w": "managing",
+     "start": 235.686,
+     "end": 236.207
+    },
+    {
+     "w": "partner.",
+     "start": 236.207,
+     "end": 236.937
+    }
+   ]
+  },
+  {
+   "id": "r0",
+   "beat": "review",
+   "text": "Now the review. If you know GitHub: a change request is a pull request, for spreadsheets and documents.",
+   "start": 237.837,
+   "end": 243.898,
+   "words": [
+    {
+     "w": "Now",
+     "start": 237.837,
+     "end": 238.064
+    },
+    {
+     "w": "the",
+     "start": 238.064,
+     "end": 238.29
+    },
+    {
+     "w": "review.",
+     "start": 238.29,
+     "end": 238.878
+    },
+    {
+     "w": "If",
+     "start": 238.878,
+     "end": 239.059
+    },
+    {
+     "w": "you",
+     "start": 239.059,
+     "end": 239.285
+    },
+    {
+     "w": "know",
+     "start": 239.285,
+     "end": 239.556
+    },
+    {
+     "w": "GitHub:",
+     "start": 239.556,
+     "end": 240.054
+    },
+    {
+     "w": "a",
+     "start": 240.054,
+     "end": 240.189
+    },
+    {
+     "w": "change",
+     "start": 240.189,
+     "end": 240.551
+    },
+    {
+     "w": "request",
+     "start": 240.551,
+     "end": 240.958
+    },
+    {
+     "w": "is",
+     "start": 240.958,
+     "end": 241.139
+    },
+    {
+     "w": "a",
+     "start": 241.139,
+     "end": 241.275
+    },
+    {
+     "w": "pull",
+     "start": 241.275,
+     "end": 241.546
+    },
+    {
+     "w": "request,",
+     "start": 241.546,
+     "end": 242.089
+    },
+    {
+     "w": "for",
+     "start": 242.089,
+     "end": 242.315
+    },
+    {
+     "w": "spreadsheets",
+     "start": 242.315,
+     "end": 242.949
+    },
+    {
+     "w": "and",
+     "start": 242.949,
+     "end": 243.175
+    },
+    {
+     "w": "documents.",
+     "start": 243.175,
+     "end": 243.898
+    }
+   ]
+  },
+  {
+   "id": "r1",
+   "beat": "review",
+   "text": "The Conversation tab holds the description, the reviewers, and every comment.",
+   "start": 244.698,
+   "end": 249.069,
+   "words": [
+    {
+     "w": "The",
+     "start": 244.698,
+     "end": 244.924
+    },
+    {
+     "w": "Conversation",
+     "start": 244.924,
+     "end": 245.555
+    },
+    {
+     "w": "tab",
+     "start": 245.555,
+     "end": 245.78
+    },
+    {
+     "w": "holds",
+     "start": 245.78,
+     "end": 246.095
+    },
+    {
+     "w": "the",
+     "start": 246.095,
+     "end": 246.321
+    },
+    {
+     "w": "description,",
+     "start": 246.321,
+     "end": 247.042
+    },
+    {
+     "w": "the",
+     "start": 247.042,
+     "end": 247.267
+    },
+    {
+     "w": "reviewers,",
+     "start": 247.267,
+     "end": 247.898
+    },
+    {
+     "w": "and",
+     "start": 247.898,
+     "end": 248.123
+    },
+    {
+     "w": "every",
+     "start": 248.123,
+     "end": 248.438
+    },
+    {
+     "w": "comment.",
+     "start": 248.438,
+     "end": 249.069
+    }
+   ]
+  },
+  {
+   "id": "r2",
+   "beat": "review",
+   "text": "Checks run automatically on every new version, like continuous integration for code: no new formula errors, no formulas typed over with numbers, and balance checks that must equal zero.",
+   "start": 249.569,
+   "end": 261.304,
+   "words": [
+    {
+     "w": "Checks",
+     "start": 249.569,
+     "end": 249.983
+    },
+    {
+     "w": "run",
+     "start": 249.983,
+     "end": 250.241
+    },
+    {
+     "w": "automatically",
+     "start": 250.241,
+     "end": 251.017
+    },
+    {
+     "w": "on",
+     "start": 251.017,
+     "end": 251.223
+    },
+    {
+     "w": "every",
+     "start": 251.223,
+     "end": 251.585
+    },
+    {
+     "w": "new",
+     "start": 251.585,
+     "end": 251.844
+    },
+    {
+     "w": "version,",
+     "start": 251.844,
+     "end": 252.464
+    },
+    {
+     "w": "like",
+     "start": 252.464,
+     "end": 252.774
+    },
+    {
+     "w": "continuous",
+     "start": 252.774,
+     "end": 253.395
+    },
+    {
+     "w": "integration",
+     "start": 253.395,
+     "end": 254.067
+    },
+    {
+     "w": "for",
+     "start": 254.067,
+     "end": 254.325
+    },
+    {
+     "w": "code:",
+     "start": 254.325,
+     "end": 254.79
+    },
+    {
+     "w": "no",
+     "start": 254.79,
+     "end": 254.997
+    },
+    {
+     "w": "new",
+     "start": 254.997,
+     "end": 255.256
+    },
+    {
+     "w": "formula",
+     "start": 255.256,
+     "end": 255.721
+    },
+    {
+     "w": "errors,",
+     "start": 255.721,
+     "end": 256.29
+    },
+    {
+     "w": "no",
+     "start": 256.29,
+     "end": 256.496
+    },
+    {
+     "w": "formulas",
+     "start": 256.496,
+     "end": 257.013
+    },
+    {
+     "w": "typed",
+     "start": 257.013,
+     "end": 257.375
+    },
+    {
+     "w": "over",
+     "start": 257.375,
+     "end": 257.685
+    },
+    {
+     "w": "with",
+     "start": 257.685,
+     "end": 257.996
+    },
+    {
+     "w": "numbers,",
+     "start": 257.996,
+     "end": 258.616
+    },
+    {
+     "w": "and",
+     "start": 258.616,
+     "end": 258.874
+    },
+    {
+     "w": "balance",
+     "start": 258.874,
+     "end": 259.34
+    },
+    {
+     "w": "checks",
+     "start": 259.34,
+     "end": 259.753
+    },
+    {
+     "w": "that",
+     "start": 259.753,
+     "end": 260.063
+    },
+    {
+     "w": "must",
+     "start": 260.063,
+     "end": 260.374
+    },
+    {
+     "w": "equal",
+     "start": 260.374,
+     "end": 260.736
+    },
+    {
+     "w": "zero.",
+     "start": 260.736,
+     "end": 261.304
+    }
+   ]
+  },
+  {
+   "id": "r2b",
+   "beat": "review",
+   "text": "When a check fails, merging is blocked. In this Bayview request someone typed numbers over twelve monthly formulas, so that check fails, and the merge stays locked.",
+   "start": 261.904,
+   "end": 271.58,
+   "words": [
+    {
+     "w": "When",
+     "start": 261.904,
+     "end": 262.186
+    },
+    {
+     "w": "a",
+     "start": 262.186,
+     "end": 262.327
+    },
+    {
+     "w": "check",
+     "start": 262.327,
+     "end": 262.656
+    },
+    {
+     "w": "fails,",
+     "start": 262.656,
+     "end": 263.125
+    },
+    {
+     "w": "merging",
+     "start": 263.125,
+     "end": 263.548
+    },
+    {
+     "w": "is",
+     "start": 263.548,
+     "end": 263.736
+    },
+    {
+     "w": "blocked.",
+     "start": 263.736,
+     "end": 264.394
+    },
+    {
+     "w": "In",
+     "start": 264.394,
+     "end": 264.581
+    },
+    {
+     "w": "this",
+     "start": 264.581,
+     "end": 264.863
+    },
+    {
+     "w": "Bayview",
+     "start": 264.863,
+     "end": 265.286
+    },
+    {
+     "w": "request",
+     "start": 265.286,
+     "end": 265.709
+    },
+    {
+     "w": "someone",
+     "start": 265.709,
+     "end": 266.131
+    },
+    {
+     "w": "typed",
+     "start": 266.131,
+     "end": 266.46
+    },
+    {
+     "w": "numbers",
+     "start": 266.46,
+     "end": 266.883
+    },
+    {
+     "w": "over",
+     "start": 266.883,
+     "end": 267.165
+    },
+    {
+     "w": "twelve",
+     "start": 267.165,
+     "end": 267.541
+    },
+    {
+     "w": "monthly",
+     "start": 267.541,
+     "end": 267.963
+    },
+    {
+     "w": "formulas,",
+     "start": 267.963,
+     "end": 268.574
+    },
+    {
+     "w": "so",
+     "start": 268.574,
+     "end": 268.762
+    },
+    {
+     "w": "that",
+     "start": 268.762,
+     "end": 269.044
+    },
+    {
+     "w": "check",
+     "start": 269.044,
+     "end": 269.372
+    },
+    {
+     "w": "fails,",
+     "start": 269.372,
+     "end": 269.842
+    },
+    {
+     "w": "and",
+     "start": 269.842,
+     "end": 270.077
+    },
+    {
+     "w": "the",
+     "start": 270.077,
+     "end": 270.312
+    },
+    {
+     "w": "merge",
+     "start": 270.312,
+     "end": 270.641
+    },
+    {
+     "w": "stays",
+     "start": 270.641,
+     "end": 270.969
+    },
+    {
+     "w": "locked.",
+     "start": 270.969,
+     "end": 271.58
+    }
+   ]
+  },
+  {
+   "id": "r3",
+   "beat": "review",
+   "text": "Back on the refinance case, Elena has approved. The merge box says what still stands in the way: Sarah's sign-off, and two conflicts.",
+   "start": 272.38,
+   "end": 280.293,
+   "words": [
+    {
+     "w": "Back",
+     "start": 272.38,
+     "end": 272.661
+    },
+    {
+     "w": "on",
+     "start": 272.661,
+     "end": 272.848
+    },
+    {
+     "w": "the",
+     "start": 272.848,
+     "end": 273.082
+    },
+    {
+     "w": "refinance",
+     "start": 273.082,
+     "end": 273.597
+    },
+    {
+     "w": "case,",
+     "start": 273.597,
+     "end": 274.019
+    },
+    {
+     "w": "Elena",
+     "start": 274.019,
+     "end": 274.347
+    },
+    {
+     "w": "has",
+     "start": 274.347,
+     "end": 274.581
+    },
+    {
+     "w": "approved.",
+     "start": 274.581,
+     "end": 275.283
+    },
+    {
+     "w": "The",
+     "start": 275.283,
+     "end": 275.517
+    },
+    {
+     "w": "merge",
+     "start": 275.517,
+     "end": 275.845
+    },
+    {
+     "w": "box",
+     "start": 275.845,
+     "end": 276.079
+    },
+    {
+     "w": "says",
+     "start": 276.079,
+     "end": 276.36
+    },
+    {
+     "w": "what",
+     "start": 276.36,
+     "end": 276.641
+    },
+    {
+     "w": "still",
+     "start": 276.641,
+     "end": 276.969
+    },
+    {
+     "w": "stands",
+     "start": 276.969,
+     "end": 277.343
+    },
+    {
+     "w": "in",
+     "start": 277.343,
+     "end": 277.531
+    },
+    {
+     "w": "the",
+     "start": 277.531,
+     "end": 277.765
+    },
+    {
+     "w": "way:",
+     "start": 277.765,
+     "end": 278.139
+    },
+    {
+     "w": "Sarah's",
+     "start": 278.139,
+     "end": 278.514
+    },
+    {
+     "w": "sign-off,",
+     "start": 278.514,
+     "end": 279.076
+    },
+    {
+     "w": "and",
+     "start": 279.076,
+     "end": 279.31
+    },
+    {
+     "w": "two",
+     "start": 279.31,
+     "end": 279.544
+    },
+    {
+     "w": "conflicts.",
+     "start": 279.544,
+     "end": 280.293
+    }
+   ]
+  },
+  {
+   "id": "r4",
+   "beat": "review",
+   "text": "Sarah opens the request, and approves.",
+   "start": 280.893,
+   "end": 283.003,
+   "words": [
+    {
+     "w": "Sarah",
+     "start": 280.893,
+     "end": 281.183
+    },
+    {
+     "w": "opens",
+     "start": 281.183,
+     "end": 281.472
+    },
+    {
+     "w": "the",
+     "start": 281.472,
+     "end": 281.679
+    },
+    {
+     "w": "request,",
+     "start": 281.679,
+     "end": 282.175
+    },
+    {
+     "w": "and",
+     "start": 282.175,
+     "end": 282.382
+    },
+    {
+     "w": "approves.",
+     "start": 282.382,
+     "end": 283.003
+    }
+   ]
+  },
+  {
+   "id": "r5",
+   "beat": "review",
+   "text": "Main changed while Priya's draft was open, and two of her edits collide with those changes. Resolve conflicts puts each one side by side.",
+   "start": 285.203,
+   "end": 293.819,
+   "words": [
+    {
+     "w": "Main",
+     "start": 285.203,
+     "end": 285.505
+    },
+    {
+     "w": "changed",
+     "start": 285.505,
+     "end": 285.959
+    },
+    {
+     "w": "while",
+     "start": 285.959,
+     "end": 286.311
+    },
+    {
+     "w": "Priya's",
+     "start": 286.311,
+     "end": 286.714
+    },
+    {
+     "w": "draft",
+     "start": 286.714,
+     "end": 287.067
+    },
+    {
+     "w": "was",
+     "start": 287.067,
+     "end": 287.319
+    },
+    {
+     "w": "open,",
+     "start": 287.319,
+     "end": 287.773
+    },
+    {
+     "w": "and",
+     "start": 287.773,
+     "end": 288.025
+    },
+    {
+     "w": "two",
+     "start": 288.025,
+     "end": 288.276
+    },
+    {
+     "w": "of",
+     "start": 288.276,
+     "end": 288.478
+    },
+    {
+     "w": "her",
+     "start": 288.478,
+     "end": 288.73
+    },
+    {
+     "w": "edits",
+     "start": 288.73,
+     "end": 289.083
+    },
+    {
+     "w": "collide",
+     "start": 289.083,
+     "end": 289.536
+    },
+    {
+     "w": "with",
+     "start": 289.536,
+     "end": 289.839
+    },
+    {
+     "w": "those",
+     "start": 289.839,
+     "end": 290.191
+    },
+    {
+     "w": "changes.",
+     "start": 290.191,
+     "end": 290.897
+    },
+    {
+     "w": "Resolve",
+     "start": 290.897,
+     "end": 291.35
+    },
+    {
+     "w": "conflicts",
+     "start": 291.35,
+     "end": 291.904
+    },
+    {
+     "w": "puts",
+     "start": 291.904,
+     "end": 292.207
+    },
+    {
+     "w": "each",
+     "start": 292.207,
+     "end": 292.509
+    },
+    {
+     "w": "one",
+     "start": 292.509,
+     "end": 292.761
+    },
+    {
+     "w": "side",
+     "start": 292.761,
+     "end": 293.063
+    },
+    {
+     "w": "by",
+     "start": 293.063,
+     "end": 293.265
+    },
+    {
+     "w": "side.",
+     "start": 293.265,
+     "end": 293.819
+    }
+   ]
+  },
+  {
+   "id": "r6",
+   "beat": "review",
+   "text": "Keep Main's deletion of the Coastal Title row, and type a new interest rate: 6.15%.",
+   "start": 294.419,
+   "end": 300.722,
+   "words": [
+    {
+     "w": "Keep",
+     "start": 294.419,
+     "end": 294.779
+    },
+    {
+     "w": "Main's",
+     "start": 294.779,
+     "end": 295.2
+    },
+    {
+     "w": "deletion",
+     "start": 295.2,
+     "end": 295.8
+    },
+    {
+     "w": "of",
+     "start": 295.8,
+     "end": 296.04
+    },
+    {
+     "w": "the",
+     "start": 296.04,
+     "end": 296.34
+    },
+    {
+     "w": "Coastal",
+     "start": 296.34,
+     "end": 296.88
+    },
+    {
+     "w": "Title",
+     "start": 296.88,
+     "end": 297.3
+    },
+    {
+     "w": "row,",
+     "start": 297.3,
+     "end": 297.781
+    },
+    {
+     "w": "and",
+     "start": 297.781,
+     "end": 298.081
+    },
+    {
+     "w": "type",
+     "start": 298.081,
+     "end": 298.441
+    },
+    {
+     "w": "a",
+     "start": 298.441,
+     "end": 298.621
+    },
+    {
+     "w": "new",
+     "start": 298.621,
+     "end": 298.921
+    },
+    {
+     "w": "interest",
+     "start": 298.921,
+     "end": 299.521
+    },
+    {
+     "w": "rate:",
+     "start": 299.521,
+     "end": 300.062
+    },
+    {
+     "w": "6.15%.",
+     "start": 300.062,
+     "end": 300.722
+    }
+   ]
+  },
+  {
+   "id": "r7",
+   "beat": "review",
+   "text": "The outputs recalculate for those decisions as you type.",
+   "start": 301.722,
+   "end": 304.846,
+   "words": [
+    {
+     "w": "The",
+     "start": 301.722,
+     "end": 301.945
+    },
+    {
+     "w": "outputs",
+     "start": 301.945,
+     "end": 302.347
+    },
+    {
+     "w": "recalculate",
+     "start": 302.347,
+     "end": 302.927
+    },
+    {
+     "w": "for",
+     "start": 302.927,
+     "end": 303.15
+    },
+    {
+     "w": "those",
+     "start": 303.15,
+     "end": 303.462
+    },
+    {
+     "w": "decisions",
+     "start": 303.462,
+     "end": 303.953
+    },
+    {
+     "w": "as",
+     "start": 303.953,
+     "end": 304.132
+    },
+    {
+     "w": "you",
+     "start": 304.132,
+     "end": 304.355
+    },
+    {
+     "w": "type.",
+     "start": 304.355,
+     "end": 304.846
+    }
+   ]
+  },
+  {
+   "id": "r8",
+   "beat": "review",
+   "text": "Complete the merge. Main gets a new version, and Countersign reads back the file it wrote, to prove that nothing else changed.",
+   "start": 305.446,
+   "end": 312.723,
+   "words": [
+    {
+     "w": "Complete",
+     "start": 305.446,
+     "end": 305.898
+    },
+    {
+     "w": "the",
+     "start": 305.898,
+     "end": 306.124
+    },
+    {
+     "w": "merge.",
+     "start": 306.124,
+     "end": 306.666
+    },
+    {
+     "w": "Main",
+     "start": 306.666,
+     "end": 306.937
+    },
+    {
+     "w": "gets",
+     "start": 306.937,
+     "end": 307.209
+    },
+    {
+     "w": "a",
+     "start": 307.209,
+     "end": 307.344
+    },
+    {
+     "w": "new",
+     "start": 307.344,
+     "end": 307.57
+    },
+    {
+     "w": "version,",
+     "start": 307.57,
+     "end": 308.113
+    },
+    {
+     "w": "and",
+     "start": 308.113,
+     "end": 308.339
+    },
+    {
+     "w": "Countersign",
+     "start": 308.339,
+     "end": 308.926
+    },
+    {
+     "w": "reads",
+     "start": 308.926,
+     "end": 309.243
+    },
+    {
+     "w": "back",
+     "start": 309.243,
+     "end": 309.514
+    },
+    {
+     "w": "the",
+     "start": 309.514,
+     "end": 309.74
+    },
+    {
+     "w": "file",
+     "start": 309.74,
+     "end": 310.011
+    },
+    {
+     "w": "it",
+     "start": 310.011,
+     "end": 310.192
+    },
+    {
+     "w": "wrote,",
+     "start": 310.192,
+     "end": 310.644
+    },
+    {
+     "w": "to",
+     "start": 310.644,
+     "end": 310.825
+    },
+    {
+     "w": "prove",
+     "start": 310.825,
+     "end": 311.141
+    },
+    {
+     "w": "that",
+     "start": 311.141,
+     "end": 311.412
+    },
+    {
+     "w": "nothing",
+     "start": 311.412,
+     "end": 311.819
+    },
+    {
+     "w": "else",
+     "start": 311.819,
+     "end": 312.09
+    },
+    {
+     "w": "changed.",
+     "start": 312.09,
+     "end": 312.723
+    }
+   ]
+  },
+  {
+   "id": "c1",
+   "beat": "comment",
+   "text": "Questions belong next to the number. On Bayview's exit-value fix, Elena clicks the changed formula, and asks about it.",
+   "start": 313.323,
+   "end": 320.487,
+   "words": [
+    {
+     "w": "Questions",
+     "start": 313.323,
+     "end": 313.856
+    },
+    {
+     "w": "belong",
+     "start": 313.856,
+     "end": 314.243
+    },
+    {
+     "w": "next",
+     "start": 314.243,
+     "end": 314.533
+    },
+    {
+     "w": "to",
+     "start": 314.533,
+     "end": 314.727
+    },
+    {
+     "w": "the",
+     "start": 314.727,
+     "end": 314.969
+    },
+    {
+     "w": "number.",
+     "start": 314.969,
+     "end": 315.598
+    },
+    {
+     "w": "On",
+     "start": 315.598,
+     "end": 315.792
+    },
+    {
+     "w": "Bayview's",
+     "start": 315.792,
+     "end": 316.276
+    },
+    {
+     "w": "exit-value",
+     "start": 316.276,
+     "end": 316.808
+    },
+    {
+     "w": "fix,",
+     "start": 316.808,
+     "end": 317.196
+    },
+    {
+     "w": "Elena",
+     "start": 317.196,
+     "end": 317.534
+    },
+    {
+     "w": "clicks",
+     "start": 317.534,
+     "end": 317.922
+    },
+    {
+     "w": "the",
+     "start": 317.922,
+     "end": 318.164
+    },
+    {
+     "w": "changed",
+     "start": 318.164,
+     "end": 318.599
+    },
+    {
+     "w": "formula,",
+     "start": 318.599,
+     "end": 319.18
+    },
+    {
+     "w": "and",
+     "start": 319.18,
+     "end": 319.422
+    },
+    {
+     "w": "asks",
+     "start": 319.422,
+     "end": 319.713
+    },
+    {
+     "w": "about",
+     "start": 319.713,
+     "end": 320.051
+    },
+    {
+     "w": "it.",
+     "start": 320.051,
+     "end": 320.487
+    }
+   ]
+  },
+  {
+   "id": "c2",
+   "beat": "comment",
+   "text": "The comment is pinned to that cell, and shows up in the conversation for everyone on the request.",
+   "start": 323.087,
+   "end": 328.269,
+   "words": [
+    {
+     "w": "The",
+     "start": 323.087,
+     "end": 323.299
+    },
+    {
+     "w": "comment",
+     "start": 323.299,
+     "end": 323.682
+    },
+    {
+     "w": "is",
+     "start": 323.682,
+     "end": 323.852
+    },
+    {
+     "w": "pinned",
+     "start": 323.852,
+     "end": 324.191
+    },
+    {
+     "w": "to",
+     "start": 324.191,
+     "end": 324.361
+    },
+    {
+     "w": "that",
+     "start": 324.361,
+     "end": 324.616
+    },
+    {
+     "w": "cell,",
+     "start": 324.616,
+     "end": 324.998
+    },
+    {
+     "w": "and",
+     "start": 324.998,
+     "end": 325.211
+    },
+    {
+     "w": "shows",
+     "start": 325.211,
+     "end": 325.508
+    },
+    {
+     "w": "up",
+     "start": 325.508,
+     "end": 325.678
+    },
+    {
+     "w": "in",
+     "start": 325.678,
+     "end": 325.848
+    },
+    {
+     "w": "the",
+     "start": 325.848,
+     "end": 326.06
+    },
+    {
+     "w": "conversation",
+     "start": 326.06,
+     "end": 326.655
+    },
+    {
+     "w": "for",
+     "start": 326.655,
+     "end": 326.867
+    },
+    {
+     "w": "everyone",
+     "start": 326.867,
+     "end": 327.292
+    },
+    {
+     "w": "on",
+     "start": 327.292,
+     "end": 327.462
+    },
+    {
+     "w": "the",
+     "start": 327.462,
+     "end": 327.674
+    },
+    {
+     "w": "request.",
+     "start": 327.674,
+     "end": 328.269
+    }
+   ]
+  },
+  {
+   "id": "l0",
+   "beat": "lease",
+   "text": "Word documents work the same way.",
+   "start": 328.869,
+   "end": 330.646,
+   "words": [
+    {
+     "w": "Word",
+     "start": 328.869,
+     "end": 329.111
+    },
+    {
+     "w": "documents",
+     "start": 329.111,
+     "end": 329.555
+    },
+    {
+     "w": "work",
+     "start": 329.555,
+     "end": 329.798
+    },
+    {
+     "w": "the",
+     "start": 329.798,
+     "end": 330.0
+    },
+    {
+     "w": "same",
+     "start": 330.0,
+     "end": 330.242
+    },
+    {
+     "w": "way.",
+     "start": 330.242,
+     "end": 330.646
+    }
+   ]
+  },
+  {
+   "id": "l1",
+   "beat": "lease",
+   "text": "Here is an open change request on the office lease: the landlord's comments, waiting for David, the general counsel.",
+   "start": 331.246,
+   "end": 338.113,
+   "words": [
+    {
+     "w": "Here",
+     "start": 331.246,
+     "end": 331.53
+    },
+    {
+     "w": "is",
+     "start": 331.53,
+     "end": 331.719
+    },
+    {
+     "w": "an",
+     "start": 331.719,
+     "end": 331.909
+    },
+    {
+     "w": "open",
+     "start": 331.909,
+     "end": 332.193
+    },
+    {
+     "w": "change",
+     "start": 332.193,
+     "end": 332.572
+    },
+    {
+     "w": "request",
+     "start": 332.572,
+     "end": 332.998
+    },
+    {
+     "w": "on",
+     "start": 332.998,
+     "end": 333.187
+    },
+    {
+     "w": "the",
+     "start": 333.187,
+     "end": 333.424
+    },
+    {
+     "w": "office",
+     "start": 333.424,
+     "end": 333.803
+    },
+    {
+     "w": "lease:",
+     "start": 333.803,
+     "end": 334.277
+    },
+    {
+     "w": "the",
+     "start": 334.277,
+     "end": 334.513
+    },
+    {
+     "w": "landlord's",
+     "start": 334.513,
+     "end": 335.034
+    },
+    {
+     "w": "comments,",
+     "start": 335.034,
+     "end": 335.65
+    },
+    {
+     "w": "waiting",
+     "start": 335.65,
+     "end": 336.076
+    },
+    {
+     "w": "for",
+     "start": 336.076,
+     "end": 336.313
+    },
+    {
+     "w": "David,",
+     "start": 336.313,
+     "end": 336.787
+    },
+    {
+     "w": "the",
+     "start": 336.787,
+     "end": 337.024
+    },
+    {
+     "w": "general",
+     "start": 337.024,
+     "end": 337.45
+    },
+    {
+     "w": "counsel.",
+     "start": 337.45,
+     "end": 338.113
+    }
+   ]
+  },
+  {
+   "id": "l2",
+   "beat": "lease",
+   "text": "The Changes tab shows the lease as a redline, with every change listed on the right.",
+   "start": 338.613,
+   "end": 343.19,
+   "words": [
+    {
+     "w": "The",
+     "start": 338.613,
+     "end": 338.827
+    },
+    {
+     "w": "Changes",
+     "start": 338.827,
+     "end": 339.212
+    },
+    {
+     "w": "tab",
+     "start": 339.212,
+     "end": 339.426
+    },
+    {
+     "w": "shows",
+     "start": 339.426,
+     "end": 339.725
+    },
+    {
+     "w": "the",
+     "start": 339.725,
+     "end": 339.939
+    },
+    {
+     "w": "lease",
+     "start": 339.939,
+     "end": 340.238
+    },
+    {
+     "w": "as",
+     "start": 340.238,
+     "end": 340.41
+    },
+    {
+     "w": "a",
+     "start": 340.41,
+     "end": 340.538
+    },
+    {
+     "w": "redline,",
+     "start": 340.538,
+     "end": 341.051
+    },
+    {
+     "w": "with",
+     "start": 341.051,
+     "end": 341.308
+    },
+    {
+     "w": "every",
+     "start": 341.308,
+     "end": 341.607
+    },
+    {
+     "w": "change",
+     "start": 341.607,
+     "end": 341.95
+    },
+    {
+     "w": "listed",
+     "start": 341.95,
+     "end": 342.292
+    },
+    {
+     "w": "on",
+     "start": 342.292,
+     "end": 342.463
+    },
+    {
+     "w": "the",
+     "start": 342.463,
+     "end": 342.677
+    },
+    {
+     "w": "right.",
+     "start": 342.677,
+     "end": 343.19
+    }
+   ]
+  },
+  {
+   "id": "l3",
+   "beat": "lease",
+   "text": "Deleted words are struck through in red, and inserted words underlined in green: base rent goes from $52.00 to $53.50.",
+   "start": 343.79,
+   "end": 352.499,
+   "words": [
+    {
+     "w": "Deleted",
+     "start": 343.79,
+     "end": 344.331
+    },
+    {
+     "w": "words",
+     "start": 344.331,
+     "end": 344.751
+    },
+    {
+     "w": "are",
+     "start": 344.751,
+     "end": 345.052
+    },
+    {
+     "w": "struck",
+     "start": 345.052,
+     "end": 345.532
+    },
+    {
+     "w": "through",
+     "start": 345.532,
+     "end": 346.073
+    },
+    {
+     "w": "in",
+     "start": 346.073,
+     "end": 346.313
+    },
+    {
+     "w": "red,",
+     "start": 346.313,
+     "end": 346.793
+    },
+    {
+     "w": "and",
+     "start": 346.793,
+     "end": 347.094
+    },
+    {
+     "w": "inserted",
+     "start": 347.094,
+     "end": 347.694
+    },
+    {
+     "w": "words",
+     "start": 347.694,
+     "end": 348.115
+    },
+    {
+     "w": "underlined",
+     "start": 348.115,
+     "end": 348.835
+    },
+    {
+     "w": "in",
+     "start": 348.835,
+     "end": 349.076
+    },
+    {
+     "w": "green:",
+     "start": 349.076,
+     "end": 349.676
+    },
+    {
+     "w": "base",
+     "start": 349.676,
+     "end": 350.037
+    },
+    {
+     "w": "rent",
+     "start": 350.037,
+     "end": 350.397
+    },
+    {
+     "w": "goes",
+     "start": 350.397,
+     "end": 350.757
+    },
+    {
+     "w": "from",
+     "start": 350.757,
+     "end": 351.118
+    },
+    {
+     "w": "$52.00",
+     "start": 351.118,
+     "end": 351.538
+    },
+    {
+     "w": "to",
+     "start": 351.538,
+     "end": 351.779
+    },
+    {
+     "w": "$53.50.",
+     "start": 351.779,
+     "end": 352.499
+    }
+   ]
+  },
+  {
+   "id": "l4",
+   "beat": "lease",
+   "text": "A new paragraph is outlined in green: a security deposit.",
+   "start": 353.099,
+   "end": 356.735,
+   "words": [
+    {
+     "w": "A",
+     "start": 353.099,
+     "end": 353.247
+    },
+    {
+     "w": "new",
+     "start": 353.247,
+     "end": 353.492
+    },
+    {
+     "w": "paragraph",
+     "start": 353.492,
+     "end": 354.033
+    },
+    {
+     "w": "is",
+     "start": 354.033,
+     "end": 354.229
+    },
+    {
+     "w": "outlined",
+     "start": 354.229,
+     "end": 354.721
+    },
+    {
+     "w": "in",
+     "start": 354.721,
+     "end": 354.917
+    },
+    {
+     "w": "green:",
+     "start": 354.917,
+     "end": 355.408
+    },
+    {
+     "w": "a",
+     "start": 355.408,
+     "end": 355.556
+    },
+    {
+     "w": "security",
+     "start": 355.556,
+     "end": 356.047
+    },
+    {
+     "w": "deposit.",
+     "start": 356.047,
+     "end": 356.735
+    }
+   ]
+  },
+  {
+   "id": "l5",
+   "beat": "lease",
+   "text": "A removed paragraph stays on the page in red, so the reviewer sees exactly what was taken out: two months of free rent.",
+   "start": 357.335,
+   "end": 364.278,
+   "words": [
+    {
+     "w": "A",
+     "start": 357.335,
+     "end": 357.473
+    },
+    {
+     "w": "removed",
+     "start": 357.473,
+     "end": 357.887
+    },
+    {
+     "w": "paragraph",
+     "start": 357.887,
+     "end": 358.392
+    },
+    {
+     "w": "stays",
+     "start": 358.392,
+     "end": 358.714
+    },
+    {
+     "w": "on",
+     "start": 358.714,
+     "end": 358.898
+    },
+    {
+     "w": "the",
+     "start": 358.898,
+     "end": 359.128
+    },
+    {
+     "w": "page",
+     "start": 359.128,
+     "end": 359.404
+    },
+    {
+     "w": "in",
+     "start": 359.404,
+     "end": 359.588
+    },
+    {
+     "w": "red,",
+     "start": 359.588,
+     "end": 359.956
+    },
+    {
+     "w": "so",
+     "start": 359.956,
+     "end": 360.14
+    },
+    {
+     "w": "the",
+     "start": 360.14,
+     "end": 360.37
+    },
+    {
+     "w": "reviewer",
+     "start": 360.37,
+     "end": 360.829
+    },
+    {
+     "w": "sees",
+     "start": 360.829,
+     "end": 361.105
+    },
+    {
+     "w": "exactly",
+     "start": 361.105,
+     "end": 361.519
+    },
+    {
+     "w": "what",
+     "start": 361.519,
+     "end": 361.795
+    },
+    {
+     "w": "was",
+     "start": 361.795,
+     "end": 362.025
+    },
+    {
+     "w": "taken",
+     "start": 362.025,
+     "end": 362.347
+    },
+    {
+     "w": "out:",
+     "start": 362.347,
+     "end": 362.715
+    },
+    {
+     "w": "two",
+     "start": 362.715,
+     "end": 362.945
+    },
+    {
+     "w": "months",
+     "start": 362.945,
+     "end": 363.312
+    },
+    {
+     "w": "of",
+     "start": 363.312,
+     "end": 363.496
+    },
+    {
+     "w": "free",
+     "start": 363.496,
+     "end": 363.772
+    },
+    {
+     "w": "rent.",
+     "start": 363.772,
+     "end": 364.278
+    }
+   ]
+  },
+  {
+   "id": "l6",
+   "beat": "lease",
+   "text": "Words can also be added on their own, like the umbrella insurance here.",
+   "start": 364.878,
+   "end": 368.69,
+   "words": [
+    {
+     "w": "Words",
+     "start": 364.878,
+     "end": 365.171
+    },
+    {
+     "w": "can",
+     "start": 365.171,
+     "end": 365.381
+    },
+    {
+     "w": "also",
+     "start": 365.381,
+     "end": 365.632
+    },
+    {
+     "w": "be",
+     "start": 365.632,
+     "end": 365.8
+    },
+    {
+     "w": "added",
+     "start": 365.8,
+     "end": 366.093
+    },
+    {
+     "w": "on",
+     "start": 366.093,
+     "end": 366.26
+    },
+    {
+     "w": "their",
+     "start": 366.26,
+     "end": 366.554
+    },
+    {
+     "w": "own,",
+     "start": 366.554,
+     "end": 366.889
+    },
+    {
+     "w": "like",
+     "start": 366.889,
+     "end": 367.14
+    },
+    {
+     "w": "the",
+     "start": 367.14,
+     "end": 367.349
+    },
+    {
+     "w": "umbrella",
+     "start": 367.349,
+     "end": 367.768
+    },
+    {
+     "w": "insurance",
+     "start": 367.768,
+     "end": 368.229
+    },
+    {
+     "w": "here.",
+     "start": 368.229,
+     "end": 368.69
+    }
+   ]
+  },
+  {
+   "id": "l7",
+   "beat": "lease",
+   "text": "Side by side shows the old and the new wording in two columns.",
+   "start": 369.29,
+   "end": 372.98,
+   "words": [
+    {
+     "w": "Side",
+     "start": 369.29,
+     "end": 369.567
+    },
+    {
+     "w": "by",
+     "start": 369.567,
+     "end": 369.751
+    },
+    {
+     "w": "side",
+     "start": 369.751,
+     "end": 370.028
+    },
+    {
+     "w": "shows",
+     "start": 370.028,
+     "end": 370.351
+    },
+    {
+     "w": "the",
+     "start": 370.351,
+     "end": 370.582
+    },
+    {
+     "w": "old",
+     "start": 370.582,
+     "end": 370.812
+    },
+    {
+     "w": "and",
+     "start": 370.812,
+     "end": 371.043
+    },
+    {
+     "w": "the",
+     "start": 371.043,
+     "end": 371.273
+    },
+    {
+     "w": "new",
+     "start": 371.273,
+     "end": 371.504
+    },
+    {
+     "w": "wording",
+     "start": 371.504,
+     "end": 371.919
+    },
+    {
+     "w": "in",
+     "start": 371.919,
+     "end": 372.104
+    },
+    {
+     "w": "two",
+     "start": 372.104,
+     "end": 372.334
+    },
+    {
+     "w": "columns.",
+     "start": 372.334,
+     "end": 372.98
+    }
+   ]
+  },
+  {
+   "id": "l8",
+   "beat": "lease",
+   "text": "David clicks a paragraph, and leaves a comment on it, right where the question is.",
+   "start": 373.78,
+   "end": 377.981,
+   "words": [
+    {
+     "w": "David",
+     "start": 373.78,
+     "end": 374.058
+    },
+    {
+     "w": "clicks",
+     "start": 374.058,
+     "end": 374.375
+    },
+    {
+     "w": "a",
+     "start": 374.375,
+     "end": 374.494
+    },
+    {
+     "w": "paragraph,",
+     "start": 374.494,
+     "end": 375.048
+    },
+    {
+     "w": "and",
+     "start": 375.048,
+     "end": 375.246
+    },
+    {
+     "w": "leaves",
+     "start": 375.246,
+     "end": 375.564
+    },
+    {
+     "w": "a",
+     "start": 375.564,
+     "end": 375.682
+    },
+    {
+     "w": "comment",
+     "start": 375.682,
+     "end": 376.039
+    },
+    {
+     "w": "on",
+     "start": 376.039,
+     "end": 376.198
+    },
+    {
+     "w": "it,",
+     "start": 376.198,
+     "end": 376.475
+    },
+    {
+     "w": "right",
+     "start": 376.475,
+     "end": 376.752
+    },
+    {
+     "w": "where",
+     "start": 376.752,
+     "end": 377.03
+    },
+    {
+     "w": "the",
+     "start": 377.03,
+     "end": 377.228
+    },
+    {
+     "w": "question",
+     "start": 377.228,
+     "end": 377.624
+    },
+    {
+     "w": "is.",
+     "start": 377.624,
+     "end": 377.981
+    }
+   ]
+  },
+  {
+   "id": "l9",
+   "beat": "lease",
+   "text": "Then he approves.",
+   "start": 380.581,
+   "end": 381.538,
+   "words": [
+    {
+     "w": "Then",
+     "start": 380.581,
+     "end": 380.811
+    },
+    {
+     "w": "he",
+     "start": 380.811,
+     "end": 380.964
+    },
+    {
+     "w": "approves.",
+     "start": 380.964,
+     "end": 381.538
+    }
+   ]
+  },
+  {
+   "id": "l10",
+   "beat": "lease",
+   "text": "The change merges into Main, and Countersign checks that the merged lease holds exactly what was reviewed.",
+   "start": 383.138,
+   "end": 389.205,
+   "words": [
+    {
+     "w": "The",
+     "start": 383.138,
+     "end": 383.371
+    },
+    {
+     "w": "change",
+     "start": 383.371,
+     "end": 383.744
+    },
+    {
+     "w": "merges",
+     "start": 383.744,
+     "end": 384.118
+    },
+    {
+     "w": "into",
+     "start": 384.118,
+     "end": 384.398
+    },
+    {
+     "w": "Main,",
+     "start": 384.398,
+     "end": 384.818
+    },
+    {
+     "w": "and",
+     "start": 384.818,
+     "end": 385.051
+    },
+    {
+     "w": "Countersign",
+     "start": 385.051,
+     "end": 385.658
+    },
+    {
+     "w": "checks",
+     "start": 385.658,
+     "end": 386.031
+    },
+    {
+     "w": "that",
+     "start": 386.031,
+     "end": 386.311
+    },
+    {
+     "w": "the",
+     "start": 386.311,
+     "end": 386.545
+    },
+    {
+     "w": "merged",
+     "start": 386.545,
+     "end": 386.918
+    },
+    {
+     "w": "lease",
+     "start": 386.918,
+     "end": 387.245
+    },
+    {
+     "w": "holds",
+     "start": 387.245,
+     "end": 387.571
+    },
+    {
+     "w": "exactly",
+     "start": 387.571,
+     "end": 387.991
+    },
+    {
+     "w": "what",
+     "start": 387.991,
+     "end": 388.271
+    },
+    {
+     "w": "was",
+     "start": 388.271,
+     "end": 388.505
+    },
+    {
+     "w": "reviewed.",
+     "start": 388.505,
+     "end": 389.205
+    }
+   ]
+  },
+  {
+   "id": "x1",
+   "beat": "close",
+   "text": "Every change in plain view: what changed, what it does to the numbers, and who approved it.",
+   "start": 390.005,
+   "end": 394.784,
+   "words": [
+    {
+     "w": "Every",
+     "start": 390.005,
+     "end": 390.286
+    },
+    {
+     "w": "change",
+     "start": 390.286,
+     "end": 390.607
+    },
+    {
+     "w": "in",
+     "start": 390.607,
+     "end": 390.768
+    },
+    {
+     "w": "plain",
+     "start": 390.768,
+     "end": 391.049
+    },
+    {
+     "w": "view:",
+     "start": 391.049,
+     "end": 391.41
+    },
+    {
+     "w": "what",
+     "start": 391.41,
+     "end": 391.651
+    },
+    {
+     "w": "changed,",
+     "start": 391.651,
+     "end": 392.133
+    },
+    {
+     "w": "what",
+     "start": 392.133,
+     "end": 392.374
+    },
+    {
+     "w": "it",
+     "start": 392.374,
+     "end": 392.535
+    },
+    {
+     "w": "does",
+     "start": 392.535,
+     "end": 392.776
+    },
+    {
+     "w": "to",
+     "start": 392.776,
+     "end": 392.936
+    },
+    {
+     "w": "the",
+     "start": 392.936,
+     "end": 393.137
+    },
+    {
+     "w": "numbers,",
+     "start": 393.137,
+     "end": 393.619
+    },
+    {
+     "w": "and",
+     "start": 393.619,
+     "end": 393.82
+    },
+    {
+     "w": "who",
+     "start": 393.82,
+     "end": 394.021
+    },
+    {
+     "w": "approved",
+     "start": 394.021,
+     "end": 394.422
+    },
+    {
+     "w": "it.",
+     "start": 394.422,
+     "end": 394.784
+    }
+   ]
+  },
+  {
+   "id": "x2",
+   "beat": "close",
+   "text": "Countersign. Change requests for the spreadsheets and documents your deals run on.",
+   "start": 395.384,
+   "end": 399.873,
+   "words": [
+    {
+     "w": "Countersign.",
+     "start": 395.384,
+     "end": 396.168
+    },
+    {
+     "w": "Change",
+     "start": 396.168,
+     "end": 396.517
+    },
+    {
+     "w": "requests",
+     "start": 396.517,
+     "end": 396.953
+    },
+    {
+     "w": "for",
+     "start": 396.953,
+     "end": 397.171
+    },
+    {
+     "w": "the",
+     "start": 397.171,
+     "end": 397.389
+    },
+    {
+     "w": "spreadsheets",
+     "start": 397.389,
+     "end": 397.999
+    },
+    {
+     "w": "and",
+     "start": 397.999,
+     "end": 398.217
+    },
+    {
+     "w": "documents",
+     "start": 398.217,
+     "end": 398.696
+    },
+    {
+     "w": "your",
+     "start": 398.696,
+     "end": 398.958
+    },
+    {
+     "w": "deals",
+     "start": 398.958,
+     "end": 399.263
+    },
+    {
+     "w": "run",
+     "start": 399.263,
+     "end": 399.481
+    },
+    {
+     "w": "on.",
+     "start": 399.481,
+     "end": 399.873
+    }
+   ]
+  }
+ ],
+ "beats": [
+  {
+   "id": "intro",
+   "start": 0.0,
+   "end": 18.965
+  },
+  {
+   "id": "tour",
+   "start": 20.165,
+   "end": 68.94
+  },
+  {
+   "id": "kinds",
+   "start": 69.74,
+   "end": 178.443
+  },
+  {
+   "id": "outputs",
+   "start": 179.043,
+   "end": 236.937
+  },
+  {
+   "id": "review",
+   "start": 237.837,
+   "end": 312.723
+  },
+  {
+   "id": "comment",
+   "start": 313.323,
+   "end": 328.269
+  },
+  {
+   "id": "lease",
+   "start": 328.869,
+   "end": 389.205
+  },
+  {
+   "id": "close",
+   "start": 390.005,
+   "end": 399.873
+  }
+ ]
+}

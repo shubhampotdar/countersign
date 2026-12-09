@@ -1,11 +1,19 @@
 {
   "name": "countersign-explainer-video",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Re-records and re-renders the Countersign explainer from the running app. No dependencies of its own: uses ../poc/node_modules (puppeteer-core, jszip) and the reel-studio skill's ffmpeg and Kokoro TTS.",
+  "description": "Records the Countersign explainer video from the running app in headless Chrome and renders it with ffmpeg. Uses the app's own node_modules (puppeteer-core); no dependencies of its own.",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "all": "node scripts/all.mjs",
+    "help": "node scripts/all.mjs --help",
+    "captions-only": "VOICE=none node scripts/all.mjs",
     "render": "node scripts/all.mjs --from timeline",
-    "check": "node scripts/check.mjs"
+    "stills": "node scripts/render.mjs --stills",
+    "check": "node scripts/check.mjs",
+    "format": "../poc/node_modules/.bin/prettier --config ../.prettierrc.json --write scripts scene"
   }
 }

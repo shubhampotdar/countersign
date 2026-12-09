@@ -1,44 +1,67 @@
 /**
- * A private, frozen copy of the Countersign app for recording.
+ * A private, frozen copy of the Countersign app to record against.
  *
- *   node scripts/app.mjs snapshot   copy ../poc (minus node_modules, data, dist) into work/app and build the web app
+ *   node scripts/app.mjs snapshot   copy the app (POC_DIR) into work/app and build its web front end
  *   node scripts/app.mjs seed       wipe work/data and seed the demo data into it
- *   node scripts/app.mjs start      start the server on port 4320 (waits until it answers), prints its pid
- *   node scripts/app.mjs stop       stop that server
+ *   node scripts/app.mjs start      start the copy on VIDEO_PORT (default 4320) and wait until it answers
+ *   node scripts/app.mjs stop       stop it
  *
- * The public demo on port 4300 and ../poc itself are never written to. The copy shares ../poc/node_modules
- * through a symlink. Everything the recording creates lands in work/data.
+ * Why a copy: the app may be edited while a recording runs, and recording approves and merges change
+ * requests, so it needs its own code and its own data. The copy shares the app's node_modules through a
+ * symlink. Everything the recording creates lands in work/data.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BASE, POC, PORT, VIDEO, WORK } from './lib/config.mjs';
 
-const VIDEO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const POC = path.resolve(VIDEO, '../poc');
-export const WORK = path.join(VIDEO, 'work');
 export const APP = path.join(WORK, 'app');
 export const DATA = path.join(WORK, 'data');
-export const PORT = Number(process.env.VIDEO_PORT ?? 4320);
-export const BASE = `http://localhost:${PORT}`;
 const PIDFILE = path.join(WORK, 'server.pid');
+const SERVER_LOG = path.join(WORK, 'server.log');
+/** Not needed to run the app, or large: dependencies, data, builds, screenshots, deploy output. */
+const SNAPSHOT_EXCLUDES = [
+  'node_modules',
+  'data',
+  'data.backup-*',
+  'dist',
+  'dist-e2e',
+  'docs/screenshots',
+  '.vercel',
+];
+const START_TIMEOUT_MS = 40_000;
+const POLL_MS = 500;
 
-if (PORT === 4300 || PORT === 4310) throw new Error('Ports 4300 and 4310 belong to other runs; use 4320.');
-const env = { ...process.env, PORT: String(PORT), COUNTERSIGN_DATA: DATA, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' };
-const run = (cmd, args, cwd = APP) => {
-  const r = spawnSync(cmd, args, { cwd, stdio: 'inherit', env });
-  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (${r.status})`);
+const env = {
+  ...process.env,
+  PORT: String(PORT),
+  COUNTERSIGN_DATA: DATA,
+  NODE_OPTIONS: '--disable-warning=ExperimentalWarning', // node:sqlite warns on every start
 };
+
+function run(cmd, args, cwd = APP) {
+  const r = spawnSync(cmd, args, { cwd, stdio: 'inherit', env });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed (${r.status ?? r.error})`);
+}
 
 export function snapshot() {
   mkdirSync(APP, { recursive: true });
-  run('rsync', ['-a', '--delete', '--exclude', 'node_modules', '--exclude', 'data', '--exclude', 'dist',
-    '--exclude', 'docs/screenshots', `${POC}/`, `${APP}/`], VIDEO);
-  const nm = path.join(APP, 'node_modules');
-  if (!existsSync(nm)) symlinkSync(path.join(POC, 'node_modules'), nm);
+  const excludes = SNAPSHOT_EXCLUDES.flatMap((p) => ['--exclude', p]);
+  run('rsync', ['-a', '--delete', ...excludes, `${POC}/`, `${APP}/`], VIDEO);
+  const nodeModules = path.join(APP, 'node_modules');
+  if (!existsSync(nodeModules)) symlinkSync(path.join(POC, 'node_modules'), nodeModules);
   run('npx', ['vite', 'build', '--logLevel', 'warn']);
   writeFileSync(path.join(WORK, 'snapshot.txt'), `${new Date().toISOString()}\n`);
-  console.log(`snapshot of ../poc in ${path.relative(VIDEO, APP)}`);
+  console.log(`snapshot of ${path.relative(VIDEO, POC)} in ${path.relative(VIDEO, APP)}`);
 }
 
 export function seed() {
@@ -48,32 +71,60 @@ export function seed() {
   run('npx', ['tsx', 'scripts/seed.ts', '--force']);
 }
 
+const answers = async () => {
+  try {
+    return (await fetch(`${BASE}/api/bootstrap`)).ok;
+  } catch {
+    return false;
+  }
+};
+
 export async function start() {
-  try { await fetch(`${BASE}/api/bootstrap`); console.log(`already running on ${BASE}`); return; } catch {}
-  const log = openSync(path.join(WORK, 'server.log'), 'a');
-  const child = spawn('npx', ['tsx', 'src/server/index.ts'], { cwd: APP, env, stdio: ['ignore', log, log], detached: true });
+  if (await answers()) {
+    console.log(`already running on ${BASE}`);
+    return;
+  }
+  const log = openSync(SERVER_LOG, 'a');
+  const child = spawn('npx', ['tsx', 'src/server/index.ts'], {
+    cwd: APP,
+    env,
+    stdio: ['ignore', log, log],
+    detached: true, // its own process group, so stop() can end npx and the server together
+  });
   child.unref();
   writeFileSync(PIDFILE, String(child.pid));
-  for (let i = 0; i < 80; i++) {
-    try { const r = await fetch(`${BASE}/api/bootstrap`); if (r.ok) { console.log(`server on ${BASE} (pid ${child.pid})`); return; } } catch {}
-    await new Promise((r) => setTimeout(r, 500));
+  for (let waited = 0; waited < START_TIMEOUT_MS; waited += POLL_MS) {
+    if (await answers()) {
+      console.log(`server on ${BASE} (pid ${child.pid})`);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, POLL_MS));
   }
-  throw new Error(`server did not start; see ${path.join(WORK, 'server.log')}`);
+  throw new Error(`server did not start; see ${SERVER_LOG}`);
 }
 
 export function stop() {
   if (!existsSync(PIDFILE)) return;
   const pid = Number(readFileSync(PIDFILE, 'utf8'));
-  try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch {} }
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      // already gone
+    }
+  }
   rmSync(PIDFILE, { force: true });
   console.log('server stopped');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const cmd = process.argv[2];
-  if (cmd === 'snapshot') snapshot();
-  else if (cmd === 'seed') seed();
-  else if (cmd === 'start') await start();
-  else if (cmd === 'stop') stop();
-  else { console.log('usage: node scripts/app.mjs snapshot|seed|start|stop'); process.exit(1); }
+  const commands = { snapshot, seed, start, stop };
+  const cmd = commands[process.argv[2]];
+  if (!cmd) {
+    console.log('usage: node scripts/app.mjs snapshot|seed|start|stop');
+    process.exit(1);
+  }
+  await cmd();
 }
