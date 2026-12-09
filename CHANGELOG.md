@@ -11,10 +11,11 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Sign-in. A new install asks for its first administrator, and after that people sign in with an email address and a password. Passwords can be changed and reset, people join by invitation, and a session that ends mid-work asks for the password again over the page without losing what was typed.
 - API tokens for scripts, with read or write scope. A token cannot change who has access or what the rules are.
 - Limits on failed sign-ins and other attempts, and a check that refuses writes sent from another site. What the server defends against, and what it leaves to whoever runs it, is in [docs/security.md](docs/security.md).
-- A demo mode, `COUNTERSIGN_DEMO`, that serves the sample data without sign-in. `npm start` uses it.
+- A demo mode that serves the sample data without sign-in, started with `npm run demo`. A database is a demo or a real one for life, so the demo can never serve real data. `npm start` now runs a real instance.
 - Operator commands: `countersign serve`, `migrate`, and `user list`, `create`, `reset-password` and `set-role`.
 - Limits on what an uploaded file may contain: parts, unpacked size, XML elements and nesting, sheets, rows, columns, cells, merged ranges, text and paragraphs. One reader checks the file and hands the parsers only what it verified, and a file over a limit is refused with a message naming the limit. The limits and what each costs are in [docs/limitations.md](docs/limitations.md).
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
+- The server listens on this machine only (127.0.0.1) unless `COUNTERSIGN_HOST` says otherwise.
 - Settings from `COUNTERSIGN_` environment variables, documented in [docs/configuration.md](docs/configuration.md). A bad value stops the server with a message naming the variable.
 - A request id on every response and in every error, and one JSON log line per request.
 - Database migrations. A database from 0.1.0 is upgraded in place.

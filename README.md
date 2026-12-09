@@ -261,10 +261,10 @@ Requires Node.js 22.13 or newer. There are no native build steps, API keys or ex
 
 ```bash
 npm install
-npm start
+npm run demo
 ```
 
-Open http://localhost:4300. The first start creates the demo data: three workspaces and a set of change requests that between them show every kind of change. The home page lists where to find each one, and there is no sign-in: a menu switches between five seeded people, so one browser can author, review and approve.
+Open http://localhost:4300. The first run creates the demo data: three workspaces and a set of change requests that between them show every kind of change. The home page lists where to find each one. The demo has no sign-in: a menu switches between five sample people, so one browser can author, review and approve. `npm start` runs a real instance instead, which asks you to create the first administrator.
 
 ```bash
 npm run check   # type check, lint, format check and 119 unit tests

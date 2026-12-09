@@ -122,7 +122,7 @@ Instance administrators manage users, instance settings and the audit log, and c
 
 **D24. Operations.** `/healthz` (the process is up) and `/readyz` (database open, migrations applied, worker pool alive). On SIGTERM the server stops accepting connections, lets requests finish within a deadline, then closes the pool and the database. `countersign backup` writes a consistent copy of the database and the files while the server runs; `countersign restore` puts one back.
 
-**D25. Packaging.** A multi-stage `Dockerfile` producing a small image that runs as a non-root user with one volume, `/data`, and a health check. `docker-compose.yml` for a one-command start. `npm run build` produces `dist/` (web assets, server bundle, worker bundle, command-line bundle). `countersign serve` runs a real instance and is the image's command; `npm start` is for trying the demo on your own machine and nothing else.
+**D25. Packaging.** A multi-stage `Dockerfile` producing a small image that runs as a non-root user with one volume, `/data`, and a health check. `docker-compose.yml` for a one-command start. `npm run build` produces `dist/` (web assets, server bundle, worker bundle, command-line bundle). `countersign serve` runs a real instance and is the image's command, and `npm start` builds and runs one from a checkout. Neither ever serves the demo; `npm run demo` does, on this machine only.
 
 **D26. The command line.** `countersign serve | migrate | user | backup | restore` for operators, and `countersign diff | merge | verify-evidence | stamp` for files, which need no server. `diff` prints a readable summary or JSON. Git integration: a diff driver and a merge driver, documented in `docs/git.md`, so `git diff` and `git merge` work on `.xlsx` and `.docx`.
 
