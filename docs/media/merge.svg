@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 548" width="1000" height="548" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">Three-way merge, then a merge that proves itself</title>
+<desc id="d">A base version branches into Main and a draft, which merge. In the example three cells conflict and are decided by a person, and the rest merge automatically. The merged file is written by copying, patching or rebuilding, then parsed again and compared with both sides before Main moves.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#8b95a3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect x="0.5" y="0.5" width="999" height="547" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="28" y="42" font-size="18" font-weight="700" fill="#1f2933">Three-way merge, then a merge that proves itself</text>
+<text x="28" y="65" font-size="13" font-weight="400" fill="#566170">The example is change request 19 in the demo: a lender's term sheet, drafted before Main took a rival quote.</text>
+<rect x="15" y="84" width="596" height="448" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<path d="M92 168 C 181 168, 181 130, 270 130" fill="none" stroke="#1e3a6e" stroke-width="2.5"/>
+<path d="M92 168 C 181 168, 181 206, 270 206" fill="none" stroke="#7c4dd6" stroke-width="2.5"/>
+<path d="M270 130 C 370 130, 370 168, 470 168" fill="none" stroke="#1e3a6e" stroke-width="2.5"/>
+<path d="M270 206 C 370 206, 370 168, 470 168" fill="none" stroke="#7c4dd6" stroke-width="2.5"/>
+<circle cx="92" cy="168" r="8" fill="#566170" stroke="#ffffff" stroke-width="2"/>
+<circle cx="270" cy="130" r="8" fill="#1e3a6e" stroke="#ffffff" stroke-width="2"/>
+<circle cx="270" cy="206" r="8" fill="#7c4dd6" stroke="#ffffff" stroke-width="2"/>
+<circle cx="470" cy="168" r="8" fill="#0f766e" stroke="#ffffff" stroke-width="2"/>
+<text x="92" y="196" font-size="12.5" font-weight="700" fill="#1f2933" text-anchor="middle">Base</text>
+<text x="92" y="212" font-size="11" font-weight="400" fill="#566170" text-anchor="middle">where the draft started</text>
+<text x="270" y="112" font-size="12.5" font-weight="700" fill="#1e3a6e" text-anchor="middle">Main now</text>
+<text x="270" y="232" font-size="12.5" font-weight="700" fill="#7c4dd6" text-anchor="middle">Draft</text>
+<text x="470" y="196" font-size="12.5" font-weight="700" fill="#0f766e" text-anchor="middle">Merged</text>
+<text x="470" y="212" font-size="11" font-weight="400" fill="#566170" text-anchor="middle">3 decided, the rest automatic</text>
+<text x="31" y="262" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">CELL</text>
+<text x="196" y="262" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">BASE</text>
+<text x="292" y="262" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">MAIN</text>
+<text x="388" y="262" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">DRAFT</text>
+<text x="490" y="262" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">RESULT</text>
+<line x1="31" y1="271" x2="595" y2="271" stroke="#d0d7de" stroke-width="1" stroke-linecap="round"/>
+<text x="31" y="296" font-size="12.5" font-weight="600" fill="#1f2933">Interest rate</text>
+<text x="31" y="311" font-size="10.5" font-weight="400" fill="#566170" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">Assumptions!B13</text>
+<text x="196" y="302" font-size="12" font-weight="400" fill="#566170">6.15%</text>
+<text x="292" y="302" font-size="12" font-weight="600" fill="#1e3a6e">6.00%</text>
+<text x="388" y="302" font-size="12" font-weight="600" fill="#7c4dd6">5.95%</text>
+<rect x="490" y="287" width="110" height="22" rx="11" fill="#fbe7a6"/>
+<text x="545" y="301.96" font-size="11" font-weight="600" fill="#7a5c00" text-anchor="middle">a person decides</text>
+<line x1="31" y1="322" x2="595" y2="322" stroke="#e6eaef" stroke-width="1" stroke-linecap="round"/>
+<text x="31" y="338" font-size="12.5" font-weight="600" fill="#1f2933">Loan amount</text>
+<text x="31" y="353" font-size="10.5" font-weight="400" fill="#566170" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">Assumptions!B12</text>
+<text x="196" y="344" font-size="12" font-weight="400" fill="#566170">formula</text>
+<text x="292" y="344" font-size="12" font-weight="600" fill="#1e3a6e">rewritten</text>
+<text x="388" y="344" font-size="12" font-weight="600" fill="#7c4dd6">rewritten</text>
+<rect x="490" y="329" width="110" height="22" rx="11" fill="#fbe7a6"/>
+<text x="545" y="343.96" font-size="11" font-weight="600" fill="#7a5c00" text-anchor="middle">a person decides</text>
+<line x1="31" y1="364" x2="595" y2="364" stroke="#e6eaef" stroke-width="1" stroke-linecap="round"/>
+<text x="31" y="380" font-size="12.5" font-weight="600" fill="#1f2933">Tenant, row 36</text>
+<text x="31" y="395" font-size="10.5" font-weight="400" fill="#566170" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">Rent Roll</text>
+<text x="196" y="386" font-size="12" font-weight="400" fill="#566170">present</text>
+<text x="292" y="386" font-size="12" font-weight="600" fill="#1e3a6e">row deleted</text>
+<text x="388" y="386" font-size="12" font-weight="600" fill="#7c4dd6">row edited</text>
+<rect x="490" y="371" width="110" height="22" rx="11" fill="#fbe7a6"/>
+<text x="545" y="385.96" font-size="11" font-weight="600" fill="#7a5c00" text-anchor="middle">a person decides</text>
+<line x1="31" y1="406" x2="595" y2="406" stroke="#e6eaef" stroke-width="1" stroke-linecap="round"/>
+<text x="31" y="422" font-size="12.5" font-weight="600" fill="#1f2933">126 other cells</text>
+<text x="31" y="437" font-size="10.5" font-weight="400" fill="#566170">changed on Main only</text>
+<text x="196" y="428" font-size="12" font-weight="400" fill="#566170">as they were</text>
+<text x="292" y="428" font-size="12" font-weight="600" fill="#1e3a6e">changed</text>
+<text x="388" y="428" font-size="12" font-weight="600" fill="#7c4dd6">untouched</text>
+<rect x="490" y="413" width="64" height="22" rx="11" fill="#dcf2ef"/>
+<text x="522" y="427.96" font-size="11" font-weight="600" fill="#0f766e" text-anchor="middle">merged</text>
+<line x1="31" y1="448" x2="595" y2="448" stroke="#e6eaef" stroke-width="1" stroke-linecap="round"/>
+<text x="31" y="464" font-size="12.5" font-weight="600" fill="#1f2933">Edit on a sheet</text>
+<text x="31" y="479" font-size="10.5" font-weight="400" fill="#566170">that Main renamed</text>
+<text x="196" y="470" font-size="12" font-weight="400" fill="#566170">as it was</text>
+<text x="292" y="470" font-size="12" font-weight="600" fill="#1e3a6e">renamed</text>
+<text x="388" y="470" font-size="12" font-weight="600" fill="#7c4dd6">edited</text>
+<rect x="490" y="455" width="64" height="22" rx="11" fill="#dcf2ef"/>
+<text x="522" y="469.96" font-size="11" font-weight="600" fill="#0f766e" text-anchor="middle">merged</text>
+<text x="31" y="512" font-size="11.5" font-weight="400" fill="#566170">Conflicts compare formulas, not values: both loan formulas evaluate to $50,700,000.</text>
+<rect x="627" y="84" width="358" height="448" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<text x="643" y="110" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">WRITING THE MERGED FILE</text>
+<rect x="643" y="122" width="326" height="66" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="657" y="145" font-size="13" font-weight="700" fill="#1f2933">1. Copy</text>
+<text x="657" y="163" font-size="11.5" font-weight="400" fill="#566170">Main has not moved: the draft's bytes become</text>
+<text x="657" y="178" font-size="11.5" font-weight="400" fill="#566170">Main, byte for byte.</text>
+<line x1="673" y1="190" x2="673" y2="202" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<text x="683" y="200" font-size="10.5" font-weight="400" fill="#8b95a3">if not</text>
+<rect x="643" y="204" width="326" height="66" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="657" y="227" font-size="13" font-weight="700" fill="#1f2933">2. Patch</text>
+<text x="657" y="245" font-size="11.5" font-weight="400" fill="#566170">Edit Main's own .xlsx package. Charts, pivot</text>
+<text x="657" y="260" font-size="11.5" font-weight="400" fill="#566170">tables and macros are copied untouched.</text>
+<line x1="673" y1="272" x2="673" y2="284" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<text x="683" y="282" font-size="10.5" font-weight="400" fill="#8b95a3">if not</text>
+<rect x="643" y="286" width="326" height="66" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="657" y="309" font-size="13" font-weight="700" fill="#1f2933">3. Rebuild</text>
+<text x="657" y="327" font-size="11.5" font-weight="400" fill="#566170">When the patch writer declines. The request</text>
+<text x="657" y="342" font-size="11.5" font-weight="400" fill="#566170">page says so before anyone merges.</text>
+<line x1="806" y1="354" x2="806" y2="375" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="643" y="378" width="326" height="138" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.5"/>
+<text x="657" y="403" font-size="13.5" font-weight="700" fill="#0f766e">Self-check</text>
+<text x="657" y="423" font-size="11.5" font-weight="400" fill="#566170">Parse the written bytes again. Every change</text>
+<text x="657" y="438" font-size="11.5" font-weight="400" fill="#566170">from Main and from the draft must be there,</text>
+<text x="657" y="453" font-size="11.5" font-weight="400" fill="#566170">and nothing else may differ.</text>
+<rect x="657" y="478" width="128" height="22" rx="11" fill="#dcf2ef"/>
+<text x="721" y="492.96" font-size="11" font-weight="600" fill="#0f766e" text-anchor="middle">clean: Main moves</text>
+<rect x="793" y="478" width="122" height="22" rx="11" fill="#fbe1de"/>
+<text x="854" y="492.96" font-size="11" font-weight="600" fill="#b0332a" text-anchor="middle">residue: refused</text>
+</svg>

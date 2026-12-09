@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 678" width="1000" height="678" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">What is used where</title>
+<desc id="d">A React app in the browser talks JSON to one Node.js process: an Express API, a workflow layer and a model cache on top of a file engine. The workbook engine uses ExcelJS, JSZip, HyperFormula and SSF; the document engine uses JSZip, xmldom and diff. Storage is SQLite and a blob store addressed by SHA-256.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#8b95a3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect x="0.5" y="0.5" width="999" height="677" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="28" y="42" font-size="18" font-weight="700" fill="#1f2933">What is used where</text>
+<text x="28" y="65" font-size="13" font-weight="400" fill="#566170">One Node.js process. The file engine is plain TypeScript that knows nothing about the web or the database.</text>
+<rect x="15" y="84" width="716" height="96" rx="10" fill="#e8eef9"/>
+<text x="31" y="106" font-size="10.5" font-weight="700" fill="#1e3a6e" letter-spacing="0.9">BROWSER</text>
+<rect x="31" y="116" width="684" height="50" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<text x="45" y="146" font-size="14" font-weight="700" fill="#1f2933">React app</text>
+<text x="123" y="146" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">src/web</text>
+<rect x="187" y="130" width="69" height="22" rx="11" fill="#e8eef9"/>
+<text x="221.5" y="144.96" font-size="11" font-weight="600" fill="#1e3a6e" text-anchor="middle">React 19</text>
+<rect x="264" y="130" width="107" height="22" rx="11" fill="#e8eef9"/>
+<text x="317.5" y="144.96" font-size="11" font-weight="600" fill="#1e3a6e" text-anchor="middle">React Router 7</text>
+<rect x="379" y="130" width="56" height="22" rx="11" fill="#e8eef9"/>
+<text x="407" y="144.96" font-size="11" font-weight="600" fill="#1e3a6e" text-anchor="middle">Vite 8</text>
+<text x="701" y="146" font-size="11.5" font-weight="400" fill="#566170" text-anchor="end">renders the engine’s models directly</text>
+<line x1="373" y1="182" x2="373" y2="205" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<text x="385" y="198" font-size="11" font-weight="400" fill="#566170">JSON over HTTP, /api</text>
+<rect x="15" y="208" width="716" height="330" rx="10" fill="#eef1f4"/>
+<text x="31" y="230" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">NODE.JS 22 PROCESS</text>
+<rect x="31" y="240" width="218" height="114" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<text x="45" y="265" font-size="14" font-weight="700" fill="#1f2933">API</text>
+<text x="45" y="282" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">src/server/api</text>
+<text x="45" y="303" font-size="11.5" font-weight="400" fill="#566170">Express 5 routes, one module</text>
+<text x="45" y="318.5" font-size="11.5" font-weight="400" fill="#566170">per record. Every input goes</text>
+<text x="45" y="334" font-size="11.5" font-weight="400" fill="#566170">through a checked reader.</text>
+<rect x="264" y="240" width="218" height="114" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<text x="278" y="265" font-size="14" font-weight="700" fill="#1f2933">Workflow</text>
+<text x="278" y="282" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">src/server/workflow</text>
+<text x="278" y="303" font-size="11.5" font-weight="400" fill="#566170">The rules: drafts, reviews,</text>
+<text x="278" y="318.5" font-size="11.5" font-weight="400" fill="#566170">what blocks a merge, history,</text>
+<text x="278" y="334" font-size="11.5" font-weight="400" fill="#566170">copies that come back.</text>
+<rect x="497" y="240" width="218" height="114" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<text x="511" y="265" font-size="14" font-weight="700" fill="#1f2933">Model cache</text>
+<text x="511" y="282" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">workflow/model-cache.ts</text>
+<text x="511" y="303" font-size="11.5" font-weight="400" fill="#566170">Parsed models, diffs and</text>
+<text x="511" y="318.5" font-size="11.5" font-weight="400" fill="#566170">merges, keyed by content hash,</text>
+<text x="511" y="334" font-size="11.5" font-weight="400" fill="#566170">so an entry is never stale.</text>
+<line x1="250" y1="297" x2="262" y2="297" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<line x1="483" y1="297" x2="495" y2="297" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<line x1="373" y1="356" x2="373" y2="367" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="31" y="370" width="684" height="152" rx="9" fill="#ffffff" stroke="#0f766e" stroke-width="1.5"/>
+<text x="45" y="396" font-size="14" font-weight="700" fill="#0f766e">File engine</text>
+<text x="131" y="396" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">src/engine</text>
+<text x="701" y="396" font-size="11.5" font-weight="400" fill="#566170" text-anchor="end">imports neither the server nor the web app</text>
+<text x="45" y="422" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">WORKBOOKS</text>
+<text x="131" y="422" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/</text>
+<rect x="45" y="430" width="158" height="22" rx="11" fill="#e7defc"/>
+<text x="124" y="444.96" font-size="11" font-weight="600" fill="#4b2a9c" text-anchor="middle">ExcelJS: read, rebuild</text>
+<rect x="211" y="430" width="171" height="22" rx="11" fill="#e7defc"/>
+<text x="296.5" y="444.96" font-size="11" font-weight="600" fill="#4b2a9c" text-anchor="middle">JSZip: patch the package</text>
+<rect x="390" y="430" width="178" height="22" rx="11" fill="#e7defc"/>
+<text x="479" y="444.96" font-size="11" font-weight="600" fill="#4b2a9c" text-anchor="middle">HyperFormula: recalculate</text>
+<rect x="576" y="430" width="126" height="22" rx="11" fill="#e7defc"/>
+<text x="639" y="444.96" font-size="11" font-weight="600" fill="#4b2a9c" text-anchor="middle">SSF: display text</text>
+<text x="45" y="478" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">DOCUMENTS</text>
+<text x="131" y="478" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">docx/</text>
+<rect x="45" y="486" width="171" height="22" rx="11" fill="#dff3e4"/>
+<text x="130.5" y="500.96" font-size="11" font-weight="600" fill="#1d6b35" text-anchor="middle">JSZip + xmldom: Word XML</text>
+<rect x="224" y="486" width="171" height="22" rx="11" fill="#dff3e4"/>
+<text x="309.5" y="500.96" font-size="11" font-weight="600" fill="#1d6b35" text-anchor="middle">diff: word-level redline</text>
+<text x="701" y="501" font-size="11.5" font-weight="400" fill="#566170" text-anchor="end">alignment, merge, tracing: own code</text>
+<line x1="373" y1="540" x2="373" y2="563" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="15" y="566" width="716" height="96" rx="10" fill="#e8eef9"/>
+<rect x="31" y="578" width="334.5" height="72" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<text x="45" y="603" font-size="14" font-weight="700" fill="#1f2933">SQLite</text>
+<text x="351.5" y="603" font-size="10.5" font-weight="400" fill="#0f766e" text-anchor="end" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">node:sqlite</text>
+<text x="45" y="624" font-size="11.5" font-weight="400" fill="#566170">Records, reviews and the event log. Built into Node:</text>
+<text x="45" y="639.5" font-size="11.5" font-weight="400" fill="#566170">no native module.</text>
+<rect x="380.5" y="578" width="334.5" height="72" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<text x="394.5" y="603" font-size="14" font-weight="700" fill="#1f2933">Blob store</text>
+<text x="701" y="603" font-size="10.5" font-weight="400" fill="#0f766e" text-anchor="end" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">SHA-256</text>
+<text x="394.5" y="624" font-size="11.5" font-weight="400" fill="#566170">File contents by the hash of their bytes: versions</text>
+<text x="394.5" y="639.5" font-size="11.5" font-weight="400" fill="#566170">cannot change.</text>
+<rect x="747" y="84" width="238" height="578" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<text x="763" y="110" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">KEPT HONEST BY</text>
+<circle cx="769" cy="138" r="4" fill="#0f766e"/>
+<text x="783" y="142" font-size="13" font-weight="700" fill="#1f2933">TypeScript 7</text>
+<text x="783" y="160" font-size="11.5" font-weight="400" fill="#566170">strict, no any, no non-null</text>
+<text x="783" y="175" font-size="11.5" font-weight="400" fill="#566170">assertions</text>
+<line x1="763" y1="210" x2="969" y2="210" stroke="#e6eaef" stroke-width="1" stroke-linecap="round"/>
+<circle cx="769" cy="240" r="4" fill="#0f766e"/>
+<text x="783" y="244" font-size="13" font-weight="700" fill="#1f2933">Vitest</text>
+<text x="783" y="262" font-size="11.5" font-weight="400" fill="#566170">119 unit and integration tests</text>
+<line x1="763" y1="312" x2="969" y2="312" stroke="#e6eaef" stroke-width="1" stroke-linecap="round"/>
+<circle cx="769" cy="342" r="4" fill="#0f766e"/>
+<text x="783" y="346" font-size="13" font-weight="700" fill="#1f2933">puppeteer-core</text>
+<text x="783" y="364" font-size="11.5" font-weight="400" fill="#566170">83 checks of the whole</text>
+<text x="783" y="379" font-size="11.5" font-weight="400" fill="#566170">workflow in Chrome</text>
+<line x1="763" y1="414" x2="969" y2="414" stroke="#e6eaef" stroke-width="1" stroke-linecap="round"/>
+<circle cx="769" cy="444" r="4" fill="#0f766e"/>
+<text x="783" y="448" font-size="13" font-weight="700" fill="#1f2933">oxlint</text>
+<text x="783" y="466" font-size="11.5" font-weight="400" fill="#566170">warnings fail</text>
+<line x1="763" y1="516" x2="969" y2="516" stroke="#e6eaef" stroke-width="1" stroke-linecap="round"/>
+<circle cx="769" cy="546" r="4" fill="#0f766e"/>
+<text x="783" y="550" font-size="13" font-weight="700" fill="#1f2933">Prettier</text>
+<text x="783" y="568" font-size="11.5" font-weight="400" fill="#566170">one config for the repository</text>
+</svg>

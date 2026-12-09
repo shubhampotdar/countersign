@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 520" width="1000" height="520" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+<title id="t">From two files to a merge that has been checked</title>
+<desc id="d">Ten steps. Comparing two versions: parse, align, rewrite formulas, classify, group into runs, trace outputs. After review, merging: three-way merge, recalculate, write, self-check.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#8b95a3" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect x="0.5" y="0.5" width="999" height="519" rx="12" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="28" y="42" font-size="18" font-weight="700" fill="#1f2933">From two files to a merge that has been checked</text>
+<text x="28" y="65" font-size="13" font-weight="400" fill="#566170">Each step is a module in poc/src/engine. The numbers are the order they run in.</text>
+<text x="16" y="98" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">COMPARE TWO VERSIONS</text>
+<rect x="15" y="108" width="150" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="37" cy="132" r="11.5" fill="#1e3a6e"/>
+<text x="37" y="136" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="56" y="137" font-size="14" font-weight="700" fill="#1f2933">Parse</text>
+<text x="28" y="163" font-size="11.5" font-weight="400" fill="#566170">Read the file into a</text>
+<text x="28" y="179" font-size="11.5" font-weight="400" fill="#566170">plain model of cells</text>
+<text x="28" y="195" font-size="11.5" font-weight="400" fill="#566170">or paragraphs.</text>
+<text x="28" y="237" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/parse.ts</text>
+<line x1="166" y1="132" x2="177" y2="132" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="179" y="108" width="150" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="201" cy="132" r="11.5" fill="#1e3a6e"/>
+<text x="201" y="136" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="220" y="137" font-size="14" font-weight="700" fill="#1f2933">Align</text>
+<text x="192" y="163" font-size="11.5" font-weight="400" fill="#566170">Pair rows and</text>
+<text x="192" y="179" font-size="11.5" font-weight="400" fill="#566170">columns: exact</text>
+<text x="192" y="195" font-size="11.5" font-weight="400" fill="#566170">anchors first, then</text>
+<text x="192" y="211" font-size="11.5" font-weight="400" fill="#566170">similarity.</text>
+<text x="192" y="237" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">common/align.ts</text>
+<line x1="330" y1="132" x2="341" y2="132" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="343" y="108" width="150" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="365" cy="132" r="11.5" fill="#1e3a6e"/>
+<text x="365" y="136" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="384" y="137" font-size="14" font-weight="700" fill="#1f2933">Rewrite</text>
+<text x="356" y="163" font-size="11.5" font-weight="400" fill="#566170">Shift old formulas</text>
+<text x="356" y="179" font-size="11.5" font-weight="400" fill="#566170">the way Excel does</text>
+<text x="356" y="195" font-size="11.5" font-weight="400" fill="#566170">when rows move.</text>
+<text x="356" y="237" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/formula.ts</text>
+<line x1="494" y1="132" x2="505" y2="132" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="507" y="108" width="150" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="529" cy="132" r="11.5" fill="#1e3a6e"/>
+<text x="529" y="136" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="548" y="137" font-size="14" font-weight="700" fill="#1f2933">Classify</text>
+<text x="520" y="163" font-size="11.5" font-weight="400" fill="#566170">Each cell: input,</text>
+<text x="520" y="179" font-size="11.5" font-weight="400" fill="#566170">formula,</text>
+<text x="520" y="195" font-size="11.5" font-weight="400" fill="#566170">recalculated or</text>
+<text x="520" y="211" font-size="11.5" font-weight="400" fill="#566170">formatting.</text>
+<text x="520" y="237" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/classify.ts</text>
+<line x1="658" y1="132" x2="669" y2="132" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="671" y="108" width="150" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="693" cy="132" r="11.5" fill="#1e3a6e"/>
+<text x="693" y="136" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="712" y="137" font-size="14" font-weight="700" fill="#1f2933">Group</text>
+<text x="684" y="163" font-size="11.5" font-weight="400" fill="#566170">Fold neighbours with</text>
+<text x="684" y="179" font-size="11.5" font-weight="400" fill="#566170">the same change into</text>
+<text x="684" y="195" font-size="11.5" font-weight="400" fill="#566170">one entry.</text>
+<text x="684" y="237" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/runs.ts</text>
+<line x1="822" y1="132" x2="833" y2="132" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="835" y="108" width="150" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="857" cy="132" r="11.5" fill="#1e3a6e"/>
+<text x="857" y="136" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="876" y="137" font-size="14" font-weight="700" fill="#1f2933">Trace</text>
+<text x="848" y="163" font-size="11.5" font-weight="400" fill="#566170">Walk references back</text>
+<text x="848" y="179" font-size="11.5" font-weight="400" fill="#566170">from each key output</text>
+<text x="848" y="195" font-size="11.5" font-weight="400" fill="#566170">to its drivers.</text>
+<text x="848" y="237" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/trace.ts</text>
+<line x1="500" y1="252" x2="500" y2="269" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="15" y="272" width="970" height="36" rx="18" fill="#e8eef9"/>
+<text x="500" y="295" font-size="12.5" font-weight="600" fill="#1e3a6e" text-anchor="middle">Review happens on the result: comments on a cell, approvals bound to the file's SHA-256, checks, the impact rule</text>
+<line x1="500" y1="310" x2="500" y2="345" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<text x="16" y="338" font-size="10.5" font-weight="700" fill="#566170" letter-spacing="0.9">MERGE INTO MAIN</text>
+<rect x="15" y="348" width="232" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="37" cy="372" r="11.5" fill="#1e3a6e"/>
+<text x="37" y="376" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<text x="56" y="377" font-size="14" font-weight="700" fill="#1f2933">Three-way merge</text>
+<text x="28" y="403" font-size="11.5" font-weight="400" fill="#566170">Diff base to Main and base to</text>
+<text x="28" y="419" font-size="11.5" font-weight="400" fill="#566170">draft, then combine: sheets, rows</text>
+<text x="28" y="435" font-size="11.5" font-weight="400" fill="#566170">and columns, cells. Collisions go</text>
+<text x="28" y="451" font-size="11.5" font-weight="400" fill="#566170">to a person.</text>
+<text x="28" y="477" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/merge.ts</text>
+<line x1="248" y1="372" x2="259" y2="372" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="261" y="348" width="232" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="283" cy="372" r="11.5" fill="#1e3a6e"/>
+<text x="283" y="376" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<text x="302" y="377" font-size="14" font-weight="700" fill="#1f2933">Recalculate</text>
+<text x="274" y="403" font-size="11.5" font-weight="400" fill="#566170">Recompute every formula with</text>
+<text x="274" y="419" font-size="11.5" font-weight="400" fill="#566170">HyperFormula: a merge can hold</text>
+<text x="274" y="435" font-size="11.5" font-weight="400" fill="#566170">inputs neither side calculated.</text>
+<text x="274" y="477" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/recalc.ts</text>
+<line x1="494" y1="372" x2="505" y2="372" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="507" y="348" width="232" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="529" cy="372" r="11.5" fill="#1e3a6e"/>
+<text x="529" y="376" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<text x="548" y="377" font-size="14" font-weight="700" fill="#1f2933">Write</text>
+<text x="520" y="403" font-size="11.5" font-weight="400" fill="#566170">Copy the draft if Main has not</text>
+<text x="520" y="419" font-size="11.5" font-weight="400" fill="#566170">moved. Otherwise patch Main's own</text>
+<text x="520" y="435" font-size="11.5" font-weight="400" fill="#566170">package in place, or rebuild.</text>
+<text x="520" y="477" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/patch.ts</text>
+<line x1="740" y1="372" x2="751" y2="372" stroke="#8b95a3" stroke-width="1.5" marker-end="url(#arrow)" stroke-linecap="round"/>
+<rect x="753" y="348" width="232" height="142" rx="9" fill="#ffffff" stroke="#d0d7de" stroke-width="1"/>
+<circle cx="775" cy="372" r="11.5" fill="#1e3a6e"/>
+<text x="775" y="376" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
+<text x="794" y="377" font-size="14" font-weight="700" fill="#1f2933">Self-check</text>
+<text x="766" y="403" font-size="11.5" font-weight="400" fill="#566170">Parse the written bytes and diff</text>
+<text x="766" y="419" font-size="11.5" font-weight="400" fill="#566170">them against both sides. Anything</text>
+<text x="766" y="435" font-size="11.5" font-weight="400" fill="#566170">lost or invented refuses the</text>
+<text x="766" y="451" font-size="11.5" font-weight="400" fill="#566170">merge.</text>
+<text x="766" y="477" font-size="10.5" font-weight="400" fill="#0f766e" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace">xlsx/selfcheck.ts</text>
+</svg>
