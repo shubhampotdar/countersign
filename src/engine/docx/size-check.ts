@@ -1,19 +1,31 @@
 /**
- * Counting a document's paragraphs before its XML is parsed into a tree, whose
- * memory grows with every paragraph. Paragraphs in tables are counted too.
+ * Counting a document's main part, in the engine's one scan of its XML
+ * (`common/xml-scan.ts`), before the document reader parses it into a tree.
+ * The tree costs memory for every element, whatever its name or prefix, so
+ * every element counts towards `documentElements`; paragraphs (`p` under any
+ * prefix, those in tables included) also count towards `paragraphs`.
  */
-import type { EntryVisitor } from '../common/archive';
+import type { ScanProfile } from '../common/archive';
 import { checkLimit, type Limits } from '../common/limits';
-import { countElements } from '../common/xml';
+import type { XmlHandler } from '../common/xml-scan';
 
 /** The main part of a Word document. */
 export const DOCUMENT_PART = 'word/document.xml';
 
-/** A visitor for `checkArchive` that enforces the paragraph limit. */
-export function documentSizeCheck(limits: Limits): EntryVisitor {
-  return (name, content) => {
-    if (name !== DOCUMENT_PART) return;
-    // the markup counted is ASCII, which this decoding keeps whatever the text around it
-    checkLimit(limits, 'paragraphs', countElements(content.toString('latin1'), 'w:p'));
+/** The scan profile that enforces the document limits. */
+export function documentSizeCheck(limits: Limits): ScanProfile {
+  let paragraphs = 0;
+  const paragraphCount: XmlHandler = {
+    names: new Set(['p']),
+    open() {
+      checkLimit(limits, 'paragraphs', ++paragraphs);
+      return undefined;
+    },
+  };
+  return {
+    handlerFor: (name) => (name === DOCUMENT_PART ? paragraphCount : undefined),
+    scanned(name, elements) {
+      if (name === DOCUMENT_PART) checkLimit(limits, 'documentElements', elements);
+    },
   };
 }

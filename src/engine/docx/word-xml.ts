@@ -25,6 +25,11 @@ export function childNamed(element: Element | undefined, name: string): Element 
   return childElements(element).find((child) => child.nodeName === name);
 }
 
+/** The child elements with this (prefixed) name. */
+export function childrenNamed(element: Element, name: string): Element[] {
+  return childElements(element).filter((child) => child.nodeName === name);
+}
+
 /** A new element in the WordprocessingML namespace, e.g. `wordElement(doc, 'r')` for <w:r>. */
 export function wordElement(doc: Document, localName: string): Element {
   return doc.createElement(`w:${localName}`);

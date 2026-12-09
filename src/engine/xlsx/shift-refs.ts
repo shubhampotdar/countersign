@@ -4,6 +4,7 @@
  * data validation, hyperlinks and the autofilter in the sheet itself; drawing
  * anchors; chart series and defined names that point at the sheet.
  */
+import { must } from '../common/must';
 import { escapeXml, unescapeXml } from '../common/xml';
 import type { AxisMap } from './formula';
 
@@ -67,19 +68,29 @@ export function shiftSheetRanges(xml: string, sheet: string, shift: ShiftRefs): 
   return out;
 }
 
+/** A corner of a picture or chart: its cell (0-based) and offset into the cell. */
+const ANCHOR_CORNER = /<xdr:(from|to)>([\s\S]*?)<\/xdr:\1>/g;
+const ANCHOR_ROW = /<xdr:row>(\d+)<\/xdr:row>/;
+const ANCHOR_ROW_OFFSET = /<xdr:rowOff>-?\d+<\/xdr:rowOff>/;
+
 /**
- * Move the row anchors of pictures and charts in a drawing part. Anchors are
- * 0-based; an anchor on a deleted row keeps its number.
+ * Move the row anchors of pictures and charts in a drawing part, as Excel
+ * does: a corner follows its row, and a corner on a deleted row moves to the
+ * top of the first row after it that survives, so a picture over deleted rows
+ * shrinks rather than covering rows it did not cover.
  */
 export function shiftDrawingAnchors(xml: string, rows: AxisMap): string {
-  return xml.replace(
-    /(<xdr:(?:from|to)>[\s\S]*?<xdr:row>)(\d+)(<\/xdr:row>)/g,
-    (_match, before: string, anchor: string, after: string) => {
-      const row = Number(anchor) + 1;
-      const moved = rows.get(row) ?? row;
-      return `${before}${moved - 1}${after}`;
-    },
-  );
+  return xml.replace(ANCHOR_CORNER, (corner: string, _tag: string, inner: string) => {
+    const anchor = ANCHOR_ROW.exec(inner);
+    if (!anchor) return corner;
+    const row = Number(anchor[1]) + 1;
+    const kept = rows.get(row);
+    // rows after the last change always survive, so the search ends
+    const moved = kept ?? must(rows.rangeStart(row, Number.MAX_SAFE_INTEGER), 'a row survives');
+    let shifted = corner.replace(ANCHOR_ROW, `<xdr:row>${moved - 1}</xdr:row>`);
+    if (kept === null) shifted = shifted.replace(ANCHOR_ROW_OFFSET, '<xdr:rowOff>0</xdr:rowOff>');
+    return shifted;
+  });
 }
 
 /** Shift the series references (<c:f>) of a chart part. */

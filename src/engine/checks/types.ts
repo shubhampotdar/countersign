@@ -1,8 +1,7 @@
 /**
  * Checks: small deterministic rules that run on every new version of a change
  * request, like CI on a pull request. They only see parsed models and the diff,
- * never the network, so the same code can run in-process or on a remote VM
- * (see server/checks/BoatDevCheckRunner.ts).
+ * never the network or the file system, so they run wherever the engine runs.
  */
 import type { FileKind } from '../types';
 

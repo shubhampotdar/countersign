@@ -6,7 +6,9 @@
  */
 import type JSZip from 'jszip';
 import type { Document, Element } from '@xmldom/xmldom';
+import { InvalidEditError } from '../common/errors';
 import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
+import { plural } from '../common/text';
 import type { DocOrigin } from './merge';
 import { bodyBlocks, loadDocx } from './parse';
 import { childElements, cloneElement, firstRunProperties, serialize, textRun } from './word-xml';
@@ -58,6 +60,22 @@ export interface ParagraphEdit {
   op?: 'replace' | 'insertAfter' | 'delete';
 }
 
+/** Refuse an edit naming a paragraph the document does not have, or one that is a table. */
+function checkParagraphEdit(edit: ParagraphEdit, elements: Element[]): void {
+  const verb = { replace: 'change', insertAfter: 'insert after', delete: 'delete' }[
+    edit.op ?? 'replace'
+  ];
+  const paragraph = (edit.index + 1).toLocaleString('en-US');
+  const refuse = (why: string): InvalidEditError =>
+    new InvalidEditError(`Cannot ${verb} paragraph ${paragraph}: ${why}.`);
+  if (!Number.isInteger(edit.index)) throw refuse('a paragraph number is a whole number');
+  const element = elements[edit.index];
+  if (edit.index < 0 || !element)
+    throw refuse(`the document has ${plural(elements.length, 'paragraph')}`);
+  if (edit.op !== 'delete' && element.nodeName !== 'w:p')
+    throw refuse('it is a table, and only the wording of paragraphs can be edited here');
+}
+
 /** In-browser edits: change paragraph wording in place, keeping formatting. */
 export async function applyParagraphEdits(
   buf: Buffer,
@@ -66,18 +84,16 @@ export async function applyParagraphEdits(
 ): Promise<Buffer> {
   const docx = await loadDocx(buf, limitsOf(options));
   const elements = bodyBlocks(docx.body);
+  for (const edit of edits) checkParagraphEdit(edit, elements);
   // apply from the bottom so indices stay valid
   const bottomUp = [...edits];
   bottomUp.sort((x, y) => y.index - x.index);
   for (const edit of bottomUp) {
     const element = elements[edit.index];
-    if (!element) throw new Error(`No paragraph ${edit.index + 1}`);
     if (edit.op === 'delete') {
       docx.body.removeChild(element);
       continue;
     }
-    if (element.nodeName !== 'w:p')
-      throw new Error('Only paragraphs can be edited in the browser (not tables).');
     if (edit.op === 'insertAfter') {
       const copy = cloneElement(element);
       setParagraphText(docx.doc, copy, edit.text);

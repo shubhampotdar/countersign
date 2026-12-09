@@ -7,11 +7,7 @@
  *   - compare formulas independent of where they sit (relative signature),
  *   - compare formula "shapes" for alignment.
  */
-import { colToLetters, lettersToCol, quoteSheetName } from './a1';
-
-/** Excel's sheet size limits. */
-const MAX_ROW = 1_048_576;
-const MAX_COL = 16_384;
+import { colToLetters, lettersToCol, MAX_COL, MAX_ROW, quoteSheetName } from './a1';
 
 export interface RefToken {
   start: number;

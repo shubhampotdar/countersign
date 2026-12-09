@@ -8,6 +8,7 @@ import { typedText } from '../common/conflicts';
 import { must } from '../common/must';
 import type { MergeConflict, SelfCheckResult } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
+import { sideLayout, signature, type SideLayout } from './merge';
 import type { DocModel } from './parse';
 
 /** Messages quote at most this many characters of a paragraph. */
@@ -24,8 +25,8 @@ interface Decisions {
   decided: Set<number>;
   /** paragraphs decided to be deleted */
   deleted: Set<number>;
-  /** wording typed by a person, normalised */
-  typed: Set<string>;
+  /** starting-point paragraph -> wording typed by a person, normalised */
+  typed: Map<number, string>;
 }
 
 function decisionsOf(conflicts: MergeConflict[]): Decisions {
@@ -33,7 +34,7 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     count: 0,
     decided: new Set(),
     deleted: new Set(),
-    typed: new Set(),
+    typed: new Map(),
   };
   for (const conflict of conflicts) {
     if (conflict.resolution === undefined) continue;
@@ -43,7 +44,7 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     decisions.decided.add(index);
     if (conflict.resolution === 'delete') decisions.deleted.add(index);
     const typed = typedText(conflict.resolution);
-    if (typed !== undefined) decisions.typed.add(normText(typed));
+    if (typed !== undefined) decisions.typed.set(index, normText(typed));
   }
   return decisions;
 }
@@ -60,6 +61,78 @@ interface SideCheckInput {
   otherName: string;
 }
 
+/** Strings counted with repetition: texts that may each explain one paragraph. */
+class TextPool {
+  private readonly counts = new Map<string, number>();
+
+  add(text: string): void {
+    this.counts.set(text, (this.counts.get(text) ?? 0) + 1);
+  }
+
+  /** Use up one copy of `text`; false when none is left. */
+  take(text: string): boolean {
+    const count = this.counts.get(text) ?? 0;
+    if (!count) return false;
+    this.counts.set(text, count - 1);
+    return true;
+  }
+}
+
+/**
+ * What one side's changes explain about the merged document, each tied to a
+ * paragraph of the starting point, so a change or a decision about one
+ * paragraph never excuses a difference in another.
+ */
+interface SideChanges {
+  /** starting-point paragraph -> the side's new wording, for paragraphs it edited */
+  edited: Map<number, string>;
+  /** starting-point paragraphs the side deleted */
+  deleted: Set<number>;
+  /** wording the merged document may contain as new paragraphs, one each */
+  insertions: TextPool;
+}
+
+/**
+ * The side's changes. The paragraphs it inserted count once each, except one
+ * the other side inserted at the same place too: the merge writes that once,
+ * and the other side's document already has it. A paragraph the other side
+ * deleted and a person kept, as the side's version or as typed text, arrives
+ * as a new paragraph too.
+ */
+function sideChanges(
+  input: SideCheckInput,
+  layouts: { side: SideLayout; other: SideLayout },
+  decisions: Decisions,
+): SideChanges {
+  const { base, side, other } = input;
+  const changes: SideChanges = {
+    edited: new Map(),
+    deleted: new Set(),
+    insertions: new TextPool(),
+  };
+  for (const [gap, indices] of layouts.side.insertedBefore) {
+    const twins = new TextPool();
+    for (const index of layouts.other.insertedBefore.get(gap) ?? [])
+      twins.add(signature(other.blocks[index]));
+    for (const index of indices)
+      if (!twins.take(signature(side.blocks[index])))
+        changes.insertions.add(normText(side.blocks[index].text));
+  }
+  layouts.side.indexOf.forEach((sideIndex, baseIndex) => {
+    if (sideIndex < 0) {
+      changes.deleted.add(baseIndex);
+      return;
+    }
+    const text = normText(side.blocks[sideIndex].text);
+    if (signature(side.blocks[sideIndex]) !== signature(base.blocks[baseIndex]))
+      changes.edited.set(baseIndex, text);
+    const deletedByOther = layouts.other.indexOf[baseIndex] < 0;
+    if (decisions.decided.has(baseIndex) && deletedByOther && !decisions.deleted.has(baseIndex))
+      changes.insertions.add(decisions.typed.get(baseIndex) ?? text);
+  });
+  return changes;
+}
+
 /**
  * Check one side's changes against the merged document; returns how many of
  * them were confirmed and adds a message to `residue` for each problem.
@@ -72,14 +145,11 @@ function checkSide(
 ): number {
   const { base, side, other, merged, sideName, otherName } = input;
   let confirmed = 0;
-  const sideDiff = diffDocs(base, side);
-  const expected = new Set<string>();
-  for (const block of sideDiff.blocks) {
+  for (const block of diffDocs(base, side).blocks) {
     if (block.status !== 'modified' && block.status !== 'inserted') continue;
     const text = normText(
       side.blocks[must(block.newIndex, 'new index of a changed paragraph')].text,
     );
-    expected.add(text);
     if (block.status === 'modified' && decisions.decided.has(must(block.oldIndex, 'old index')))
       continue;
     if (!text) continue;
@@ -89,43 +159,46 @@ function checkSide(
     }
     confirmed++;
   }
-  const deletedBySide = new Set(
-    sideDiff.blocks
-      .filter((block) => block.status === 'deleted')
-      .map((block) => must(block.oldIndex, 'old index of a deleted paragraph')),
-  );
+
+  const layouts = {
+    side: sideLayout(alignBlocks(base, side), base.blocks.length),
+    other: sideLayout(alignBlocks(base, other), base.blocks.length),
+  };
   const otherToBase = new Map<number, number>();
-  for (const pair of alignBlocks(base, other))
-    if (pair.a !== null && pair.b !== null) otherToBase.set(pair.b, pair.a);
-  const keptByDecision = [...decisions.decided].some((index) => !decisions.deleted.has(index));
+  layouts.other.indexOf.forEach((otherIndex, baseIndex) => {
+    if (otherIndex >= 0) otherToBase.set(otherIndex, baseIndex);
+  });
+  const changes = sideChanges(input, layouts, decisions);
+  /** Whether removing the other side's paragraph is the side's deletion or a person's decision. */
+  const removalExplained = (baseIndex: number | undefined): boolean =>
+    baseIndex !== undefined && (changes.deleted.has(baseIndex) || decisions.decided.has(baseIndex));
+
   for (const block of diffDocs(other, merged).blocks) {
-    if (block.status === 'modified' || block.status === 'inserted') {
-      const text = normText(merged.blocks[must(block.newIndex, 'new index')].text);
-      if (!text || expected.has(text) || decisions.typed.has(text)) continue;
-      // a paragraph the other side deleted but a person decided to keep
-      if (keptByDecision && side.blocks.some((sideBlock) => normText(sideBlock.text) === text))
-        continue;
-      residue.push(`Unexplained paragraph (compared with ${otherName}): “${quote(text)}”.`);
-    } else if (block.status === 'deleted') {
-      const otherIndex = must(block.oldIndex, 'old index of a deleted paragraph');
-      const text = normText(other.blocks[otherIndex].text);
-      if (!text) continue;
-      const baseIndex = otherToBase.get(otherIndex);
-      if (baseIndex === undefined) {
-        residue.push(
-          `${otherName}’s new paragraph “${quote(text)}” is missing from the merged document.`,
-        );
-        continue;
-      }
-      const explained =
-        deletedBySide.has(baseIndex) ||
-        decisions.deleted.has(baseIndex) ||
-        decisions.decided.has(baseIndex);
-      if (!explained)
-        residue.push(
-          `Paragraph “${quote(text)}” disappeared although ${sideName.toLowerCase()} did not delete it.`,
-        );
+    if (block.status === 'same') continue;
+    const otherIndex = block.oldIndex;
+    const baseIndex = otherIndex === null ? undefined : otherToBase.get(otherIndex);
+    if (block.status === 'deleted') {
+      const text = normText(other.blocks[must(otherIndex, 'old index')].text);
+      if (!text || removalExplained(baseIndex)) continue;
+      residue.push(
+        baseIndex === undefined
+          ? `${otherName}’s new paragraph “${quote(text)}” is missing from the merged document.`
+          : `Paragraph “${quote(text)}” disappeared although ${sideName.toLowerCase()} did not delete it.`,
+      );
+      continue;
     }
+    const text = normText(merged.blocks[must(block.newIndex, 'new index')].text);
+    if (!text) continue;
+    if (block.status === 'modified') {
+      // the side's own edit of this very paragraph, or a person's decision about it
+      const sameParagraph =
+        baseIndex !== undefined &&
+        (decisions.decided.has(baseIndex) || changes.edited.get(baseIndex) === text);
+      if (sameParagraph) continue;
+      // otherwise the paragraph was replaced: one removed, another put in its place
+      if (removalExplained(baseIndex) && changes.insertions.take(text)) continue;
+    } else if (changes.insertions.take(text)) continue;
+    residue.push(`Unexplained paragraph (compared with ${otherName}): “${quote(text)}”.`);
   }
   return confirmed;
 }

@@ -4,9 +4,10 @@
  * each worksheet.
  */
 import type JSZip from 'jszip';
-import { openArchive } from '../common/archive';
+import { Package, readPackage } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { attributesOf, unescapeXml } from '../common/xml';
+import { workbookSizeCheck } from './size-check';
 
 export interface XlsxPackage {
   zip: JSZip;
@@ -76,9 +77,18 @@ export async function partText(zip: JSZip, path: string): Promise<string> {
   return file.async('string');
 }
 
-/** Read the package layout; null when it is not a workbook whose sheets are all worksheets. */
-export async function openPackage(buffer: Buffer, limits: Limits): Promise<XlsxPackage | null> {
-  const zip = await openArchive(buffer, limits);
+/**
+ * Read the package layout, from a verified package or from bytes read here
+ * with the workbook limits; null when it is not a workbook whose sheets are
+ * all worksheets.
+ */
+export async function openPackage(
+  source: Buffer | Package,
+  limits: Limits,
+): Promise<XlsxPackage | null> {
+  const pkg =
+    source instanceof Package ? source : readPackage(source, limits, workbookSizeCheck(limits));
+  const zip = pkg.jszip();
   const contentTypes = await zip.file('[Content_Types].xml')?.async('string');
   if (!contentTypes) return null;
   const rootRels = await zip.file('_rels/.rels')?.async('string');

@@ -2,9 +2,12 @@
  * Reading the directory of a zip archive: what each entry is called, how big
  * it says it is, how it is compressed and where its bytes are. Only the zip
  * that Office writes is accepted (one disk, no ZIP64, stored or deflated
- * entries, no encryption), and anything inconsistent is refused, because two
- * programs that resolve an inconsistency differently would read two different
- * files from the same bytes.
+ * entries, no encryption), and anything inconsistent is refused: the
+ * directory must sit exactly where its end record says and hold exactly the
+ * records it counts, every name must be spelled one way only, and every local
+ * header must agree with the directory. This is the only reader of an
+ * uploaded archive; no other program is ever given its bytes (see
+ * `archive.ts`), so nothing else could resolve an inconsistency differently.
  */
 import { InvalidFileError } from './errors';
 
@@ -20,6 +23,8 @@ export interface ZipEntry {
   /** where its (compressed) bytes start and end */
   dataStart: number;
   dataEnd: number;
+  /** its modification time and date, as MS-DOS packs them (date in the high half) */
+  modified: number;
 }
 
 /** Where the central directory is, from the end-of-directory record. */
@@ -45,10 +50,12 @@ const MAX_COMMENT_SIZE = 0xffff;
 const ZIP64_16 = 0xffff;
 const ZIP64_32 = 0xffffffff;
 const FLAG_ENCRYPTED = 0x0001;
+const FLAG_DATA_DESCRIPTOR = 0x0008;
 const FLAG_STRONG_ENCRYPTION = 0x0040;
 const FLAG_UTF8_NAME = 0x0800;
 /** Info-ZIP's extra field carrying a second, Unicode, name for the entry. */
 const UNICODE_PATH_FIELD = 0x7075;
+const ASCII_LIMIT = 0x7f;
 /** The first bytes of an OLE compound file: .xls, .doc, and every password-protected Office file. */
 const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
@@ -84,10 +91,11 @@ function startsWith(bytes: Uint8Array, prefix: number[]): boolean {
 }
 
 /**
- * Find the end-of-central-directory record, which is the last thing in a zip.
- * The last signature in the file is the one used, as JSZip does, and its
- * record must reach exactly to the end, so a fake record hidden in the comment
- * is refused rather than read by one program and skipped by another.
+ * Find the end-of-central-directory record, which is the last thing in a zip:
+ * the last signature in the file, whose record (with its comment) must reach
+ * exactly to the end, and the directory it points at must end exactly where
+ * the record starts. A record hidden in the comment, or a directory that stops
+ * short of the record, is refused.
  */
 export function findDirectory(bytes: Uint8Array): ZipDirectory {
   const reader = new Reader(bytes);
@@ -129,35 +137,44 @@ export function findDirectory(bytes: Uint8Array): ZipDirectory {
       'The file uses ZIP64, an extension only needed for archives far larger than any Office file.',
     );
   if (reader.u16(end + 8) !== entries) throw damaged('its directory counts its parts twice');
-  if (offset + size > end) throw damaged('its directory lies outside it');
+  if (offset + size !== end) throw damaged('its directory is not where its end record says');
   return { entries, offset, size };
 }
 
-const UTF8 = new TextDecoder('utf-8', { fatal: false });
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+const ambiguousName = (): InvalidFileError =>
+  new InvalidFileError(
+    'unsafe',
+    'A part of the file has a name that programs could read in different ways: in an unstated encoding, in invalid UTF-8, or with a second name beside it.',
+  );
 
 /**
- * An entry's name as JSZip reads it: UTF-8 when the entry says so, otherwise
- * one character per byte.
+ * An entry's name: UTF-8 when the entry says so, and then it must be valid;
+ * otherwise it must be ASCII, the one encoding every program agrees on.
  */
 function decodeName(bytes: Uint8Array, utf8: boolean): string {
-  if (utf8) return UTF8.decode(bytes);
+  if (utf8) {
+    try {
+      return UTF8.decode(bytes);
+    } catch {
+      throw ambiguousName();
+    }
+  }
   let name = '';
-  for (const byte of bytes) name += String.fromCharCode(byte);
+  for (const byte of bytes) {
+    if (byte > ASCII_LIMIT) throw ambiguousName();
+    name += String.fromCharCode(byte);
+  }
   return name;
 }
 
-/** The Unicode name an entry carries in an extra field, if it has one. */
-function unicodePath(reader: Reader, at: number, length: number): string | undefined {
+/** Whether an entry carries a second, Unicode, name in an extra field; Office never writes one. */
+function hasUnicodePath(reader: Reader, at: number, length: number): boolean {
   const end = at + length;
-  for (let field = at; field + 4 <= end;) {
-    const id = reader.u16(field);
-    const size = reader.u16(field + 2);
-    // version (1 byte) and the CRC of the ordinary name (4 bytes) come first
-    if (id === UNICODE_PATH_FIELD && size >= 5)
-      return UTF8.decode(reader.slice(field + 9, size - 5));
-    field += 4 + size;
-  }
-  return undefined;
+  for (let field = at; field + 4 <= end; field += 4 + reader.u16(field + 2))
+    if (reader.u16(field) === UNICODE_PATH_FIELD) return true;
+  return false;
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -175,6 +192,7 @@ export function readEntries(bytes: Uint8Array, directory: ZipDirectory): ZipEntr
     if (reader.u32(at) !== CENTRAL_HEADER_SIGNATURE) throw damaged('its directory is garbled');
     const flags = reader.u16(at + 8);
     const method = reader.u16(at + 10);
+    const modified = reader.u32(at + 12);
     const crc32 = reader.u32(at + 16);
     const compressedSize = reader.u32(at + 20);
     const size = reader.u32(at + 24);
@@ -184,12 +202,8 @@ export function readEntries(bytes: Uint8Array, directory: ZipDirectory): ZipEntr
     const headerStart = reader.u32(at + 42);
     const nameBytes = reader.slice(at + CENTRAL_HEADER_SIZE, nameLength);
     const name = decodeName(nameBytes, (flags & FLAG_UTF8_NAME) !== 0);
-    const otherName = unicodePath(reader, at + CENTRAL_HEADER_SIZE + nameLength, extraLength);
-    if (otherName !== undefined && otherName !== name)
-      throw new InvalidFileError(
-        'unsafe',
-        'A part of the file carries two different names, so programs could read it differently.',
-      );
+    if (hasUnicodePath(reader, at + CENTRAL_HEADER_SIZE + nameLength, extraLength))
+      throw ambiguousName();
     if (flags & (FLAG_ENCRYPTED | FLAG_STRONG_ENCRYPTION))
       throw new InvalidFileError('unsupported', 'Parts of the file are encrypted.');
     if (method !== STORED && method !== DEFLATED)
@@ -214,13 +228,39 @@ export function readEntries(bytes: Uint8Array, directory: ZipDirectory): ZipEntr
         'unsafe',
         'A part of the file has one name in its directory and another in its header, so programs could read it differently.',
       );
+    checkLocalHeader(reader, headerStart, { method, crc32, compressedSize, size });
     const dataStart = headerStart + LOCAL_HEADER_SIZE + localNameLength + localExtraLength;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > directory.offset) throw damaged('a part runs into the directory');
-    entries.push({ name, method, crc32, size, headerStart, dataStart, dataEnd });
+    entries.push({ name, method, crc32, size, headerStart, dataStart, dataEnd, modified });
   }
+  if (at !== directoryEnd) throw damaged('its directory holds more than its end record counts');
   refuseOverlaps(entries);
   return entries;
+}
+
+/**
+ * A local header must say what the directory says: the same compression, and
+ * the same checksum and sizes unless it defers them to a data descriptor
+ * (and then gives zeros or the same values).
+ */
+function checkLocalHeader(
+  reader: Reader,
+  at: number,
+  central: { method: number; crc32: number; compressedSize: number; size: number },
+): void {
+  const deferred = (reader.u16(at + 6) & FLAG_DATA_DESCRIPTOR) !== 0;
+  const agrees = (offset: number, value: number): boolean => {
+    const local = reader.u32(at + offset);
+    return local === value || (deferred && local === 0);
+  };
+  if (
+    reader.u16(at + 8) !== central.method ||
+    !agrees(14, central.crc32) ||
+    !agrees(18, central.compressedSize) ||
+    !agrees(22, central.size)
+  )
+    throw damaged('the header of a part disagrees with its directory');
 }
 
 /**

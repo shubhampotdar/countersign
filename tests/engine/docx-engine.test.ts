@@ -8,6 +8,7 @@ import { parseDocx } from '../../src/engine/docx/parse';
 import { redlineDocx } from '../../src/engine/docx/redline';
 import { applyParagraphEdits, writeMergedDocx } from '../../src/engine/docx/write';
 import { must } from '../helpers';
+import { rejectAll } from './builders/revisions';
 
 /** A .docx of headings ('h') and paragraphs ('p'); a paragraph starting "Rent" is bold. */
 async function makeDocx(paras: Array<[string, 'h' | 'p']>): Promise<Buffer> {
@@ -59,23 +60,6 @@ async function insertAfter(buf: Buffer, prefix: string, texts: string[]): Promis
   // each is inserted right after the same paragraph, pushing earlier ones down: insert the last first
   edits.reverse();
   return applyParagraphEdits(buf, edits);
-}
-
-/** Simulate Word's "reject all changes": drop insertions, turn deletions back into text. */
-async function rejectAll(buf: Buffer): Promise<Buffer> {
-  const zip = await JSZip.loadAsync(buf);
-  let xml = await documentXml(buf);
-  xml = xml.replace(
-    /<w:p\b[^>]*>(?:(?!<\/w:p>)[\s\S])*?<w:rPr><w:ins [^>]*\/><\/w:rPr>[\s\S]*?<\/w:p>/g,
-    '',
-  ); // inserted paragraphs
-  xml = xml.replace(/<w:ins\b[^>]*>[\s\S]*?<\/w:ins>/g, '').replace(/<w:ins\b[^>]*\/>/g, '');
-  xml = xml
-    .replace(/<w:del\b[^>]*\/>/g, '')
-    .replace(/<w:del\b[^>]*>([\s\S]*?)<\/w:del>/g, '$1')
-    .replace(/w:delText/g, 'w:t');
-  zip.file('word/document.xml', xml);
-  return zip.generateAsync({ type: 'nodebuffer' });
 }
 
 /** The body XML of a .docx. */

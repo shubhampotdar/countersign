@@ -3,17 +3,21 @@
  * The result opens in Word with the changes as real revisions (w:ins / w:del,
  * author and date), so a lawyer can send it, review it, or accept/reject it.
  *   accept all -> the draft's text;  reject all -> the starting point's text.
- * The original paragraph XML is reused, a wholly inserted or deleted paragraph
- * also marks its paragraph mark (or Word leaves an empty paragraph behind),
- * and revision ids are unique.
+ * The original paragraph XML is reused, and revision ids are unique. A wholly
+ * inserted or deleted paragraph also marks its paragraph mark (or Word leaves
+ * an empty paragraph behind); a wholly inserted or deleted table marks every
+ * row and every paragraph in it. A table whose rows, cells and paragraphs
+ * line up is redlined cell by cell; one whose shape changed is shown as the
+ * old table deleted and the new one inserted.
  */
 import type { Document, Element } from '@xmldom/xmldom';
 import { limitsOf, type ReadOptions } from '../common/limits';
 import { alignBlocks, wordSegments } from './diff';
-import { bodyBlocks, loadDocx, parseDocx } from './parse';
+import { bodyBlocks, loadDocx, modelFromBody, visibleText } from './parse';
 import {
   childElements,
   childNamed,
+  childrenNamed,
   cloneElement,
   firstRunProperties,
   serialize,
@@ -63,6 +67,29 @@ class Revisions {
     markProperties.appendChild(this.create(kind));
   }
 
+  /** Mark a table row as inserted or deleted; the paragraphs in its cells are marked on their own. */
+  markRow(row: Element, kind: Revision): void {
+    let properties = childNamed(row, 'w:trPr');
+    if (!properties) {
+      properties = wordElement(this.doc, 'trPr');
+      // row properties come first in a row, after any table property exceptions
+      const exceptions = childNamed(row, 'w:tblPrEx');
+      row.insertBefore(properties, exceptions ? exceptions.nextSibling : row.firstChild);
+    }
+    properties.appendChild(this.create(kind));
+  }
+
+  /** Mark everything in a block as inserted or deleted: every paragraph, and every table row. */
+  markWhole(element: Element, kind: Revision): void {
+    const paragraphs =
+      element.nodeName === 'w:p' ? [element] : Array.from(element.getElementsByTagName('w:p'));
+    for (const paragraph of paragraphs) {
+      this.wrapRuns(paragraph, kind);
+      this.markParagraph(paragraph, kind);
+    }
+    for (const row of Array.from(element.getElementsByTagName('w:tr'))) this.markRow(row, kind);
+  }
+
   /** Wrap every run of a paragraph in a revision element. */
   wrapRuns(paragraph: Element, kind: Revision): void {
     const runs = childElements(paragraph).filter(
@@ -106,6 +133,88 @@ class Revisions {
   }
 }
 
+/** What a table cell holds that a reader sees: its paragraphs, nested tables and content controls. */
+function cellContent(cell: Element): Element[] {
+  return childElements(cell).filter((child) => /^w:(p|tbl|sdt)$/.test(child.nodeName));
+}
+
+/**
+ * The paragraphs of two tables paired cell by cell, when both have the same
+ * rows, the same cells in each row and the same content in each cell, apart
+ * from the wording of paragraphs; null when the shape changed.
+ */
+function pairedParagraphs(before: Element, after: Element): Array<[Element, Element]> | null {
+  const beforeRows = childrenNamed(before, 'w:tr');
+  const afterRows = childrenNamed(after, 'w:tr');
+  if (beforeRows.length !== afterRows.length) return null;
+  const pairs: Array<[Element, Element]> = [];
+  for (const [r, beforeRow] of beforeRows.entries()) {
+    const beforeCells = childrenNamed(beforeRow, 'w:tc');
+    const afterCells = childrenNamed(afterRows[r], 'w:tc');
+    if (beforeCells.length !== afterCells.length) return null;
+    for (const [c, beforeCell] of beforeCells.entries()) {
+      const beforeContent = cellContent(beforeCell);
+      const afterContent = cellContent(afterCells[c]);
+      if (beforeContent.length !== afterContent.length) return null;
+      for (const [i, element] of beforeContent.entries()) {
+        const counterpart = afterContent[i];
+        if (element.nodeName !== counterpart.nodeName) return null;
+        if (element.nodeName === 'w:p') pairs.push([element, counterpart]);
+        else if (visibleText(element) !== visibleText(counterpart)) return null;
+      }
+    }
+  }
+  return pairs;
+}
+
+/** A block of the starting point or of the draft, with its text as the reader sees it. */
+interface Block {
+  element: Element;
+  text: string;
+}
+
+/** The redline of one aligned pair of blocks: what goes into the body in its place. */
+function redlineBlock(
+  revisions: Revisions,
+  doc: Document,
+  before: Block | undefined,
+  after: Block | undefined,
+): Element[] {
+  const deleted = (block: Block): Element => {
+    const element = doc.importNode(block.element, true);
+    revisions.markWhole(element, 'del');
+    return element;
+  };
+  const inserted = (block: Block): Element => {
+    const element = cloneElement(block.element);
+    revisions.markWhole(element, 'ins');
+    return element;
+  };
+  if (!after) return before ? [deleted(before)] : [];
+  if (!before) return [inserted(after)];
+  if (before.text === after.text) return [cloneElement(after.element)];
+  const kind = after.element.nodeName;
+  if (kind !== before.element.nodeName) return [deleted(before), inserted(after)];
+  if (kind === 'w:p') return [revisions.rewordParagraph(after.element, before.text, after.text)];
+  if (kind === 'w:tbl') {
+    const table = cloneElement(after.element);
+    const pairs = pairedParagraphs(before.element, table);
+    if (pairs) {
+      for (const [old, current] of pairs) {
+        const oldText = visibleText(old);
+        const newText = visibleText(current);
+        if (oldText === newText) continue;
+        current.parentNode?.replaceChild(
+          revisions.rewordParagraph(current, oldText, newText),
+          current,
+        );
+      }
+      return [table];
+    }
+  }
+  return [deleted(before), inserted(after)];
+}
+
 export async function redlineDocx(
   base: Buffer,
   head: Buffer,
@@ -114,12 +223,11 @@ export async function redlineDocx(
   options?: ReadOptions,
 ): Promise<Buffer> {
   const limits = limitsOf(options);
+  // each file is read once: the models come from the trees, before the head's is changed
   const out = await loadDocx(head, limits);
   const baseDocx = await loadDocx(base, limits);
-  const [baseModel, headModel] = await Promise.all([
-    parseDocx(base, { limits }),
-    parseDocx(head, { limits }),
-  ]);
+  const baseModel = modelFromBody(baseDocx.body, limits);
+  const headModel = modelFromBody(out.body, limits);
   const { doc } = out;
   const headElements = bodyBlocks(out.body);
   const baseElements = bodyBlocks(baseDocx.body);
@@ -127,28 +235,15 @@ export async function redlineDocx(
 
   const fresh: Element[] = [];
   for (const pair of alignBlocks(baseModel, headModel)) {
-    if (pair.a !== null && pair.b !== null) {
-      const headElement = headElements[pair.b];
-      const before = baseModel.blocks[pair.a].text;
-      const after = headModel.blocks[pair.b].text;
-      if (before === after || headElement.nodeName !== 'w:p') fresh.push(cloneElement(headElement));
-      else fresh.push(revisions.rewordParagraph(headElement, before, after));
-    } else if (pair.b !== null) {
-      const element = cloneElement(headElements[pair.b]);
-      if (element.nodeName === 'w:p') {
-        revisions.wrapRuns(element, 'ins');
-        revisions.markParagraph(element, 'ins');
-      }
-      fresh.push(element);
-    } else {
-      // only paragraphs are shown as deleted; a deleted table is left out
-      const element = doc.importNode(baseElements[pair.a], true);
-      if (element.nodeName === 'w:p') {
-        revisions.wrapRuns(element, 'del');
-        revisions.markParagraph(element, 'del');
-        fresh.push(element);
-      }
-    }
+    const before =
+      pair.a === null
+        ? undefined
+        : { element: baseElements[pair.a], text: baseModel.blocks[pair.a].text };
+    const after =
+      pair.b === null
+        ? undefined
+        : { element: headElements[pair.b], text: headModel.blocks[pair.b].text };
+    fresh.push(...redlineBlock(revisions, doc, before, after));
   }
   const sectionProperties = childElements(out.body).find((child) => child.nodeName === 'w:sectPr');
   for (const element of headElements) out.body.removeChild(element);

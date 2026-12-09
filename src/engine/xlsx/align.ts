@@ -164,25 +164,49 @@ function labelBoost(
   return similarity;
 }
 
-function rangeInclusive(from: number, to: number): number[] {
-  const out: number[] = [];
-  for (let i = from; i <= to; i++) out.push(i);
-  return out;
+/** Where a row (column) sits among the paired ones, or undefined when it is not paired. */
+type Position = (line: number) => number | undefined;
+
+/**
+ * The exact signature of a row or column: the cells it holds at paired
+ * positions, each with its position. Empty positions are left out, so the
+ * work follows the cells, not the size of the sheet: a lone cell at XFD1048576
+ * does not make every row sixteen thousand columns wide. Cells come in
+ * reading order and positions grow with it, so no sorting is needed.
+ */
+function lineSignature(
+  index: SheetIndex,
+  cells: CellModel[] | undefined,
+  position: (cell: CellModel) => number | undefined,
+): string {
+  const parts: string[] = [];
+  for (const cell of cells ?? []) {
+    const at = position(cell);
+    if (at !== undefined) parts.push(`${at}:${index.strong.get(cellKey(cell.r, cell.c))}`);
+  }
+  return parts.join(SIGNATURE_SEPARATOR);
 }
 
-/** Per column of one sheet: its exact signature over `rows`, and its bags of formula shapes and values. */
+/** Positions of the lines paired so far, on one side. */
+function positionsOf(pairs: Array<[number, number]>, side: 0 | 1): Position {
+  const positions = new Map(pairs.map((pair, i) => [pair[side], i]));
+  return (line) => positions.get(line);
+}
+
+/** Every line of the sheet, in order, as when nothing is paired yet. */
+const everyLine: Position = (line) => line - 1;
+
+/** Per column of one sheet: its exact signature over the paired rows, and its bags of formula shapes and values. */
 function columnProfiles(
   index: SheetIndex,
-  rows: number[],
+  rowPosition: Position,
 ): { signatures: string[]; shapes: string[][]; values: string[][] } {
   const signatures: string[] = [];
   const shapes: string[][] = [];
   const values: string[][] = [];
   for (let c = 1; c <= index.sheet.colCount; c++) {
-    signatures.push(
-      rows.map((r) => index.strong.get(cellKey(r, c)) ?? '').join(SIGNATURE_SEPARATOR),
-    );
     const cells = index.byCol.get(c) ?? [];
+    signatures.push(lineSignature(index, cells, (cell) => rowPosition(cell.r)));
     shapes.push(cells.map((cell) => index.loose.get(cellKey(cell.r, cell.c)) ?? ''));
     values.push(cells.map((cell) => valueToString(cell.value)));
   }
@@ -195,14 +219,8 @@ function alignColumns(
   indexB: SheetIndex,
   rowPairs: Array<[number, number]> | null,
 ): AlignPair[] {
-  const rowsA = rowPairs
-    ? rowPairs.map(([rowA]) => rowA)
-    : rangeInclusive(1, indexA.sheet.rowCount);
-  const rowsB = rowPairs
-    ? rowPairs.map(([, rowB]) => rowB)
-    : rangeInclusive(1, indexB.sheet.rowCount);
-  const profileA = columnProfiles(indexA, rowsA);
-  const profileB = columnProfiles(indexB, rowsB);
+  const profileA = columnProfiles(indexA, rowPairs ? positionsOf(rowPairs, 0) : everyLine);
+  const profileB = columnProfiles(indexB, rowPairs ? positionsOf(rowPairs, 1) : everyLine);
   return alignSequences(profileA.signatures, profileB.signatures, {
     similarity: (i, j) =>
       labelBoost(
@@ -224,28 +242,35 @@ function alignRows(
   indexB: SheetIndex,
   colPairs: Array<[number, number]>,
 ): AlignPair[] {
-  const signaturesA: string[] = [];
-  const signaturesB: string[] = [];
-  for (let r = 1; r <= indexA.sheet.rowCount; r++) {
-    signaturesA.push(
-      colPairs.map(([ca]) => indexA.strong.get(cellKey(r, ca)) ?? '').join(SIGNATURE_SEPARATOR),
-    );
-  }
-  for (let r = 1; r <= indexB.sheet.rowCount; r++) {
-    signaturesB.push(
-      colPairs.map(([, cb]) => indexB.strong.get(cellKey(r, cb)) ?? '').join(SIGNATURE_SEPARATOR),
-    );
-  }
+  const columnA = positionsOf(colPairs, 0);
+  const columnB = positionsOf(colPairs, 1);
+  const signatures = (index: SheetIndex, column: Position): string[] => {
+    const out: string[] = [];
+    for (let r = 1; r <= index.sheet.rowCount; r++)
+      out.push(lineSignature(index, index.byRow.get(r), (cell) => column(cell.c)));
+    return out;
+  };
   const similarity = (i: number, j: number): number => {
     let total = 0;
     let same = 0;
-    for (const [ca, cb] of colPairs) {
+    // every paired column where either row has a cell, each once
+    const positions = new Set<number>();
+    for (const cell of indexA.byRow.get(i + 1) ?? []) {
+      const at = columnA(cell.c);
+      if (at !== undefined) positions.add(at);
+    }
+    for (const cell of indexB.byRow.get(j + 1) ?? []) {
+      const at = columnB(cell.c);
+      if (at !== undefined) positions.add(at);
+    }
+    for (const at of positions) {
+      const [ca, cb] = colPairs[at];
       const keyA = cellKey(i + 1, ca);
       const keyB = cellKey(j + 1, cb);
-      const cellA = indexA.sheet.cells[keyA];
-      const cellB = indexB.sheet.cells[keyB];
-      if (!cellA && !cellB) continue;
-      const weight = isTextCell(cellA) || isTextCell(cellB) ? ROW_TEXT_WEIGHT : 1;
+      const weight =
+        isTextCell(indexA.sheet.cells[keyA]) || isTextCell(indexB.sheet.cells[keyB])
+          ? ROW_TEXT_WEIGHT
+          : 1;
       total += weight;
       if ((indexA.loose.get(keyA) ?? '') === (indexB.loose.get(keyB) ?? '')) same += weight;
     }
@@ -257,7 +282,7 @@ function alignRows(
       indexB.loneTextInRow.get(j + 1),
     );
   };
-  return alignSequences(signaturesA, signaturesB, {
+  return alignSequences(signatures(indexA, columnA), signatures(indexB, columnB), {
     similarity,
     threshold: ROW_THRESHOLD,
     equalGapThreshold: ROW_EQUAL_GAP_THRESHOLD,

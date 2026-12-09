@@ -305,16 +305,22 @@ The merged document is written from Main's .docx by rebuilding the body from the
 XML of whichever side each paragraph came from, so numbering, styles and formatting survive. Only a
 paragraph typed during conflict resolution gets new runs, copying the formatting of its first run. A
 self-check like the workbook one ([`docx/selfcheck.ts`](../src/engine/docx/selfcheck.ts)) runs before
-Main moves.
+Main moves. Every difference it accepts is tied to one paragraph of the starting point: the side's own
+edit of that paragraph, a person's decision about it, or a paragraph the side inserted, each insertion
+explaining one paragraph of the result. So a decision about one paragraph never excuses a difference in
+another, and a paragraph written twice is caught even when both sides inserted it.
 
 ### Tracked-changes output
 
 [`redline.ts`](../src/engine/docx/redline.ts) writes the diff of a document request as a Word file
 with real revisions (`w:ins` and `w:del`, with author and date), built on the head document's own XML.
 Accepting all changes gives the draft's text; rejecting all gives the base text. A paragraph inserted
-or deleted as a whole also has its paragraph mark tracked, so rejecting it removes the empty line. The
-redline has been verified by reading it back with this project's parser after accepting and after
-rejecting all revisions; it has not been opened in Word.
+or deleted as a whole also has its paragraph mark tracked, so rejecting it removes the empty line. A
+table inserted or deleted as a whole has every row tracked (`w:trPr`) and every paragraph in it. A
+table edited in place is marked word by word in each cell when both versions have the same rows,
+cells and paragraphs; when rows or cells were added or removed, it is shown as the old table deleted
+and the new one inserted. The redline has been verified by reading it back with this project's parser
+after accepting and after rejecting all revisions; it has not been opened in Word.
 
 ## Where it is approximate or wrong
 

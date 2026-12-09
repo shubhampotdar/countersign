@@ -18,6 +18,18 @@ export type InvalidFileCode =
   /** valid, but uses something the engine does not read: encryption, ZIP64, an unusual compression method */
   | 'unsupported';
 
+/**
+ * An edit that cannot be applied to the file it names: a row, cell or
+ * paragraph that is not there, or one past the edge of a sheet. The message
+ * names the edit and says why, for the person who asked for it.
+ */
+export class InvalidEditError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidEditError';
+  }
+}
+
 export class InvalidFileError extends Error {
   constructor(
     readonly code: InvalidFileCode,

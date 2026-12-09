@@ -18,14 +18,21 @@ import { formatSignature } from './classify';
 import {
   buildDiffContext,
   diffWorkbooks,
-  rowHasContent,
   type DiffContext,
   type SheetDiff,
   type WorkbookDiff,
 } from './diff';
 import { canonicalFormula, transformFormula, type SheetTransform } from './formula';
 import { rowLabel } from './labels';
-import { cellKey, isEmptyCell, type CellModel, type SheetModel, type WorkbookModel } from './types';
+import {
+  cellKey,
+  isEmptyCell,
+  linesOf,
+  type CellModel,
+  type SheetLines,
+  type SheetModel,
+  type WorkbookModel,
+} from './types';
 import { formatValue, valuesEqual } from './values';
 
 /** What a message shows of a cell. */
@@ -193,6 +200,8 @@ class SideCheck {
   private readonly otherToMerged: WorkbookDiff;
   private readonly sideToMerged: DiffContext;
   private readonly baseToMerged: DiffContext;
+  /** each sheet's cells by row and column, built when first asked for */
+  private readonly lines = new Map<SheetModel, SheetLines>();
   private confirmed = 0;
 
   constructor(
@@ -396,9 +405,8 @@ class SideCheck {
       );
     }
     for (const entry of sheetDiff.rows) {
-      if (entry.status === 'inserted' && entry.new && rowHasContent(mergedSheet, entry.new)) {
-        for (const cell of Object.values(mergedSheet.cells)) {
-          if (cell.r !== entry.new) continue;
+      if (entry.status === 'inserted' && entry.new) {
+        for (const cell of this.linesOf(mergedSheet).rows.get(entry.new) ?? []) {
           this.explain(
             mergedSheet.name,
             cell.r,
@@ -411,6 +419,15 @@ class SideCheck {
     }
   }
 
+  private linesOf(sheet: SheetModel): SheetLines {
+    let lines = this.lines.get(sheet);
+    if (!lines) {
+      lines = linesOf(sheet);
+      this.lines.set(sheet, lines);
+    }
+    return lines;
+  }
+
   /** A row of the other side that is not in the merged file must have been deleted by the side or a decision. */
   private checkRowGone(sheetDiff: SheetDiff, otherRow: number): void {
     const { sideName, otherName } = this.input;
@@ -418,7 +435,7 @@ class SideCheck {
       sheetNamed(this.input.other, sheetDiff.oldName),
       'a sheet the other side has is in its workbook',
     );
-    if (!rowHasContent(otherSheet, otherRow)) return;
+    if (!this.linesOf(otherSheet).rows.has(otherRow)) return;
     const baseDiff = this.baseToOther.sheets.find(
       (candidate) => candidate.newName === sheetDiff.oldName,
     );

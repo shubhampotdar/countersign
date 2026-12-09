@@ -1,5 +1,9 @@
 /** A1-notation helpers. Rows and columns are 1-based. */
 
+/** The last row and column of a sheet in Excel (1,048,576 and XFD). */
+export const MAX_ROW = 1_048_576;
+export const MAX_COL = 16_384;
+
 /** Column letters are a bijective base-26 number: A..Z, then AA. */
 const ALPHABET_SIZE = 26;
 const CODE_OF_A = 'A'.charCodeAt(0);

@@ -18,6 +18,7 @@
  * ExcelJS rebuild, which is reported to the user.
  */
 import type JSZip from 'jszip';
+import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
 import { escapeXml } from '../common/xml';
@@ -81,9 +82,9 @@ export interface PatchRefusal {
 
 export interface PatchInput {
   /** Main's original package (the template) */
-  main: Buffer;
+  main: Buffer | Package;
   /** the draft's package, used only to copy style indexes when styles are identical */
-  branch?: Buffer;
+  branch?: Buffer | Package;
   /** Main as a model (as parsed from `main`) */
   mainModel: WorkbookModel;
   /** the result to write (merged, values recalculated) */
@@ -150,7 +151,7 @@ class DraftStyles {
 
   static async open(
     mainZip: JSZip,
-    branch: Buffer | undefined,
+    branch: Buffer | Package | undefined,
     limits: Limits,
   ): Promise<DraftStyles> {
     const pkg = branch ? await openPackage(branch, limits) : null;

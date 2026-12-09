@@ -6,11 +6,20 @@
  *
  * Custom properties are standard OOXML: Excel and Word keep them when saving,
  * and show them under File > Info > Properties > Advanced > Custom.
+ *
+ * Anyone can edit those properties, so the stamp also carries an HMAC-SHA256
+ * of its other properties under the instance's secret: a copy whose stamp
+ * still matches it was stamped by this instance, and nobody has changed the
+ * stamp since.
  */
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import type JSZip from 'jszip';
-import { openArchive } from './common/archive';
-import { limitsOf, type ReadOptions } from './common/limits';
-import { escapeXml } from './common/xml';
+import { readPackage, type Package } from './common/archive';
+import { canonicalJson } from './common/canonical-json';
+import { InvalidFileError } from './common/errors';
+import { limitsOf, type Limits, type ReadOptions } from './common/limits';
+import { attributesOf, escapeXml, unescapeXml } from './common/xml';
+import { scanXml } from './common/xml-scan';
 
 export interface Stamp {
   versionId: number;
@@ -24,6 +33,20 @@ export interface Stamp {
   downloadedBy?: string;
 }
 
+/**
+ * The instance's stamp secret. Without it a stamp is written with no HMAC,
+ * and no stamp reads as verified.
+ */
+export interface StampOptions extends ReadOptions {
+  secret?: string | Uint8Array;
+}
+
+/** A stamp read from a copy, and whether its HMAC matched the secret. */
+export interface StampReading {
+  stamp: Stamp;
+  verified: boolean;
+}
+
 const PROPERTIES_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties';
 const VTYPES_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes';
 /** The format id every user-defined custom property carries (fixed by the OOXML standard). */
@@ -32,6 +55,8 @@ const USER_DEFINED_FMTID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
 const PREFIX = 'Countersign';
 
 const CUSTOM_PART = 'docProps/custom.xml';
+/** A stamp is under 2 KB; Office's own custom properties rarely reach a few. */
+const MAX_CUSTOM_PART = 1024 * 1024;
 const CONTENT_TYPES_PART = '[Content_Types].xml';
 const PACKAGE_RELS_PART = '_rels/.rels';
 
@@ -41,6 +66,11 @@ const CUSTOM_RELATIONSHIP =
   '<Relationship Id="rIdCountersignStamp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>';
 
 const EMPTY_PROPERTIES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="${PROPERTIES_NS}" xmlns:vt="${VTYPES_NS}"></Properties>`;
+
+/** The property holding the HMAC of the others. */
+const SIGNATURE_PROPERTY = 'Signature';
+/** Separates stamp MACs from any other use of the same secret. */
+const STAMP_FORMAT = 'countersign.stamp/1';
 
 /** Stamp field -> property name after the prefix. */
 const FIELDS: Array<[keyof Stamp, string]> = [
@@ -53,55 +83,147 @@ const FIELDS: Array<[keyof Stamp, string]> = [
   ['downloadedBy', 'DownloadedBy'],
 ];
 
-/** The entities `escapeXml` writes, decoded again. */
-function unescapeStampValue(text: string): string {
-  return text
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
-}
-
 /** A part every Office package has; a file without it is not one. */
 async function requiredPart(zip: JSZip, path: string): Promise<string> {
   const part = zip.file(path);
-  if (!part) throw new Error(`Not an Office file (${path} missing)`);
+  if (!part) throw new InvalidFileError('wrong-kind', 'This file is not an Office document.');
   return part.async('string');
 }
 
-/** The custom properties with any earlier Countersign stamp replaced by this one. */
-function stampedProperties(xml: string, stamp: Stamp): string {
-  // drop any earlier Countersign stamp, keep everybody else's properties
-  let out = xml.replace(
-    new RegExp(`<property\\b[^>]*name="${PREFIX}[^"]*"[^>]*>[\\s\\S]*?</property>`, 'g'),
-    '',
+/** The stamp as property name (after the prefix) -> value, the form it is stored and signed in. */
+function stampProperties(stamp: Stamp): Map<string, string> {
+  const properties = new Map<string, string>();
+  for (const [field, name] of FIELDS)
+    if (stamp[field] !== undefined) properties.set(name, String(stamp[field]));
+  return properties;
+}
+
+/** The hex HMAC of a stamp's properties (the known ones only, signature aside). */
+function stampMac(properties: Map<string, string>, secret: string | Uint8Array): string {
+  const signed: Record<string, string> = {};
+  for (const [, name] of FIELDS) {
+    const value = properties.get(name);
+    if (value !== undefined) signed[name] = value;
+  }
+  const text = canonicalJson({ format: STAMP_FORMAT, properties: signed });
+  return createHmac('sha256', secret).update(text, 'utf8').digest('hex');
+}
+
+function macMatches(expected: string, found: string | undefined): boolean {
+  const want = Buffer.from(expected, 'hex');
+  const got = Buffer.from(found ?? '', 'hex');
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+const unreadableProperties = (): InvalidFileError =>
+  new InvalidFileError(
+    'damaged',
+    'The custom properties of the file are not laid out as Office lays them out, so its version stamp cannot be read.',
   );
+
+/**
+ * The file's custom properties part, checked: its size, and its layout, which
+ * must be Office's (a root holding `property` elements, each holding its
+ * value), so the linear reading and rewriting below see the same properties.
+ * Returns the Countersign properties: name after the prefix -> value.
+ */
+function readCustomPart(
+  pkg: Package,
+  limits: Limits,
+): { xml: string; ours: Map<string, string> } | null {
+  const content = pkg.content(CUSTOM_PART);
+  if (!content) return null;
+  if (content.length > MAX_CUSTOM_PART)
+    throw new InvalidFileError(
+      'unsafe',
+      'The custom properties part of the file is far larger than a version stamp and the properties Office writes could make it.',
+    );
+  const ours = new Map<string, string>();
+  let depth = 0;
+  let current: string | undefined;
+  scanXml(
+    content,
+    {
+      open(local, element) {
+        depth++;
+        if (local === 'property' && (depth !== 2 || element.qualifiedName() !== 'property'))
+          throw unreadableProperties();
+        if (depth === 2) {
+          const name = element.text('name') ?? '';
+          current = name.startsWith(PREFIX) ? name.slice(PREFIX.length) : undefined;
+        }
+        // the first value of each of our properties is its text
+        return depth === 3 && current !== undefined && !ours.has(current) ? 'collect' : 'ignore';
+      },
+      close(_, text) {
+        if (depth === 3 && current !== undefined && typeof text === 'string')
+          ours.set(current, text);
+        depth--;
+      },
+    },
+    limits.depth,
+  );
+  return { xml: content.toString('utf8'), ours };
+}
+
+/** The `<property>` elements of a part checked by `readCustomPart`, in one pass: where each starts and ends, and its name. */
+function* propertyElements(xml: string): Generator<{ start: number; end: number; name: string }> {
+  const close = '</property>';
+  for (let start = xml.indexOf('<property', 0); start >= 0;) {
+    // no attribute value holds `>`, so the first one ends the tag
+    const tagEnd = xml.indexOf('>', start) + 1;
+    const tag = xml.slice(start, tagEnd);
+    let end = tagEnd;
+    if (/^<property[\s/>]/.test(tag)) {
+      if (!tag.endsWith('/>')) end = xml.indexOf(close, tagEnd) + close.length;
+      yield { start, end, name: attributesOf(tag).name ?? '' };
+    }
+    start = xml.indexOf('<property', end);
+  }
+}
+
+/** The custom properties with any earlier Countersign stamp replaced by this one. */
+function stampedProperties(xml: string, properties: Map<string, string>): string {
+  // drop any earlier Countersign stamp, keep everybody else's properties
+  let out = '';
+  let kept = 0;
+  for (const property of propertyElements(xml))
+    if (unescapeXml(property.name).startsWith(PREFIX)) {
+      out += xml.slice(kept, property.start);
+      kept = property.end;
+    }
+  out += xml.slice(kept);
   // property ids must be unique in the part, and start at 2
   const usedIds = [...out.matchAll(/pid="(\d+)"/g)].map((match) => Number(match[1]));
   let pid = Math.max(1, ...usedIds);
-  const properties = FIELDS.filter(([field]) => stamp[field] !== undefined && stamp[field] !== null)
-    .map(([field, name]) => {
+  const written = [...properties]
+    .map(([name, value]) => {
       pid++;
-      const value = escapeXml(String(stamp[field]));
-      return `<property fmtid="${USER_DEFINED_FMTID}" pid="${pid}" name="${PREFIX}${name}"><vt:lpwstr>${value}</vt:lpwstr></property>`;
+      return `<property fmtid="${USER_DEFINED_FMTID}" pid="${pid}" name="${PREFIX}${name}"><vt:lpwstr>${escapeXml(value)}</vt:lpwstr></property>`;
     })
     .join('');
   if (/<Properties\b[^>]*\/>/.test(out))
-    out = out.replace(/<Properties\b([^>]*)\/>/, `<Properties$1>${properties}</Properties>`);
-  else out = out.replace('</Properties>', `${properties}</Properties>`);
+    out = out.replace(/<Properties\b([^>]*)\/>/, `<Properties$1>${written}</Properties>`);
+  else out = out.replace('</Properties>', `${written}</Properties>`);
   if (!/xmlns:vt=/.test(out))
     out = out.replace('<Properties', `<Properties xmlns:vt="${VTYPES_NS}"`);
   return out;
 }
 
+/** A copy of the file carrying the stamp, and its HMAC under `options.secret` when one is given. */
 export async function stampPackage(
   buf: Buffer,
   stamp: Stamp,
-  options?: ReadOptions,
+  options: StampOptions = {},
 ): Promise<Buffer> {
-  const zip = await openArchive(buf, limitsOf(options));
-  const existing = (await zip.file(CUSTOM_PART)?.async('string')) ?? EMPTY_PROPERTIES;
-  zip.file(CUSTOM_PART, stampedProperties(existing, stamp));
+  const limits = limitsOf(options);
+  const pkg = readPackage(buf, limits);
+  const existing = readCustomPart(pkg, limits)?.xml ?? EMPTY_PROPERTIES;
+  const zip = pkg.jszip();
+  const properties = stampProperties(stamp);
+  if (options.secret !== undefined)
+    properties.set(SIGNATURE_PROPERTY, stampMac(properties, options.secret));
+  zip.file(CUSTOM_PART, stampedProperties(existing, properties));
   const contentTypes = await requiredPart(zip, CONTENT_TYPES_PART);
   if (!contentTypes.includes('/docProps/custom.xml'))
     zip.file(CONTENT_TYPES_PART, contentTypes.replace('</Types>', `${CUSTOM_OVERRIDE}</Types>`));
@@ -114,25 +236,28 @@ export async function stampPackage(
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-/** The stamp in a copy, or null when it has none. */
-export async function readStamp(buf: Buffer, options?: ReadOptions): Promise<Stamp | null> {
-  const zip = await openArchive(buf, limitsOf(options));
-  const xml = await zip.file(CUSTOM_PART)?.async('string');
-  if (!xml) return null;
-  const property = new RegExp(
-    `<property\\b[^>]*name="${PREFIX}([^"]*)"[^>]*>[\\s\\S]*?<vt:\\w+>([\\s\\S]*?)</vt:\\w+>[\\s\\S]*?</property>`,
-    'g',
-  );
-  const values: Record<string, string> = {};
-  for (const match of xml.matchAll(property)) values[match[1]] = unescapeStampValue(match[2]);
-  if (!values.VersionId || !values.FileId) return null;
-  return {
-    versionId: Number(values.VersionId),
-    fileId: Number(values.FileId),
-    fileName: values.File ?? '',
-    label: values.Version ?? '',
-    sha256: values.Sha256 ?? '',
-    downloadedAt: values.DownloadedAt ?? '',
-    downloadedBy: values.DownloadedBy,
+/** The stamp in a copy and whether it verified under `options.secret`, or null when it has none. */
+export async function readStamp(
+  buf: Buffer,
+  options: StampOptions = {},
+): Promise<StampReading | null> {
+  const limits = limitsOf(options);
+  const values = readCustomPart(readPackage(buf, limits), limits)?.ours;
+  if (!values) return null;
+  const versionId = values.get('VersionId');
+  const fileId = values.get('FileId');
+  if (!versionId || !fileId) return null;
+  const stamp: Stamp = {
+    versionId: Number(versionId),
+    fileId: Number(fileId),
+    fileName: values.get('File') ?? '',
+    label: values.get('Version') ?? '',
+    sha256: values.get('Sha256') ?? '',
+    downloadedAt: values.get('DownloadedAt') ?? '',
+    downloadedBy: values.get('DownloadedBy'),
   };
+  const verified =
+    options.secret !== undefined &&
+    macMatches(stampMac(values, options.secret), values.get(SIGNATURE_PROPERTY));
+  return { stamp, verified };
 }

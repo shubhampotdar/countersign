@@ -1,29 +1,21 @@
 /**
  * Hostile and oversized files, all generated here. Each must be refused with
  * the right error, quickly, before anything is expanded; nothing a refusal
- * names may come from the file.
+ * names may come from the file. The ways round the first guard are in
+ * `guard.test.ts`; the scan of XML is in `xml-scan.test.ts`.
  */
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { buildWordDocument } from '../../scripts/lib/word';
-import {
-  DEFAULT_LIMITS,
-  EngineLimitError,
-  type LimitCode,
-  type Limits,
-} from '../../src/engine/common/limits';
-import { InvalidFileError, type InvalidFileCode } from '../../src/engine/common/errors';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { docxEngine } from '../../src/engine/docx/engine';
 import { parseDocx } from '../../src/engine/docx/parse';
 import { readStamp, stampPackage } from '../../src/engine/stamp';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { makeXlsx } from '../helpers';
+import { expectInvalid, expectLimit, limits, MB, QUICKLY_MS } from './builders/refusals';
 import { buildZip, endRecordOffset, type RawEntry } from './builders/zip';
-
-/** Long enough to show nothing was expanded, short enough that a hang fails the test. */
-const QUICKLY_MS = 2000;
-const MB = 1024 * 1024;
 
 /** A real two-sheet workbook. */
 const workbook = (): Promise<Buffer> =>
@@ -49,54 +41,14 @@ async function withParts(
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-/** The reasons a read was refused, and how long it took. */
-async function refusal(read: () => Promise<unknown>): Promise<{ error: unknown; ms: number }> {
-  const started = performance.now();
-  try {
-    await read();
-  } catch (error) {
-    return { error, ms: performance.now() - started };
-  }
-  throw new Error('the file was read, not refused');
-}
-
-async function expectLimit(
-  read: () => Promise<unknown>,
-  code: LimitCode,
-): Promise<EngineLimitError> {
-  const { error, ms } = await refusal(read);
-  expect(error).toBeInstanceOf(EngineLimitError);
-  const limitError = error as EngineLimitError;
-  expect(limitError.code).toBe(code);
-  expect(limitError.actual).toBeGreaterThan(limitError.limit);
-  expect(ms).toBeLessThan(QUICKLY_MS);
-  return limitError;
-}
-
-async function expectInvalid(
-  read: () => Promise<unknown>,
-  code: InvalidFileCode,
-): Promise<InvalidFileError> {
-  const { error, ms } = await refusal(read);
-  expect(error).toBeInstanceOf(InvalidFileError);
-  expect((error as InvalidFileError).code).toBe(code);
-  expect(ms).toBeLessThan(QUICKLY_MS);
-  return error as InvalidFileError;
-}
-
-const limits = (overrides: Partial<Limits>): { limits: Limits } => ({
-  limits: { ...DEFAULT_LIMITS, ...overrides },
-});
-
 const zeros = (bytes: number): Buffer => Buffer.alloc(bytes);
 const part = (name: string, content: string | Uint8Array = '<x/>'): RawEntry => ({ name, content });
 
 describe('zip bombs', () => {
-  it('refuses a file that expands more than the ratio allows, before inflating it', async () => {
+  it('refuses 50 MB of zeros in a part read as XML, within the size limits', async () => {
     const bomb = buildZip([part('xl/workbook.xml', zeros(50 * MB))]);
     expect(bomb.length).toBeLessThan(MB);
-    const error = await expectLimit(() => parseXlsx(bomb), 'compressionRatio');
-    expect(error.message).toMatch(/times its own size, more than the limit of 100/);
+    await expectInvalid(() => parseXlsx(bomb), 'damaged');
   });
 
   it('stops inflating a part that holds more than it declares', async () => {
@@ -321,32 +273,41 @@ describe('files that are not what they claim', () => {
         ),
     });
     const error = await expectInvalid(() => parseXlsx(garbled), 'damaged');
-    expect(error.cause).toBeDefined();
+    // what ExcelJS said may quote the file, so it is not attached
+    expect(error.cause).toBeUndefined();
+    expect(error.message).toMatch(/^The workbook cannot be read./);
   });
 });
 
 describe('every reader goes through the same guard', () => {
-  const bomb = buildZip([part('xl/workbook.xml', zeros(50 * MB))]);
+  // a part that declares more than the part limit: refused from its declaration, before inflating
+  const bomb = buildZip([
+    { ...part('xl/workbook.xml'), declaredSize: DEFAULT_LIMITS.partBytes + 1 },
+  ]);
   const readers: Array<[string, () => Promise<unknown>]> = [
     ['parseXlsx', () => parseXlsx(bomb)],
     ['parseDocx', () => parseDocx(bomb)],
     ['xlsxEngine.parse', () => xlsxEngine.parse(bomb)],
     ['docxEngine.parse', () => docxEngine.parse(bomb)],
-    ['readStamp', () => readStamp(bomb)],
+    ['readStamp', () => readStamp(bomb, { secret: 'stamp secret' })],
     [
       'stampPackage',
       () =>
-        stampPackage(bomb, {
-          versionId: 1,
-          fileId: 1,
-          fileName: 'x.xlsx',
-          label: 'Main version 1',
-          sha256: '0'.repeat(64),
-          downloadedAt: '2026-12-10T00:00:00Z',
-        }),
+        stampPackage(
+          bomb,
+          {
+            versionId: 1,
+            fileId: 1,
+            fileName: 'x.xlsx',
+            label: 'Main version 1',
+            sha256: '0'.repeat(64),
+            downloadedAt: '2026-12-10T00:00:00Z',
+          },
+          { secret: 'stamp secret' },
+        ),
     ],
   ];
   it.each(readers)('%s refuses a bomb', async (_name, read) => {
-    await expectLimit(read, 'compressionRatio');
+    await expectLimit(read, 'partBytes');
   });
 });

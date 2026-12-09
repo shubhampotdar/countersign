@@ -38,6 +38,27 @@ export interface WorkbookModel {
 
 export const cellKey = (r: number, c: number): string => `${r}:${c}`;
 
+/** A sheet's cells grouped by row and by column, built once for questions asked many times. */
+export interface SheetLines {
+  rows: Map<number, CellModel[]>;
+  cols: Map<number, CellModel[]>;
+}
+
+function addTo(map: Map<number, CellModel[]>, at: number, cell: CellModel): void {
+  const list = map.get(at);
+  if (list) list.push(cell);
+  else map.set(at, [cell]);
+}
+
+export function linesOf(sheet: SheetModel): SheetLines {
+  const lines: SheetLines = { rows: new Map(), cols: new Map() };
+  for (const cell of Object.values(sheet.cells)) {
+    addTo(lines.rows, cell.r, cell);
+    addTo(lines.cols, cell.c, cell);
+  }
+  return lines;
+}
+
 /** A cell somewhere in a workbook. */
 export interface Pos {
   sheet: string;

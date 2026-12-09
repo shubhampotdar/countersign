@@ -1,8 +1,13 @@
 /**
- * Limits on what a file may contain. They are checked before anything is
- * inflated or handed to a parser, so a hostile or oversized file is refused
- * with a message naming the limit instead of exhausting the memory or time of
- * the process reading it. Every function that reads file bytes takes them.
+ * Limits on what a file may contain. Each bounds something a parser
+ * allocates or a loop runs over, and is counted by the engine's own reading
+ * of the file before any parser sees it (or, for text, while the model is
+ * built, as the text is made), so a hostile or oversized file is refused with
+ * a message naming the limit instead of exhausting the memory or time of the
+ * process reading it. Every function that reads file bytes takes them.
+ *
+ * The defaults keep any one parse under about 1.5 GB of memory and 30
+ * seconds; `benchmarks/engine/RESULTS.md` has the measurement behind each.
  */
 
 export interface Limits {
@@ -12,15 +17,32 @@ export interface Limits {
   uncompressedBytes: number;
   /** Bytes of any one entry, uncompressed. */
   partBytes: number;
-  /** Uncompressed bytes per byte of the file. */
-  compressionRatio: number;
+  /** XML elements in all the XML parts of a file together. */
+  elements: number;
+  /** XML elements open inside one another. */
+  depth: number;
+  /** Characters of text the model of a file holds: cell values, displayed text and formulas (each cell counted, even when cells share a string), a document's text. */
+  text: number;
   /** Sheets in a workbook. */
   sheets: number;
   /**
-   * Cells in a workbook. Every cell of a merged range, a data validation range
-   * and a defined name's range counts, because the reader creates each one.
+   * Cells the workbook reader creates: every cell written in a sheet, and
+   * every cell of a merged range, of a data validation range and of a defined
+   * name's range, because the reader creates an object for each.
    */
   cells: number;
+  /** The last row of each sheet, added over the sheets: the reader's row lists run that long. */
+  rows: number;
+  /** The last column of each sheet, cells and column formats alike, added over the sheets: the reader creates a column object for each. */
+  columns: number;
+  /** Merged ranges in a workbook; the reader checks each against all the others in its sheet. */
+  mergedRanges: number;
+  /** Characters in one shared or inline string (Excel's own maximum is 32,767). */
+  stringLength: number;
+  /** Characters in one number format (Excel's own maximum is 255). */
+  formatLength: number;
+  /** XML elements in a document's main part, which the reader holds as a tree. */
+  documentElements: number;
   /** Paragraphs in a document, those in tables included. */
   paragraphs: number;
 }
@@ -34,18 +56,22 @@ export interface ReadOptions {
 
 const MB = 1024 * 1024;
 
-/**
- * Safe for a small server. A workbook at the cell limit takes about 1 GB of
- * memory to read (measured in `benchmarks/engine`); Office files compress 3 to
- * 20 times, zip bombs a thousand times and more.
- */
+/** Safe for a small server: see `benchmarks/engine/RESULTS.md`. */
 export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   zipEntries: 10_000,
-  uncompressedBytes: 512 * MB,
-  partBytes: 128 * MB,
-  compressionRatio: 100,
+  uncompressedBytes: 128 * MB,
+  partBytes: 64 * MB,
+  elements: 2_000_000,
+  depth: 256,
+  text: 32_000_000,
   sheets: 500,
-  cells: 1_000_000,
+  cells: 750_000,
+  rows: 1_048_576,
+  columns: 524_288,
+  mergedRanges: 10_000,
+  stringLength: 32_767,
+  formatLength: 255,
+  documentElements: 600_000,
   paragraphs: 100_000,
 });
 
@@ -55,11 +81,12 @@ export function limitsOf(options: ReadOptions | undefined): Limits {
 }
 
 function count(n: number): string {
-  return Math.round(n).toLocaleString('en-US');
+  return typeof n === 'number' ? n.toLocaleString('en-US') : String(n);
 }
 
-function megabytes(bytes: number): string {
-  return `${count(Math.ceil(bytes / MB))} MB`;
+/** Megabytes to one decimal, rounded away from the limit: up for what was found, down for the limit. */
+function megabytes(bytes: number, round: (n: number) => number): string {
+  return `${count(round((bytes / MB) * 10) / 10)} MB`;
 }
 
 const DESCRIBE: Record<LimitCode, (actual: string, limit: string) => string> = {
@@ -69,16 +96,34 @@ const DESCRIBE: Record<LimitCode, (actual: string, limit: string) => string> = {
     `The file unpacks to ${actual}, more than the limit of ${limit}.`,
   partBytes: (actual, limit) =>
     `One part of the file unpacks to ${actual}, more than the limit of ${limit}.`,
-  compressionRatio: (actual, limit) =>
-    `The file unpacks to ${actual} times its own size, more than the limit of ${limit}. Files that compress this much are usually built to exhaust memory.`,
+  elements: (actual, limit) =>
+    `The file's XML has ${actual} elements, more than the limit of ${limit}.`,
+  depth: (actual, limit) =>
+    `The file's XML nests elements ${actual} deep, more than the limit of ${limit}.`,
+  text: (actual, limit) =>
+    `The file holds ${actual} characters of text, more than the limit of ${limit}.`,
   sheets: (actual, limit) => `The workbook has ${actual} sheets, more than the limit of ${limit}.`,
   cells: (actual, limit) =>
-    `The workbook has at least ${actual} cells (counting every cell of merged ranges, data validation ranges and named ranges), more than the limit of ${limit}.`,
+    `The workbook has ${actual} cells (counting every cell of merged ranges, data validation ranges and named ranges), more than the limit of ${limit}.`,
+  rows: (actual, limit) =>
+    `The workbook's sheets reach ${actual} rows together, more than the limit of ${limit}.`,
+  columns: (actual, limit) =>
+    `The workbook's sheets reach ${actual} columns together, more than the limit of ${limit}.`,
+  mergedRanges: (actual, limit) =>
+    `The workbook has ${actual} merged ranges, more than the limit of ${limit}.`,
+  stringLength: (actual, limit) =>
+    `The workbook holds a text of ${actual} characters, more than the limit of ${limit}.`,
+  formatLength: (actual, limit) =>
+    `The workbook has a number format of ${actual} characters, more than the limit of ${limit}.`,
+  documentElements: (actual, limit) =>
+    `The document's text part has ${actual} XML elements, more than the limit of ${limit}.`,
   paragraphs: (actual, limit) =>
-    `The document has at least ${actual} paragraphs, more than the limit of ${limit}.`,
+    `The document has ${actual} paragraphs, more than the limit of ${limit}.`,
 };
 
 const IN_BYTES: ReadonlySet<LimitCode> = new Set(['uncompressedBytes', 'partBytes']);
+/** Counts that stop at the first one over the limit, so the file holds at least that many. */
+const AT_LEAST: ReadonlySet<LimitCode> = new Set(['text', 'cells', 'paragraphs']);
 
 /** A file exceeds one of the limits; `actual` is what was counted when reading stopped. */
 export class EngineLimitError extends Error {
@@ -87,13 +132,29 @@ export class EngineLimitError extends Error {
     readonly limit: number,
     readonly actual: number,
   ) {
-    const show = IN_BYTES.has(code) ? megabytes : count;
-    super(DESCRIBE[code](show(actual), show(limit)));
+    const bytes = IN_BYTES.has(code);
+    const shownLimit = bytes ? megabytes(limit, Math.floor) : count(limit);
+    let shownActual = bytes ? megabytes(actual, Math.ceil) : count(actual);
+    if (AT_LEAST.has(code)) shownActual = `at least ${shownActual}`;
+    // a count too large to hold exactly is still more than the limit
+    if (!Number.isFinite(actual)) shownActual = `more than ${shownLimit}`;
+    super(
+      typeof limit === 'number' && !Number.isNaN(limit)
+        ? DESCRIBE[code](shownActual, shownLimit)
+        : `The engine was given no number for its limit "${code}", so it refuses the file rather than read it unchecked.`,
+    );
     this.name = 'EngineLimitError';
   }
 }
 
-/** Throw when `actual` is over the limit named by `code`. */
+/**
+ * Throw unless `actual` is within the limit named by `code`. A count that is
+ * not a number, or a limit that is missing, fails: the check never passes by
+ * accident.
+ */
 export function checkLimit(limits: Limits, code: LimitCode, actual: number): void {
-  if (actual > limits[code]) throw new EngineLimitError(code, limits[code], actual);
+  const limit = limits[code];
+  // only numbers compare: a limit given as text would otherwise be compared as one
+  if (typeof limit !== 'number' || typeof actual !== 'number' || !(actual <= limit))
+    throw new EngineLimitError(code, limit, actual);
 }

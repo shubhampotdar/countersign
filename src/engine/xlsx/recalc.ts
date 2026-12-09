@@ -5,10 +5,25 @@
  * uses the GPLv3 key. A commercial product must buy a licence or swap this
  * module for another engine (the rest of the engine does not depend on it).
  */
-import { DetailedCellError, HyperFormula, type RawCellContent, type Sheets } from 'hyperformula';
+import {
+  DenseSparseChooseBasedOnThreshold,
+  DetailedCellError,
+  HyperFormula,
+  type RawCellContent,
+  type Sheets,
+} from 'hyperformula';
 import { must } from '../common/must';
+import { MAX_COL, MAX_ROW } from './a1';
 import type { CellValue, WorkbookModel } from './types';
 import { dateToSerial, formatValue, isError } from './values';
+
+/**
+ * Below this share of filled cells a sheet is held sparsely. HyperFormula's
+ * default holds every sheet densely, an array as wide as the sheet for every
+ * row, so one value in the last cell of a sheet would cost billions of slots;
+ * at a quarter full, the dense form costs at most four slots per cell.
+ */
+const DENSE_FILL = 0.25;
 
 export interface RecalcResult {
   model: WorkbookModel;
@@ -39,14 +54,23 @@ function toHyperFormula(cell: { formula?: string; value: CellValue }): RawCellCo
 export function recalcModel(model: WorkbookModel): RecalcResult {
   const sheets: Sheets = {};
   for (const sheet of model.sheets) {
-    const grid: RawCellContent[][] = [];
-    for (let r = 0; r < sheet.rowCount; r++)
-      grid.push(Array.from({ length: sheet.colCount }, () => null));
-    for (const cell of Object.values(sheet.cells))
-      grid[cell.r - 1][cell.c - 1] = toHyperFormula(cell);
+    // each row only as long as its last cell, so a lone cell far right does not widen every row
+    const grid: RawCellContent[][] = Array.from({ length: sheet.rowCount }, () => []);
+    for (const cell of Object.values(sheet.cells)) {
+      const row = grid[cell.r - 1];
+      while (row.length < cell.c - 1) row.push(null);
+      row[cell.c - 1] = toHyperFormula(cell);
+    }
     sheets[sheet.name] = grid;
   }
-  const hf = HyperFormula.buildFromSheets(sheets, { licenseKey: 'gpl-v3', useColumnIndex: false });
+  const hf = HyperFormula.buildFromSheets(sheets, {
+    licenseKey: 'gpl-v3',
+    useColumnIndex: false,
+    // HyperFormula's own defaults stop at 40,000 rows; a sheet may be as large as Excel allows
+    maxRows: MAX_ROW,
+    maxColumns: MAX_COL,
+    chooseAddressMappingPolicy: new DenseSparseChooseBasedOnThreshold(DENSE_FILL),
+  });
   let changed = 0;
   const out: WorkbookModel = { sheets: [] };
   for (const sheet of model.sheets) {

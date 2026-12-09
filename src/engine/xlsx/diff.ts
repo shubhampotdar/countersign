@@ -27,7 +27,7 @@ import { CHANGE_TYPE_ORDER, classify, formatDiffers, snapshot, type CellChange }
 import { AxisMap, type SheetTransform } from './formula';
 import { cellLabel, colLabel, rowLabel } from './labels';
 import { groupRuns, type ChangeRun } from './runs';
-import { getCell, type SheetModel, type WorkbookModel } from './types';
+import { getCell, linesOf, type SheetModel, type WorkbookModel } from './types';
 
 export interface AxisEntry {
   old: number | null;
@@ -246,24 +246,26 @@ function structuralChanges(
   counts: DiffCounts,
 ): StructuralChange[] {
   const structural: StructuralChange[] = [];
+  const linesA = linesOf(sheetA);
+  const linesB = linesOf(sheetB);
   for (const pair of alignment.rows) {
-    if (pair.a === null && rowHasContent(sheetB, pair.b + 1)) {
+    if (pair.a === null && linesB.rows.has(pair.b + 1)) {
       counts.rowsInserted++;
       const index = pair.b + 1;
       structural.push({ kind: 'row-inserted', index, label: rowLabel(sheetB, index) });
-    } else if (pair.b === null && rowHasContent(sheetA, pair.a + 1)) {
+    } else if (pair.b === null && linesA.rows.has(pair.a + 1)) {
       counts.rowsDeleted++;
       const index = pair.a + 1;
       structural.push({ kind: 'row-deleted', index, label: rowLabel(sheetA, index) });
     }
   }
   for (const pair of alignment.cols) {
-    if (pair.a === null && colHasContent(sheetB, pair.b + 1)) {
+    if (pair.a === null && linesB.cols.has(pair.b + 1)) {
       counts.colsInserted++;
       const index = pair.b + 1;
       const label = colLabel(sheetB, index, sheetB.rowCount + 1);
       structural.push({ kind: 'col-inserted', index, label });
-    } else if (pair.b === null && colHasContent(sheetA, pair.a + 1)) {
+    } else if (pair.b === null && linesA.cols.has(pair.a + 1)) {
       counts.colsDeleted++;
       const index = pair.a + 1;
       const label = colLabel(sheetA, index, sheetA.rowCount + 1);
@@ -335,16 +337,6 @@ function diffSheet(
     structural,
     counts,
   };
-}
-
-export function rowHasContent(sheet: SheetModel, r: number): boolean {
-  for (let c = 1; c <= sheet.colCount; c++) if (getCell(sheet, r, c)) return true;
-  return false;
-}
-
-function colHasContent(sheet: SheetModel, c: number): boolean {
-  for (let r = 1; r <= sheet.rowCount; r++) if (getCell(sheet, r, c)) return true;
-  return false;
 }
 
 /** " (all replaced by typed numbers)" and the like, after the formula count. */

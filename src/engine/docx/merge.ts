@@ -31,19 +31,19 @@ export interface DocMergeResult {
 type Side = 'main' | 'branch';
 
 /** What makes two paragraphs the same: kind, style and wording (whitespace aside). */
-function signature(block: DocBlock | undefined): string {
+export function signature(block: DocBlock | undefined): string {
   return block ? `${block.kind}|${block.style ?? ''}|${normText(block.text)}` : '∅';
 }
 
 /** One side's paragraphs seen from the starting point. */
-interface SideLayout {
+export interface SideLayout {
   /** base index -> this side's index (-1 when this side deleted the paragraph) */
   indexOf: number[];
   /** base index of the paragraph after the gap -> paragraphs this side inserted there, in order */
   insertedBefore: Map<number, number[]>;
 }
 
-function sideLayout(pairs: AlignPair[], baseLength: number): SideLayout {
+export function sideLayout(pairs: AlignPair[], baseLength: number): SideLayout {
   const indexOf = Array.from({ length: baseLength }, () => -1);
   const insertedBefore = new Map<number, number[]>();
   let next = baseLength;

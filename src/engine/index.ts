@@ -22,7 +22,7 @@ export {
   type Limits,
   type ReadOptions,
 } from './common/limits';
-export { InvalidFileError, type InvalidFileCode } from './common/errors';
+export { InvalidEditError, InvalidFileError, type InvalidFileCode } from './common/errors';
 export { docxEngine } from './docx/engine';
 export { xlsxEngine } from './xlsx/engine';
 
@@ -64,8 +64,17 @@ export { parseDocx, type DocBlock, type DocModel } from './docx/parse';
 export { redlineDocx } from './docx/redline';
 export { applyParagraphEdits, type ParagraphEdit } from './docx/write';
 
-// packaging and checks
-export { readStamp, stampPackage, type Stamp } from './stamp';
+// packaging, signatures and checks
+export { readStamp, stampPackage, type Stamp, type StampOptions, type StampReading } from './stamp';
+export {
+  canonicalJson,
+  publicKeyId,
+  signEvidence,
+  verifyEvidence,
+  type EvidenceSignature,
+  type EvidenceVerdict,
+  type SignedEvidence,
+} from './evidence';
 export type { CheckDefinition, CheckFinding, CheckInput, CheckOutcome } from './checks/types';
 
 const engines: { [K in FileKind]: FileEngine<K> } = { xlsx: xlsxEngine, docx: docxEngine };

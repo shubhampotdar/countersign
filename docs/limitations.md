@@ -47,28 +47,54 @@ and password-protected files are refused at upload.
 
 ## Files the engine refuses
 
-Every file is checked before any parser sees it ([`src/engine/common/archive.ts`](../src/engine/common/archive.ts)):
-the archive's directory against the limits (how many parts, how big they say they are, how much the
-file expands), then every part inflated once with a cap at the size it declares, and its checksum
-verified. A file is refused, with a message naming the limit or the problem, when:
+The engine has one reader of an uploaded file
+([`src/engine/common/archive.ts`](../src/engine/common/archive.ts)). It reads the archive's directory
+once, inflates every part once with a cap at the size it declares and checks its checksum, and scans
+every XML part once ([`xml-scan.ts`](../src/engine/common/xml-scan.ts)), counting what the file
+declares as it goes. No parser is ever given the uploaded bytes: ExcelJS, the document reader and the
+writers get only the parts this reader verified. A file is refused, with a message naming the limit
+or the problem, when it goes past one of these limits:
 
-| Limit (default)                                             | Counts                                                                                     |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `zipEntries` (10,000)                                       | parts in the archive                                                                       |
-| `uncompressedBytes` (512 MB), `partBytes` (128 MB)          | the size of all parts, and of the largest, unpacked                                        |
-| `compressionRatio` (100)                                    | unpacked size per byte of the file; Office files are 3 to 20, zip bombs a thousand or more |
-| `sheets` (500), `cells` (1,000,000), `paragraphs` (100,000) | what a workbook or document declares                                                       |
+| Limit (default)                                      | Counts                                                                                                |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `zipEntries` (10,000)                                | parts in the archive                                                                                  |
+| `uncompressedBytes` (128 MB), `partBytes` (64 MB)    | the size of all parts, and of the largest, unpacked                                                   |
+| `elements` (2,000,000), `depth` (256)                | XML elements in all parts together, and how deep they nest                                            |
+| `text` (32,000,000)                                  | characters of text in the model: values, displayed text and formulas of every cell, a document's text |
+| `sheets` (500), `cells` (750,000)                    | sheets, and cells, counting every cell of a merged range, a data validation range and a named range   |
+| `rows` (1,048,576), `columns` (524,288)              | the last row and the last column of each sheet, added over the sheets                                 |
+| `mergedRanges` (10,000)                              | merged ranges in a workbook                                                                           |
+| `stringLength` (32,767), `formatLength` (255)        | one text and one number format; these are Excel's own maxima                                          |
+| `documentElements` (600,000), `paragraphs` (100,000) | XML elements in a document's text part, and its paragraphs                                            |
 
-The cell count includes every cell of a merged range, a data validation range and a named range,
-because the workbook reader (ExcelJS) creates each one: a single `<mergeCell ref="A1:J1000000"/>`
-would otherwise cost it gigabytes. Whole-column and whole-row names are not expanded and not counted.
-A workbook at the cell limit takes about 1 GB of memory to read.
+Each limit bounds something the parsers allocate or loop over. ExcelJS creates an object for every
+cell of a merged range, a data validation range and a named range, so a single
+`<mergeCell ref="A1:J1000000"/>` would otherwise cost it gigabytes; it creates a row object for every
+row element and a column object for every column up to the last one used; and it checks every merged
+range against all the others in its sheet. The defaults are set so that no file they accept makes one
+read grow by more than about 1.5 GB of memory or take more than 30 seconds; the files built to cost
+the most are in [`benchmarks/engine/limits.ts`](../benchmarks/engine/limits.ts) and their numbers in
+[`benchmarks/engine/RESULTS.md`](../benchmarks/engine/RESULTS.md). Writing a merge loads up to four
+workbooks at once, so a merge can use several times what one read does.
 
-Whatever the limits, a file is also refused when a part's name points outside the archive or repeats
-another's, when parts overlap or a part unpacks to more than it declares (the constructions zip
-bombs use), when an XML part has a document type declaration, when it is encrypted, split, ZIP64 or
-compressed with a method Office does not use, or when it is damaged. Archives inside a file (such as
-embedded workbooks) are never opened, so a nested bomb or a quine stays inert.
+Counting fails closed. A cell reference, range or column bound must be written the way Excel writes
+it (upper-case letters, digits without leading zeros, within the sheet); a defined name must be plain
+text. Anything else is refused rather than guessed at. Defined names are counted with ExcelJS's own
+reading of them. Whole-column and whole-row names are not expanded and not counted.
+
+Whatever the limits, a file is also refused when its zip directory is inconsistent (an end record
+that does not sit right after the directory, counts that disagree, a local header that disagrees with
+the directory), when a part's name could be read two ways (outside the archive, a `.` or empty
+segment, a backslash, a control character, two names alike but for case, a non-ASCII name not marked
+UTF-8, a second Unicode name), when parts overlap or a part unpacks to more than it declares (the
+constructions zip bombs use), when it is encrypted, split, ZIP64 or compressed with a method Office
+does not use, or when it is damaged. An XML part must be the plain XML Office writes: UTF-8, no
+document type declaration, no entities beyond XML's five, attribute values quoted with `<` and `>`
+escaped, every row and cell giving its reference. Files from other programs that write XML another
+way are refused, not misread. Archives inside a file (such as embedded workbooks) are never opened,
+so a nested bomb or a quine stays inert. There is no limit on how much a file compresses: Office
+files with large blank images compress a thousand times, and the size limits stop a zip bomb
+whatever its ratio.
 
 ## Alignment is a heuristic
 
@@ -102,12 +128,20 @@ Each upload is held in memory while it is parsed, which bounds file size (upload
 refused). The database schema is not migrated: a database from an older layout is refused with a
 message to run `npm run reset`.
 
-## Stamps and evidence are not signatures
+## What stamps and signed evidence prove
 
-A downloaded copy is stamped with the version it came from in a custom document property. Anyone can
-remove or edit it, and some programs drop unknown properties on save; a copy without a stamp is placed
-by content similarity, and the app says it is a guess. The evidence pack identifies every file by
-SHA-256, so it can be checked against the files, but it is not signed or timestamped by a third party.
+A downloaded copy is stamped with the version it came from in custom document properties, with an
+HMAC-SHA256 of the stamp under the instance's secret. A stamp that still matches it was written by this
+instance and has not been edited; one that does not is shown as unverified. Anyone can still remove a
+stamp, and some programs drop unknown properties on save; a copy without a stamp is placed by content
+similarity, and the app says it is a guess. The stamp says where a copy came from, not what is in it:
+the copy itself is expected to have been edited.
+
+An evidence pack identifies every file by SHA-256 and is signed with the instance's Ed25519 key over
+its canonical JSON (RFC 8785), so anyone with the instance's public key can check, offline, that it
+has not changed since. The signature shows which instance signed and that nothing changed after; it is
+not timestamped by a third party, so it does not prove when the pack was made, and it is only as
+trustworthy as the instance's private key.
 
 ## Checks are a fixed set
 

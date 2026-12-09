@@ -9,10 +9,11 @@
  * the patch writer (patch.ts) is always tried first.
  */
 import ExcelJS from 'exceljs';
+import { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
 import { parseRange } from './a1';
-import { loadExcel } from './parse';
+import { loadExcel, readWorkbook } from './parse';
 import {
   isIdentityAxis,
   sourceSheetName,
@@ -33,6 +34,24 @@ export interface WriteSources {
   main: Buffer;
   branch?: Buffer;
   base?: Buffer;
+}
+
+/** The sources of a write, each read and checked once; the writers pass these on. */
+export interface ReadSources {
+  main: Package;
+  branch?: Package;
+  base?: Package;
+}
+
+/** Read each source once; a source already read is kept as it is. */
+export function readSources(sources: WriteSources | ReadSources, limits: Limits): ReadSources {
+  const read = (source: Buffer | Package): Package =>
+    source instanceof Package ? source : readWorkbook(source, limits);
+  return {
+    main: read(sources.main),
+    branch: sources.branch && read(sources.branch),
+    base: sources.base && read(sources.base),
+  };
 }
 
 /** A model value as ExcelJS takes it: dates as Date objects, errors as error values. */
@@ -109,11 +128,11 @@ function positionMap(origins: Origin[], side: SourceSide): Map<number, number> {
 class Sources {
   private constructor(private readonly workbooks: Partial<Record<SourceSide, ExcelJS.Workbook>>) {}
 
-  static async load(sources: WriteSources, limits: Limits): Promise<Sources> {
+  static async load(sources: ReadSources, limits: Limits): Promise<Sources> {
     return new Sources({
-      main: await loadExcel(sources.main, limits),
-      branch: sources.branch ? await loadExcel(sources.branch, limits) : undefined,
-      base: sources.base ? await loadExcel(sources.base, limits) : undefined,
+      main: await loadExcel(sources.main, limits, 'model'),
+      branch: sources.branch ? await loadExcel(sources.branch, limits, 'model') : undefined,
+      base: sources.base ? await loadExcel(sources.base, limits, 'model') : undefined,
     });
   }
 
@@ -221,11 +240,13 @@ function rebuildSheet(
 export async function writeMergedXlsx(
   model: WorkbookModel,
   plan: MergePlan,
-  writeSources: WriteSources,
+  writeSources: WriteSources | ReadSources,
   limits: Limits,
 ): Promise<Buffer> {
-  const out = await loadExcel(writeSources.main, limits);
-  const sources = await Sources.load(writeSources, limits);
+  const read = readSources(writeSources, limits);
+  // the output is a second workbook loaded from Main's package, since the sources must stay as read
+  const out = await loadExcel(read.main, limits);
+  const sources = await Sources.load(read, limits);
   const finalOrder: ExcelJS.Worksheet[] = [];
   let rebuiltCount = 0;
 

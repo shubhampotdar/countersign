@@ -11,9 +11,10 @@
 import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { must } from '../common/must';
 import type { WriteOutcome } from '../types';
-import { parseA1 } from './a1';
+import { MAX_ROW } from './a1';
+import { checkCellEdit, noSuchSheet, sheetFull, type CellEdit } from './edits';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
-import { loadExcel, modelFromWorkbook } from './parse';
+import { loadExcel, modelFromWorkbook, readWorkbook } from './parse';
 import { patchXlsx } from './patch';
 import {
   axisMapFromOrigins,
@@ -22,7 +23,13 @@ import {
   type Origin,
   type PlanSheet,
 } from './plan';
-import { toExcelCellValue, writeMergedXlsx, type WriteSources } from './rebuild';
+import {
+  readSources,
+  toExcelCellValue,
+  writeMergedXlsx,
+  type ReadSources,
+  type WriteSources,
+} from './rebuild';
 import { recalcModel } from './recalc';
 import { cellKey, type CellModel, type WorkbookModel } from './types';
 import { parseUserInput } from './values';
@@ -37,14 +44,16 @@ const REBUILD_WARNING =
 export async function writeXlsxTiered(
   model: WorkbookModel,
   plan: MergePlan,
-  sources: WriteSources,
+  sources: WriteSources | ReadSources,
   limits: Limits,
   mainModel?: WorkbookModel,
 ): Promise<WriteOutcome> {
+  // each file is read and checked once, here, and its package handed to both writers
+  const read = readSources(sources, limits);
   const patched = await patchXlsx({
-    main: sources.main,
-    branch: sources.branch,
-    mainModel: mainModel ?? modelFromWorkbook(await loadExcel(sources.main, limits)),
+    main: read.main,
+    branch: read.branch,
+    mainModel: mainModel ?? modelFromWorkbook(await loadExcel(read.main, limits, 'model'), limits),
     model,
     plan,
     limits,
@@ -58,7 +67,7 @@ export async function writeXlsxTiered(
       touched: patched.touched,
     };
   }
-  const buffer = await writeMergedXlsx(model, plan, sources, limits);
+  const buffer = await writeMergedXlsx(model, plan, read, limits);
   return {
     buffer,
     writer: 'rebuild',
@@ -67,10 +76,7 @@ export async function writeXlsxTiered(
   };
 }
 
-export type CellEdit =
-  | { kind: 'set'; sheet: string; addr: string; input: string }
-  | { kind: 'insertRow'; sheet: string; row: number }
-  | { kind: 'deleteRow'; sheet: string; row: number };
+export type { CellEdit } from './edits';
 
 type RowEdit = Extract<CellEdit, { kind: 'insertRow' | 'deleteRow' }>;
 
@@ -93,6 +99,7 @@ export async function applyEditsDetailed(
   edits: CellEdit[],
   options?: ReadOptions,
 ): Promise<WriteOutcome> {
+  const cells = new Map(edits.map((edit) => [edit, checkCellEdit(edit)]));
   const limits = limitsOf(options);
   let current = buf;
   const notices: string[] = [];
@@ -107,14 +114,15 @@ export async function applyEditsDetailed(
       notices.push(...outcome.notices);
     }
   }
-  const workbook = await loadExcel(current, limits);
-  const before = modelFromWorkbook(workbook);
-  let model = modelFromWorkbook(workbook);
+  const pkg = readWorkbook(current, limits);
+  const workbook = await loadExcel(pkg, limits, 'model');
+  const before = modelFromWorkbook(workbook, limits);
+  let model = modelFromWorkbook(workbook, limits);
   for (const edit of edits) {
     if (edit.kind !== 'set') continue;
     const sheet = model.sheets.find((candidate) => candidate.name === edit.sheet);
-    if (!sheet) throw new Error(`No sheet named ${edit.sheet}`);
-    const { r, c } = parseA1(edit.addr);
+    if (!sheet) throw noSuchSheet(edit);
+    const { r, c } = must(cells.get(edit), 'a checked edit has its cell');
     const parsed = parseUserInput(edit.input);
     const key = cellKey(r, c);
     const previous = sheet.cells[key];
@@ -148,7 +156,7 @@ export async function applyEditsDetailed(
       };
     }),
   };
-  const out = await writeXlsxTiered(model, plan, { main: current }, limits, before);
+  const out = await writeXlsxTiered(model, plan, { main: pkg }, limits, before);
   return {
     ...out,
     writer: writer === 'rebuild' ? 'rebuild' : out.writer,
@@ -158,9 +166,11 @@ export async function applyEditsDetailed(
 
 /** Insert or delete one row, rewriting every formula in the workbook the way Excel does. */
 async function applyRowEdit(buf: Buffer, edit: RowEdit, limits: Limits): Promise<WriteOutcome> {
-  const model = modelFromWorkbook(await loadExcel(buf, limits));
+  const pkg = readWorkbook(buf, limits);
+  const model = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits);
   const target = model.sheets.find((sheet) => sheet.name === edit.sheet);
-  if (!target) throw new Error(`No sheet named ${edit.sheet}`);
+  if (!target) throw noSuchSheet(edit);
+  if (edit.kind === 'insertRow' && target.rowCount >= MAX_ROW) throw sheetFull(edit);
   const length = Math.max(target.rowCount, edit.row);
   const rows: Origin[] = [];
   for (let r = 1; r <= length; r++) {
@@ -209,13 +219,14 @@ async function applyRowEdit(buf: Buffer, edit: RowEdit, limits: Limits): Promise
     plan.sheets.push(planSheet);
     out.sheets.push({ ...sheet, rowCount: sheetRows.length, cells });
   }
-  return writeXlsxTiered(recalcModel(out).model, plan, { main: buf }, limits, model);
+  return writeXlsxTiered(recalcModel(out).model, plan, { main: pkg }, limits, model);
 }
 
 /** Recalculate all formulas in a file and store the cached values (used by the seed script). */
 export async function recalcXlsx(buf: Buffer, options?: ReadOptions): Promise<Buffer> {
-  const workbook = await loadExcel(buf, limitsOf(options));
-  const model = recalcModel(modelFromWorkbook(workbook)).model;
+  const limits = limitsOf(options);
+  const workbook = await loadExcel(buf, limits);
+  const model = recalcModel(modelFromWorkbook(workbook, limits)).model;
   for (const sheet of model.sheets) {
     const worksheet = must(
       workbook.getWorksheet(sheet.name),
