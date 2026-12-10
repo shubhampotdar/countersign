@@ -4,8 +4,10 @@ dist/
 dist-e2e/
 coverage/
 
-# The demo database and file store; `npm run reset` makes them again
+# The demo database and file store; `npm run reset` makes them again.
+# Also other data folders COUNTERSIGN_DATA points at inside the project (data-accounts, data-real).
 /data/
+/data-*/
 /data.backup-*/
 
 # Written by `npm run e2e`: each run's screenshots and log of passed checks

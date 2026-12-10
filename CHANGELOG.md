@@ -32,6 +32,14 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - An OpenAPI 3.1 description of the API, written from the same contract the server and the web app use: `docs/api/openapi.json`, and `GET /api/openapi.json`.
 - A first-run page, an About page, a list of keyboard shortcuts (press `?`), a layout for tablets, and a print layout for the evidence pack.
 - The evidence page says whether the pack is signed by this instance's key, and the returned-copy page says whether the file's stamp was verified.
+- Commands that work on files alone, with no server: `countersign diff`, `merge`, `stamp` and `verify-evidence`. They are in [docs/cli.md](docs/cli.md).
+- Git can use those commands as its diff and merge drivers for `.xlsx` and `.docx` files. The setup is in [docs/git.md](docs/git.md).
+- `countersign backup` and `countersign restore`. A backup can be taken while the server runs, and a restore checks the database and every stored file before it copies anything.
+- `npm run build` makes one bundle that holds the server and the command line, and there is a `Dockerfile` and a `docker-compose.yml`. Running an instance yourself is in [docs/self-hosting.md](docs/self-hosting.md).
+- A worked example of the API, from a new workspace to a merge, in [docs/api.md](docs/api.md).
+- A workspace can name the accounts whose reports count for a required check. With none named, a report from someone who wrote the change does not satisfy it.
+- Limits on comments (60 in ten minutes for one person) and on notification email (20 an hour to one address).
+- A check of every file the engine writes, for the faults that make Excel or Word offer to repair a file. A fault becomes a notice on the version.
 - Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -56,6 +64,14 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - One person can run only a few engine tasks at a time, so nobody can hold up the queue for everyone.
 - Inserting or deleting rows on a sheet that has Excel tables, notes, pivot tables, sparklines or form controls now keeps them and moves them with their rows. Before, the workbook was rebuilt and they were lost. Inserting or deleting columns on such a sheet still rebuilds it; see [limitations](docs/limitations.md).
 - A page names only the people it refers to. Before, every page carried the name of everyone on the instance.
+- An approval counts only from someone who did not write the change. Whoever opened the request, and everyone who added a version to its draft, wrote it; their reviews are recorded and marked as not counting, with the reason. The merge box says how many approvals are still needed "from someone who did not write this change".
+- An approval names the version it was given for and counts only while that version is the newest one it covers. It stops counting when anyone but the request's author adds a version, whatever the workspace's setting, and closing and reopening a request does not bring it back.
+- Only a draft's author, or an owner of its workspace, can add a version to it.
+- Webhooks have limits. A delivery has ten seconds; people take turns, so one slow receiver cannot hold up everyone else's deliveries; a webhook whose receiver times out is held back for longer each time, and is turned off after 20 failures in a row. A webhook that is off sends nothing. Each delivery carries a timestamp that the signature covers. Only public addresses are accepted.
+- An edit the engine cannot carry correctly is refused with the reason: cutting through an array formula, a spilled range or a what-if data table, and typing over the header of an Excel table. In a merge the same thing is a conflict to resolve.
+- Parts of a file the engine does not model, such as the definition of an Excel table, are merged three ways. A change the merge could not carry is named, and "Nothing is lost in writing" fails.
+- A formula that only moved, because rows were inserted or deleted above it, keeps the value Excel saved.
+- The engine's arithmetic follows Excel's 15 significant digits in `ROUND` and in comparisons. The inputs where it still differs from Excel are listed in [limitations](docs/limitations.md).
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -82,6 +98,16 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Deleting the last row of a sheet left defined names pointing at the deleted row.
 - A workbook with an embedded object could be refused as unreadable.
 - In a Word merge, pictures and links in paragraphs taken from the draft pointed at nothing.
+- A formula marked "not recalculated" lost the mark once its version was stored, so checks ran on a value that might be out of date.
+- A version could be added to someone else's draft by placing a copy into it.
+- Search, the version list and "since you reviewed" showed "Someone no longer here" for people who were still members, and a mention offered people outside the workspace.
+- When Main emptied a sheet and the draft added a row to it, the merge dropped the row without saying so.
+- Array formulas became ordinary formulas when rows were inserted or deleted.
+- A formula that came to refer to a deleted row kept its old value instead of showing `#REF!`.
+- After rows were inserted or deleted, several kinds of reference stayed on the old rows: protected ranges, page breaks, sort ranges, links to a place in the workbook, and a colour scale's threshold cell.
+- A conditional format or a validation rule whose range one side changed and whose rule the other side changed was written twice.
+- A deleted paragraph mark in a Word document with tracked changes was read as a paragraph break.
+- Resolving a Word conflict by keeping a paragraph could write it in the wrong place.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.
