@@ -127,6 +127,22 @@ function mergeItems(
   };
 }
 
+/** Each block's notes, as kind and text in order, by block. */
+function notesByBlock(model: DocModel): Map<number, string[]> {
+  const out = new Map<number, string[]>();
+  for (const note of model.notes ?? []) {
+    const list = out.get(note.block) ?? [];
+    list.push(`${note.kind}\u0000${note.text}`);
+    out.set(note.block, list);
+  }
+  return out;
+}
+
+/** Whether two lists of a paragraph's notes pair one to one (same count, same kinds). */
+const notesPair = (a: string[], b: string[]): boolean =>
+  a.length === b.length &&
+  a.every((note, k) => note.split('\u0000')[0] === b[k].split('\u0000')[0]);
+
 /** What makes two paragraphs the same: kind, style and wording (whitespace aside). */
 export function signature(block: DocBlock | undefined): string {
   return block ? `${block.kind}|${block.style ?? ''}|${normText(block.text)}` : '∅';
@@ -138,6 +154,81 @@ export interface SideLayout {
   indexOf: number[];
   /** base index of the paragraph after the gap -> paragraphs this side inserted there, in order */
   insertedBefore: Map<number, number[]>;
+}
+
+/** A paragraph's words, lower-cased and without punctuation, for placing a rewritten one. */
+function wordsOf(block: DocBlock): Set<string> {
+  return new Set(
+    normText(block.text)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? [],
+  );
+}
+
+/** How much of two paragraphs' words they share (0 to 1). */
+function overlap(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const word of a) if (b.has(word)) shared++;
+  return shared / Math.max(a.size, b.size);
+}
+
+/** Below this share of words, a new paragraph is not taken for a rewrite of a deleted one. */
+const PLACE_OVERLAP = 0.34;
+
+/**
+ * Where a side's new paragraphs sit among the paragraphs it deleted at the
+ * same place. The alignment lists a run of deletions, then the run of
+ * insertions that replaced them; a paragraph the other side keeps from that
+ * run (it edited it) would then land before every new one. Each new
+ * paragraph goes right after the deleted paragraph it most resembles
+ * (keeping the side's order), so a kept paragraph lands where the side's
+ * rewrite of its neighbour puts it; a new paragraph like none goes with the
+ * next one that is like one, or at the end.
+ */
+function placed(pairs: AlignPair[], base: DocModel, side: DocModel): AlignPair[] {
+  const out: AlignPair[] = [];
+  let i = 0;
+  while (i < pairs.length) {
+    let j = i;
+    while (j < pairs.length && pairs[j].kind === 'deleted') j++;
+    let k = j;
+    while (k < pairs.length && pairs[k].kind === 'inserted') k++;
+    if (j === i || k === j) {
+      out.push(...pairs.slice(i, Math.max(k, i + 1)));
+      i = Math.max(k, i + 1);
+      continue;
+    }
+    const deleted = pairs.slice(i, j);
+    const inserted = pairs.slice(j, k);
+    const after = new Map<number, AlignPair[]>();
+    // new paragraphs like none of the deleted ones wait for the next that is like one, and go with it
+    let waiting: AlignPair[] = [];
+    let from = 0;
+    for (const pair of inserted) {
+      const words = wordsOf(side.blocks[pair.b as number]);
+      let best = -1;
+      let bestOverlap = PLACE_OVERLAP;
+      for (let d = from; d < deleted.length; d++) {
+        const share = overlap(words, wordsOf(base.blocks[deleted[d].a as number]));
+        if (share >= bestOverlap && (best < 0 || share > bestOverlap)) {
+          best = d;
+          bestOverlap = share;
+        }
+      }
+      if (best < 0) waiting.push(pair);
+      else {
+        after.set(best, [...(after.get(best) ?? []), ...waiting, pair]);
+        waiting = [];
+        from = best;
+      }
+    }
+    const rest = waiting;
+    deleted.forEach((pair, d) => out.push(pair, ...(after.get(d) ?? [])));
+    out.push(...rest);
+    i = k;
+  }
+  return out;
 }
 
 export function sideLayout(pairs: AlignPair[], baseLength: number): SideLayout {
@@ -207,9 +298,11 @@ function deleteEditConflict(
   branch: DocBlock | undefined,
   deletedBy: Side,
   work: DocWork,
+  notesOnly = false,
 ): MergeConflict {
   const deleter = deletedBy === 'main' ? 'Main' : 'This draft';
   const editor = deletedBy === 'main' ? 'this draft' : 'Main';
+  const edited = notesOnly ? 'edited its footnotes or endnotes' : 'edited it';
   const owner = deletedBy === 'main' ? 'the draft' : 'Main';
   return {
     id: `paradel|${index}`,
@@ -217,7 +310,7 @@ function deleteEditConflict(
     sheet: 'Document',
     location: `Paragraph ${index + 1} (at the starting point)`,
     label: section,
-    description: `${deleter} deleted this paragraph, but ${editor} edited it.`,
+    description: `${deleter} deleted this paragraph, but ${editor} ${edited}.`,
     base: { exists: true, text: normText(base.text) },
     main: main ? editedVersion(base, main, work) : { ...DELETED_VERSION },
     branch: branch ? editedVersion(base, branch, work) : { ...DELETED_VERSION },
@@ -272,6 +365,7 @@ function editEditConflict(
   main: DocBlock,
   branch: DocBlock,
   work: DocWork,
+  notes = false,
 ): MergeConflict {
   return {
     id: `para|${index}`,
@@ -279,7 +373,9 @@ function editEditConflict(
     sheet: 'Document',
     location: `Paragraph ${mainIndex + 1}`,
     label: section,
-    description: 'Both Main and this draft changed this paragraph differently.',
+    description: notes
+      ? 'Both Main and this draft changed this paragraph differently: its footnotes or endnotes too, so one version is kept whole.'
+      : 'Both Main and this draft changed this paragraph differently.',
     base: { exists: true, text: base.text },
     main: {
       exists: true,
@@ -347,9 +443,22 @@ export function mergeDocs(
   const log = new ConflictLog(resolutions);
   const work = new DocWork();
   const baseLength = base.blocks.length;
-  const mainLayout = sideLayout(alignBlocks(base, main, work), baseLength);
-  const branchLayout = sideLayout(alignBlocks(base, branch, work), baseLength);
+  const mainLayout = sideLayout(placed(alignBlocks(base, main, work), base, main), baseLength);
+  const branchLayout = sideLayout(
+    placed(alignBlocks(base, branch, work), base, branch),
+    baseLength,
+  );
   const sections = sectionLabels(base);
+  // a paragraph's notes are part of it: an edit to them is an edit of the paragraph
+  const notes = {
+    base: notesByBlock(base),
+    main: notesByBlock(main),
+    branch: notesByBlock(branch),
+  };
+  const notesAt = (version: 'base' | Side, index: number): string[] =>
+    notes[version].get(index) ?? [];
+  const notesChanged = (side: Side, index: number, at: number): boolean =>
+    notesAt(side, index).join('\u0001') !== notesAt('base', at).join('\u0001');
   const stats = { fromMain: 0, fromBranch: 0, both: 0, inserted: 0, deleted: 0 };
   const origins: DocOrigin[] = [];
 
@@ -414,7 +523,10 @@ export function mergeDocs(
       // deleted on one side: gone, unless the other side edited it
       const deletedBy: Side = mainBlock ? 'branch' : 'main';
       const kept = mainBlock ?? branchBlock;
-      if (signature(kept) === signature(baseBlock)) {
+      const keeper: Side = deletedBy === 'main' ? 'branch' : 'main';
+      const keptNotes = notesChanged(keeper, keeper === 'main' ? mainIndex : branchIndex, gap);
+      const reworded = signature(kept) !== signature(baseBlock);
+      if (!reworded && !keptNotes) {
         stats.deleted++;
         continue;
       }
@@ -426,6 +538,7 @@ export function mergeDocs(
         branchBlock,
         deletedBy,
         work,
+        !reworded,
       );
       if (log.decide(conflict, 'delete') !== 'keep') {
         stats.deleted++;
@@ -438,6 +551,35 @@ export function mergeDocs(
     }
     const mainUnchanged = signature(mainBlock) === signature(baseBlock);
     const branchUnchanged = signature(branchBlock) === signature(baseBlock);
+    // both changed the paragraph's notes in ways that do not pair note by note
+    // (one removed a note the other edited): one version of the paragraph, whole
+    const noteClash =
+      notesChanged('main', mainIndex, gap) &&
+      notesChanged('branch', branchIndex, gap) &&
+      notesAt('main', mainIndex).join('\u0001') !== notesAt('branch', branchIndex).join('\u0001') &&
+      !(
+        notesPair(notesAt('main', mainIndex), notesAt('base', gap)) &&
+        notesPair(notesAt('branch', branchIndex), notesAt('base', gap))
+      );
+    if (noteClash) {
+      const conflict = editEditConflict(
+        gap,
+        mainIndex,
+        section,
+        baseBlock,
+        mainBlock,
+        branchBlock,
+        work,
+        true,
+      );
+      const choice = log.decide(conflict, 'main');
+      const typed = typedText(choice);
+      if (typed !== undefined) origins.push({ side: 'main', index: mainIndex, customText: typed });
+      else if (choice === 'branch') origins.push({ side: 'branch', index: branchIndex });
+      else if (choice === 'base') origins.push({ side: 'base', index: gap });
+      else origins.push({ side: 'main', index: mainIndex });
+      continue;
+    }
     if (mainUnchanged && branchUnchanged) {
       origins.push({ side: 'main', index: mainIndex });
       continue;

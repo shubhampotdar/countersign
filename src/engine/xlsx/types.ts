@@ -21,6 +21,8 @@ export interface CellModel {
   styleKey?: string;
   /** An array formula (entered with Ctrl+Shift+Enter): the engine does not evaluate it as one. */
   array?: true;
+  /** An array formula's range when it fills more than its own cell ("B1:B3"): the cells it spills into hold its values. */
+  spill?: string;
   /**
    * Not recalculated: the value is the one Excel stored, and a change may have
    * made it out of date, because the engine cannot compute this formula
@@ -86,6 +88,12 @@ export interface WorkbookModel {
    * parts.ts; set when read from a file, absent from models built otherwise
    */
   parts?: Record<string, number>;
+  /**
+   * when this file is a merge's output: what the draft changed outside the
+   * cells that the file does not hold, each saying which side was kept
+   * (unmodelled.ts); the "Nothing is lost in writing" check fails for each
+   */
+  unmerged?: string[];
 }
 
 export const cellKey = (r: number, c: number): string => `${r}:${c}`;

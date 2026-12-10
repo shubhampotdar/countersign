@@ -18,6 +18,7 @@ import {
   type SourceSide,
 } from './plan';
 import type { DefinedNameModel, RangeItem, SheetModel, WorkbookModel } from './types';
+import { shiftRuleFormula } from './shift-refs';
 
 /** Where a sheet of the version mapped went: its name and rows and columns there; undefined if it is not there. */
 export type Layout = (sheetName: string) => SheetTransform | undefined;
@@ -145,16 +146,27 @@ const FORMULA_ELEMENTS = ['*:formula', '*:formula1', '*:formula2', '*:f'];
  * moves them with their rows: its text says the moved formulas too.
  */
 function movedRule(item: RangeItem, fromSheet: string, ref: string, layout: Layout): RangeItem {
-  const part = new XmlText(item.xml, FORMULA_ELEMENTS);
+  const part = new XmlText(item.xml, [...FORMULA_ELEMENTS, '*:cfvo']);
   let text = item.text;
+  // a threshold given as a reference or formula moves too, as the writer moves it (shift-refs.ts)
+  const thresholds = part.named('*:cfvo').flatMap((element) => {
+    const value = part.attribute(element, 'val');
+    if (value === undefined || !/[A-Za-z]/.test(value)) return [];
+    const moved = transformFormula(value, fromSheet, layout);
+    return moved === value ? [] : [part.setAttribute(element, 'val', moved)];
+  });
   const splices = FORMULA_ELEMENTS.flatMap((name) => part.named(name)).flatMap((element) => {
     const formula = part.textOf(element);
     if (formula === null) return [];
-    const moved = transformFormula(formula, fromSheet, layout);
+    // re-based on the rule's new first cell when its old one was deleted, as Excel does
+    const moved = shiftRuleFormula(formula, item.ref, fromSheet, (written, own) =>
+      transformFormula(written, own, layout),
+    );
     if (moved === formula) return [];
     text = text.replace(formula, moved);
     return [{ from: element.openEnd, to: element.closeStart, text: escapeXml(moved) }];
   });
+  splices.push(...thresholds);
   if (!splices.length) return { ...item, ref };
   const xml = part.spliced(splices);
   return { ...item, ref, xml, text, sig: ruleSig(xml, item.dxfs) };

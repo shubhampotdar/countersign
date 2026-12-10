@@ -27,6 +27,14 @@ export interface DocBook {
   header?: string;
   footer?: string;
   firstHeader?: string;
+  /** an even-page header, with “different odd and even pages” on in the settings */
+  evenHeader?: string;
+  /** a settings part even without an even-page header */
+  settings?: boolean;
+  /** this many paragraphs end a section of their own, each with the same headers and footers */
+  sectionBreaks?: number;
+  /** the body's section properties hold a tracked change whose old properties had a first page */
+  trackedSection?: boolean;
 }
 
 const escape = (text: string): string =>
@@ -63,6 +71,18 @@ export function docWithItems(book: DocBook): Buffer {
     part('rIdH2', 'header', 'header2.xml', book.firstHeader);
     references += '<w:headerReference w:type="first" r:id="rIdH2"/>';
   }
+  if (book.evenHeader !== undefined) {
+    part('rIdH3', 'header', 'header3.xml', book.evenHeader);
+    references += '<w:headerReference w:type="even" r:id="rIdH3"/>';
+  }
+  if (book.evenHeader !== undefined || book.settings) {
+    rels.push(`<Relationship Id="rIdS" Type="${R}/settings" Target="settings.xml"/>`);
+    types.push(`<Override PartName="/word/settings.xml" ContentType="${TYPE}.settings+xml"/>`);
+    entries.push({
+      name: 'word/settings.xml',
+      content: `${XML}<w:settings ${NAMESPACES}><w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/>${book.evenHeader !== undefined ? '<w:evenAndOddHeaders/>' : ''}<w:characterSpacingControl w:val="doNotCompress"/><w:compat/></w:settings>`,
+    });
+  }
   if (book.footer !== undefined) {
     part('rIdF1', 'footer', 'footer1.xml', book.footer);
     references += '<w:footerReference w:type="default" r:id="rIdF1"/>';
@@ -70,8 +90,9 @@ export function docWithItems(book: DocBook): Buffer {
   const notes: string[] = [];
   let pictures = 0;
   const body = book.paragraphs
-    .map((entry) => {
+    .map((entry, index) => {
       const paragraph = typeof entry === 'string' ? { text: entry } : entry;
+      const breaks = index < (book.sectionBreaks ?? 0);
       let xml = run(paragraph.text);
       for (const note of paragraph.notes ?? []) {
         notes.push(note);
@@ -96,7 +117,9 @@ export function docWithItems(book: DocBook): Buffer {
         });
         xml += `<w:r><w:pict><v:shape><v:imagedata r:id="${id}"/></v:shape></w:pict></w:r>`;
       }
-      return `<w:p>${xml}</w:p>`;
+      return breaks
+        ? `<w:p><w:pPr><w:sectPr>${references}</w:sectPr></w:pPr>${xml}</w:p>`
+        : `<w:p>${xml}</w:p>`;
     })
     .join('');
   if (notes.length) {
@@ -112,7 +135,10 @@ export function docWithItems(book: DocBook): Buffer {
         .join('')}</w:footnotes>`,
     });
   }
-  const sectPr = `<w:sectPr>${references}${book.firstHeader !== undefined ? '<w:titlePg/>' : ''}</w:sectPr>`;
+  const tracked = book.trackedSection
+    ? '<w:sectPrChange w:id="90" w:author="Ann" w:date="2026-01-01T00:00:00Z"><w:sectPr><w:titlePg/></w:sectPr></w:sectPrChange>'
+    : '';
+  const sectPr = `<w:sectPr>${references}${book.firstHeader !== undefined ? '<w:titlePg/>' : ''}${tracked}</w:sectPr>`;
   return buildZip([
     {
       name: '[Content_Types].xml',

@@ -10,7 +10,10 @@
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { XmlText } from '../common/xml-edit';
+import { reach } from './carry';
 import { sheetTail, workbookParts } from './items-read';
+import { contentTypeOf } from './macros';
+import { parseRelationships } from './package';
 
 /** A kind of part, as a person would name it (singular, plural), and the part names that are one. */
 const KINDS: Array<[singular: string, plural: string, test: RegExp]> = [
@@ -30,7 +33,41 @@ const KINDS: Array<[singular: string, plural: string, test: RegExp]> = [
   ['slicer', 'slicers', /^xl\/slicers\/[^/]+\.xml$/i],
   ['timeline', 'timelines', /^xl\/timelines\/[^/]+\.xml$/i],
   ['link to another workbook', 'links to other workbooks', /^xl\/externalLinks\/[^/]+\.xml$/i],
+  ['data connection list', 'data connection lists', /^xl\/connections\.xml$/i],
+  ['query table', 'query tables', /^xl\/queryTables\/[^/]+\.xml$/i],
+  [
+    'custom XML part (Power Query, add-in data)',
+    'custom XML parts (Power Query, add-in data)',
+    /^customXml\/item\d+\.xml$/i,
+  ],
+  [
+    'cell metadata part (dynamic arrays, data types)',
+    'cell metadata parts (dynamic arrays, data types)',
+    /^xl\/metadata\.xml$/i,
+  ],
+  ['pivot cache', 'pivot caches', /^xl\/pivotCache\/pivotCacheDefinition[^/]*\.xml$/i],
+  ['rich value part', 'rich value parts', /^xl\/richData\/[^/]+\.xml$/i],
 ];
+
+/**
+ * Parts every writer writes afresh or that go with another kind: these are
+ * not counted by content type. Any other part a package holds is counted by
+ * its content type, so a part of a kind nobody listed is still named when lost.
+ */
+const WRITTEN_AFRESH =
+  /(\.main\+xml|worksheet\+xml|styles\+xml|theme\+xml|sharedStrings\+xml|calcChain\+xml|core-properties\+xml|extended-properties\+xml|relationships\+xml|customXmlProperties\+xml|pivotCacheRecords\+xml)$/;
+
+/** Friendly names of content types counted that way. */
+const TYPE_NAMES: Array<[singular: string, plural: string, test: RegExp]> = [
+  ['printer settings part', 'printer settings parts', /printerSettings$/],
+  ['chart sheet', 'chart sheets', /chartsheet\+xml$/],
+  ['custom document property list', 'custom document property lists', /custom-properties\+xml$/],
+  ['threaded comment person list', 'threaded comment person lists', /person\+xml$/],
+];
+
+/** Keys of counts by content type, and of links to outside the package by relationship type. */
+const TYPE_KEY = '\u0001';
+const LINK_KEY = '\u0002';
 
 /** How many parts of each kind a package holds, by the kind's plural name; kinds it lacks are left out. */
 export function partInventory(names: Iterable<string>): Record<string, number> {
@@ -65,6 +102,18 @@ const SHEET_KINDS: Array<
   ['protected range', 'protected ranges', ['protectedRange'], false],
 ];
 
+/** What lives in a sheet's cells that the cell model does not hold, found by its markup. */
+const CELL_KINDS: Array<[singular: string, plural: string, test: RegExp]> = [
+  ['array formula', 'array formulas', /<(?:\w+:)?f\b[^>]*\bt="array"/g],
+  ['what-if data table', 'what-if data tables', /<(?:\w+:)?f\b[^>]*\bt="dataTable"/g],
+  ['dynamic array cell', 'dynamic array cells', /<(?:\w+:)?c\b[^>]*\bcm="/g],
+  [
+    'rich value cell (picture in a cell, linked data type)',
+    'rich value cells (pictures in cells, linked data types)',
+    /<(?:\w+:)?c\b[^>]*\bvm="/g,
+  ],
+];
+
 const SHEET_NAMES = [
   'tail',
   '*:extLst',
@@ -78,11 +127,46 @@ const SHEET_KEY = '\u0000';
  * How many of each kind a package holds: its parts (as `partInventory`) and,
  * sheet by sheet, what lives inside each sheet (`SHEET_KINDS`).
  */
-export function inventory(pkg: Package, limits: Limits): Record<string, number> {
-  const counts = partInventory(pkg.names);
+export function inventory(
+  pkg: Package,
+  limits: Limits,
+  /** sheets deleted on purpose: they and what only they reach are not counted */
+  deleted: ReadonlySet<string> = new Set(),
+): Record<string, number> {
   const parts = workbookParts(pkg, limits);
+  const gone = new Set<string>();
+  for (const sheet of deleted) {
+    const path = parts?.sheets.get(sheet);
+    if (path !== undefined) reach(pkg, path, gone);
+  }
+  const names = pkg.names.filter((name) => !gone.has(name));
+  const counts = partInventory(names);
+  const types = pkg.text('[Content_Types].xml') ?? '';
+  for (const name of names) {
+    if (name.endsWith('/') || KINDS.some(([, , test]) => test.test(name))) continue;
+    if (name === '[Content_Types].xml') continue;
+    const type = contentTypeOf(types, name) ?? 'unknown';
+    if (WRITTEN_AFRESH.test(type)) continue;
+    const key = `${TYPE_KEY}${type}`;
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  // links to outside the package, other than hyperlinks (counted in their sheets)
+  for (const name of names) {
+    if (!name.endsWith('.rels')) continue;
+    for (const rel of parseRelationships(pkg.text(name) ?? '', limits.depth))
+      if (rel.mode === 'External' && !rel.type.endsWith('/hyperlink')) {
+        const key = `${LINK_KEY}${rel.type.replace(/^.*\//, '')}`;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+  }
   for (const [sheet, path] of parts?.sheets ?? []) {
+    if (deleted.has(sheet)) continue;
     const bytes = pkg.content(path);
+    if (bytes)
+      for (const [, plural, test] of CELL_KINDS) {
+        const found = bytes.toString('latin1').match(test)?.length ?? 0;
+        if (found) counts[`${plural}${SHEET_KEY}${sheet}`] = found;
+      }
     const tail = bytes && sheetTail(bytes);
     if (!tail) continue;
     const text = new XmlText(tail, SHEET_NAMES, limits.depth);
@@ -104,7 +188,7 @@ export function inventory(pkg: Package, limits: Limits): Record<string, number> 
 
 /** "2 charts", "1 pivot table". */
 function countText(plural: string, count: number): string {
-  const kind = [...KINDS, ...SHEET_KINDS].find(([, other]) => other === plural);
+  const kind = [...KINDS, ...SHEET_KINDS, ...CELL_KINDS].find(([, other]) => other === plural);
   return `${count} ${count === 1 && kind ? kind[0] : plural}`;
 }
 
@@ -117,7 +201,23 @@ export function lostParts(before: Record<string, number>, after: Record<string, 
     const missing = (before[plural] ?? 0) - (after[plural] ?? 0);
     return missing > 0 ? [countText(plural, missing)] : [];
   });
-  for (const [, plural] of SHEET_KINDS)
+  for (const [key, count] of Object.entries(before)) {
+    const missing = count - (after[key] ?? 0);
+    if (missing <= 0) continue;
+    if (key.startsWith(TYPE_KEY)) {
+      const type = key.slice(TYPE_KEY.length);
+      const named = TYPE_NAMES.find(([, , test]) => test.test(type));
+      lost.push(
+        named
+          ? `${missing} ${missing === 1 ? named[0] : named[1]}`
+          : `${missing} ${missing === 1 ? 'part' : 'parts'} of type “${type}”`,
+      );
+    } else if (key.startsWith(LINK_KEY))
+      lost.push(
+        `${missing} ${missing === 1 ? 'link' : 'links'} to an outside file (${key.slice(LINK_KEY.length)})`,
+      );
+  }
+  for (const [, plural] of [...SHEET_KINDS, ...CELL_KINDS])
     for (const [key, count] of Object.entries(before)) {
       const [kind, sheet] = key.split(SHEET_KEY);
       if (kind !== plural || sheet === undefined) continue;
@@ -132,4 +232,9 @@ export function listText(items: string[]): string {
   return items.length < 2
     ? (items[0] ?? '')
     : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/** What kind of part a part is, as a person would name one ("chart"); undefined for a kind not listed. */
+export function partKindName(name: string): string | undefined {
+  return KINDS.find(([, , test]) => test.test(name))?.[0];
 }

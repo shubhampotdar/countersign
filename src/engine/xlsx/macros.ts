@@ -25,7 +25,7 @@ const PLAIN_WORKBOOK = 'application/vnd.openxmlformats-officedocument.spreadshee
 const WRITTEN_WORKBOOK = 'xl/workbook.xml';
 
 /** The content type of a part in a package's [Content_Types].xml, by override or by extension. */
-function contentTypeOf(types: string, part: string): string | undefined {
+export function contentTypeOf(types: string, part: string): string | undefined {
   for (const tag of types.match(/<Override\b[^>]*>/g) ?? []) {
     const { PartName, ContentType } = attributesOf(tag);
     if (PartName?.toLowerCase() === `/${part}`.toLowerCase()) return ContentType;

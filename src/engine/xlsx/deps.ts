@@ -17,7 +17,57 @@ import {
   tracesBeyondBudget,
 } from './formula';
 import { rowLabel } from './labels';
-import { positionKey, type Pos, type WorkbookModel } from './types';
+import {
+  positionKey,
+  type DefinedNameModel,
+  type Pos,
+  type SheetModel,
+  type WorkbookModel,
+} from './types';
+
+/** Text in double quotes, and a name as a formula writes it, possibly after its sheet. */
+const QUOTED = /"(?:[^"]|"")*"/g;
+const NAME_USE = /(?:(?:'((?:[^']|'')+)'|([A-Za-z_][\w.]*))!)?([A-Za-z_\\][\w.\\?]*)(?![\w.(!])/g;
+
+/**
+ * Follows a formula's references and, through each defined name it uses (the
+ * sheet's own name first, then the workbook's), the references of the name's
+ * formula too, names within names included. Without this a change feeding a
+ * formula only through a name would not be seen to feed it.
+ */
+export function referencedKeys(
+  model: WorkbookModel,
+  sheets: Map<string, SheetModel>,
+): (formula: string, ownSheet: string, visit: (key: string) => void) => void {
+  const names = new Map<string, DefinedNameModel[]>();
+  for (const name of model.names ?? []) {
+    if (name.name.startsWith('_xlnm.')) continue;
+    const key = name.name.toLowerCase();
+    names.set(key, [...(names.get(key) ?? []), name]);
+  }
+  const follow = (
+    formula: string,
+    ownSheet: string,
+    visit: (key: string) => void,
+    seen: Set<DefinedNameModel>,
+  ): void => {
+    forEachReferencedKey(formula, ownSheet, sheets, visit);
+    if (!names.size) return;
+    for (const match of formula.replace(QUOTED, '""').matchAll(NAME_USE)) {
+      const candidates = names.get(match[3].toLowerCase());
+      if (!candidates) continue;
+      const scope = (match[1]?.replace(/''/g, "'") ?? match[2] ?? ownSheet).toLowerCase();
+      const qualified = match[1] !== undefined || match[2] !== undefined;
+      const name =
+        candidates.find((one) => one.scope?.toLowerCase() === scope) ??
+        (qualified ? undefined : candidates.find((one) => one.scope === undefined));
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      follow(name.formula, name.scope ?? ownSheet, visit, seen);
+    }
+  };
+  return (formula, ownSheet, visit) => follow(formula, ownSheet, visit, new Set());
+}
 
 /** At most this many interactions are reported: a long list would bury the first ones. */
 const MAX_INTERACTIONS = 12;
@@ -49,11 +99,12 @@ export function dependents(model: WorkbookModel): Map<string, string[]> {
   const out = new Map<string, string[]>();
   if (tracesBeyondBudget(model)) return out;
   const sheets = sheetsByName(model);
+  const references = referencedKeys(model, sheets);
   for (const sheet of model.sheets) {
     for (const cell of Object.values(sheet.cells)) {
       if (!cell.formula) continue;
       const self = positionKey(sheet.name, cell.r, cell.c);
-      forEachReferencedKey(cell.formula, sheet.name, sheets, (key) => {
+      references(cell.formula, sheet.name, (key) => {
         const list = out.get(key);
         if (list) list.push(self);
         else out.set(key, [self]);
@@ -104,6 +155,7 @@ function describe(model: WorkbookModel, side: Side, pos: Pos): Interaction['from
  */
 function strictlyUpstream(model: WorkbookModel, targets: Pos[]): Set<string> {
   const sheets = sheetsByName(model);
+  const references = referencedKeys(model, sheets);
   const seen = new Set<string>();
   const stack: string[] = [];
   const visit = (key: string): void => {
@@ -113,7 +165,7 @@ function strictlyUpstream(model: WorkbookModel, targets: Pos[]): Set<string> {
   };
   const expand = (key: string): void => {
     const at = formulaAtKey(sheets, key);
-    if (at) forEachReferencedKey(at.formula, at.sheet, sheets, visit);
+    if (at) references(at.formula, at.sheet, visit);
   };
   for (const target of targets) expand(posKey(target));
   for (let current = stack.pop(); current !== undefined; current = stack.pop()) expand(current);

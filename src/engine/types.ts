@@ -103,7 +103,11 @@ export interface WriteOutcome {
   restructured?: string[];
   /** package parts whose bytes changed */
   touched?: string[];
-  /** what the source file holds that the written one does not, as "2 charts", "1 pivot table" (rebuild only) */
+  /**
+   * what the written file does not hold: parts a rebuild lost ("2 charts",
+   * "1 pivot table"), and a draft's change to what the engine does not model
+   * that the merge could not carry (a sentence naming it)
+   */
   lost?: string[];
   /**
    * formulas written with the value they had, because the engine cannot

@@ -121,7 +121,7 @@ function partLabel(kind: PartKind, type: string, section: number, sections: numb
 
 /** The references of a block to notes, in document order, each with whether a reader sees it. */
 export function noteReferences(
-  block: Element,
+  block: Element | readonly Element[],
 ): Array<{ element: Element; kind: NoteKind; live: boolean }> {
   const out: Array<{ element: Element; kind: NoteKind; live: boolean }> = [];
   // still to visit, last first; a paragraph can hold many thousands of runs
@@ -130,7 +130,9 @@ export function noteReferences(
     const children = childElements(parent);
     for (let i = children.length - 1; i >= 0; i--) pending.push({ element: children[i], live });
   };
-  visit(block, true);
+  // a block's elements, the first popped first
+  const parts = Array.isArray(block) ? (block as readonly Element[]) : [block as Element];
+  for (let i = parts.length - 1; i >= 0; i--) pending.push({ element: parts[i], live: true });
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
     const { element } = entry;
     const live = entry.live && !DELETED.has(element.nodeName);
@@ -170,14 +172,15 @@ export function notePartPaths(
 export function readDocItems(
   pkg: Package,
   body: Element,
-  blocks: Element[],
+  groups: Element[][],
   limits: Limits,
   count: TextCount,
   textOf: (element: Element) => string,
 ): { headersFooters: DocPartItem[]; notes: DocNoteItem[] } {
   const rels = documentRelationships(pkg, limits);
   const headersFooters: DocPartItem[] = [];
-  const sections = sectionProperties(blocks, body);
+  // every section break as written, a deleted one too, as the writer finds them
+  const sections = sectionProperties(groups.flat(), body);
   const texts = new Map<string, string>();
   sections.forEach((properties, i) => {
     for (const reference of childElements(properties)) {
@@ -219,8 +222,8 @@ export function readDocItems(
   }
   const notes: DocNoteItem[] = [];
   if (parts.footnote || parts.endnote)
-    blocks.forEach((block, i) => {
-      for (const reference of noteReferences(block)) {
+    groups.forEach((group, i) => {
+      for (const reference of noteReferences(group)) {
         if (!reference.live) continue;
         const id = idOf(reference.element);
         const note = parts[reference.kind]?.get(id);

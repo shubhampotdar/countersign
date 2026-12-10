@@ -25,6 +25,10 @@ import { toA1 } from '../../src/engine/xlsx/a1';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
+import { readWorkbook } from '../../src/engine/xlsx/parse';
+import { headerAt, tablesOf } from '../../src/engine/xlsx/tables';
+import { newProblems } from './builders/valid';
 
 const DIR = join(__dirname, '../fixtures/real');
 
@@ -132,11 +136,17 @@ describe('the set itself', () => {
  * An input cell of the workbook that no formula reads, and what to type there:
  * the edit's effect is then that cell alone.
  */
-function cellToType(model: WorkbookModel): { sheet: string; addr: string; input: string } | null {
+function cellToType(
+  model: WorkbookModel,
+  file: Buffer,
+): { sheet: string; addr: string; input: string } | null {
   const fed = dependents(model);
+  // a table's header names its column: typing a new name there is refused (table-header.test.ts)
+  const tables = tablesOf(readWorkbook(file, DEFAULT_LIMITS), DEFAULT_LIMITS);
   for (const sheet of model.sheets)
     for (const cell of Object.values(sheet.cells)) {
       if (cell.formula || fed.has(posKey({ sheet: sheet.name, r: cell.r, c: cell.c }))) continue;
+      if (headerAt(tables.get(sheet.name), cell.r, cell.c)) continue;
       const input =
         typeof cell.value === 'number'
           ? String(cell.value + 1)
@@ -161,6 +171,7 @@ describe.each(workbooks.map((listed) => [listed.file]))('%s', (file) => {
   it('is stamped without any other change', async () => {
     const stamped = await stampPackage(bytes, STAMP, { secret: SECRET });
     expect((await readStamp(stamped, { secret: SECRET }))?.verified).toBe(true);
+    expect(newProblems(stamped, [bytes])).toEqual([]);
     const diff = xlsxEngine.diff(await xlsxEngine.parse(bytes), await xlsxEngine.parse(stamped));
     expect(diff.counts).toEqual(NO_WORKBOOK_CHANGE);
     expect(changedParts(bytes, stamped).filter((name) => !STAMP_PARTS.test(name))).toEqual([]);
@@ -168,11 +179,12 @@ describe.each(workbooks.map((listed) => [listed.file]))('%s', (file) => {
 
   it('takes one typed cell through the patch writer, and changes that cell alone', async () => {
     const model = await xlsxEngine.parse(bytes);
-    const target = cellToType(model);
+    const target = cellToType(model, bytes);
     // WithDrawing.xlsx holds no cells: typing one adds a row and a column
     const edit = target ?? { sheet: model.sheets[0].name, addr: 'A1', input: 'typed' };
     const out = await applyEditsDetailed(bytes, [{ kind: 'set', ...edit }]);
     expect(out.writer).toBe('patch');
+    expect(newProblems(out.buffer, [bytes], out.notices)).toEqual([]);
     const after = await xlsxEngine.parse(out.buffer);
     const expected = target
       ? { ...NO_WORKBOOK_CHANGE, input: 1, sheetsChanged: 1 }
@@ -199,6 +211,7 @@ describe.each(workbooks.map((listed) => [listed.file]))('%s', (file) => {
     expect(merged.conflicts).toEqual([]);
     const out = await merged.write({ base: bytes, main: bytes, branch: bytes });
     expect(out.writer).toBe('patch');
+    expect(newProblems(out.buffer, [bytes], out.notices)).toEqual([]);
     const back = await xlsxEngine.parse(out.buffer);
     expect(merged.selfCheck(back).ok).toBe(true);
     expect(xlsxEngine.diff(model, back).counts).toEqual(NO_WORKBOOK_CHANGE);
@@ -225,6 +238,7 @@ describe.each(documents.map((listed) => [listed.file]))('%s', (file) => {
   it('is stamped without any other change', async () => {
     const stamped = await stampPackage(bytes, STAMP, { secret: SECRET });
     expect((await readStamp(stamped, { secret: SECRET }))?.verified).toBe(true);
+    expect(newProblems(stamped, [bytes])).toEqual([]);
     const diff = docxEngine.diff(await docxEngine.parse(bytes), await docxEngine.parse(stamped));
     expect(diff.counts).toEqual(NO_DOCUMENT_CHANGE);
     expect(changedParts(bytes, stamped).filter((name) => !STAMP_PARTS.test(name))).toEqual([]);
@@ -236,6 +250,7 @@ describe.each(documents.map((listed) => [listed.file]))('%s', (file) => {
     expect(index).toBeGreaterThanOrEqual(0);
     const text = `${model.blocks[index].text} Edited.`.trimStart();
     const edited = await applyParagraphEdits(bytes, [{ index, text }]);
+    expect(newProblems(edited, [bytes])).toEqual([]);
     const after = await docxEngine.parse(edited);
     expect(after.blocks[index].text).toBe(text);
     // TestTableCellAlign.docx's only paragraph is empty: filled in, it is still a change
@@ -248,6 +263,7 @@ describe.each(documents.map((listed) => [listed.file]))('%s', (file) => {
 
     const author = 'Countersign test';
     const redline = await redlineDocx(bytes, edited, author, new Date('2026-12-10T00:00:00Z'));
+    expect(newProblems(redline, [bytes])).toEqual([]);
     // read with its changes accepted, the redline is the edited document
     expect(docxEngine.diff(after, await docxEngine.parse(redline)).counts).toEqual(
       NO_DOCUMENT_CHANGE,
@@ -263,6 +279,7 @@ describe.each(documents.map((listed) => [listed.file]))('%s', (file) => {
     const merged = docxEngine.merge(model, model, model, {});
     expect(merged.conflicts).toEqual([]);
     const out = await merged.write({ base: bytes, main: bytes, branch: bytes });
+    expect(newProblems(out.buffer, [bytes])).toEqual([]);
     const back = await docxEngine.parse(out.buffer);
     expect(merged.selfCheck(back).ok).toBe(true);
     expect(docxEngine.diff(model, back).counts).toEqual(NO_DOCUMENT_CHANGE);

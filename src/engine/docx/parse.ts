@@ -188,7 +188,19 @@ export async function loadDocx(source: Uint8Array | Package, limits: Limits): Pr
 
 /** Whether a properties element (<w:rPr>, <w:trPr>) records a tracked deletion of what it belongs to. */
 function recordsDeletion(properties: Element | undefined): boolean {
-  return !!properties && childElements(properties).some((k) => k.nodeName === 'w:del');
+  return !!properties && childElements(properties).some((k) => DELETED_ELEMENTS.has(k.nodeName));
+}
+
+/**
+ * A paragraph whose paragraph mark is a tracked deletion (w:del, or w:moveFrom
+ * when the text moved away). Accepted, the paragraph joins the next one. An
+ * inserted mark (w:ins, w:moveTo) is a paragraph break that stays when
+ * accepted, so a paragraph with one is read as it stands.
+ */
+function markDeleted(element: Element): boolean {
+  return (
+    element.nodeName === 'w:p' && recordsDeletion(childNamed(childNamed(element, 'w:pPr'), 'w:rPr'))
+  );
 }
 
 /** A table row whose row mark is a tracked deletion. */
@@ -196,39 +208,71 @@ function rowDeleted(row: Element): boolean {
   return recordsDeletion(childNamed(row, 'w:trPr'));
 }
 
-/**
- * A body element a reader no longer sees once changes are accepted: a
- * paragraph whose paragraph mark is a tracked deletion (it joins the next
- * one), or a table whose every row is a tracked deletion.
- */
+/** A table a reader no longer sees once changes are accepted: its every row is a tracked deletion. */
 function trackedAsDeleted(element: Element): boolean {
-  if (element.nodeName === 'w:p')
-    return recordsDeletion(childNamed(childNamed(element, 'w:pPr'), 'w:rPr'));
   if (element.nodeName !== 'w:tbl') return false;
   const rows = childrenNamed(element, 'w:tr');
   return rows.length > 0 && rows.every(rowDeleted);
 }
 
 /**
- * Top-level content elements of the body (paragraphs, tables, content controls).
- * Documents with tracked changes are read as if all changes were accepted, so
- * what is tracked as deleted is left out.
+ * The body's blocks (paragraphs, tables, content controls), each as the
+ * elements it is written from, in document order. Documents with tracked
+ * changes are read as if every change were accepted: a paragraph whose mark
+ * is deleted joins the paragraph after it, so the two are one block, and a
+ * table whose rows are all deleted goes with the block after it, which shows
+ * nothing of it. The last element of a block is the one a reader sees as it
+ * (the paragraph whose mark survives). A paragraph cannot join a table, so
+ * one with a deleted mark before a table, or at the end, stands alone.
  */
+export function bodyGroups(body: Element): Element[][] {
+  const groups: Element[][] = [];
+  let lead: Element[] = [];
+  // the paragraphs waiting in `lead` stand alone; deleted tables wait for what follows
+  const standAlone = (): void => {
+    let tables: Element[] = [];
+    for (const element of lead)
+      if (element.nodeName === 'w:p') {
+        groups.push([...tables, element]);
+        tables = [];
+      } else tables.push(element);
+    lead = tables;
+  };
+  for (const child of childElements(body)) {
+    const name = child.nodeName;
+    if (name === 'w:sectPr' || name === 'w:bookmarkStart' || name === 'w:bookmarkEnd') continue;
+    if (markDeleted(child) || trackedAsDeleted(child)) {
+      lead.push(child);
+      continue;
+    }
+    if (name !== 'w:p') standAlone();
+    groups.push([...lead, child]);
+    lead = [];
+  }
+  standAlone();
+  if (lead.length && groups.length) groups.at(-1)?.push(...lead);
+  return groups;
+}
+
+/** The element a reader sees as each block: the last of its group. */
 export function bodyBlocks(body: Element): Element[] {
-  return childElements(body).filter(
-    (child) =>
-      child.nodeName !== 'w:sectPr' &&
-      child.nodeName !== 'w:bookmarkStart' &&
-      child.nodeName !== 'w:bookmarkEnd' &&
-      !trackedAsDeleted(child),
-  );
+  return bodyGroups(body).map((group) => group[group.length - 1]);
 }
 
 /** A table's visible rows, each a list of its cells' text. */
 function tableRows(table: Element, tally: Tally | undefined, depth: number): string[][] {
   return childrenNamed(table, 'w:tr')
     .filter((row) => !rowDeleted(row))
-    .map((row) => childrenNamed(row, 'w:tc').map((cell) => cellText(cell, tally, depth)));
+    .map((row) =>
+      childrenNamed(row, 'w:tc')
+        .filter((cell) => !cellDeleted(cell))
+        .map((cell) => cellText(cell, tally, depth)),
+    );
+}
+
+/** A table cell whose deletion is tracked (w:cellDel): accepted, it is gone. */
+function cellDeleted(cell: Element): boolean {
+  return !!childNamed(childNamed(cell, 'w:tcPr'), 'w:cellDel');
 }
 
 /**
@@ -238,18 +282,32 @@ function tableRows(table: Element, tally: Tally | undefined, depth: number): str
  */
 function cellText(cell: Element, tally: Tally | undefined, depth: number): string {
   const lines: string[] = [];
+  // the text of paragraphs whose mark is deleted, joining the next paragraph in the cell
+  let joining: string | null = null;
+  // a paragraph cannot join a table: one waiting to join keeps its text
+  const flush = (): void => {
+    if (joining !== null) lines.push(joining);
+    joining = null;
+  };
   const walk = (parent: Element, level: number): void => {
     for (const child of childElements(parent)) {
       const name = child.nodeName;
       if (name === 'w:tcPr' || DELETED_ELEMENTS.has(name) || HIDDEN_ELEMENTS.has(name)) continue;
-      if (name === 'w:p') lines.push(paragraphText(child, tally).text);
-      else if (name === 'w:tbl') {
+      if (name === 'w:p') {
+        const text: string = (joining ?? '') + paragraphText(child, tally).text;
+        joining = null;
+        if (markDeleted(child)) joining = text;
+        else lines.push(text);
+        continue;
+      }
+      if (name === 'w:tbl') {
         if (level >= depth)
           throw new InvalidFileError(
             'damaged',
             'The document is damaged: its tables nest too deeply.',
           );
         if (trackedAsDeleted(child)) continue;
+        flush();
         lines.push(
           tableRows(child, tally, depth - 1)
             .map((row) => row.join(' | '))
@@ -268,11 +326,16 @@ function cellText(cell: Element, tally: Tally | undefined, depth: number): strin
       else {
         // anything else holding runs (bookmarks hold none)
         const text = paragraphText(child, tally).text;
-        if (text) lines.push(text);
+        if (text) {
+          flush();
+          lines.push(text);
+        }
       }
     }
   };
   walk(cell, 0);
+  // a cell's last paragraph mark cannot be deleted: Word keeps the text
+  flush();
   return lines.join('\n');
 }
 
@@ -295,16 +358,38 @@ function tableBlock(
   return block;
 }
 
-function blockFromElement(
-  element: Element,
+/** The runs of paragraphs read as one, joined where they meet in the same format. */
+function joinedRuns(paragraphs: Element[], tally?: Tally): DocRun[] {
+  const runs: DocRun[] = [];
+  for (const paragraph of paragraphs)
+    for (const run of paragraphText(paragraph, tally).runs) {
+      const previous = runs.at(-1);
+      if (previous && previous.b === run.b && previous.i === run.i && previous.u === run.u)
+        previous.text += run.text;
+      else runs.push({ ...run });
+    }
+  return runs;
+}
+
+/** A block from its group (`bodyGroups`): the paragraph whose mark survives gives its properties. */
+function blockFromGroup(
+  group: Element[],
   index: number,
   count: TextCount,
   tally?: Tally,
 ): DocBlock {
+  const element = group[group.length - 1];
   if (element.nodeName === 'w:tbl') return tableBlock(element, index, count, tally);
   const properties = childNamed(element, 'w:pPr');
   const style = attr(childNamed(properties, 'w:pStyle'), 'w:val');
-  const { text, runs } = paragraphText(element, tally);
+  const runs =
+    group.length === 1
+      ? paragraphText(element, tally).runs
+      : joinedRuns(
+          group.filter((part) => part.nodeName !== 'w:tbl'),
+          tally,
+        );
+  const text = runs.map((run) => run.text).join('');
   // the text, and the same text again in its runs
   count.add(text);
   count.add(text);
@@ -327,12 +412,12 @@ export function modelFromBody(
 ): DocModel {
   const text = new TextCount(limits);
   const tally: Tally = { chars: 0 };
-  const elements = bodyBlocks(body);
+  const groups = bodyGroups(body);
   const model: DocModel = {
-    blocks: elements.map((element, i) => blockFromElement(element, i, text, tally)),
+    blocks: groups.map((group, i) => blockFromGroup(group, i, text, tally)),
   };
   if (pkg) {
-    const items = readDocItems(pkg, body, elements, limits, text, (element) =>
+    const items = readDocItems(pkg, body, groups, limits, text, (element) =>
       cellText(element, undefined, MAX_TABLE_NESTING),
     );
     if (items.headersFooters.length) model.headersFooters = items.headersFooters;
@@ -340,9 +425,11 @@ export function modelFromBody(
   }
   const tracked = trackedChanges(body);
   if (tracked) model.tracked = tracked;
-  const notices = [unreadTextNotice(body, tally.chars), trackedChangesNotice(model)].filter(
-    (notice): notice is string => !!notice,
-  );
+  const notices = [
+    unreadTextNotice(body, tally.chars),
+    unknownContentNotice(body),
+    trackedChangesNotice(model),
+  ].filter((notice): notice is string => !!notice);
   if (notices.length) model.notices = notices;
   return model;
 }
@@ -420,9 +507,9 @@ export function bodyTextChars(body: Element): {
   let chars = 0;
   const containers = new Set<string>();
   let sample = '';
-  const pending: Array<{ element: Element; container?: string }> = bodyBlocks(body).map(
-    (element) => ({ element }),
-  );
+  const pending: Array<{ element: Element; container?: string }> = bodyGroups(body)
+    .flat()
+    .map((element) => ({ element }));
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
     const { element, container } = entry;
     const name = element.nodeName;
@@ -442,6 +529,49 @@ export function bodyTextChars(body: Element): {
       pending.push({ element: child, container: UNREAD_CONTAINERS[name] ?? container });
   }
   return { chars, containers, sample };
+}
+
+/** Body elements that hold no text of their own, or none a reader sees: markers and ranges. */
+const BODY_MARKERS = new Set([
+  'w:sectPr',
+  'w:bookmarkStart',
+  'w:bookmarkEnd',
+  'w:permStart',
+  'w:permEnd',
+  'w:proofErr',
+  'w:commentRangeStart',
+  'w:commentRangeEnd',
+  'w:moveFromRangeStart',
+  'w:moveFromRangeEnd',
+  'w:moveToRangeStart',
+  'w:moveToRangeEnd',
+  'w:customXmlInsRangeStart',
+  'w:customXmlInsRangeEnd',
+  'w:customXmlDelRangeStart',
+  'w:customXmlDelRangeEnd',
+]);
+/** Body elements read as blocks. */
+const BODY_BLOCKS = new Set(['w:p', 'w:tbl', 'w:sdt', 'w:customXml']);
+
+/**
+ * A notice naming body content the model cannot read: a document embedded
+ * whole (w:altChunk, its text in another part), or an element of a kind the
+ * reader does not know. Never passed over in silence.
+ */
+function unknownContentNotice(body: Element): string | undefined {
+  const kinds = new Map<string, number>();
+  for (const child of childElements(body)) {
+    const name = child.nodeName;
+    if (BODY_BLOCKS.has(name) || BODY_MARKERS.has(name)) continue;
+    const kind = name === 'w:altChunk' ? 'embedded document (altChunk)' : `element “${name}”`;
+    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  }
+  if (!kinds.size) return undefined;
+  const list = [...kinds].map(
+    ([kind, n]) =>
+      `${n} ${kind.startsWith('embedded') && n > 1 ? 'embedded documents (altChunk)' : kind}`,
+  );
+  return `Some content is not compared or merged: ${listOf(list)}. Changes to it are not shown, and a merge keeps the version it comes from as it is.`;
 }
 
 /** A notice when the body holds visible text the model does not, naming where it is. */

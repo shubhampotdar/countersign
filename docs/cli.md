@@ -1,0 +1,201 @@
+# The command line
+
+`countersign` has two sets of commands. The operator commands (`serve`, `migrate`, `user`) run and
+look after an instance and are described in [self-hosting](self-hosting.md). The file commands
+below work on files alone: they need no server, no database and no data folder, and run the same
+engine the server does (`src/cli`, which imports nothing from `src/server`).
+
+| Command                               | What it does                                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------------- |
+| [`diff`](#diff)                       | Compares two versions of a workbook or document and prints what changed         |
+| [`merge`](#merge)                     | Merges two versions changed from the same starting point, and writes the result |
+| [`verify-evidence`](#verify-evidence) | Checks an evidence pack's signature, offline                                    |
+| [`stamp`](#stamp)                     | Shows the version stamp in a copy downloaded from an instance                   |
+
+From a checkout, run them through npm:
+
+```bash
+npm run countersign -- diff before.xlsx after.xlsx
+```
+
+Relative paths are read from the folder the command was started in, even though npm runs the
+script from the package's own folder (npm passes that folder on in `INIT_CWD`). To call it from
+anywhere as `countersign`, put a small script on your `PATH`, with the path of the checkout:
+
+```sh
+#!/bin/sh
+exec npm run --silent --prefix /opt/countersign countersign -- "$@"
+```
+
+`countersign --help` lists the commands, `countersign <command> --help` (or `countersign help
+<command>`) gives one command's arguments, and `countersign --version` prints the version.
+
+## Exit codes
+
+Every file command uses the same four:
+
+| Code | Meaning                                                                                                                                                                  |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | Done: no differences, a merge written, a signature or stamp that checks                                                                                                  |
+| 1    | Done, with a finding: differences, a merge not written (conflicts, a failed self-check, parts that would be lost), a signature or stamp that does not check, or no stamp |
+| 2    | The command was not used right: an unknown command or option, missing or extra arguments                                                                                 |
+| 3    | A file could not be read or written: missing, a folder, damaged, over a limit, or neither a workbook nor a document                                                      |
+
+`diff` follows `diff(1)` here, so `countersign diff a.xlsx b.xlsx && echo same` works in a script.
+Messages go to the error stream; results (the diff, the merge's summary, JSON) to standard output.
+
+Files are refused at the same limits as uploads ([limitations](limitations.md#how-big-a-file-can-be)),
+and before they are read when they are larger than 128 MB.
+
+## diff
+
+```text
+countersign diff <before> <after> [--json] [--all] [--limit <n>]
+```
+
+Compares two versions of a workbook (`.xlsx`, `.xlsm`) or a document (`.docx`). The kind comes from
+the file name, or, without a known extension, from what the package holds.
+
+For a workbook it lists, sheet by sheet, the rows and columns inserted or deleted that hold
+something, then each run of cells changed the same way: one cell with its value or formula before
+and after, or a range with the number of cells and its first cell as an example. Each change is an
+input (a typed value), a formula, a value recalculated because something it depends on changed, or a
+format. Then the defined names, notes, data validation, conditional formats, sheet order and hidden
+sheets that changed, and any notices (what the diff simplified because it was over its budget).
+
+```text
+Workbook: 3 cells changed on 1 sheet: 1 input, 2 recalculated; 1 row inserted
+
+Sheet “Inputs”: changed (1 input, 2 recalculated)
+  Rows inserted: 8
+  B4  Interest rate  input: 5% → 6%
+  D10:D11  recalculated, 2 cells, e.g. D10: 1,250 → 1,500
+
+Defined names
+  changed  TaxRate: =Inputs!$B$4 → =Inputs!$B$5
+```
+
+For a document it lists each paragraph changed, inserted, deleted or moved, with the words changed
+marked as `git diff --word-diff` marks them, `[-removed-]{+added+}`, and long unchanged stretches
+cut to their ends; then headers, footers, footnotes and endnotes. Paragraphs are numbered from 1;
+a deleted paragraph by where it was.
+
+```text
+Document: 1 paragraph changed, 1 added (+6 / −2 words)
+
+Paragraph 3: inserted
+  {+A paragraph added+}
+
+Paragraph 6 (Rent): changed
+  The rent is [-1,000-]{+1,200+} a month.
+```
+
+Each sheet and each list stops after 50 entries with a line saying how many more there are;
+`--limit <n>` changes the number and `--all` lists everything. What the reader says about a file (a
+document with tracked changes, text it could not read) goes to the error stream.
+
+`--json` prints `{"kind": "xlsx" | "docx", "changed": boolean, "diff": …}`, where `diff` is the
+engine's diff as the server stores it: for a workbook `sheets` (each with `rows`, `cols`,
+`changes`, `runs`, `structural` and `counts`), `counts`, `summary`, `notices` and a list for each
+other kind (`definedNames`, `cellNotes`, `dataValidations`, `conditionalFormats`, `sheetOrder`,
+`sheetVisibility`); for a document `blocks` (each with `status`, `oldIndex`, `newIndex`, `segments`
+and `move`), `counts`, `summary`, `notices`, `headersFooters` and `notes`. Every item in the other
+lists has at least `kind`, `key`, `label`, `change`, `before` and `after`. The shapes are the
+`WorkbookDiff` and `DocDiff` types in `src/engine`, described in
+[how the diff works](how-the-diff-works.md).
+
+`diff --git` is the form Git calls as a diff driver; see [Git](git.md).
+
+## merge
+
+```text
+countersign merge <base> <main> <draft> --out <file>
+                  [--resolve <id>=<choice>]... [--resolutions <file.json>] [--accept-losses] [--json]
+```
+
+Merges what Main and the draft each changed since `<base>`, the version both started from: the same
+three-way merge an instance runs when a change request is merged. Cells, rows, columns, sheets,
+defined names, notes, rules, paragraphs, headers, footers and footnotes are each merged on their
+own, so changes to different things never conflict.
+
+When both changed the same thing differently, that is a conflict, and nothing is written until
+every conflict is decided. The conflicts are listed on the error stream, each with an id, what the
+starting point, Main and the draft hold, and the choices:
+
+```text
+Not merged: 1 conflict to decide in main.xlsx. Decide each with --resolve <id>=<choice>:
+
+cell|Inputs|4|2
+  B4 on “Inputs”: Both versions changed this cell to different values.
+  base:  5%
+  main:  6%
+  draft: 5.5%
+  choices: main, draft
+```
+
+Decide them on the command line, `--resolve 'cell|Inputs|4|2=draft'`, or many at once in a JSON
+file of id to choice given with `--resolutions`. A choice is one of those listed: `main`, `draft`,
+and for some conflicts `base`, `keep`, `delete`, or `custom:<text>` (a value of your own). Quote
+the argument: ids hold `|`.
+
+The merged file is written by patching Main's file where the merge allows it, so everything the
+engine does not compare (charts, pivot tables, images, macros, styles) is kept byte for byte. Some
+merges (sheets added, removed, renamed or reordered, columns inserted or deleted) rebuild the file
+instead, which can lose parts. What the engine does not compare is also merged three ways as a
+whole: a change only the draft made to one of them (a table's definition, a filter, page setup) is
+carried, and one it cannot carry (both sides changed it, or rows it is about moved) is named. When
+the merged file would not hold everything, the merge is not written unless `--accept-losses` is
+given, and what is lost is listed either way. Before the file is kept it is read back and compared with both
+sides (the self-check); if a change from either side is missing, nothing is written. See
+[limitations](limitations.md) for what the writers keep.
+
+On success it prints one line, for example `Merged main.xlsx: 4 changes from main, 2 from the
+draft, 1 decision applied; written by patching main’s file.`, and any notices. `--json` prints the
+outcome instead: `written`, `out`, `writer` (`patch` or `rebuild`), `conflicts` (each with `id`,
+`kind`, `sheet`, `location`, `label`, `description`, `choices` and the choice `decided`),
+`confirmed` (`fromMain`, `fromDraft`, `decisions`), `residue` (what the self-check found missing),
+`lost`, `notices` and, when nothing was written, `reason`.
+
+`merge --git` is the form Git calls as a merge driver; see [Git](git.md).
+
+## verify-evidence
+
+```text
+countersign verify-evidence <pack.json> (--key <public-key.pem> | --key-id <sha256:…>) [--json]
+```
+
+An evidence pack (downloaded from a merged change request) is signed by the instance with Ed25519
+over its canonical JSON (RFC 8785, without the signature). This checks the signature offline,
+against the key of the instance that should have signed it: its public key as a PEM file
+(`--key`), or the key's fingerprint, `sha256:` and 64 hex digits (`--key-id`), in which case the
+pack's own copy of the key is used once its fingerprint matches. Both are shown on the instance's
+About page and at `GET /api/instance` (`evidenceKey`).
+
+It exits 0 and prints `The signature checks: signed by sha256:…, and unchanged since.` and the
+change request the pack is of; or exits 1 and says why not: the pack is not signed, was signed by
+another key, was changed after signing, or is not an evidence pack. `--json` prints the verdict:
+`{"ok": true, "keyId": …}` or `{"ok": false, "problem": "unsigned" | "malformed" | "other-key" |
+"altered", "message": …}`.
+
+## stamp
+
+```text
+countersign stamp <file> [--key-file <file>] [--json]
+```
+
+Every workbook and document an instance lets someone download carries a version stamp in its
+custom document properties: the file and version it is a copy of, that version's SHA-256, and who
+downloaded it and when. This prints it:
+
+```text
+File:        lease.docx (file 7)
+Version:     Main version 3 (Sent to tenant) (version 3)
+SHA-256:     9f2c…
+Downloaded:  2026-12-01T09:30:00Z by Priya
+Stamp:       not checked (give the instance’s stamp key with --key-file to check it)
+```
+
+The stamp is signed with an HMAC under the instance's stamp key, which only an operator has. Given
+that key in a file with `--key-file`, it also says whether the stamp is as the instance wrote it.
+It exits 1 when the file has no stamp, or when a key is given and the stamp does not check.
+`--json` prints the stamp's fields and `verified` (`null` when no key was given).

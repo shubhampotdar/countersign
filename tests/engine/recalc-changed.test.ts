@@ -89,12 +89,22 @@ describe('recalculating only what a change feeds', () => {
     );
   });
 
-  it('recomputes every formula on a sheet where a row was inserted, even one whose text only moved', () => {
-    // ROW(), ROWS, INDEX and whole columns change value with no change of text (third review, item 3)
+  it('keeps Excel’s value of a formula whose text only moved with an inserted row', () => {
+    // nothing a move can change feeds it, so the value Excel stored stays, even where the
+    // engine's calculator would differ (fifth review, guard E: AND of an empty cell)
     const model = book({ A2: { value: 5 }, B2: { formula: 'A2*2', value: 99 } });
     const changed = changedFromMain(model, plan([undefined, 1]), main);
+    expect(changed).toEqual([]);
+    expect(valueAt(recalcModel(model, { changed }).model, 2, 2)).toBe(99);
+  });
+
+  it('recomputes a moved formula a move can change: a position function', () => {
+    // ROW() changes value with no change of text (third review, item 3)
+    const model = book({ A2: { value: 5 }, B2: { formula: 'ROW()', value: 1 } });
+    const before = book({ A1: { value: 5 }, B1: { formula: 'ROW()', value: 1 } });
+    const changed = changedFromMain(model, plan([undefined, 1]), before);
     expect(changed).toEqual([{ sheet: 'S', r: 2, c: 2 }]);
-    expect(valueAt(recalcModel(model, { changed }).model, 2, 2)).toBe(10);
+    expect(valueAt(recalcModel(model, { changed }).model, 2, 2)).toBe(2);
   });
 
   it('recomputes a moved formula when the result dropped one of Main’s rows', () => {

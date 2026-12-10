@@ -13,10 +13,10 @@
  * every row of a table or of a pivot table's source.
  */
 import { must } from '../common/must';
-import { escapeXml } from '../common/xml';
+import { escapeXml, setAttribute as setAttributeText } from '../common/xml';
 import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
 import type { AxisMap } from './formula';
-import type { ShiftRefs } from './shift-refs';
+import { shiftRuleFormula, type ShiftRefs } from './shift-refs';
 
 const REF = '#REF!';
 
@@ -74,6 +74,22 @@ const LISTS: Array<[list: string, item: string]> = [
 ];
 
 /**
+ * Where the worksheet's own extension list opens, or -1 when it has none: the
+ * list must be the last child, closing just before `end`, and an extLst nested
+ * in a rule or inside the list itself is not it.
+ */
+function ownExtensionList(xml: string, end: number): number {
+  if (end < 0 || !/<\/extLst>\s*$/.test(xml.slice(0, end))) return -1;
+  let depth = 0;
+  const tags = [...xml.slice(0, end).matchAll(/<(\/?)extLst\b/g)];
+  for (let k = tags.length - 1; k >= 0; k--) {
+    depth += tags[k][1] ? 1 : -1;
+    if (depth === 0) return tags[k].index;
+  }
+  return -1;
+}
+
+/**
  * The edits that move the rows stored in a worksheet's extension list
  * (x14 conditional formats and data validation, sparklines), as offsets into
  * `xml`; null when a formula there holds markup other than text.
@@ -84,9 +100,9 @@ export function extensionSplices(
   shift: ShiftRefs,
   maxDepth: number,
 ): Splice[] | null {
-  const start = xml.lastIndexOf('<extLst');
   const end = xml.lastIndexOf('</');
-  if (start < 0 || end < start) return [];
+  const start = ownExtensionList(xml, end);
+  if (start < 0) return [];
   const prefix = '<tail>';
   const part = new XmlText(`${prefix}${xml.slice(start, end)}</tail>`, EXTENSION_NAMES, maxDepth);
   const at = (offset: number): number => offset - prefix.length + start;
@@ -126,7 +142,17 @@ export function extensionSplices(
     if (element.empty || inside(element, gone)) continue;
     const text = part.textOf(element);
     if (text === null) return null;
-    const shifted = shift(text, sheet);
+    // the rule's own range list, as it was, for re-basing its formula
+    let item = element.parent;
+    while (item && !ITEMS.some((name) => part.matches(must(item, 'an item'), name)))
+      item = item.parent;
+    const sqref = item ? part.childOf(item, '*:sqref') : undefined;
+    const shifted = shiftRuleFormula(
+      text,
+      (sqref && part.textOf(sqref)) ?? undefined,
+      sheet,
+      shift,
+    );
     if (shifted !== text) local.push(textSplice(element, shifted));
   }
   return local.map((splice) => ({ ...splice, from: at(splice.from), to: at(splice.to) }));
@@ -193,12 +219,21 @@ function cornerSplices(part: XmlText, rows: AxisMap): Splice[] {
 // ---------------------------------------------------------------------------
 // Excel tables
 
-/** A table part with its range, filter and sort moved, or why it cannot be. */
+const RANGE_ROWS = /^(\$?[A-Z]{1,3})\$?(\d+)(?::(\$?[A-Z]{1,3})\$?(\d+))?$/i;
+
+/**
+ * A table part with its range, filter and sort moved, or why it cannot be.
+ * The table is laid out again from its parts, as Excel keeps it: its header
+ * row, its data rows (rows inserted among or right under the first of them
+ * join it; when every one is deleted, the row below the header becomes its one
+ * empty data row) and its totals row, which goes when deleted. Its filter is
+ * the table without the totals row, and its sort is kept inside its data rows.
+ */
 export function shiftTable(
   xml: string,
   sheet: string,
   rows: AxisMap,
-  shift: ShiftRefs,
+  _shift: ShiftRefs,
   maxDepth: number,
 ): { xml: string } | { refusal: string } {
   const part = new XmlText(
@@ -210,24 +245,71 @@ export function shiftTable(
   if (!table) return { xml };
   const name = part.attribute(table, 'displayName') ?? part.attribute(table, 'name') ?? 'a table';
   const ref = part.attribute(table, 'ref');
-  if (!ref) return { xml };
-  const first = /^\$?[A-Z]{1,3}\$?(\d+)/i.exec(ref);
-  const headed = part.attribute(table, 'headerRowCount') !== '0';
-  if (headed && first && rows.get(Number(first[1])) === null)
+  const at = ref === undefined ? null : RANGE_ROWS.exec(ref);
+  if (!ref || !at) return { xml };
+  const [left, right] = [at[1].replace('$', ''), (at[3] ?? at[1]).replace('$', '')];
+  const top = Number(at[2]);
+  const bottom = Number(at[4] ?? at[2]);
+  const header = part.attribute(table, 'headerRowCount') === '0' ? 0 : 1;
+  const totals = Number(part.attribute(table, 'totalsRowCount') ?? 0) > 0 ? 1 : 0;
+  const newHeader = header ? rows.get(top) : null;
+  if (header && newHeader === null)
     return { refusal: `a row edit deletes the header row of the table “${name}” on “${sheet}”` };
-  const moved = shift(ref, sheet);
-  if (moved.includes(REF))
+  const newTotals = totals ? rows.get(bottom) : null;
+  const keptTotals = newTotals === null ? 0 : 1;
+  const newTop = newHeader ?? rows.rangeStart(top, bottom - totals);
+  if (newTop === null)
     return { refusal: `a row edit deletes every row of the table “${name}” on “${sheet}”` };
+  let newBottom = newTotals ?? rows.rangeEnd(top, bottom - totals) ?? newTop;
+  if (newBottom - newTop + 1 - header - keptTotals < 1) {
+    if (keptTotals)
+      return {
+        refusal: `a row edit deletes every data row of the table “${name}” on “${sheet}”, which has a totals row: Excel keeps one empty data row, which a row edit cannot make`,
+      };
+    newBottom = newTop + header;
+  }
+  const first = newTop + header;
+  const last = newBottom - keptTotals;
   const splices: Splice[] = [];
-  if (moved !== ref) splices.push(part.setAttribute(table, 'ref', moved));
+  const set = (element: XmlElement, value: string): void => {
+    if (part.attribute(element, 'ref') !== value)
+      splices.push(part.setAttribute(element, 'ref', value));
+  };
+  // the table's own tag in one splice: its range, and its totals row gone
+  const tableRef = `${left}${newTop}:${right}${newBottom}`;
+  if (tableRef !== ref || (totals && !keptTotals)) {
+    const splice = part.setAttribute(table, 'ref', tableRef);
+    const trimmed = splice.text.trimEnd();
+    splices.push(
+      totals && !keptTotals
+        ? {
+            ...splice,
+            text:
+              setAttributeText(trimmed, 'totalsRowCount', '0') + splice.text.slice(trimmed.length),
+          }
+        : splice,
+    );
+  }
   for (const element of part.elements) {
     if (element === table) continue;
     const range = part.attribute(element, 'ref');
-    if (range === undefined) continue;
-    const shifted = shift(range, sheet);
-    // a sort on deleted rows only is dropped by Excel; here the whole range is the table's, so it stays
-    if (shifted !== range && !shifted.includes(REF))
-      splices.push(part.setAttribute(element, 'ref', shifted));
+    const rangeAt = range === undefined ? null : RANGE_ROWS.exec(range);
+    if (!range || !rangeAt) continue;
+    if (part.matches(element, '*:autoFilter')) {
+      set(element, `${left}${newTop}:${right}${last}`);
+      continue;
+    }
+    // a sort and its conditions: their rows moved, kept inside the data rows;
+    // one over every data row stays over every data row, as rows join the table
+    const r1 = Number(rangeAt[2]);
+    const r2 = Number(rangeAt[4] ?? rangeAt[2]);
+    if (r1 === top + header && r2 === bottom - totals) {
+      set(element, `${rangeAt[1]}${first}:${rangeAt[3] ?? rangeAt[1]}${last}`);
+      continue;
+    }
+    const from = Math.min(Math.max(rows.rangeStart(r1, r2) ?? first, first), last);
+    const to = Math.max(Math.min(rows.rangeEnd(r1, r2) ?? last, last), from);
+    set(element, `${rangeAt[1]}${from}:${rangeAt[3] ?? rangeAt[1]}${to}`);
   }
   return { xml: splices.length ? part.spliced(splices) : xml };
 }
@@ -323,7 +405,13 @@ export function shiftPivotCache(
     const moved = shift(ref, sheet);
     if (moved.includes(REF))
       return { refusal: `a row edit deletes every row a pivot table reads on “${sheet}”` };
-    if (moved !== ref) splices.push(part.setAttribute(source, 'ref', moved));
+    // a source left with its header row alone keeps one data row, as a table does
+    const one = RANGE_ROWS.exec(moved);
+    const kept =
+      one && Number(one[2]) === Number(one[4] ?? one[2])
+        ? `${one[1]}${one[2]}:${one[3] ?? one[1]}${Number(one[2]) + 1}`
+        : moved;
+    if (kept !== ref) splices.push(part.setAttribute(source, 'ref', kept));
   }
   if (!splices.length || !root) return { xml };
   splices.push(part.setAttribute(root, 'refreshOnLoad', '1'));

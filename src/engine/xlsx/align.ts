@@ -62,6 +62,16 @@ const ROW_THRESHOLD = 0.3;
 const ROW_EQUAL_GAP_THRESHOLD = 0.15;
 
 /**
+ * How alike a line is to one that is empty on the other side: nothing says it
+ * was deleted and another inserted, so where both sides hold as many lines it
+ * is the same line with cells typed into it (or cleared), paired at the
+ * equal-gap bar; where they do not, it stays below the bar and is not paired.
+ * Without this, typing into an empty column read as that column deleted and a
+ * new one inserted, and a merge rebuilt the file for it.
+ */
+const emptyLine = (equalGapThreshold: number): number => equalGapThreshold;
+
+/**
  * Column similarity mixes formula shapes with cached values: time-series
  * columns often share every formula shape, and their values break the tie.
  */
@@ -341,13 +351,16 @@ function alignColumns(
   const bagsB = columnBags(indexB);
   const signaturesA = columnSignatures(indexA, rows ? positionIn(rows.atA) : everyLine);
   const signaturesB = columnSignatures(indexB, rows ? positionIn(rows.atB) : everyLine);
-  return alignSequences(signaturesA, signaturesB, {
+  const pairs = alignSequences(signaturesA, signaturesB, {
     // shapes and values: two bags of each column
     weightA: lineWeight(indexA.byCol, 2),
     weightB: lineWeight(indexB.byCol, 2),
     budget,
-    similarity: (i, j) =>
-      labelBoost(
+    similarity: (i, j) => {
+      const emptyA = !bagOf(bagsA.shapes, i + 1).length;
+      if (emptyA !== !bagOf(bagsB.shapes, j + 1).length)
+        return emptyLine(COLUMN_EQUAL_GAP_THRESHOLD);
+      return labelBoost(
         COLUMN_SHAPE_WEIGHT *
           sortedBagSimilarity(bagOf(bagsA.shapes, i + 1), bagOf(bagsB.shapes, j + 1)) +
           COLUMN_VALUE_WEIGHT *
@@ -356,10 +369,62 @@ function alignColumns(
         indexB.colLabels.get(j + 1),
         indexA.loneConstantInCol.get(i + 1),
         indexB.loneConstantInCol.get(j + 1),
-      ),
+      );
+    },
     threshold: COLUMN_THRESHOLD,
     equalGapThreshold: COLUMN_EQUAL_GAP_THRESHOLD,
   });
+  // a column under a different header is another column, swapped in
+  return inPlace(pairs, (a, b) => {
+    const [labelA, labelB] = [indexA.colLabels.get(a + 1), indexB.colLabels.get(b + 1)];
+    return labelA === undefined || labelB === undefined || labelA === labelB;
+  });
+}
+
+/** Whether a pair is a line inserted or deleted. */
+const insertedOrDeleted = (pair: AlignPair | undefined): boolean =>
+  pair?.kind === 'deleted' || pair?.kind === 'inserted';
+
+/**
+ * One column deleted and one inserted at the same place, right after the
+ * same pair of columns: that is one column whose every cell changed (an
+ * array formula edited, a column of values typed over), not a column
+ * removed and another added, unless their headers say they are different
+ * columns. Excel has no edit that does both at once, and reading it as two
+ * would move every column after it for nothing.
+ */
+function inPlace(pairs: AlignPair[], same: (a: number, b: number) => boolean): AlignPair[] {
+  const out: AlignPair[] = [];
+  let lastA = -1;
+  let lastB = -1;
+  for (let i = 0; i < pairs.length; i++) {
+    const one = pairs[i];
+    const next = pairs[i + 1];
+    if (
+      next &&
+      one.kind !== next.kind &&
+      (one.kind === 'deleted' || one.kind === 'inserted') &&
+      (next.kind === 'deleted' || next.kind === 'inserted')
+    ) {
+      const a = (one.kind === 'deleted' ? one.a : next.a) as number;
+      const b = (one.kind === 'inserted' ? one.b : next.b) as number;
+      const after = pairs[i + 2];
+      const before = pairs[i - 1];
+      // one of each, alone between columns that stayed
+      const lone = !insertedOrDeleted(after) && !insertedOrDeleted(before);
+      if (lone && a === lastA + 1 && b === lastB + 1 && same(a, b)) {
+        out.push({ a, b, kind: 'similar' });
+        lastA = a;
+        lastB = b;
+        i++;
+        continue;
+      }
+    }
+    out.push(one);
+    if (one.a !== null) lastA = one.a;
+    if (one.b !== null) lastB = one.b;
+  }
+  return out;
 }
 
 /**
@@ -436,6 +501,7 @@ function alignRows(
     const endA = rowsA.start[i + 2];
     let q = rowsB.start[j + 1];
     const endB = rowsB.start[j + 2];
+    if ((p === endA) !== (q === endB)) return emptyLine(ROW_EQUAL_GAP_THRESHOLD);
     while (p < endA || q < endB) {
       const atA = p < endA ? rowsA.at[p] : Infinity;
       const atB = q < endB ? rowsB.at[q] : Infinity;

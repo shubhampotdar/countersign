@@ -32,9 +32,10 @@ import {
   type SimpleCellRange,
 } from 'hyperformula';
 import { must } from '../common/must';
-import { MAX_COL, MAX_ROW, quoteSheetName, toA1 } from './a1';
+import { MAX_COL, MAX_ROW, parseA1, parseRange, quoteSheetName, toA1 } from './a1';
 import { FORMULA_WORK_BUDGET, REFERENCES_PER_UNIT, WorkTally, type FormulaWork } from './formula';
 import {
+  cellKey,
   positionKey,
   type CellModel,
   type CellValue,
@@ -43,6 +44,7 @@ import {
   type WorkbookModel,
 } from './types';
 import { dateToSerial, formatValue, isError } from './values';
+import { excelDigits, installExcelRounding } from './excel-rounding';
 
 /**
  * Below this share of filled cells a sheet is held sparsely. HyperFormula's
@@ -90,22 +92,40 @@ export interface RecalcResult {
   notice?: string;
 }
 
-const config = (date1904 = false): Partial<ConfigParams> => ({
-  licenseKey: 'gpl-v3',
-  // serial numbers count from the workbook's own day 0, so date functions agree with its dates
-  ...(date1904 ? { nullDate: { year: 1904, month: 1, day: 1 } } : {}),
-  useColumnIndex: false,
-  // HyperFormula's own defaults stop at 40,000 rows; a sheet may be as large as Excel allows
-  maxRows: MAX_ROW,
-  maxColumns: MAX_COL,
-  chooseAddressMappingPolicy: new DenseSparseChooseBasedOnThreshold(DENSE_FILL),
-});
+const config = (date1904 = false): Partial<ConfigParams> => {
+  installExcelRounding();
+  return {
+    licenseKey: 'gpl-v3',
+    // serial numbers count from the workbook's own day 0, so date functions agree with its dates
+    // and the 1900 system's day 60 is 29 February 1900, as in Excel (DATE(1900,1,1) is 1)
+    ...(date1904
+      ? { nullDate: { year: 1904, month: 1, day: 1 } }
+      : { nullDate: { year: 1899, month: 12, day: 31 }, leapYear1900: true }),
+    useColumnIndex: false,
+    // comparisons and sums as Excel makes them (10.1+20.2=30.3 is TRUE, 0.1+0.2-0.3 is 0), and
+    // values to the 15 significant digits Excel keeps (14 places past the first digit)
+    smartRounding: true,
+    precisionRounding: 14,
+    // two numbers are equal when they agree to 15 significant digits, as in Excel
+    // (1.11111111111111=1.1111111111111 is FALSE): HyperFormula's default is 1e-13
+    precisionEpsilon: 1e-15,
+    // a formula that refers to an empty cell is 0, as in Excel (=D7 counts in AVERAGE and COUNT)
+    evaluateNullToZero: true,
+    // HyperFormula's own defaults stop at 40,000 rows; a sheet may be as large as Excel allows
+    maxRows: MAX_ROW,
+    maxColumns: MAX_COL,
+    chooseAddressMappingPolicy: new DenseSparseChooseBasedOnThreshold(DENSE_FILL),
+  };
+};
 
 /** A model value as HyperFormula reads it: dates as serial numbers. */
 function calcValue(value: CellValue, date1904: boolean): number | string | boolean | null {
   if (value === null) return null;
-  if (typeof value === 'object')
-    return 'date' in value ? dateToSerial(new Date(value.date), date1904) : null;
+  if (typeof value === 'object') {
+    if ('date' in value) return dateToSerial(new Date(value.date), date1904);
+    // an error typed into a cell is that error to what reads it, not a blank
+    return isError(value) ? value.error : null;
+  }
   return value;
 }
 
@@ -116,7 +136,8 @@ function toHyperFormula(
 ): RawCellContent {
   if (cell.formula) return '=' + cell.formula;
   const raw = calcValue(cell.value, date1904);
-  if (typeof raw !== 'string') return raw;
+  // an error constant goes in as its text, which HyperFormula reads as that error
+  if (typeof raw !== 'string' || isError(cell.value)) return raw;
   // a leading apostrophe keeps text that looks like a number or a formula as
   // text; made once per text, since HyperFormula keeps a copy of each it gets
   let text = quoted.get(raw);
@@ -539,6 +560,9 @@ function textHeld(model: WorkbookModel): number {
 /** Thrown out of HyperFormula when the formulas made more text than TEXT_BUDGET. */
 class TooMuchText extends Error {}
 
+/** The message of the #VALUE! the engine gives text longer than a cell holds, as Excel does: computed, not a divergence. */
+const TOO_LONG = 'Text longer than a cell holds';
+
 /** What the recalculation running now may still make, or null when none is running. */
 let textLeft: { chars: number } | null = null;
 
@@ -547,7 +571,7 @@ function counted(value: unknown): unknown {
   if (textLeft === null || typeof value !== 'string') return value;
   textLeft.chars -= value.length;
   if (textLeft.chars < 0) throw new TooMuchText();
-  return value.length > MAX_TEXT ? new CellError(ErrorType.VALUE) : value;
+  return value.length > MAX_TEXT ? new CellError(ErrorType.VALUE, TOO_LONG) : value;
 }
 
 type Method = (this: unknown, ...args: unknown[]) => unknown;
@@ -583,7 +607,8 @@ function countText(): void {
       return counted(single.apply(this, args));
     } catch (error) {
       // text longer than JavaScript holds (REPT of a large count): longer than a cell holds too
-      if (textLeft !== null && isTooLongForJs(error)) return new CellError(ErrorType.VALUE);
+      if (textLeft !== null && isTooLongForJs(error))
+        return new CellError(ErrorType.VALUE, TOO_LONG);
       throw error;
     }
   };
@@ -604,7 +629,7 @@ function countText(): void {
  * _xlws. prefix. Any change may feed them.
  */
 const UNTRACEABLE =
-  /\b(?:INDIRECT|OFFSET)\s*\(|_xl(?:fn|ws)\.|\[|'[^']*:[^']*'!|[^\s'!:(),=+\-*/&^<>{};[\]]+:[^\s'!:(),=+\-*/&^<>{};[\]]+!/i;
+  /\b(?:INDIRECT|OFFSET|TABLE)\s*\(|_xl(?:fn|ws)\.|\[|'[^']*:[^']*'!|[^\s'!:(),=+\-*/&^<>{};[\]]+:[^\s'!:(),=+\-*/&^<>{};[\]]+!/i;
 
 /** Text in double quotes, left out when looking for names in a formula. */
 const QUOTED = /"(?:[^"]|"")*"/g;
@@ -666,17 +691,38 @@ function addNames(hf: HyperFormula, model: WorkbookModel): void {
 
 /**
  * Whether the engine could not compute a formula: an array formula (it would
- * evaluate it as one value), a function it does not implement (#NAME?) or a
- * formula it cannot read (#ERROR!, an error Excel does not have), where Excel
- * did not store that same error.
+ * evaluate it as one value), a function whose results are known to differ
+ * from Excel's (NOT_COMPUTED), or an error Excel did not store for it: a
+ * function it does not implement (#NAME?), a formula it cannot read (#ERROR!),
+ * and #VALUE! or #NUM!, since where the engine and Excel part ways (a range
+ * where Excel takes one cell, a text where it takes a number) the engine
+ * mostly says one of those where Excel has a value. The oracle against
+ * Excel's stored values (recalc-oracle.test.ts) holds the classes.
  */
 function cannotCompute(computed: unknown, cell: CellModel): boolean {
   if (cell.array) return true;
+  if (cell.formula && NOT_COMPUTED.test(cell.formula)) return true;
   if (!(computed instanceof DetailedCellError)) return false;
-  const error = computed.value;
-  if (error !== '#NAME?' && error !== '#ERROR!') return false;
-  return !(isError(cell.value) && cell.value.error === error);
+  if (!DIVERGENT_ERRORS.has(computed.value) || computed.message === TOO_LONG) return false;
+  return !(isError(cell.value) && cell.value.error === computed.value);
 }
+
+/**
+ * The errors the engine gives where Excel has a value or another error. A
+ * #DIV/0!, #N/A, #REF! or #NULL! it computes is Excel's too.
+ */
+const DIVERGENT_ERRORS = new Set(['#NAME?', '#ERROR!', '#VALUE!', '#NUM!']);
+
+/**
+ * Functions the engine computes otherwise than Excel, found by comparing with
+ * the values Excel stored in real workbooks: T, ISREF and ISLOGICAL (wrong for
+ * references and constants), the sums of squares SUMX2MY2, SUMX2PY2 and
+ * SUMXMY2, DEVSQ and AVEDEV (errors and text in their ranges), and CONCATENATE
+ * given a range (Excel takes the cell in the formula's row or column). A formula using one keeps Excel's
+ * value, marked as not recalculated when a change feeds it.
+ */
+const NOT_COMPUTED =
+  /(?<![\w.])(?:T|ISREF|ISLOGICAL|SUMX2MY2|SUMX2PY2|SUMXMY2|DEVSQ|AVEDEV)\(|(?<![\w.])CONCATENATE\([^)]*:/i;
 
 const STALE_SHOWN = 10;
 
@@ -701,6 +747,63 @@ export function staleCells(model: WorkbookModel): Pos[] {
   return out;
 }
 
+/**
+ * A stored version's model with the cells its write marked not recalculated
+ * marked again: a file read back cannot tell which values Excel must still
+ * compute, so the refs come from the write (`WriteOutcome.notRecalculated`,
+ * as 'Sheet 1'!B4). The model is then treated as one straight from
+ * `recalcModel` is, by the diff, the checks that read values, the merge and
+ * the evidence. A ref whose cell no longer holds a formula, or is not in the
+ * range a formula's array fills, is passed over; so is one naming a sheet the
+ * model lacks. The model given is not changed.
+ */
+export function markNotRecalculated(model: WorkbookModel, refs: string[]): WorkbookModel {
+  const wanted = new Map<string, Set<string>>();
+  for (const ref of refs) {
+    const bang = ref.lastIndexOf('!');
+    if (bang < 1) continue;
+    const quoted = ref.slice(0, bang);
+    const sheet =
+      quoted.startsWith("'") && quoted.endsWith("'") && quoted.length > 1
+        ? quoted.slice(1, -1).replace(/''/g, "'")
+        : quoted;
+    let at: { r: number; c: number };
+    try {
+      at = parseA1(ref.slice(bang + 1).replace(/\$/g, ''));
+    } catch {
+      continue;
+    }
+    const key = sheet.toLowerCase();
+    const cells = wanted.get(key) ?? new Set<string>();
+    cells.add(cellKey(at.r, at.c));
+    wanted.set(key, cells);
+  }
+  if (!wanted.size) return model;
+  return {
+    ...model,
+    sheets: model.sheets.map((sheet) => {
+      const keys = wanted.get(sheet.name.toLowerCase());
+      if (!keys) return sheet;
+      // the cells the sheet's array formulas fill, which hold Excel's values but no formula
+      const filled = new Set<string>();
+      for (const cell of Object.values(sheet.cells)) {
+        if (!cell.formula || !cell.spill) continue;
+        const range = parseRange(cell.spill);
+        for (let r = range.r1; r <= range.r2; r++)
+          for (let c = range.c1; c <= range.c2; c++) filled.add(cellKey(r, c));
+      }
+      let cells: SheetModel['cells'] | undefined;
+      for (const key of keys) {
+        const cell = sheet.cells[key];
+        if (!cell || cell.stale || (!cell.formula && !filled.has(key))) continue;
+        cells ??= { ...sheet.cells };
+        cells[key] = { ...cell, stale: true };
+      }
+      return cells ? { ...sheet, cells } : sheet;
+    }),
+  };
+}
+
 /** A computed value as the model holds it. */
 function modelValue(computed: unknown, cell: CellModel): CellValue {
   let value: CellValue;
@@ -722,8 +825,14 @@ function modelValue(computed: unknown, cell: CellModel): CellValue {
   return value;
 }
 
+/**
+ * Whether a computed value is the one Excel stored: numbers at the 15
+ * significant digits Excel keeps, so a value it stored to the last bit
+ * (0.30000000000000004) is kept rather than replaced by its rounding.
+ */
 function sameValue(a: CellValue, b: CellValue): boolean {
   if (a === b) return true;
+  if (typeof a === 'number' && typeof b === 'number') return excelDigits(a) === excelDigits(b);
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -806,23 +915,48 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
       fed ??= fedBy(must(hf, 'the calculation engine'), [...given, ...untraceablePositions(model)]);
       return fed.has(positionKey(sheet, cell.r, cell.c));
     };
+    const engine = must(hf, 'the calculation engine');
+    const valueOf = (sheet: SheetModel, cell: CellModel): unknown =>
+      engine.getCellValue({
+        sheet: must(engine.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`),
+        row: cell.r - 1,
+        col: cell.c - 1,
+      });
+    // the formulas a change may feed that the engine cannot compute, and the cells an array of them fills
+    const blockedFrom: Pos[] = [];
+    for (const sheet of model.sheets)
+      for (const cell of Object.values(sheet.cells)) {
+        if (!cell.formula || !cannotCompute(valueOf(sheet, cell), cell) || !isFed(sheet.name, cell))
+          continue;
+        blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+        if (!cell.spill) continue;
+        const range = parseRange(cell.spill);
+        for (let r = range.r1; r <= range.r2; r++)
+          for (let c = range.c1; c <= range.c2; c++)
+            if (r !== cell.r || c !== cell.c) blockedFrom.push({ sheet: sheet.name, r, c });
+      }
+    // what those feed is computed from values that may be out of date: it keeps Excel's, marked, too
+    const blocked = blockedFrom.length ? fedBy(engine, blockedFrom) : new Set<string>();
     const out: WorkbookModel = { ...model, sheets: [] };
     for (const sheet of model.sheets) {
-      const sheetId = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
       const cells = { ...sheet.cells };
       for (const [key, cell] of Object.entries(sheet.cells)) {
-        if (!cell.formula) continue;
-        const computed = hf.getCellValue({ sheet: sheetId, row: cell.r - 1, col: cell.c - 1 });
-        if (cannotCompute(computed, cell)) {
-          // Excel's value is kept; marked when a change may feed it, so it never looks current
-          if (isFed(sheet.name, cell)) {
-            cells[key] = { ...cell, stale: true };
-            stale.push({ sheet: sheet.name, r: cell.r, c: cell.c });
-          }
+        if (blocked.has(positionKey(sheet.name, cell.r, cell.c))) {
+          // Excel's value is kept; marked, so it never looks current (a cell an array fills among them)
+          cells[key] = { ...cell, stale: true };
+          stale.push({ sheet: sheet.name, r: cell.r, c: cell.c });
           continue;
         }
+        if (!cell.formula) continue;
+        const computed = valueOf(sheet, cell);
+        if (cannotCompute(computed, cell)) continue;
         const value = modelValue(computed, cell);
-        if (sameValue(value, cell.value) || !isFed(sheet.name, cell)) continue;
+        // a date is the serial number the engine computes
+        const stored =
+          cell.value !== null && typeof cell.value === 'object' && 'date' in cell.value
+            ? calcValue(cell.value, !!model.date1904)
+            : cell.value;
+        if (sameValue(value, stored as CellValue) || !isFed(sheet.name, cell)) continue;
         changed++;
         cells[key] = { ...cell, value, text: formatValue(value, cell.numFmt) };
       }

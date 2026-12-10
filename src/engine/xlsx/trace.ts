@@ -25,13 +25,8 @@
  */
 import { colToLetters } from './a1';
 import type { SheetDiff, StructuralChange, WorkbookDiff } from './diff';
-import {
-  forEachReferencedKey,
-  FORMULA_WORK_BUDGET,
-  formulaAtKey,
-  REFERENCES_PER_UNIT,
-  traceNotice,
-} from './formula';
+import { FORMULA_WORK_BUDGET, formulaAtKey, REFERENCES_PER_UNIT, traceNotice } from './formula';
+import { referencedKeys } from './deps';
 import type { ChangeRun } from './runs';
 import {
   linesOf,
@@ -141,9 +136,12 @@ class RefGraph {
   /** the trace that last reached each cell */
   private marks = new Uint32Array(1024);
   private trace = 0;
+  /** a formula's references, through the defined names it uses too */
+  private readonly references: ReturnType<typeof referencedKeys>;
 
   constructor(model: WorkbookModel) {
     this.sheets = indexOf(model).sheets;
+    this.references = referencedKeys(model, this.sheets);
   }
 
   /** The number of a cell, given one if it has none yet. */
@@ -184,10 +182,7 @@ class RefGraph {
     if (!list) {
       const expanded: number[] = [];
       const at = formulaAtKey(this.sheets, this.keys[node]);
-      if (at)
-        forEachReferencedKey(at.formula, at.sheet, this.sheets, (key) =>
-          expanded.push(this.id(key)),
-        );
+      if (at) this.references(at.formula, at.sheet, (key) => expanded.push(this.id(key)));
       steps.left -= expanded.length;
       this.refs[node] = expanded;
       list = expanded;

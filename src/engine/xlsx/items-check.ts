@@ -23,6 +23,8 @@ interface Entry {
   label: string;
   value: string;
   extended?: boolean;
+  /** a rule's body, by which a rule over another range is found to be the same one */
+  body?: string;
 }
 
 /** Every item of a mapped version, by a key naming its kind. */
@@ -42,7 +44,8 @@ function entries(items: MappedItems): Map<string, Entry> {
     for (const [key, rule] of rules)
       out.set(`${kind}|${key}`, {
         label: `${word} ${rangeLabel(rule.sheet, rule.ref)}`,
-        value: rule.item.sig,
+        value: `${rule.ref} ${rule.item.sig}`,
+        body: rule.item.sig,
         extended: /^<x14[\w-]*:/.test(rule.item.xml),
       });
   for (const [sheet, state] of items.states)
@@ -68,11 +71,36 @@ export interface ItemCheckResult {
 
 const upper = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+/**
+ * A version's rules keyed as the starting point's where they are the same
+ * rule over another range: a rule the starting point has that this version
+ * lacks, and one this version adds with the same body on the same sheet.
+ */
+/** The kind and sheet part of an item's key. */
+const sheetOf = (key: string): string => key.split(':').slice(0, 2).join(':');
+
+function keyedAs(base: Map<string, Entry>, version: Map<string, Entry>): Map<string, Entry> {
+  const gone = [...base].filter(([key, entry]) => entry.body !== undefined && !version.has(key));
+  if (!gone.length) return version;
+  const out = new Map(version);
+  for (const [key, entry] of version) {
+    if (entry.body === undefined || base.has(key)) continue;
+    const index = gone.findIndex(
+      ([old, was]) => sheetOf(old) === sheetOf(key) && was.body === entry.body,
+    );
+    if (index < 0) continue;
+    const [[old]] = gone.splice(index, 1);
+    out.delete(key);
+    out.set(old, entry);
+  }
+  return out;
+}
+
 export function checkItems(input: ItemCheckInput): ItemCheckResult {
   const base = entries(mapItems(input.base, input.layouts.base));
-  const main = entries(mapItems(input.main, input.layouts.main));
-  const draft = entries(mapItems(input.draft, input.layouts.draft));
-  const written = entries(mapItems(input.merged, ownLayout(input.merged)));
+  const main = keyedAs(base, entries(mapItems(input.main, input.layouts.main)));
+  const draft = keyedAs(base, entries(mapItems(input.draft, input.layouts.draft)));
+  const written = keyedAs(base, entries(mapItems(input.merged, ownLayout(input.merged))));
   const result: ItemCheckResult = { residue: [], notes: [], fromMain: 0, fromDraft: 0 };
   const keys = new Set([...base.keys(), ...main.keys(), ...draft.keys(), ...written.keys()]);
   for (const key of keys) {

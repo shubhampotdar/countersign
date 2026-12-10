@@ -15,6 +15,7 @@ import { xlsxEngine } from './xlsx/engine';
 import type { WorkbookModel } from './xlsx/types';
 
 export * from './types';
+export type { DocumentItemChanges, ItemChange, ItemKind, WorkbookItemChanges } from './items';
 export {
   DEFAULT_LIMITS,
   EngineLimitError,
@@ -47,7 +48,13 @@ export {
   tracesBeyondBudget,
   type FormulaWork,
 } from './xlsx/formula';
-export { RECALC_FAILED, RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT, recalcNotice } from './xlsx/recalc';
+export {
+  markNotRecalculated,
+  RECALC_FAILED,
+  RECALC_SKIPPED,
+  RECALC_TOO_MUCH_TEXT,
+  recalcNotice,
+} from './xlsx/recalc';
 export type { ChangeRun } from './xlsx/runs';
 export {
   mapOutputAnchors,

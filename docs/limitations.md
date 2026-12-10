@@ -28,7 +28,12 @@ a cell changed is marked `fullCalcOnLoad`, so Excel recalculates on open and sho
 impact panel show HyperFormula's.
 
 A merge or a browser edit recalculates only the formulas its changes feed, directly or not; every
-other formula keeps the value Excel saved. A formula HyperFormula cannot read (a reference into an
+other formula keeps the value Excel saved. A formula that only moved with inserted or deleted rows
+keeps Excel's value too, unless the move can change it: it uses a position function (`ROW`,
+`COLUMN`, `ROWS`, `COLUMNS`, `OFFSET`, `INDIRECT`, `CELL`, `ADDRESS`), reads a range the
+move made longer or shorter (or a whole column or row along the moved lines), or now refers to a
+deleted row (`#REF!`); then it, and what reads it, is recalculated. Numbers are rounded and compared
+as Excel does, to 15 significant digits. A formula HyperFormula cannot read (a reference into an
 Excel table such as `Prices[Amount]`, a function saved with Excel's `_xlfn.` prefix such as
 `XLOOKUP`) or does not implement keeps Excel's value even when it is fed. On the real files,
 HyperFormula disagreed with Excel's saved values on: `TEXT` with day and month names
@@ -36,6 +41,28 @@ HyperFormula disagreed with Excel's saved values on: `TEXT` with day and month n
 as a number (Excel gives `#VALUE!`, HyperFormula 0), some error kinds (`#DIV/0!` where Excel gives
 `#NUM!`), and the last digits of 185 of the 333 formulas in POI's formula test workbook. A formula a
 change feeds shows HyperFormula's value in the diff until the file is opened in Excel.
+
+Where the two are known to differ, the engine does not guess. A formula using a function whose
+results differ from Excel's (`T`, `ISREF`, `ISLOGICAL`, `SUMX2MY2`, `SUMX2PY2`, `SUMXMY2`,
+`DEVSQ`, `AVEDEV`, `CONCATENATE` of a range), an array formula, or one where the engine
+gives `#NAME?`, `#ERROR!`, `#VALUE!` or `#NUM!` and Excel stored something else keeps Excel's
+value, marked "not recalculated" when a change feeds it. Every real workbook is recalculated in full
+against the values Excel stored ([`tests/engine/recalc-excel.test.ts`](../tests/engine/recalc-excel.test.ts));
+13 cells of POI's formula test workbook, which collects edge cases on purpose, still differ without
+the engine knowing: `AND` and `OR` of no logical value (Excel `#VALUE!`, the engine `FALSE`),
+`PRODUCT` of no number (Excel 0, the engine 1), `REPLACE`, `SUBSTITUTE` and `SUMPRODUCT` given
+fractions or text, an error as `COUNTIF`'s criterion, and `DAY`, `MONTH` and `YEAR` of day 0.
+They matter only when a change feeds such a formula: one that only moved keeps Excel's value.
+
+The financial functions are computed. `FV` follows Excel's order of evaluation, and takes a whole
+number of periods as a power by repeated squaring, which reproduces every `FV` Excel stored in the
+real files to the last bit; HyperFormula's own differed by up to the tenth digit on a loan paid off
+at a high rate, where two large terms cancel. `PV`, `PMT`, `NPER`, `NPV` and `IRR` agree with
+Excel to 15 digits on every formula in the real files, and `RATE`, found by iteration, to within
+one unit of the fifteenth digit ([`tests/engine/financial.test.ts`](../tests/engine/financial.test.ts)).
+`IPMT`, `PPMT`, `XNPV` and `XIRR` appear in none of the real files, so are not held to Excel's
+values. A number given as text (`PMT("0.01", …)`), which Excel reads and HyperFormula refuses,
+keeps Excel's value by the error rule.
 
 HyperFormula is licensed under GPLv3 (or a commercial licence). Distributing this app, or a product
 built on it, means complying with the GPL or buying that licence.
@@ -169,6 +196,60 @@ reading the sheet XML of files each wrote with gaps between rows, empty cells, f
 far from the rest. Excel, LibreOffice, Google Sheets, SheetJS and openpyxl could not be run here, so
 whether any of them leaves `r` out was not checked. The same check found that ExcelJS escapes `>` in
 attributes (`formatCode="[&gt;100]0"`); what Excel writes there was not checked either.
+
+## Edits refused, and what a merge cannot carry
+
+Wrong and silent is the outcome the engine is built to avoid; it refuses an edit, or names what it
+could not carry, instead. In a browser edit, these are refused with the reason, as Excel refuses them
+or because the engine cannot do what Excel would:
+
+- a row or column insert or delete that changes part of an array formula, a spilled range or a data
+  table (Excel: "You can't change part of an array"); in a merge, the same cut is a conflict, with
+  the line kept;
+- typing over or clearing a table's header cell: Excel renames the column in every formula that uses
+  it (`Table1[Amount]`), and the engine does not, so it refuses; do it in Excel;
+- a row edit that deletes a table's header row, or every row of a table or a pivot table's source, or
+  falls inside a pivot table's output: these go to the rebuild writer, which names what it loses.
+
+What the engine does not model (a table's definition, a chart, a sheet's filter and sort, page setup,
+frozen panes, the workbook's protection, slicers, links to other workbooks) is merged three ways as a
+whole ([`unmodelled.ts`](../src/engine/xlsx/unmodelled.ts)): the draft's change is carried when only
+the draft made it and the draft's rows and columns are where the merged file's are; otherwise Main's
+is kept and the change is named in a notice, and the "Nothing is lost in writing" check fails. Changes
+to a whole part the draft added or removed are named, not merged. View state (the selected cell, the
+scroll position, the active sheet) is not a change.
+
+When rows move, every part of the file is read for references to the moved sheet
+([`ref-scan.ts`](../src/engine/xlsx/ref-scan.ts)). A reference in a place the writer does not move
+is named in a notice ("they still point at the old rows"), not left silently. Over the real
+workbooks the scan finds none: slicer and timeline caches name tables and pivot caches, not cells; a
+pivot cache fed by the sheet is moved; a reference into another workbook (`[1]Sheet1!A1`) is left
+as it is. A formula that refers to a deleted row reads `#REF!`, as in Excel, and a notice says how
+many on which sheet.
+
+A workbook whose sheets are kept under part names other than `xl/worksheets/sheetN.xml` is refused:
+ExcelJS, which reads every sheet the engine models, does not read them, and they would be left out.
+Saving the file again in Excel names the parts the usual way. Parts numbered in another order than
+the sheets are read through the workbook's relationships, and a rebuilt workbook names its parts
+again in sheet order, its relationships and content types with them.
+
+Every written file is checked before it is handed back ([`validate.ts`](../src/engine/common/validate.ts)),
+against problems Excel or Word would repair on opening: the order of a sheet's parts, merged ranges
+that overlap or leave the sheet, a hyperlink or rule pointing nowhere, a table whose columns,
+filter or names disagree with its range or header cells, two tables or sheets of one name, a defined
+name on a sheet that is not there; in the cells, rows and cells out of order or repeated, a style or
+shared string that does not exist, a value its type does not allow, `#REF!` in a formula, a
+structured reference to a column a table does not have; in a document, a footnote, endnote or
+comment referred to and not there, a header that is not one. A problem the written file has and
+Main's did not is named in a notice. What it does not check: drawing and chart parts beyond their
+relationships, styles beyond their count, and anything Excel accepts but shows wrongly.
+
+Tests use an oracle apart from the engine: after a row insert or delete on every sheet of every real
+workbook (first, middle and last row), each worksheet part must be the original moved by a separate,
+simple shift, whole, nothing stripped ([`untouched-cells.test.ts`](../tests/engine/untouched-cells.test.ts)).
+The shift's own rules are that a written `dimension` covers the cells from A1, and an inserted row
+takes the formatting of the row above it (the row below, at row 1); values a recalculation changes
+are taken as written.
 
 ## Which files were tried
 

@@ -17,16 +17,24 @@
 import { ConflictLog, typedText } from '../common/conflicts';
 import { must } from '../common/must';
 import type { MergeConflict, Resolutions } from '../types';
-import { sheetSimilarity } from './align';
+import { sheetSimilarity, type SheetAlignment } from './align';
 import { buildDiffContext, diffWorkbooks, type DiffContext, type WorkbookDiff } from './diff';
-import { sheetAddAddConflict, sheetDeleteEditConflict, sheetRenameConflict } from './conflicts';
+import {
+  sheetAddAddConflict,
+  sheetDeleteEditConflict,
+  sheetRenameConflict,
+  type Span,
+} from './conflicts';
+import { parseRange } from './a1';
+import { spanRanges } from './spans';
 import { mergeAxis } from './merge-axis';
 import { mergeCells, type ChangedCells } from './merge-cells';
 import { sequentialOrigins, type MergePlan, type PlanSheet, type Side } from './plan';
 import { changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
 import { notRecalculatedNotice, recalcModel } from './recalc';
-import type { Pos, WorkbookModel } from './types';
+import { cellKey, isEmptyCell, type Pos, type SheetModel, type WorkbookModel } from './types';
+import type { AxisMap } from './formula';
 
 export interface MergeResult {
   model: WorkbookModel;
@@ -240,6 +248,122 @@ function editedLines(side: SideDiff, baseName: string, axis: 'row' | 'col'): Set
   return new Set(edited.map((change) => (axis === 'row' ? change.oldR : change.oldC)));
 }
 
+/**
+ * The starting point's lines (1-based) holding a cell the side wrote in a
+ * line it inserted across them: a cell in a row the draft added is an edit
+ * of its column, so Main's deleting that column is a conflict, not a loss
+ * (a sheet Main emptied reads as its rows and its columns deleted).
+ */
+function filledLines(
+  sideSheet: SheetModel,
+  alignment: SheetAlignment,
+  axis: 'row' | 'col',
+): Set<number> {
+  const across = axis === 'col' ? alignment.rows : alignment.cols;
+  const along = axis === 'col' ? alignment.cols : alignment.rows;
+  const inserted = new Set<number>();
+  for (const pair of across) if (pair.a === null && pair.b !== null) inserted.add(pair.b + 1);
+  if (!inserted.size) return new Set();
+  const back = new Map<number, number>();
+  for (const pair of along)
+    if (pair.a !== null && pair.b !== null) back.set(pair.b + 1, pair.a + 1);
+  const out = new Set<number>();
+  for (const cell of Object.values(sideSheet.cells)) {
+    if (!inserted.has(axis === 'col' ? cell.r : cell.c) || isEmptyCell(cell)) continue;
+    const line = back.get(axis === 'col' ? cell.c : cell.r);
+    if (line !== undefined) out.add(line);
+  }
+  return out;
+}
+
+/** A side's lines back to the starting point's. */
+function linesBack(map: AxisMap, count: number): Map<number, number> {
+  const lines = new Map<number, number>();
+  for (let line = 1; line <= count; line++) {
+    const moved = map.get(line);
+    if (moved !== null) lines.set(moved, line);
+  }
+  return lines;
+}
+
+/**
+ * The starting point's lines on which a side added, changed or removed a cell
+ * note: a note edited on a row the other side deleted is an edit the deletion
+ * would lose, so it is a conflict, as an edited cell there is.
+ */
+function noteLines(
+  side: SideDiff,
+  baseSheet: SheetModel,
+  sideSheet: SheetModel,
+  axis: 'row' | 'col',
+): Set<number> {
+  const out = new Set<number>();
+  const baseNotes = baseSheet.notes ?? {};
+  const sideNotes = sideSheet.notes ?? {};
+  if (!Object.keys(baseNotes).length && !Object.keys(sideNotes).length) return out;
+  const transform = side.context.transforms.get(baseSheet.name.toLowerCase());
+  if (!transform) return out;
+  const positions = Object.keys(baseNotes).map((key) => key.split(':').map(Number));
+  const extent = (index: number, count: number): number =>
+    Math.max(count, ...positions.map((at) => at[index]));
+  const rowsBack = linesBack(transform.rows, extent(0, baseSheet.rowCount));
+  const colsBack = linesBack(transform.cols, extent(1, baseSheet.colCount));
+  const seen = new Set<string>();
+  for (const [key, text] of Object.entries(baseNotes)) {
+    const [r, c] = key.split(':').map(Number);
+    const r2 = transform.rows.get(r);
+    const c2 = transform.cols.get(c);
+    // a note whose line this side deleted is not an edit of it
+    if (r2 === null || c2 === null) continue;
+    seen.add(cellKey(r2, c2));
+    if (sideNotes[cellKey(r2, c2)] !== text) out.add(axis === 'row' ? r : c);
+  }
+  for (const key of Object.keys(sideNotes)) {
+    if (seen.has(key)) continue;
+    const [r2, c2] = key.split(':').map(Number);
+    const r = rowsBack.get(r2);
+    const c = colsBack.get(c2);
+    if (r !== undefined && c !== undefined) out.add(axis === 'row' ? r : c);
+  }
+  return out;
+}
+
+const union = (...sets: Array<Set<number>>): Set<number> =>
+  new Set(sets.flatMap((set) => [...set]));
+
+/**
+ * A side's array formulas and data tables over more than one line, as the
+ * starting point's lines they cover: a deletion by the other side of some of
+ * those lines and not all would cut one, which Excel refuses.
+ */
+function spansOf(
+  side: SideDiff,
+  baseSheet: SheetModel,
+  sideSheet: SheetModel,
+  axis: 'row' | 'col',
+): Span[] {
+  const ranges = spanRanges(sideSheet);
+  if (!ranges.length) return [];
+  const transform = side.context.transforms.get(baseSheet.name.toLowerCase());
+  if (!transform) return [];
+  const map = axis === 'row' ? transform.rows : transform.cols;
+  const count = axis === 'row' ? baseSheet.rowCount : baseSheet.colCount;
+  const back = linesBack(map, count);
+  const out: Span[] = [];
+  for (const { kind, ref } of ranges) {
+    const range = parseRange(ref);
+    const [from, to] = axis === 'row' ? [range.r1, range.r2] : [range.c1, range.c2];
+    if (from === to) continue;
+    const lines: number[] = [];
+    for (let line = from; line <= to; line++) {
+      const at = back.get(line);
+      if (at !== undefined) lines.push(at);
+    }
+    if (lines.length > 1) out.push({ kind, ref, lines });
+  }
+  return out;
+}
+
 export function mergeWorkbooks(
   base: WorkbookModel,
   main: WorkbookModel,
@@ -303,8 +427,18 @@ export function mergeWorkbooks(
         axis: 'row',
         mainPairs: mainAlignment.rows,
         branchPairs: branchAlignment.rows,
-        editedByMain: editedLines(mainSide, baseSheet.name, 'row'),
-        editedByBranch: editedLines(branchSide, baseSheet.name, 'row'),
+        editedByMain: union(
+          editedLines(mainSide, baseSheet.name, 'row'),
+          noteLines(mainSide, baseSheet, mainSheet, 'row'),
+          filledLines(mainSheet, mainAlignment, 'row'),
+        ),
+        editedByBranch: union(
+          editedLines(branchSide, baseSheet.name, 'row'),
+          noteLines(branchSide, baseSheet, branchSheet, 'row'),
+          filledLines(branchSheet, branchAlignment, 'row'),
+        ),
+        spansOfMain: spansOf(mainSide, baseSheet, mainSheet, 'row'),
+        spansOfBranch: spansOf(branchSide, baseSheet, branchSheet, 'row'),
       },
       log,
     );
@@ -316,8 +450,18 @@ export function mergeWorkbooks(
         axis: 'col',
         mainPairs: mainAlignment.cols,
         branchPairs: branchAlignment.cols,
-        editedByMain: editedLines(mainSide, baseSheet.name, 'col'),
-        editedByBranch: editedLines(branchSide, baseSheet.name, 'col'),
+        editedByMain: union(
+          editedLines(mainSide, baseSheet.name, 'col'),
+          noteLines(mainSide, baseSheet, mainSheet, 'col'),
+          filledLines(mainSheet, mainAlignment, 'col'),
+        ),
+        editedByBranch: union(
+          editedLines(branchSide, baseSheet.name, 'col'),
+          noteLines(branchSide, baseSheet, branchSheet, 'col'),
+          filledLines(branchSheet, branchAlignment, 'col'),
+        ),
+        spansOfMain: spansOf(mainSide, baseSheet, mainSheet, 'col'),
+        spansOfBranch: spansOf(branchSide, baseSheet, branchSheet, 'col'),
       },
       log,
     );
@@ -333,7 +477,10 @@ export function mergeWorkbooks(
     });
   }
 
-  const sheets = mergeCells(planSheets, { base, main, branch }, log, stats, changedBy);
+  const sheets = mergeCells(planSheets, { base, main, branch }, log, stats, changedBy, {
+    main: mainContext.transforms,
+    branch: branchContext.transforms,
+  });
   let model: WorkbookModel = { sheets };
   const plan: MergePlan = { sheets: planSheets };
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together

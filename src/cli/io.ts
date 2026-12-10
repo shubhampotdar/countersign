@@ -1,0 +1,171 @@
+/**
+ * What every file command shares: where it writes, its exit codes, its
+ * argument parsing, and reading and writing the files it is given.
+ */
+import { readFile, stat, writeFile } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
+import { parseArgs, type ParseArgsConfig } from 'node:util';
+import {
+  DEFAULT_LIMITS,
+  EngineLimitError,
+  InvalidFileError,
+  kindFromName,
+  type FileKind,
+} from '../engine';
+
+/** Where a command writes: its result, and what it has to say about it. */
+export interface Output {
+  out(line: string): void;
+  err(line: string): void;
+  /** the folder relative paths are read from; the shell's own when absent */
+  cwd?: string;
+}
+
+export const terminal: Output = {
+  out: (line) => process.stdout.write(`${line}\n`),
+  err: (line) => process.stderr.write(`${line}\n`),
+};
+
+export const EXIT = {
+  /** done: no differences, a clean merge written, a signature or stamp that checks */
+  OK: 0,
+  /** done, with a finding: differences, conflicts left, a check that failed */
+  FOUND: 1,
+  /** the command was not used right */
+  USAGE: 2,
+  /** a file could not be read or written */
+  FILE: 3,
+} as const;
+
+/** A problem that ends a command with an exit code and one message. */
+export class CliError extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+  ) {
+    super(message);
+  }
+}
+
+export function usageError(message: string, usage: string): CliError {
+  return new CliError(`${message}\n${usage}`, EXIT.USAGE);
+}
+
+/**
+ * The folder relative paths are read from. `npm run countersign` runs in the
+ * package's own folder and says where it was started in INIT_CWD, so a path
+ * given there still means what it meant to the person (or Git) who gave it.
+ * INIT_CWD is trusted only under that script: another npm script's would be stale.
+ */
+function baseFolder(io: Output): string {
+  if (io.cwd !== undefined) return io.cwd;
+  const npm = process.env.npm_lifecycle_event === 'countersign' ? process.env.INIT_CWD : undefined;
+  return npm ?? process.cwd();
+}
+
+export function pathOf(io: Output, path: string): string {
+  return isAbsolute(path) ? path : resolve(baseFolder(io), path);
+}
+
+/** A file's bytes, refused before reading when it is larger than any file the engine reads. */
+export async function readInput(
+  io: Output,
+  path: string,
+  limit = DEFAULT_LIMITS.uncompressedBytes,
+): Promise<Buffer> {
+  const full = pathOf(io, path);
+  let size: number;
+  try {
+    const info = await stat(full);
+    if (!info.isFile()) throw new CliError(`“${path}” is not a file.`, EXIT.FILE);
+    size = info.size;
+  } catch (error) {
+    if (error instanceof CliError) throw error;
+    throw new CliError(`“${path}” cannot be opened: ${reason(error)}`, EXIT.FILE);
+  }
+  if (size > limit)
+    throw new CliError(
+      `“${path}” is ${megabytes(size)}; the largest file this reads is ${megabytes(limit)}.`,
+      EXIT.FILE,
+    );
+  try {
+    return await readFile(full);
+  } catch (error) {
+    throw new CliError(`“${path}” cannot be read: ${reason(error)}`, EXIT.FILE);
+  }
+}
+
+export async function writeOutput(io: Output, path: string, bytes: Buffer): Promise<void> {
+  try {
+    await writeFile(pathOf(io, path), bytes);
+  } catch (error) {
+    throw new CliError(`“${path}” cannot be written: ${reason(error)}`, EXIT.FILE);
+  }
+}
+
+function megabytes(bytes: number): string {
+  return `${Math.ceil(bytes / (1024 * 1024)).toLocaleString('en-US')} MB`;
+}
+
+function reason(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ENOENT') return 'there is no such file.';
+  if (code === 'EACCES' || code === 'EPERM') return 'permission denied.';
+  if (code === 'EISDIR') return 'it is a folder.';
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The kind of a file: from its name, else from what the package holds (Git
+ * hands a merge driver temporary files with no extension).
+ */
+export function kindOf(name: string, bytes: Buffer): FileKind | null {
+  const named = kindFromName(name);
+  if (named) return named;
+  // the zip's directory names its entries uncompressed
+  if (bytes.includes('xl/workbook.xml')) return 'xlsx';
+  if (bytes.includes('word/document.xml')) return 'docx';
+  return null;
+}
+
+/** Arguments parsed with node:util, with a parse failure turned into a usage error. */
+export function parse<T extends NonNullable<ParseArgsConfig['options']>>(
+  argv: string[],
+  options: T,
+  usage: string,
+): ReturnType<
+  typeof parseArgs<{ args: string[]; options: T; allowPositionals: true; strict: true }>
+> {
+  try {
+    return parseArgs({ args: argv, options, allowPositionals: true, strict: true });
+  } catch (error) {
+    throw usageError(error instanceof Error ? error.message : String(error), usage);
+  }
+}
+
+/**
+ * Run a command's body, turning what it throws into a message and an exit
+ * code: a CliError as it says, a file the engine cannot read as EXIT.FILE.
+ */
+export async function guarded(io: Output, body: () => Promise<number>): Promise<number> {
+  try {
+    return await body();
+  } catch (error) {
+    if (error instanceof CliError) {
+      io.err(error.message);
+      return error.code;
+    }
+    if (error instanceof InvalidFileError || error instanceof EngineLimitError) {
+      io.err(error.message);
+      return EXIT.FILE;
+    }
+    throw error;
+  }
+}
+
+/** Print the help text when asked for; true when it was. */
+export function helped(io: Output, argv: string[], help: string): boolean {
+  if (!argv.includes('--help') && !argv.includes('-h')) return false;
+  for (const line of help.split('\n')) io.out(line);
+  return true;
+}

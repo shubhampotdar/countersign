@@ -8,17 +8,34 @@
  * Edits made in the browser (typed values, inserted and deleted rows) go
  * through the same writers.
  */
-import { checkLimit, limitsOf, type Limits, type ReadOptions } from '../common/limits';
+import {
+  checkLimit,
+  EngineLimitError,
+  limitsOf,
+  type Limits,
+  type ReadOptions,
+} from '../common/limits';
 import { must } from '../common/must';
 import type { WriteOutcome } from '../types';
 import { MAX_ROW, quoteSheetName, toA1 } from './a1';
-import { checkCellEdit, noSuchSheet, sheetFull, type CellEdit } from './edits';
+import {
+  checkCellEdit,
+  coveredByMerge,
+  cutsSpan,
+  renamesTableColumn,
+  noSuchSheet,
+  sheetFull,
+  type CellEdit,
+} from './edits';
+import { cutByRowEdit } from './spans';
+import { headerAt, tablesOf } from './tables';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
 import { placeItems } from './items-merge';
 import { patchKeepsItems, writeItems } from './items-write';
 import { modelOf, readWorkbook } from './parse';
 import { inventory, listText, lostParts } from './parts';
 import { patchXlsx } from './patch';
+import { mergeUnmodelled } from './unmodelled';
 import {
   axisMapFromOrigins,
   sequentialOrigins,
@@ -32,6 +49,95 @@ import { changedFromMain } from './changed';
 import { cellKey, type CellModel, type Pos, type WorkbookModel } from './types';
 import { parseUserInput } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
+import type { Package } from '../common/archive';
+import { validatePackage, type PackageProblem } from '../common/validate';
+
+/**
+ * What a written file gets wrong that Main's did not, found by the package
+ * validator (common/validate.ts) in the bytes written: names and rules left
+ * at #REF! because the cells they named were deleted, which Excel shows so and
+ * a person is told of; and any fault Excel would repair on opening, which is
+ * named rather than passed over.
+ */
+const problemKey = (problem: PackageProblem): string => `${problem.where}\u0000${problem.message}`;
+
+export function writtenNotices(main: Package, written: Buffer, limits: Limits): string[] {
+  const key = problemKey;
+  let writtenPackage: Package;
+  try {
+    writtenPackage = readWorkbook(written, limits);
+  } catch (error) {
+    // a write can grow a file past a limit its input was just within (text escaped, rows added)
+    if (!(error instanceof EngineLimitError)) throw error;
+    return [
+      `The written file is over the engine’s limits, so it was not checked for what Excel would repair, and the engine will not read it again: ${error.message}`,
+    ];
+  }
+  // the cell checks too: they read each sheet once, in about the time parsing it takes
+  const before = new Set(validatePackage(main, { cells: true }).map(key));
+  const found = validatePackage(writtenPackage, { cells: true }).filter(
+    (problem) => !before.has(key(problem)),
+  );
+  const notices: string[] = [];
+  const names = found.filter((problem) => problem.kind === 'ref' && problem.name !== undefined);
+  if (names.length)
+    notices.push(
+      `${names.length === 1 ? '1 name refers' : `${names.length} names refer`} to cells that were deleted, and ${names.length === 1 ? 'shows' : 'show'} #REF!: ${listText(names.map((problem) => problem.name ?? ''))}.`,
+    );
+  const rules = new Map<string, number>();
+  const formulas = new Map<string, number>();
+  for (const problem of found)
+    if (problem.kind === 'ref' && problem.name === undefined) {
+      const counts = problem.cell ? formulas : rules;
+      counts.set(problem.where, (counts.get(problem.where) ?? 0) + 1);
+    }
+  for (const [sheet, count] of formulas)
+    notices.push(
+      `${count === 1 ? '1 formula' : `${count} formulas`} on ${quoteSheetName(sheet)} ${count === 1 ? 'refers' : 'refer'} to cells that were deleted, and ${count === 1 ? 'shows' : 'show'} #REF!.`,
+    );
+  for (const [sheet, count] of rules)
+    notices.push(
+      `${count === 1 ? '1 rule' : `${count} rules`} on ${quoteSheetName(sheet)} ${count === 1 ? 'refers' : 'refer'} to cells that were deleted, and ${count === 1 ? 'shows' : 'show'} #REF!.`,
+    );
+  const faults = found.filter((problem) => problem.kind === 'package');
+  if (faults.length)
+    notices.push(
+      `Excel may repair this file on opening: ${listText(faults.map((problem) => `${problem.where}: ${problem.message}`))}.`,
+    );
+  return notices;
+}
+
+/**
+ * A merge's three-way decision for what the engine does not model
+ * (unmodelled.ts): the draft's changes carried, and what could not be named.
+ * Nothing to do for an edit, which has no draft.
+ */
+async function unmodelled(
+  read: ReadSources,
+  buffer: Buffer,
+  writer: 'patch' | 'rebuild',
+  touched: readonly string[],
+  plan: MergePlan,
+  limits: Limits,
+): Promise<{ buffer: Buffer; notices: string[]; unmerged: string[]; touched: string[] }> {
+  if (!read.base || !read.branch) return { buffer, notices: [], unmerged: [], touched: [] };
+  const out = await mergeUnmodelled({
+    base: read.base,
+    main: read.main,
+    draft: read.branch,
+    written: buffer,
+    writer,
+    touched,
+    plan,
+    limits,
+  });
+  const notices = out.unmerged.length
+    ? [
+        `Not everything the draft changed outside the cells is in the merged file: ${out.unmerged.join(' ')}`,
+      ]
+    : [];
+  return { buffer: out.buffer, notices, unmerged: out.unmerged, touched: out.touchedParts };
+}
 
 /** After the parts it lost are named (or found to be none): what a rebuild can still change. */
 const REBUILD_WARNING = 'Some formatting may differ: check the written file in Excel.';
@@ -76,21 +182,32 @@ export async function writeXlsxTiered(
     const items = patchKeepsItems(model, plan, main)
       ? { buffer: patched.buffer, notices: [] }
       : await writeItems(patched.buffer, model, limits);
+    const whole = await unmodelled(read, items.buffer, 'patch', patched.touched, plan, limits);
     return {
-      buffer: items.buffer,
+      buffer: whole.buffer,
       writer: 'patch',
-      notices: [...patched.notices, ...items.notices],
+      notices: [
+        ...patched.notices,
+        ...items.notices,
+        ...whole.notices,
+        ...writtenNotices(read.main, whole.buffer, limits),
+      ],
       restructured: patched.restructured,
-      touched: patched.touched,
+      touched: [...new Set([...patched.touched, ...whole.touched])],
+      ...(whole.unmerged.length ? { lost: whole.unmerged } : {}),
       ...notRecalculated,
     };
   }
   // the rebuild writes items its own way: put them right
   const items = await writeItems(await writeMergedXlsx(model, plan, read, limits), model, limits);
-  const { buffer } = items;
+  const whole = await unmodelled(read, items.buffer, 'rebuild', [], plan, limits);
+  const { buffer } = whole;
   // the rebuild keeps only what ExcelJS models: name every part it dropped
+  // a sheet the merge or edit deleted takes what only it holds with it: that is not lost
+  const kept = new Set(plan.sheets.map((sheet) => sheet.mainName));
+  const deleted = new Set(main.sheets.map((sheet) => sheet.name).filter((name) => !kept.has(name)));
   const lost = lostParts(
-    inventory(read.main, limits),
+    inventory(read.main, limits, deleted),
     inventory(readWorkbook(buffer, limits), limits),
   );
   const lostNotice = lost.length
@@ -103,8 +220,10 @@ export async function writeXlsxTiered(
     notices: [
       `The file was rebuilt because ${patched.reason}. ${lostNotice} ${REBUILD_WARNING}`,
       ...items.notices,
+      ...whole.notices,
+      ...writtenNotices(read.main, buffer, limits),
     ],
-    ...(lost.length ? { lost } : {}),
+    ...(lost.length || whole.unmerged.length ? { lost: [...lost, ...whole.unmerged] } : {}),
     ...notRecalculated,
   };
 }
@@ -156,9 +275,10 @@ export async function applyEditsDetailed(
       if (edit.kind === 'set') continue;
       const { outcome, recalcNotice } = await applyRowEdit(current, edit, limits);
       current = outcome.buffer;
+      // the patch writer's own notices: what the written file says (names and rules at #REF!, faults)
+      notices.push(...outcome.notices);
       if (outcome.writer === 'rebuild') {
         writer = 'rebuild';
-        notices.push(...outcome.notices);
         reason ??= outcome.reason;
         lost.push(...(outcome.lost ?? []));
       }
@@ -189,13 +309,19 @@ export async function applyEditsDetailed(
       ),
     };
     const typed: Pos[] = [];
+    const tables = tablesOf(pkg, limits);
     for (const edit of edits) {
       if (edit.kind !== 'set') continue;
       const sheet = model.sheets.find((candidate) => candidate.name === edit.sheet);
       if (!sheet) throw noSuchSheet(edit);
       const { r, c } = must(cells.get(edit), 'a checked edit has its cell');
-      typed.push({ sheet: sheet.name, r, c });
+      const covered = coveredByMerge(edit, { r, c }, sheet.merges);
+      if (covered) throw covered;
+      const header = headerAt(tables.get(sheet.name), r, c);
       const parsed = parseUserInput(edit.input);
+      if (header && (parsed.formula !== undefined || String(parsed.value ?? '') !== header.column))
+        throw renamesTableColumn(edit, header);
+      typed.push({ sheet: sheet.name, r, c });
       const key = cellKey(r, c);
       const previous = sheet.cells[key];
       if (!parsed.formula && (parsed.value === null || parsed.value === '')) {
@@ -257,6 +383,8 @@ async function applyRowEdit(
   const target = model.sheets.find((sheet) => sheet.name === edit.sheet);
   if (!target) throw noSuchSheet(edit);
   if (edit.kind === 'insertRow' && target.rowCount >= MAX_ROW) throw sheetFull(edit);
+  const cut = cutByRowEdit(target, edit.kind, edit.row);
+  if (cut) throw cutsSpan(edit, cut);
   const length = Math.max(target.rowCount, edit.row);
   const rows: Origin[] = [];
   for (let r = 1; r <= length; r++) {

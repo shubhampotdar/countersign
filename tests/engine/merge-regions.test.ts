@@ -15,6 +15,7 @@ import type { CellModel, WorkbookModel } from '../../src/engine/xlsx/types';
 import { makeXlsx } from '../helpers';
 import { documentParts } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { newProblems } from './builders/valid';
 
 const COLS = 3;
 
@@ -57,7 +58,11 @@ const sideOf = (n: number): 'main' | 'branch' | 'base' =>
 /** What a merge of either engine gives this test. */
 interface MergedForTest {
   conflicts: MergeConflict[];
-  write: (files: { base: Buffer; main: Buffer; branch: Buffer }) => Promise<{ buffer: Buffer }>;
+  write: (files: {
+    base: Buffer;
+    main: Buffer;
+    branch: Buffer;
+  }) => Promise<{ buffer: Buffer; notices?: string[] }>;
   selfCheck: (written: never) => { residue: string[] };
 }
 
@@ -210,6 +215,9 @@ describe('both sides replacing lines', () => {
           for (const choice of ['main', 'branch']) {
             const merged = merge(decideAll(first.conflicts, choice));
             const written = await merged.write(files);
+            expect(
+              newProblems(written.buffer, [files.base, files.main, files.branch], written.notices),
+            ).toEqual([]);
             expect(merged.selfCheck((await parse(written.buffer)) as never).residue).toEqual([]);
           }
         }

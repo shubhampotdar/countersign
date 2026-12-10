@@ -16,26 +16,32 @@ import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { must } from '../helpers';
 import { applyEdit, type Edit } from './builders/edits';
 import { oneSheet } from './builders/packages';
+import { refusedEdit } from './builders/refused-edits';
+import { newProblems } from './builders/valid';
 import { buildZip } from './builders/zip';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
 const FILES = readdirSync(DIR).filter((name) => name.endsWith('.xlsx'));
 
 /** A file edit a person makes in the app: a value typed, a row inserted or deleted. */
-function fileEdit(model: WorkbookModel): fc.Arbitrary<CellEdit> {
+function fileEdit(model: WorkbookModel, file: Buffer): fc.Arbitrary<CellEdit> {
   const sheet = fc.constantFrom(...model.sheets.map((one) => one));
+  // what the engine refuses on purpose has its own tests
+  const refused = refusedEdit(model, file);
   return sheet.chain((one) => {
     const row = fc.integer({ min: 1, max: Math.max(1, Math.min(one.rowCount + 1, 80)) });
-    return fc.oneof(
-      row.map((r): CellEdit => ({ kind: 'insertRow', sheet: one.name, row: r })),
-      row.map((r): CellEdit => ({ kind: 'deleteRow', sheet: one.name, row: r })),
-      fc.tuple(row, fc.integer({ min: -50, max: 50 })).map(([r, n]): CellEdit => ({
-        kind: 'set',
-        sheet: one.name,
-        addr: `A${r}`,
-        input: String(n),
-      })),
-    );
+    return fc
+      .oneof(
+        row.map((r): CellEdit => ({ kind: 'insertRow', sheet: one.name, row: r })),
+        row.map((r): CellEdit => ({ kind: 'deleteRow', sheet: one.name, row: r })),
+        fc.tuple(row, fc.integer({ min: -50, max: 50 })).map(([r, n]): CellEdit => ({
+          kind: 'set',
+          sheet: one.name,
+          addr: `A${r}`,
+          input: String(n),
+        })),
+      )
+      .filter((edit) => !refused(edit));
   });
 }
 
@@ -54,9 +60,13 @@ function modelEdit(model: WorkbookModel): fc.Arbitrary<Edit> {
   );
 }
 
-/** Read back, as a person's next upload would be. */
-async function accepted(buffer: Buffer): Promise<WorkbookModel> {
-  return parseXlsx(buffer);
+/** Read back, as a person's next upload would be, after the package validator finds nothing new in it. */
+async function accepted(
+  out: { buffer: Buffer; notices?: readonly string[] },
+  ...from: Uint8Array[]
+): Promise<WorkbookModel> {
+  expect(newProblems(out.buffer, from, out.notices)).toEqual([]);
+  return parseXlsx(out.buffer);
 }
 
 describe('a row delete that empties a range list', () => {
@@ -75,7 +85,7 @@ describe('a row delete that empties a range list', () => {
     const out = await applyEditsDetailed(buildZip(oneSheet(sheet)), [
       { kind: 'deleteRow', sheet: 'S1', row: 2 },
     ]);
-    await expect(accepted(out.buffer)).resolves.toBeDefined();
+    await expect(accepted(out)).resolves.toBeDefined();
     const zip = await JSZip.loadAsync(out.buffer);
     const xml = await must(zip.file('xl/worksheets/sheet1.xml'), 'the sheet').async('string');
     expect(xml).not.toMatch(/(sqref|ref)=""/);
@@ -92,9 +102,9 @@ describe.each(FILES)('%s', (name) => {
   it('accepts every row edit it writes', async () => {
     const model = await parseXlsx(buf);
     await fc.assert(
-      fc.asyncProperty(fileEdit(model), async (edit) => {
+      fc.asyncProperty(fileEdit(model, buf), async (edit) => {
         const out = await applyEditsDetailed(buf, [edit]);
-        await expect(accepted(out.buffer)).resolves.toBeDefined();
+        await expect(accepted(out, buf)).resolves.toBeDefined();
       }),
       { numRuns: 4 },
     );
@@ -106,7 +116,7 @@ describe.each(FILES)('%s', (name) => {
       const row = Math.ceil(sheet.rowCount / 2);
       const out = await applyEditsDetailed(buf, [{ kind: 'deleteRow', sheet: sheet.name, row }]);
       const after = must(
-        (await accepted(out.buffer)).sheets.find((one) => one.name === sheet.name),
+        (await accepted(out, buf)).sheets.find((one) => one.name === sheet.name),
         `the sheet ${sheet.name}`,
       );
       for (const cell of Object.values(sheet.cells)) {
@@ -126,7 +136,7 @@ describe.each(FILES)('%s', (name) => {
       fc.asyncProperty(modelEdit(model), async (edit) => {
         const merged = xlsxEngine.merge(model, model, applyEdit(model, edit), {});
         const out = await merged.write({ base: buf, main: buf, branch: buf });
-        await expect(accepted(out.buffer)).resolves.toBeDefined();
+        await expect(accepted(out, buf)).resolves.toBeDefined();
       }),
       { numRuns: 3 },
     );
@@ -135,7 +145,7 @@ describe.each(FILES)('%s', (name) => {
   it('accepts what a merge of changes on both sides writes, and checks it clean', async () => {
     const model = await parseXlsx(buf);
     await fc.assert(
-      fc.asyncProperty(fileEdit(model), fileEdit(model), async (mainEdit, branchEdit) => {
+      fc.asyncProperty(fileEdit(model, buf), fileEdit(model, buf), async (mainEdit, branchEdit) => {
         const files = {
           base: buf,
           main: (await applyEditsDetailed(buf, [mainEdit])).buffer,
@@ -148,7 +158,7 @@ describe.each(FILES)('%s', (name) => {
         ]);
         const merged = xlsxEngine.merge(base, main, branch, {});
         const out = await merged.write(files);
-        const written = await accepted(out.buffer);
+        const written = await accepted(out, files.base, files.main, files.branch);
         // an undecided conflict leaves Main's side, which the check reports; decided or none, it is clean
         if (!merged.unresolved.length) expect(merged.selfCheck(written).residue).toEqual([]);
       }),

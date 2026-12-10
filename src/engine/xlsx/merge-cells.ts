@@ -147,6 +147,17 @@ function occupiedPositions(
   return ordered.map((key) => [Math.floor(key / width), key % width]);
 }
 
+/**
+ * Whether `one`'s formula is already #REF! and `other`'s is not, when both
+ * come out the same in the merged sheet: `one` deleted what it read, and its
+ * own copy is taken, so the break is that side's change and not the merge's.
+ */
+function brokenOnlyIn(one: SideCell, other: SideCell): boolean {
+  return (
+    (one.cell?.formula ?? '').includes('#REF!') && !(other.cell?.formula ?? '').includes('#REF!')
+  );
+}
+
 /** Merges the cells of every planned sheet. Fills each plan sheet's `styleFrom` on the way. */
 class CellMerger {
   private readonly sides: Record<SourceSide, SideView>;
@@ -157,6 +168,8 @@ class CellMerger {
     private readonly log: ConflictLog,
     private readonly counts: CellMergeCounts,
     private readonly changedBy: ChangedCells,
+    /** each side's own row, column and sheet changes, from the starting point's sheet names */
+    private readonly fromBase?: Record<Side, Map<string, SheetTransform>>,
   ) {
     this.sides = {
       main: { workbook: sources.main, lookup: transformsInto(planSheets, 'main', sources.main) },
@@ -202,6 +215,12 @@ class CellMerger {
     };
     if (cell.formula)
       out.formula = transformFormula(cell.formula, sheetName, this.sides[side].lookup);
+    // an array formula stays one, over its range moved into the merged file's positions
+    if (cell.array) {
+      out.array = true;
+      const spill = cell.spill && transformFormula(cell.spill, sheetName, this.sides[side].lookup);
+      if (spill && !spill.includes('#REF!')) out.spill = spill.replace(/\$/g, '');
+    }
     out.text = formatValue(out.value, out.numFmt);
     return out;
   }
@@ -294,16 +313,38 @@ class CellMerger {
     at.planSheet.styleFrom[key] = styleSource(side, source);
   }
 
+  /**
+   * Whether a side's formula is the starting point's moved by that side's own
+   * row, column and sheet changes: SUM(B2:B4) on a side that deleted row 2 is
+   * SUM(B2:B3) there, and is no edit of it. Seen in the merged sheet's
+   * coordinates it differs from the starting point's when the merge keeps a
+   * row that side deleted, so it is compared where the side has it.
+   */
+  private movedOnly(base: SideCell, side: Side, source: SideCell): boolean {
+    const was = base.cell?.formula;
+    const is = source.cell?.formula;
+    if (was === undefined || is === undefined || !this.fromBase) return false;
+    const transforms = this.fromBase[side];
+    const moved = transformFormula(was, base.sheet.name, (name) =>
+      transforms.get(name.toLowerCase()),
+    );
+    return canonicalFormula(moved) === canonicalFormula(is);
+  }
+
   /** All three sides have the cell: take the side that changed it, or ask. */
   private mergeThreeWay(at: CellTarget, base: SideCell, main: SideCell, branch: SideCell): void {
     const baseContent = this.contentOf(base.cell, 'base', base.sheet.name);
     const mainContent = this.contentOf(main.cell, 'main', main.sheet.name);
     const branchContent = this.contentOf(branch.cell, 'branch', branch.sheet.name);
-    const mainUnchanged = sameContent(mainContent, baseContent);
-    const branchUnchanged = sameContent(branchContent, baseContent);
+    const mainSame = sameContent(mainContent, baseContent);
+    const branchSame = sameContent(branchContent, baseContent);
+    const mainUnchanged = mainSame || this.movedOnly(base, 'main', main);
+    const branchUnchanged = branchSame || this.movedOnly(base, 'branch', branch);
     const position: Pos = { sheet: at.planSheet.name, r: at.r, c: at.c };
     let take: Side = 'main';
-    if (mainUnchanged && branchUnchanged) take = 'main';
+    if (mainUnchanged && branchUnchanged)
+      // the copy that is the starting point's where the result has it; a break a side made is that side's
+      take = brokenOnlyIn(branch, main) ? 'branch' : mainSame || !branchSame ? 'main' : 'branch';
     else if (mainUnchanged) {
       take = 'branch';
       this.counts.fromBranch++;
@@ -313,7 +354,7 @@ class CellMerger {
       this.counts.fromMain++;
       this.changedBy.main.push(position);
     } else if (sameContent(mainContent, branchContent)) {
-      take = 'main';
+      take = brokenOnlyIn(branch, main) ? 'branch' : 'main';
       this.counts.both++;
     } else {
       const decided = this.decideCell(at, base, main, branch);
@@ -417,6 +458,7 @@ export function mergeCells(
   log: ConflictLog,
   counts: CellMergeCounts,
   changedBy: ChangedCells,
+  fromBase?: Record<Side, Map<string, SheetTransform>>,
 ): SheetModel[] {
-  return new CellMerger(planSheets, sources, log, counts, changedBy).sheets();
+  return new CellMerger(planSheets, sources, log, counts, changedBy, fromBase).sheets();
 }

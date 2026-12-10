@@ -167,6 +167,46 @@ export function lineDeleteEditConflict(line: LineDeleteEdit): MergeConflict {
   };
 }
 
+/** An array formula or a data table, as the starting point's lines it covers on the side that has it. */
+export interface Span {
+  kind: 'array formula' | 'data table';
+  /** its range on that side, as Excel writes it */
+  ref: string;
+  /** the starting point's lines (1-based) it covers, in order */
+  lines: number[];
+}
+
+/**
+ * One side deleted some, not all, of the lines of an array formula or a data
+ * table the other side has. Excel refuses that (`You can't change part of an
+ * array`), so the line is kept; the conflict says why. Decision: 'keep'.
+ */
+export function lineCutsSpanConflict(
+  line: LineDeleteEdit & { span: Span; owner: Side },
+): MergeConflict {
+  const { axis, basePosition, deletedBy, span, owner } = line;
+  const word = axis === 'row' ? 'row' : 'column';
+  const capitalised = axis === 'row' ? 'Row' : 'Column';
+  const where = axis === 'row' ? String(basePosition) : colToLetters(basePosition);
+  const version = (sheet: SheetModel, position: number): ConflictVersion => ({
+    exists: !!position,
+    text: position ? lineSummary(sheet, axis, position) : `${capitalised} deleted`,
+  });
+  return {
+    id: `${axis}|${line.base.name}|${basePosition}`,
+    kind: axis === 'row' ? 'row-delete-edit' : 'col-delete-edit',
+    sheet: line.sheetName,
+    location: `${capitalised} ${where} (at the starting point)`,
+    label: line.label,
+    description: `${sideSubject(deletedBy)} deleted this ${word}, which is part of the ${span.kind} at ${span.ref} in ${sideOwner(owner)}’s version. Excel cannot delete part of an ${span.kind}, so the ${word} is kept: delete the whole ${span.kind} first to remove it.`,
+    base: { exists: true, text: lineSummary(line.base, axis, basePosition) },
+    main: version(line.main, line.mainPosition),
+    branch: version(line.branch, line.branchPosition),
+    options: [{ key: 'keep', label: `Keep the ${word}` }],
+    allowCustom: false,
+  };
+}
+
 /** One cell on each side, and its position there. */
 export interface CellVersion {
   cell: CellModel | undefined;

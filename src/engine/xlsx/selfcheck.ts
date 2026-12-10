@@ -14,7 +14,7 @@
 import { must } from '../common/must';
 import type { MergeConflict, SelfCheckResult } from '../types';
 import { lettersToCol, toA1 } from './a1';
-import { formatSignature } from './classify';
+import { formatSignature, type CellChange } from './classify';
 import {
   buildDiffContext,
   diffWorkbooks,
@@ -270,6 +270,7 @@ class SideCheck {
   private readonly otherToMerged: WorkbookDiff;
   private readonly sideToMerged: DiffContext;
   private readonly baseToMerged: DiffContext;
+  private readonly baseToOtherContext: DiffContext;
   /** each sheet's cells by row and column, built when first asked for */
   private readonly lines = new Map<SheetModel, SheetLines>();
   /** each sheet diff's rows by their old and new positions, built when first asked for */
@@ -289,6 +290,7 @@ class SideCheck {
     this.baseToMerged = diffs.context(base, merged);
     this.otherToMerged = diffs.diff(other, merged);
     this.baseToOther = diffs.diff(base, other);
+    this.baseToOtherContext = diffs.context(base, other);
     for (const key of decisions.rowsKept) {
       const [sheet, row] = key.split('|');
       const transform = this.baseToMerged.transforms.get(sheet);
@@ -503,6 +505,7 @@ class SideCheck {
     }
     for (const change of sheetDiff.changes) {
       if (change.type !== 'input' && change.type !== 'formula') continue;
+      if (change.type === 'formula' && this.movedOnly(sheetDiff, change)) continue;
       this.explain(
         mergedSheet.name,
         change.newR,
@@ -532,6 +535,35 @@ class SideCheck {
       }
       if (entry.status === 'deleted' && entry.old) this.checkRowGone(sheetDiff, entry.old);
     }
+  }
+
+  /**
+   * Whether a formula differs from the other side's only because the merge
+   * kept a line that side deleted: the other side has the starting point's
+   * formula moved by its own row and column changes, and the merged file has
+   * the starting point's formula moved into place. Neither side edited it.
+   */
+  private movedOnly(sheetDiff: SheetDiff, change: CellChange): boolean {
+    const baseDiff = this.baseToOther.sheets.find(
+      (candidate) => candidate.newName === sheetDiff.oldName,
+    );
+    const otherSheet = sheetNamed(this.input.other, sheetDiff.oldName);
+    const mergedSheet = sheetNamed(this.input.merged, sheetDiff.newName);
+    if (!baseDiff?.oldName || !otherSheet || !mergedSheet) return false;
+    const baseSheet = sheetNamed(this.input.base, baseDiff.oldName);
+    const baseRow = this.rowIndex(baseDiff).oldOf.get(change.oldR);
+    const baseCol = baseDiff.cols.find((entry) => entry.new === change.oldC)?.old;
+    if (!baseSheet || !baseRow || !baseCol) return false;
+    const was = baseSheet.cells[cellKey(baseRow, baseCol)]?.formula;
+    const theirs = otherSheet.cells[cellKey(change.oldR, change.oldC)]?.formula;
+    const merged = mergedSheet.cells[cellKey(change.newR, change.newC)]?.formula;
+    if (was === undefined || theirs === undefined || merged === undefined) return false;
+    const moved = (context: DiffContext): string =>
+      canonicalFormula(transformFormula(was, baseSheet.name, lookupOf(context)));
+    return (
+      moved(this.baseToOtherContext) === canonicalFormula(theirs) &&
+      moved(this.baseToMerged) === canonicalFormula(merged)
+    );
   }
 
   /**

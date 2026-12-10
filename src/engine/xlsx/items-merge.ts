@@ -179,6 +179,37 @@ function reorder(model: WorkbookModel, plan: MergePlan, order: string[]): void {
  * by `plan`: defined names, notes, data validation, conditional formats, how
  * each sheet is hidden and the order of the sheets. Conflicts go to `log`.
  */
+/**
+ * A rule one side kept but over another range (extended, narrowed) is the
+ * same rule changed, not one removed and another added: its key is the base
+ * rule's again, so a change the other side made to that rule meets it as a
+ * conflict rather than both rules being kept. Paired by the rule's body on the
+ * same sheet, each base rule at most once.
+ */
+function pairMovedRules(rules: Three<Map<string, MappedRule>>): void {
+  const base = rules.base;
+  if (!base) return;
+  for (const version of ['main', 'branch'] as const) {
+    const mine = rules[version];
+    if (!mine) continue;
+    const gone = [...base.values()].filter((rule) => !mine.has(rule.key));
+    if (!gone.length) continue;
+    const added = [...mine.values()].filter((rule) => !base.has(rule.key));
+    for (const rule of added) {
+      const index = gone.findIndex(
+        (old) => old.sheet === rule.sheet && old.item.sig === rule.item.sig,
+      );
+      if (index < 0) continue;
+      const [old] = gone.splice(index, 1);
+      mine.delete(rule.key);
+      mine.set(old.key, { ...rule, key: old.key });
+    }
+  }
+}
+
+/** A rule as compared across versions: its range and its body. */
+const ruleText = (rule: MappedRule): string => `${rule.ref}\u0000${rule.item.sig}`;
+
 export function mergeItems(
   versions: { base: WorkbookModel; main: WorkbookModel; branch: WorkbookModel },
   plan: MergePlan,
@@ -230,20 +261,10 @@ export function mergeItems(
   };
   const validationLists = lists((items) => items.validations);
   const formatLists = lists((items) => items.conditionalFormats);
-  const validations = mergeKeyed(
-    'dataValidation',
-    validationLists,
-    (rule) => rule.item.sig,
-    describeRule,
-    log,
-  );
-  const formats = mergeKeyed(
-    'conditionalFormat',
-    formatLists,
-    (rule) => rule.item.sig,
-    describeRule,
-    log,
-  );
+  pairMovedRules(validationLists);
+  pairMovedRules(formatLists);
+  const validations = mergeKeyed('dataValidation', validationLists, ruleText, describeRule, log);
+  const formats = mergeKeyed('conditionalFormat', formatLists, ruleText, describeRule, log);
 
   const states = mergeKeyed(
     'sheetVisibility',

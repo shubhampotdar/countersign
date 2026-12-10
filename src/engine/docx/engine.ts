@@ -45,17 +45,22 @@ export const docxEngine: FileEngine<'docx'> = {
       unresolved: result.unresolved,
       stats: result.stats,
       write: (sources, options) =>
-        oneAtATime(async () => ({
-          buffer: await writeMergedDocx(
+        oneAtATime(async () => {
+          const written: string[] = [];
+          const buffer = await writeMergedDocx(
             result.origins,
             sources,
             writableLimits(result, options),
             result.items,
-          ),
-          writer: 'patch',
-          // the merge's own simplifications, as the contract asks
-          notices: result.notices ?? [],
-        })),
+            written,
+          );
+          // the merge's own simplifications, as the contract asks, and what the writer could not carry
+          return {
+            buffer,
+            writer: 'patch' as const,
+            notices: [...(result.notices ?? []), ...written],
+          };
+        }),
       selfCheck: (written) => selfCheckDocx(base, main, branch, written, result.conflicts),
       ...(result.notices ? { notices: result.notices } : {}),
     };

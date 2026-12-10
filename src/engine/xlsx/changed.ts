@@ -15,7 +15,7 @@
  * dependency graph cannot see (defined names, INDIRECT, OFFSET, 3D and table
  * references, _xlfn. functions) are fed by any change (recalc.ts).
  */
-import { AxisMap, transformFormula, type SheetTransform } from './formula';
+import { AxisMap, scanRefs, transformFormula, type SheetTransform } from './formula';
 import { untraceable } from './recalc';
 import { axisMapFromOrigins, mergedIndex, type MergePlan, type Origin } from './plan';
 import { cellKey, type CellValue, type Pos, type SheetModel, type WorkbookModel } from './types';
@@ -64,14 +64,16 @@ function mainTransforms(plan: MergePlan, main: WorkbookModel): Map<string, Sheet
  * formula Main does not hold there, a cell Main holds that is now empty, and
  * every cell of a row, column or sheet Main does not have. Main's formulas are
  * compared as moved with their rows and columns, so a formula that only
- * shifted is not a change, unless the result dropped a row, column or sheet
- * of Main's: a range that lost one is shorter by text the same as moved, but
- * its value is not, so then any formula whose text moved counts as changed.
+ * shifted is not a change (unless the result dropped one of Main's sheets).
+ * One whose value a move can change without a change of text is
+ * `structurallyFed`: a range that lost or gained a line, a whole column or
+ * row along the moved lines, a position function, a reference to a deleted
+ * line.
  */
 export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: WorkbookModel): Pos[] {
   const transforms = mainTransforms(plan, main);
   const lookup = (name: string): SheetTransform | undefined => transforms.get(name.toLowerCase());
-  const dropped = droppedAny(plan, main);
+  const dropped = droppedSheet(plan, main);
   const changed: Pos[] = [];
   for (const planSheet of plan.sheets) {
     const sheet = model.sheets.find((candidate) => candidate.name === planSheet.name);
@@ -95,7 +97,7 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
     }
     changed.push(...emptied(sheet, mainSheet, planSheet.rows, planSheet.cols));
   }
-  changed.push(...structurallyFed(model, plan, main));
+  changed.push(...structurallyFed(model, plan, main, transforms));
   changed.push(...namesFed(model, main, lookup));
   return changed;
 
@@ -106,21 +108,58 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
   }
 }
 
-/** Whether every position 1..count has a place in the result. */
-function keptAll(index: Int32Array, count: number): boolean {
-  for (let i = 1; i <= count; i++) if (!index[i]) return false;
-  return true;
+/** Whether the result leaves out any of Main's sheets. */
+function droppedSheet(plan: MergePlan, main: WorkbookModel): boolean {
+  return main.sheets.some(
+    (mainSheet) => !plan.sheets.some((sheet) => sheet.mainName === mainSheet.name),
+  );
 }
 
-/** Whether the result leaves out any of Main's sheets, or any row or column of a sheet it keeps. */
-function droppedAny(plan: MergePlan, main: WorkbookModel): boolean {
-  return main.sheets.some((mainSheet) => {
-    const planSheet = plan.sheets.find((sheet) => sheet.mainName === mainSheet.name);
-    if (!planSheet) return true;
-    const rows = mergedIndex(planSheet.rows, 'main');
-    const cols = mergedIndex(planSheet.cols, 'main');
-    return !keptAll(rows, mainSheet.rowCount) || !keptAll(cols, mainSheet.colCount);
-  });
+/** Functions whose value depends on where a reference, or the formula itself, sits. */
+const POSITIONAL =
+  /(?<![\w.])(?:ROW|ROWS|COLUMN|COLUMNS|OFFSET|INDIRECT|CELL|ADDRESS|SHEET|SHEETS|FORMULATEXT|INFO|AREAS)\s*\(/i;
+
+/** Lines a..b of a moved axis are no longer as many, or no longer there. */
+function resized(map: AxisMap, a: number, b: number): boolean {
+  const start = map.rangeStart(a, b);
+  const end = map.rangeEnd(a, b);
+  return start === null || end === null || end - start !== b - a;
+}
+
+/**
+ * Whether Main's `formula` reads a range of a moved sheet whose extent the
+ * move changed (a line inserted or deleted inside it), or a whole column or
+ * row along the moved lines (what is at each position in it moved).
+ */
+function readsResized(
+  formula: string,
+  ownSheet: string,
+  transforms: Map<string, SheetTransform>,
+  moves: Map<string, { rows: boolean; cols: boolean }>,
+): boolean {
+  for (const ref of scanRefs(formula)) {
+    const name = (ref.sheet ?? ownSheet).toLowerCase();
+    const move = moves.get(name);
+    const transform = transforms.get(name);
+    if (!move || !transform || ref.kind === 'cell') continue;
+    if (
+      ref.kind === 'cols' &&
+      (move.rows || (move.cols && resized(transform.cols, ref.c1, ref.c2)))
+    )
+      return true;
+    if (
+      ref.kind === 'rows' &&
+      (move.cols || (move.rows && resized(transform.rows, ref.r1, ref.r2)))
+    )
+      return true;
+    if (
+      ref.kind === 'range' &&
+      ((move.rows && resized(transform.rows, ref.r1, ref.r2)) ||
+        (move.cols && resized(transform.cols, ref.c1, ref.c2)))
+    )
+      return true;
+  }
+  return false;
 }
 
 /** Positions in `sheet` where Main held a cell that the written sheet leaves empty. */
@@ -161,29 +200,59 @@ function namesSheet(formula: string, sheets: string[]): boolean {
 
 /**
  * The formulas a row, column or sheet inserted or deleted may feed without
- * their text changing: every formula on a sheet whose rows or columns are not
- * Main's in Main's order, and every formula elsewhere that names such a sheet.
- * Sheets added or removed change the text of what names them (#REF!), and 3D
- * references are fed by any change (recalc.ts).
+ * their text changing, on a sheet whose rows or columns are not Main's in
+ * Main's order or naming one: each that reads a range the move resized, a
+ * whole column or row along the moved lines, or a position function (ROW,
+ * OFFSET, ...). Any other only moved with its cells, and its value is the one
+ * Excel stored (the fifth review's guard E found every formula recomputed
+ * after a row edit, and the engine's value written over Excel's where the two
+ * calculators differ). Sheets added or removed change the text of what names
+ * them (#REF!), and defined names, tables and 3D references are fed by any
+ * change (recalc.ts).
  */
-function structurallyFed(model: WorkbookModel, plan: MergePlan, main: WorkbookModel): Pos[] {
+function structurallyFed(
+  model: WorkbookModel,
+  plan: MergePlan,
+  main: WorkbookModel,
+  transforms: Map<string, SheetTransform>,
+): Pos[] {
   const shifted = new Set<string>();
   const names: string[] = [];
+  const moves = new Map<string, { rows: boolean; cols: boolean }>();
   for (const planSheet of plan.sheets) {
     const mainSheet = main.sheets.find((sheet) => sheet.name === planSheet.mainName);
     if (!mainSheet) continue;
-    if (!moved(planSheet.rows, mainSheet.rowCount) && !moved(planSheet.cols, mainSheet.colCount))
-      continue;
+    const rows = moved(planSheet.rows, mainSheet.rowCount);
+    const cols = moved(planSheet.cols, mainSheet.colCount);
+    if (!rows && !cols) continue;
     shifted.add(planSheet.name);
     names.push(planSheet.name.toLowerCase(), mainSheet.name.toLowerCase());
+    moves.set(mainSheet.name.toLowerCase(), { rows, cols });
   }
   if (!shifted.size) return [];
   const out: Pos[] = [];
-  for (const sheet of model.sheets) {
+  for (const planSheet of plan.sheets) {
+    const sheet = model.sheets.find((candidate) => candidate.name === planSheet.name);
+    const mainSheet = main.sheets.find((candidate) => candidate.name === planSheet.mainName);
+    if (!sheet || !mainSheet) continue;
     const own = shifted.has(sheet.name);
-    for (const cell of Object.values(sheet.cells))
-      if (cell.formula && (own || namesSheet(cell.formula, names)))
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula) continue;
+      const r = planSheet.rows[cell.r - 1]?.main;
+      const c = planSheet.cols[cell.c - 1]?.main;
+      const was =
+        r === undefined || c === undefined ? undefined : mainSheet.cells[cellKey(r, c)]?.formula;
+      // Main's text too: a reference to a deleted line no longer names its sheet
+      if (!(own || namesSheet(cell.formula, names) || (was && namesSheet(was, names)))) continue;
+      if (
+        was === undefined ||
+        // a reference to a deleted line, now #REF!
+        (cell.formula.toUpperCase().includes('#REF!') && !was.toUpperCase().includes('#REF!')) ||
+        POSITIONAL.test(was) ||
+        readsResized(was, mainSheet.name, transforms, moves)
+      )
         out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    }
   }
   return out;
 }

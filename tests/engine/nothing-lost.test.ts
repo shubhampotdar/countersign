@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { xlsxChecks } from '../../src/engine/checks/xlsx-checks';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
@@ -168,5 +169,134 @@ describe('what lives inside a sheet', () => {
       '1 hyperlink on “S”',
       '1 print header or footer on “S”',
     ]);
+  });
+});
+
+/** xlookup.xlsx with a data connection, a Power Query mashup and its dynamic-array metadata */
+async function withQueries(): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(real('xlookup.xlsx'));
+  zip.file(
+    'xl/connections.xml',
+    '<?xml version="1.0" encoding="UTF-8"?><connections xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><connection id="1" name="Query - Sales" type="5" refreshedVersion="8" saveData="1"><dbPr connection="Provider=Microsoft.Mashup.OleDb.1;Data Source=$Workbook$;Location=Sales" command="SELECT * FROM [Sales]"/></connection></connections>',
+  );
+  zip.file(
+    'customXml/item1.xml',
+    '<?xml version="1.0" encoding="UTF-8"?><DataMashup xmlns="http://schemas.microsoft.com/DataMashup">AAAAAA==</DataMashup>',
+  );
+  const rels = must(await zip.file('xl/_rels/workbook.xml.rels')?.async('string'), 'rels');
+  zip.file(
+    'xl/_rels/workbook.xml.rels',
+    rels.replace(
+      '</Relationships>',
+      '<Relationship Id="rIdConn" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/connections" Target="connections.xml"/><Relationship Id="rIdItem" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../customXml/item1.xml"/></Relationships>',
+    ),
+  );
+  const types = must(await zip.file('[Content_Types].xml')?.async('string'), 'types');
+  zip.file(
+    '[Content_Types].xml',
+    types.replace(
+      '</Types>',
+      '<Override PartName="/xl/connections.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml"/></Types>',
+    ),
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+describe('the rebuild writer (fourth review, item 3)', () => {
+  it('carries connections and custom XML, names what it drops, and not a sheet the draft deleted', async () => {
+    const main = await withQueries();
+    // the draft deletes Sheet3, so the merge is rebuilt
+    const zip = await JSZip.loadAsync(main);
+    const workbook = must(await zip.file('xl/workbook.xml')?.async('string'), 'workbook');
+    zip.file('xl/workbook.xml', workbook.replace(/<sheet name="Sheet3"[^>]*\/>/, ''));
+    const draft = await zip.generateAsync({ type: 'nodebuffer' });
+    const [b, m, d] = await Promise.all(
+      [main, main, draft].map((bytes) => xlsxEngine.parse(bytes)),
+    );
+    const out = await xlsxEngine.merge(b, m, d, {}).write({ base: main, main, branch: draft });
+    expect(out.writer).toBe('rebuild');
+    const written = await JSZip.loadAsync(out.buffer);
+    expect(written.file('xl/connections.xml')).not.toBeNull();
+    expect(written.file('customXml/item1.xml')).not.toBeNull();
+    const writtenRels = must(
+      await written.file('xl/_rels/workbook.xml.rels')?.async('string'),
+      'rels',
+    );
+    expect(writtenRels).toContain('Target="/xl/connections.xml"');
+    expect(out.lost).toEqual([
+      '1 cell metadata part (dynamic arrays, data types)',
+      '1 array formula on “Sheet1”',
+      '1 dynamic array cell on “Sheet1”',
+    ]);
+  });
+
+  it('names sparklines, embedded objects and slicers it does not keep', async () => {
+    const zip = await JSZip.loadAsync(real('xlookup.xlsx'));
+    const X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+    const XM = 'http://schemas.microsoft.com/office/excel/2006/main';
+    const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const sheet = must(await zip.file('xl/worksheets/sheet1.xml')?.async('string'), 'sheet');
+    const sparklines = `<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="${X14}"><x14:sparklineGroups xmlns:xm="${XM}"><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>Sheet1!A1:C1</xm:f><xm:sqref>D1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst>`;
+    zip.file(
+      'xl/worksheets/sheet1.xml',
+      sheet.replace(/<extLst>[\s\S]*<\/extLst>|(?=<\/worksheet>)/, sparklines),
+    );
+    const rels =
+      (await zip.file('xl/worksheets/_rels/sheet1.xml.rels')?.async('string')) ??
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+    zip.file(
+      'xl/worksheets/_rels/sheet1.xml.rels',
+      rels.replace(
+        '</Relationships>',
+        `<Relationship Id="rIdObj9" Type="${R}/oleObject" Target="../embeddings/oleObject1.bin"/><Relationship Id="rIdSl9" Type="http://schemas.microsoft.com/office/2007/relationships/slicer" Target="../slicers/slicer1.xml"/></Relationships>`,
+      ),
+    );
+    zip.file('xl/embeddings/oleObject1.bin', 'object');
+    zip.file(
+      'xl/slicers/slicer1.xml',
+      `<slicers xmlns="${X14}"><slicer name="S" cache="Slicer_S" caption="S"/></slicers>`,
+    );
+    const types = must(await zip.file('[Content_Types].xml')?.async('string'), 'types');
+    zip.file(
+      '[Content_Types].xml',
+      types.replace(
+        '</Types>',
+        '<Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/><Override PartName="/xl/slicers/slicer1.xml" ContentType="application/vnd.ms-excel.slicer+xml"/></Types>',
+      ),
+    );
+    const main = await zip.generateAsync({ type: 'nodebuffer' });
+    const workbook = must(await zip.file('xl/workbook.xml')?.async('string'), 'workbook');
+    zip.file('xl/workbook.xml', workbook.replace(/<sheet name="Sheet3"[^>]*\/>/, ''));
+    const draft = await zip.generateAsync({ type: 'nodebuffer' });
+    const [b, m, d] = await Promise.all(
+      [main, main, draft].map((bytes) => xlsxEngine.parse(bytes)),
+    );
+    const out = await xlsxEngine.merge(b, m, d, {}).write({ base: main, main, branch: draft });
+    expect(out.writer).toBe('rebuild');
+    expect(out.lost).toEqual(
+      expect.arrayContaining(['1 embedded object', '1 slicer', '1 sparkline on “Sheet1”']),
+    );
+  });
+
+  it('names a part of a kind nobody listed by its content type', async () => {
+    const zip = await JSZip.loadAsync(real('xlookup.xlsx'));
+    zip.file('xl/mystery.xml', '<mystery/>');
+    const types = must(await zip.file('[Content_Types].xml')?.async('string'), 'types');
+    zip.file(
+      '[Content_Types].xml',
+      types.replace(
+        '</Types>',
+        '<Override PartName="/xl/mystery.xml" ContentType="application/x-mystery+xml"/></Types>',
+      ),
+    );
+    const main = await zip.generateAsync({ type: 'nodebuffer' });
+    const workbook = must(await zip.file('xl/workbook.xml')?.async('string'), 'workbook');
+    zip.file('xl/workbook.xml', workbook.replace(/<sheet name="Sheet3"[^>]*\/>/, ''));
+    const draft = await zip.generateAsync({ type: 'nodebuffer' });
+    const [b, m, d] = await Promise.all(
+      [main, main, draft].map((bytes) => xlsxEngine.parse(bytes)),
+    );
+    const out = await xlsxEngine.merge(b, m, d, {}).write({ base: main, main, branch: draft });
+    expect(out.lost).toContain('1 part of type “application/x-mystery+xml”');
   });
 });

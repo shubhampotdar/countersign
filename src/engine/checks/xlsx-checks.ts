@@ -199,6 +199,16 @@ const nothingLost: XlsxCheck = {
         findings: [],
       };
     const lost = lostParts(base.parts, head.parts);
+    const unmerged = head.unmerged ?? [];
+    if (unmerged.length)
+      return {
+        status: 'failed',
+        summary: `The merge kept one side’s version of ${unmerged.length === 1 ? 'something' : `${unmerged.length} things`} outside the cells that both sides changed, or could not carry the draft’s change${lost.length ? `, and this version does not have ${listText(lost)} that the version before has` : ''}.`,
+        findings: [
+          ...unmerged.map((message) => ({ location: 'Workbook', message })),
+          ...lost.map((what) => ({ location: 'Workbook', message: `${what} fewer than before` })),
+        ],
+      };
     if (!lost.length)
       return {
         status: 'passed',

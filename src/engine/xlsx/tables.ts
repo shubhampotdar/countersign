@@ -1,0 +1,67 @@
+/**
+ * Excel tables (Insert > Table) as the edit check needs them: each sheet's
+ * tables, their range and the name of each column. A table's header cells
+ * hold its column names, and formulas refer to columns by those names
+ * (Table1[Amount]); Excel keeps the three in step when a header is typed over.
+ */
+import type { Package } from '../common/archive';
+import type { Limits } from '../common/limits';
+import { attributesOf, unescapeXml } from '../common/xml';
+import { parseRange } from './a1';
+import { workbookParts } from './items-read';
+import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
+
+export interface TableHeaders {
+  name: string;
+  /** the header row, or null for a table without one */
+  headerRow: number | null;
+  firstCol: number;
+  /** each column's name, from the first column */
+  columns: string[];
+}
+
+/** Each sheet's tables, by sheet name. */
+export function tablesOf(pkg: Package, limits: Limits): Map<string, TableHeaders[]> {
+  const out = new Map<string, TableHeaders[]>();
+  const parts = workbookParts(pkg, limits);
+  if (!parts) return out;
+  for (const [sheet, path] of parts.sheets) {
+    const relsXml = pkg.text(relsPathFor(path));
+    if (!relsXml) continue;
+    const rels = parseRelationships(relsXml, limits.depth);
+    const tables: TableHeaders[] = [];
+    for (const rel of rels) {
+      if (!rel.type?.endsWith('/table') || rel.mode === 'External') continue;
+      const xml = pkg.text(resolveTarget(folderOf(path), rel.target));
+      const tag = xml && /<(?:\w+:)?table\b[^>]*>/.exec(xml)?.[0];
+      if (!xml || !tag) continue;
+      const table = attributesOf(tag);
+      if (!table.ref) continue;
+      const range = parseRange(table.ref);
+      tables.push({
+        name: unescapeXml(table.displayName ?? table.name ?? ''),
+        headerRow: table.headerRowCount === '0' ? null : range.r1,
+        firstCol: range.c1,
+        columns: [...xml.matchAll(/<(?:\w+:)?tableColumn\b[^>]*>/g)].map((match) =>
+          unescapeXml(attributesOf(match[0]).name ?? ''),
+        ),
+      });
+    }
+    if (tables.length) out.set(sheet, tables);
+  }
+  return out;
+}
+
+/** The table and column whose header cell is at (r, c), or null. */
+export function headerAt(
+  tables: TableHeaders[] | undefined,
+  r: number,
+  c: number,
+): { table: string; column: string } | null {
+  for (const table of tables ?? []) {
+    if (table.headerRow !== r) continue;
+    const column = table.columns[c - table.firstCol];
+    if (column !== undefined) return { table: table.name, column };
+  }
+  return null;
+}

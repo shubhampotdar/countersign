@@ -30,7 +30,7 @@ import type { Element, Node } from '@xmldom/xmldom';
 import type { AlignPair } from '../common/align';
 import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { alignBlocks, DocWork, wordSegments } from './diff';
-import { bodyBlocks, type DocModel, loadDocx, modelFromBody, visibleText } from './parse';
+import { bodyGroups, type DocModel, loadDocx, modelFromBody, visibleText } from './parse';
 import { childElements, childNamed, childrenNamed, firstRunProperties } from './word-xml';
 import {
   escapeAttribute,
@@ -338,21 +338,23 @@ async function oldSide(
 ): Promise<OldSide> {
   const old = await loadDocx(base, limits);
   const model = modelFromBody(old.body, limits);
-  const elements = bodyBlocks(old.body);
+  const groups = bodyGroups(old.body);
   const pairs = alignBlocks(model, draft.model, work);
   const deleted: Array<Buffer[] | undefined> = [];
   const tables = new Map<number, TableShape>();
   pairs.forEach((pair, k) => {
     if (pair.a === null) return;
-    const element = elements[pair.a];
+    const group = groups[pair.a];
+    const element = group[group.length - 1];
     if (pair.b !== null) {
       if (model.blocks[pair.a].text === draft.model.blocks[pair.b].text) return;
-      const name = draft.names[pair.b];
+      // a paragraph joined from several is redlined whole: deleted, and the draft's inserted
+      const name = group.length > 1 ? 'joined' : draft.names[pair.b];
       if (name === element.nodeName && name === 'w:p') return;
       if (name === element.nodeName && name === 'w:tbl') tables.set(k, tableShape(element));
     }
     const out = new XmlOut();
-    writer.marked(element, 'del', out);
+    for (const part of group) writer.marked(part, 'del', out);
     deleted[k] = out.take();
   });
   return { pairs, texts: model.blocks.map((block) => block.text), deleted, tables };
@@ -363,25 +365,26 @@ function redlinePair(
   writer: Writer,
   old: OldSide,
   k: number,
-  after: Element | undefined,
+  group: Element[] | undefined,
   afterText: string,
   out: XmlOut,
 ): void {
   const pair = old.pairs[k];
   const deleted = old.deleted[k];
-  if (!after) {
+  if (!group) {
     if (deleted !== undefined) out.pushBytes(deleted);
     return;
   }
   if (pair.a === null) {
-    writer.marked(after, 'ins', out);
+    for (const part of group) writer.marked(part, 'ins', out);
     return;
   }
   const beforeText = old.texts[pair.a];
   if (beforeText === afterText) {
-    writer.plain(after, out);
+    for (const part of group) writer.plain(part, out);
     return;
   }
+  const after = group[group.length - 1];
   const shape = old.tables.get(k);
   const paired = shape ? pairedParagraphs(shape, after) : null;
   if (paired) {
@@ -399,7 +402,7 @@ function redlinePair(
     return;
   }
   out.pushBytes(deleted);
-  writer.marked(after, 'ins', out);
+  for (const part of group) writer.marked(part, 'ins', out);
 }
 
 export async function redlineDocx(
@@ -415,23 +418,23 @@ export async function redlineDocx(
     const writer = new Writer(author, date, work);
     const out = await loadDocx(head, limits);
     const { doc, body } = out;
-    const headElements = bodyBlocks(body);
+    const headGroups = bodyGroups(body);
     const draft: DraftText = {
       model: modelFromBody(body, limits),
-      names: headElements.map((element) => element.nodeName),
+      names: headGroups.map((group) => (group.length > 1 ? 'joined' : group[0].nodeName)),
     };
     const old = await oldSide(base, limits, draft, writer, work);
 
     const content = new XmlOut();
     const writeBlocks = (): void =>
       old.pairs.forEach((pair, k) => {
-        const after = pair.b === null ? undefined : headElements[pair.b];
+        const after = pair.b === null ? undefined : headGroups[pair.b];
         const afterText = pair.b === null ? '' : draft.model.blocks[pair.b].text;
         redlinePair(writer, old, k, after, afterText, content);
       });
     // the redlined blocks take the place of the draft's, before the section properties
     const sectionProperties = childElements(body).find((child) => child.nodeName === 'w:sectPr');
-    const replaced = new Set<Node>(headElements);
+    const replaced = new Set<Node>(headGroups.flat());
     for (let child: Node | null = body.firstChild; child; child = child.nextSibling) {
       if (replaced.has(child)) continue;
       if (child === sectionProperties) writeBlocks();

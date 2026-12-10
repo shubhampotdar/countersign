@@ -13,12 +13,34 @@ import { dateToSerial } from './values';
 export { setAttribute };
 
 export interface FormulaInfo {
-  /** 'shared' or 'array' for formulas that span several cells */
+  /** 'shared', 'array' or 'dataTable' for formulas that span several cells */
   type?: string;
   /** shared formula group index */
   si?: string;
   ref?: string;
 }
+
+/**
+ * How to move a cell as it is written: everything not named here is kept
+ * byte for byte (its style, cm and vm, attributes the engine has never seen,
+ * the <f> element's own attributes, rich or inline text).
+ */
+export interface CellMove {
+  /** its new address */
+  address: string;
+  /** the text of its <f>, moved; absent keeps it */
+  formulaText?: string;
+  /** attributes of its <f> to set, or remove with null (ref, r1, r2) */
+  formulaAttributes?: Record<string, string | null>;
+  /** its whole <f> element, written in place of the one it has (a shared formula written out) */
+  formulaElement?: string;
+  /** a new cached value: the type attribute and the <v> text ('' removes <v>); absent keeps both */
+  value?: { type: string | null; text: string };
+}
+
+/** Element text escaped as Excel writes a formula: quotes left as they are. */
+const escapeText = (text: string): string =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** A <c> element as it is in the file. */
 export class XmlCell {
@@ -31,11 +53,79 @@ export class XmlCell {
     readonly attrText: string,
     /** the attributes of its <f> element; null when the cell has no formula */
     readonly formula: FormulaInfo | null,
+    private readonly f?: XmlElement,
+    private readonly v?: XmlElement,
   ) {}
 
   /** the element as written */
   get raw(): string {
     return this.part.outer(this.element);
+  }
+
+  /** the text of its <f>, references decoded; null when it has none or it holds markup */
+  get formulaText(): string | null {
+    return this.f && !this.f.empty ? this.part.textOf(this.f) : null;
+  }
+
+  /** its cached value as written: the type attribute and the <v> text */
+  get cached(): { type: string | null; text: string } {
+    const text = this.v ? (this.part.textOf(this.v) ?? '') : '';
+    return { type: attributesOf(this.attrText).t ?? null, text };
+  }
+
+  /** an attribute of its <f>, decoded */
+  formulaAttribute(name: string): string | undefined {
+    return this.f ? this.part.attribute(this.f, name) : undefined;
+  }
+
+  /** the cell as written, moved as `move` says and otherwise byte for byte */
+  moved(move: CellMove): string {
+    const { part, element } = this;
+    const splices: Splice[] = [];
+    let attrs = setAttribute(this.attrText, 'r', move.address);
+    if (move.value) attrs = setAttribute(attrs, 't', move.value.type);
+    const attrEnd = element.nameEnd + Buffer.byteLength(this.attrText);
+    splices.push({
+      from: element.nameEnd,
+      to: attrEnd,
+      text: attrs.startsWith(' ') || !attrs ? attrs : ` ${attrs}`,
+    });
+    const { f, v } = this;
+    if (f && move.formulaElement !== undefined)
+      splices.push({ from: f.start, to: f.end, text: move.formulaElement });
+    else if (f) {
+      if (move.formulaAttributes) {
+        let fAttrs = part.attributeText(f);
+        const fAttrEnd = f.nameEnd + Buffer.byteLength(fAttrs);
+        for (const [name, value] of Object.entries(move.formulaAttributes))
+          fAttrs = setAttribute(fAttrs, name, value === null ? null : escapeXml(value));
+        splices.push({ from: f.nameEnd, to: fAttrEnd, text: fAttrs });
+      }
+      // a formula the move leaves as it was keeps its text as written (its escaping included)
+      if (move.formulaText !== undefined && !f.empty && move.formulaText !== part.textOf(f))
+        splices.push({ from: f.openEnd, to: f.closeStart, text: escapeText(move.formulaText) });
+    }
+    if (move.value) {
+      const text = move.value.text;
+      if (v)
+        splices.push({
+          from: v.start,
+          to: v.end,
+          text: text === '' ? '' : `<v>${escapeXml(text)}</v>`,
+        });
+      else if (text !== '' && !element.empty) {
+        const at = f ? f.end : element.closeStart;
+        splices.push({ from: at, to: at, text: `<v>${escapeXml(text)}</v>` });
+      }
+    }
+    const out: string[] = [];
+    let at = element.start;
+    for (const splice of splices.toSorted((x, y) => x.from - y.from)) {
+      out.push(part.slice(at, splice.from), splice.text);
+      at = splice.to;
+    }
+    out.push(part.slice(at, element.end));
+    return out.join('');
   }
 }
 
@@ -63,9 +153,12 @@ const WORKSHEET_ELEMENTS = [
   'row',
   'c',
   'f',
+  'v',
   'mergeCells',
   'mergeCell',
   'conditionalFormatting',
+  'cfRule',
+  'cfvo',
   'dataValidations',
   'dataValidation',
   'hyperlinks',
@@ -75,6 +168,22 @@ const WORKSHEET_ELEMENTS = [
   'formula1',
   'formula2',
   'drawing',
+  'protectedRanges',
+  'protectedRange',
+  'ignoredErrors',
+  'ignoredError',
+  'cellWatches',
+  'cellWatch',
+  'rowBreaks',
+  'brk',
+  'sortState',
+  'sortCondition',
+  'scenarios',
+  'scenario',
+  'inputCells',
+  'dataConsolidate',
+  'dataRefs',
+  'dataRef',
 ];
 
 /** A worksheet part read once by the scanner. */
@@ -145,12 +254,13 @@ export class WorksheetText {
       if (c <= lastCol || c > MAX_COLUMN) return null;
       lastCol = c;
       const f = part.childOf(cellElement, 'f');
+      const v = part.childOf(cellElement, 'v');
       let formula: FormulaInfo | null = null;
       if (f) {
         const attributes = part.attributes(f);
         formula = { type: attributes.t, si: attributes.si, ref: attributes.ref };
       }
-      cells.push(new XmlCell(part, cellElement, r, c, attrText, formula));
+      cells.push(new XmlCell(part, cellElement, r, c, attrText, formula, f, v));
     }
     return cells;
   }
@@ -159,13 +269,29 @@ export class WorksheetText {
   sheetDataSplice(inner: string): Splice | null {
     const sheetData = this.child('sheetData');
     if (!sheetData) return null;
-    return { from: sheetData.start, to: sheetData.end, text: `<sheetData>${inner}</sheetData>` };
+    return {
+      from: sheetData.start,
+      to: sheetData.end,
+      text: inner ? `<sheetData>${inner}</sheetData>` : '<sheetData/>',
+    };
   }
 
-  /** The splice that sets the sheet's <dimension> to the used range of the result. */
-  dimensionSplice(sheet: SheetModel): Splice | null {
+  /**
+   * The splice that sets the sheet's <dimension> to the used range of the
+   * result, from A1. On a sheet whose rows and columns did not move
+   * (`moved` false) the dimension is kept unless the cells now pass it.
+   */
+  dimensionSplice(sheet: SheetModel, moved = true): Splice | null {
     const dimension = this.child('dimension');
     if (!dimension || !sheet.rowCount || !sheet.colCount) return null;
+    if (!moved) {
+      const [, to = ''] = (this.part.attribute(dimension, 'ref') ?? '').split(':');
+      const last = /^\$?([A-Z]{1,3})\$?(\d+)$/.exec(
+        to || (this.part.attribute(dimension, 'ref') ?? ''),
+      );
+      if (last && Number(last[2]) >= sheet.rowCount && lettersToCol(last[1]) >= sheet.colCount)
+        return null;
+    }
     return this.part.setAttribute(
       dimension,
       'ref',
@@ -230,7 +356,7 @@ function numberText(n: number): string {
 }
 
 /** The cell type attribute and the <v> text for a value; a string is inline unless a formula computed it. */
-function valueParts(
+export function valueParts(
   value: CellValue,
   isFormula: boolean,
   date1904: boolean,
@@ -263,7 +389,9 @@ export function cellXml(
   const typeAttr = type ? ` t="${type}"` : '';
   if (cell.formula) {
     const cached = hasValue ? `<v>${escapeXml(text)}</v>` : '';
-    return `<c${attrs}${typeAttr}><f>${escapeXml(cell.formula)}</f>${cached}</c>`;
+    // an array formula keeps its form and range: Excel reads a plain one as a single value
+    const open = cell.array ? `<f t="array" ref="${cell.spill ?? address}">` : '<f>';
+    return `<c${attrs}${typeAttr}>${open}${escapeXml(cell.formula)}</f>${cached}</c>`;
   }
   if (type === 'inlineStr')
     return `<c${attrs}${typeAttr}><is><t xml:space="preserve">${escapeXml(text)}</t></is></c>`;
@@ -272,10 +400,24 @@ export function cellXml(
 
 /** A <row> element with the given attribute text and cells. */
 export function rowXml(attrText: string, body: string): string {
-  return `<row${attrText.startsWith(' ') ? attrText : ' ' + attrText}>${body}</row>`;
+  const attributes = attrText.startsWith(' ') ? attrText : ' ' + attrText;
+  // an empty row as Excel writes it
+  return body ? `<row${attributes}>${body}</row>` : `<row${attributes}/>`;
 }
 
-/** Row attributes for a row written at `r`: the number set, `spans` dropped (it would be stale). */
-export function rowAttributes(attrText: string, r: number): string {
-  return setAttribute(setAttribute(attrText, 'r', String(r)), 'spans', null);
+/**
+ * Row attributes for a row written at `r`: the number set, and `spans` (a
+ * hint of the columns the row uses) kept only when `columns`, the columns
+ * of its cells in a sheet whose columns did not move, are all inside it.
+ */
+export function rowAttributes(attrText: string, r: number, columns?: readonly number[]): string {
+  const numbered = setAttribute(attrText, 'r', String(r));
+  const spans = /\bspans="([^"]*)"/.exec(attrText)?.[1];
+  if (spans === undefined || !columns) return setAttribute(numbered, 'spans', null);
+  const ranges = spans
+    .trim()
+    .split(/\s+/)
+    .map((span) => span.split(':').map(Number));
+  const covered = columns.every((c) => ranges.some(([from, to = from]) => c >= from && c <= to));
+  return covered ? numbered : setAttribute(numbered, 'spans', null);
 }

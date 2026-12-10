@@ -9,7 +9,13 @@
  */
 import type { AlignPair } from '../common/align';
 import type { ConflictLog } from '../common/conflicts';
-import { lineDeleteEditConflict, lineReplaceConflict, type Axis } from './conflicts';
+import {
+  lineCutsSpanConflict,
+  lineDeleteEditConflict,
+  lineReplaceConflict,
+  type Axis,
+  type Span,
+} from './conflicts';
 import { canonicalFormula } from './formula';
 import { colLabel, rowLabel } from './labels';
 import type { Origin, Side } from './plan';
@@ -34,6 +40,28 @@ export interface AxisMergeInput {
   /** lines of the starting point (1-based) whose content each side edited */
   editedByMain: Set<number>;
   editedByBranch: Set<number>;
+  /** each side's array formulas and data tables, as the starting point's lines they cover */
+  spansOfMain?: Span[];
+  spansOfBranch?: Span[];
+}
+
+/** A line whose deletion would cut an array formula or a data table, and whose it is. */
+type Cuts = Map<number, { span: Span; owner: Side }>;
+
+/** The lines one side deleted from a span of the other's, where it did not delete the whole span. */
+function cutLines(input: AxisMergeInput, main: SideLayout, branch: SideLayout): Cuts {
+  const cuts: Cuts = new Map();
+  const sides: Array<[Side, Span[] | undefined, SideLayout]> = [
+    ['main', input.spansOfMain, branch],
+    ['branch', input.spansOfBranch, main],
+  ];
+  for (const [owner, spans, deleter] of sides)
+    for (const span of spans ?? []) {
+      const deleted = span.lines.filter((line) => !deleter.positionOf[line]);
+      if (deleted.length && deleted.length < span.lines.length)
+        for (const line of deleted) cuts.set(line, { span, owner });
+    }
+  return cuts;
 }
 
 export interface AxisMergeResult {
@@ -132,19 +160,26 @@ function keepsLine(
   basePosition: number,
   mainPosition: number,
   branchPosition: number,
+  cuts: Cuts,
 ): boolean {
   if (!mainPosition && !branchPosition) return false;
   if (mainPosition && branchPosition) return true;
   const deletedBy: Side = mainPosition ? 'branch' : 'main';
+  const label =
+    input.axis === 'row'
+      ? rowLabel(input.base, basePosition)
+      : colLabel(input.base, basePosition, input.base.rowCount + 1);
+  const cut = cuts.get(basePosition);
+  if (cut) {
+    const line = { ...input, basePosition, mainPosition, branchPosition, deletedBy, label };
+    log.decide(lineCutsSpanConflict({ ...line, ...cut }), 'keep');
+    return true;
+  }
   const editedByOther =
     deletedBy === 'main'
       ? input.editedByBranch.has(basePosition)
       : input.editedByMain.has(basePosition);
   if (!editedByOther) return false;
-  const label =
-    input.axis === 'row'
-      ? rowLabel(input.base, basePosition)
-      : colLabel(input.base, basePosition, input.base.rowCount + 1);
   const conflict = lineDeleteEditConflict({
     ...input,
     basePosition,
@@ -198,6 +233,7 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
   const baseLength = input.axis === 'row' ? input.base.rowCount : input.base.colCount;
   const main = sideLayout(input.mainPairs, baseLength);
   const branch = sideLayout(input.branchPairs, baseLength);
+  const cuts = cutLines(input, main, branch);
   const origins: Origin[] = [];
   let inserted = 0;
   let deleted = 0;
@@ -251,7 +287,7 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
     if (gap > baseLength) break;
     const mainPosition = main.positionOf[gap];
     const branchPosition = branch.positionOf[gap];
-    if (!keepsLine(input, log, gap, mainPosition, branchPosition)) {
+    if (!keepsLine(input, log, gap, mainPosition, branchPosition, cuts)) {
       deleted++;
       continue;
     }

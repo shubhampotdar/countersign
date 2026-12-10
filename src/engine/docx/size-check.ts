@@ -22,7 +22,7 @@ export const DOCUMENT_PART = 'word/document.xml';
 
 /**
  * The XML parts a document's readers and writers parse: the main part, and
- * the package parts the stamp reads. Every other XML part (styles, settings,
+ * the package parts the stamp reads, and the settings. Every other XML part (styles,
  * custom XML...) is carried as verified bytes and never given to a parser. A
  * reader added for another part must add it here.
  */
@@ -33,6 +33,8 @@ export function documentReads(name: string): boolean {
   return (
     name === DOCUMENT_PART ||
     isItemPart(name) ||
+    // its page switches (odd and even pages), merged by page-setup.ts
+    name === 'word/settings.xml' ||
     name === '[Content_Types].xml' ||
     name === 'docProps/custom.xml' ||
     /[.]rels$/i.test(name)

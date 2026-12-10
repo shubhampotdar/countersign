@@ -12,6 +12,7 @@ import { plural } from '../common/text';
 import { DOMParser } from '@xmldom/xmldom';
 import type JSZip from 'jszip';
 import type { Package } from '../common/archive';
+import { validatePackage, type PackageProblem } from '../common/validate';
 import { PartCarrier, relativeTarget } from './carry';
 import {
   documentRelationships,
@@ -26,7 +27,8 @@ import {
 } from './items';
 import type { DocItemPlan, DocOrigin } from './merge';
 import { DOCUMENT_PART } from './size-check';
-import { bodyBlocks, loadDocx, readDocument, type LoadedDocx } from './parse';
+import { SECTION, withPageSetup } from './page-setup';
+import { bodyGroups, loadDocx, readDocument, type LoadedDocx } from './parse';
 import {
   escapeAttribute,
   missingDeclarations,
@@ -78,6 +80,8 @@ export async function writeMergedDocx(
   sources: { main: Buffer; branch: Buffer; base: Buffer },
   limits: Limits,
   items?: DocItemPlan,
+  /** what the writer could not carry over, one sentence each, added to as it writes */
+  notices: string[] = [],
 ): Promise<Buffer> {
   const mainPackage = readDocument(sources.main, limits);
   const zip = mainPackage.jszip();
@@ -88,25 +92,31 @@ export async function writeMergedDocx(
   // The blocks taken from the draft and the starting point, as XML bytes, and
   // then Main: each version is read only when a merged block comes from it, and
   // its tree let go before the next is read, so one is held at a time.
-  const taken = new Map<number, TakenBlock>();
+  const taken = new Map<number, TakenBlock[]>();
   const scopes = new Map<OtherSide, Map<string, string>>();
   for (const side of ['branch', 'base'] as const) {
     if (!origins.some((origin) => origin.side === side)) continue;
     const version = await loadDocx(sources[side], limits);
     packages[side] = version.verified;
-    const elements = bodyBlocks(version.body);
+    const groups = bodyGroups(version.body);
     scopes.set(side, namespacesInScope(version.body));
     for (const [i, origin] of origins.entries()) {
       if (origin.side !== side) continue;
-      const element = placed(version.doc, origin, elements);
-      carrier.carryElement(version.verified, DOCUMENT_PART, element, DOCUMENT_PART);
-      notes.renumber(i, side, element);
-      const xml = new XmlOut();
-      writeNode(element, xml);
-      const bytes = Buffer.concat(xml.take());
-      // after "<" and the element's name, where the namespaces Main lacks are declared
-      const name = 1 + Buffer.byteLength(element.nodeName);
-      taken.set(i, { side, head: bytes.subarray(0, name), rest: bytes.subarray(name) });
+      const elements = placed(version.doc, origin, groups);
+      for (const element of elements)
+        carrier.carryElement(version.verified, DOCUMENT_PART, element, DOCUMENT_PART);
+      notes.renumber(i, side, elements);
+      taken.set(
+        i,
+        elements.map((element) => {
+          const xml = new XmlOut();
+          writeNode(element, xml);
+          const bytes = Buffer.concat(xml.take());
+          // after "<" and the element's name, where the namespaces Main lacks are declared
+          const name = 1 + Buffer.byteLength(element.nodeName);
+          return { side, head: bytes.subarray(0, name), rest: bytes.subarray(name) };
+        }),
+      );
     }
   }
   const out = await loadDocx(mainPackage, limits);
@@ -114,27 +124,25 @@ export async function writeMergedDocx(
   const declarations = new Map(
     [...scopes].map(([side, scope]) => [side, Buffer.from(missingDeclarations(scope, mainScope))]),
   );
-  const mainElements = bodyBlocks(out.body);
+  const mainGroups = bodyGroups(out.body);
   const content = new XmlOut();
+  // each block's elements together and in order, a joined paragraph's parts included
   const writeBlocks = (): void => {
     for (const [i, origin] of origins.entries()) {
-      const block = taken.get(i);
-      if (block)
-        content.pushBytes([
-          block.head,
-          must(declarations.get(block.side), 'its scope'),
-          block.rest,
-        ]);
+      const parts = taken.get(i);
+      if (parts)
+        for (const part of parts)
+          content.pushBytes([part.head, must(declarations.get(part.side), 'its scope'), part.rest]);
       else {
-        const element = placed(out.doc, origin, mainElements);
-        notes.renumber(i, 'main', element);
-        writeNode(element, content);
+        const elements = placed(out.doc, origin, mainGroups);
+        notes.renumber(i, 'main', elements);
+        for (const element of elements) writeNode(element, content);
       }
     }
   };
   // Main's blocks give way to the merged ones, which go before the section properties
   const sectionProperties = childElements(out.body).find((child) => child.nodeName === 'w:sectPr');
-  const replaced = new Set<Node>(mainElements);
+  const replaced = new Set<Node>(mainGroups.flat());
   for (let child: Node | null = out.body.firstChild; child; child = child.nextSibling) {
     if (replaced.has(child)) continue;
     if (child === sectionProperties) writeBlocks();
@@ -150,10 +158,39 @@ export async function writeMergedDocx(
         withHeadersFooters(document.toString('utf8'), items.headersFooters, carrier, versionOf),
       );
     if (notes.active) writeNoteParts(zip, notes.entries, carrier, versionOf, limits);
+    const pages = withPageSetup(
+      document.toString('utf8'),
+      zip,
+      { base: versionOf('base'), main: mainPackage, branch: versionOf('branch') },
+      limits,
+    );
+    document = Buffer.from(pages.xml);
+    notices.push(...pages.notices);
   }
   carrier.flush();
   zip.file(DOCUMENT_PART, document);
-  return mainPackage.write(zip);
+  const written = await mainPackage.write(zip);
+  notices.push(...repairNotices(mainPackage, written, limits));
+  return written;
+}
+
+const problemKey = (problem: PackageProblem): string => `${problem.where}\u0000${problem.message}`;
+
+/**
+ * What Word would repair in the written document that it would not in
+ * Main's: a relationship or content type missing, a note or comment referred
+ * to and not there, a section's header that is not one (common/validate.ts).
+ */
+function repairNotices(main: Package, written: Buffer, limits: Limits): string[] {
+  const before = new Set(validatePackage(main).map(problemKey));
+  // read as Main was read: the parts it verifies and the ones it carries as bytes
+  const found = validatePackage(readDocument(written, limits)).filter(
+    (problem) => !before.has(problemKey(problem)),
+  );
+  if (!found.length) return [];
+  return [
+    `Word may repair this document on opening: ${found.map((problem) => `${problem.where}: ${problem.message}`).join('; ')}.`,
+  ];
 }
 
 /**
@@ -171,7 +208,7 @@ class NoteNumbers {
     this.active = plan.some((notes) => notes.some((note) => note.side !== 'main'));
   }
 
-  renumber(block: number, side: DocOrigin['side'], element: Element): void {
+  renumber(block: number, side: DocOrigin['side'], element: Element | Element[]): void {
     if (!this.active) return;
     const choices = this.plan[block] ?? [];
     let live = 0;
@@ -266,7 +303,6 @@ function writeNoteParts(
   }
 }
 
-const SECTION = /<w:sectPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:sectPr>)/g;
 const PART_REFERENCE = /<w:(?:header|footer)Reference\b[^>]*\/>/g;
 
 /**
@@ -318,12 +354,16 @@ interface TakenBlock {
   rest: Buffer;
 }
 
-/** The element a merged block is written from: its version's own, or a paragraph with the wording typed for it. */
-function placed(doc: Document, origin: DocOrigin, elements: Element[]): Element {
-  const element = must(elements[origin.index], 'a merged block is in its version');
+/**
+ * A merged block's elements in its version. Text typed for it replaces the
+ * whole block: one paragraph, with the properties of the one whose mark survives.
+ */
+function placed(doc: Document, origin: DocOrigin, groups: Element[][]): Element[] {
+  const group = must(groups[origin.index], 'a merged block is in its version');
+  const element = group[group.length - 1];
   return origin.customText !== undefined && element.nodeName === 'w:p'
-    ? withText(doc, element, origin.customText)
-    : element;
+    ? [withText(doc, element, origin.customText)]
+    : group;
 }
 
 export interface ParagraphEdit {
@@ -357,10 +397,15 @@ export async function applyParagraphEdits(
 ): Promise<Buffer> {
   return oneAtATime(async () => {
     const docx = await loadDocx(buf, limitsOf(options));
-    const elements = bodyBlocks(docx.body);
+    const groups = bodyGroups(docx.body);
+    const elements = groups.map((group) => group[group.length - 1]);
     for (const edit of edits) checkParagraphEdit(edit, elements);
     // each paragraph's state after its edits, in the order given, and what goes after it
     const blocks = new Map<Node, number>(elements.map((element, index) => [element, index]));
+    // a joined paragraph's earlier parts, which an edit of it replaces too
+    const parts = new Map<Node, number>(
+      groups.flatMap((group, index) => group.slice(0, -1).map((part) => [part, index] as const)),
+    );
     const current = new Map<number, Element>();
     const deleted = new Set<number>();
     const after = new Map<number, Element[]>();
@@ -375,6 +420,8 @@ export async function applyParagraphEdits(
       } else current.set(edit.index, withText(docx.doc, element, edit.text));
     }
     rebuildChildren(docx.body, (child) => {
+      const part = parts.get(child);
+      if (part !== undefined) return deleted.has(part) || current.has(part) ? [] : undefined;
       const index = blocks.get(child);
       if (index === undefined) return undefined;
       const own = deleted.has(index) ? [] : [current.get(index) ?? child.cloneNode(true)];

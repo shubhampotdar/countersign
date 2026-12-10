@@ -221,6 +221,12 @@ export function scanRefs(formula: string): RefToken[] {
     const unquotedSheet = stickyMatch(RE_SHEET_UNQUOTED, formula, i);
     if (unquotedSheet) {
       const ref = parseRefAt(formula, i + unquotedSheet[0].length);
+      // [1]Sheet1!A5 is a cell of another workbook (the first external link), not of this one's
+      // Sheet1: no reference here (found by the reference scan's test, reference-scan.test.ts)
+      if (ref && previous === ']') {
+        i = forward(ref.end, i, 'the formula scan');
+        continue;
+      }
       if (ref) {
         out.push({ ...ref, start: i, sheet: unquotedSheet[1] });
         i = forward(ref.end, i, 'the formula scan');
@@ -378,6 +384,28 @@ export function transformFormula(
     const moved = transformRef(ref, transform);
     if (!moved) return '#REF!';
     return refText(moved, ref.sheet !== undefined ? transform.newName : undefined);
+  });
+}
+
+/**
+ * A formula as Excel fills it `dr` rows down and `dc` columns across: its
+ * relative references move, its absolute ones stay; one moved off the sheet
+ * is #REF!.
+ */
+export function offsetFormula(formula: string, dr: number, dc: number): string {
+  if (!dr && !dc) return formula;
+  return rewriteRefs(formula, (ref) => {
+    const moved = { ...ref };
+    if (ref.kind !== 'cols') {
+      if (!ref.absR1) moved.r1 += dr;
+      if (!ref.absR2) moved.r2 += dr;
+    }
+    if (ref.kind !== 'rows') {
+      if (!ref.absC1) moved.c1 += dc;
+      if (!ref.absC2) moved.c2 += dc;
+    }
+    if (Math.min(moved.r1, moved.r2, moved.c1, moved.c2) < 1) return '#REF!';
+    return refText(moved, ref.sheet);
   });
 }
 

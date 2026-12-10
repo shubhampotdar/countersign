@@ -6,7 +6,7 @@
  * allocate fifty million rows.
  */
 import { InvalidEditError } from '../common/errors';
-import { colToLetters, lettersToCol, MAX_COL, MAX_ROW } from './a1';
+import { colToLetters, lettersToCol, MAX_COL, MAX_ROW, parseRange, toA1 } from './a1';
 
 export type CellEdit =
   | { kind: 'set'; sheet: string; addr: string; input: string }
@@ -76,4 +76,45 @@ export function noSuchSheet(edit: CellEdit): InvalidEditError {
 /** The error for inserting a row into a sheet whose last row holds something. */
 export function sheetFull(edit: CellEdit): InvalidEditError {
   return refuse(edit, 'the last row of the sheet is not empty, so no row can move down');
+}
+
+/**
+ * The error for typing into a cell a merged range covers, other than its first:
+ * Excel shows only the first cell's value, and no reader sees the others, so
+ * the value would be in the file and in no diff. Null when the cell is free.
+ */
+export function coveredByMerge(
+  edit: CellEdit,
+  at: { r: number; c: number },
+  merges: readonly string[] | undefined,
+): InvalidEditError | null {
+  for (const range of merges ?? []) {
+    const { r1, c1, r2, c2 } = parseRange(range);
+    if (at.r < r1 || at.r > r2 || at.c < c1 || at.c > c2 || (at.r === r1 && at.c === c1)) continue;
+    return refuse(edit, `it is inside the merged cells ${range}, which show only ${toA1(r1, c1)}`);
+  }
+  return null;
+}
+
+/** The error for a row edit that would change part of an array formula or a data table, as Excel refuses it. */
+export function cutsSpan(edit: CellEdit, span: { kind: string; ref: string }): InvalidEditError {
+  return refuse(
+    edit,
+    `it would change part of the ${span.kind} at ${span.ref}, which Excel does not allow (“You can't change part of an array”): delete or move the whole ${span.kind} first`,
+  );
+}
+
+/**
+ * The error for typing over a table's header cell: the cell names the
+ * column, and formulas use that name (Table1[Amount]). Excel renames the
+ * column and those formulas with it; the engine does not, so it refuses.
+ */
+export function renamesTableColumn(
+  edit: CellEdit,
+  header: { table: string; column: string },
+): InvalidEditError {
+  return refuse(
+    edit,
+    `it is the header of the column “${header.column}” of the table ${header.table}, and renaming a table's column (or clearing its name) is not supported here: do it in Excel, which renames it in the formulas that use it too`,
+  );
 }

@@ -32,6 +32,7 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
+import { carryFromMain } from './carry';
 
 export interface WriteSources {
   main: Buffer;
@@ -299,6 +300,8 @@ export async function writeMergedXlsx(
   const out = await loadExcel(read.main, limits);
   const sources = await Sources.load(read, limits);
   const finalOrder: ExcelJS.Worksheet[] = [];
+  /** sheets kept in place: name in the result -> name in Main */
+  const inPlaceSheets = new Map<string, string>();
   let rebuiltCount = 0;
 
   plan.sheets.forEach((planSheet, i) => {
@@ -317,6 +320,7 @@ export async function writeMergedXlsx(
         planSheet.styleFrom[key]?.side === 'branch' ? sources.styleCell(planSheet, key) : undefined,
       );
       finalOrder.push(worksheet);
+      inPlaceSheets.set(planSheet.name, planSheet.mainName as string);
       return;
     }
     const templateSide: SourceSide = planSheet.mainName ? 'main' : 'branch';
@@ -347,5 +351,11 @@ export async function writeMergedXlsx(
   });
   out.calcProperties = { ...out.calcProperties, fullCalcOnLoad: true };
   // ExcelJS drops a VBA project; Main's is put back as it was
-  return keepMacros(Buffer.from(await out.xlsx.writeBuffer()), read.main);
+  // and its connections and custom XML (Power Query), which nothing in the cells points into
+  return carryFromMain(
+    await keepMacros(Buffer.from(await out.xlsx.writeBuffer()), read.main),
+    read.main,
+    inPlaceSheets,
+    model,
+  );
 }

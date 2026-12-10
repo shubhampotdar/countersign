@@ -4,11 +4,12 @@
  * visual style, column widths and merged ranges.
  */
 import ExcelJS from 'exceljs';
-import { Package, readPackage, XML_PART } from '../common/archive';
+import { Package, XML_PART } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
 import { DEFAULT_LIMITS, limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { TextCount } from '../common/text-count';
-import { WORKBOOK_PART, workbookSizeCheck } from './size-check';
+import { WORKBOOK_PART } from './size-check';
+import { isWorkbookPackage, readWorkbook } from './workbook-package';
 import {
   cellKey,
   type CellModel,
@@ -20,18 +21,11 @@ import { addItems } from './items-read';
 import { formatValue } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 import { inventory } from './parts';
+import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
+import { unmergedOf } from './unmodelled';
+import { addDataTables } from './data-tables';
 
-/** Packages read with the workbook profile, the only ones ExcelJS may be given. */
-const workbookPackages = new WeakSet<Package>();
-
-/** Read a workbook's package once: every limit on what it declares is checked here. */
-export function readWorkbook(buf: Uint8Array, limits: Limits): Package {
-  const pkg = readPackage(buf, limits, workbookSizeCheck(limits));
-  if (!pkg.has(WORKBOOK_PART))
-    throw new InvalidFileError('wrong-kind', 'This file is not an Excel workbook.');
-  workbookPackages.add(pkg);
-  return pkg;
-}
+export { readWorkbook };
 
 /**
  * What a workbook is loaded for: its model only, or to be written out again,
@@ -53,6 +47,25 @@ function givenToExcelJs(purpose: LoadPurpose): (name: string) => boolean {
 }
 
 /**
+ * ExcelJS reads a worksheet only from a part named `xl/worksheets/sheetN.xml`
+ * and passes over any other, so a workbook that keeps a sheet elsewhere
+ * (which the format allows) would lose that sheet without a word. It is
+ * refused, naming the parts.
+ */
+function refuseUnreadSheetParts(pkg: Package): void {
+  const rels = parseRelationships(pkg.text(relsPathFor(WORKBOOK_PART)) ?? '');
+  const elsewhere = rels
+    .filter((rel) => (rel.type ?? '').endsWith('/worksheet') && rel.mode !== 'External')
+    .map((rel) => resolveTarget(folderOf(WORKBOOK_PART), rel.target ?? ''))
+    .filter((part) => !/^xl\/worksheets\/sheet\d+\.xml$/.test(part));
+  if (elsewhere.length)
+    throw new InvalidFileError(
+      'unsupported',
+      `The workbook keeps ${elsewhere.length === 1 ? 'a sheet' : 'sheets'} under a part name the engine cannot read (${elsewhere.join(', ')}), so ${elsewhere.length === 1 ? 'it' : 'they'} would be left out. Save the file again in Excel, which names its parts the usual way.`,
+    );
+}
+
+/**
  * Load a workbook with ExcelJS from its verified package (or from bytes, read
  * here). ExcelJS is given a stored archive written from the verified parts,
  * never the uploaded bytes.
@@ -63,7 +76,8 @@ export async function loadExcel(
   purpose: LoadPurpose = 'rewrite',
 ): Promise<ExcelJS.Workbook> {
   const pkg = source instanceof Package ? source : readWorkbook(source, limits);
-  if (!workbookPackages.has(pkg)) throw new Error('loadExcel needs a package read by readWorkbook');
+  if (!isWorkbookPackage(pkg)) throw new Error('loadExcel needs a package read by readWorkbook');
+  refuseUnreadSheetParts(pkg);
   const workbook = new ExcelJS.Workbook();
   try {
     // ExcelJS declares its own Buffer type, narrower than Node's
@@ -131,7 +145,12 @@ function sheetFromWorksheet(ws: ExcelJS.Worksheet, text: TextCount): SheetModel 
         if (!formula) return;
         if (formula.startsWith('=')) formula = formula.slice(1);
         model = { r, c, formula, value: toCellValue(cell.result), numFmt };
-        if ((cell.model as { shareType?: string }).shareType === 'array') model.array = true;
+        const shared = cell.model as { shareType?: string; ref?: string };
+        if (shared.shareType === 'array') {
+          model.array = true;
+          if (shared.ref?.includes(':') && shared.ref.split(':')[0] !== shared.ref.split(':')[1])
+            model.spill = shared.ref;
+        }
       } else {
         const value = toCellValue(cell.value);
         // styled but empty cells stay out of the model
@@ -176,6 +195,7 @@ export function modelFromWorkbook(
 export async function modelOf(pkg: Package, limits: Limits): Promise<WorkbookModel> {
   const text = new TextCount(limits);
   const model = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits, text);
+  addDataTables(model, pkg, limits);
   addItems(model, pkg, limits, text);
   model.parts = inventory(pkg, limits);
   return model;
@@ -187,6 +207,10 @@ export async function parseXlsx(
 ): Promise<WorkbookModel> {
   return oneAtATime(async () => {
     const limits = limitsOf(options);
-    return modelOf(readWorkbook(buf, limits), limits);
+    const model = await modelOf(readWorkbook(buf, limits), limits);
+    // a merge's output: what it could not merge outside the cells
+    const unmerged = unmergedOf(buf);
+    if (unmerged.length) model.unmerged = unmerged;
+    return model;
   });
 }
