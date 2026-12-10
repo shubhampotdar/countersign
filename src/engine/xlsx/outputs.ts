@@ -46,6 +46,11 @@ export interface OutputImpact {
   changed: boolean;
   /** for an output that moved: the edits upstream of it (see trace.ts); empty when none was found */
   drivers?: DriverRef[];
+  /**
+   * for an output that moved but was not traced: why (TRACE_SKIPPED or
+   * TRACE_INCOMPLETE from `traceOutputsDetailed`); `drivers` is then absent
+   */
+  driversNotice?: string;
 }
 
 /** Basis points in a whole (1 = 100%). */

@@ -14,6 +14,7 @@ import { AxisMap, canonicalFormula, transformFormula, type SheetTransform } from
 import { colLabel, joinLabels, rowLabel } from './labels';
 import {
   axisMapFromOrigins,
+  mergedIndex,
   sourceSheetName,
   type Origin,
   type PlanSheet,
@@ -119,6 +120,33 @@ function sideCell(
   return { sheet, r, c, cell: sheet.cells[cellKey(r, c)] };
 }
 
+/**
+ * The merged positions where at least one side holds a cell, as 0-based row
+ * and column indexes in reading order. A sheet reaching its far corner has
+ * 17 billion positions and few cells, so the merge visits only these.
+ */
+function occupiedPositions(
+  planSheet: PlanSheet,
+  sheets: Partial<Record<SourceSide, SheetModel>>,
+): Array<[number, number]> {
+  const width = planSheet.cols.length;
+  const keys = new Set<number>();
+  for (const side of ['base', 'main', 'branch'] as const) {
+    const sheet = sheets[side];
+    if (!sheet) continue;
+    const rows = mergedIndex(planSheet.rows, side);
+    const cols = mergedIndex(planSheet.cols, side);
+    for (const cell of Object.values(sheet.cells)) {
+      const r = cell.r < rows.length ? rows[cell.r] : 0;
+      const c = cell.c < cols.length ? cols[cell.c] : 0;
+      if (r && c) keys.add((r - 1) * width + (c - 1));
+    }
+  }
+  const ordered = [...keys];
+  ordered.sort((x, y) => x - y);
+  return ordered.map((key) => [Math.floor(key / width), key % width]);
+}
+
 /** Merges the cells of every planned sheet. Fills each plan sheet's `styleFrom` on the way. */
 class CellMerger {
   private readonly sides: Record<SourceSide, SideView>;
@@ -219,29 +247,30 @@ class CellMerger {
     const base = this.sheetOf('base', planSheet.baseName);
     const main = this.sheetOf('main', planSheet.mainName);
     const branch = this.sheetOf('branch', planSheet.branchName);
-    planSheet.rows.forEach((row, rowIndex) => {
-      planSheet.cols.forEach((col, colIndex) => {
-        const r = rowIndex + 1;
-        const c = colIndex + 1;
-        const mainCell = sideCell(main, 'main', row, col);
-        const branchCell = sideCell(branch, 'branch', row, col);
-        const baseCell = sideCell(base, 'base', row, col);
-        const at = { planSheet, cells, r, c };
-        if (baseCell && mainCell && branchCell)
-          this.mergeThreeWay(at, baseCell, mainCell, branchCell);
-        else if (baseCell && mainCell) this.takeSide(at, 'main', mainCell);
-        else if (baseCell && branchCell) this.takeSide(at, 'branch', branchCell);
-        else if (mainCell) {
-          if (mainCell.cell && row.base === undefined)
-            this.changedBy.main.push({ sheet: planSheet.name, r, c });
-          this.takeSide(at, 'main', mainCell);
-        } else if (branchCell) {
-          if (branchCell.cell && row.base === undefined)
-            this.changedBy.branch.push({ sheet: planSheet.name, r, c });
-          this.takeSide(at, 'branch', branchCell);
-        }
-      });
-    });
+    // positions no side holds a cell at stay empty; their formatting is the writers' business
+    for (const [rowIndex, colIndex] of occupiedPositions(planSheet, { base, main, branch })) {
+      const row = planSheet.rows[rowIndex];
+      const col = planSheet.cols[colIndex];
+      const r = rowIndex + 1;
+      const c = colIndex + 1;
+      const mainCell = sideCell(main, 'main', row, col);
+      const branchCell = sideCell(branch, 'branch', row, col);
+      const baseCell = sideCell(base, 'base', row, col);
+      const at = { planSheet, cells, r, c };
+      if (baseCell && mainCell && branchCell)
+        this.mergeThreeWay(at, baseCell, mainCell, branchCell);
+      else if (baseCell && mainCell) this.takeSide(at, 'main', mainCell);
+      else if (baseCell && branchCell) this.takeSide(at, 'branch', branchCell);
+      else if (mainCell) {
+        if (mainCell.cell && row.base === undefined)
+          this.changedBy.main.push({ sheet: planSheet.name, r, c });
+        this.takeSide(at, 'main', mainCell);
+      } else if (branchCell) {
+        if (branchCell.cell && row.base === undefined)
+          this.changedBy.branch.push({ sheet: planSheet.name, r, c });
+        this.takeSide(at, 'branch', branchCell);
+      }
+    }
     let rowCount = 0;
     let colCount = 0;
     for (const cell of Object.values(cells)) {

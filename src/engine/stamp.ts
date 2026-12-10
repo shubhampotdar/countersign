@@ -14,12 +14,14 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type JSZip from 'jszip';
-import { readPackage, type Package } from './common/archive';
+import { readPackage, type Package, type ScanProfile } from './common/archive';
 import { canonicalJson } from './common/canonical-json';
 import { InvalidFileError } from './common/errors';
 import { limitsOf, type Limits, type ReadOptions } from './common/limits';
-import { attributesOf, escapeXml, unescapeXml } from './common/xml';
+import { escapeXml } from './common/xml';
+import { XmlText, type Splice, type XmlElement } from './common/xml-edit';
 import { scanXml } from './common/xml-scan';
+import { oneAtATime } from './common/one-at-a-time';
 
 export interface Stamp {
   versionId: number;
@@ -64,6 +66,12 @@ const CUSTOM_OVERRIDE =
   '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>';
 const CUSTOM_RELATIONSHIP =
   '<Relationship Id="rIdCountersignStamp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>';
+
+/** The stamp reads only these parts; every other is carried as verified bytes. */
+const STAMP_READS: ScanProfile = {
+  reads: (name) =>
+    name === CUSTOM_PART || name === CONTENT_TYPES_PART || name === PACKAGE_RELS_PART,
+};
 
 const EMPTY_PROPERTIES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="${PROPERTIES_NS}" xmlns:vt="${VTYPES_NS}"></Properties>`;
 
@@ -166,49 +174,67 @@ function readCustomPart(
   return { xml: content.toString('utf8'), ours };
 }
 
-/** The `<property>` elements of a part checked by `readCustomPart`, in one pass: where each starts and ends, and its name. */
-function* propertyElements(xml: string): Generator<{ start: number; end: number; name: string }> {
-  const close = '</property>';
-  for (let start = xml.indexOf('<property', 0); start >= 0;) {
-    // no attribute value holds `>`, so the first one ends the tag
-    const tagEnd = xml.indexOf('>', start) + 1;
-    const tag = xml.slice(start, tagEnd);
-    let end = tagEnd;
-    if (/^<property[\s/>]/.test(tag)) {
-      if (!tag.endsWith('/>')) end = xml.indexOf(close, tagEnd) + close.length;
-      yield { start, end, name: attributesOf(tag).name ?? '' };
-    }
-    start = xml.indexOf('<property', end);
-  }
+/** The root of a part, which must be named `name`. */
+function rootOf(part: XmlText, name: string, unreadable: () => Error): XmlElement {
+  const root = part.root();
+  if (root?.name !== name) throw unreadable();
+  return root;
 }
 
 /** The custom properties with any earlier Countersign stamp replaced by this one. */
-function stampedProperties(xml: string, properties: Map<string, string>): string {
-  // drop any earlier Countersign stamp, keep everybody else's properties
-  let out = '';
-  let kept = 0;
-  for (const property of propertyElements(xml))
-    if (unescapeXml(property.name).startsWith(PREFIX)) {
-      out += xml.slice(kept, property.start);
-      kept = property.end;
-    }
-  out += xml.slice(kept);
-  // property ids must be unique in the part, and start at 2
-  const usedIds = [...out.matchAll(/pid="(\d+)"/g)].map((match) => Number(match[1]));
-  let pid = Math.max(1, ...usedIds);
+function stampedProperties(xml: string, properties: Map<string, string>, limits: Limits): string {
+  const part = new XmlText(xml, ['Properties', 'property'], limits.depth);
+  const root = rootOf(part, 'Properties', unreadableProperties);
+  const splices: Splice[] = [];
+  // drop any earlier Countersign stamp, keep everybody else's properties; ids must be unique, from 2
+  let pid = 1;
+  for (const property of part.childrenOf(root, 'property')) {
+    const { name, pid: id } = part.attributes(property);
+    if ((name ?? '').startsWith(PREFIX))
+      splices.push({ from: property.start, to: property.end, text: '' });
+    else if (/^\d{1,9}$/.test(id ?? '')) pid = Math.max(pid, Number(id));
+  }
   const written = [...properties]
     .map(([name, value]) => {
       pid++;
       return `<property fmtid="${USER_DEFINED_FMTID}" pid="${pid}" name="${PREFIX}${name}"><vt:lpwstr>${escapeXml(value)}</vt:lpwstr></property>`;
     })
     .join('');
-  if (/<Properties\b[^>]*\/>/.test(out))
-    out = out.replace(/<Properties\b([^>]*)\/>/, `<Properties$1>${written}</Properties>`);
-  else out = out.replace('</Properties>', `${written}</Properties>`);
-  if (!/xmlns:vt=/.test(out))
-    out = out.replace('<Properties', `<Properties xmlns:vt="${VTYPES_NS}"`);
-  return out;
+  if (part.attribute(root, 'xmlns:vt') === undefined)
+    splices.push({ from: root.nameEnd, to: root.nameEnd, text: ` xmlns:vt="${VTYPES_NS}"` });
+  splices.push(part.appendTo(root, written));
+  return part.spliced(splices);
 }
+
+const unreadablePackagePart = (): InvalidFileError =>
+  new InvalidFileError(
+    'damaged',
+    'The file is damaged: its list of parts or of relationships is not laid out as Office lays it out.',
+  );
+
+/**
+ * A package part (the content types, the package relationships) with `child`
+ * added at the end of its root, unless the root already has a `childName`
+ * element that `present` accepts.
+ */
+function withRootChild(
+  xml: string,
+  rootName: string,
+  childName: string,
+  present: (attributes: Record<string, string>) => boolean,
+  child: string,
+  limits: Limits,
+): string {
+  const part = new XmlText(xml, [rootName, childName], limits.depth);
+  const root = rootOf(part, rootName, unreadablePackagePart);
+  if (part.childrenOf(root, childName).some((element) => present(part.attributes(element))))
+    return xml;
+  return part.spliced([part.appendTo(root, child)]);
+}
+
+/** Whether a part name or relationship target names the custom properties part. */
+const isCustomPart = (name: string | undefined): boolean =>
+  (name ?? '').replace(/^\//, '').toLowerCase() === CUSTOM_PART.toLowerCase();
 
 /** A copy of the file carrying the stamp, and its HMAC under `options.secret` when one is given. */
 export async function stampPackage(
@@ -216,24 +242,41 @@ export async function stampPackage(
   stamp: Stamp,
   options: StampOptions = {},
 ): Promise<Buffer> {
-  const limits = limitsOf(options);
-  const pkg = readPackage(buf, limits);
-  const existing = readCustomPart(pkg, limits)?.xml ?? EMPTY_PROPERTIES;
-  const zip = pkg.jszip();
-  const properties = stampProperties(stamp);
-  if (options.secret !== undefined)
-    properties.set(SIGNATURE_PROPERTY, stampMac(properties, options.secret));
-  zip.file(CUSTOM_PART, stampedProperties(existing, properties));
-  const contentTypes = await requiredPart(zip, CONTENT_TYPES_PART);
-  if (!contentTypes.includes('/docProps/custom.xml'))
-    zip.file(CONTENT_TYPES_PART, contentTypes.replace('</Types>', `${CUSTOM_OVERRIDE}</Types>`));
-  const rels = await requiredPart(zip, PACKAGE_RELS_PART);
-  if (!rels.includes('docProps/custom.xml'))
+  return oneAtATime(async () => {
+    const limits = limitsOf(options);
+    const pkg = readPackage(buf, limits, STAMP_READS);
+    const existing = readCustomPart(pkg, limits)?.xml ?? EMPTY_PROPERTIES;
+    const zip = pkg.jszip();
+    const properties = stampProperties(stamp);
+    if (options.secret !== undefined)
+      properties.set(SIGNATURE_PROPERTY, stampMac(properties, options.secret));
+    zip.file(CUSTOM_PART, stampedProperties(existing, properties, limits));
+    const contentTypes = await requiredPart(zip, CONTENT_TYPES_PART);
+    zip.file(
+      CONTENT_TYPES_PART,
+      withRootChild(
+        contentTypes,
+        'Types',
+        'Override',
+        (override) => isCustomPart(override.PartName),
+        CUSTOM_OVERRIDE,
+        limits,
+      ),
+    );
+    const rels = await requiredPart(zip, PACKAGE_RELS_PART);
     zip.file(
       PACKAGE_RELS_PART,
-      rels.replace('</Relationships>', `${CUSTOM_RELATIONSHIP}</Relationships>`),
+      withRootChild(
+        rels,
+        'Relationships',
+        'Relationship',
+        (relationship) => isCustomPart(relationship.Target),
+        CUSTOM_RELATIONSHIP,
+        limits,
+      ),
     );
-  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    return pkg.write(zip);
+  });
 }
 
 /** The stamp in a copy and whether it verified under `options.secret`, or null when it has none. */
@@ -241,23 +284,25 @@ export async function readStamp(
   buf: Buffer,
   options: StampOptions = {},
 ): Promise<StampReading | null> {
-  const limits = limitsOf(options);
-  const values = readCustomPart(readPackage(buf, limits), limits)?.ours;
-  if (!values) return null;
-  const versionId = values.get('VersionId');
-  const fileId = values.get('FileId');
-  if (!versionId || !fileId) return null;
-  const stamp: Stamp = {
-    versionId: Number(versionId),
-    fileId: Number(fileId),
-    fileName: values.get('File') ?? '',
-    label: values.get('Version') ?? '',
-    sha256: values.get('Sha256') ?? '',
-    downloadedAt: values.get('DownloadedAt') ?? '',
-    downloadedBy: values.get('DownloadedBy'),
-  };
-  const verified =
-    options.secret !== undefined &&
-    macMatches(stampMac(values, options.secret), values.get(SIGNATURE_PROPERTY));
-  return { stamp, verified };
+  return oneAtATime(async () => {
+    const limits = limitsOf(options);
+    const values = readCustomPart(readPackage(buf, limits, STAMP_READS), limits)?.ours;
+    if (!values) return null;
+    const versionId = values.get('VersionId');
+    const fileId = values.get('FileId');
+    if (!versionId || !fileId) return null;
+    const stamp: Stamp = {
+      versionId: Number(versionId),
+      fileId: Number(fileId),
+      fileName: values.get('File') ?? '',
+      label: values.get('Version') ?? '',
+      sha256: values.get('Sha256') ?? '',
+      downloadedAt: values.get('DownloadedAt') ?? '',
+      downloadedBy: values.get('DownloadedBy'),
+    };
+    const verified =
+      options.secret !== undefined &&
+      macMatches(stampMac(values, options.secret), values.get(SIGNATURE_PROPERTY));
+    return { stamp, verified };
+  });
 }

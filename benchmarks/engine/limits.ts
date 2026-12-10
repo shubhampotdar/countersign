@@ -66,6 +66,47 @@ const styles = (inner: string): Part => ({
 const emptyRows = (count: number): string =>
   Array.from({ length: count }, (_, i) => `<row r="${i + 1}"/>`).join('');
 
+/** The last row a sheet can have. */
+const LAST_ROW = 1_048_576;
+
+/**
+ * Sheets of empty rows reaching `reach` rows together (each sheet ends with
+ * a cell in its last row), holding up to `elements` row elements, the
+ * shorter sheets filled first; `after` goes after the first sheet's rows
+ * (merged ranges, say).
+ */
+function emptyRowSheets(elements: number, after = '', reach = L.rows): string[] {
+  const reaches: number[] = [];
+  for (let left = reach; left > 0; left -= LAST_ROW) reaches.push(Math.min(LAST_ROW, left));
+  const per = new Map<number, number>();
+  let left = elements;
+  for (let i = reaches.length - 1; i >= 0; i--) {
+    per.set(i, Math.max(0, Math.min(reaches[i] - 1, left - 3 * (i + 1))));
+    left -= (per.get(i) ?? 0) + 3;
+  }
+  return reaches.map((lastRow, i) =>
+    worksheet(
+      `<sheetData>${emptyRows(per.get(i) ?? 0)}<row r="${lastRow}"><c r="A${lastRow}"><v>1</v></c></row></sheetData>${i === 0 ? after : ''}`,
+    ),
+  );
+}
+
+/** Sheets with one cell in the last column, as many as reach the column limit. */
+const wideSheets = (count = Math.floor(L.columns / 16_384)): string[] =>
+  Array.from({ length: count }, () =>
+    worksheet('<sheetData><row r="1"><c r="XFD1"><v>1</v></c></row></sheetData>'),
+  );
+
+/** Shared strings nothing uses, `length` characters in all, each as long as allowed: ExcelJS still holds them. */
+function unusedStrings(length: number): Part {
+  const count = Math.ceil(length / L.stringLength);
+  const each = 'u'.repeat(Math.floor(length / count));
+  return {
+    name: 'xl/sharedStrings.xml',
+    content: `<sst xmlns="${SPREADSHEET}">${`<si><t>${each}</t></si>`.repeat(count)}</sst>`,
+  };
+}
+
 /** `count` internal hyperlinks. */
 const hyperlinks = (count: number): string =>
   Array.from(
@@ -106,23 +147,24 @@ function ballast(xml: (string | Part)[]): Part[] {
 }
 
 /** A document body with `elements` elements in 100,000 paragraphs and `text` characters counted. */
-function documentBody(elements: number, text: number): string {
+/** A body of `nodes` XML nodes: paragraphs of runs, each run two elements and a run of text. */
+function documentBody(nodes: number, text: number): string {
   const paragraphs = L.paragraphs - 10;
-  const runs = Math.max(1, Math.floor((elements - 1000 - paragraphs) / paragraphs / 2));
+  const runs = Math.max(1, Math.floor((nodes - 1000 - paragraphs) / paragraphs / 3));
   // a paragraph's text is counted twice: for the paragraph and for its runs
   const length = Math.max(1, Math.floor(text / 2 / paragraphs / runs) - 1);
   const paragraph = `<w:p>${`<w:r><w:t>${'t'.repeat(length)}</w:t></w:r>`.repeat(runs)}</w:p>`;
   return paragraph.repeat(paragraphs);
 }
 
-interface Case {
+export interface Case {
   kind: 'xlsx' | 'docx';
   /** What the file is built to hit. */
   what: string;
   build(): Buffer;
 }
 
-const CASES: Record<string, Case> = {
+export const CASES: Record<string, Case> = {
   'cells-numbers': {
     kind: 'xlsx',
     what: `${L.cells.toLocaleString('en-US')} number cells`,
@@ -179,15 +221,20 @@ const CASES: Record<string, Case> = {
   },
   rows: {
     kind: 'xlsx',
-    what: `${L.rows.toLocaleString('en-US')} empty rows`,
-    build: () => workbook([worksheet(`<sheetData>${emptyRows(L.rows)}</sheetData>`)]),
+    what: `${L.rows.toLocaleString('en-US')} rows: a sheet reaching the last row beside one reaching the rest, as many empty rows as that allows`,
+    build: () => workbook(emptyRowSheets(L.elements - 1000)),
   },
   columns: {
     kind: 'xlsx',
-    what: `${L.columns.toLocaleString('en-US')} columns: whole-width column formats on ${L.columns / 16_384} sheets`,
+    what: `${L.columns.toLocaleString('en-US')} columns: a cell in the last column of ${L.columns / 16_384} sheets`,
+    build: () => workbook(wideSheets()),
+  },
+  'column-formats': {
+    kind: 'xlsx',
+    what: `whole-width column formats on ${L.sheets} sheets (clipped to the cells in ExcelJS's copy)`,
     build: () =>
       workbook(
-        Array.from({ length: L.columns / 16_384 }, () =>
+        Array.from({ length: L.sheets }, () =>
           worksheet(`<cols><col min="1" max="16384" width="9" customWidth="1"/></cols>${ONE_CELL}`),
         ),
       ),
@@ -286,26 +333,52 @@ const CASES: Record<string, Case> = {
   },
   'worst-workbook-rows': {
     kind: 'xlsx',
-    what: 'the worst mix found: the row limit as empty rows, formula cells with text to the element and text limits, the rest of the cell limit in as many merged ranges as allowed, the column limit as column formats, media to the size limit',
+    what: 'the worst mix found: the row limit as empty rows on two sheets, the cell limit as merged ranges, the text limit as shared strings nothing uses, the column limit as cells, the elements left as hyperlinks, media to the size limit',
     build: () => {
-      const wide = Math.floor((L.columns - 100) / 16_384);
-      // rows are shared by all sheets and elements by rows and cells: settle the split by trying
+      const wide = wideSheets(Math.floor(L.columns / 16_384) - 1);
+      // the elements the rows leave go to hyperlinks
+      const strings = unusedStrings(L.text - 1000);
+      const links =
+        L.elements -
+        (L.rows - wide.length) -
+        L.mergedRanges -
+        2 * Math.ceil(L.text / L.stringLength) -
+        10 * wide.length -
+        5000;
+      wide[0] = wide[0].replace(
+        '</sheetData>',
+        `</sheetData><hyperlinks>${hyperlinks(links)}</hyperlinks>`,
+      );
+      // the merged ranges sit within the tall sheets' rows; the wide sheets' one row each comes off them
+      const sheets = [
+        ...emptyRowSheets(
+          L.elements - L.mergedRanges - 4000,
+          mergedCells(L.cells - 10, L.mergedRanges),
+          LAST_ROW - wide.length,
+        ),
+        ...wide,
+      ];
+      return workbook(sheets, '', [strings, ...ballast([...sheets, strings])]);
+    },
+  },
+  'worst-workbook-formulas': {
+    kind: 'xlsx',
+    what: 'the previous worst mix: one sheet of empty rows to the last row, formula cells with text to the element and text limits, the rest of the cell limit as merged ranges, media to the size limit',
+    build: () => {
+      // elements are shared by rows and cells: settle the split by trying
       let formulaCells = 0;
       let empty = 0;
       let merged = 0;
       for (let round = 0; round < 20; round++) {
         merged = L.cells - formulaCells - 10;
         const mergedRows = Math.floor(merged / L.mergedRanges / 10) * L.mergedRanges;
-        empty = L.rows - Math.ceil(formulaCells / 40) * 4 - mergedRows - 200;
-        formulaCells = Math.floor((L.elements - empty - L.mergedRanges - 4000 - wide * 8) / 3.1);
+        empty = LAST_ROW - Math.ceil(formulaCells / 40) * 4 - mergedRows - 200;
+        formulaCells = Math.floor((L.elements - empty - L.mergedRanges - 4000) / 3.1);
       }
       const sheets = [
         worksheet(`<sheetData>${emptyRows(empty)}</sheetData>`),
         ...spread(formulaCells, 4, formulaCell(Math.floor(L.text / formulaCells) - 4)),
         worksheet(`${ONE_CELL}${mergedCells(merged, L.mergedRanges)}`),
-        ...Array.from({ length: wide }, () =>
-          worksheet('<cols><col min="1" max="16384" width="9" customWidth="1"/></cols>'),
-        ),
       ];
       return workbook(sheets, '', ballast(sheets));
     },
@@ -325,16 +398,16 @@ const CASES: Record<string, Case> = {
   },
   'worst-document': {
     kind: 'docx',
-    what: 'the document element and text limits, media to the size limit',
+    what: 'the document node and text limits, media to the size limit',
     build: () => {
-      const parts = documentParts(documentBody(L.documentElements, L.text));
+      const parts = documentParts(documentBody(L.documentNodes, L.text));
       return zip([...parts, ...ballast(parts.map((part) => String(part.content)))]);
     },
   },
-  'document-elements': {
+  'document-nodes': {
     kind: 'docx',
-    what: `${L.documentElements.toLocaleString('en-US')} elements in the document part`,
-    build: () => zip(documentParts(documentBody(L.documentElements, L.text))),
+    what: `${L.documentNodes.toLocaleString('en-US')} nodes in the document part`,
+    build: () => zip(documentParts(documentBody(L.documentNodes, L.text))),
   },
   'document-text': {
     kind: 'docx',
@@ -379,7 +452,7 @@ async function readOne(kind: string, path: string): Promise<void> {
   console.log(JSON.stringify({ ms, growth: peak - before, outcome, bytes: file.length }));
 }
 
-function main(): void {
+export function main(): void {
   if (process.argv[2] === '--read') {
     void readOne(process.argv[3], process.argv[4]);
     return;
@@ -420,4 +493,4 @@ function main(): void {
   }
 }
 
-main();
+if (process.argv[1] === import.meta.filename) main();

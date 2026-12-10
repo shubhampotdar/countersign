@@ -12,10 +12,11 @@ import ExcelJS from 'exceljs';
 import { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
-import { parseRange } from './a1';
+import { parseA1, parseRange } from './a1';
 import { loadExcel, readWorkbook } from './parse';
 import {
   isIdentityAxis,
+  mergedIndex,
   sourceSheetName,
   type MergePlan,
   type Origin,
@@ -24,6 +25,7 @@ import {
 } from './plan';
 import {
   cellKey,
+  splitCellKey,
   type CellModel,
   type CellValue,
   type SheetModel,
@@ -177,6 +179,54 @@ function fallbackStyleCell(
   return undefined;
 }
 
+/** A row as ExcelJS models it; its cells' addresses are A1 text at run time, whatever its types say. */
+interface HeldRow {
+  cells: Array<{ address: unknown }>;
+}
+
+/**
+ * The positions of a worksheet that hold a cell, styled empty cells
+ * included, as [row, column]. ExcelJS's model lists the cells it holds
+ * without creating any, where walking rows and columns would create them.
+ */
+function heldPositions(worksheet: ExcelJS.Worksheet | undefined): Array<[number, number]> {
+  if (!worksheet) return [];
+  const rows = (worksheet.model as unknown as { rows?: HeldRow[] }).rows ?? [];
+  const out: Array<[number, number]> = [];
+  for (const row of rows) {
+    for (const cell of row.cells) {
+      if (typeof cell.address !== 'string') continue;
+      const { r, c } = parseA1(cell.address);
+      out.push([r, c]);
+    }
+  }
+  return out;
+}
+
+/**
+ * The merged positions that can take a style: those the plan gives a style
+ * source, and those where Main or the draft holds a cell. Any other position
+ * has no cell to copy a style from, so it stays unstyled.
+ */
+function styledPositions(planSheet: PlanSheet, sources: Sources): Array<{ r: number; c: number }> {
+  const width = planSheet.cols.length;
+  const keys = new Set<number>();
+  const add = (r: number, c: number): void => {
+    if (r && c) keys.add((r - 1) * width + (c - 1));
+  };
+  for (const key of Object.keys(planSheet.styleFrom)) {
+    const { r, c } = splitCellKey(key);
+    add(r, c);
+  }
+  for (const side of ['main', 'branch'] as const) {
+    const rows = mergedIndex(planSheet.rows, side);
+    const cols = mergedIndex(planSheet.cols, side);
+    for (const [r, c] of heldPositions(sources.worksheet(side, sourceSheetName(planSheet, side))))
+      add(r < rows.length ? rows[r] : 0, c < cols.length ? cols[c] : 0);
+  }
+  return [...keys].map((key) => ({ r: Math.floor(key / width) + 1, c: (key % width) + 1 }));
+}
+
 /** Fill a new worksheet with a planned sheet: widths and heights, styles, values, merged ranges. */
 function rebuildSheet(
   worksheet: ExcelJS.Worksheet,
@@ -202,16 +252,16 @@ function rebuildSheet(
     if (row?.height) worksheet.getRow(index + 1).height = row.height;
     if (row?.hidden) worksheet.getRow(index + 1).hidden = true;
   });
-  // styles for every position (including empty styled cells)
-  planSheet.rows.forEach((row, rowIndex) => {
-    planSheet.cols.forEach((col, colIndex) => {
-      const key = cellKey(rowIndex + 1, colIndex + 1);
-      const styleCell =
-        sources.styleCell(planSheet, key) ?? fallbackStyleCell(sources, planSheet, row, col);
-      if (styleCell?.style && Object.keys(styleCell.style).length)
-        worksheet.getCell(rowIndex + 1, colIndex + 1).style = cloneStyle(styleCell.style);
-    });
-  });
+  // styles, empty styled cells included, for the positions a side holds a cell at
+  for (const { r, c } of styledPositions(planSheet, sources)) {
+    const row = planSheet.rows[r - 1];
+    const col = planSheet.cols[c - 1];
+    const styleCell =
+      sources.styleCell(planSheet, cellKey(r, c)) ??
+      fallbackStyleCell(sources, planSheet, row, col);
+    if (styleCell?.style && Object.keys(styleCell.style).length)
+      worksheet.getCell(r, c).style = cloneStyle(styleCell.style);
+  }
   for (const cell of Object.values(sheet.cells)) {
     const target = worksheet.getCell(cell.r, cell.c);
     target.value = toExcelCellValue(cell);

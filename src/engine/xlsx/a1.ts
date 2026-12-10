@@ -32,7 +32,8 @@ export function toA1(r: number, c: number): string {
 
 export function parseA1(addr: string): { r: number; c: number } {
   const match = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(addr.trim());
-  if (!match) throw new Error(`Not a cell address: ${addr}`);
+  // the text is not quoted: it can come from a file
+  if (!match) throw new Error('Not a cell address in A1 form.');
   return { r: parseInt(match[2], 10), c: lettersToCol(match[1]) };
 }
 

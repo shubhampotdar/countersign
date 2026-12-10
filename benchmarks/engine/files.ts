@@ -46,8 +46,9 @@ export function zip(parts: Part[]): Buffer {
     const data = deflateRawSync(content);
     const name = Buffer.from(part.name, 'utf8');
     const crc = crc32(content);
+    // a name that is not ASCII is marked UTF-8, as the engine requires
     const common: [2 | 4, number][] = [
-      [2, 0],
+      [2, name.length === part.name.length ? 0 : 0x0800],
       [2, DEFLATED],
       [2, 0],
       [2, DOS_DATE],

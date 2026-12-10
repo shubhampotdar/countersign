@@ -39,6 +39,15 @@ export {
   type WorkbookDiff,
 } from './xlsx/diff';
 export type { CellChange } from './xlsx/classify';
+export {
+  FORMULA_WORK_BUDGET,
+  formulaWork,
+  TRACE_SKIPPED,
+  traceNotice,
+  tracesBeyondBudget,
+  type FormulaWork,
+} from './xlsx/formula';
+export { RECALC_FAILED, RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT, recalcNotice } from './xlsx/recalc';
 export type { ChangeRun } from './xlsx/runs';
 export {
   mapOutputAnchors,
@@ -47,7 +56,20 @@ export {
   type OutputImpact,
 } from './xlsx/outputs';
 export { parseXlsx } from './xlsx/parse';
-export { driversOf, editsOf, outputsFed, traceOutputs, type DriverRef } from './xlsx/trace';
+export {
+  driversOf,
+  driversOfDetailed,
+  editsOf,
+  outputsFed,
+  outputsFedDetailed,
+  TRACE_INCOMPLETE,
+  traceOutputs,
+  traceOutputsDetailed,
+  type DriverRef,
+  type DriversResult,
+  type OutputsFed,
+  type TracedOutputs,
+} from './xlsx/trace';
 export {
   cellKey,
   type CellModel,
@@ -56,7 +78,14 @@ export {
   type SheetModel,
   type WorkbookModel,
 } from './xlsx/types';
-export { applyEdits, applyEditsDetailed, recalcXlsx, type CellEdit } from './xlsx/write';
+export {
+  applyEdits,
+  applyEditsDetailed,
+  recalcXlsx,
+  recalcXlsxDetailed,
+  type CellEdit,
+  type RecalculatedFile,
+} from './xlsx/write';
 
 // documents
 export { diffDocs, type BlockDiff, type DocDiff, type Segment } from './docx/diff';

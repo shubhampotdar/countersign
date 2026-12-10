@@ -6,11 +6,15 @@
  *  - deleted on one side and edited on the other: conflict (delete / keep);
  *  - paragraphs inserted by both sides at the same place: both kept (Main's
  *    first), identical insertions collapse.
+ *
+ * The work grows with the paragraphs, never with their square: both
+ * alignments and every word diff draw on one budget (docx/diff.ts DocWork),
+ * and `notices` says what was simplified past it.
  */
 import type { AlignPair } from '../common/align';
 import { ConflictLog, typedText } from '../common/conflicts';
 import type { ConflictVersion, MergeConflict, Resolutions } from '../types';
-import { alignBlocks, normText, sectionLabels, wordSegments } from './diff';
+import { alignBlocks, DocWork, normText, sectionLabels, wordSegments } from './diff';
 import type { DocBlock, DocModel } from './parse';
 
 export interface DocOrigin {
@@ -26,6 +30,11 @@ export interface DocMergeResult {
   conflicts: MergeConflict[];
   unresolved: MergeConflict[];
   stats: { fromMain: number; fromBranch: number; both: number; inserted: number; deleted: number };
+  /**
+   * What the merge simplified because the work it would take was over budget,
+   * one plain sentence each; absent when nothing was.
+   */
+  notices?: string[];
 }
 
 type Side = 'main' | 'branch';
@@ -47,26 +56,56 @@ export function sideLayout(pairs: AlignPair[], baseLength: number): SideLayout {
   const indexOf = Array.from({ length: baseLength }, () => -1);
   const insertedBefore = new Map<number, number[]>();
   let next = baseLength;
+  // from the end, so each insertion knows the base paragraph after it; each list is reversed once at the end
   for (let i = pairs.length - 1; i >= 0; i--) {
     const pair = pairs[i];
     if (pair.a !== null) {
       next = pair.a;
       if (pair.b !== null) indexOf[pair.a] = pair.b;
     } else {
-      const list = insertedBefore.get(next) ?? [];
-      list.unshift(pair.b);
-      insertedBefore.set(next, list);
+      const list = insertedBefore.get(next);
+      if (list) list.push(pair.b);
+      else insertedBefore.set(next, [pair.b]);
     }
   }
+  for (const list of insertedBefore.values()) list.reverse();
   return { indexOf, insertedBefore };
 }
 
+/**
+ * The draft's insertions at one place that are the same paragraph as one of
+ * Main's there: each of Main's, in order, takes the first of the draft's with
+ * its signature not taken yet. By signature, so it costs the insertions, not
+ * every pair of them.
+ */
+function twinsOf(
+  main: DocModel,
+  branch: DocModel,
+  mainInserted: number[],
+  branchInserted: number[],
+): Set<number> {
+  const twins = new Set<number>();
+  if (!mainInserted.length || !branchInserted.length) return twins;
+  const bySignature = new Map<string, { indices: number[]; next: number }>();
+  for (const branchIndex of branchInserted) {
+    const key = signature(branch.blocks[branchIndex]);
+    const entry = bySignature.get(key);
+    if (entry) entry.indices.push(branchIndex);
+    else bySignature.set(key, { indices: [branchIndex], next: 0 });
+  }
+  for (const mainIndex of mainInserted) {
+    const entry = bySignature.get(signature(main.blocks[mainIndex]));
+    if (entry && entry.next < entry.indices.length) twins.add(entry.indices[entry.next++]);
+  }
+  return twins;
+}
+
 /** A side's paragraph in a conflict: its text and its word changes against the starting point. */
-function editedVersion(base: DocBlock, edited: DocBlock): ConflictVersion {
+function editedVersion(base: DocBlock, edited: DocBlock, work: DocWork): ConflictVersion {
   return {
     exists: true,
     text: normText(edited.text),
-    detail: JSON.stringify(wordSegments(base.text, edited.text)),
+    detail: JSON.stringify(wordSegments(base.text, edited.text, work)),
   };
 }
 
@@ -79,6 +118,7 @@ function deleteEditConflict(
   main: DocBlock | undefined,
   branch: DocBlock | undefined,
   deletedBy: Side,
+  work: DocWork,
 ): MergeConflict {
   const deleter = deletedBy === 'main' ? 'Main' : 'This draft';
   const editor = deletedBy === 'main' ? 'this draft' : 'Main';
@@ -91,8 +131,8 @@ function deleteEditConflict(
     label: section,
     description: `${deleter} deleted this paragraph, but ${editor} edited it.`,
     base: { exists: true, text: normText(base.text) },
-    main: main ? editedVersion(base, main) : { ...DELETED_VERSION },
-    branch: branch ? editedVersion(base, branch) : { ...DELETED_VERSION },
+    main: main ? editedVersion(base, main, work) : { ...DELETED_VERSION },
+    branch: branch ? editedVersion(base, branch, work) : { ...DELETED_VERSION },
     options: [
       { key: 'delete', label: 'Delete the paragraph' },
       { key: 'keep', label: `Keep it with ${owner}’s edits` },
@@ -108,6 +148,7 @@ function editEditConflict(
   base: DocBlock,
   main: DocBlock,
   branch: DocBlock,
+  work: DocWork,
 ): MergeConflict {
   return {
     id: `para|${index}`,
@@ -120,12 +161,12 @@ function editEditConflict(
     main: {
       exists: true,
       text: main.text,
-      detail: JSON.stringify(wordSegments(base.text, main.text)),
+      detail: JSON.stringify(wordSegments(base.text, main.text, work)),
     },
     branch: {
       exists: true,
       text: branch.text,
-      detail: JSON.stringify(wordSegments(base.text, branch.text)),
+      detail: JSON.stringify(wordSegments(base.text, branch.text, work)),
     },
     options: [
       { key: 'main', label: 'Keep Main' },
@@ -143,9 +184,10 @@ export function mergeDocs(
   resolutions: Resolutions = {},
 ): DocMergeResult {
   const log = new ConflictLog(resolutions);
+  const work = new DocWork();
   const baseLength = base.blocks.length;
-  const mainLayout = sideLayout(alignBlocks(base, main), baseLength);
-  const branchLayout = sideLayout(alignBlocks(base, branch), baseLength);
+  const mainLayout = sideLayout(alignBlocks(base, main, work), baseLength);
+  const branchLayout = sideLayout(alignBlocks(base, branch, work), baseLength);
   const sections = sectionLabels(base);
   const stats = { fromMain: 0, fromBranch: 0, both: 0, inserted: 0, deleted: 0 };
   const origins: DocOrigin[] = [];
@@ -154,14 +196,8 @@ export function mergeDocs(
     // paragraphs inserted here: Main's first, the draft's after; one inserted by both appears once
     const mainInserted = mainLayout.insertedBefore.get(gap) ?? [];
     const branchInserted = branchLayout.insertedBefore.get(gap) ?? [];
-    const twins = new Set<number>();
+    const twins = twinsOf(main, branch, mainInserted, branchInserted);
     for (const mainIndex of mainInserted) {
-      const twin = branchInserted.find(
-        (branchIndex) =>
-          !twins.has(branchIndex) &&
-          signature(branch.blocks[branchIndex]) === signature(main.blocks[mainIndex]),
-      );
-      if (twin !== undefined) twins.add(twin);
       origins.push({ side: 'main', index: mainIndex });
       stats.inserted++;
     }
@@ -197,6 +233,7 @@ export function mergeDocs(
         mainBlock,
         branchBlock,
         deletedBy,
+        work,
       );
       if (log.decide(conflict, 'delete') !== 'keep') {
         stats.deleted++;
@@ -228,7 +265,15 @@ export function mergeDocs(
       stats.both++;
       continue;
     }
-    const conflict = editEditConflict(gap, mainIndex, section, baseBlock, mainBlock, branchBlock);
+    const conflict = editEditConflict(
+      gap,
+      mainIndex,
+      section,
+      baseBlock,
+      mainBlock,
+      branchBlock,
+      work,
+    );
     const choice = log.decide(conflict, 'main');
     const typed = typedText(choice);
     if (choice === 'branch') origins.push({ side: 'branch', index: branchIndex });
@@ -248,11 +293,14 @@ export function mergeDocs(
       runs: origin.customText !== undefined ? [{ text: origin.customText }] : source.runs,
     };
   };
-  return {
+  const result: DocMergeResult = {
     origins,
     model: { blocks: origins.map(blockAt) },
     conflicts: log.conflicts,
     unresolved: log.unresolved(),
     stats,
   };
+  const notices = work.notices('merge');
+  if (notices.length) result.notices = notices;
+  return result;
 }

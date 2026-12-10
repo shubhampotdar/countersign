@@ -5,11 +5,11 @@
  * by the same reading that checks it.
  *
  * Strict means: the part is UTF-8; tags close and end tags match; names are
- * ASCII; attributes are quoted, never repeated and hold no `<` or `>`;
+ * ASCII; attributes are quoted, never repeated and hold no `<`;
  * references are to the five entities XML predefines or to real characters;
  * only white space stands outside the root; and there is no document type
  * declaration. Anything else is refused, so the parsers that read the part
- * afterwards (ExcelJS's saxes, xmldom, the writers' patterns) see the elements
+ * afterwards (ExcelJS's saxes, xmldom, the writers' XmlText) see the elements
  * this pass counted and no others.
  *
  * Linear means: every byte is looked at a bounded number of times. Text is
@@ -19,6 +19,7 @@
 import { isUtf8 } from 'node:buffer';
 import { InvalidFileError } from './errors';
 import { EngineLimitError } from './limits';
+import { forward } from './must';
 
 /** What a handler wants done with the text inside an element it watches. */
 export type TextMode =
@@ -39,7 +40,28 @@ export interface XmlAttributes {
   raw(name: string): string | undefined;
   /** The value, references decoded. */
   text(name: string): string | undefined;
+  /** How many attributes the element has, namespace declarations included. */
+  count(): number;
+  /** The length of its longest attribute value, in UTF-16 code units, references decoded. */
+  longest(): number;
+  /** Byte offsets in the part: the tag's `<`, the end of its name, and just after its `>`. */
+  tagStart(): number;
+  nameEnd(): number;
+  tagEnd(): number;
+  /** Whether the tag is an empty-element tag (`<x/>`). */
+  isEmpty(): boolean;
+  /** How deep the element is: 1 for the root. */
+  level(): number;
 }
+
+/** Markup other than elements that a parser makes a node of. */
+export type OtherMarkup =
+  /** a run of text (references included) between two tags inside the root */
+  | 'text'
+  | 'comment'
+  /** a processing instruction other than the XML declaration */
+  | 'instruction'
+  | 'cdata';
 
 export interface XmlHandler {
   /** Local names (after any prefix) of the elements to watch; every element when absent. */
@@ -49,8 +71,18 @@ export interface XmlHandler {
    * `close` when it closes; returning nothing leaves the element there.
    */
   open(local: string, attributes: XmlAttributes): TextMode | undefined;
-  /** A watched element whose `open` returned a mode closes, with the length or text the mode asked for. */
-  close?(local: string, text: number | string | undefined): void;
+  /**
+   * A watched element whose `open` returned a mode closes, with the length or
+   * text the mode asked for, and the byte offsets of its end tag (`<` and just
+   * after `>`; both the end of the start tag for an empty-element tag).
+   */
+  close?(local: string, text: number | string | undefined, closeStart: number, end: number): void;
+  /**
+   * Each text run, comment, processing instruction and CDATA section, wherever
+   * it stands; a text run comes with its length in UTF-16 code units,
+   * references decoded.
+   */
+  other?(kind: OtherMarkup, units: number): void;
 }
 
 /** No Office element has more than a few dozen attributes; Word's root has about forty. */
@@ -96,12 +128,6 @@ const documentType = (): InvalidFileError =>
   new InvalidFileError(
     'unsafe',
     'The file contains XML with a document type declaration. Office never writes one, and one can make an XML reader expand text without end.',
-  );
-
-const unescapedGreaterThan = (): InvalidFileError =>
-  new InvalidFileError(
-    'unsupported',
-    'A part of the file has an attribute holding an unescaped ">", which Office always escapes; the engine reads XML only as Office writes it.',
   );
 
 const strayInside = (): InvalidFileError =>
@@ -163,11 +189,19 @@ class Scan implements XmlAttributes {
     private readonly handler: XmlHandler | undefined,
     private readonly maxDepth: number,
   ) {
+    // a depth limit that is not a number is refused, as `checkLimit` refuses any such limit
+    if (typeof maxDepth !== 'number' || Number.isNaN(maxDepth))
+      throw new EngineLimitError('depth', maxDepth, 0);
     const capacity = Math.min(Math.max(1, maxDepth), 1 << 20) + 1;
     this.openStart = new Int32Array(capacity);
     this.openEnd = new Int32Array(capacity);
     this.table = handler?.names ? watchTable(handler.names) : undefined;
+    this.other = handler?.other?.bind(handler);
   }
+
+  private readonly other: ((kind: OtherMarkup, units: number) => void) | undefined;
+  /** where the part's content starts, after any byte order mark */
+  private start = 0;
 
   run(): number {
     const b = this.bytes;
@@ -178,12 +212,16 @@ class Scan implements XmlAttributes {
       );
     if (!isUtf8(b)) throw damaged();
     let at = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
+    this.start = at;
     while (at < b.length) {
       const lt = this.ltFrom(at);
       const end = lt < 0 ? b.length : lt;
-      if (end > at) this.characters(at, end);
+      if (end > at) {
+        this.characters(at, end);
+        if (this.depth > 0) this.other?.('text', decodedUnits(b, at, end));
+      }
       if (lt < 0) break;
-      at = this.markup(lt);
+      at = forward(this.markup(lt), lt, 'the XML scan');
     }
     if (this.depth > 0 || !this.seenRoot) throw damaged();
     return this.elements;
@@ -216,7 +254,7 @@ class Scan implements XmlAttributes {
     let at = from;
     for (let amp = this.ampFrom(at); amp >= 0 && amp < to; amp = this.ampFrom(at)) {
       if (frame) this.take(frame, at, amp);
-      at = this.reference(amp, to, frame);
+      at = forward(this.reference(amp, to, frame), amp, 'the XML scan of a reference');
     }
     if (frame) this.take(frame, at, to);
   }
@@ -263,6 +301,11 @@ class Scan implements XmlAttributes {
       const end = b.indexOf('?>', lt + 2, 'latin1');
       if (end < 0) throw damaged();
       if (this.textFrame && collects(this.textFrame)) throw strayInside();
+      const declaration =
+        lt === this.start &&
+        b.toString('latin1', lt + 2, lt + 5) === 'xml' &&
+        (CLASS[b[lt + 5]] & SPACE) !== 0;
+      if (!declaration) this.other?.('instruction', 0);
       return end + 2;
     }
     if (next !== BANG) return this.startTag(lt);
@@ -270,6 +313,7 @@ class Scan implements XmlAttributes {
       const end = b.indexOf('-->', lt + 4, 'latin1');
       if (end < 0) throw damaged();
       if (this.textFrame && collects(this.textFrame)) throw strayInside();
+      this.other?.('comment', 0);
       return end + 3;
     }
     if (b.toString('latin1', lt + 2, lt + 9) === '[CDATA[') {
@@ -279,6 +323,7 @@ class Scan implements XmlAttributes {
       const frame = this.textFrame;
       if (frame && collects(frame)) throw strayInside();
       if (frame?.mode === 'count') frame.units += unitsOf(b, lt + 9, end);
+      this.other?.('cdata', 0);
       return end + 3;
     }
     // <!DOCTYPE, <!doctype, <!ENTITY or anything else that declares
@@ -309,7 +354,8 @@ class Scan implements XmlAttributes {
     const local = this.localStart;
     this.elements++;
     this.seenRoot = true;
-    if (this.depth >= this.maxDepth)
+    // written so that a limit that is not a number refuses; the constructor has refused one already
+    if (!(this.depth + 1 <= this.maxDepth) || this.depth >= this.openStart.length)
       throw new EngineLimitError('depth', this.maxDepth, this.depth + 1);
     let i = nameEnd;
     let empty = false;
@@ -334,6 +380,8 @@ class Scan implements XmlAttributes {
     if (watched !== undefined) {
       this.tagNameStart = lt + 1;
       this.tagNameEnd = nameEnd;
+      this.tagEndAt = i;
+      this.emptyTag = empty;
       const mode = this.handler?.open(watched, this);
       if (mode !== undefined) {
         frame = { local: watched, mode, units: 0, pieces: [], outer: this.textFrame };
@@ -341,7 +389,7 @@ class Scan implements XmlAttributes {
       }
     }
     if (empty) {
-      if (frame) this.closeFrame(frame);
+      if (frame) this.closeFrame(frame, i, i);
       if (this.depth === 0) this.rootClosed = true;
       return i;
     }
@@ -364,12 +412,11 @@ class Scan implements XmlAttributes {
     const quote = b[i];
     if (quote !== DOUBLE_QUOTE && quote !== SINGLE_QUOTE) throw damaged();
     const valueStart = ++i;
-    // one pass to the closing quote: `<` is not allowed in a value, and Office escapes `>` too
+    // one pass to the closing quote: `<` is not allowed in a value; `>` is, though Office escapes it
     for (;;) {
       const byte = b[i];
       if (byte === quote) break;
       if (byte === LT || byte === undefined) throw damaged();
-      if (byte === GT) throw unescapedGreaterThan();
       if (byte === AMP) i = this.reference(i, b.length, undefined);
       else i++;
     }
@@ -462,6 +509,42 @@ class Scan implements XmlAttributes {
     return this.bytes.toString('latin1', this.tagNameStart, this.tagNameEnd);
   }
 
+  count(): number {
+    return this.attributeCount;
+  }
+
+  private tagEndAt = 0;
+  private emptyTag = false;
+
+  tagStart(): number {
+    return this.tagNameStart - 1;
+  }
+
+  nameEnd(): number {
+    return this.tagNameEnd;
+  }
+
+  tagEnd(): number {
+    return this.tagEndAt;
+  }
+
+  isEmpty(): boolean {
+    return this.emptyTag;
+  }
+
+  level(): number {
+    return this.depth + 1;
+  }
+
+  longest(): number {
+    let longest = 0;
+    for (let at = 0; at < this.attributeCount * 4; at += 4) {
+      const units = decodedUnits(this.bytes, this.attributeAt[at + 2], this.attributeAt[at + 3]);
+      if (units > longest) longest = units;
+    }
+    return longest;
+  }
+
   private valueRange(name: string): number {
     for (let at = 0; at < this.attributeCount * 4; at += 4)
       if (this.nameIs(this.attributeAt[at], this.attributeAt[at + 1], name)) return at;
@@ -491,12 +574,12 @@ class Scan implements XmlAttributes {
     this.depth = top;
     const frame = this.openFrame[top];
     this.openFrame[top] = undefined;
-    if (frame) this.closeFrame(frame);
+    if (frame) this.closeFrame(frame, lt, i + 1);
     if (this.depth === 0) this.rootClosed = true;
     return i + 1;
   }
 
-  private closeFrame(frame: Frame): void {
+  private closeFrame(frame: Frame, closeStart: number, end: number): void {
     if (frame.mode !== 'ignore') this.textFrame = frame.outer;
     // a counted element's text also counts for the counted element around it
     if (frame.mode === 'count' && this.textFrame?.mode === 'count')
@@ -504,7 +587,7 @@ class Scan implements XmlAttributes {
     let text: number | string | undefined;
     if (frame.mode === 'count') text = frame.units;
     else if (collects(frame)) text = frame.pieces.join('');
-    this.handler?.close?.(frame.local, text);
+    this.handler?.close?.(frame.local, text, closeStart, end);
   }
 }
 
@@ -528,6 +611,22 @@ function unitsOf(bytes: Uint8Array, from: number, to: number): number {
   return units;
 }
 
+/** The length of a value whose references the scan has checked, decoded, in UTF-16 code units. */
+function decodedUnits(bytes: Buffer, from: number, to: number): number {
+  let units = 0;
+  for (let i = from; i < to; i++) {
+    const byte = bytes[i];
+    if (byte === AMP) {
+      // a checked reference is one character: two code units beyond the first plane
+      let end = i + 1;
+      while (bytes[end] !== SEMICOLON) end++;
+      units += decodedText(bytes, i, end + 1).length;
+      i = end;
+    } else if ((byte & 0xc0) !== 0x80) units += byte >= 0xf0 ? 2 : 1;
+  }
+  return units;
+}
+
 /** A value whose references the scan has checked, decoded. */
 function decodedText(bytes: Buffer, from: number, to: number): string {
   const raw = bytes.toString('utf8', from, to);
@@ -543,7 +642,7 @@ function decodedText(bytes: Buffer, from: number, to: number): string {
  * Check a part and tell `handler` about the elements it watches. Returns how
  * many elements the part has. Throws `InvalidFileError` for anything that is
  * not plain XML, and `EngineLimitError` when elements nest deeper than
- * `maxDepth`.
+ * `maxDepth`, or when `maxDepth` is not a number.
  */
 export function scanXml(bytes: Buffer, handler: XmlHandler | undefined, maxDepth: number): number {
   return new Scan(bytes, handler, maxDepth).run();

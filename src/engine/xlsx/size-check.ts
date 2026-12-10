@@ -3,11 +3,18 @@
  * (`common/xml-scan.ts`), before ExcelJS reads it. ExcelJS creates an object
  * for every cell of a merged range, of a data validation range and of a
  * defined name's range, a column object for every column up to the last one
- * used, and row lists as long as the last row; it checks every merged range
- * against all the others in its sheet. So a few bytes such as
- * `<mergeCell ref="A1:J1000000"/>` or `<col min="1" max="16384"/>` can cost
- * it gigabytes or minutes. All of that counts here, towards the limits on
- * cells, rows, columns and merged ranges.
+ * used, and walks every row up to the last when it writes; it checks every
+ * merged range against all the others in its sheet. So a few bytes such as
+ * `<mergeCell ref="A1:J1000000"/>` can cost it gigabytes or minutes. All of
+ * that counts here, towards the limits on cells, rows, columns and merged
+ * ranges. A column format (`<col min="1" max="16384"/>`, what Excel writes
+ * after formatting whole columns) would make ExcelJS build every column it
+ * spans: in the copy ExcelJS is given, spans are clipped to the last column
+ * the sheet's cells reach (`parserCopy`), so they cost nothing. It also copies a row's whole style
+ * into every row that has one, keeps each theme as text, and holds every
+ * shared string, inline string and formula as a string: styled rows, theme
+ * bytes and that text count too, and every value of a style must be within
+ * Excel's own maxima (`STYLE_MAXIMA`).
  *
  * Counting fails closed. A cell reference, a range or a column bound must be
  * spelled the way Excel writes it (upper-case letters, an optional `$`,
@@ -18,13 +25,16 @@
  *
  * The parts counted are the ones ExcelJS reads, found as ExcelJS finds them:
  * the workbook, shared strings and styles at their exact paths, and every
- * part whose path matches ExcelJS's worksheet pattern.
+ * part whose path matches ExcelJS's worksheet pattern. Parts no reader parses
+ * are not scanned at all (`workbookReads`).
  */
+// ExcelJS internals, by deep path: tests/engine/exceljs-pins.test.ts fails if an upgrade changes them
 import colCache from 'exceljs/lib/utils/col-cache';
 import DefinedNameXform from 'exceljs/lib/xlsx/xform/book/defined-name-xform';
 import type { ScanProfile } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
 import { checkLimit, type Limits } from '../common/limits';
+import { setAttribute } from '../common/xml';
 import type { XmlAttributes, XmlHandler } from '../common/xml-scan';
 import { lettersToCol, MAX_COL, MAX_ROW } from './a1';
 
@@ -34,6 +44,53 @@ const SHARED_STRINGS_PART = 'xl/sharedStrings.xml';
 const STYLES_PART = 'xl/styles.xml';
 /** ExcelJS's own pattern for worksheet parts, unanchored as it is there. */
 export const WORKSHEET_PART = /xl\/worksheets\/sheet(\d+)[.]xml/;
+/** ExcelJS's own pattern for theme parts, which it keeps as text. */
+export const THEME_PART = /xl\/theme\/([a-zA-Z0-9]+)[.]xml/;
+
+/**
+ * The XML parts a workbook's readers and writers parse: ExcelJS's own
+ * patterns, unanchored as they are there, and the parts the patch writer and
+ * the stamp read. Every other XML part (custom XML, the calculation chain,
+ * pivot tables, external links...) is carried as verified bytes and never
+ * given to a parser. A reader added for another part must add it here.
+ */
+const READ_PARTS: RegExp[] = [
+  /^\[Content_Types\][.]xml$/,
+  /[.]rels$/i,
+  /docProps\/(app|core|custom)[.]xml/,
+  /xl\/workbook[.]xml/,
+  /xl\/sharedStrings[.]xml/,
+  /xl\/styles[.]xml/,
+  WORKSHEET_PART,
+  THEME_PART,
+  /xl\/drawings\//,
+  /xl\/comments\d+[.]xml/,
+  /xl\/tables\/table\d+[.]xml/,
+  // the patch writer shifts chart series and checks pivot caches
+  /xl\/charts\/chart\d*[.]xml/,
+  /pivotCacheDefinition\d*[.]xml/,
+];
+
+/** Whether a workbook reader or writer parses the part. */
+export function workbookReads(name: string): boolean {
+  return READ_PARTS.some((pattern) => pattern.test(name));
+}
+
+/**
+ * Excel's own maxima for what a style holds. A value past them is one Excel
+ * never writes, and ExcelJS copies a row's whole style into every row that
+ * has one, so each is refused rather than copied.
+ */
+export const STYLE_MAXIMA = {
+  /** characters in a font name */
+  fontName: 31,
+  /** characters in a colour, `AARRGGBB` */
+  rgb: 8,
+  /** stops in a gradient fill (Excel writes two or three) */
+  gradientStops: 16,
+  /** characters in any other value of the styles part; a number format is bounded by `formatLength` */
+  value: 255,
+};
 
 const COLUMN = /^\$?([A-Z]{1,3})$/;
 const ROW = /^\$?([1-9]\d{0,6})$/;
@@ -180,7 +237,13 @@ class Totals {
 
   constructor(readonly limits: Limits) {}
 
-  add(code: 'sheets' | 'cells' | 'rows' | 'columns' | 'mergedRanges', n: number): void {
+  styledRows = 0;
+  text = 0;
+
+  add(
+    code: 'sheets' | 'cells' | 'rows' | 'styledRows' | 'columns' | 'mergedRanges' | 'text',
+    n: number,
+  ): void {
     this[code] += n;
     checkLimit(this.limits, code, this[code]);
   }
@@ -194,11 +257,24 @@ class Totals {
   }
 }
 
+/** A <col> element: its byte offsets (the end is the start tag's own for `<col/>`) and the columns it spans. */
+interface ColSpan {
+  start: number;
+  nameEnd: number;
+  tagEnd: number;
+  end: number;
+  empty: boolean;
+  min: number;
+  max: number;
+}
+
 /** One worksheet part: its cells, merged ranges, validations and inline strings, and how far it reaches. */
 class WorksheetCount implements XmlHandler {
-  readonly names = new Set(['row', 'c', 'col', 'mergeCell', 'dataValidation', 'is']);
+  readonly names = new Set(['row', 'c', 'col', 'mergeCell', 'dataValidation', 'is', 'f']);
   private lastRow = 0;
   private lastColumn = 0;
+  /** the <col> elements, where they are in the part, for the copy ExcelJS is given */
+  private readonly cols: ColSpan[] = [];
 
   constructor(private readonly totals: Totals) {}
 
@@ -207,12 +283,15 @@ class WorksheetCount implements XmlHandler {
     if (col > this.lastColumn) this.lastColumn = col;
   }
 
-  open(local: string, attributes: XmlAttributes): 'count' | undefined {
+  open(local: string, attributes: XmlAttributes): 'count' | 'ignore' | undefined {
     switch (local) {
       case 'row': {
         const row = wholeNumber(attributes.raw('r') ?? '');
         if (row < 1 || row > MAX_ROW) throw unreadable();
         if (row > this.lastRow) this.lastRow = row;
+        // ExcelJS gives a row the style its `s` names, unless that reads as 0
+        const style = attributes.raw('s');
+        if (style !== undefined && style !== '0') this.totals.add('styledRows', 1);
         return undefined;
       }
       case 'c': {
@@ -226,8 +305,18 @@ class WorksheetCount implements XmlHandler {
         const min = wholeNumber(attributes.raw('min') ?? '');
         const max = wholeNumber(attributes.raw('max') ?? '');
         if (min < 1 || max < min || max > MAX_COL) throw unreadable();
-        this.reach(0, max);
-        return undefined;
+        // ExcelJS builds a column for every one a span covers: spans are clipped to the cells' reach in its copy
+        const empty = attributes.isEmpty();
+        this.cols.push({
+          start: attributes.tagStart(),
+          nameEnd: attributes.nameEnd(),
+          tagEnd: attributes.tagEnd(),
+          end: attributes.tagEnd(),
+          empty,
+          min,
+          max,
+        });
+        return empty ? undefined : 'ignore';
       }
       case 'mergeCell': {
         const area = areaOf(attributes.raw('ref') ?? '', false);
@@ -245,14 +334,53 @@ class WorksheetCount implements XmlHandler {
         return undefined;
       }
       case 'is':
+      case 'f':
         return 'count';
       default:
         return undefined;
     }
   }
 
-  close(local: string, length: number | string | undefined): void {
+  close(
+    local: string,
+    length: number | string | undefined,
+    _closeStart: number,
+    end: number,
+  ): void {
+    if (local === 'col') {
+      const col = this.cols.at(-1);
+      if (col) col.end = end;
+      return;
+    }
     if (local === 'is') checkLimit(this.totals.limits, 'stringLength', length as number);
+    this.totals.add('text', length as number);
+  }
+
+  /**
+   * The part as ExcelJS is given it: every <col> span clipped to the last
+   * column a cell or merged range reaches, and one wholly past it left out;
+   * undefined when no span reaches past it.
+   */
+  clippedCopy(content: Buffer): Buffer | undefined {
+    const reach = this.lastColumn;
+    if (!this.cols.some((col) => col.max > reach)) return undefined;
+    const pieces: Buffer[] = [];
+    let at = 0;
+    for (const col of this.cols) {
+      if (col.max <= reach) continue;
+      pieces.push(content.subarray(at, col.start));
+      if (col.min <= reach) {
+        const name = content.toString('latin1', col.start + 1, col.nameEnd);
+        const attributes = content
+          .toString('utf8', col.nameEnd, col.tagEnd - (col.empty ? 2 : 1))
+          .trimEnd();
+        const tag = `<${name}${setAttribute(attributes, 'max', String(reach))}${col.empty ? '/>' : '>'}`;
+        pieces.push(Buffer.from(tag, 'utf8'));
+        at = col.tagEnd;
+      } else at = col.end;
+    }
+    pieces.push(content.subarray(at));
+    return Buffer.concat(pieces);
   }
 
   /** The sheet is read: its reach counts towards the rows and columns. */
@@ -276,21 +404,42 @@ function workbookCount(totals: Totals): XmlHandler {
   };
 }
 
-/** Every shared string's length. */
-function sharedStringsCount(limits: Limits): XmlHandler {
+/** Every shared string's length, each and together. */
+function sharedStringsCount(totals: Totals): XmlHandler {
   return {
     names: new Set(['si']),
     open: () => 'count',
-    close: (_, length) => checkLimit(limits, 'stringLength', length as number),
+    close: (_, length) => {
+      checkLimit(totals.limits, 'stringLength', length as number);
+      totals.add('text', length as number);
+    },
   };
 }
 
-/** Every number format's length. */
+const overStyleMaximum = (what: string): InvalidFileError =>
+  new InvalidFileError(
+    'unsupported',
+    `The workbook's styles hold ${what} longer than Excel allows, which Excel never writes.`,
+  );
+
+/** Every number format's length, and every other value of a style within Excel's maxima. */
 function stylesCount(limits: Limits): XmlHandler {
+  let stops = 0;
   return {
-    names: new Set(['numFmt']),
-    open(_, attributes) {
-      checkLimit(limits, 'formatLength', attributes.text('formatCode')?.length ?? 0);
+    open(local, attributes) {
+      if (local === 'numFmt') {
+        checkLimit(limits, 'formatLength', attributes.text('formatCode')?.length ?? 0);
+        return undefined;
+      }
+      if (local === 'gradientFill') stops = 0;
+      else if (local === 'stop' && ++stops > STYLE_MAXIMA.gradientStops)
+        throw overStyleMaximum('a gradient with more stops');
+      if (attributes.count() === 0) return undefined;
+      if (attributes.longest() > STYLE_MAXIMA.value) throw overStyleMaximum('a value');
+      if (local === 'name' && (attributes.text('val')?.length ?? 0) > STYLE_MAXIMA.fontName)
+        throw overStyleMaximum('a font name');
+      if ((attributes.text('rgb')?.length ?? 0) > STYLE_MAXIMA.rgb)
+        throw overStyleMaximum('a colour');
       return undefined;
     },
   };
@@ -300,10 +449,18 @@ function stylesCount(limits: Limits): XmlHandler {
 export function workbookSizeCheck(limits: Limits): ScanProfile {
   const totals = new Totals(limits);
   let sheet: WorksheetCount | undefined;
+  let scannedSheet: WorksheetCount | undefined;
+  let themeBytes = 0;
   return {
+    reads: workbookReads,
+    part(name, size) {
+      if (!THEME_PART.test(name)) return;
+      themeBytes += size;
+      checkLimit(limits, 'themeBytes', themeBytes);
+    },
     handlerFor(name) {
       if (name === WORKBOOK_PART) return workbookCount(totals);
-      if (name === SHARED_STRINGS_PART) return sharedStringsCount(limits);
+      if (name === SHARED_STRINGS_PART) return sharedStringsCount(totals);
       if (name === STYLES_PART) return stylesCount(limits);
       if (!WORKSHEET_PART.test(name)) return undefined;
       sheet = new WorksheetCount(totals);
@@ -311,7 +468,13 @@ export function workbookSizeCheck(limits: Limits): ScanProfile {
     },
     scanned() {
       sheet?.finish();
+      scannedSheet = sheet;
       sheet = undefined;
+    },
+    parserCopy(_name, content) {
+      const copy = scannedSheet?.clippedCopy(content);
+      scannedSheet = undefined;
+      return copy;
     },
   };
 }

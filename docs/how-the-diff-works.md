@@ -179,10 +179,17 @@ them, and Main's otherwise. A formula from one side that refers to cells the oth
 become `#REF!`; that is reported as a conflict too (_keep it as merged_ or _clear the cell_) rather
 than written silently.
 
-After the cell merge, every formula value is recalculated with HyperFormula
+After the cell merge, the formulas the merge's changes feed are recalculated with HyperFormula
 ([`recalc.ts`](../src/engine/xlsx/recalc.ts)), because a merged workbook can contain combinations of
-inputs that neither side ever calculated. A function HyperFormula does not implement keeps the value
-Excel cached rather than showing `#NAME?`.
+inputs that neither side ever calculated. A change here is any cell that differs from Main's file,
+which the merge is written into ([`changed.ts`](../src/engine/xlsx/changed.ts)): a value or formula
+Main does not hold there, a cell Main holds that is now empty, every cell of a row or sheet Main does
+not have. A formula that only moved with its row is not a change, unless the merge dropped one of
+Main's rows, columns or sheets, since a range that lost a row reads the same once moved. Every other
+formula keeps the value Excel saved: HyperFormula is not Excel, and where nothing a formula reads has
+changed, Excel's value is the right one. A formula HyperFormula cannot read, or a function it does not
+implement, keeps Excel's value too, rather than showing `#ERROR!` or `#NAME?`. A browser edit
+recalculates in the same way, from the cells typed.
 
 **Example: `/cr/19/merge`.** The Pacific Western term sheet draft started before Main took a Bank of
 the West quote and deleted a tenant. The merge finds three conflicts:

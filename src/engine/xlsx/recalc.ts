@@ -1,20 +1,47 @@
 /**
  * Recompute cached values of formula cells with HyperFormula.
  *
+ * Recalculating costs in proportion to the cells the formulas reference and
+ * the arrays they make, which the limits on a file do not bound. So before
+ * building anything the work HyperFormula would do is counted (`recalcWork`)
+ * with its own parser, which reads references the way it will evaluate them
+ * (a reversed range, A1 : B9, OFFSET with fixed arguments), and beyond the
+ * formula budget (formula.ts) the model is returned as it was, with a notice.
+ * Text costs apart from references: HyperFormula reads every text a cell
+ * holds, and a formula can double the text of the cell it reads. The text the
+ * cells hold is counted with the work, and the text formulas make is counted
+ * while HyperFormula makes it: past what a cell holds it is #VALUE!, as in
+ * Excel, and past TEXT_BUDGET with the text held the recalculation stops,
+ * again leaving the model as it was with a notice.
+ *
  * LICENSE NOTE: HyperFormula is dual-licensed GPLv3 / commercial. This project
  * uses the GPLv3 key. A commercial product must buy a licence or swap this
  * module for another engine (the rest of the engine does not depend on it).
  */
 import {
+  CellError,
   DenseSparseChooseBasedOnThreshold,
   DetailedCellError,
+  ErrorType,
+  FunctionPlugin,
   HyperFormula,
+  type ConfigParams,
   type RawCellContent,
   type Sheets,
+  type SimpleCellAddress,
+  type SimpleCellRange,
 } from 'hyperformula';
 import { must } from '../common/must';
 import { MAX_COL, MAX_ROW } from './a1';
-import type { CellValue, WorkbookModel } from './types';
+import { FORMULA_WORK_BUDGET, REFERENCES_PER_UNIT, WorkTally, type FormulaWork } from './formula';
+import {
+  positionKey,
+  type CellModel,
+  type CellValue,
+  type Pos,
+  type SheetModel,
+  type WorkbookModel,
+} from './types';
 import { dateToSerial, formatValue, isError } from './values';
 
 /**
@@ -25,11 +52,50 @@ import { dateToSerial, formatValue, isError } from './values';
  */
 const DENSE_FILL = 0.25;
 
+/** The longest text a cell holds in Excel; a formula making longer text shows #VALUE! there. */
+const MAX_TEXT = 32_767;
+
+/** How many formulas are counted between clearing the parser's cache, which keeps every formula it has read. */
+const PARSE_CACHE_FORMULAS = 20_000;
+
+/** Said by every result whose formula values were not recalculated because of the budget. */
+export const RECALC_SKIPPED =
+  'The workbook’s formulas reference more cells than the engine recalculates, so their results were not recalculated.';
+
+/**
+ * The most characters of text one recalculation reads and makes: the text
+ * every cell holds (a text held by many cells counts for each, as each is
+ * read), and the text the functions and `&` of the formulas make (or pass
+ * on, as a lookup does: an upper bound). That is about 130 characters a cell
+ * for a sheet at the cell limit. Measured: 96 million characters held cost
+ * 58 MB and 0.4 s; 99 million made cost 117 MB and 0.2 s.
+ */
+const TEXT_BUDGET = 100_000_000;
+
+/** Said by every result whose formula values were not recalculated because of TEXT_BUDGET. */
+export const RECALC_TOO_MUCH_TEXT =
+  'The workbook and its formulas hold more text than the engine recalculates, so the formulas’ results were not recalculated.';
+
+/** Said when the calculation engine stopped with an error, so nothing was recalculated. */
+export const RECALC_FAILED =
+  'The engine could not recalculate the workbook’s formulas, so their results were not recalculated.';
+
 export interface RecalcResult {
   model: WorkbookModel;
   /** Number of formula cells whose value changed. */
   changed: number;
+  /** RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED when nothing was recalculated: `model` is then the model given */
+  notice?: string;
 }
+
+const config = (): Partial<ConfigParams> => ({
+  licenseKey: 'gpl-v3',
+  useColumnIndex: false,
+  // HyperFormula's own defaults stop at 40,000 rows; a sheet may be as large as Excel allows
+  maxRows: MAX_ROW,
+  maxColumns: MAX_COL,
+  chooseAddressMappingPolicy: new DenseSparseChooseBasedOnThreshold(DENSE_FILL),
+});
 
 /** A model value as HyperFormula reads it: dates as serial numbers. */
 function calcValue(value: CellValue): number | string | boolean | null {
@@ -38,59 +104,610 @@ function calcValue(value: CellValue): number | string | boolean | null {
   return value;
 }
 
-function toHyperFormula(cell: { formula?: string; value: CellValue }): RawCellContent {
+function toHyperFormula(
+  cell: { formula?: string; value: CellValue },
+  quoted: Map<string, string>,
+): RawCellContent {
   if (cell.formula) return '=' + cell.formula;
   const raw = calcValue(cell.value);
-  // a leading apostrophe keeps text that looks like a number or a formula as text
-  if (typeof raw === 'string') return "'" + raw;
-  return raw;
+  if (typeof raw !== 'string') return raw;
+  // a leading apostrophe keeps text that looks like a number or a formula as
+  // text; made once per text, since HyperFormula keeps a copy of each it gets
+  let text = quoted.get(raw);
+  if (text === undefined) {
+    text = "'" + raw;
+    quoted.set(raw, text);
+  }
+  return text;
+}
+
+/** For each row of a sheet holding cells, its last column; and the last row. */
+function rowEnds(sheet: SheetModel): { ends: Map<number, number>; height: number; width: number } {
+  const ends = new Map<number, number>();
+  let height = 0;
+  let width = 0;
+  for (const cell of Object.values(sheet.cells)) {
+    if (cell.c > (ends.get(cell.r) ?? 0)) ends.set(cell.r, cell.c);
+    if (cell.r > height) height = cell.r;
+    if (cell.c > width) width = cell.c;
+  }
+  return { ends, height, width };
+}
+
+/**
+ * A sheet as HyperFormula reads it: one array per row down to the last row
+ * holding a cell, each only as long as its last cell, and one shared empty
+ * array for all the rows without cells. HyperFormula reads every position of
+ * every row, so `recalcWork` counts them.
+ */
+export function sheetGrid(
+  sheet: SheetModel,
+  quoted = new Map<string, string>(),
+): RawCellContent[][] {
+  const { ends, height } = rowEnds(sheet);
+  const empty: RawCellContent[] = [];
+  const grid = Array.from({ length: height }, (): RawCellContent[] => empty);
+  for (const [r, end] of ends)
+    grid[r - 1] = Array.from({ length: end }, (): RawCellContent => null);
+  for (const cell of Object.values(sheet.cells))
+    grid[cell.r - 1][cell.c - 1] = toHyperFormula(cell, quoted);
+  return grid;
+}
+
+// ---------------------------------------------------------------------------
+// Counting the work, with HyperFormula's own parser
+// ---------------------------------------------------------------------------
+
+/** HyperFormula's address of a cell: sheet id, 0-based row and column. */
+interface Address {
+  sheet: number;
+  row: number;
+  col: number;
+}
+
+interface AstNode {
+  type: string;
+  procedureName?: string;
+  args?: AstNode[] | AstNode[][];
+  left?: AstNode;
+  right?: AstNode;
+  value?: unknown;
+  expression?: AstNode;
+}
+
+interface ArraySize {
+  width: number;
+  height: number;
+  isRef: boolean;
+}
+
+interface Dependency {
+  absolutize(base: Address): unknown;
+}
+
+interface Metadata {
+  parameters?: Array<{ argumentType: string }>;
+  repeatLastArgs?: number;
+  expandRanges?: boolean;
+  vectorizationForbidden?: boolean;
+  enableArrayArithmeticForArguments?: boolean;
+}
+
+/** The parts of a HyperFormula instance the count uses: its parser, array sizes and function list. */
+interface Internals {
+  parser: {
+    parse(
+      text: string,
+      address: Address,
+    ): { ast: AstNode; errors: unknown[]; dependencies: Dependency[] };
+    cache: { cache: Map<unknown, unknown> };
+  };
+  predictor: {
+    checkArraySize(ast: AstNode, address: Address): ArraySize;
+    checkArraySizeForAst(
+      ast: AstNode,
+      state: { formulaAddress: Address; arraysFlag: boolean },
+    ): ArraySize;
+  };
+  registry: { getMetadata(name: string): Metadata | undefined };
+}
+
+/**
+ * HyperFormula's parser, array size predictor and function registry, which
+ * it keeps in private fields (version 3.5): the count reads formulas exactly
+ * as evaluation will.
+ */
+function internalsOf(hf: HyperFormula): Internals {
+  const fields = hf as unknown as Record<string, Record<string, Record<string, unknown>>>;
+  return {
+    parser: fields['_parser'] as unknown as Internals['parser'],
+    predictor: fields['_crudOperations']['operations'][
+      'arraySizePredictor'
+    ] as unknown as Internals['predictor'],
+    registry: fields['_functionRegistry'] as unknown as Internals['registry'],
+  };
+}
+
+/** A cell or a range, as a dependency comes out of HyperFormula's parser. */
+interface CellAt {
+  sheet: number;
+  row: number;
+  col: number;
+}
+
+const isCell = (x: unknown): x is CellAt =>
+  typeof x === 'object' && x !== null && 'sheet' in x && 'row' in x && 'col' in x;
+
+const isRange = (x: unknown): x is { start: CellAt; end: CellAt } =>
+  typeof x === 'object' &&
+  x !== null &&
+  'start' in x &&
+  'end' in x &&
+  isCell(x.start) &&
+  isCell(x.end);
+
+const BINARY = new Set([
+  'CONCATENATE_OP',
+  'EQUALS_OP',
+  'NOT_EQUAL_OP',
+  'GREATER_THAN_OP',
+  'LESS_THAN_OP',
+  'GREATER_THAN_OR_EQUAL_OP',
+  'LESS_THAN_OR_EQUAL_OP',
+  'PLUS_OP',
+  'MINUS_OP',
+  'TIMES_OP',
+  'DIV_OP',
+  'POWER_OP',
+]);
+const UNARY = new Set(['MINUS_UNARY_OP', 'PLUS_UNARY_OP', 'PERCENT_OP']);
+
+/**
+ * Counts what evaluating formulas costs beyond reading their references:
+ * every array a formula makes on the way (an operator or a function over
+ * ranges inside SUMPRODUCT, ARRAYFORMULA, FILTER...), a function repeated
+ * over an array, and the functions whose work grows faster than their input
+ * (MMULT, UNIQUE, SORT, MAXPOOL, MEDIANPOOL). Sizes are HyperFormula's own
+ * predictions; an endless one (from a whole column or row) is cut at
+ * `maxHeight` or `maxWidth`, the largest sheet the formula references.
+ */
+class ArrayCost {
+  maxHeight = 1;
+  maxWidth = 1;
+  address: Address = { sheet: 0, row: 0, col: 0 };
+
+  constructor(private readonly hf: Internals) {}
+
+  size(node: AstNode, arrays: boolean): { width: number; height: number } {
+    const size = this.hf.predictor.checkArraySizeForAst(node, {
+      formulaAddress: this.address,
+      arraysFlag: arrays,
+    });
+    // a whole column or row is predicted endless; the calculation engine cuts it at its sheet
+    return {
+      width: Number.isFinite(size.width) ? size.width : this.maxWidth,
+      height: Number.isFinite(size.height) ? size.height : this.maxHeight,
+    };
+  }
+
+  private area(node: AstNode, arrays: boolean): number {
+    const { width, height } = this.size(node, arrays);
+    return width * height;
+  }
+
+  cost(node: AstNode, arrays: boolean): number {
+    if (node.type === 'FUNCTION_CALL') return this.functionCost(node, arrays);
+    if (BINARY.has(node.type) && node.left && node.right) {
+      const parts = this.cost(node.left, arrays) + this.cost(node.right, arrays);
+      return arrays ? parts + this.made(node, arrays) : parts;
+    }
+    if (UNARY.has(node.type) && node.value && typeof node.value === 'object') {
+      const part = this.cost(node.value as AstNode, arrays);
+      return arrays ? part + this.made(node, arrays) : part;
+    }
+    if (node.type === 'PARENTHESES' && node.expression) return this.cost(node.expression, arrays);
+    if (node.type === 'ARRAY' && Array.isArray(node.args)) {
+      let total = this.made(node, arrays);
+      for (const row of node.args as AstNode[][])
+        for (const item of row) total += this.cost(item, arrays);
+      return total;
+    }
+    return 0;
+  }
+
+  /** The cells of the array a node makes, when it makes one. */
+  private made(node: AstNode, arrays: boolean): number {
+    const area = this.area(node, arrays);
+    return area > 1 ? area : 0;
+  }
+
+  private functionCost(node: AstNode, arrays: boolean): number {
+    const name = node.procedureName ?? '';
+    const args = (node.args ?? []) as AstNode[];
+    const metadata = this.hf.registry.getMetadata(name);
+    const argArrays = arrays || !!metadata?.enableArrayArithmeticForArguments;
+    let total = 0;
+    for (const arg of args) total += this.cost(arg, argArrays);
+    const made = this.made(node, arrays);
+    total += made;
+    if (made > 1 && arrays && metadata?.parameters && !metadata.expandRanges)
+      total += made * this.rangeArgumentCells(args, metadata, argArrays);
+    switch (name) {
+      case 'MMULT': {
+        if (args.length < 2) break;
+        const a = this.size(args[0], true);
+        const b = this.size(args[1], true);
+        total += a.height * a.width * b.width;
+        break;
+      }
+      case 'UNIQUE': {
+        if (!args.length) break;
+        const { width, height } = this.size(args[0], true);
+        // each row (or column) is compared with every distinct one before it
+        total += Math.max(height * height * width, width * width * height) / 2;
+        break;
+      }
+      case 'SORT': {
+        if (!args.length) break;
+        const n = this.area(args[0], true);
+        total += n * Math.ceil(Math.log2(n + 1));
+        break;
+      }
+      case 'MAXPOOL':
+      case 'MEDIANPOOL': {
+        if (!args.length) break;
+        const { width, height } = this.size(args[0], true);
+        const window =
+          args[1]?.type === 'NUMBER' && typeof args[1].value === 'number'
+            ? args[1].value
+            : Math.min(width, height);
+        total += Math.max(made, 1) * window * window;
+        break;
+      }
+    }
+    return total;
+  }
+
+  /** The cells of the arguments a function reads whole each time it is repeated over an array. */
+  private rangeArgumentCells(args: AstNode[], metadata: Metadata, arrays: boolean): number {
+    const parameters = metadata.parameters ?? [];
+    const repeat = metadata.repeatLastArgs ?? 0;
+    let total = 0;
+    args.forEach((arg, i) => {
+      const definition =
+        i < parameters.length || repeat <= 0
+          ? parameters[i]
+          : parameters[parameters.length - repeat + ((i - parameters.length) % repeat)];
+      if (definition?.argumentType === 'RANGE' || definition?.argumentType === 'ANY')
+        total += this.area(arg, arrays);
+    });
+    return total;
+  }
+}
+
+const recalcWorks = new WeakMap<WorkbookModel, FormulaWork | null>();
+
+/** Work beyond any budget, for a count stopped early. */
+const BEYOND: FormulaWork = { references: Infinity, emptyCells: Infinity, work: Infinity };
+
+/**
+ * The work recalculating a model makes, as HyperFormula would do it: the
+ * positions it reads, the cells each formula references (whole columns and
+ * rows at the used size of their sheet), the arrays formulas make and fill,
+ * and the empty cells referenced. Counted once per model; null when
+ * HyperFormula cannot even hold the model's sheets.
+ */
+export function recalcWork(model: WorkbookModel): FormulaWork | null {
+  if (recalcWorks.has(model)) return recalcWorks.get(model) ?? null;
+  const work = countRecalcWork(model);
+  recalcWorks.set(model, work);
+  return work;
+}
+
+function countRecalcWork(model: WorkbookModel): FormulaWork | null {
+  const limit = FORMULA_WORK_BUDGET * REFERENCES_PER_UNIT;
+  const tally = new WorkTally();
+  const extents = model.sheets.map((sheet) => rowEnds(sheet));
+  // HyperFormula reads every row of a sheet and every position of each row
+  for (const { ends, height } of extents) {
+    let reads = height;
+    for (const end of ends.values()) reads += end;
+    tally.addReads(reads);
+  }
+  if (tally.references > limit) return BEYOND;
+  let hf: HyperFormula;
+  try {
+    hf = HyperFormula.buildFromSheets(
+      Object.fromEntries(model.sheets.map((sheet) => [sheet.name, []])),
+      config(),
+    );
+  } catch {
+    return null;
+  }
+  try {
+    return countFormulas(model, hf, extents, tally, limit);
+  } catch {
+    // a formula the parser cannot take: the calculation engine could not either
+    return null;
+  } finally {
+    hf.destroy();
+  }
+}
+
+/** Counts the formulas of a model into the tally, stopping as soon as it is beyond the budget. */
+function countFormulas(
+  model: WorkbookModel,
+  hf: HyperFormula,
+  extents: Array<{ height: number; width: number }>,
+  tally: WorkTally,
+  limit: number,
+): FormulaWork {
+  const internals = internalsOf(hf);
+  const { parser, predictor } = internals;
+  const arrays = new ArrayCost(internals);
+  // HyperFormula's sheet ids for the model's sheets, and back
+  const byId = new Map<number, { sheet: SheetModel; height: number; width: number }>();
+  const ids = model.sheets.map((sheet, i) => {
+    const id = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
+    byId.set(id, { sheet, height: extents[i].height, width: extents[i].width });
+    return id;
+  });
+  let parsed = 0;
+  for (const [i, sheet] of model.sheets.entries()) {
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula) continue;
+      if (++parsed % PARSE_CACHE_FORMULAS === 0) parser.cache.cache.clear();
+      const address: Address = { sheet: ids[i], row: cell.r - 1, col: cell.c - 1 };
+      const { ast, errors, dependencies } = parser.parse('=' + cell.formula, address);
+      if (errors.length) continue;
+      arrays.maxHeight = 1;
+      arrays.maxWidth = 1;
+      for (const dependency of dependencies)
+        addDependency(tally, byId, dependency.absolutize(address), arrays);
+      arrays.address = address;
+      tally.addReads(arrays.cost(ast, false));
+      // an array formula fills its whole output; one HyperFormula cannot place costs nothing
+      const output = predictor.checkArraySize(ast, address);
+      const area = output.width * output.height;
+      if (!output.isRef && Number.isFinite(area) && area > 1) tally.addEmpty(area - 1);
+      if (tally.references > limit) return BEYOND;
+    }
+  }
+  return tally.finish((sheetKey) => byId.get(Number(sheetKey))?.sheet);
+}
+
+/** Adds a dependency's cells to the tally, a whole column or row cut at the used size of its sheet. */
+function addDependency(
+  tally: WorkTally,
+  byId: Map<number, { sheet: SheetModel; height: number; width: number }>,
+  dependency: unknown,
+  arrays: ArrayCost,
+): void {
+  let start: CellAt;
+  let end: CellAt;
+  if (isRange(dependency)) ({ start, end } = dependency);
+  else if (isCell(dependency)) start = end = dependency;
+  else return; // a name: the calculation engine is not given any
+  const sheet = byId.get(start.sheet);
+  if (!sheet || start.sheet !== end.sheet) return;
+  arrays.maxHeight = Math.max(arrays.maxHeight, sheet.height);
+  arrays.maxWidth = Math.max(arrays.maxWidth, sheet.width);
+  const r1 = Math.min(start.row, end.row) + 1;
+  const c1 = Math.min(start.col, end.col) + 1;
+  const r2 = Math.min(
+    Math.max(start.row, end.row) + 1,
+    Number.isFinite(end.row) ? MAX_ROW : sheet.height,
+  );
+  const c2 = Math.min(
+    Math.max(start.col, end.col) + 1,
+    Number.isFinite(end.col) ? MAX_COL : sheet.width,
+  );
+  if (r2 < r1 || c2 < c1) return;
+  tally.add(String(start.sheet), { r1, c1, r2, c2 });
+}
+
+/** The sentence to show instead of recalculated values, or null when the model is recalculated. */
+export function recalcNotice(model: WorkbookModel): string | null {
+  const work = recalcWork(model);
+  if (!work) return RECALC_FAILED;
+  if (!(work.work <= FORMULA_WORK_BUDGET)) return RECALC_SKIPPED;
+  return textHeld(model) <= TEXT_BUDGET ? null : RECALC_TOO_MUCH_TEXT;
+}
+
+const heldTexts = new WeakMap<WorkbookModel, number>();
+
+/** The characters of text the cells of a model hold, formulas aside, each cell counted. */
+function textHeld(model: WorkbookModel): number {
+  let chars = heldTexts.get(model);
+  if (chars === undefined) {
+    chars = 0;
+    for (const sheet of model.sheets)
+      for (const cell of Object.values(sheet.cells))
+        if (!cell.formula && typeof cell.value === 'string') chars += cell.value.length;
+    heldTexts.set(model, chars);
+  }
+  return chars;
+}
+
+/** Thrown out of HyperFormula when the formulas made more text than TEXT_BUDGET. */
+class TooMuchText extends Error {}
+
+/** What the recalculation running now may still make, or null when none is running. */
+let textLeft: { chars: number } | null = null;
+
+/** A value a function or `&` made, counted while a recalculation runs: past MAX_TEXT, #VALUE!. */
+function counted(value: unknown): unknown {
+  if (textLeft === null || typeof value !== 'string') return value;
+  textLeft.chars -= value.length;
+  if (textLeft.chars < 0) throw new TooMuchText();
+  return value.length > MAX_TEXT ? new CellError(ErrorType.VALUE) : value;
+}
+
+type Method = (this: unknown, ...args: unknown[]) => unknown;
+
+/** Whether an error is JavaScript refusing to make a string that long. */
+const isTooLongForJs = (error: unknown): boolean =>
+  error instanceof RangeError && error.message === 'Invalid string length';
+
+let textCounted = false;
+
+/**
+ * Has HyperFormula pass the values its functions and its `&` make through
+ * `counted`, element by element over arrays: every text a formula makes
+ * comes from one of the two. It hooks a method of two of its classes
+ * (version 3.5), once; outside a recalculation they do what they did.
+ */
+function countText(): void {
+  if (textCounted) return;
+  const plugin = FunctionPlugin.prototype as unknown as Record<string, Method>;
+  const single = plugin['calculateSingleCellOfResultArray'];
+  const hf = HyperFormula.buildEmpty(config());
+  const fields = hf as unknown as Record<string, Record<string, object>>;
+  const interpreter = Object.getPrototypeOf(fields['_evaluator']['interpreter']) as Record<
+    string,
+    Method
+  >;
+  hf.destroy();
+  const binary = interpreter['binaryRangeWrapper'];
+  if (typeof single !== 'function' || typeof binary !== 'function')
+    throw new Error('HyperFormula no longer has the methods the text count hooks');
+  plugin['calculateSingleCellOfResultArray'] = function (this: unknown, ...args: unknown[]) {
+    try {
+      return counted(single.apply(this, args));
+    } catch (error) {
+      // text longer than JavaScript holds (REPT of a large count): longer than a cell holds too
+      if (textLeft !== null && isTooLongForJs(error)) return new CellError(ErrorType.VALUE);
+      throw error;
+    }
+  };
+  interpreter['binaryRangeWrapper'] = function (this: unknown, op: unknown, ...args: unknown[]) {
+    const concat = (this as { concatOp?: unknown }).concatOp;
+    if (textLeft === null || op !== concat || typeof op !== 'function')
+      return binary.call(this, op, ...args);
+    const made = (left: unknown, right: unknown): unknown => counted(op(left, right));
+    return binary.call(this, made, ...args);
+  };
+  textCounted = true;
+}
+
+/** A computed value as the model holds it. */
+function modelValue(computed: unknown, cell: CellModel): CellValue {
+  let value: CellValue;
+  if (computed instanceof DetailedCellError) value = { error: computed.value };
+  // Excel shows 0 for a formula pointing at an empty cell
+  else if (computed === null || computed === undefined) value = 0;
+  else value = computed as CellValue;
+  // text longer than a cell holds: Excel shows #VALUE!
+  if (typeof value === 'string' && value.length > MAX_TEXT) value = { error: '#VALUE!' };
+  // a function HyperFormula does not implement (#NAME?), or a formula it cannot
+  // read (#ERROR!, an error Excel does not have: references into tables,
+  // functions saved with Excel's _xlfn. prefix): keep the value Excel cached
+  if (
+    isError(value) &&
+    (value.error === '#NAME?' || value.error === '#ERROR!') &&
+    !isError(cell.value)
+  )
+    value = cell.value;
+  return value;
+}
+
+function sameValue(a: CellValue, b: CellValue): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export interface RecalcOptions {
+  /**
+   * The cells that differ from the file whose stored values the model holds
+   * (`changedFromMain`). Given, a formula none of them feeds keeps the value
+   * Excel stored for it, even where the engine computes another: Excel
+   * computed it from the same cells, and the engine does not implement all of
+   * Excel (TEXT with day and month names, references into tables, XLOOKUP,
+   * the last digits of some functions). Absent, every formula takes the
+   * engine's value.
+   */
+  changed?: Pos[];
+}
+
+/** The cells of `changed` and the formula cells they feed, directly or not, by `positionKey`. */
+function fedBy(hf: HyperFormula, changed: Pos[]): Set<string> {
+  const fed = new Set(changed.map((pos) => positionKey(pos.sheet, pos.r, pos.c)));
+  const ranges = new Set<string>();
+  const pending: Array<SimpleCellAddress | SimpleCellRange> = [];
+  for (const pos of changed) {
+    const sheet = hf.getSheetId(pos.sheet);
+    if (sheet !== undefined) pending.push({ sheet, row: pos.r - 1, col: pos.c - 1 });
+  }
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    for (const dependent of hf.getCellDependents(next)) {
+      if ('start' in dependent) {
+        const { start, end } = dependent;
+        const key = `${start.sheet}:${start.row}:${start.col}:${end.row}:${end.col}`;
+        if (ranges.has(key)) continue;
+        ranges.add(key);
+      } else {
+        const key = positionKey(
+          hf.getSheetName(dependent.sheet) ?? '',
+          dependent.row + 1,
+          dependent.col + 1,
+        );
+        if (fed.has(key)) continue;
+        fed.add(key);
+      }
+      pending.push(dependent);
+    }
+  }
+  return fed;
 }
 
 /**
  * Returns a new model with formula values recomputed. If the engine cannot
- * evaluate a function (#NAME?) the previous cached value is kept; files we write
- * are also flagged so Excel recalculates fully on open.
+ * evaluate a function (#NAME?) the previous cached value is kept, and with
+ * `options.changed` so is the value of every formula no change feeds; files we write
+ * are also flagged so Excel recalculates fully on open. Beyond the formula
+ * budget, or when the calculation engine fails, the model is returned as it
+ * was with a notice saying so.
  */
-export function recalcModel(model: WorkbookModel): RecalcResult {
-  const sheets: Sheets = {};
-  for (const sheet of model.sheets) {
-    // each row only as long as its last cell, so a lone cell far right does not widen every row
-    const grid: RawCellContent[][] = Array.from({ length: sheet.rowCount }, () => []);
-    for (const cell of Object.values(sheet.cells)) {
-      const row = grid[cell.r - 1];
-      while (row.length < cell.c - 1) row.push(null);
-      row[cell.c - 1] = toHyperFormula(cell);
+export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): RecalcResult {
+  const notice = recalcNotice(model);
+  if (notice) return { model, changed: 0, notice };
+  let hf: HyperFormula | undefined;
+  try {
+    countText();
+    textLeft = { chars: TEXT_BUDGET - textHeld(model) };
+    const sheets: Sheets = {};
+    const quoted = new Map<string, string>();
+    for (const sheet of model.sheets) sheets[sheet.name] = sheetGrid(sheet, quoted);
+    hf = HyperFormula.buildFromSheets(sheets, config());
+    let changed = 0;
+    // worked out only if a formula's value disagrees with the stored one
+    let fed: Set<string> | undefined;
+    const keepsStored = (sheet: string, cell: CellModel): boolean => {
+      if (!options.changed) return false;
+      fed ??= fedBy(must(hf, 'the calculation engine'), options.changed);
+      return !fed.has(positionKey(sheet, cell.r, cell.c));
+    };
+    const out: WorkbookModel = { sheets: [] };
+    for (const sheet of model.sheets) {
+      const sheetId = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
+      const cells = { ...sheet.cells };
+      for (const [key, cell] of Object.entries(sheet.cells)) {
+        if (!cell.formula) continue;
+        const computed = hf.getCellValue({ sheet: sheetId, row: cell.r - 1, col: cell.c - 1 });
+        const value = modelValue(computed, cell);
+        if (sameValue(value, cell.value) || keepsStored(sheet.name, cell)) continue;
+        changed++;
+        cells[key] = { ...cell, value, text: formatValue(value, cell.numFmt) };
+      }
+      out.sheets.push({ ...sheet, cells });
     }
-    sheets[sheet.name] = grid;
+    return { model: out, changed };
+  } catch (error) {
+    const failed = error instanceof TooMuchText ? RECALC_TOO_MUCH_TEXT : RECALC_FAILED;
+    return { model, changed: 0, notice: failed };
+  } finally {
+    textLeft = null;
+    hf?.destroy();
   }
-  const hf = HyperFormula.buildFromSheets(sheets, {
-    licenseKey: 'gpl-v3',
-    useColumnIndex: false,
-    // HyperFormula's own defaults stop at 40,000 rows; a sheet may be as large as Excel allows
-    maxRows: MAX_ROW,
-    maxColumns: MAX_COL,
-    chooseAddressMappingPolicy: new DenseSparseChooseBasedOnThreshold(DENSE_FILL),
-  });
-  let changed = 0;
-  const out: WorkbookModel = { sheets: [] };
-  for (const sheet of model.sheets) {
-    const sheetId = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
-    const cells = { ...sheet.cells };
-    for (const [key, cell] of Object.entries(sheet.cells)) {
-      if (!cell.formula) continue;
-      const computed = hf.getCellValue({ sheet: sheetId, row: cell.r - 1, col: cell.c - 1 });
-      let value: CellValue;
-      if (computed instanceof DetailedCellError) value = { error: computed.value };
-      // Excel shows 0 for a formula pointing at an empty cell
-      else if (computed === null || computed === undefined) value = 0;
-      else value = computed;
-      // a function HyperFormula does not implement: keep the value Excel cached
-      if (isError(value) && value.error === '#NAME?' && !isError(cell.value)) value = cell.value;
-      if (JSON.stringify(value) !== JSON.stringify(cell.value)) changed++;
-      cells[key] = { ...cell, value, text: formatValue(value, cell.numFmt) };
-    }
-    out.sheets.push({ ...sheet, cells });
-  }
-  hf.destroy();
-  return { model: out, changed };
 }

@@ -179,8 +179,8 @@ describe('what the scan refuses', () => {
       expect(refusedAs(xml, 'unsafe')).toMatch(/document type declaration/);
   });
 
-  it('refuses an unescaped > in an attribute, which Office always escapes', () => {
-    expect(refusedAs('<a b="x > y"/>', 'unsupported')).toMatch(/unescaped ">"/);
+  it('reads an unescaped > in an attribute, which XML allows (number formats such as [>100])', () => {
+    expect(scan(`<a b="x > y" c='[>100]0'/>`)).toBe(1);
   });
 
   it('refuses an element with more attributes than any Office element has', () => {

@@ -6,7 +6,7 @@
 import type { ConflictVersion, MergeConflict } from '../types';
 import { colToLetters, toA1 } from './a1';
 import type { Side } from './plan';
-import { cellKey, isEmptyCell, type CellModel, type SheetModel } from './types';
+import { cellsOnLine, isEmptyCell, type CellModel, type SheetModel } from './types';
 import { formatValue } from './values';
 
 export type Axis = 'row' | 'col';
@@ -47,10 +47,9 @@ export function describeCell(cell: CellModel | undefined, address?: string): Con
 /** The first few values of a row or column, joined: how a conflict shows a whole line. */
 export function lineSummary(sheet: SheetModel, axis: Axis, index: number): string {
   const parts: string[] = [];
-  const length = axis === 'row' ? sheet.colCount : sheet.rowCount;
-  for (let i = 1; i <= length && parts.length < LINE_SUMMARY_VALUES; i++) {
-    const cell = axis === 'row' ? sheet.cells[cellKey(index, i)] : sheet.cells[cellKey(i, index)];
-    if (cell && !isEmptyCell(cell)) parts.push(cell.text ?? formatValue(cell.value, cell.numFmt));
+  for (const cell of cellsOnLine(sheet, axis, index)) {
+    if (parts.length >= LINE_SUMMARY_VALUES) break;
+    if (!isEmptyCell(cell)) parts.push(cell.text ?? formatValue(cell.value, cell.numFmt));
   }
   return parts.join(' · ') || '(empty)';
 }

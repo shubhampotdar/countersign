@@ -17,7 +17,12 @@ export interface CheckFinding {
 }
 
 export interface CheckOutcome {
-  status: 'passed' | 'failed' | 'neutral';
+  /**
+   * not-run: the check did not look, because what it reads could not be
+   * relied on (for a workbook beyond the formula budget, its formula values);
+   * `summary` then says why in one sentence and `findings` is empty
+   */
+  status: 'passed' | 'failed' | 'neutral' | 'not-run';
   summary: string;
   findings: CheckFinding[];
 }

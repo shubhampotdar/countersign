@@ -15,11 +15,15 @@ import {
   type Limits,
 } from '../../src/engine/common/limits';
 import { must } from '../../src/engine/common/must';
+import { docxEngine } from '../../src/engine/docx/engine';
 import { parseDocx } from '../../src/engine/docx/parse';
+import { redlineDocx } from '../../src/engine/docx/redline';
+import { applyParagraphEdits } from '../../src/engine/docx/write';
 import { readStamp, stampPackage } from '../../src/engine/stamp';
-import { loadExcel, parseXlsx } from '../../src/engine/xlsx/parse';
+import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import { loadExcel, parseXlsx, readWorkbook } from '../../src/engine/xlsx/parse';
 import { definedNameCells } from '../../src/engine/xlsx/size-check';
-import { recalcXlsx } from '../../src/engine/xlsx/write';
+import { applyEdits, recalcXlsx } from '../../src/engine/xlsx/write';
 import {
   documentParts,
   documentWithPart,
@@ -281,10 +285,12 @@ describe('3. column bounds are counted, and refused beyond Excel’s 16,384', ()
     await expectInvalid(() => parseXlsx(file), 'unsafe');
   });
 
-  it('counts a column format to its last column', async () => {
+  it('counts a column format nothing towards columns, as ExcelJS gets it clipped to the cells', async () => {
     const file = xlsx(`<cols><col min="1" max="16384" width="9"/></cols>${ONE_CELL}`);
-    await expectLimit(() => parseXlsx(file, limits({ columns: 16_383 })), 'columns');
-    expect((await parseXlsx(file)).sheets).toHaveLength(1);
+    expect((await parseXlsx(file, limits({ columns: 1 }))).sheets).toHaveLength(1);
+    // the cells' own reach still counts
+    const wide = xlsx('<sheetData><row r="1"><c r="XFD1"><v>1</v></c></row></sheetData>');
+    await expectLimit(() => parseXlsx(wide, limits({ columns: 16_383 })), 'columns');
   });
 });
 
@@ -401,6 +407,15 @@ describe('5. a count that is not a number, or a missing limit, refuses', () => {
     for (const cells of [undefined, '10', Number.NaN])
       await expectLimit(() => parseXlsx(xlsx(ONE_CELL), { limits: cellLimit(cells) }), 'cells');
   });
+
+  it('refuses a file when the depth limit is not a number, whoever reads it (n10)', async () => {
+    for (const depth of [undefined, '256', Number.NaN]) {
+      const options = { limits: { ...DEFAULT_LIMITS, depth: depth as number } };
+      await expectLimit(() => parseXlsx(xlsx(ONE_CELL), options), 'depth');
+      await expectLimit(() => parseDocx(docx('<w:p/>'), options), 'depth');
+      await expectLimit(() => readStamp(docx('<w:p/>'), options), 'depth');
+    }
+  });
 });
 
 describe('6. every element counts, not only paragraphs, rows and cells', () => {
@@ -409,9 +424,51 @@ describe('6. every element counts, not only paragraphs, rows and cells', () => {
     await expectLimit(() => parseXlsx(xlsx(ignored), limits({ elements: 1000 })), 'elements');
     const runs = `<w:p>${'<w:r/>'.repeat(3000)}</w:p>`;
     await expectLimit(
-      () => parseDocx(docx(runs), limits({ documentElements: 1000 })),
-      'documentElements',
+      () => parseDocx(docx(runs), limits({ documentNodes: 1000 })),
+      'documentNodes',
     );
+  });
+
+  it('counts every node of a document: attributes and runs of text too (n02 attrs, text; n03)', async () => {
+    const attributes = Array.from({ length: 100 }, (_, k) => `a${k}="v"`).join(' ');
+    // 20 elements and 2,000 attributes
+    const attributed = `<w:p>${`<w:r ${attributes}/>`.repeat(20)}</w:p>`;
+    await expectLimit(
+      () => parseDocx(docx(attributed), limits({ documentNodes: 1000 })),
+      'documentNodes',
+    );
+    // 600 elements and 600 runs of text
+    const texts = `<w:p>${'x<w:r/>'.repeat(600)}</w:p>`;
+    await expectLimit(
+      () => parseDocx(docx(texts), limits({ documentNodes: 1000 })),
+      'documentNodes',
+    );
+    // namespace declarations are attributes: each makes a new scope in the reader
+    const scopes = `<w:p>${'<w:r xmlns:q="u"/>'.repeat(600)}</w:p>`;
+    await expectLimit(
+      () => parseDocx(docx(scopes), limits({ documentNodes: 1000 })),
+      'documentNodes',
+    );
+    // the same document within the limit
+    expect((await parseDocx(docx(texts), limits({ documentNodes: 2000 }))).blocks).toHaveLength(1);
+  });
+
+  it("refuses markup Word never writes in a document's text (n02 pi, comment)", async () => {
+    for (const markup of ['<!---->', '<?a?>', '<![CDATA[x]]>']) {
+      const error = await expectInvalid(
+        () => parseDocx(docx(`<w:p>${markup}</w:p>`)),
+        'unsupported',
+      );
+      expect(error.message).toContain('Word never writes');
+    }
+    // an instruction outside the root too; the XML declaration is not one
+    await expectInvalid(() => parseDocx(buildZip(documentParts('', '<?a?>'))), 'unsupported');
+    expect((await parseDocx(docx('<w:p/>'))).blocks).toHaveLength(1);
+    // other parts may hold comments, as some writers put them there
+    const commented = docx('<w:p/>', [
+      { name: 'word/settings.xml', content: '<?xml version="1.0"?><!-- c --><w:settings/>' },
+    ]);
+    expect((await parseDocx(commented)).blocks).toHaveLength(1);
   });
 
   it('counts paragraphs under any prefix (p05 prefix)', async () => {
@@ -656,5 +713,313 @@ describe('12. no compression-ratio rule: absolute sizes stop a bomb', () => {
     expect(new EngineLimitError('uncompressedBytes', 3 * MB, 3 * MB + 1).message).toBe(
       'The file unpacks to 3.1 MB, more than the limit of 3 MB.',
     );
+  });
+});
+
+/** A styles part holding `fonts` and `fills`, each a list of elements, and `after` after the cell formats. */
+const styles = (fonts: string, fills = '<fill/>', after = ''): RawEntry => ({
+  name: 'xl/styles.xml',
+  content: `<?xml version="1.0"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts><font/>${fonts}</fonts><fills>${fills}</fills><borders><border/></borders><cellStyleXfs><xf/></cellStyleXfs><cellXfs><xf/><xf fontId="1" fillId="0"/></cellXfs>${after}</styleSheet>`,
+});
+
+/** A font with a name and a colour. */
+const font = (name: string, rgb = 'FF000000'): string =>
+  `<font><color rgb="${rgb}"/><name val="${name}"/></font>`;
+/** A one-cell workbook with these styles. */
+const styledBook = (style: RawEntry): Buffer => xlsx(ONE_CELL, '', [style]);
+/** A gradient fill with this many stops. */
+const gradient = (stops: number): string =>
+  `<fill><gradientFill>${'<stop position="0"><color rgb="FF000000"/></stop>'.repeat(stops)}</gradientFill></fill>`;
+/** Three rows formatted as whole rows with style `s`. */
+const rows = (style: string): string =>
+  `<sheetData>${[1, 2, 3].map((r) => `<row r="${r}" s="${style}" customFormat="1"/>`).join('')}</sheetData>`;
+/** A theme part of about this many bytes. */
+const theme = (name: string, bytes: number): RawEntry => ({
+  name,
+  content: `<?xml version="1.0"?><a:theme xmlns:a="t">${' '.repeat(bytes)}</a:theme>`,
+});
+
+describe('7. what a parser allocates beyond the elements (second review, group B)', () => {
+  it("refuses a style value past Excel's own maxima, which ExcelJS copies into every styled row (n04)", async () => {
+    expect(cellCount(await parseXlsx(styledBook(styles(font('F'.repeat(31))))))).toBe(1);
+    await expectInvalid(() => parseXlsx(styledBook(styles(font('F'.repeat(32))))), 'unsupported');
+    // a name spelled with references is measured as decoded: 31 characters
+    expect(cellCount(await parseXlsx(styledBook(styles(font('&amp;'.repeat(31))))))).toBe(1);
+    await expectInvalid(() => parseXlsx(styledBook(styles(font('F', 'FF0000001')))), 'unsupported');
+    const named = `<cellStyles><cellStyle name="${'n'.repeat(256)}" xfId="0"/></cellStyles>`;
+    await expectInvalid(
+      () => parseXlsx(styledBook(styles(font('F'), '<fill/>', named))),
+      'unsupported',
+    );
+    expect(cellCount(await parseXlsx(styledBook(styles(font('F'), gradient(16)))))).toBe(1);
+    await expectInvalid(
+      () => parseXlsx(styledBook(styles(font('F'), gradient(17)))),
+      'unsupported',
+    );
+    // stops are counted per gradient
+    expect(
+      cellCount(await parseXlsx(styledBook(styles(font('F'), gradient(10) + gradient(10))))),
+    ).toBe(1);
+  });
+
+  it('counts rows formatted as whole rows, each a copy of its style (n04)', async () => {
+    const style = styles('<font><name val="F"/></font>');
+    await expectLimit(
+      () => parseXlsx(xlsx(rows('1'), '', [style]), limits({ styledRows: 2 })),
+      'styledRows',
+    );
+    // a row whose style reads as 0 has none
+    expect(
+      (await parseXlsx(xlsx(rows('0'), '', [style]), limits({ styledRows: 2 }))).sheets,
+    ).toHaveLength(1);
+  });
+
+  it('counts the bytes of every theme part ExcelJS reads, together (n12)', async () => {
+    const options = limits({ themeBytes: 1000 });
+    await expectLimit(
+      () => parseXlsx(xlsx(ONE_CELL, '', [theme('xl/theme/theme1.xml', 1000)]), options),
+      'themeBytes',
+    );
+    await expectLimit(
+      () =>
+        parseXlsx(
+          xlsx(ONE_CELL, '', [
+            theme('xl/theme/theme1.xml', 500),
+            theme('xl/theme/theme2.xml', 500),
+          ]),
+          options,
+        ),
+      'themeBytes',
+    );
+    // a part ExcelJS does not read as a theme is not one
+    const other = xlsx(ONE_CELL, '', [theme('xl/theme/theme_1.xml', 2000)]);
+    expect(cellCount(await parseXlsx(other, options))).toBe(1);
+  });
+
+  it('counts text before the parse: shared strings, inline strings, formulas, document text', async () => {
+    const shared: RawEntry = {
+      name: 'xl/sharedStrings.xml',
+      content: `<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${'<si><t>abcdefghij</t></si>'.repeat(20)}</sst>`,
+    };
+    // the reader's own prototype: reading Workbook.prototype.xlsx would plant a reader on every workbook
+    const reader = Object.getPrototypeOf(new ExcelJS.Workbook().xlsx) as ExcelJS.Xlsx;
+    const spy = vi.spyOn(reader, 'load');
+    // 200 characters of shared strings that no cell uses: ExcelJS still holds them
+    await expectLimit(() => parseXlsx(xlsx(ONE_CELL, '', [shared]), limits({ text: 150 })), 'text');
+    const formulas = `<sheetData><row r="1">${Array.from({ length: 20 }, (_, i) => `<c r="${String.fromCharCode(65 + i)}1"><f>SUM(A2:A20)</f></c>`).join('')}</row></sheetData>`;
+    await expectLimit(() => parseXlsx(xlsx(formulas), limits({ text: 150 })), 'text');
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    const words = `<w:p><w:r><w:t>${'w'.repeat(200)}</w:t></w:r></w:p>`;
+    await expectLimit(() => parseDocx(docx(words), limits({ text: 150 })), 'text');
+  });
+});
+
+/** A part no reader parses: custom XML with a document type declaration and non-ASCII names. */
+const CUSTOM_XML: RawEntry = {
+  name: 'customXml/item1.xml',
+  content:
+    '<?xml version="1.0"?><!DOCTYPE données [<!ENTITY a "b">]><données><élément>&a;</élément></données>',
+};
+
+/** An image whose name is not ASCII, as a UTF-8 flagged entry. */
+const media = (folder: string): RawEntry => ({
+  name: `${folder}/media/Größe.png`,
+  content: 'png',
+  flags: 0x0800,
+});
+
+const PARAGRAPHS =
+  '<w:p><w:r><w:t>Rent is due monthly.</w:t></w:r></w:p><w:p><w:r><w:t>Term</w:t></w:r></w:p>';
+
+const STAMP = {
+  versionId: 2,
+  fileId: 9,
+  fileName: 'Größe.xlsx',
+  label: 'Main version 2',
+  sha256: 'ab',
+  downloadedAt: '2026-12-10',
+};
+
+/** Every part written as a streaming writer writes it, sizes in a ZIP64 field. */
+const streamed = (parts: RawEntry[]): Buffer =>
+  buildZip(parts.map((part) => ({ ...part, streamedZip64: {} })));
+
+describe('8. ordinary files are not refused (second review, group D)', () => {
+  it('reads a part that starts with a byte order mark (n05)', async () => {
+    const bom = '﻿';
+    const [types, rels, document] = documentParts(PARAGRAPHS);
+    const file = buildZip([types, rels, { ...document, content: bom + String(document.content) }]);
+    expect((await parseDocx(file)).blocks).toHaveLength(2);
+    const edited = await applyParagraphEdits(file, [{ index: 0, text: 'Rent is due weekly.' }]);
+    expect((await parseDocx(edited)).blocks[0].text).toBe('Rent is due weekly.');
+    const sheet = { name: 'xl/worksheets/sheet1.xml', content: bom + worksheet(ONE_CELL) };
+    const book = buildZip(
+      oneSheet(ONE_CELL).map((part) => (part.name === sheet.name ? sheet : part)),
+    );
+    expect(cellCount(await parseXlsx(book))).toBe(1);
+  });
+
+  it('reads 40 sheets formatted to the last column, clipping the spans only in the copy ExcelJS gets (n05)', async () => {
+    const selectAll = worksheet(
+      `<cols><col min="1" max="16384" width="9" customWidth="1"/></cols>${ONE_CELL}`,
+    );
+    const book = buildZip(workbookParts(Array.from({ length: 40 }, () => selectAll)));
+    expect((await parseXlsx(book)).sheets).toHaveLength(40);
+    const pkg = readWorkbook(book, DEFAULT_LIMITS);
+    const forExcelJs = await JSZip.loadAsync(pkg.archive());
+    const copy = await must(forExcelJs.file('xl/worksheets/sheet1.xml'), 'sheet').async('string');
+    expect(copy).toContain('<col min="1" max="1" width="9" customWidth="1"/>');
+    // the writers get the part as verified, and a patched file keeps the spans
+    expect(pkg.text('xl/worksheets/sheet1.xml')).toContain('max="1"');
+    expect(must(pkg.content('xl/worksheets/sheet1.xml'), 'sheet').toString()).toContain(
+      'max="16384"',
+    );
+    const edited = await applyEdits(book, [{ kind: 'set', sheet: 'S1', addr: 'A1', input: '2' }]);
+    const written = await must(
+      (await JSZip.loadAsync(edited)).file('xl/worksheets/sheet1.xml'),
+      'sheet',
+    ).async('string');
+    expect(written).toContain('max="16384"');
+    // a span wholly past the cells is left out of ExcelJS's copy
+    const past = xlsx(
+      `<cols><col min="1" max="1" width="4"/><col min="3" max="9" width="9"/></cols>${ONE_CELL}`,
+    );
+    const clipped = await must(
+      (await JSZip.loadAsync(readWorkbook(past, DEFAULT_LIMITS).archive())).file(
+        'xl/worksheets/sheet1.xml',
+      ),
+      'sheet',
+    ).async('string');
+    expect(clipped).toContain('<cols><col min="1" max="1" width="4"/></cols>');
+  });
+
+  it('reads a stray cell at the last row beside another sheet (n05b)', async () => {
+    const last = worksheet(
+      '<sheetData><row r="1048576"><c r="A1048576"><v>1</v></c></row></sheetData>',
+    );
+    const book = buildZip(workbookParts([last, worksheet(ONE_CELL)]));
+    expect(cellCount(await parseXlsx(book))).toBe(2);
+  });
+
+  it('reads an unescaped > in an attribute, which XML allows', async () => {
+    const formats = '<numFmts count="1"><numFmt numFmtId="164" formatCode="[>100]0;0"/></numFmts>';
+    const styled: RawEntry = {
+      ...styles('<font/>'),
+      content: String(styles('<font/>').content).replace('<fonts>', `${formats}<fonts>`),
+    };
+    expect(cellCount(await parseXlsx(xlsx(ONE_CELL, '', [styled])))).toBe(1);
+  });
+
+  it('carries a part no reader parses as verified bytes, never scanned and never given to a parser', async () => {
+    const book = xlsx(ONE_CELL, '', [CUSTOM_XML]);
+    expect(cellCount(await parseXlsx(book))).toBe(1);
+    const pkg = readWorkbook(book, DEFAULT_LIMITS);
+    expect((await JSZip.loadAsync(pkg.archive())).file(CUSTOM_XML.name)).toBeNull();
+    expect(() => pkg.text(CUSTOM_XML.name)).toThrow(/invariant/);
+    const kept = async (file: Buffer): Promise<string | undefined> =>
+      (await JSZip.loadAsync(file)).file(CUSTOM_XML.name)?.async('string');
+    const edited = await applyEdits(book, [{ kind: 'set', sheet: 'S1', addr: 'B1', input: '3' }]);
+    expect(await kept(edited)).toBe(CUSTOM_XML.content);
+    const stamped = await stampPackage(book, STAMP);
+    expect((await readStamp(stamped))?.stamp.fileName).toBe('Größe.xlsx');
+    expect(await kept(stamped)).toBe(CUSTOM_XML.content);
+    const document = docx(PARAGRAPHS, [CUSTOM_XML]);
+    expect((await parseDocx(document)).blocks).toHaveLength(2);
+    expect(await kept(await applyParagraphEdits(document, [{ index: 1, text: 'Length' }]))).toBe(
+      CUSTOM_XML.content,
+    );
+    // a part a reader parses is still scanned: a worksheet with a declaration is refused
+    const declared = xlsx(ONE_CELL, '', [{ ...CUSTOM_XML, name: 'xl/worksheets/sheet2.xml' }]);
+    await expectInvalid(() => parseXlsx(declared), 'unsafe');
+  });
+
+  it('reads local headers a streaming writer wrote, with sizes in a ZIP64 field (n05)', async () => {
+    expect(cellCount(await parseXlsx(streamed(oneSheet(ONE_CELL))))).toBe(1);
+    expect((await parseDocx(streamed(documentParts(PARAGRAPHS)))).blocks).toHaveLength(2);
+    // sizes given in the field must be the directory's
+    const sheet = worksheet(ONE_CELL);
+    const right = Buffer.byteLength(sheet);
+    const parts = oneSheet(ONE_CELL).map((part) =>
+      part.name === 'xl/worksheets/sheet1.xml'
+        ? { ...part, streamedZip64: { sizes: [right + 1, 0] as [number, number] } }
+        : part,
+    );
+    await expectInvalid(() => parseXlsx(buildZip(parts)), 'damaged');
+  });
+
+  it('reads a Unicode Path field that spells the name as the header does, as JSZip writes it (n05b)', async () => {
+    const zip = await JSZip.loadAsync(buildZip([...oneSheet(ONE_CELL), media('xl')]));
+    const rewritten = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    // JSZip wrote the field: the name is in each header twice, as its name and in the field
+    const name = Buffer.from('xl/media/Größe.png', 'utf8');
+    let copies = 0;
+    for (let at = rewritten.indexOf(name); at >= 0; at = rewritten.indexOf(name, at + 1)) copies++;
+    expect(copies).toBe(4);
+    // a field that spells another name is still refused
+    const other = Buffer.from(
+      rewritten.toString('latin1').replace(/(up.{7}xl\/media\/Gr)/s, (m) => m.replace('Gr', 'Xr')),
+      'latin1',
+    );
+    await expectInvalid(() => parseXlsx(other), 'unsafe');
+    expect(cellCount(await parseXlsx(rewritten))).toBe(1);
+  });
+
+  it('accepts what every writer writes from an accepted file, names that are not ASCII included (n05b)', async () => {
+    const book = buildZip([...oneSheet(ONE_CELL), media('xl'), CUSTOM_XML]);
+    const branch = buildZip([
+      ...oneSheet('<sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData>'),
+      media('xl'),
+    ]);
+    const grown = buildZip([
+      ...workbookParts([worksheet(ONE_CELL), worksheet(ONE_CELL)]),
+      media('xl'),
+    ]);
+    const merge = async (main: Buffer, draft: Buffer): Promise<Buffer> => {
+      const [b, m, d] = await Promise.all(
+        [book, main, draft].map((file) => xlsxEngine.parse(file)),
+      );
+      return (await xlsxEngine.merge(b, m, d, {}).write({ base: book, main, branch: draft }))
+        .buffer;
+    };
+    const workbooks: Array<[string, Buffer]> = [
+      [
+        'applyEdits',
+        await applyEdits(book, [{ kind: 'set', sheet: 'S1', addr: 'B1', input: '3' }]),
+      ],
+      [
+        'applyEdits, a row inserted',
+        await applyEdits(book, [{ kind: 'insertRow', sheet: 'S1', row: 1 }]),
+      ],
+      ['recalcXlsx', await recalcXlsx(book)],
+      ['stampPackage', await stampPackage(book, STAMP)],
+      ['merge, patched', await merge(book, branch)],
+      ['merge, rebuilt', await merge(book, grown)],
+    ];
+    for (const [writer, file] of workbooks) {
+      await expect(parseXlsx(file), writer).resolves.toBeTruthy();
+    }
+    const document = buildZip([...documentParts(PARAGRAPHS), media('word'), CUSTOM_XML]);
+    const draft = await applyParagraphEdits(document, [{ index: 0, text: 'Rent is due weekly.' }]);
+    const [b, m, d] = await Promise.all(
+      [document, document, draft].map((file) => docxEngine.parse(file)),
+    );
+    const documents: Array<[string, Buffer]> = [
+      ['applyParagraphEdits', draft],
+      ['redlineDocx', await redlineDocx(document, draft, 'Größe', new Date('2026-12-10'))],
+      ['stampPackage', await stampPackage(document, STAMP)],
+      [
+        'merge',
+        (
+          await docxEngine
+            .merge(b, m, d, {})
+            .write({ base: document, main: document, branch: draft })
+        ).buffer,
+      ],
+    ];
+    for (const [writer, file] of documents) {
+      await expect(parseDocx(file), writer).resolves.toBeTruthy();
+      expect((await readStamp(await stampPackage(file, STAMP)))?.stamp.versionId, writer).toBe(2);
+    }
   });
 });

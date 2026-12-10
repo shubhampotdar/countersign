@@ -261,6 +261,8 @@ describe('files that are not what they claim', () => {
     const zip64 = buildZip([part('a.xml')]);
     zip64.writeUInt16LE(0xffff, endRecordOffset(zip64) + 10);
     await expectInvalid(() => parseXlsx(zip64), 'unsupported');
+    // it tells the person what to do: Excel or Word writes the file without ZIP64
+    await expect(parseXlsx(zip64)).rejects.toThrow(/save it, and upload the saved copy/);
   });
 
   it('wraps what the workbook reader cannot read in a plain message', async () => {

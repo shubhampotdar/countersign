@@ -1,15 +1,25 @@
 /** The document engine: Word files (.docx) behind the common FileEngine contract. */
 import { docxChecks } from '../checks/docx-checks';
+import { lastPair } from '../common/last-pair';
 import { limitsOf } from '../common/limits';
 import type { FileEngine } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
 import { mergeDocs } from './merge';
-import { parseDocx } from './parse';
+import { parseDocx, type DocModel } from './parse';
+import { oneAtATime } from '../common/one-at-a-time';
 import { selfCheckDocx } from './selfcheck';
 import { writeMergedDocx } from './write';
 
 /** How much of a paragraph an anchor keeps to show when it can no longer be followed. */
 const EXCERPT_LENGTH = 80;
+
+/** Where each paragraph of one version went in another (null: deleted), kept for the next anchor on the same pair. */
+const blockMapOf = lastPair(
+  (from: DocModel, to: DocModel) =>
+    new Map(
+      alignBlocks(from, to).flatMap((pair) => (pair.a === null ? [] : [[pair.a, pair.b] as const])),
+    ),
+);
 
 export const docxEngine: FileEngine<'docx'> = {
   kind: 'docx',
@@ -24,23 +34,26 @@ export const docxEngine: FileEngine<'docx'> = {
       conflicts: result.conflicts,
       unresolved: result.unresolved,
       stats: result.stats,
-      write: async (sources, options) => ({
-        buffer: await writeMergedDocx(result.origins, sources, limitsOf(options)),
-        writer: 'patch',
-        notices: [],
-      }),
+      write: (sources, options) =>
+        oneAtATime(async () => ({
+          buffer: await writeMergedDocx(result.origins, sources, limitsOf(options)),
+          writer: 'patch',
+          // the merge's own simplifications, as the contract asks
+          notices: result.notices ?? [],
+        })),
       selfCheck: (written) => selfCheckDocx(base, main, branch, written, result.conflicts),
+      ...(result.notices ? { notices: result.notices } : {}),
     };
   },
   checks: docxChecks,
   mapAnchor(from, to, anchor) {
     if (anchor.block === undefined) return anchor;
-    const pair = alignBlocks(from, to).find((p) => p.a === anchor.block);
-    if (!pair || pair.b === null) return null;
-    const target = to.blocks[pair.b];
+    const block = blockMapOf(from, to).get(anchor.block);
+    if (block === undefined || block === null) return null;
+    const target = to.blocks[block];
     return {
       ...anchor,
-      block: pair.b,
+      block,
       excerpt: normText(target?.text ?? '').slice(0, EXCERPT_LENGTH),
     };
   },

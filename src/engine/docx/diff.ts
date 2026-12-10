@@ -2,9 +2,15 @@
  * Document diff: align paragraphs (exact text first, then by word similarity),
  * then a word-level diff inside paragraphs that changed. Output is what a
  * redline view needs: per block, equal/inserted/deleted word segments.
+ *
+ * Three steps could cost the square of what a document holds: pairing
+ * paragraphs in the gaps between identical ones, finding moved paragraphs
+ * among the deleted and inserted ones, and diffing the words of a changed
+ * paragraph. Each draws on the comparison's work budget (`DocWork`); past it
+ * the result is coarser, and `DocDiff.notices` says how.
  */
 import { diffArrays } from 'diff';
-import { alignSequences, bagSimilarity, type AlignPair } from '../common/align';
+import { AlignBudget, alignSequences, sortedBagSimilarity, type AlignPair } from '../common/align';
 import { plural } from '../common/text';
 import type { DocBlock, DocModel } from './parse';
 
@@ -44,6 +50,11 @@ export interface DocDiff {
     wordsRemoved: number;
   };
   summary: string;
+  /**
+   * What the diff simplified because the work it would take was over budget,
+   * one plain sentence each; absent when nothing was.
+   */
+  notices?: string[];
 }
 
 type DocCounts = DocDiff['counts'];
@@ -64,6 +75,74 @@ const MOVE_SIMILARITY = 0.6;
 
 /** A section label is the heading's first characters. */
 const SECTION_LABEL_LENGTH = 60;
+
+/**
+ * Work one comparison may spend looking for moved paragraphs that were also
+ * reworded: one unit per word compared or per paragraph looked up. About
+ * 0.5 s on an Apple M3 Pro; see `benchmarks/engine/cases/diffs.ts`
+ * (diffDocs-moves). Moves of unchanged paragraphs are found without it.
+ */
+export const MOVE_BUDGET = 150_000_000;
+
+/**
+ * Word comparisons one comparison may spend diffing the words of changed
+ * paragraphs (between the words they start and end with alike). About 1 s
+ * on an Apple M3 Pro; see `benchmarks/engine/cases/diffs.ts` (diffDocs-words).
+ */
+export const WORD_DIFF_BUDGET = 15_000_000;
+
+/**
+ * Largest number of word changes followed in one paragraph. The search keeps
+ * a path per change made, so this bounds its memory as well as its time.
+ */
+const MAX_WORD_EDITS = 4_000;
+
+/**
+ * Word changes (inserted or deleted stretches) one comparison may show. Each
+ * is an object here and several XML elements in a redline, so this bounds
+ * the memory of the result: past it, a paragraph is one replaced passage.
+ */
+export const MAX_WORD_CHANGES = 1_000_000;
+
+/**
+ * The work one comparison of documents (a diff, a merge, a redline) may still
+ * spend, and what it had to simplify. Shared by every step of the comparison,
+ * so a document of many paragraphs cannot multiply it.
+ */
+export class DocWork {
+  /** for aligning paragraphs */
+  readonly align = new AlignBudget();
+  /** for finding moved and reworded paragraphs */
+  moves = MOVE_BUDGET;
+  /** for diffing words */
+  words = WORD_DIFF_BUDGET;
+  /** word changes still to show */
+  changes = MAX_WORD_CHANGES;
+  /** some deleted and inserted paragraphs were not compared for moves */
+  movesCut = false;
+  /** changed paragraphs shown as one replaced passage rather than word by word */
+  replacedWhole = 0;
+
+  /** One sentence for each simplification made, for a reader of the result: a comparison's, or a merge's. */
+  notices(of: 'comparison' | 'merge' = 'comparison'): string[] {
+    const notices: string[] = [];
+    if (this.align.coarseGaps)
+      notices.push(
+        of === 'merge'
+          ? 'Some paragraphs were lined up by position rather than by wording, because comparing them all would take too long, so the merge may have paired paragraphs that do not belong together. Check the merged document.'
+          : 'Some paragraphs were matched by position rather than by wording, because comparing them all would take too long, so a change listed there may compare two paragraphs that do not belong together.',
+      );
+    if (this.movesCut)
+      notices.push(
+        'Not every deleted paragraph was compared with every inserted one to find moved paragraphs, because there were too many to compare, so a moved paragraph may be shown as deleted in one place and inserted in another.',
+      );
+    if (this.replacedWhole)
+      notices.push(
+        `${plural(this.replacedWhole, 'changed paragraph')} ${this.replacedWhole === 1 ? 'is' : 'are'} shown as one replaced passage rather than word by word, because comparing their words would take too long.`,
+      );
+    return notices;
+  }
+}
 
 /** Text with runs of whitespace collapsed to one space and the ends trimmed. */
 export function normText(text: string): string {
@@ -87,23 +166,53 @@ function blockSignature(block: DocBlock): string {
   return `${block.kind}|${block.style ?? ''}|${normText(block.text)}`;
 }
 
+/**
+ * Each paragraph's words as a bag for `sortedBagSimilarity`: a number per
+ * word (the same for the same word in either document), sorted. Words are
+ * split once per comparison, not once per pair of paragraphs compared.
+ */
+interface WordBags {
+  a: Int32Array[];
+  b: Int32Array[];
+}
+
+function wordBags(a: DocModel, b: DocModel): WordBags {
+  const ids = new Map<string, number>();
+  const bag = (block: DocBlock): Int32Array => {
+    const list = words(block.text);
+    const out = new Int32Array(list.length);
+    for (let k = 0; k < list.length; k++) {
+      let id = ids.get(list[k]);
+      if (id === undefined) {
+        id = ids.size;
+        ids.set(list[k], id);
+      }
+      out[k] = id;
+    }
+    return out.toSorted();
+  };
+  return { a: a.blocks.map(bag), b: b.blocks.map(bag) };
+}
+
 /** A deleted or inserted block, its index in the diff, and the paragraph it holds. */
 interface MoveCandidate {
   index: number;
   paragraph: DocBlock;
+  bag: Int32Array;
 }
 
 function moveCandidates(
   blocks: BlockDiff[],
   status: 'deleted' | 'inserted',
   model: DocModel,
+  bags: Int32Array[],
 ): MoveCandidate[] {
   const out: MoveCandidate[] = [];
   blocks.forEach((block, index) => {
     const position = status === 'deleted' ? block.oldIndex : block.newIndex;
     if (block.status !== status || position === null) return;
-    const paragraph = model.blocks[position];
-    if (words(paragraph.text).length >= MOVE_MIN_WORDS) out.push({ index, paragraph });
+    if (bags[position].length >= MOVE_MIN_WORDS)
+      out.push({ index, paragraph: model.blocks[position], bag: bags[position] });
   });
   return out;
 }
@@ -115,33 +224,252 @@ function addWordCounts(counts: DocCounts, segments: Segment[]): void {
   }
 }
 
-/** Pair deleted and inserted paragraphs that are the same paragraph in a new place. */
-function detectMoves(blocks: BlockDiff[], a: DocModel, b: DocModel, counts: DocCounts): void {
-  const deleted = moveCandidates(blocks, 'deleted', a);
-  const inserted = moveCandidates(blocks, 'inserted', b);
-  const pairs: Array<{ from: MoveCandidate; to: MoveCandidate; similarity: number }> = [];
-  for (const from of deleted) {
-    for (const to of inserted) {
-      if (from.paragraph.kind !== to.paragraph.kind) continue;
-      const similarity =
-        normText(from.paragraph.text) === normText(to.paragraph.text)
-          ? 1
-          : bagSimilarity(words(from.paragraph.text), words(to.paragraph.text));
-      if (similarity >= MOVE_SIMILARITY) pairs.push({ from, to, similarity });
-    }
+/** A deleted and an inserted paragraph found alike enough to be one moved. */
+interface MovePair {
+  from: MoveCandidate;
+  to: MoveCandidate;
+  similarity: number;
+}
+
+/**
+ * Deleted and inserted paragraphs with the same kind and the same text
+ * (whitespace aside): each deleted one takes the first such inserted one not
+ * taken yet. Hashing the text finds them however many there are.
+ */
+function exactMoves(deleted: MoveCandidate[], inserted: MoveCandidate[]): MovePair[] {
+  const byText = new Map<string, { list: MoveCandidate[]; next: number }>();
+  for (const to of inserted) {
+    const key = `${to.paragraph.kind}|${normText(to.paragraph.text)}`;
+    const entry = byText.get(key);
+    if (entry) entry.list.push(to);
+    else byText.set(key, { list: [to], next: 0 });
   }
-  pairs.sort((p, q) => q.similarity - p.similarity);
-  const used = new Set<number>();
-  for (const { from, to, similarity } of pairs) {
-    if (used.has(from.index) || used.has(to.index)) continue;
-    used.add(from.index);
-    used.add(to.index);
+  const pairs: MovePair[] = [];
+  for (const from of deleted) {
+    const entry = byText.get(`${from.paragraph.kind}|${normText(from.paragraph.text)}`);
+    if (entry && entry.next < entry.list.length)
+      pairs.push({ from, to: entry.list[entry.next++], similarity: 1 });
+  }
+  return pairs;
+}
+
+/**
+ * Each bag as a set for the prefix filter: the k-th occurrence of a word is
+ * its own element, so the multiset similarity of two bags is the set
+ * similarity of these (shared elements over all of them). Elements are
+ * numbered rarest first, so a bag's first elements are its most telling.
+ */
+function rarestFirst(candidates: MoveCandidate[]): Int32Array[] {
+  const occurrence = new Map<string, number>();
+  const sets = candidates.map((candidate) => {
+    const set = new Int32Array(candidate.bag.length);
+    for (let k = 0; k < candidate.bag.length; k++) {
+      // the bag is sorted, so equal words are adjacent
+      const nth = k > 0 && candidate.bag[k - 1] === candidate.bag[k] ? set[k - 1] + 1 : 0;
+      set[k] = nth;
+    }
+    return set.map((nth, k) => {
+      const key = `${candidate.bag[k]}:${nth}`;
+      let id = occurrence.get(key);
+      if (id === undefined) {
+        id = occurrence.size;
+        occurrence.set(key, id);
+      }
+      return id;
+    });
+  });
+  const frequency = new Int32Array(occurrence.size);
+  for (const set of sets) for (const id of set) frequency[id]++;
+  const order = Array.from({ length: occurrence.size }, (_, id) => id);
+  order.sort((x, y) => frequency[x] - frequency[y] || x - y);
+  const rank = new Int32Array(occurrence.size);
+  order.forEach((id, r) => {
+    rank[id] = r;
+  });
+  return sets.map((set) => set.map((id) => rank[id]).toSorted());
+}
+
+/** How many of a set's first elements two sets at least MOVE_SIMILARITY alike must share one of. */
+function prefixLength(size: number): number {
+  // one element more than the bound, against rounding
+  return Math.min(size, size - Math.ceil(MOVE_SIMILARITY * size) + 2);
+}
+
+/**
+ * Moved paragraphs whose wording changed: every deleted and inserted
+ * paragraph at least MOVE_SIMILARITY alike, paired most alike first (ties in
+ * document order), each paragraph at most once.
+ *
+ * Only pairs that share one of their rarest words are compared: two sets
+ * that share none of the first `prefixLength` elements of either cannot be
+ * alike enough. The comparisons draw on `work.moves`, shared out evenly
+ * among the deleted paragraphs; each starts with the inserted paragraphs at
+ * about its own place in the document. A deleted paragraph that used up its
+ * share before comparing every candidate sets `work.movesCut`, and what it
+ * was not compared with may stay deleted and inserted.
+ */
+/**
+ * Pairs of a deleted and an inserted paragraph found alike, in typed arrays:
+ * the move budget pays for millions of them, and an object a pair, or a
+ * sort of them by a comparison function, takes several times the memory.
+ * Each pair's similarity is kept as a level: a number for each different
+ * value, of which there are few (ratios of word counts).
+ */
+class AlikePairs {
+  from = new Int32Array(1024);
+  to = new Int32Array(1024);
+  level = new Int32Array(1024);
+  readonly levels: number[] = [];
+  private readonly levelOf = new Map<number, number>();
+  length = 0;
+
+  push(f: number, t: number, similarity: number): void {
+    let level = this.levelOf.get(similarity);
+    if (level === undefined) {
+      level = this.levels.length;
+      this.levels.push(similarity);
+      this.levelOf.set(similarity, level);
+    }
+    if (this.length === this.from.length) {
+      const size = this.length * 2;
+      const from = new Int32Array(size);
+      const to = new Int32Array(size);
+      const levels = new Int32Array(size);
+      from.set(this.from);
+      to.set(this.to);
+      levels.set(this.level);
+      [this.from, this.to, this.level] = [from, to, levels];
+    }
+    this.from[this.length] = f;
+    this.to[this.length] = t;
+    this.level[this.length] = level;
+    this.length++;
+  }
+
+  /** The pairs' places, most alike first, then in document order. */
+  order(): Uint32Array {
+    const { from, to, level, levels } = this;
+    const ranked = levels.map((_, l) => l);
+    ranked.sort((x, y) => levels[y] - levels[x]);
+    const rank = new Int32Array(levels.length);
+    ranked.forEach((l, r) => {
+      rank[l] = r;
+    });
+    // by level, most alike first, keeping the order found in each: by deleted paragraph
+    const start = new Int32Array(levels.length + 1);
+    for (let k = 0; k < this.length; k++) start[rank[level[k]] + 1]++;
+    for (let r = 0; r < levels.length; r++) start[r + 1] += start[r];
+    const order = new Uint32Array(this.length);
+    for (let k = 0; k < this.length; k++) order[start[rank[level[k]]]++] = k;
+    // then, for one deleted paragraph at one level, the inserted ones in document order
+    for (let g = 0; g < order.length;) {
+      let h = g + 1;
+      while (
+        h < order.length &&
+        level[order[h]] === level[order[g]] &&
+        from[order[h]] === from[order[g]]
+      )
+        h++;
+      if (h - g > 1) order.subarray(g, h).sort((x, y) => to[x] - to[y]);
+      g = h;
+    }
+    return order;
+  }
+}
+
+function similarMoves(
+  deleted: MoveCandidate[],
+  inserted: MoveCandidate[],
+  work: DocWork,
+): MovePair[] {
+  if (!deleted.length || !inserted.length) return [];
+  const sets = rarestFirst([...deleted, ...inserted]);
+  const fromSets = sets.slice(0, deleted.length);
+  const toSets = sets.slice(deleted.length);
+  // inserted paragraphs by the first elements of their sets, in document order
+  const postings = new Map<number, number[]>();
+  toSets.forEach((set, t) => {
+    for (let k = 0; k < prefixLength(set.length); k++) {
+      const list = postings.get(set[k]);
+      if (list) list.push(t);
+      else postings.set(set[k], [t]);
+    }
+  });
+  const found = new AlikePairs();
+  const seen = new Int32Array(inserted.length).fill(-1);
+  for (let f = 0; f < deleted.length; f++) {
+    const share = Math.floor(Math.max(work.moves, 0) / (deleted.length - f));
+    let spent = 0;
+    const set = fromSets[f];
+    const kind = deleted[f].paragraph.kind;
+    scan: for (let k = 0; k < prefixLength(set.length); k++) {
+      const list = postings.get(set[k]);
+      if (!list) continue;
+      // from the inserted paragraphs at about the same place in the document, round to the start
+      const first = Math.floor((f / deleted.length) * list.length);
+      for (let step = 0; step < list.length; step++) {
+        if (spent >= share) {
+          work.movesCut = true;
+          break scan;
+        }
+        const t = list[(first + step) % list.length];
+        spent++;
+        if (seen[t] === f) continue;
+        seen[t] = f;
+        const other = toSets[t];
+        if (inserted[t].paragraph.kind !== kind) continue;
+        if (
+          Math.min(set.length, other.length) <
+          MOVE_SIMILARITY * Math.max(set.length, other.length)
+        )
+          continue;
+        spent += set.length + other.length;
+        const similarity = sortedBagSimilarity(set, other);
+        if (similarity >= MOVE_SIMILARITY) found.push(f, t, similarity);
+      }
+    }
+    work.moves -= spent;
+  }
+  const takenFrom = new Uint8Array(deleted.length);
+  const takenTo = new Uint8Array(inserted.length);
+  const pairs: MovePair[] = [];
+  for (const k of found.order()) {
+    const f = found.from[k];
+    const t = found.to[k];
+    if (takenFrom[f] || takenTo[t]) continue;
+    takenFrom[f] = 1;
+    takenTo[t] = 1;
+    pairs.push({ from: deleted[f], to: inserted[t], similarity: found.levels[found.level[k]] });
+  }
+  return pairs;
+}
+
+/** Pair deleted and inserted paragraphs that are the same paragraph in a new place. */
+function detectMoves(
+  blocks: BlockDiff[],
+  a: DocModel,
+  b: DocModel,
+  bags: WordBags,
+  counts: DocCounts,
+  work: DocWork,
+): void {
+  const deleted = moveCandidates(blocks, 'deleted', a, bags.a);
+  const inserted = moveCandidates(blocks, 'inserted', b, bags.b);
+  const exact = exactMoves(deleted, inserted);
+  const paired = new Set<number>();
+  for (const { from, to } of exact) paired.add(from.index).add(to.index);
+  const similar = similarMoves(
+    deleted.filter((from) => !paired.has(from.index)),
+    inserted.filter((to) => !paired.has(to.index)),
+    work,
+  );
+  for (const { from, to, similarity } of [...exact, ...similar]) {
     const oldText = from.paragraph.text;
     const newText = to.paragraph.text;
     const edited = similarity < 1 || oldText !== newText;
     blocks[from.index].move = { to: to.index, edited };
     blocks[to.index].move = { from: from.index, edited };
-    if (edited) blocks[to.index].segments = wordSegments(oldText, newText);
+    if (edited) blocks[to.index].segments = wordSegments(oldText, newText, work);
     counts.moved++;
     counts.inserted--;
     counts.deleted--;
@@ -151,16 +479,26 @@ function detectMoves(blocks: BlockDiff[], a: DocModel, b: DocModel, counts: DocC
   }
 }
 
-/** Align the paragraphs of two versions: identical paragraphs first, then the gaps by word similarity. */
-export function alignBlocks(a: DocModel, b: DocModel): AlignPair[] {
-  const wordsA = a.blocks.map((block) => words(block.text));
-  const wordsB = b.blocks.map((block) => words(block.text));
+/** Align paragraphs with word bags already made, drawing on `budget`. */
+function alignWithBags(a: DocModel, b: DocModel, bags: WordBags, budget: AlignBudget): AlignPair[] {
   return alignSequences(a.blocks.map(blockSignature), b.blocks.map(blockSignature), {
     similarity: (i, j) =>
-      a.blocks[i].kind !== b.blocks[j].kind ? 0 : bagSimilarity(wordsA[i], wordsB[j]),
+      a.blocks[i].kind !== b.blocks[j].kind ? 0 : sortedBagSimilarity(bags.a[i], bags.b[j]),
+    weightA: (i) => bags.a[i].length,
+    weightB: (j) => bags.b[j].length,
+    budget,
     threshold: PARAGRAPH_THRESHOLD,
     equalGapThreshold: PARAGRAPH_EQUAL_GAP_THRESHOLD,
   });
+}
+
+/**
+ * Align the paragraphs of two versions: identical paragraphs first, then the
+ * gaps by word similarity. `work` is the comparison's budget, when it has
+ * one; a fresh budget otherwise.
+ */
+export function alignBlocks(a: DocModel, b: DocModel, work: DocWork = new DocWork()): AlignPair[] {
+  return alignWithBags(a, b, wordBags(a, b), work.align);
 }
 
 /** Words and the whitespace between them, as separate tokens. */
@@ -174,24 +512,109 @@ function segmentOp(part: { added?: boolean; removed?: boolean }): Segment['op'] 
   return 'eq';
 }
 
+/** Thrown by the word comparison when the budget is spent, to stop the search. */
+const SPENT = Symbol('word diff budget spent');
+
+type Part = { value: string[]; added?: boolean; removed?: boolean };
+
+/**
+ * The word changes from `before` to `after`, or undefined when finding them
+ * would compare more words than `allowed` or make more than MAX_WORD_EDITS
+ * changes. Returns how many comparisons it made either way.
+ */
+function boundedDiff(
+  before: string[],
+  after: string[],
+  allowed: number,
+): { parts: Part[] | undefined; spent: number } {
+  let spent = 0;
+  try {
+    const parts = diffArrays(before, after, {
+      maxEditLength: MAX_WORD_EDITS,
+      comparator: (left: string, right: string) => {
+        if (++spent > allowed) throw SPENT;
+        return left === right;
+      },
+    });
+    return { parts, spent };
+  } catch (error) {
+    if (error !== SPENT) throw error;
+    return { parts: undefined, spent };
+  }
+}
+
 /**
  * Word-level redline. Tokens are whole whitespace-delimited words (punctuation
  * stays attached), so “(3%)” -> “(3.5%)” reads as one replaced word, the way a
  * lawyer would mark it up, rather than an inserted “.5”.
+ *
+ * The words both versions start and end with are equal; the stretch between
+ * is diffed, drawing comparisons and changes from `work` (the comparison's
+ * budget, or a fresh one). When it would run past either, the stretch is
+ * shown as one replaced passage.
  */
-export function wordSegments(before: string, after: string): Segment[] {
+export function wordSegments(
+  before: string,
+  after: string,
+  work: DocWork = new DocWork(),
+): Segment[] {
+  const tokensBefore = tokens(before);
+  const tokensAfter = tokens(after);
+  let start = 0;
+  while (
+    start < tokensBefore.length &&
+    start < tokensAfter.length &&
+    tokensBefore[start] === tokensAfter[start]
+  )
+    start++;
+  let endBefore = tokensBefore.length;
+  let endAfter = tokensAfter.length;
+  while (
+    endBefore > start &&
+    endAfter > start &&
+    tokensBefore[endBefore - 1] === tokensAfter[endAfter - 1]
+  ) {
+    endBefore--;
+    endAfter--;
+  }
+  const removed = tokensBefore.slice(start, endBefore);
+  const added = tokensAfter.slice(start, endAfter);
+  let parts: Part[] | undefined;
+  if (!removed.length || !added.length)
+    parts = [
+      { value: removed, removed: true },
+      { value: added, added: true },
+    ];
+  else {
+    const found = boundedDiff(removed, added, work.words);
+    work.words -= Math.min(found.spent, work.words);
+    parts = found.parts;
+    const changes = parts?.filter((part) => part.added || part.removed).length ?? 0;
+    // a replaced passage is two changes, so only more than that can be over
+    if (changes > 2 && changes > work.changes) parts = undefined;
+    if (!parts) {
+      work.replacedWhole++;
+      parts = [
+        { value: removed, removed: true },
+        { value: added, added: true },
+      ];
+    }
+  }
   const out: Segment[] = [];
-  for (const part of diffArrays(tokens(before), tokens(after))) {
-    const op = segmentOp(part);
-    const text = part.value.join('');
+  const add = (op: Segment['op'], text: string): void => {
+    if (!text) return;
     const last = out.at(-1);
     if (last && last.op === op) last.text += text;
     else out.push({ op, text });
-  }
+  };
+  add('eq', tokensBefore.slice(0, start).join(''));
+  for (const part of parts) add(segmentOp(part), part.value.join(''));
+  add('eq', tokensBefore.slice(endBefore).join(''));
   // show deletions before insertions within a replaced run
   for (let i = 0; i + 1 < out.length; i++) {
     if (out[i].op === 'ins' && out[i + 1].op === 'del') [out[i], out[i + 1]] = [out[i + 1], out[i]];
   }
+  for (const segment of out) if (segment.op !== 'eq') work.changes--;
   return out;
 }
 
@@ -206,6 +629,8 @@ export function sectionLabels(model: DocModel): (string | undefined)[] {
 }
 
 export function diffDocs(a: DocModel, b: DocModel): DocDiff {
+  const work = new DocWork();
+  const bags = wordBags(a, b);
   const sectionsA = sectionLabels(a);
   const sectionsB = sectionLabels(b);
   const counts: DocCounts = {
@@ -216,7 +641,7 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
     wordsAdded: 0,
     wordsRemoved: 0,
   };
-  const blocks = alignBlocks(a, b).map((pair): BlockDiff => {
+  const blocks = alignWithBags(a, b, bags, work.align).map((pair): BlockDiff => {
     if (pair.a === null) {
       const text = b.blocks[pair.b].text;
       if (normText(text)) {
@@ -258,7 +683,7 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
       };
     }
     counts.modified++;
-    const segments = wordSegments(before.text, after.text);
+    const segments = wordSegments(before.text, after.text, work);
     addWordCounts(counts, segments);
     return {
       status: 'modified',
@@ -269,8 +694,11 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
       section: sectionsB[pair.b],
     };
   });
-  detectMoves(blocks, a, b, counts);
-  return { blocks, counts, summary: summarizeDoc(counts) };
+  detectMoves(blocks, a, b, bags, counts, work);
+  const diff: DocDiff = { blocks, counts, summary: summarizeDoc(counts) };
+  const notices = work.notices();
+  if (notices.length) diff.notices = notices;
+  return diff;
 }
 
 /** One line for a change list header, e.g. "2 paragraphs changed, 1 added (+14 / −3 words)". */

@@ -288,6 +288,14 @@ describe('lossless writer', () => {
     rr.cells[cellKey(2, 2)].value = 11000;
     const check = selfCheckXlsx(baseModel, mainModel, branchModel, bad, r.conflicts);
     expect(check.ok).toBe(false);
+    // the merge's own diffs, handed to the check so it does not build them again, change nothing
+    for (const merged of [good, bad])
+      expect(
+        selfCheckXlsx(baseModel, mainModel, branchModel, merged, r.conflicts, {
+          baseToMain: r.diffMain,
+          baseToDraft: r.diffBranch,
+        }),
+      ).toEqual(selfCheckXlsx(baseModel, mainModel, branchModel, merged, r.conflicts));
     expect(
       check.residue.some((x) => x.includes('Rent Roll!C3') && x.includes('did not arrive')),
     ).toBe(true);

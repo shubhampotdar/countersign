@@ -21,7 +21,7 @@ import type JSZip from 'jszip';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
-import { escapeXml } from '../common/xml';
+import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
 import { toA1 } from './a1';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
 import {
@@ -33,27 +33,30 @@ import {
   resolveTarget,
   type XlsxPackage,
 } from './package';
-import { axisMapFromOrigins, isIdentityAxis, type MergePlan, type PlanSheet } from './plan';
+import {
+  axisMapFromOrigins,
+  isIdentityAxis,
+  mergedIndex,
+  type MergePlan,
+  type PlanSheet,
+} from './plan';
 import {
   cellXml,
-  findSheetData,
   formulaInfo,
-  parseSheetData,
-  replaceSheetData,
   rowAttributes,
   rowXml,
   setAttribute,
   styleIndexAt,
   styleIndexOf,
-  updateDimension,
+  WorksheetText,
   type XmlCell,
   type XmlRow,
 } from './sheet-xml';
 import {
+  sheetRangeSplices,
   shiftChartFormulas,
   shiftDefinedNames,
   shiftDrawingAnchors,
-  shiftSheetRanges,
   type ShiftRefs,
 } from './shift-refs';
 import { StyleImporter } from './styles';
@@ -97,14 +100,22 @@ export interface PatchInput {
  * Worksheet features whose stored addresses this writer does not shift: a
  * sheet whose rows moved and that has one of them is left to the rebuild.
  */
-const UNSHIFTED_FEATURES: Array<[needle: string, what: string]> = [
-  ['<tableParts', 'Excel tables'],
-  ['<legacyDrawing', 'cell comments'],
-  ['x14:conditionalFormatting', 'extended conditional formats'],
-  ['x14:dataValidation', 'extended data validation'],
-  ['sparkline', 'sparklines'],
-  ['<oleObjects', 'embedded objects'],
-  ['<controls', 'form controls'],
+const UNSHIFTED_FEATURES: Array<[element: string, what: string]> = [
+  ['*:tableParts', 'Excel tables'],
+  ['*:legacyDrawing', 'cell comments'],
+  ['*:sparklineGroups', 'sparklines'],
+  ['*:oleObjects', 'embedded objects'],
+  ['*:controls', 'form controls'],
+];
+
+/**
+ * Elements this writer shifts only in the main namespace, unprefixed: in an
+ * extension (`x14:conditionalFormatting`...) their addresses are elsewhere.
+ */
+const EXTENDED_FEATURES: Array<[element: string, what: string]> = [
+  ['*:conditionalFormatting', 'extended conditional formats'],
+  ['*:dataValidations', 'extended data validation'],
+  ['*:dataValidation', 'extended data validation'],
 ];
 
 const PIVOT_CACHE_PART = /pivotCacheDefinition\d*\.xml$/;
@@ -113,9 +124,6 @@ const CALC_CHAIN_PART = /calcChain\.xml$/;
 
 /** Style table of a package. */
 const STYLES_PART = 'xl/styles.xml';
-
-/** Compression of the written package: zlib's default, a balance of size and time. */
-const DEFLATE_LEVEL = 6;
 
 function refuse(reason: string): PatchRefusal {
   return { ok: false, reason };
@@ -147,6 +155,7 @@ class DraftStyles {
     readonly pkg: XlsxPackage | null,
     private readonly sameTable: boolean,
     readonly importer: StyleImporter | null,
+    private readonly maxDepth = 0,
   ) {}
 
   static async open(
@@ -156,12 +165,17 @@ class DraftStyles {
   ): Promise<DraftStyles> {
     const pkg = branch ? await openPackage(branch, limits) : null;
     if (!pkg) return new DraftStyles(null, false, null);
+    const depth = limits.depth;
     const mainStyles = await mainZip.file(STYLES_PART)?.async('nodebuffer');
     const branchStyles = await pkg.zip.file(STYLES_PART)?.async('nodebuffer');
-    if (!mainStyles || !branchStyles) return new DraftStyles(pkg, false, null);
-    if (mainStyles.equals(branchStyles)) return new DraftStyles(pkg, true, null);
-    const importer = new StyleImporter(mainStyles.toString('utf8'), branchStyles.toString('utf8'));
-    return new DraftStyles(pkg, false, importer);
+    if (!mainStyles || !branchStyles) return new DraftStyles(pkg, false, null, depth);
+    if (mainStyles.equals(branchStyles)) return new DraftStyles(pkg, true, null, depth);
+    const importer = new StyleImporter(
+      mainStyles.toString('utf8'),
+      branchStyles.toString('utf8'),
+      limits.depth,
+    );
+    return new DraftStyles(pkg, false, importer, depth);
   }
 
   /** The draft's cells of one sheet by key, when their styles can be copied at all. */
@@ -169,8 +183,8 @@ class DraftStyles {
     const cells = new Map<string, XmlCell>();
     const path = this.pkg && sheetName ? this.pkg.sheetPaths.get(sheetName) : undefined;
     if (!this.pkg || !path || !(this.sameTable || this.importer)) return cells;
-    const span = findSheetData(await partText(this.pkg.zip, path));
-    for (const row of (span ? parseSheetData(span.inner) : null) ?? [])
+    const sheet = new WorksheetText(await partText(this.pkg.zip, path), this.maxDepth);
+    for (const row of sheet.rows() ?? [])
       for (const cell of row.cells) cells.set(cellKey(cell.r, cell.c), cell);
     return cells;
   }
@@ -300,9 +314,13 @@ function patchCells(sheet: SheetPatch): string | null | PatchRefusal {
       continue;
     }
     const cells = new Map<number, string>();
-    for (const cell of row?.cells ?? []) cells.set(cell.c, cell.raw);
+    const existingAt = new Map<number, XmlCell>();
+    for (const cell of row?.cells ?? []) {
+      cells.set(cell.c, cell.raw);
+      existingAt.set(cell.c, cell);
+    }
     for (const [c, { cell, styleAttr }] of wantedHere) {
-      const existing = row?.cells.find((candidate) => candidate.c === c);
+      const existing = existingAt.get(c);
       // the formula changed: dynamic-array metadata no longer applies
       let keep = setAttribute(setAttribute(existing?.attrText ?? '', 'cm', null), 'vm', null);
       if (styleAttr !== undefined) keep = setAttribute(keep, 's', styleAttr);
@@ -328,6 +346,17 @@ function styledColumnsByRow(planSheet: PlanSheet): Map<number, number[]> {
   return columns;
 }
 
+/** The draft's cells by row, for styling the empty cells of rows the draft inserted. */
+function draftCellsByRow(draftCells: Map<string, XmlCell>): Map<number, XmlCell[]> {
+  const rows = new Map<number, XmlCell[]>();
+  for (const cell of draftCells.values()) {
+    const list = rows.get(cell.r);
+    if (list) list.push(cell);
+    else rows.set(cell.r, [cell]);
+  }
+  return rows;
+}
+
 /** The result's columns that hold a cell, by row. */
 function filledColumnsByRow(sheet: SheetModel): Map<number, number[]> {
   const columns = new Map<number, number[]>();
@@ -341,31 +370,35 @@ function filledColumnsByRow(sheet: SheetModel): Map<number, number[]> {
 
 /**
  * Regenerate the <sheetData> of a sheet whose rows moved. Each cell keeps the
- * style index it had in Main; a new row takes its row formatting, and the
- * style of cells with no style source, from the nearest Main row above it.
+ * style index it had in Main. A row the draft inserted keeps the styles of
+ * its cells in the draft, empty ones included; it takes its row formatting,
+ * and the style of any other column, from the nearest Main row above it.
+ * Every step is linear in the rows and the cells, never in the positions.
  */
 function regenerateRows(sheet: SheetPatch): string {
   const { planSheet, result } = sheet;
   const mainRows = new Map(sheet.rows.map((row) => [row.r, row]));
   const styledColumns = styledColumnsByRow(planSheet);
   const filledColumns = filledColumnsByRow(result);
-  const templateRow = (index: number): XmlRow | undefined => {
-    const own = planSheet.rows[index].main;
-    if (own !== undefined) return mainRows.get(own);
-    for (let above = index - 1; above >= 0; above--) {
-      const main = planSheet.rows[above].main;
-      if (main !== undefined) return mainRows.get(main);
-    }
-    return undefined;
-  };
+  const draftRows = draftCellsByRow(sheet.draftCells);
+  const draftColumns = mergedIndex(planSheet.cols, 'branch');
   const out: string[] = [];
+  // the nearest Main row at or above the current one, carried down the sheet
+  let template: XmlRow | undefined;
   planSheet.rows.forEach((origin, index) => {
     const r = index + 1;
-    const template = templateRow(index);
+    if (origin.main !== undefined) template = mainRows.get(origin.main);
     const isNewRow = origin.main === undefined;
     const columns = new Set(filledColumns.get(r) ?? []);
-    if (isNewRow) for (const c of styledColumns.get(r) ?? []) columns.add(c);
-    else for (const cell of template?.cells ?? []) columns.add(cell.c);
+    for (const cell of template?.cells ?? []) columns.add(cell.c);
+    if (isNewRow) {
+      for (const c of styledColumns.get(r) ?? []) columns.add(c);
+      const draftRow = origin.branch === undefined ? undefined : draftRows.get(origin.branch);
+      for (const cell of draftRow ?? []) {
+        const c = cell.c < draftColumns.length ? draftColumns[cell.c] : 0;
+        if (c) columns.add(c);
+      }
+    }
     const cellsOut: string[] = [];
     const ordered = [...columns];
     ordered.sort((x, y) => x - y);
@@ -379,6 +412,14 @@ function regenerateRows(sheet: SheetPatch): string {
         else if (isNewRow && result.cells[key]) sheet.skippedStyles++;
       } else if (isNewRow && styleSource?.side === 'main') {
         style = styleIndexAt(mainRows.get(styleSource.r), styleSource.c);
+      } else if (isNewRow && !styleSource && origin.branch !== undefined) {
+        // an empty cell of a row the draft inserted: its style in the draft's own XML
+        const draftCol = planSheet.cols[c - 1]?.branch;
+        const draftCell =
+          draftCol === undefined
+            ? undefined
+            : sheet.draftCells.get(cellKey(origin.branch, draftCol));
+        if (draftCell) style = sheet.draftStyles.styleIndex(draftCell.attrText) ?? style;
       }
       if (style === undefined && isNewRow && template) style = styleIndexAt(template, c);
       const cell = result.cells[key];
@@ -391,22 +432,55 @@ function regenerateRows(sheet: SheetPatch): string {
   return out.join('');
 }
 
+/** The children of <workbook> that come before <calcPr>, in schema order. */
+const BEFORE_CALC_PR = [
+  'fileVersion',
+  'fileSharing',
+  'workbookPr',
+  'workbookProtection',
+  'bookViews',
+  'sheets',
+  'functionGroups',
+  'externalReferences',
+  'definedNames',
+];
+
 /** Ask Excel to recalculate on open (the cached values of untouched formulas may be stale). */
-function requestFullCalculation(workbookXml: string): string {
-  if (/<calcPr\b/.test(workbookXml)) {
-    return workbookXml.replace(
-      /<calcPr\b([^>]*?)(\/?)>/,
-      (_match, attributes: string, close: string) =>
-        `<calcPr${setAttribute(attributes, 'fullCalcOnLoad', '1')}${close}>`,
-    );
-  }
-  if (/<\/definedNames>/.test(workbookXml))
-    return workbookXml.replace('</definedNames>', '</definedNames><calcPr fullCalcOnLoad="1"/>');
-  return workbookXml.replace('</sheets>', '</sheets><calcPr fullCalcOnLoad="1"/>');
+function requestFullCalculation(workbookXml: string, maxDepth: number): string {
+  const part = new XmlText(workbookXml, ['workbook', 'calcPr', ...BEFORE_CALC_PR], maxDepth);
+  const root = part.root();
+  if (root?.name !== 'workbook') return workbookXml;
+  const calcPr = part.childOf(root, 'calcPr');
+  if (calcPr) return part.spliced([part.setAttribute(calcPr, 'fullCalcOnLoad', '1')]);
+  // a new <calcPr> goes after the last child the schema puts before it
+  const before = root.children.filter(
+    (child) => child.level === root.level + 1 && BEFORE_CALC_PR.includes(child.name),
+  );
+  const text = '<calcPr fullCalcOnLoad="1"/>';
+  const last = before.at(-1);
+  return part.spliced([last ? { from: last.end, to: last.end, text } : part.appendTo(root, text)]);
+}
+
+/** A part with the children of its root that `drop` picks removed. */
+function withoutChildren(
+  xml: string,
+  rootName: string,
+  childName: string,
+  drop: (attributes: Record<string, string>) => boolean,
+  maxDepth: number,
+): string {
+  const part = new XmlText(xml, [rootName, childName], maxDepth);
+  const root = part.root();
+  if (root?.name !== rootName) return xml;
+  const splices: Splice[] = part
+    .childrenOf(root, childName)
+    .filter((child) => drop(part.attributes(child)))
+    .map((child) => ({ from: child.start, to: child.end, text: '' }));
+  return splices.length ? part.spliced(splices) : xml;
 }
 
 /** Remove the calculation chain, which no longer matches the formulas; returns the parts touched. */
-async function dropCalcChain(pkg: XlsxPackage): Promise<string[]> {
+async function dropCalcChain(pkg: XlsxPackage, maxDepth: number): Promise<string[]> {
   const { zip } = pkg;
   const chain = Object.keys(zip.files).find((path) => CALC_CHAIN_PART.test(path));
   if (!chain) return [];
@@ -414,11 +488,27 @@ async function dropCalcChain(pkg: XlsxPackage): Promise<string[]> {
   const contentTypes = await partText(zip, '[Content_Types].xml');
   zip.file(
     '[Content_Types].xml',
-    contentTypes.replace(/<Override\b[^>]*calcChain\.xml"[^>]*\/>/, ''),
+    withoutChildren(
+      contentTypes,
+      'Types',
+      'Override',
+      (override) => resolveTarget('', override.PartName ?? '') === chain,
+      maxDepth,
+    ),
   );
   const relsPath = relsPathFor(pkg.workbookPath);
   const rels = await partText(zip, relsPath);
-  zip.file(relsPath, rels.replace(/<Relationship\b[^>]*calcChain\.xml"[^>]*\/>/, ''));
+  const dir = folderOf(pkg.workbookPath);
+  zip.file(
+    relsPath,
+    withoutChildren(
+      rels,
+      'Relationships',
+      'Relationship',
+      (relationship) => resolveTarget(dir, relationship.Target ?? '') === chain,
+      maxDepth,
+    ),
+  );
   return [chain, '[Content_Types].xml', relsPath];
 }
 
@@ -450,16 +540,24 @@ async function restructureRefusal(
   pkg: XlsxPackage,
   planSheet: PlanSheet,
   sheetPath: string,
+  maxDepth: number,
 ): Promise<PatchRefusal | null> {
-  const xml = await partText(pkg.zip, sheetPath);
-  for (const [needle, what] of UNSHIFTED_FEATURES) {
-    if (xml.includes(needle)) return refuse(`rows moved on “${planSheet.name}”, which has ${what}`);
-  }
+  const names = [...UNSHIFTED_FEATURES, ...EXTENDED_FEATURES].map(([name]) => name);
+  const sheet = new XmlText(await partText(pkg.zip, sheetPath), names, maxDepth);
+  for (const [name, what] of UNSHIFTED_FEATURES)
+    if (sheet.named(name).length)
+      return refuse(`rows moved on “${planSheet.name}”, which has ${what}`);
+  for (const [name, what] of EXTENDED_FEATURES)
+    if (sheet.named(name).some((element: XmlElement) => element.name.includes(':')))
+      return refuse(`rows moved on “${planSheet.name}”, which has ${what}`);
+  const sheetName = planSheet.name.toLowerCase();
   for (const path of Object.keys(pkg.zip.files)) {
     if (!PIVOT_CACHE_PART.test(path)) continue;
-    const pivotCache = await partText(pkg.zip, path);
-    if (pivotCache.includes(`sheet="${escapeXml(planSheet.name)}"`))
-      return refuse(`rows moved on “${planSheet.name}”, which feeds a pivot table`);
+    const pivotCache = new XmlText(await partText(pkg.zip, path), ['*:worksheetSource'], maxDepth);
+    const fedBySheet = pivotCache
+      .named('*:worksheetSource')
+      .some((source) => pivotCache.attribute(source, 'sheet')?.toLowerCase() === sheetName);
+    if (fedBySheet) return refuse(`rows moved on “${planSheet.name}”, which feeds a pivot table`);
   }
   return null;
 }
@@ -468,22 +566,20 @@ async function restructureRefusal(
 async function shiftDrawings(
   zip: JSZip,
   sheetPath: string,
-  sheetXml: string,
+  drawingIds: string[],
   rows: AxisMap,
+  maxDepth: number,
 ): Promise<string[]> {
-  const drawingIds = [...sheetXml.matchAll(/<drawing\b[^>]*r:id="([^"]+)"/g)].map(
-    (match) => match[1],
-  );
   if (!drawingIds.length) return [];
   const touched: string[] = [];
-  const rels = await readRels(zip, sheetPath);
+  const rels = await readRels(zip, sheetPath, maxDepth);
   for (const id of drawingIds) {
     const rel = rels.find((candidate) => candidate.id === id);
     if (!rel) continue;
     const drawingPath = resolveTarget(folderOf(sheetPath), rel.target);
     const drawingXml = await zip.file(drawingPath)?.async('string');
     if (!drawingXml) continue;
-    const shifted = shiftDrawingAnchors(drawingXml, rows);
+    const shifted = shiftDrawingAnchors(drawingXml, rows, maxDepth);
     if (shifted === drawingXml) continue;
     zip.file(drawingPath, shifted);
     touched.push(drawingPath);
@@ -514,16 +610,21 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
   // refuse structural patches on sheets with features we do not shift
   for (const planSheet of plan.sheets) {
     if (!transforms.has(planSheet.name.toLowerCase())) continue;
-    const sheetRefusal = await restructureRefusal(pkg, planSheet, sheetPathOf(planSheet));
+    const sheetRefusal = await restructureRefusal(
+      pkg,
+      planSheet,
+      sheetPathOf(planSheet),
+      input.limits.depth,
+    );
     if (sheetRefusal) return sheetRefusal;
   }
 
   for (const planSheet of plan.sheets) {
     const path = sheetPathOf(planSheet);
-    const xml = await partText(zip, path);
-    const span = findSheetData(xml);
-    if (!span) return refuse(`could not read the cells of “${planSheet.name}”`);
-    const rows = parseSheetData(span.inner);
+    const worksheet = new WorksheetText(await partText(zip, path), input.limits.depth);
+    if (!worksheet.child('sheetData'))
+      return refuse(`could not read the cells of “${planSheet.name}”`);
+    const rows = worksheet.rows();
     if (!rows) return refuse(`unusual cell markup on “${planSheet.name}”`);
     const transform = transforms.get(planSheet.name.toLowerCase());
     const sheet: SheetPatch = {
@@ -557,12 +658,26 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         `${sheet.skippedStyles} ${cells} on “${planSheet.name}” kept Main’s formatting because the draft’s style table differs.`,
       );
     }
-    let newXml = replaceSheetData(xml, span, inner);
-    if (transform) newXml = shiftSheetRanges(newXml, planSheet.name, shiftRefs);
-    newXml = updateDimension(newXml, sheet.result);
-    zip.file(path, newXml);
+    const splices = [must(worksheet.sheetDataSplice(inner), 'the sheet has its <sheetData>')];
+    if (transform) {
+      const shifted = sheetRangeSplices(worksheet, planSheet.name, shiftRefs);
+      if (!shifted) return refuse(`a formula on “${planSheet.name}” is stored in an unusual form`);
+      splices.push(...shifted);
+    }
+    const dimension = worksheet.dimensionSplice(sheet.result);
+    if (dimension) splices.push(dimension);
+    zip.file(path, worksheet.part.spliced(splices));
     touched.push(path);
-    if (transform) touched.push(...(await shiftDrawings(zip, path, newXml, transform.rows)));
+    if (transform)
+      touched.push(
+        ...(await shiftDrawings(
+          zip,
+          path,
+          worksheet.drawingIds(),
+          transform.rows,
+          input.limits.depth,
+        )),
+      );
   }
 
   if (draftStyles.importer?.changed) {
@@ -575,7 +690,8 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     for (const path of Object.keys(zip.files)) {
       if (!CHART_PART.test(path)) continue;
       const chartXml = await partText(zip, path);
-      const shifted = shiftChartFormulas(chartXml, shiftRefs);
+      const shifted = shiftChartFormulas(chartXml, shiftRefs, input.limits.depth);
+      if (shifted === null) return refuse('a chart series is stored in an unusual form');
       if (shifted === chartXml) continue;
       zip.file(path, shifted);
       touched.push(path);
@@ -583,19 +699,19 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
   }
   const originalWorkbookXml = await partText(zip, pkg.workbookPath);
   let workbookXml = originalWorkbookXml;
-  if (transforms.size) workbookXml = shiftDefinedNames(workbookXml, shiftRefs);
+  if (transforms.size) {
+    const shifted = shiftDefinedNames(workbookXml, shiftRefs, input.limits.depth);
+    if (shifted === null) return refuse('a defined name is stored in an unusual form');
+    workbookXml = shifted;
+  }
   if (touched.length) {
-    workbookXml = requestFullCalculation(workbookXml);
-    touched.push(...(await dropCalcChain(pkg)));
+    workbookXml = requestFullCalculation(workbookXml, input.limits.depth);
+    touched.push(...(await dropCalcChain(pkg, input.limits.depth)));
   }
   if (workbookXml !== originalWorkbookXml) {
     zip.file(pkg.workbookPath, workbookXml);
     touched.push(pkg.workbookPath);
   }
-  const buffer = await zip.generateAsync({
-    type: 'nodebuffer',
-    compression: 'DEFLATE',
-    compressionOptions: { level: DEFLATE_LEVEL },
-  });
+  const buffer = await pkg.verified.write(zip);
   return { ok: true, buffer, touched: [...new Set(touched)], restructured, notices };
 }

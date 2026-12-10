@@ -17,6 +17,7 @@ import {
   type WorkbookModel,
 } from './types';
 import { formatValue } from './values';
+import { oneAtATime } from '../common/one-at-a-time';
 
 /** Packages read with the workbook profile, the only ones ExcelJS may be given. */
 const workbookPackages = new WeakSet<Package>();
@@ -172,6 +173,8 @@ export async function parseXlsx(
   buf: Buffer | Uint8Array,
   options?: ReadOptions,
 ): Promise<WorkbookModel> {
-  const limits = limitsOf(options);
-  return modelFromWorkbook(await loadExcel(buf, limits, 'model'), limits);
+  return oneAtATime(async () => {
+    const limits = limitsOf(options);
+    return modelFromWorkbook(await loadExcel(buf, limits, 'model'), limits);
+  });
 }

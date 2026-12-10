@@ -5,9 +5,12 @@
  * reference (optionally sheet-qualified) so that we can
  *   - rewrite references when rows/columns are inserted or deleted,
  *   - compare formulas independent of where they sit (relative signature),
- *   - compare formula "shapes" for alignment.
+ *   - compare formula "shapes" for alignment,
+ *   - count, and follow, the cells formulas reference (the formula budget below).
  */
+import { forward } from '../common/must';
 import { colToLetters, lettersToCol, MAX_COL, MAX_ROW, quoteSheetName } from './a1';
+import { isEmptyCell, type SheetModel, type WorkbookModel } from './types';
 
 export interface RefToken {
   start: number;
@@ -187,7 +190,7 @@ export function scanRefs(formula: string): RefToken[] {
   while (i < formula.length) {
     const ch = formula[i];
     if (ch === '"') {
-      i = skipString(formula, i);
+      i = forward(skipString(formula, i), i, 'the formula scan');
       continue;
     }
     if (ch === '#') {
@@ -202,7 +205,7 @@ export function scanRefs(formula: string): RefToken[] {
         const ref = parseRefAt(formula, close + 2);
         if (ref) {
           out.push({ ...ref, start: i, sheet: name });
-          i = ref.end;
+          i = forward(ref.end, i, 'the formula scan');
           continue;
         }
       }
@@ -220,14 +223,14 @@ export function scanRefs(formula: string): RefToken[] {
       const ref = parseRefAt(formula, i + unquotedSheet[0].length);
       if (ref) {
         out.push({ ...ref, start: i, sheet: unquotedSheet[1] });
-        i = ref.end;
+        i = forward(ref.end, i, 'the formula scan');
         continue;
       }
     }
     const ref = parseRefAt(formula, i);
     if (ref) {
       out.push({ ...ref, start: i });
-      i = ref.end;
+      i = forward(ref.end, i, 'the formula scan');
       continue;
     }
     // a number or a name (function, defined name): skip it whole
@@ -436,29 +439,374 @@ export function shapeSignature(formula: string, sheetAlias?: (name: string) => s
   return rewriteRefs(canonicalFormula(formula), (ref) => `${sheetPrefix(ref, sheetAlias)}¤`);
 }
 
-/**
- * How many cells of one formula's ranges are followed when tracing
- * dependencies: more than the ranges of a large model span (a 120-month
- * table of a hundred rows is 12,000 cells), while one runaway range cannot
- * stall a trace.
- */
-const MAX_REFERENCED_CELLS = 20_000;
+// ---------------------------------------------------------------------------
+// The formula budget
+//
+// Recalculating a workbook and tracing its formulas both cost in proportion
+// to the cells its formulas reference, which the limits on a file do not
+// bound: a 20 KB file can hold thousands of formulas that each reference a
+// million cells. So the engine counts, before it recalculates or traces, the
+// work the formulas would make, and beyond one budget it does neither: the
+// file is still accepted, and every result that would hold recalculated
+// values or traced references says instead that the engine did not look.
+//
+// The work is counted from the model without expanding a range:
+//   - every reference of every formula adds its area to `references` (a
+//     whole column or row at the used size of the sheet it names);
+//   - `emptyCells` is at most the empty cells those references span, each
+//     counted once however many formulas reference it: for each sheet, the
+//     smaller of the references into it and the empty cells the references
+//     cover (see WorkTally).
+// An empty cell referenced costs a calculation engine a new vertex (measured
+// on HyperFormula 3.5: about 650 bytes and 0.9 microseconds) and a trace a
+// new key; each reference costs an edge and a step (up to about 60 bytes and
+// 0.2 microseconds, for ranges no two formulas share). So the budget limits
+// `emptyCells + references / REFERENCES_PER_UNIT`: at most about a million
+// empty cells, or eight million references. `benchmarks/engine/cases/
+// formulas.ts` builds the costliest workbook within it for every operation
+// that recalculates or traces.
+// ---------------------------------------------------------------------------
 
-/** All (sheet, row, col) cells referenced by a formula, ranges expanded (capped). */
-export function referencedCells(
-  formula: string,
-  ownSheet: string,
-  cap = MAX_REFERENCED_CELLS,
-): { sheet: string; r: number; c: number }[] {
-  const out: { sheet: string; r: number; c: number }[] = [];
+/** How many references of formulas cost as much as one empty cell referenced. */
+export const REFERENCES_PER_UNIT = 8;
+
+/** The most work the formulas of a workbook may make before the engine stops recalculating and tracing them. */
+export const FORMULA_WORK_BUDGET = 1_000_000;
+
+/** Said by every result that would hold traced references, when the engine did not trace them. */
+export const TRACE_SKIPPED =
+  'The workbook’s formulas reference more cells than the engine traces, so the links between cells through formulas were not followed.';
+
+/** A rectangle of cells a formula references, its rows and columns in order. */
+export interface RefRect {
+  /** the sheet the reference names, or the formula's own sheet */
+  sheet: string;
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+  /** whole columns (rows run to the end of the sheet) or whole rows (columns do) */
+  whole?: 'cols' | 'rows';
+}
+
+/** The text between two references that makes one range of them: a colon, perhaps spaced. */
+const RANGE_JOIN = /^\s*:\s*$/;
+
+/**
+ * The rectangles a formula references. A reversed range (B9:A1) is put in
+ * order, and references joined by the range operator (A1:B2:C3, A1 : B9,
+ * S!A1:S!B9) are one rectangle spanning both, as Excel reads them.
+ */
+export function referenceRects(formula: string, ownSheet: string): RefRect[] {
+  const out: RefRect[] = [];
+  let previous: { rect: RefRect; end: number } | undefined;
   for (const ref of scanRefs(formula)) {
-    if (ref.kind === 'cols' || ref.kind === 'rows') continue;
-    for (let r = ref.r1; r <= ref.r2; r++) {
-      for (let c = ref.c1; c <= ref.c2; c++) {
-        out.push({ sheet: ref.sheet ?? ownSheet, r, c });
-        if (out.length >= cap) return out;
+    const rect: RefRect = {
+      sheet: ref.sheet ?? ownSheet,
+      r1: Math.min(ref.r1, ref.r2),
+      c1: Math.min(ref.c1, ref.c2),
+      r2: Math.max(ref.r1, ref.r2),
+      c2: Math.max(ref.c1, ref.c2),
+    };
+    if (ref.kind === 'cols' || ref.kind === 'rows') rect.whole = ref.kind;
+    const last = previous?.rect;
+    if (
+      last &&
+      previous &&
+      !last.whole &&
+      !rect.whole &&
+      last.sheet.toLowerCase() === rect.sheet.toLowerCase() &&
+      RANGE_JOIN.test(formula.slice(previous.end, ref.start))
+    ) {
+      last.r1 = Math.min(last.r1, rect.r1);
+      last.c1 = Math.min(last.c1, rect.c1);
+      last.r2 = Math.max(last.r2, rect.r2);
+      last.c2 = Math.max(last.c2, rect.c2);
+      previous.end = ref.end;
+      continue;
+    }
+    out.push(rect);
+    previous = { rect, end: ref.end };
+  }
+  return out;
+}
+
+/** The used size of a sheet: its last row and column holding a cell. */
+export interface SheetExtent {
+  rowCount: number;
+  colCount: number;
+}
+
+const extents = new WeakMap<SheetModel, SheetExtent>();
+
+/**
+ * The used size of a sheet, which whole columns and rows reach: the last
+ * row and column holding a cell (a row styled further down holds nothing a
+ * formula reads).
+ */
+export function usedExtent(sheet: SheetModel): SheetExtent {
+  let extent = extents.get(sheet);
+  if (!extent) {
+    extent = { rowCount: 0, colCount: 0 };
+    for (const cell of Object.values(sheet.cells)) {
+      if (cell.r > extent.rowCount) extent.rowCount = cell.r;
+      if (cell.c > extent.colCount) extent.colCount = cell.c;
+    }
+    extents.set(sheet, extent);
+  }
+  return extent;
+}
+
+/** A rectangle with whole columns and rows cut at the used size of their sheet; null when nothing is left. */
+export function clipRect(
+  rect: RefRect,
+  sheet: SheetModel | undefined,
+): { r1: number; c1: number; r2: number; c2: number } | null {
+  const extent = sheet && rect.whole ? usedExtent(sheet) : undefined;
+  if (rect.whole === 'cols') {
+    const rows = extent?.rowCount ?? 0;
+    return rows > 0 ? { r1: 1, c1: rect.c1, r2: rows, c2: rect.c2 } : null;
+  }
+  if (rect.whole === 'rows') {
+    const cols = extent?.colCount ?? 0;
+    return cols > 0 ? { r1: rect.r1, c1: 1, r2: rect.r2, c2: cols } : null;
+  }
+  return rect;
+}
+
+/** The work the formulas of a workbook make, as counted against the budget. */
+export interface FormulaWork {
+  /** cells referenced, added over the formulas: a cell two formulas reference counts twice */
+  references: number;
+  /** at most this many different empty cells are referenced */
+  emptyCells: number;
+  /** emptyCells + references / REFERENCES_PER_UNIT: what the budget limits */
+  work: number;
+}
+
+interface Box {
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+}
+
+/** Intervals [from, to, from, to, ...] along the lines (rows or columns) of a sheet. */
+type Lines = Map<number, number[]>;
+
+/** What the references into one sheet cover, as row intervals and column intervals. */
+interface Cover {
+  references: number;
+  /** rectangles wider than tall, a row interval per row */
+  rows: Lines;
+  /** rectangles taller than wide, a column interval per column */
+  cols: Lines;
+}
+
+/** Lines whose intervals are compacted when they reach this many numbers past the last compaction. */
+const COMPACT_AFTER = 64;
+
+/** Sorts a line’s intervals and merges the ones that overlap or touch. */
+function compact(list: number[]): number[] {
+  const pairs: Array<[number, number]> = [];
+  for (let i = 0; i < list.length; i += 2) pairs.push([list[i], list[i + 1]]);
+  const out: number[] = [];
+  for (const [from, to] of pairs.toSorted((x, y) => x[0] - y[0])) {
+    const last = out.length - 1;
+    if (last > 0 && from <= out[last] + 1) out[last] = Math.max(out[last], to);
+    else out.push(from, to);
+  }
+  return out;
+}
+
+function addInterval(lines: Lines, line: number, from: number, to: number): void {
+  let list = lines.get(line);
+  if (!list) {
+    lines.set(line, [from, to]);
+    return;
+  }
+  // the same range referenced again, as most repeated references are
+  if (list[list.length - 2] === from && list[list.length - 1] === to) return;
+  list.push(from, to);
+  if (list.length >= 2 * COMPACT_AFTER) {
+    list = compact(list);
+    lines.set(line, list);
+  }
+}
+
+/** Whether a position along a line lies in one of its (compacted) intervals. */
+function covered(list: number[] | undefined, at: number): boolean {
+  if (!list) return false;
+  let lo = 0;
+  let hi = list.length / 2 - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (at < list[2 * mid]) hi = mid - 1;
+    else if (at > list[2 * mid + 1]) lo = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
+/** Compacts every line and returns the positions they cover. */
+function coveredArea(lines: Lines): number {
+  let area = 0;
+  for (const [line, list] of lines) {
+    const merged = compact(list);
+    lines.set(line, merged);
+    for (let i = 0; i < merged.length; i += 2) area += merged[i + 1] - merged[i] + 1;
+  }
+  return area;
+}
+
+/**
+ * Adds up references, and what they cover on each sheet. Shared by the
+ * count of what a trace follows (here) and of what the calculation engine
+ * builds (recalc.ts). A rectangle is kept as intervals along its shorter
+ * side, so keeping it costs at most the square root of its area; past
+ * `cap` references the total is beyond any budget and no more are kept.
+ */
+export class WorkTally {
+  references = 0;
+  private empty = 0;
+  private readonly covers = new Map<string, Cover>();
+
+  constructor(private readonly cap = FORMULA_WORK_BUDGET * REFERENCES_PER_UNIT) {}
+
+  /** A referenced rectangle on a sheet (by a key the caller chooses for the sheet). */
+  add(sheetKey: string, box: Box): void {
+    const height = box.r2 - box.r1 + 1;
+    const width = box.c2 - box.c1 + 1;
+    this.references += height * width;
+    if (this.references > this.cap) return;
+    let cover = this.covers.get(sheetKey);
+    if (!cover) {
+      cover = { references: 0, rows: new Map(), cols: new Map() };
+      this.covers.set(sheetKey, cover);
+    }
+    cover.references += height * width;
+    if (height <= width)
+      for (let r = box.r1; r <= box.r2; r++) addInterval(cover.rows, r, box.c1, box.c2);
+    else for (let c = box.c1; c <= box.c2; c++) addInterval(cover.cols, c, box.r1, box.r2);
+  }
+
+  /** Positions read once each, like references (the rows a calculation engine walks). */
+  addReads(count: number): void {
+    this.references += count;
+  }
+
+  /** Empty cells made once each (an array formula's output). */
+  addEmpty(count: number): void {
+    this.empty += count;
+  }
+
+  /**
+   * The total. The empty cells referenced on a sheet are at most the
+   * references into it, and at most the empty cells its row intervals and
+   * its column intervals cover (a cell both cover is counted twice, so this
+   * stays an upper bound).
+   */
+  finish(sheetOf: (sheetKey: string) => SheetModel | undefined): FormulaWork {
+    let emptyCells = this.empty;
+    for (const [sheetKey, cover] of this.covers) {
+      let empty = coveredArea(cover.rows) + coveredArea(cover.cols);
+      for (const cell of Object.values(sheetOf(sheetKey)?.cells ?? {})) {
+        if (isEmptyCell(cell)) continue;
+        if (covered(cover.rows.get(cell.r), cell.c)) empty--;
+        if (covered(cover.cols.get(cell.c), cell.r)) empty--;
+      }
+      emptyCells += Math.min(cover.references, empty);
+    }
+    return {
+      references: this.references,
+      emptyCells,
+      work: emptyCells + this.references / REFERENCES_PER_UNIT,
+    };
+  }
+}
+
+/** A workbook's sheets by lower-case name, as references find them. */
+export function sheetsByName(model: WorkbookModel): Map<string, SheetModel> {
+  return new Map(model.sheets.map((sheet) => [sheet.name.toLowerCase(), sheet]));
+}
+
+const traceWork = new WeakMap<WorkbookModel, FormulaWork>();
+
+/**
+ * The work tracing a workbook's formulas makes: the references a trace
+ * follows. Counted once per model; a model is not changed after it is read.
+ */
+export function formulaWork(model: WorkbookModel): FormulaWork {
+  const cached = traceWork.get(model);
+  if (cached) return cached;
+  const sheets = sheetsByName(model);
+  const tally = new WorkTally();
+  for (const sheet of model.sheets) {
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula) continue;
+      for (const rect of referenceRects(cell.formula, sheet.name)) {
+        const sheetKey = rect.sheet.toLowerCase();
+        const box = clipRect(rect, sheets.get(sheetKey));
+        if (box) tally.add(sheetKey, box);
       }
     }
   }
-  return out;
+  const work = tally.finish((sheetKey) => sheets.get(sheetKey));
+  traceWork.set(model, work);
+  return work;
+}
+
+/** Whether the engine skips tracing a workbook: its formulas make more work than the budget. */
+export function tracesBeyondBudget(model: WorkbookModel, budget = FORMULA_WORK_BUDGET): boolean {
+  return !(formulaWork(model).work <= budget);
+}
+
+/**
+ * The sentence to show instead of tracing results for these workbooks, or
+ * null when they are traced. Every function that follows references returns
+ * nothing, without looking, when this is not null: this is how a caller
+ * tells "not traced" from "nothing found".
+ */
+export function traceNotice(...models: WorkbookModel[]): string | null {
+  return models.some((model) => tracesBeyondBudget(model)) ? TRACE_SKIPPED : null;
+}
+
+/**
+ * The formula of the cell a key (`sheet|r|c`, as `positionKey` makes it)
+ * names, with the sheet’s own name, if the cell holds one. Read from the
+ * end, since a sheet name may hold a "|".
+ */
+export function formulaAtKey(
+  sheets: Map<string, SheetModel>,
+  key: string,
+): { formula: string; sheet: string } | null {
+  const lastBar = key.lastIndexOf('|');
+  const rowBar = key.lastIndexOf('|', lastBar - 1);
+  const sheet = sheets.get(key.slice(0, rowBar));
+  const formula =
+    sheet?.cells[`${key.slice(rowBar + 1, lastBar)}:${key.slice(lastBar + 1)}`]?.formula;
+  return sheet && formula ? { formula, sheet: sheet.name } : null;
+}
+
+/**
+ * Calls `visit` with the key (`sheet|r|c`, sheet lower-cased) of every cell
+ * a formula references, whole columns and rows within the used size of their
+ * sheet. Callers check the budget first.
+ */
+export function forEachReferencedKey(
+  formula: string,
+  ownSheet: string,
+  sheets: Map<string, SheetModel>,
+  visit: (key: string) => void,
+): void {
+  for (const rect of referenceRects(formula, ownSheet)) {
+    const sheetKey = rect.sheet.toLowerCase();
+    const box = clipRect(rect, sheets.get(sheetKey));
+    if (!box) continue;
+    const prefix = `${sheetKey}|`;
+    for (let r = box.r1; r <= box.r2; r++) {
+      const row = `${prefix}${r}|`;
+      for (let c = box.c1; c <= box.c2; c++) visit(row + c);
+    }
+  }
 }

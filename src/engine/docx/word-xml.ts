@@ -4,6 +4,7 @@
  * prefixed name, which is how Word writes them.
  */
 import { XMLSerializer, type Document, type Element, type Node } from '@xmldom/xmldom';
+import { must } from '../common/must';
 
 /** The XML node type of an element. */
 const ELEMENT_NODE = 1;
@@ -35,12 +36,6 @@ export function wordElement(doc: Document, localName: string): Element {
   return doc.createElement(`w:${localName}`);
 }
 
-/** A deep copy of an element of the same document. */
-export function cloneElement(element: Element): Element {
-  // cloning an element yields an element; the DOM types only promise a node
-  return element.cloneNode(true) as Element;
-}
-
 /** The run properties (<w:rPr>) of a paragraph's first run, which new text takes its look from. */
 export function firstRunProperties(paragraph: Element): Element | undefined {
   return childNamed(childNamed(paragraph, 'w:r'), 'w:rPr');
@@ -69,6 +64,33 @@ export function textRun(
     }
   }
   return run;
+}
+
+/**
+ * Put a new element in place of `parent`, a shallow copy of it whose children
+ * are rebuilt: each child node is replaced by what `replacement` gives for it,
+ * or kept (as a copy) when it gives nothing; then `trailing` is appended.
+ * Returns the new element.
+ *
+ * The XML library reindexes a parent's whole child list on every insertion or
+ * removal that is not at the end, so editing an element child by child costs
+ * the square of its children: a body of 100,000 paragraphs, or a paragraph of
+ * 250,000 runs, takes minutes. This makes only appends, so it is linear.
+ */
+export function rebuildChildren(
+  parent: Element,
+  replacement: (child: Node) => Node[] | undefined,
+  trailing: Node[] = [],
+): Element {
+  const out = parent.cloneNode(false) as Element;
+  for (let child = parent.firstChild; child; child = child.nextSibling) {
+    const nodes = replacement(child);
+    if (nodes) for (const node of nodes) out.appendChild(node);
+    else out.appendChild(child.cloneNode(true));
+  }
+  for (const node of trailing) out.appendChild(node);
+  must(parent.parentNode, 'a rebuilt element has a parent').replaceChild(out, parent);
+  return out;
 }
 
 export function serialize(doc: Document): string {

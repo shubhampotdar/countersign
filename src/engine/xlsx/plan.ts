@@ -31,7 +31,11 @@ export interface PlanSheet {
   branchName?: string;
   rows: Origin[];
   cols: Origin[];
-  /** merged cell key -> where to copy visual style from */
+  /**
+   * merged cell key -> where to copy visual style from, for the positions
+   * where a side holds a cell; the writers style the empty positions from
+   * the sides' own files
+   */
   styleFrom: Record<string, StyleSource>;
 }
 
@@ -86,4 +90,16 @@ export function axisMapFromOrigins(
     if (position !== undefined && position <= sourceLength) map[position] = i + 1;
   });
   return new AxisMap(map, origins.length - sourceLength);
+}
+
+/** Position on `side` -> 1-based position in the merged axis; 0 where the result does not have it. */
+export function mergedIndex(origins: Origin[], side: SourceSide): Int32Array {
+  let last = 0;
+  for (const origin of origins) last = Math.max(last, origin[side] ?? 0);
+  const index = new Int32Array(last + 1);
+  origins.forEach((origin, i) => {
+    const position = origin[side];
+    if (position !== undefined) index[position] = i + 1;
+  });
+  return index;
 }

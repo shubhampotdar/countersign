@@ -10,8 +10,12 @@
  * - Each changed cell is classified (classify.ts): input value, formula,
  *   recalculated value only (downstream effect), or formatting only; adjacent
  *   cells that changed the same way are grouped into runs (runs.ts).
+ * - The work follows the cells, never the positions: a sheet reaching
+ *   XFD1048576 holds 17 billion positions, nearly all empty. Aligning rows
+ *   and columns draws on one work budget per comparison; past it some are
+ *   paired by position, and the diff says so in `notices`.
  */
-import type { AlignPair } from '../common/align';
+import { AlignBudget, type AlignPair } from '../common/align';
 import { must } from '../common/must';
 import { plural } from '../common/text';
 import { toA1 } from './a1';
@@ -19,7 +23,6 @@ import {
   alignSheets,
   axisMapFrom,
   matchSheets,
-  pairedPositions,
   type SheetAlignment,
   type WorkbookMatch,
 } from './align';
@@ -79,6 +82,11 @@ export interface WorkbookDiff {
     sheetsChanged: number;
   };
   summary: string;
+  /**
+   * What the diff simplified because the work it would take was over budget,
+   * one plain sentence each; absent when nothing was.
+   */
+  notices?: string[];
 }
 
 export interface DiffContext {
@@ -122,6 +130,22 @@ function hasChanges(counts: DiffCounts): boolean {
   return cells + lines > 0;
 }
 
+/** Old position -> new position (1-based, 0 when unpaired) and back, from an alignment. */
+function positionMaps(
+  pairs: AlignPair[],
+  oldLength: number,
+  newLength: number,
+): { toNew: Int32Array; toOld: Int32Array } {
+  const toNew = new Int32Array(oldLength + 1);
+  const toOld = new Int32Array(newLength + 1);
+  for (const pair of pairs) {
+    if (pair.a === null || pair.b === null) continue;
+    toNew[pair.a + 1] = pair.b + 1;
+    toOld[pair.b + 1] = pair.a + 1;
+  }
+  return { toNew, toOld };
+}
+
 function numbersFrom1(n: number): number[] {
   const out: number[] = [];
   for (let i = 1; i <= n; i++) out.push(i);
@@ -131,6 +155,8 @@ function numbersFrom1(n: number): number[] {
 /** Match sheets and align each matched pair; the result can be reused for several diffs. */
 export function buildDiffContext(a: WorkbookModel, b: WorkbookModel): DiffContext {
   const match = matchSheets(a, b);
+  // one budget for every sheet: a workbook of many sheets cannot multiply it
+  const budget = new AlignBudget();
   const alignments = new Map<number, SheetAlignment>();
   const transforms = new Map<string, SheetTransform>();
   const renames = new Map<string, string>();
@@ -152,7 +178,7 @@ export function buildDiffContext(a: WorkbookModel, b: WorkbookModel): DiffContex
       continue;
     }
     const sheetB = b.sheets[pair.b];
-    const alignment = alignSheets(sheetA, sheetB, renames);
+    const alignment = alignSheets(sheetA, sheetB, renames, budget);
     alignments.set(pair.a, alignment);
     transforms.set(sheetA.name.toLowerCase(), {
       newName: sheetB.name,
@@ -171,11 +197,13 @@ export function diffWorkbooks(
   const lookup = (name: string): SheetTransform | undefined =>
     ctx.transforms.get(name.toLowerCase());
   const sheets: SheetDiff[] = [];
+  let coarseSheets = 0;
   for (const pair of ctx.match.pairs) {
     if (pair.a === null) sheets.push(addedSheet(b.sheets[pair.b], pair.b));
     else if (pair.b === null) sheets.push(removedSheet(a.sheets[pair.a], pair.a));
     else {
       const alignment = must(ctx.alignments.get(pair.a), 'every matched sheet has an alignment');
+      if (alignment.coarse) coarseSheets++;
       sheets.push(diffSheet(a.sheets[pair.a], b.sheets[pair.b], alignment, lookup, pair.a, pair.b));
     }
   }
@@ -195,7 +223,15 @@ export function diffWorkbooks(
     if (hasChanges(sheet.counts)) counts.sheetsChanged++;
     addCounts(counts, sheet.counts);
   }
-  return { sheets, counts, summary: summarize(counts) };
+  const diff: WorkbookDiff = { sheets, counts, summary: summarize(counts) };
+  if (coarseSheets) diff.notices = [coarseNotice(coarseSheets)];
+  return diff;
+}
+
+/** The notice for sheets whose rows or columns were partly paired by position. */
+function coarseNotice(sheets: number): string {
+  const where = sheets === 1 ? 'one sheet' : `${sheets} sheets`;
+  return `Some rows or columns of ${where} were matched by position rather than by content, because comparing them all would take too long, so a change listed there may compare two rows or columns that do not belong together.`;
 }
 
 /** Sheets are listed in their new order; a removed sheet comes right after its old neighbour. */
@@ -286,36 +322,45 @@ function diffSheet(
   const counts = emptyCounts();
   const structural = structuralChanges(sheetA, sheetB, alignment, counts);
   const changes: CellChange[] = [];
-  const colPairs = pairedPositions(alignment.cols);
-  for (const [oldR, newR] of pairedPositions(alignment.rows)) {
-    for (const [oldC, newC] of colPairs) {
-      const before = getCell(sheetA, oldR, oldC);
-      const after = getCell(sheetB, newR, newC);
-      if (!before && !after) continue;
-      const classification = classify(before, after, sheetA.name, lookup);
-      if (!classification) continue;
-      counts[classification.type]++;
-      if (classification.hardcoded) counts.hardcoded++;
-      const formatToo =
-        classification.type !== 'format' &&
-        before !== undefined &&
-        after !== undefined &&
-        formatDiffers(before, after);
-      changes.push({
-        type: classification.type,
-        hardcoded: classification.hardcoded || undefined,
-        formatToo: formatToo || undefined,
-        oldR,
-        oldC,
-        newR,
-        newC,
-        oldAddr: toA1(oldR, oldC),
-        newAddr: toA1(newR, newC),
-        before: snapshot(before),
-        after: snapshot(after),
-        label: cellLabel(sheetB, newR, newC) ?? cellLabel(sheetA, oldR, oldC),
-      });
-    }
+  const rows = positionMaps(alignment.rows, sheetA.rowCount, sheetB.rowCount);
+  const cols = positionMaps(alignment.cols, sheetA.colCount, sheetB.colCount);
+  const compare = (oldR: number, oldC: number, newR: number, newC: number): void => {
+    const before = getCell(sheetA, oldR, oldC);
+    const after = getCell(sheetB, newR, newC);
+    const classification = classify(before, after, sheetA.name, lookup);
+    if (!classification) return;
+    counts[classification.type]++;
+    if (classification.hardcoded) counts.hardcoded++;
+    const formatToo =
+      classification.type !== 'format' &&
+      before !== undefined &&
+      after !== undefined &&
+      formatDiffers(before, after);
+    changes.push({
+      type: classification.type,
+      hardcoded: classification.hardcoded || undefined,
+      formatToo: formatToo || undefined,
+      oldR,
+      oldC,
+      newR,
+      newC,
+      oldAddr: toA1(oldR, oldC),
+      newAddr: toA1(newR, newC),
+      before: snapshot(before),
+      after: snapshot(after),
+      label: cellLabel(sheetB, newR, newC) ?? cellLabel(sheetA, oldR, oldC),
+    });
+  };
+  // every paired position holding a cell on either side, each once: the old cells, then new cells where no old one is
+  for (const cell of Object.values(sheetA.cells)) {
+    const newR = rows.toNew[cell.r] ?? 0;
+    const newC = cols.toNew[cell.c] ?? 0;
+    if (newR && newC) compare(cell.r, cell.c, newR, newC);
+  }
+  for (const cell of Object.values(sheetB.cells)) {
+    const oldR = rows.toOld[cell.r] ?? 0;
+    const oldC = cols.toOld[cell.c] ?? 0;
+    if (oldR && oldC && !getCell(sheetA, oldR, oldC)) compare(oldR, oldC, cell.r, cell.c);
   }
   changes.sort(
     (p, q) =>

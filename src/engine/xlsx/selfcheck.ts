@@ -140,6 +140,12 @@ function mergedKey(sheet: string, r: number, c: number): string {
   return `${sheet.toLowerCase()}|${r}|${c}`;
 }
 
+/** A sheet diff's rows by position: the old row of each new one, and the old rows deleted. */
+interface RowIndex {
+  oldOf: Map<number, number>;
+  deleted: Set<number>;
+}
+
 /** A cell one side changed (or filled), in that side's coordinates, and where it was at the starting point. */
 interface ChangedPosition {
   r: number;
@@ -149,24 +155,27 @@ interface ChangedPosition {
 }
 
 /** The cells whose content a side's sheet diff says must reach the merged file. */
-function changedPositions(sheetDiff: SheetDiff, sideSheet: SheetModel): ChangedPosition[] {
+function changedPositions(
+  sheetDiff: SheetDiff,
+  sideSheet: SheetModel,
+  lines: SheetLines,
+): ChangedPosition[] {
   const positions: ChangedPosition[] = [];
-  const cells = Object.values(sideSheet.cells);
   if (sheetDiff.status === 'added')
-    for (const cell of cells) positions.push({ r: cell.r, c: cell.c });
+    for (const cell of Object.values(sideSheet.cells)) positions.push({ r: cell.r, c: cell.c });
   for (const change of sheetDiff.changes) {
     if (change.type !== 'input' && change.type !== 'formula') continue;
     positions.push({ r: change.newR, c: change.newC, baseRow: change.oldR, baseCol: change.oldC });
   }
+  // the cells of each inserted line, from the line index: never a pass over every cell per line
   for (const structural of sheetDiff.structural) {
-    if (structural.kind === 'row-inserted') {
-      for (const cell of cells)
-        if (cell.r === structural.index) positions.push({ r: cell.r, c: cell.c });
-    }
-    if (structural.kind === 'col-inserted') {
-      for (const cell of cells)
-        if (cell.c === structural.index) positions.push({ r: cell.r, c: cell.c });
-    }
+    const line =
+      structural.kind === 'row-inserted'
+        ? lines.rows.get(structural.index)
+        : structural.kind === 'col-inserted'
+          ? lines.cols.get(structural.index)
+          : undefined;
+    for (const cell of line ?? []) positions.push({ r: cell.r, c: cell.c });
   }
   return positions;
 }
@@ -188,6 +197,45 @@ export interface SideCheckInput {
  * the merged file, and every difference between `other` and the merged file is
  * explained by those changes.
  */
+/**
+ * The diffs a self-check reads, each built once: both directions of the
+ * check need the same ones (base to each side, each version to the written
+ * file), and the merge has already built base to each side.
+ */
+class CheckDiffs {
+  private readonly contexts = new Map<WorkbookModel, Map<WorkbookModel, DiffContext>>();
+  private readonly diffs = new Map<WorkbookModel, Map<WorkbookModel, WorkbookDiff>>();
+
+  constructor(known: Array<[from: WorkbookModel, to: WorkbookModel, diff: WorkbookDiff]>) {
+    for (const [from, to, diff] of known) CheckDiffs.once(this.diffs, from, to, () => diff);
+  }
+
+  context(from: WorkbookModel, to: WorkbookModel): DiffContext {
+    return CheckDiffs.once(this.contexts, from, to, () => buildDiffContext(from, to));
+  }
+
+  diff(from: WorkbookModel, to: WorkbookModel): WorkbookDiff {
+    return CheckDiffs.once(this.diffs, from, to, () =>
+      diffWorkbooks(from, to, this.context(from, to)),
+    );
+  }
+
+  private static once<T>(
+    store: Map<WorkbookModel, Map<WorkbookModel, T>>,
+    from: WorkbookModel,
+    to: WorkbookModel,
+    make: () => T,
+  ): T {
+    const row = store.get(from) ?? new Map<WorkbookModel, T>();
+    store.set(from, row);
+    const known = row.get(to);
+    if (known !== undefined) return known;
+    const made = make();
+    row.set(to, made);
+    return made;
+  }
+}
+
 class SideCheck {
   /** merged cells holding one of the side's changes */
   private readonly expected = new Set<string>();
@@ -202,6 +250,8 @@ class SideCheck {
   private readonly baseToMerged: DiffContext;
   /** each sheet's cells by row and column, built when first asked for */
   private readonly lines = new Map<SheetModel, SheetLines>();
+  /** each sheet diff's rows by their old and new positions, built when first asked for */
+  private readonly rowIndexes = new Map<SheetDiff, RowIndex>();
   private confirmed = 0;
 
   constructor(
@@ -209,13 +259,14 @@ class SideCheck {
     private readonly decisions: Decisions,
     private readonly residue: string[],
     private readonly notes: string[],
+    diffs: CheckDiffs,
   ) {
     const { base, side, other, merged } = input;
-    this.baseToSide = diffWorkbooks(base, side);
-    this.sideToMerged = buildDiffContext(side, merged);
-    this.baseToMerged = buildDiffContext(base, merged);
-    this.otherToMerged = diffWorkbooks(other, merged, buildDiffContext(other, merged));
-    this.baseToOther = diffWorkbooks(base, other);
+    this.baseToSide = diffs.diff(base, side);
+    this.sideToMerged = diffs.context(side, merged);
+    this.baseToMerged = diffs.context(base, merged);
+    this.otherToMerged = diffs.diff(other, merged);
+    this.baseToOther = diffs.diff(base, other);
     for (const key of decisions.rowsKept) {
       const [sheet, row] = key.split('|');
       const transform = this.baseToMerged.transforms.get(sheet);
@@ -316,7 +367,7 @@ class SideCheck {
     const { sideName } = this.input;
     const baseSheet = (sheetDiff.oldName ?? '').toLowerCase();
     const sideLookup = lookupOf(this.sideToMerged);
-    for (const position of changedPositions(sheetDiff, sideSheet)) {
+    for (const position of changedPositions(sheetDiff, sideSheet, this.linesOf(sideSheet))) {
       const mergedRow = transform.rows.get(position.r);
       const mergedCol = transform.cols.get(position.c);
       const sideCell = sideSheet.cells[cellKey(position.r, position.c)];
@@ -419,6 +470,19 @@ class SideCheck {
     }
   }
 
+  private rowIndex(sheetDiff: SheetDiff): RowIndex {
+    let index = this.rowIndexes.get(sheetDiff);
+    if (!index) {
+      index = { oldOf: new Map(), deleted: new Set() };
+      for (const entry of sheetDiff.rows) {
+        if (entry.new && entry.old) index.oldOf.set(entry.new, entry.old);
+        if (entry.old && entry.new === null) index.deleted.add(entry.old);
+      }
+      this.rowIndexes.set(sheetDiff, index);
+    }
+    return index;
+  }
+
   private linesOf(sheet: SheetModel): SheetLines {
     let lines = this.lines.get(sheet);
     if (!lines) {
@@ -439,7 +503,7 @@ class SideCheck {
     const baseDiff = this.baseToOther.sheets.find(
       (candidate) => candidate.newName === sheetDiff.oldName,
     );
-    const baseRow = baseDiff?.rows.find((entry) => entry.new === otherRow)?.old;
+    const baseRow = baseDiff && this.rowIndex(baseDiff).oldOf.get(otherRow);
     const baseName = baseDiff?.oldName;
     if (!baseRow || !baseName) {
       this.residue.push(
@@ -448,9 +512,7 @@ class SideCheck {
       return;
     }
     const sideDiff = this.baseToSide.sheets.find((candidate) => candidate.oldName === baseName);
-    const deletedBySide = !!sideDiff?.rows.find(
-      (entry) => entry.old === baseRow && entry.new === null,
-    );
+    const deletedBySide = !!sideDiff && this.rowIndex(sideDiff).deleted.has(baseRow);
     if (deletedBySide || this.decisions.rowsDeleted.has(`${baseName.toLowerCase()}|${baseRow}`))
       return;
     this.residue.push(
@@ -459,28 +521,39 @@ class SideCheck {
   }
 }
 
-/** Check a written merge `merged` of `main` and `draft` (from `base`) in both directions. */
+/**
+ * Check a written merge `merged` of `main` and `draft` (from `base`) in both
+ * directions. `known` takes the merge's own diffs from base to each side,
+ * which are then not built again.
+ */
 export function selfCheckXlsx(
   base: WorkbookModel,
   main: WorkbookModel,
   draft: WorkbookModel,
   merged: WorkbookModel,
   conflicts: MergeConflict[],
+  known: { baseToMain?: WorkbookDiff; baseToDraft?: WorkbookDiff } = {},
 ): SelfCheckResult {
   const residue: string[] = [];
   const notes: string[] = [];
   const decisions = decisionsOf(conflicts);
+  const seeded: Array<[WorkbookModel, WorkbookModel, WorkbookDiff]> = [];
+  if (known.baseToMain) seeded.push([base, main, known.baseToMain]);
+  if (known.baseToDraft) seeded.push([base, draft, known.baseToDraft]);
+  const diffs = new CheckDiffs(seeded);
   const fromDraft = new SideCheck(
     { base, side: draft, other: main, merged, sideName: 'The draft', otherName: 'Main' },
     decisions,
     residue,
     notes,
+    diffs,
   ).run();
   const fromMain = new SideCheck(
     { base, side: main, other: draft, merged, sideName: 'Main', otherName: 'the draft' },
     decisions,
     residue,
     notes,
+    diffs,
   ).run();
   return {
     ok: residue.length === 0,

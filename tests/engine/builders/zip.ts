@@ -23,6 +23,14 @@ export interface RawEntry {
   extra?: Uint8Array;
   /** declare that this stored entry's data runs over every entry after it, as overlapping bombs do */
   coverFollowing?: boolean;
+  /** an extra field for the local header */
+  localExtra?: Uint8Array;
+  /**
+   * write the local header as a streaming writer does: sizes deferred to a
+   * data descriptor, 0xFFFFFFFF in the 32-bit fields and a ZIP64 field holding
+   * these sizes ([uncompressed, compressed]; zeros when absent)
+   */
+  streamedZip64?: { sizes?: [number, number] };
 }
 
 const LOCAL = 0x04034b50;
@@ -52,24 +60,54 @@ function header(fields: [bytes: 2 | 4, value: number][]): Buffer {
   return out;
 }
 
+const DATA_DESCRIPTOR = 0x08074b50;
+const ZIP64_FIELD = 0x0001;
+const ZIP64_32 = 0xffffffff;
+
+/** A ZIP64 extra field holding an uncompressed and a compressed size. */
+function zip64Field([uncompressed, compressed]: [number, number]): Buffer {
+  const field = Buffer.alloc(20);
+  field.writeUInt16LE(ZIP64_FIELD, 0);
+  field.writeUInt16LE(16, 2);
+  field.writeBigUInt64LE(BigInt(uncompressed), 4);
+  field.writeBigUInt64LE(BigInt(compressed), 12);
+  return field;
+}
+
 function localHeader(laid: Laid): Buffer {
   const name = Buffer.from(laid.entry.localName ?? laid.entry.name, 'utf8');
+  const streamed = laid.entry.streamedZip64;
+  const extra = Buffer.concat([
+    laid.entry.localExtra ?? new Uint8Array(),
+    streamed ? zip64Field(streamed.sizes ?? [0, 0]) : new Uint8Array(),
+  ]);
   return Buffer.concat([
     header([
       [4, LOCAL],
-      [2, 20],
-      [2, laid.entry.flags ?? 0],
+      [2, streamed ? 45 : 20],
+      [2, (laid.entry.flags ?? 0) | (streamed ? 0x0008 : 0)],
       [2, laid.method],
       [2, 0],
       [2, DOS_DATE],
-      [4, laid.crc],
-      [4, laid.data.length],
-      [4, laid.size],
+      [4, streamed ? 0 : laid.crc],
+      [4, streamed ? ZIP64_32 : laid.data.length],
+      [4, streamed ? ZIP64_32 : laid.size],
       [2, name.length],
-      [2, 0],
+      [2, extra.length],
     ]),
     name,
+    extra,
   ]);
+}
+
+/** The data descriptor a streaming writer puts after an entry's data, with 64-bit sizes. */
+function dataDescriptor(laid: Laid): Buffer {
+  const out = Buffer.alloc(24);
+  out.writeUInt32LE(DATA_DESCRIPTOR, 0);
+  out.writeUInt32LE(laid.crc >>> 0, 4);
+  out.writeBigUInt64LE(BigInt(laid.data.length), 8);
+  out.writeBigUInt64LE(BigInt(laid.size), 16);
+  return out;
 }
 
 function centralHeader(laid: Laid): Buffer {
@@ -118,7 +156,8 @@ export function buildZip(entries: RawEntry[], comment = ''): Buffer {
   let length = 0;
   for (const item of laid) {
     item.offset = length;
-    for (const chunk of [localHeader(item), item.data]) {
+    const descriptor = item.entry.streamedZip64 ? [dataDescriptor(item)] : [];
+    for (const chunk of [localHeader(item), item.data, ...descriptor]) {
       chunks.push(chunk);
       length += chunk.length;
     }

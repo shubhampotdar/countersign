@@ -1,0 +1,253 @@
+/**
+ * The costliest inputs found for recalculating and tracing formulas. The
+ * limits on a file do not bound this work: a small file can hold formulas
+ * that reference millions of cells. So the engine counts the work before
+ * doing it (the formula budget, `src/engine/xlsx/formula.ts`) and beyond the
+ * budget does neither, saying so. Each case here is a workbook just inside
+ * the budget, shaped to make the most work of it, at full size.
+ *
+ * The budget's work is `emptyCells + references / REFERENCES_PER_UNIT`.
+ * Per unit, references to ranges no two formulas share cost the most time
+ * (each range its own edges in the calculation engine), so the recalculating
+ * and tracing cases spend the budget on SUMPRODUCTs over distinct ranges; a
+ * block of empty cells costs a little more memory and less time (see the
+ * results). The checks cost per formula cell, so their cases fill the cell
+ * and element limits instead, within the budget.
+ */
+import { xlsxChecks } from '../../../src/engine/checks/xlsx-checks';
+import { DEFAULT_LIMITS } from '../../../src/engine/common/limits';
+import { cone, dependents, findInteractions } from '../../../src/engine/xlsx/deps';
+import { diffWorkbooks, type WorkbookDiff } from '../../../src/engine/xlsx/diff';
+import {
+  FORMULA_WORK_BUDGET,
+  formulaWork,
+  REFERENCES_PER_UNIT,
+} from '../../../src/engine/xlsx/formula';
+import { mergeWorkbooks } from '../../../src/engine/xlsx/merge';
+import { parseXlsx } from '../../../src/engine/xlsx/parse';
+import { recalcWork } from '../../../src/engine/xlsx/recalc';
+import { traceOutputsDetailed } from '../../../src/engine/xlsx/trace';
+import type { Pos, WorkbookModel } from '../../../src/engine/xlsx/types';
+import { applyEditsDetailed, recalcXlsx } from '../../../src/engine/xlsx/write';
+import { workbookParts, worksheet, zip } from '../files';
+import { operationCase, type OperationCases } from './types';
+
+const L = DEFAULT_LIMITS;
+
+/** Rows each formula's two ranges span. */
+const SPAN = 20_000;
+
+/** Elements of a file outside its sheet's cells (parts, sheet list, relationships). */
+const OVERHEAD_ELEMENTS = 1_000;
+
+/** Key outputs: a total of every formula, and cells that read it. */
+const OUTPUT_ROWS = [1, 2, 3, 4, 5, 6, 7];
+
+/**
+ * How many SUMPRODUCTs over distinct ranges fit the budget, with a little to
+ * spare for the cells the calculation engine reads and the outputs. Checked
+ * against both counts when the case is built.
+ */
+const FORMULAS = Math.floor((0.97 * FORMULA_WORK_BUDGET * REFERENCES_PER_UNIT) / (2 * SPAN));
+
+const sheetFile = (rows: string[]): Buffer =>
+  zip(workbookParts([worksheet(`<sheetData>${rows.join('')}</sheetData>`)]));
+
+/**
+ * A sheet of SPAN + FORMULAS rows of two inputs (A, B); in column D, formula
+ * i is SUMPRODUCT of rows i to i + SPAN - 1 of A and B; F1 totals them and
+ * F2:F7 read F1. `bump` adds to every input of column A.
+ */
+function budgetFile(bump = 0, changedB2?: number): Buffer {
+  const rows: string[] = [];
+  for (let r = 1; r <= SPAN + FORMULAS; r++) {
+    const b = r === 2 && changedB2 !== undefined ? changedB2 : r % 7;
+    let cells = `<c r="A${r}"><v>${r + bump}</v></c><c r="B${r}"><v>${b}</v></c>`;
+    if (r <= FORMULAS)
+      cells += `<c r="D${r}"><f>SUMPRODUCT(A${r}:A${r + SPAN - 1},B${r}:B${r + SPAN - 1})</f></c>`;
+    if (r === 1) cells += `<c r="F1"><f>SUM(D1:D${FORMULAS})</f></c>`;
+    else if (OUTPUT_ROWS.includes(r)) cells += `<c r="F${r}"><f>F1*${r}</f></c>`;
+    rows.push(`<row r="${r}">${cells}</row>`);
+  }
+  return sheetFile(rows);
+}
+
+/** Throws unless a model spends nearly all the budget, in the count recalculation uses and in tracing's. */
+function atBudget(model: WorkbookModel): WorkbookModel {
+  const traced = formulaWork(model).work;
+  const recalculated = recalcWork(model)?.work ?? Infinity;
+  for (const work of [traced, recalculated])
+    if (!(work <= FORMULA_WORK_BUDGET && work > 0.9 * FORMULA_WORK_BUDGET))
+      throw new Error(`the case makes ${work} units of formula work, not just under the budget`);
+  return model;
+}
+
+const inputs = (model: WorkbookModel): Pos[] =>
+  Object.values(model.sheets[0].cells)
+    .filter((cell) => !cell.formula && cell.c === 1)
+    .map((cell) => ({ sheet: model.sheets[0].name, r: cell.r, c: cell.c }));
+
+const outputs = (sheet: string): Pos[] => OUTPUT_ROWS.map((r) => ({ sheet, r, c: 6 }));
+
+/** Rows a check case can have when each row costs `perRow` elements, within the element and cell limits. */
+const checkRows = (perRow: number, cellsPerRow: number): number =>
+  Math.min(
+    Math.floor((L.elements - OVERHEAD_ELEMENTS) / perRow),
+    Math.floor(L.cells / cellsPerRow),
+  );
+
+/** Two versions of a workbook for a check, their models and the diff between them. */
+async function checkInput(
+  base: Buffer,
+  head: Buffer,
+): Promise<{ base: WorkbookModel; head: WorkbookModel; diff: WorkbookDiff }> {
+  const [b, h] = await Promise.all([parseXlsx(base), parseXlsx(head)]);
+  return { base: b, head: h, diff: diffWorkbooks(b, h) };
+}
+
+function runCheck(
+  key: string,
+  input: { base: WorkbookModel; head: WorkbookModel; diff: WorkbookDiff },
+): unknown {
+  const check = xlsxChecks.find((candidate) => candidate.key === key);
+  if (!check) throw new Error(`no check ${key}`);
+  const outcome = check.run({ kind: 'xlsx', ...input });
+  return { status: outcome.status, findings: outcome.findings.length };
+}
+
+/** Value and formula rows: A is a number, B a formula on it whose cached value is `cached`. */
+function formulaRows(count: number, cached: (r: number) => string, typed = false): Buffer {
+  const rows: string[] = [];
+  for (let r = 1; r <= count; r++) {
+    const b = typed ? `<c r="B${r}"><v>${2 * r}</v></c>` : `<c r="B${r}"${cached(r)}</c>`;
+    rows.push(`<row r="${r}"><c r="A${r}"><v>${r}</v></c>${b}</row>`);
+  }
+  return sheetFile(rows);
+}
+
+/** Elements per row: the row, A's cell and value, B's cell, formula and value. */
+const FORMULA_ROW_ELEMENTS = 6;
+const FORMULA_ROWS = checkRows(FORMULA_ROW_ELEMENTS, 2);
+
+/** Elements per row: the row, A's cell, inline string and text, B's cell, formula and value. */
+const BALANCE_ROW_ELEMENTS = 7;
+const BALANCE_ROWS = checkRows(BALANCE_ROW_ELEMENTS, 2);
+
+const formulaRowsCase = (title: string) =>
+  `${FORMULA_ROWS.toLocaleString('en-US')} rows of a number and a formula on it (the element limit), ${title}`;
+
+export const CASES: OperationCases = {
+  recalcXlsx: operationCase({
+    operation: 'recalcXlsx',
+    what: `${FORMULAS} SUMPRODUCTs, each over its own two ${SPAN.toLocaleString('en-US')}-row ranges, just inside the formula budget`,
+    prepare: async () => {
+      const file = budgetFile();
+      atBudget(await parseXlsx(file));
+      return file;
+    },
+    run: (file) => recalcXlsx(file),
+  }),
+
+  applyEdits: operationCase({
+    operation: 'applyEdits',
+    what: `one input typed into the recalcXlsx case's workbook, which is recalculated and written`,
+    prepare: async () => {
+      const file = budgetFile();
+      atBudget(await parseXlsx(file));
+      return file;
+    },
+    run: async (file) =>
+      (await applyEditsDetailed(file, [{ kind: 'set', sheet: 'S1', addr: 'A1', input: '5' }]))
+        .notices,
+  }),
+
+  'merge-recalc': operationCase({
+    operation: 'three-way merge (recalculating)',
+    what: `the recalcXlsx case's workbook, Main changing every input in column A and the draft one input in column B, merged and recalculated`,
+    prepare: async () => {
+      const [base, main, branch] = await Promise.all(
+        [budgetFile(), budgetFile(1), budgetFile(0, 99)].map((file) => parseXlsx(file)),
+      );
+      atBudget(base);
+      return { base, main, branch };
+    },
+    run: ({ base, main, branch }) => mergeWorkbooks(base, main, branch).notices,
+  }),
+
+  dependents: operationCase({
+    operation: 'dependents and cone',
+    what: `the recalcXlsx case's workbook: every cell's dependents, then everything downstream of every input`,
+    prepare: async () => atBudget(await parseXlsx(budgetFile())),
+    run: (model) => cone(dependents(model), inputs(model)).size,
+  }),
+
+  traceOutputs: operationCase({
+    operation: 'traceOutputs',
+    what: `the recalcXlsx case's workbook with every input changed, tracing seven outputs that each depend on every formula`,
+    prepare: async () => {
+      const [before, after] = await Promise.all([
+        parseXlsx(budgetFile()),
+        parseXlsx(budgetFile(1)),
+      ]);
+      atBudget(before);
+      const diff = diffWorkbooks(before, after);
+      const traced = outputs(before.sheets[0].name).map((pos, i) => ({
+        id: i + 1,
+        before: pos,
+        after: pos,
+      }));
+      return { before, after, diff, traced };
+    },
+    run: ({ before, after, diff, traced }) => {
+      const result = traceOutputsDetailed(before, after, diff, traced);
+      return { traced: result.drivers.size, notice: result.notice };
+    },
+  }),
+
+  findInteractions: operationCase({
+    operation: 'findInteractions',
+    what: `the recalcXlsx case's workbook, Main changing every input and the draft the seven outputs`,
+    prepare: async () => {
+      const model = atBudget(await parseXlsx(budgetFile()));
+      return { model, changed: { main: inputs(model), branch: outputs(model.sheets[0].name) } };
+    },
+    run: ({ model, changed }) => findInteractions(model, changed).length,
+  }),
+
+  'check-formula-errors': operationCase({
+    operation: 'check xlsx.formula-errors',
+    what: formulaRowsCase('every formula an error in the head and none in the base'),
+    prepare: () =>
+      checkInput(
+        formulaRows(FORMULA_ROWS, (r) => `><f>A${r}*2</f><v>${2 * r}</v>`),
+        formulaRows(FORMULA_ROWS, (r) => ` t="e"><f>A${r}/0</f><v>#DIV/0!</v>`),
+      ),
+    run: (input) => runCheck('xlsx.formula-errors', input),
+  }),
+
+  'check-hardcoded': operationCase({
+    operation: 'check xlsx.hardcoded',
+    what: formulaRowsCase('every formula typed over with a number in the head'),
+    prepare: () =>
+      checkInput(
+        formulaRows(FORMULA_ROWS, (r) => `><f>A${r}*2</f><v>${2 * r}</v>`),
+        formulaRows(FORMULA_ROWS, () => '', true),
+      ),
+    run: (input) => runCheck('xlsx.hardcoded', input),
+  }),
+
+  'check-balance': operationCase({
+    operation: 'check xlsx.balance',
+    what: `${BALANCE_ROWS.toLocaleString('en-US')} rows labelled as checks, each with a formula that is not zero (the element limit)`,
+    prepare: () => {
+      const rows: string[] = [];
+      for (let r = 1; r <= BALANCE_ROWS; r++)
+        rows.push(
+          `<row r="${r}"><c r="A${r}" t="inlineStr"><is><t>Row ${r} check</t></is></c><c r="B${r}"><f>0.5-0.25</f><v>0.25</v></c></row>`,
+        );
+      const file = sheetFile(rows);
+      return checkInput(file, file);
+    },
+    run: (input) => runCheck('xlsx.balance', input),
+  }),
+};

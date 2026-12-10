@@ -11,6 +11,7 @@ import { DEFAULT_LIMITS, limitsOf, type Limits, type ReadOptions } from '../comm
 import { TextCount } from '../common/text-count';
 import { DOCUMENT_PART, documentSizeCheck } from './size-check';
 import { childElements, childNamed, childrenNamed } from './word-xml';
+import { oneAtATime } from '../common/one-at-a-time';
 
 export interface DocRun {
   text: string;
@@ -38,6 +39,8 @@ export interface DocModel {
 
 export interface LoadedDocx {
   zip: JSZip;
+  /** the verified package `zip` was made from, which writes it back (`Package.write`) */
+  verified: Package;
   doc: Document;
   body: Element;
 }
@@ -161,7 +164,7 @@ export async function loadDocx(source: Uint8Array | Package, limits: Limits): Pr
   }
   const body = doc.getElementsByTagName('w:body')[0];
   if (!body) throw new InvalidFileError('damaged', 'The document is damaged: it has no body.');
-  return { zip: pkg.jszip(), doc, body };
+  return { zip: pkg.jszip(), verified: pkg, doc, body };
 }
 
 /** Whether a properties element (<w:rPr>, <w:trPr>) records a tracked deletion of what it belongs to. */
@@ -251,7 +254,9 @@ export async function parseDocx(
   buf: Buffer | Uint8Array,
   options?: ReadOptions,
 ): Promise<DocModel> {
-  const limits = limitsOf(options);
-  const { body } = await loadDocx(buf, limits);
-  return modelFromBody(body, limits);
+  return oneAtATime(async () => {
+    const limits = limitsOf(options);
+    const { body } = await loadDocx(buf, limits);
+    return modelFromBody(body, limits);
+  });
 }

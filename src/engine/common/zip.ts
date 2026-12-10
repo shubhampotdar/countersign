@@ -1,14 +1,17 @@
 /**
  * Reading the directory of a zip archive: what each entry is called, how big
- * it says it is, how it is compressed and where its bytes are. Only the zip
- * that Office writes is accepted (one disk, no ZIP64, stored or deflated
- * entries, no encryption), and anything inconsistent is refused: the
- * directory must sit exactly where its end record says and hold exactly the
- * records it counts, every name must be spelled one way only, and every local
- * header must agree with the directory. This is the only reader of an
+ * it says it is, how it is compressed and where its bytes are. Only the zips
+ * that Office and the common zip libraries write are accepted (one disk, a
+ * directory without ZIP64, stored or deflated entries, no encryption), and
+ * anything inconsistent is refused: the directory must sit exactly where its
+ * end record says and hold exactly the records it counts, every name must be
+ * spelled one way only (a Unicode Path field, which JSZip writes, must spell
+ * it the same), and every local header must agree with the directory (a
+ * streaming writer's ZIP64 local header included). This is the only reader of an
  * uploaded archive; no other program is ever given its bytes (see
  * `archive.ts`), so nothing else could resolve an inconsistency differently.
  */
+import { crc32 } from 'node:zlib';
 import { InvalidFileError } from './errors';
 
 export interface ZipEntry {
@@ -55,6 +58,9 @@ const FLAG_STRONG_ENCRYPTION = 0x0040;
 const FLAG_UTF8_NAME = 0x0800;
 /** Info-ZIP's extra field carrying a second, Unicode, name for the entry. */
 const UNICODE_PATH_FIELD = 0x7075;
+const UNICODE_PATH_VERSION = 1;
+/** The extra field carrying 64-bit sizes. */
+const ZIP64_FIELD = 0x0001;
 const ASCII_LIMIT = 0x7f;
 /** The first bytes of an OLE compound file: .xls, .doc, and every password-protected Office file. */
 const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -134,7 +140,7 @@ export function findDirectory(bytes: Uint8Array): ZipDirectory {
   if (zip64)
     throw new InvalidFileError(
       'unsupported',
-      'The file uses ZIP64, an extension only needed for archives far larger than any Office file.',
+      'The file was packaged with ZIP64, which Excel and Word do not use for a file this size, so it was not saved by them as it is. Open it in Excel or Word, save it, and upload the saved copy.',
     );
   if (reader.u16(end + 8) !== entries) throw damaged('its directory counts its parts twice');
   if (offset + size !== end) throw damaged('its directory is not where its end record says');
@@ -169,12 +175,39 @@ function decodeName(bytes: Uint8Array, utf8: boolean): string {
   return name;
 }
 
-/** Whether an entry carries a second, Unicode, name in an extra field; Office never writes one. */
-function hasUnicodePath(reader: Reader, at: number, length: number): boolean {
+/** The extra fields of a header: each one's id, and where its data starts and ends. */
+function* extraFields(
+  reader: Reader,
+  at: number,
+  length: number,
+): Generator<{ id: number; start: number; end: number }> {
   const end = at + length;
-  for (let field = at; field + 4 <= end; field += 4 + reader.u16(field + 2))
-    if (reader.u16(field) === UNICODE_PATH_FIELD) return true;
-  return false;
+  for (let field = at; field + 4 <= end;) {
+    const start = field + 4;
+    const fieldEnd = start + reader.u16(field + 2);
+    // what does not fit is padding (zipalign writes some), not a field: no other reader gets these bytes
+    if (fieldEnd > end) return;
+    yield { id: reader.u16(field), start, end: fieldEnd };
+    field = fieldEnd;
+  }
+}
+
+/**
+ * Whether every Unicode Path field in a header spells the entry's name as
+ * the header does: version 1, the checksum of the header's name, and the
+ * same UTF-8 bytes. JSZip writes one for every name that is not ASCII; one
+ * that says anything else is a second name, which programs could read
+ * instead of the first.
+ */
+function unicodePathsAgree(reader: Reader, at: number, length: number, name: Uint8Array): boolean {
+  for (const field of extraFields(reader, at, length)) {
+    if (field.id !== UNICODE_PATH_FIELD) continue;
+    if (field.end - field.start < 5 || reader.bytes[field.start] !== UNICODE_PATH_VERSION)
+      return false;
+    if (reader.u32(field.start + 1) !== crc32(name)) return false;
+    if (!sameBytes(reader.slice(field.start + 5, field.end - field.start - 5), name)) return false;
+  }
+  return true;
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -193,7 +226,7 @@ export function readEntries(bytes: Uint8Array, directory: ZipDirectory): ZipEntr
     const flags = reader.u16(at + 8);
     const method = reader.u16(at + 10);
     const modified = reader.u32(at + 12);
-    const crc32 = reader.u32(at + 16);
+    const checksum = reader.u32(at + 16);
     const compressedSize = reader.u32(at + 20);
     const size = reader.u32(at + 24);
     const nameLength = reader.u16(at + 28);
@@ -202,7 +235,7 @@ export function readEntries(bytes: Uint8Array, directory: ZipDirectory): ZipEntr
     const headerStart = reader.u32(at + 42);
     const nameBytes = reader.slice(at + CENTRAL_HEADER_SIZE, nameLength);
     const name = decodeName(nameBytes, (flags & FLAG_UTF8_NAME) !== 0);
-    if (hasUnicodePath(reader, at + CENTRAL_HEADER_SIZE + nameLength, extraLength))
+    if (!unicodePathsAgree(reader, at + CENTRAL_HEADER_SIZE + nameLength, extraLength, nameBytes))
       throw ambiguousName();
     if (flags & (FLAG_ENCRYPTED | FLAG_STRONG_ENCRYPTION))
       throw new InvalidFileError('unsupported', 'Parts of the file are encrypted.');
@@ -228,11 +261,28 @@ export function readEntries(bytes: Uint8Array, directory: ZipDirectory): ZipEntr
         'unsafe',
         'A part of the file has one name in its directory and another in its header, so programs could read it differently.',
       );
-    checkLocalHeader(reader, headerStart, { method, crc32, compressedSize, size });
+    const localExtraAt = headerStart + LOCAL_HEADER_SIZE + localNameLength;
+    if (!unicodePathsAgree(reader, localExtraAt, localExtraLength, nameBytes))
+      throw ambiguousName();
+    checkLocalHeader(reader, headerStart, localExtraAt, localExtraLength, {
+      method,
+      crc32: checksum,
+      compressedSize,
+      size,
+    });
     const dataStart = headerStart + LOCAL_HEADER_SIZE + localNameLength + localExtraLength;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > directory.offset) throw damaged('a part runs into the directory');
-    entries.push({ name, method, crc32, size, headerStart, dataStart, dataEnd, modified });
+    entries.push({
+      name,
+      method,
+      crc32: checksum,
+      size,
+      headerStart,
+      dataStart,
+      dataEnd,
+      modified,
+    });
   }
   if (at !== directoryEnd) throw damaged('its directory holds more than its end record counts');
   refuseOverlaps(entries);
@@ -242,23 +292,42 @@ export function readEntries(bytes: Uint8Array, directory: ZipDirectory): ZipEntr
 /**
  * A local header must say what the directory says: the same compression, and
  * the same checksum and sizes unless it defers them to a data descriptor
- * (and then gives zeros or the same values).
+ * (and then gives zeros or the same values). A size may be in a ZIP64 field
+ * of the local header, as streaming writers put it when they cannot know the
+ * size in advance; it must then agree in the same way.
  */
 function checkLocalHeader(
   reader: Reader,
   at: number,
+  extraAt: number,
+  extraLength: number,
   central: { method: number; crc32: number; compressedSize: number; size: number },
 ): void {
   const deferred = (reader.u16(at + 6) & FLAG_DATA_DESCRIPTOR) !== 0;
-  const agrees = (offset: number, value: number): boolean => {
+  const agrees = (local: number, value: number): boolean =>
+    local === value || (deferred && local === 0);
+  let zip64: { start: number; end: number } | undefined;
+  for (const field of extraFields(reader, extraAt, extraLength))
+    if (field.id === ZIP64_FIELD) zip64 = field;
+  // the 64-bit sizes come in this order, each only when its 32-bit field says so
+  let next = zip64?.start ?? 0;
+  const size = (offset: number): number => {
     const local = reader.u32(at + offset);
-    return local === value || (deferred && local === 0);
+    if (local !== ZIP64_32) return local;
+    if (!zip64 || next + 8 > zip64.end)
+      throw damaged('the header of a part disagrees with its directory');
+    const high = reader.u32(next + 4);
+    const value = high === 0 ? reader.u32(next) : Number.NaN;
+    next += 8;
+    return value;
   };
+  const uncompressed = size(22);
+  const compressed = size(18);
   if (
     reader.u16(at + 8) !== central.method ||
-    !agrees(14, central.crc32) ||
-    !agrees(18, central.compressedSize) ||
-    !agrees(22, central.size)
+    !agrees(reader.u32(at + 14), central.crc32) ||
+    !agrees(compressed, central.compressedSize) ||
+    !agrees(uncompressed, central.size)
   )
     throw damaged('the header of a part disagrees with its directory');
 }

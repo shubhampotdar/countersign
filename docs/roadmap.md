@@ -30,6 +30,8 @@ Nothing in the code is a placeholder for these. When one is built, it is built w
 
 **PowerPoint.** Slides are a third kind of file with their own notion of what changed: a slide moved, a text box edited, a picture replaced. The engine's alignment and three-way merge would carry over; the reader, the writer and the screen would be new.
 
+**Larger workbooks.** A workbook may hold 500,000 cells. Reading one twice that size is fast enough; merging is not. A merge, the file it writes and the check of that file line up the rows of the same three versions five times over, and at 750,000 cells that took up to 30 seconds. Sharing each version's sheet indexes between the merge and its self-check would let the limit rise.
+
 **Rows moved within a sheet.** A block of rows cut from one place and pasted in another is reported as rows deleted and rows inserted. Detecting the move would make such a diff much shorter and would let a merge follow the rows to their new place.
 
 **Excel's own calculation.** Recalculation uses HyperFormula, which does not implement every Excel function and can differ from Excel in edge cases. Every file Countersign writes is marked so that Excel recalculates it on opening, so the file itself shows Excel's numbers; the diff and the impact panel show HyperFormula's. Closing the gap means an optional check of a merged file against a real copy of Excel.

@@ -7,17 +7,32 @@
  *   formula signatures; the gaps between them are paired by similarity, with
  *   a boost for rows that keep their label. Columns are aligned on the rows
  *   aligned so far and the other way round, twice.
+ *
+ * The four alignments of a sheet, and those of every sheet of one comparison,
+ * share one work budget (common/align.ts): past it, rows and columns are
+ * paired by position, and the alignment says so.
  */
-import { alignSequences, bagSimilarity, type AlignPair } from '../common/align';
+import {
+  AlignBudget,
+  alignSequences,
+  bagSimilarity,
+  sortedBagSimilarity,
+  type AlignPair,
+} from '../common/align';
 import { AxisMap, relativeSignature, shapeSignature } from './formula';
 import { isTextCell } from './labels';
-import { cellKey, type CellModel, type SheetModel, type WorkbookModel } from './types';
+import { isEmptyCell, type CellModel, type SheetModel, type WorkbookModel } from './types';
 import { valueToString } from './values';
 
 export interface SheetAlignment {
   /** 0-based indices: row = index + 1 */
   rows: AlignPair[];
   cols: AlignPair[];
+  /**
+   * Set when the work budget ran out and some rows or columns were paired by
+   * position instead of by content: the alignment is coarser than usual.
+   */
+  coarse?: { rows: boolean; cols: boolean };
 }
 
 /** One sheet of the old workbook and its counterpart in the new one, by index. */
@@ -64,10 +79,12 @@ const ROW_TEXT_WEIGHT = 3;
 const SAME_LABEL_SIMILARITY = 0.65;
 
 /**
- * Similarity granted to two rows holding a single text cell in the same
- * place (a title or a note): enough to pair them, less than a shared label.
+ * Similarity granted to two rows holding a single constant in the same place
+ * (a title, a note, one input): enough to pair them, less than a shared label.
+ * A row whose only cell was retyped is the same row with a new value, not a
+ * row deleted and another inserted.
  */
-const SAME_LONE_TEXT_SIMILARITY = 0.5;
+const SAME_LONE_CONSTANT_SIMILARITY = 0.5;
 
 /** Joins the cell signatures of a row or column into one signature. */
 const SIGNATURE_SEPARATOR = '\u0001';
@@ -90,18 +107,36 @@ function looseSignature(cell: CellModel, alias?: SheetAlias): string {
  * (formula signatures are the expensive part), cells by row and column, and
  * the label of each row and column.
  */
+/** Numbers for strings, the same number for the same string on either side of a comparison. */
+class Interner {
+  private readonly ids = new Map<string, number>();
+
+  /** The number of `text`. */
+  id(text: string): number {
+    let id = this.ids.get(text);
+    if (id === undefined) {
+      id = this.ids.size;
+      this.ids.set(text, id);
+    }
+    return id;
+  }
+}
+
 interface SheetIndex {
   sheet: SheetModel;
-  strong: Map<string, string>;
-  loose: Map<string, string>;
+  /** numbers for signatures and values, shared by the two sheets compared */
+  ids: Interner;
+  /** each cell's strong and loose signature, as numbers from `ids` */
+  strong: Map<CellModel, number>;
+  loose: Map<CellModel, number>;
   byRow: Map<number, CellModel[]>;
   byCol: Map<number, CellModel[]>;
   /** first text constant in each row / column (its label) */
   rowLabels: Map<number, string>;
   colLabels: Map<number, string>;
-  /** rows / columns holding exactly one cell, a text constant (titles, notes): its position on the other axis */
-  loneTextInRow: Map<number, number>;
-  loneTextInCol: Map<number, number>;
+  /** rows / columns holding exactly one cell, a constant (titles, notes, inputs): its position on the other axis */
+  loneConstantInRow: Map<number, number>;
+  loneConstantInCol: Map<number, number>;
 }
 
 function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -110,25 +145,30 @@ function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else map.set(key, [value]);
 }
 
-function indexSheet(sheet: SheetModel, alias?: SheetAlias): SheetIndex {
+/** A constant that shows something: what a title, a note or an input is. */
+function isLoneConstant(cell: CellModel): boolean {
+  return !cell.formula && !isEmptyCell(cell);
+}
+
+function indexSheet(sheet: SheetModel, ids: Interner, alias?: SheetAlias): SheetIndex {
   const index: SheetIndex = {
     sheet,
+    ids,
     strong: new Map(),
     loose: new Map(),
     byRow: new Map(),
     byCol: new Map(),
     rowLabels: new Map(),
     colLabels: new Map(),
-    loneTextInRow: new Map(),
-    loneTextInCol: new Map(),
+    loneConstantInRow: new Map(),
+    loneConstantInCol: new Map(),
   };
   // in reading order, so the first text cell of a row or column is its label
   const cells = Object.values(sheet.cells);
   cells.sort((x, y) => x.r - y.r || x.c - y.c);
   for (const cell of cells) {
-    const key = cellKey(cell.r, cell.c);
-    index.strong.set(key, strongSignature(cell, alias));
-    index.loose.set(key, looseSignature(cell, alias));
+    index.strong.set(cell, ids.id(strongSignature(cell, alias)));
+    index.loose.set(cell, ids.id(looseSignature(cell, alias)));
     pushTo(index.byRow, cell.r, cell);
     pushTo(index.byCol, cell.c, cell);
     const text = isTextCell(cell) ? String(cell.value).trim() : '';
@@ -138,9 +178,9 @@ function indexSheet(sheet: SheetModel, alias?: SheetAlias): SheetIndex {
     }
   }
   for (const [r, list] of index.byRow)
-    if (list.length === 1 && isTextCell(list[0])) index.loneTextInRow.set(r, list[0].c);
+    if (list.length === 1 && isLoneConstant(list[0])) index.loneConstantInRow.set(r, list[0].c);
   for (const [c, list] of index.byCol)
-    if (list.length === 1 && isTextCell(list[0])) index.loneTextInCol.set(c, list[0].r);
+    if (list.length === 1 && isLoneConstant(list[0])) index.loneConstantInCol.set(c, list[0].r);
   return index;
 }
 
@@ -148,24 +188,24 @@ function indexSheet(sheet: SheetModel, alias?: SheetAlias): SheetIndex {
  * Inside a gap between exact matches, two rows (or columns) with the same
  * label are the same row even if every formula in it changed (a growth
  * formula rewritten across 120 months is a formula change, not a deleted and
- * an inserted row). A title or note that is the only cell of its row pairs
- * with one in the same place.
+ * an inserted row). A constant that is the only cell of its row (a title, a
+ * note, an input) pairs with one in the same place.
  */
 function labelBoost(
   similarity: number,
   labelA: string | undefined,
   labelB: string | undefined,
-  loneTextA: number | undefined,
-  loneTextB: number | undefined,
+  loneA: number | undefined,
+  loneB: number | undefined,
 ): number {
   if (labelA && labelA === labelB) return Math.max(similarity, SAME_LABEL_SIMILARITY);
-  if (loneTextA !== undefined && loneTextA === loneTextB)
-    return Math.max(similarity, SAME_LONE_TEXT_SIMILARITY);
+  if (loneA !== undefined && loneA === loneB)
+    return Math.max(similarity, SAME_LONE_CONSTANT_SIMILARITY);
   return similarity;
 }
 
-/** Where a row (column) sits among the paired ones, or undefined when it is not paired. */
-type Position = (line: number) => number | undefined;
+/** Where a row (column) sits among the paired ones, or -1 when it is not paired. */
+type Position = (line: number) => number;
 
 /**
  * The exact signature of a row or column: the cells it holds at paired
@@ -177,113 +217,251 @@ type Position = (line: number) => number | undefined;
 function lineSignature(
   index: SheetIndex,
   cells: CellModel[] | undefined,
-  position: (cell: CellModel) => number | undefined,
+  position: (cell: CellModel) => number,
 ): string {
-  const parts: string[] = [];
-  for (const cell of cells ?? []) {
+  if (!cells) return '';
+  // built without an array of parts: one is made for each of a million rows
+  let signature = '';
+  for (const cell of cells) {
     const at = position(cell);
-    if (at !== undefined) parts.push(`${at}:${index.strong.get(cellKey(cell.r, cell.c))}`);
+    if (at < 0) continue;
+    const part = `${at}:${index.strong.get(cell)}`;
+    signature = signature ? signature + SIGNATURE_SEPARATOR + part : part;
   }
-  return parts.join(SIGNATURE_SEPARATOR);
+  return signature;
 }
 
-/** Positions of the lines paired so far, on one side. */
-function positionsOf(pairs: Array<[number, number]>, side: 0 | 1): Position {
-  const positions = new Map(pairs.map((pair, i) => [pair[side], i]));
-  return (line) => positions.get(line);
+/**
+ * The lines paired so far, in order: the 1-based line of the k-th pair on
+ * each side, and k for each line (-1 when it is not paired). Typed arrays,
+ * as a sheet reaching row 1,048,576 pairs a million rows.
+ */
+interface PairedLines {
+  a: Int32Array;
+  b: Int32Array;
+  atA: Int32Array;
+  atB: Int32Array;
+}
+
+function pairedLines(pairs: AlignPair[], lengthA: number, lengthB: number): PairedLines {
+  let count = 0;
+  for (const pair of pairs) if (pair.a !== null && pair.b !== null) count++;
+  const paired: PairedLines = {
+    a: new Int32Array(count),
+    b: new Int32Array(count),
+    atA: new Int32Array(lengthA + 1).fill(-1),
+    atB: new Int32Array(lengthB + 1).fill(-1),
+  };
+  let k = 0;
+  for (const pair of pairs) {
+    if (pair.a === null || pair.b === null) continue;
+    paired.a[k] = pair.a + 1;
+    paired.b[k] = pair.b + 1;
+    paired.atA[pair.a + 1] = k;
+    paired.atB[pair.b + 1] = k;
+    k++;
+  }
+  return paired;
+}
+
+/** Where each line sits among the paired ones, on one side. */
+function positionIn(at: Int32Array): Position {
+  return (line) => (line < at.length ? at[line] : -1);
 }
 
 /** Every line of the sheet, in order, as when nothing is paired yet. */
 const everyLine: Position = (line) => line - 1;
 
-/** Per column of one sheet: its exact signature over the paired rows, and its bags of formula shapes and values. */
-function columnProfiles(
-  index: SheetIndex,
-  rowPosition: Position,
-): { signatures: string[]; shapes: string[][]; values: string[][] } {
-  const signatures: string[] = [];
-  const shapes: string[][] = [];
-  const values: string[][] = [];
-  for (let c = 1; c <= index.sheet.colCount; c++) {
-    const cells = index.byCol.get(c) ?? [];
-    signatures.push(lineSignature(index, cells, (cell) => rowPosition(cell.r)));
-    shapes.push(cells.map((cell) => index.loose.get(cellKey(cell.r, cell.c)) ?? ''));
-    values.push(cells.map((cell) => valueToString(cell.value)));
+const NO_CELLS = new Int32Array(0);
+
+/** The signature a missing cell is compared as: none. */
+const MISSING = '';
+
+/** Each column's bags of formula shapes and of values, as sorted numbers for `sortedBagSimilarity`. */
+interface ColumnBags {
+  shapes: Map<number, Int32Array>;
+  values: Map<number, Int32Array>;
+}
+
+/** The column bags of each sheet, made once: they do not depend on how rows are paired. */
+const columnBagsOf = new WeakMap<SheetIndex, ColumnBags>();
+
+function columnBags(index: SheetIndex): ColumnBags {
+  let bags = columnBagsOf.get(index);
+  if (bags) return bags;
+  bags = { shapes: new Map(), values: new Map() };
+  for (const [c, cells] of index.byCol) {
+    const shape = new Int32Array(cells.length);
+    const value = new Int32Array(cells.length);
+    cells.forEach((cell, k) => {
+      shape[k] = index.loose.get(cell) ?? index.ids.id(MISSING);
+      value[k] = index.ids.id(valueToString(cell.value));
+    });
+    bags.shapes.set(c, shape.toSorted());
+    bags.values.set(c, value.toSorted());
   }
-  return { signatures, shapes, values };
+  columnBagsOf.set(index, bags);
+  return bags;
+}
+
+/** Each column's exact signature over the paired rows ('' for an empty column). */
+function columnSignatures(index: SheetIndex, rowPosition: Position): string[] {
+  const at = (cell: CellModel): number => rowPosition(cell.r);
+  return Array.from({ length: index.sheet.colCount }, (_, k) =>
+    lineSignature(index, index.byCol.get(k + 1), at),
+  );
+}
+
+/** Each row's exact signature over the paired columns ('' for an empty row). */
+function rowSignatures(index: SheetIndex, column: Position): string[] {
+  const at = (cell: CellModel): number => column(cell.c);
+  return Array.from({ length: index.sheet.rowCount }, (_, k) =>
+    lineSignature(index, index.byRow.get(k + 1), at),
+  );
+}
+
+/** A column's bag, empty for a column without cells. */
+function bagOf(bags: Map<number, Int32Array>, c: number): Int32Array {
+  return bags.get(c) ?? NO_CELLS;
+}
+
+/** What comparing a line costs: its cells, once for each bag or lookup the similarity makes of them. */
+function lineWeight(lines: Map<number, CellModel[]>, bags: number): (i: number) => number {
+  return (i) => bags * (lines.get(i + 1)?.length ?? 0);
 }
 
 /** Align columns, comparing them over the row pairs found so far (all rows the first time). */
 function alignColumns(
   indexA: SheetIndex,
   indexB: SheetIndex,
-  rowPairs: Array<[number, number]> | null,
+  rows: PairedLines | null,
+  budget: AlignBudget,
 ): AlignPair[] {
-  const profileA = columnProfiles(indexA, rowPairs ? positionsOf(rowPairs, 0) : everyLine);
-  const profileB = columnProfiles(indexB, rowPairs ? positionsOf(rowPairs, 1) : everyLine);
-  return alignSequences(profileA.signatures, profileB.signatures, {
+  const bagsA = columnBags(indexA);
+  const bagsB = columnBags(indexB);
+  const signaturesA = columnSignatures(indexA, rows ? positionIn(rows.atA) : everyLine);
+  const signaturesB = columnSignatures(indexB, rows ? positionIn(rows.atB) : everyLine);
+  return alignSequences(signaturesA, signaturesB, {
+    // shapes and values: two bags of each column
+    weightA: lineWeight(indexA.byCol, 2),
+    weightB: lineWeight(indexB.byCol, 2),
+    budget,
     similarity: (i, j) =>
       labelBoost(
-        COLUMN_SHAPE_WEIGHT * bagSimilarity(profileA.shapes[i], profileB.shapes[j]) +
-          COLUMN_VALUE_WEIGHT * bagSimilarity(profileA.values[i], profileB.values[j]),
+        COLUMN_SHAPE_WEIGHT *
+          sortedBagSimilarity(bagOf(bagsA.shapes, i + 1), bagOf(bagsB.shapes, j + 1)) +
+          COLUMN_VALUE_WEIGHT *
+            sortedBagSimilarity(bagOf(bagsA.values, i + 1), bagOf(bagsB.values, j + 1)),
         indexA.colLabels.get(i + 1),
         indexB.colLabels.get(j + 1),
-        indexA.loneTextInCol.get(i + 1),
-        indexB.loneTextInCol.get(j + 1),
+        indexA.loneConstantInCol.get(i + 1),
+        indexB.loneConstantInCol.get(j + 1),
       ),
     threshold: COLUMN_THRESHOLD,
     equalGapThreshold: COLUMN_EQUAL_GAP_THRESHOLD,
   });
 }
 
+/**
+ * The cells of every row of one sheet in the paired columns, for comparing
+ * rows, in flat arrays (a sheet reaches a million rows, and an object or
+ * array a row weighs more than the cells in it): row r's cells are
+ * [start[r], start[r + 1]), each with the column pair it sits in
+ * (ascending), its loose signature as a number, and whether it holds text.
+ */
+interface RowCells {
+  start: Int32Array;
+  at: Int32Array;
+  loose: Int32Array;
+  text: Uint8Array;
+}
+
+const NO_LINE: CellModel[] = [];
+
+function rowCells(index: SheetIndex, column: Position): RowCells {
+  const rows = index.sheet.rowCount;
+  const start = new Int32Array(rows + 2);
+  let count = 0;
+  for (let r = 1; r <= rows; r++) {
+    start[r] = count;
+    for (const cell of index.byRow.get(r) ?? NO_LINE) if (column(cell.c) >= 0) count++;
+  }
+  start[rows + 1] = count;
+  const cells: RowCells = {
+    start,
+    at: new Int32Array(count),
+    loose: new Int32Array(count),
+    text: new Uint8Array(count),
+  };
+  const { at, loose, text } = cells;
+  const missing = index.ids.id(MISSING);
+  let k = 0;
+  for (let r = 1; r <= rows; r++) {
+    for (const cell of index.byRow.get(r) ?? NO_LINE) {
+      const position = column(cell.c);
+      if (position < 0) continue;
+      // into place by position: positions follow the columns' order, so this rarely moves one
+      let p = k;
+      for (; p > start[r] && at[p - 1] > position; p--) {
+        at[p] = at[p - 1];
+        loose[p] = loose[p - 1];
+        text[p] = text[p - 1];
+      }
+      at[p] = position;
+      loose[p] = index.loose.get(cell) ?? missing;
+      text[p] = isTextCell(cell) ? 1 : 0;
+      k++;
+    }
+  }
+  return cells;
+}
+
 /** Align rows, comparing them over the column pairs found so far. */
 function alignRows(
   indexA: SheetIndex,
   indexB: SheetIndex,
-  colPairs: Array<[number, number]>,
+  cols: PairedLines,
+  budget: AlignBudget,
 ): AlignPair[] {
-  const columnA = positionsOf(colPairs, 0);
-  const columnB = positionsOf(colPairs, 1);
-  const signatures = (index: SheetIndex, column: Position): string[] => {
-    const out: string[] = [];
-    for (let r = 1; r <= index.sheet.rowCount; r++)
-      out.push(lineSignature(index, index.byRow.get(r), (cell) => column(cell.c)));
-    return out;
-  };
+  const columnA = positionIn(cols.atA);
+  const columnB = positionIn(cols.atB);
+  const missing = indexA.ids.id(MISSING);
+  const rowsA = rowCells(indexA, columnA);
+  const rowsB = rowCells(indexB, columnB);
   const similarity = (i: number, j: number): number => {
     let total = 0;
     let same = 0;
-    // every paired column where either row has a cell, each once
-    const positions = new Set<number>();
-    for (const cell of indexA.byRow.get(i + 1) ?? []) {
-      const at = columnA(cell.c);
-      if (at !== undefined) positions.add(at);
-    }
-    for (const cell of indexB.byRow.get(j + 1) ?? []) {
-      const at = columnB(cell.c);
-      if (at !== undefined) positions.add(at);
-    }
-    for (const at of positions) {
-      const [ca, cb] = colPairs[at];
-      const keyA = cellKey(i + 1, ca);
-      const keyB = cellKey(j + 1, cb);
-      const weight =
-        isTextCell(indexA.sheet.cells[keyA]) || isTextCell(indexB.sheet.cells[keyB])
-          ? ROW_TEXT_WEIGHT
-          : 1;
+    // every paired column where either row has a cell, each once, in order
+    let p = rowsA.start[i + 1];
+    const endA = rowsA.start[i + 2];
+    let q = rowsB.start[j + 1];
+    const endB = rowsB.start[j + 2];
+    while (p < endA || q < endB) {
+      const atA = p < endA ? rowsA.at[p] : Infinity;
+      const atB = q < endB ? rowsB.at[q] : Infinity;
+      const looseA = atA <= atB ? rowsA.loose[p] : missing;
+      const looseB = atB <= atA ? rowsB.loose[q] : missing;
+      const text = (atA <= atB && rowsA.text[p] === 1) || (atB <= atA && rowsB.text[q] === 1);
+      const weight = text ? ROW_TEXT_WEIGHT : 1;
       total += weight;
-      if ((indexA.loose.get(keyA) ?? '') === (indexB.loose.get(keyB) ?? '')) same += weight;
+      if (looseA === looseB) same += weight;
+      if (atA <= atB) p++;
+      if (atB <= atA) q++;
     }
     return labelBoost(
       total === 0 ? 1 : same / total,
       indexA.rowLabels.get(i + 1),
       indexB.rowLabels.get(j + 1),
-      indexA.loneTextInRow.get(i + 1),
-      indexB.loneTextInRow.get(j + 1),
+      indexA.loneConstantInRow.get(i + 1),
+      indexB.loneConstantInRow.get(j + 1),
     );
   };
-  return alignSequences(signatures(indexA, columnA), signatures(indexB, columnB), {
+  return alignSequences(rowSignatures(indexA, columnA), rowSignatures(indexB, columnB), {
     similarity,
+    // each cell is looked up on both sides
+    weightA: lineWeight(indexA.byRow, 2),
+    weightB: lineWeight(indexB.byRow, 2),
+    budget,
     threshold: ROW_THRESHOLD,
     equalGapThreshold: ROW_EQUAL_GAP_THRESHOLD,
   });
@@ -300,22 +478,37 @@ export function pairedPositions(pairs: AlignPair[]): Array<[number, number]> {
 /**
  * Align the rows and columns of an old and a new sheet. `renames` maps
  * lower-cased old sheet names to new names, so a formula pointing at a renamed
- * sheet still matches its counterpart.
+ * sheet still matches its counterpart. `budget` is the comparison's work
+ * budget, shared with its other sheets; a fresh one when not given.
  */
 export function alignSheets(
   sheetA: SheetModel,
   sheetB: SheetModel,
   renames?: Map<string, string>,
+  budget: AlignBudget = new AlignBudget(),
 ): SheetAlignment {
   const alias: SheetAlias =
     renames && renames.size ? (name) => renames.get(name.toLowerCase()) ?? name : undefined;
-  const indexA = indexSheet(sheetA, alias);
-  const indexB = indexSheet(sheetB);
-  let cols = alignColumns(indexA, indexB, null);
-  let rows = alignRows(indexA, indexB, pairedPositions(cols));
-  cols = alignColumns(indexA, indexB, pairedPositions(rows));
-  rows = alignRows(indexA, indexB, pairedPositions(cols));
-  return { rows, cols };
+  const ids = new Interner();
+  const indexA = indexSheet(sheetA, ids, alias);
+  const indexB = indexSheet(sheetB, ids);
+  const coarse = { rows: false, cols: false };
+  // whether an alignment had to pair some of its gaps by position
+  const tracked = (axis: 'rows' | 'cols', align: () => AlignPair[]): AlignPair[] => {
+    const before = budget.coarseGaps;
+    const pairs = align();
+    if (budget.coarseGaps > before) coarse[axis] = true;
+    return pairs;
+  };
+  const pairedRows = (pairs: AlignPair[]): PairedLines =>
+    pairedLines(pairs, sheetA.rowCount, sheetB.rowCount);
+  const pairedCols = (pairs: AlignPair[]): PairedLines =>
+    pairedLines(pairs, sheetA.colCount, sheetB.colCount);
+  let cols = tracked('cols', () => alignColumns(indexA, indexB, null, budget));
+  let rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget));
+  cols = tracked('cols', () => alignColumns(indexA, indexB, pairedRows(rows), budget));
+  rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget));
+  return coarse.rows || coarse.cols ? { rows, cols, coarse } : { rows, cols };
 }
 
 /** An AxisMap (old position -> new position) from an alignment. */
@@ -333,23 +526,57 @@ export function sheetSimilarity(sheetA: SheetModel, sheetB: SheetModel): number 
   );
 }
 
+/**
+ * A sheet's cells as a bag for `sortedBagSimilarity`: the loose signature of
+ * each (formula shape or value) as a number, the same number for the same
+ * signature across the sheets sharing `ids`, sorted. Built once per sheet,
+ * so comparing every unmatched old sheet with every unmatched new one costs
+ * their cells, not their formulas parsed again for each pair.
+ */
+function sheetBag(sheet: SheetModel, ids: Map<string, number>): Int32Array {
+  const cells = Object.values(sheet.cells);
+  const bag = new Int32Array(cells.length);
+  cells.forEach((cell, k) => {
+    const signature = looseSignature(cell);
+    let id = ids.get(signature);
+    if (id === undefined) {
+      id = ids.size;
+      ids.set(signature, id);
+    }
+    bag[k] = id;
+  });
+  return bag.toSorted();
+}
+
 /** Match sheets old -> new: by exact name, then by content similarity (rename). */
 export function matchSheets(a: WorkbookModel, b: WorkbookModel): WorkbookMatch {
   const pairs: SheetPair[] = [];
   const usedB = new Set<number>();
   const unmatchedA: number[] = [];
+  // each new sheet's index under its name, first come first served as with a search in order
+  const byName = new Map<string, number[]>();
+  b.sheets.forEach((sheet, j) => {
+    const list = byName.get(sheet.name);
+    if (list) list.push(j);
+    else byName.set(sheet.name, [j]);
+  });
   a.sheets.forEach((sheet, i) => {
-    const j = b.sheets.findIndex((other, k) => !usedB.has(k) && other.name === sheet.name);
-    if (j >= 0) {
+    const j = byName.get(sheet.name)?.shift();
+    if (j !== undefined) {
       pairs.push({ a: i, b: j });
       usedB.add(j);
     } else unmatchedA.push(i);
   });
   const unmatchedB = b.sheets.map((_, j) => j).filter((j) => !usedB.has(j));
   const candidates: Array<{ i: number; j: number; similarity: number }> = [];
-  for (const i of unmatchedA) {
-    for (const j of unmatchedB)
-      candidates.push({ i, j, similarity: sheetSimilarity(a.sheets[i], b.sheets[j]) });
+  if (unmatchedA.length && unmatchedB.length) {
+    const ids = new Map<string, number>();
+    const bagsA = new Map(unmatchedA.map((i) => [i, sheetBag(a.sheets[i], ids)]));
+    const bagsB = new Map(unmatchedB.map((j) => [j, sheetBag(b.sheets[j], ids)]));
+    for (const [i, bagA] of bagsA) {
+      for (const [j, bagB] of bagsB)
+        candidates.push({ i, j, similarity: sortedBagSimilarity(bagA, bagB) });
+    }
   }
   candidates.sort((x, y) => y.similarity - x.similarity);
   const renamedA = new Set<number>();

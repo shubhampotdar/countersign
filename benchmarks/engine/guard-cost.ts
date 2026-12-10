@@ -94,7 +94,6 @@ function scanPass(file: Buffer): number {
       profile.handlerFor?.(name) ?? (undefined as never),
       DEFAULT_LIMITS.depth,
     );
-  profile.finish?.();
   return performance.now() - started;
 }
 

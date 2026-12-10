@@ -1,8 +1,11 @@
 /**
- * Text-level XML helpers for editing package parts in place. The writers
- * patch the original XML with regular expressions instead of parsing and
- * re-serialising it, so everything they do not touch keeps its exact bytes.
+ * Text-level XML helpers: escaping, and reading or changing the attribute
+ * text of one start tag. The writers find elements through the scanner
+ * (`xml-edit.ts`) and edit by splicing at its offsets, so everything they do
+ * not touch keeps its exact bytes; these helpers read only the small pieces
+ * of text the scanner has cut out and checked.
  */
+import { forward } from './must';
 
 export function escapeXml(text: string): string {
   return text
@@ -28,29 +31,26 @@ export function unescapeXml(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-/** What may follow an element's name in its start tag. */
-const AFTER_NAME = /[\s/>]/;
-
-/** How many elements named `name` (such as `c` or `w:p`) the XML opens, counted without parsing it. */
-export function countElements(xml: string, name: string): number {
-  const open = `<${name}`;
-  let count = 0;
-  for (let at = xml.indexOf(open); at >= 0; at = xml.indexOf(open, at + open.length))
-    if (AFTER_NAME.test(xml.charAt(at + open.length))) count++;
-  return count;
-}
-
 const NAME_CHARACTER = /[\w:.-]/;
 const WHITE_SPACE = /\s/;
 
+/** Where one attribute is in the text of a start tag: its name, and its value between the quotes. */
+export interface AttributeSpan {
+  name: string;
+  nameStart: number;
+  valueStart: number;
+  valueEnd: number;
+}
+
 /**
- * The attributes in the text of a start tag (or a fragment of one), by name,
- * values as written. One pass: each `=` is found once, the name before it and
- * the quoted value after it are read once, so a long or broken tag costs time
- * in proportion to its length.
+ * The attributes in the text of a start tag (or a fragment of one), in order.
+ * One pass: each `=` is found once, the name before it and the quoted value
+ * after it are read once, so a long or broken tag costs time in proportion to
+ * its length. On a tag the scanner has checked, this reads exactly what an XML
+ * parser reads; on anything else it skips what it cannot read.
  */
-export function attributesOf(tagText: string): Record<string, string> {
-  const out: Record<string, string> = {};
+export function attributeSpans(tagText: string): AttributeSpan[] {
+  const out: AttributeSpan[] = [];
   for (let at = 0; ;) {
     const equals = tagText.indexOf('=', at);
     if (equals < 0) return out;
@@ -62,13 +62,41 @@ export function attributesOf(tagText: string): Record<string, string> {
     while (WHITE_SPACE.test(tagText[valueStart] ?? '')) valueStart++;
     const quote = tagText[valueStart];
     if (quote !== '"' && quote !== "'") {
-      at = equals + 1;
+      at = forward(equals + 1, at, 'reading attributes');
       continue;
     }
     const valueEnd = tagText.indexOf(quote, valueStart + 1);
     if (valueEnd < 0) return out;
     if (nameStart < nameEnd)
-      out[tagText.slice(nameStart, nameEnd)] = tagText.slice(valueStart + 1, valueEnd);
-    at = valueEnd + 1;
+      out.push({
+        name: tagText.slice(nameStart, nameEnd),
+        nameStart,
+        valueStart: valueStart + 1,
+        valueEnd,
+      });
+    at = forward(valueEnd + 1, at, 'reading attributes');
   }
+}
+
+/** The attributes in the text of a start tag, by name, values as written. */
+export function attributesOf(tagText: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const span of attributeSpans(tagText))
+    out[span.name] = tagText.slice(span.valueStart, span.valueEnd);
+  return out;
+}
+
+/**
+ * Set (or remove with null) one attribute in the text of a start tag, keeping
+ * the others as written, quotes and order included. `value` is written as it
+ * is: escape it first.
+ */
+export function setAttribute(text: string, name: string, value: string | null): string {
+  const span = attributeSpans(text).find((candidate) => candidate.name === name);
+  if (!span) return value === null ? text : `${text} ${name}="${value}"`;
+  if (value !== null)
+    return text.slice(0, span.nameStart) + `${name}="${value}"` + text.slice(span.valueEnd + 1);
+  let from = span.nameStart;
+  while (from > 0 && WHITE_SPACE.test(text[from - 1])) from--;
+  return text.slice(0, from) + text.slice(span.valueEnd + 1);
 }

@@ -17,6 +17,8 @@ export interface Limits {
   uncompressedBytes: number;
   /** Bytes of any one entry, uncompressed. */
   partBytes: number;
+  /** Bytes of a workbook's theme parts together: the reader keeps each as text, after several copies. */
+  themeBytes: number;
   /** XML elements in all the XML parts of a file together. */
   elements: number;
   /** XML elements open inside one another. */
@@ -28,12 +30,31 @@ export interface Limits {
   /**
    * Cells the workbook reader creates: every cell written in a sheet, and
    * every cell of a merged range, of a data validation range and of a defined
-   * name's range, because the reader creates an object for each.
+   * name's range, because the reader creates an object for each. Half a
+   * million, the size the product is for: a merge of three workbooks of
+   * 750,000 cells, written, read back and checked, took up to 30 seconds,
+   * most of it aligning rows (five alignments, one per pair of versions).
    */
   cells: number;
-  /** The last row of each sheet, added over the sheets: the reader's row lists run that long. */
+  /**
+   * The last row of each sheet, added over the sheets. Reaching a row costs
+   * the reader no memory, but time when the workbook is written out again
+   * (ExcelJS walks every row up to the last, about 50 ms for a sheet that
+   * reaches row 1,048,576) and an entry in a merge's plan. It also bounds
+   * how many row elements a file can hold, the costliest element for the
+   * reader (about 500 bytes each, empty). One and a half sheets, so a sheet
+   * reaching the last row may sit beside others: at twice one sheet, the
+   * costliest file grew a read by 1,465 MB, too near the 1.5 GB bar.
+   */
   rows: number;
-  /** The last column of each sheet, cells and column formats alike, added over the sheets: the reader creates a column object for each. */
+  /** Rows given a style of their own (an `s` attribute): the reader copies the whole style into each. */
+  styledRows: number;
+  /**
+   * The last column a cell or merged range of each sheet reaches, added over
+   * the sheets: the reader creates a column object for each (about 165
+   * bytes). Column formats (`<col>` spans) are clipped to that reach in the
+   * copy the reader gets, so they add nothing.
+   */
   columns: number;
   /** Merged ranges in a workbook; the reader checks each against all the others in its sheet. */
   mergedRanges: number;
@@ -41,8 +62,8 @@ export interface Limits {
   stringLength: number;
   /** Characters in one number format (Excel's own maximum is 255). */
   formatLength: number;
-  /** XML elements in a document's main part, which the reader holds as a tree. */
-  documentElements: number;
+  /** XML nodes in a document's main part (elements, attributes and runs of text), which the reader holds as a tree of objects. */
+  documentNodes: number;
   /** Paragraphs in a document, those in tables included. */
   paragraphs: number;
 }
@@ -61,17 +82,19 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   zipEntries: 10_000,
   uncompressedBytes: 128 * MB,
   partBytes: 64 * MB,
+  themeBytes: 1 * MB,
   elements: 2_000_000,
   depth: 256,
   text: 32_000_000,
   sheets: 500,
-  cells: 750_000,
-  rows: 1_048_576,
+  cells: 500_000,
+  rows: 1_048_576 + 524_288,
+  styledRows: 50_000,
   columns: 524_288,
   mergedRanges: 10_000,
   stringLength: 32_767,
   formatLength: 255,
-  documentElements: 600_000,
+  documentNodes: 600_000,
   paragraphs: 100_000,
 });
 
@@ -96,6 +119,8 @@ const DESCRIBE: Record<LimitCode, (actual: string, limit: string) => string> = {
     `The file unpacks to ${actual}, more than the limit of ${limit}.`,
   partBytes: (actual, limit) =>
     `One part of the file unpacks to ${actual}, more than the limit of ${limit}.`,
+  themeBytes: (actual, limit) =>
+    `The workbook's themes unpack to ${actual}, more than the limit of ${limit}.`,
   elements: (actual, limit) =>
     `The file's XML has ${actual} elements, more than the limit of ${limit}.`,
   depth: (actual, limit) =>
@@ -107,6 +132,8 @@ const DESCRIBE: Record<LimitCode, (actual: string, limit: string) => string> = {
     `The workbook has ${actual} cells (counting every cell of merged ranges, data validation ranges and named ranges), more than the limit of ${limit}.`,
   rows: (actual, limit) =>
     `The workbook's sheets reach ${actual} rows together, more than the limit of ${limit}.`,
+  styledRows: (actual, limit) =>
+    `The workbook has ${actual} rows formatted as whole rows, more than the limit of ${limit}.`,
   columns: (actual, limit) =>
     `The workbook's sheets reach ${actual} columns together, more than the limit of ${limit}.`,
   mergedRanges: (actual, limit) =>
@@ -115,15 +142,21 @@ const DESCRIBE: Record<LimitCode, (actual: string, limit: string) => string> = {
     `The workbook holds a text of ${actual} characters, more than the limit of ${limit}.`,
   formatLength: (actual, limit) =>
     `The workbook has a number format of ${actual} characters, more than the limit of ${limit}.`,
-  documentElements: (actual, limit) =>
-    `The document's text part has ${actual} XML elements, more than the limit of ${limit}.`,
+  documentNodes: (actual, limit) =>
+    `The document's text part has ${actual} XML nodes (elements, attributes and runs of text), more than the limit of ${limit}.`,
   paragraphs: (actual, limit) =>
     `The document has ${actual} paragraphs, more than the limit of ${limit}.`,
 };
 
-const IN_BYTES: ReadonlySet<LimitCode> = new Set(['uncompressedBytes', 'partBytes']);
+const IN_BYTES: ReadonlySet<LimitCode> = new Set(['uncompressedBytes', 'partBytes', 'themeBytes']);
 /** Counts that stop at the first one over the limit, so the file holds at least that many. */
-const AT_LEAST: ReadonlySet<LimitCode> = new Set(['text', 'cells', 'paragraphs']);
+const AT_LEAST: ReadonlySet<LimitCode> = new Set([
+  'text',
+  'cells',
+  'styledRows',
+  'paragraphs',
+  'documentNodes',
+]);
 
 /** A file exceeds one of the limits; `actual` is what was counted when reading stopped. */
 export class EngineLimitError extends Error {

@@ -3,7 +3,7 @@
 This is a proof of concept. The list below is what a reviewer should know before trusting it with
 real files, roughly in order of how much it matters.
 
-## Files have not been opened in Excel or Word
+## Written files have not been opened in Excel or Word
 
 Neither Microsoft Office nor LibreOffice was available where this was built, so no file the app wrote
 (a merge, a browser edit, a stamped download, a Word redline) has been opened in them. Written files
@@ -12,14 +12,30 @@ parts byte for byte with their sources, and by the merge self-check. Those check
 well-formed and contain the intended changes; they do not show that Excel or Word display them as
 intended.
 
+The other way round is tested: 35 files saved by Excel, Word, Excel Online, Outlook and LibreOffice,
+from Apache POI's test data, are read and put through every writer
+([Which files were tried](#which-files-were-tried)). They test fidelity, not scale: none is larger
+than 150 KB, and none is known to have been saved by a current Microsoft 365 desktop build (the
+newest say 16.0300, the version every Excel since 2016 writes).
+
 ## Recalculation is HyperFormula, not Excel
 
 Recalculated values (the "recalculated" cells in a diff, the key outputs after a merge, the values
 written into merged files) come from [HyperFormula](https://hyperformula.handsontable.com/), an
 independent implementation of Excel's formula language. It does not cover every Excel function, and
-where it does, results can differ from Excel's in edge cases. Every written workbook is marked
-`fullCalcOnLoad`, so Excel recalculates on open and shows its own numbers, but the diff and the
+where it does, results can differ from Excel's in edge cases. Every workbook the engine writes with
+a cell changed is marked `fullCalcOnLoad`, so Excel recalculates on open and shows its own numbers, but the diff and the
 impact panel show HyperFormula's.
+
+A merge or a browser edit recalculates only the formulas its changes feed, directly or not; every
+other formula keeps the value Excel saved. A formula HyperFormula cannot read (a reference into an
+Excel table such as `Prices[Amount]`, a function saved with Excel's `_xlfn.` prefix such as
+`XLOOKUP`) or does not implement keeps Excel's value even when it is fed. On the real files,
+HyperFormula disagreed with Excel's saved values on: `TEXT` with day and month names
+(`dddd-mmmm-yyyy` gives digits), references into tables, `XLOOKUP` and `XMATCH`, empty text used
+as a number (Excel gives `#VALUE!`, HyperFormula 0), some error kinds (`#DIV/0!` where Excel gives
+`#NUM!`), and the last digits of 185 of the 333 formulas in POI's formula test workbook. A formula a
+change feeds shows HyperFormula's value in the diff until the file is opened in Excel.
 
 HyperFormula is licensed under GPLv3 (or a commercial licence). Distributing this app, or a product
 built on it, means complying with the GPL or buying that licence.
@@ -37,9 +53,12 @@ feeds a pivot table (`UNSHIFTED_FEATURES` in `src/engine/xlsx/patch.ts`). The ch
 page warns before merging when a rebuild will be used.
 
 Documents: the visible text of each paragraph and table in the body, paragraph styles and simple run
-formatting (bold, italic, underline). Headers, footers, footnotes, comments, images and section
-properties are not compared. Tracked changes already in an uploaded document are read as if
-accepted.
+formatting (bold, italic, underline). The engine does not represent, so neither compares nor merges:
+the text of footnotes, endnotes, comments, headers and footers; text boxes and shapes; images,
+charts and embedded files; field codes (a field's last displayed result is read as text, and is not
+updated); numbering as displayed (a list item's number); section and page properties. A merge or a
+redline keeps all of these as Main has them. Tracked changes already in an uploaded document are read
+as if accepted, and who made them is not shown; a redline keeps them, with their authors.
 
 Only `.xlsx`, `.xlsm` and `.docx` are accepted. Macros in an `.xlsm` are not compared; the patch
 writer keeps them, a rebuild does not. Old binary files (`.xls`, `.doc`), binary workbooks (`.xlsb`)
@@ -50,32 +69,54 @@ and password-protected files are refused at upload.
 The engine has one reader of an uploaded file
 ([`src/engine/common/archive.ts`](../src/engine/common/archive.ts)). It reads the archive's directory
 once, inflates every part once with a cap at the size it declares and checks its checksum, and scans
-every XML part once ([`xml-scan.ts`](../src/engine/common/xml-scan.ts)), counting what the file
-declares as it goes. No parser is ever given the uploaded bytes: ExcelJS, the document reader and the
-writers get only the parts this reader verified. A file is refused, with a message naming the limit
-or the problem, when it goes past one of these limits:
+once every XML part that one of the engine's readers or writers parses
+([`xml-scan.ts`](../src/engine/common/xml-scan.ts)), counting what the file declares as it goes. No
+parser is ever given the uploaded bytes: ExcelJS, the document reader and the writers get only the
+parts this reader verified and scanned. A part no reader parses (custom XML, the calculation chain,
+printer settings, embedded objects) is carried as verified bytes: counted for size, never scanned and
+never given to a parser. Every writer copies a part it did not change (that one, a picture, a
+chart) as the compressed bytes the upload held, neither inflated nor compressed again, and
+compresses only what it changed. A file is refused, with a message naming the
+limit or the problem, when it goes past one of these limits:
 
-| Limit (default)                                      | Counts                                                                                                |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `zipEntries` (10,000)                                | parts in the archive                                                                                  |
-| `uncompressedBytes` (128 MB), `partBytes` (64 MB)    | the size of all parts, and of the largest, unpacked                                                   |
-| `elements` (2,000,000), `depth` (256)                | XML elements in all parts together, and how deep they nest                                            |
-| `text` (32,000,000)                                  | characters of text in the model: values, displayed text and formulas of every cell, a document's text |
-| `sheets` (500), `cells` (750,000)                    | sheets, and cells, counting every cell of a merged range, a data validation range and a named range   |
-| `rows` (1,048,576), `columns` (524,288)              | the last row and the last column of each sheet, added over the sheets                                 |
-| `mergedRanges` (10,000)                              | merged ranges in a workbook                                                                           |
-| `stringLength` (32,767), `formatLength` (255)        | one text and one number format; these are Excel's own maxima                                          |
-| `documentElements` (600,000), `paragraphs` (100,000) | XML elements in a document's text part, and its paragraphs                                            |
+| Limit (default)                                   | Counts                                                                                                                                   |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `zipEntries` (10,000)                             | parts in the archive                                                                                                                     |
+| `uncompressedBytes` (128 MB), `partBytes` (64 MB) | the size of all parts, and of the largest, unpacked                                                                                      |
+| `elements` (2,000,000), `depth` (256)             | XML elements in all scanned parts together, and how deep they nest                                                                       |
+| `text` (32,000,000)                               | characters of text, counted before any parser runs: every shared string (used or not), inline string and formula, a document's text      |
+| `sheets` (500), `cells` (500,000)                 | sheets, and cells, counting every cell of a merged range, a data validation range and a named range                                      |
+| `rows` (1,572,864)                                | the last row of each sheet, added over the sheets: one and a half sheets' height, so a sheet reaching the last row can sit beside others |
+| `columns` (524,288)                               | the last column a cell or merged range of each sheet reaches, added over the sheets                                                      |
+| `styledRows` (50,000)                             | rows formatted as whole rows, each of which ExcelJS gives a copy of its style                                                            |
+| `themeBytes` (1 MB)                               | the workbook's theme parts together, which ExcelJS keeps as text and writes into every workbook it saves                                 |
+| `mergedRanges` (10,000)                           | merged ranges in a workbook                                                                                                              |
+| `stringLength` (32,767), `formatLength` (255)     | one text and one number format; these are Excel's own maxima                                                                             |
+| `documentNodes` (600,000), `paragraphs` (100,000) | XML nodes (elements, attributes and runs of text) in a document's text part, and its paragraphs                                          |
 
 Each limit bounds something the parsers allocate or loop over. ExcelJS creates an object for every
 cell of a merged range, a data validation range and a named range, so a single
-`<mergeCell ref="A1:J1000000"/>` would otherwise cost it gigabytes; it creates a row object for every
-row element and a column object for every column up to the last one used; and it checks every merged
-range against all the others in its sheet. The defaults are set so that no file they accept makes one
-read grow by more than about 1.5 GB of memory or take more than 30 seconds; the files built to cost
-the most are in [`benchmarks/engine/limits.ts`](../benchmarks/engine/limits.ts) and their numbers in
-[`benchmarks/engine/RESULTS.md`](../benchmarks/engine/RESULTS.md). Writing a merge loads up to four
-workbooks at once, so a merge can use several times what one read does.
+`<mergeCell ref="A1:J1000000"/>` would otherwise cost it gigabytes; it creates a column object for
+every column up to the last one used; it walks every row up to the last when it writes a workbook
+(about 50 ms for a sheet that reaches row 1,048,576); and it checks every merged range against all
+the others in its sheet. A column format that spans every column (`<col min="1" max="16384">`, what
+Excel writes after formatting whole columns) would make it build 16,384 column objects per sheet, so
+in the copy of a sheet ExcelJS is given, column formats are clipped to the last column the sheet's
+cells and merged ranges reach. They cost nothing and count towards no limit. The patch writer keeps
+them as they were; the rebuild writer, which writes the whole workbook again through ExcelJS, keeps
+them up to that column. The cell limit, 500,000, is set by the three-way merge, not the read: a workbook of 750,000 cells reads in under 2 seconds, but merging three of them, writing the result, reading it back and checking it took up to 30 seconds, most of it lining up rows. The row limit is one and a half sheets' height (1,572,864), so a sheet reaching the last row can sit beside others.
+
+The defaults are set so that, on the costliest files they accept, no operation of the engine takes
+more than 30 seconds or grows memory by more than 1.5 GB: a read, a diff, a merge written, read back
+and checked, a typed cell, a recalculation, a redline, a stamp, a page of comments followed to a
+later version. That holds with V8's heap capped at 1.25 GB (`--max-old-space-size=1280`), as the
+server should run; its start scripts do not set the cap yet. Without one, V8 on a machine with
+plenty of memory lets garbage pile up, and typing one cell into the costliest workbook grew the
+process by 1.8 GB. It holds for one operation at a time, and the engine makes sure of that: its
+operations that read or write a file take turns in a process, so three versions read at once, or
+two requests, do not add up. The demo deployment gives a function 1,024 MB in all, less than the
+costliest files need. The files and operations are in [`benchmarks/engine/`](../benchmarks/engine/), run by
+`bar.ts`, and their numbers are in [`benchmarks/engine/RESULTS.md`](../benchmarks/engine/RESULTS.md).
 
 Counting fails closed. A cell reference, range or column bound must be written the way Excel writes
 it (upper-case letters, digits without leading zeros, within the sheet); a defined name must be plain
@@ -86,15 +127,63 @@ Whatever the limits, a file is also refused when its zip directory is inconsiste
 that does not sit right after the directory, counts that disagree, a local header that disagrees with
 the directory), when a part's name could be read two ways (outside the archive, a `.` or empty
 segment, a backslash, a control character, two names alike but for case, a non-ASCII name not marked
-UTF-8, a second Unicode name), when parts overlap or a part unpacks to more than it declares (the
-constructions zip bombs use), when it is encrypted, split, ZIP64 or compressed with a method Office
-does not use, or when it is damaged. An XML part must be the plain XML Office writes: UTF-8, no
-document type declaration, no entities beyond XML's five, attribute values quoted with `<` and `>`
-escaped, every row and cell giving its reference. Files from other programs that write XML another
-way are refused, not misread. Archives inside a file (such as embedded workbooks) are never opened,
+UTF-8, a Unicode Path field that spells a different name), when parts overlap or a part unpacks to
+more than it declares (the constructions zip bombs use), when it is encrypted or split, when its
+directory is ZIP64 (Excel and Word do not write it for a file this size; the message asks the person to open the file in Excel or Word, save it and upload the saved copy), when a part is compressed with a method Office does not use, or when it is
+damaged. A Unicode Path field that repeats the name (JSZip writes one for every non-ASCII name) is
+read, and so are local headers that defer their sizes to a data descriptor or give them in a ZIP64
+field, as streaming writers do. Archives inside a file (such as embedded workbooks) are never opened,
 so a nested bomb or a quine stays inert. There is no limit on how much a file compresses: Office
 files with large blank images compress a thousand times, and the size limits stop a zip bomb
 whatever its ratio.
+
+An XML part that a reader parses must be the plain XML Office writes: UTF-8 (a byte order mark is
+allowed), no document type declaration, no entities beyond XML's five, attribute values quoted, and
+in a worksheet every row and cell giving its reference (`r`). An unescaped `>` in an attribute value,
+which XML allows, is read. The trade-off is the reference: the format lets a writer leave `r` out,
+and a sheet that does is refused, not misread. Of the programs that could be run here, ExcelJS 4.4
+writes `r` on every row and cell, in its buffered and its streaming writer; this was checked by
+reading the sheet XML of files each wrote with gaps between rows, empty cells, formulas and a cell
+far from the rest. Excel, LibreOffice, Google Sheets, SheetJS and openpyxl could not be run here, so
+whether any of them leaves `r` out was not checked. The same check found that ExcelJS escapes `>` in
+attributes (`formatCode="[&gt;100]0"`); what Excel writes there was not checked either.
+
+## Which files were tried
+
+[`tests/engine/real-writers.test.ts`](../tests/engine/real-writers.test.ts) builds workbooks and
+documents with the writers installed alongside the app, and packages built by hand to the shapes
+Excel and Word are documented to write. Each must be read, and so must everything each of the
+engine's writers (a browser edit, an inserted row, a recalculation, a stamp, a merge; for documents a
+paragraph edit, a redline, a stamp and a merge) makes from it:
+
+- ExcelJS 4.4, its buffered writer and its streaming writer (archiver underneath);
+- the docx library 9.16;
+- fflate 0.8, its one-shot writer and its streaming writer (sizes in data descriptors);
+- archiver 5.3, from buffers and from streams (sizes in data descriptors);
+- JSZip 3.10 with streamed files (sizes in data descriptors);
+- a workbook built by hand in Excel's shape: a line break after the declaration,
+  markup-compatibility namespaces and revision ids, alternate content in the workbook, a column
+  format over every column, shared formulas, a calculation chain, printer settings and custom XML;
+  also rewritten by fflate's streaming writer;
+- a document built by hand in Word's shape: paragraph and revision ids, proofing marks, bookmarks, a
+  content control, a field, a rendered page break, an image with a non-ASCII name, settings and
+  custom XML; also rewritten by archiver.
+
+All of them are read. One writer option is refused: archiver's `forceZip64` writes a ZIP64 directory
+for a file of any size.
+
+[`tests/engine/real-files.test.ts`](../tests/engine/real-files.test.ts) takes 19 workbooks and 16
+documents saved by Office and LibreOffice (`tests/fixtures/real`, from Apache POI, with their
+checksums and the program that saved each in its `manifest.json`): charts, drawings, a pivot table,
+comments, data validation, conditional formats, Excel tables and structured references, shared and
+array formulas, a Strict Open XML workbook, right-to-left sheets and text, characters beyond the
+Basic Multilingual Plane, numbered lists, fields, footnotes, tracked insertions and deletions,
+pictures and embedded files. Each must be read the same twice, and must come through a stamp, one
+typed cell or edited paragraph, a merge with itself and (documents) a redline with only that change
+in the diff, every part the writer had no reason to touch identical, and the merge self-check
+passing. A few values are pinned by hand from the XML. Not tested: files saved by a current
+Microsoft 365 desktop build, files larger than 150 KB, and how Excel and Word display what the engine
+writes.
 
 ## Alignment is a heuristic
 
@@ -114,11 +203,17 @@ changes what the other deleted. Changes to different cells merge without a confl
 interact through formulas; the merge screen shows those interactions and the key outputs both sides
 feed, but does not block on them.
 
-## No accounts, no permissions
+## The demo has no sign-in, and nothing is sent by email
 
-There is no sign-in. The web app sends the person chosen in its menu as a request header, and the
-server acts as that person. Anyone who can reach the server can act as anyone. The approval rules
-(author cannot approve, a named approver for large moves) are enforced against that header.
+An instance has accounts: a person signs in with an email address and a password (kept as a scrypt
+hash), the browser keeps a session cookie, and scripts use API tokens. What a person may do in a
+workspace follows their role there, and sign-ins, role changes, invitations and the like are written
+to an audit log. No email is sent: an invitation or a password reset is a link that an administrator
+or the operator's command line makes and someone passes on by hand.
+
+A demo server (`COUNTERSIGN_DEMO=true`) has no sign-in: a menu switches between five sample people,
+so one browser can author, review and approve, and anyone who can reach a demo server can act as any
+of them. Run one only with sample data.
 
 ## One process, files in memory
 

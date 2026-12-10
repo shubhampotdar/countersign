@@ -1,3 +1,4 @@
+import { DOMParser } from '@xmldom/xmldom';
 import { Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
@@ -68,6 +69,13 @@ async function documentXml(buf: Buffer): Promise<string> {
   return must(zip.file('word/document.xml'), 'word/document.xml').async('string');
 }
 
+/** A .docx with its body XML changed by `change`. */
+async function withDocumentXml(buf: Buffer, change: (xml: string) => string): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(buf);
+  zip.file('word/document.xml', change(await documentXml(buf)));
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
 describe('document diff', () => {
   it('aligns paragraphs and marks only the words that changed', async () => {
     const base = await makeDocx(BASE);
@@ -131,6 +139,31 @@ describe('document three-way merge', () => {
     const zip = await JSZip.loadAsync(out);
     expect(zip.file('[Content_Types].xml')).toBeTruthy();
     expect(await documentXml(out)).toContain('w:sectPr');
+  });
+
+  it('keeps what a namespace means in a paragraph taken from the draft, where Main declares it otherwise', async () => {
+    const base = await makeDocx(BASE);
+    const main = await withDocumentXml(await edit(base, 'Rent is', '$52.00', '$53.00'), (xml) =>
+      xml.replace('<w:document ', '<w:document xmlns:zz="urn:countersign:main" '),
+    );
+    const branch = await withDocumentXml(
+      await edit(base, 'Tenant shall use', 'a dental practice', 'a dental practice and offices'),
+      (xml) =>
+        xml
+          .replace('<w:document ', '<w:document xmlns:zz="urn:countersign:draft" ')
+          .replace(/<w:p>(?=(?:(?!<\/w:p>).)*Tenant shall use)/, '<w:p zz:mark="1">'),
+    );
+    expect(await documentXml(branch)).toContain('<w:p zz:mark="1">');
+    const r = mergeDocs(await parseDocx(base), await parseDocx(main), await parseDocx(branch));
+    const out = await writeMergedDocx(r.origins, { base, main, branch }, DEFAULT_LIMITS);
+    const doc = new DOMParser().parseFromString(await documentXml(out), 'text/xml');
+    const marked = Array.from(doc.getElementsByTagName('w:p')).filter((p) =>
+      p.hasAttributeNS('urn:countersign:draft', 'mark'),
+    );
+    expect(marked.map((p) => p.textContent)).toEqual([
+      'Tenant shall use the Premises only for a dental practice and offices.',
+    ]);
+    expect((await parseDocx(out)).blocks[4].text).toContain('$53.00');
   });
 
   it('reports a paragraph changed on both sides and applies a typed resolution', async () => {

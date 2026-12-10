@@ -5,12 +5,15 @@
  */
 import type JSZip from 'jszip';
 import { Package, readPackage } from '../common/archive';
-import type { Limits } from '../common/limits';
-import { attributesOf, unescapeXml } from '../common/xml';
+import { InvalidFileError } from '../common/errors';
+import { DEFAULT_LIMITS, type Limits } from '../common/limits';
+import { XmlText } from '../common/xml-edit';
 import { workbookSizeCheck } from './size-check';
 
 export interface XlsxPackage {
   zip: JSZip;
+  /** the verified package `zip` was made from, which writes it back (`Package.write`) */
+  verified: Package;
   workbookPath: string;
   /** sheet name -> path of its part */
   sheetPaths: Map<string, string>;
@@ -27,7 +30,6 @@ export interface Relationship {
 
 const WORKSHEET_RELATIONSHIP = /\/worksheet$/;
 const OFFICE_DOCUMENT_RELATIONSHIP = /\/officeDocument$/;
-const RELATIONSHIP_TAG = /<Relationship\b([^>]*?)\/?>/g;
 
 /** The part a relationship target points at, from the folder of the part that has the relationship. */
 export function resolveTarget(baseDir: string, target: string): string {
@@ -52,9 +54,13 @@ export function relsPathFor(part: string): string {
   return `${part.slice(0, slash)}/_rels/${part.slice(slash + 1)}.rels`;
 }
 
-function parseRelationships(xml: string): Relationship[] {
-  return [...xml.matchAll(RELATIONSHIP_TAG)].map((match) => {
-    const attributes = attributesOf(match[1]);
+/** The relationships in a relationships part, read through the scanner; none when its root is not `Relationships`. */
+export function parseRelationships(xml: string, maxDepth = DEFAULT_LIMITS.depth): Relationship[] {
+  const part = new XmlText(xml, ['Relationships', 'Relationship'], maxDepth);
+  const root = part.root();
+  if (root?.name !== 'Relationships') return [];
+  return part.childrenOf(root, 'Relationship').map((element) => {
+    const attributes = part.attributes(element);
     return {
       id: attributes.Id,
       type: attributes.Type,
@@ -64,16 +70,21 @@ function parseRelationships(xml: string): Relationship[] {
   });
 }
 
-export async function readRels(zip: JSZip, part: string): Promise<Relationship[]> {
+export async function readRels(
+  zip: JSZip,
+  part: string,
+  maxDepth = DEFAULT_LIMITS.depth,
+): Promise<Relationship[]> {
   const xml = await zip.file(relsPathFor(part))?.async('string');
   if (!xml) return [];
-  return parseRelationships(xml);
+  return parseRelationships(xml, maxDepth);
 }
 
 /** The text of a part that must exist (it was listed in the zip or found through a relationship). */
 export async function partText(zip: JSZip, path: string): Promise<string> {
   const file = zip.file(path);
-  if (!file) throw new Error(`Package part ${path} is missing`);
+  if (!file)
+    throw new InvalidFileError('damaged', 'The file is damaged: a part it refers to is missing.');
   return file.async('string');
 }
 
@@ -93,27 +104,32 @@ export async function openPackage(
   if (!contentTypes) return null;
   const rootRels = await zip.file('_rels/.rels')?.async('string');
   const officeDocument = rootRels
-    ? parseRelationships(rootRels).find((rel) => OFFICE_DOCUMENT_RELATIONSHIP.test(rel.type ?? ''))
+    ? parseRelationships(rootRels, limits.depth).find((rel) =>
+        OFFICE_DOCUMENT_RELATIONSHIP.test(rel.type ?? ''),
+      )
     : undefined;
   const workbookPath = officeDocument
     ? resolveTarget('', officeDocument.target)
     : 'xl/workbook.xml';
   const workbookXml = await zip.file(workbookPath)?.async('string');
   if (!workbookXml) return null;
-  const workbookRels = await readRels(zip, workbookPath);
+  const workbookRels = await readRels(zip, workbookPath, limits.depth);
   const dir = folderOf(workbookPath);
   const sheetPaths = new Map<string, string>();
   const order: string[] = [];
-  for (const match of workbookXml.matchAll(/<sheet\b([^>]*?)\/?>/g)) {
-    const attributes = attributesOf(match[1]);
+  const workbook = new XmlText(workbookXml, ['workbook', 'sheets', 'sheet'], limits.depth);
+  const root = workbook.root();
+  const sheets = root?.name === 'workbook' ? workbook.childOf(root, 'sheets') : undefined;
+  for (const sheet of sheets ? workbook.childrenOf(sheets, 'sheet') : []) {
+    const attributes = workbook.attributes(sheet);
     const relId =
       attributes['r:id'] ?? Object.entries(attributes).find(([name]) => name.endsWith(':id'))?.[1];
     const rel = workbookRels.find((candidate) => candidate.id === relId);
     // chart sheets and dialog sheets are not supported
     if (!rel || !WORKSHEET_RELATIONSHIP.test(rel.type)) return null;
-    const name = unescapeXml(attributes.name);
+    const name = attributes.name;
     sheetPaths.set(name, resolveTarget(dir, rel.target));
     order.push(name);
   }
-  return { zip, workbookPath, sheetPaths, order };
+  return { zip, verified: pkg, workbookPath, sheetPaths, order };
 }

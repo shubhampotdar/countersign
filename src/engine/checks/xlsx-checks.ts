@@ -1,11 +1,20 @@
-/** Checks for workbooks: new formula errors, formulas typed over, balance checks. */
+/**
+ * Checks for workbooks: new formula errors, formulas typed over, balance checks.
+ *
+ * The checks that read formula values (errors, balances) do not run on a
+ * workbook whose formulas the engine does not recalculate (recalc.ts): the
+ * values a merge or an edit wrote there were not recalculated, so a pass or
+ * a failure would be a guess. Formulas typed over are seen in the formulas,
+ * and that check always runs.
+ */
 import { plural } from '../common/text';
 import { toA1 } from '../xlsx/a1';
 import type { SheetDiff, WorkbookDiff } from '../xlsx/diff';
 import { rowLabel } from '../xlsx/labels';
 import { cellKey, type CellModel, type SheetModel, type WorkbookModel } from '../xlsx/types';
+import { RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT, recalcNotice } from '../xlsx/recalc';
 import { isError, numericValue } from '../xlsx/values';
-import type { CheckDefinition, CheckFinding } from './types';
+import type { CheckDefinition, CheckFinding, CheckOutcome } from './types';
 
 type XlsxCheck = CheckDefinition<WorkbookModel, WorkbookDiff>;
 
@@ -17,6 +26,25 @@ function newToOld(entries: SheetDiff['rows'] | undefined): Map<number, number> {
   const out = new Map<number, number>();
   for (const entry of entries ?? []) if (entry.new && entry.old) out.set(entry.new, entry.old);
   return out;
+}
+
+/** Why a value check did not run, by the notice recalc.ts gives. */
+const NOT_RUN: Record<string, string> = {
+  [RECALC_SKIPPED]:
+    'This check did not run, so it has not passed: the workbook’s formulas reach more cells than the engine recalculates, so the values it would check may be out of date; check them in Excel',
+  [RECALC_TOO_MUCH_TEXT]:
+    'This check did not run, so it has not passed: the workbook’s formulas hold more text than the engine recalculates, so the values it would check may be out of date; check them in Excel',
+};
+
+/** Said when the notice is RECALC_FAILED, or one this file does not know. */
+const NOT_RECALCULATED =
+  'This check did not run, so it has not passed: the engine could not recalculate the workbook’s formulas, so the values it would check may be out of date; check them in Excel';
+
+/** The outcome of a value check on workbooks whose formulas the engine does not recalculate, or null when it runs. */
+function notRun(...models: WorkbookModel[]): CheckOutcome | null {
+  const notice = models.map((model) => recalcNotice(model)).find((found) => found !== null);
+  if (!notice) return null;
+  return { status: 'not-run', summary: NOT_RUN[notice] ?? NOT_RECALCULATED, findings: [] };
 }
 
 function findingAt(sheet: SheetModel, cell: CellModel, message: string): CheckFinding {
@@ -31,6 +59,9 @@ const newFormulaErrors: XlsxCheck = {
     'Fails if this version introduces cells showing #REF!, #DIV/0!, #VALUE!, #NAME? or #N/A that were fine before.',
   kinds: ['xlsx'],
   run({ base, head, diff }) {
+    // a new error is judged against the values before, too
+    const skipped = notRun(head, base);
+    if (skipped) return skipped;
     const findings: CheckFinding[] = [];
     for (const sheet of head.sheets) {
       const sheetDiff = diff.sheets.find((candidate) => candidate.newName === sheet.name);
@@ -100,6 +131,8 @@ const balanceChecks: XlsxCheck = {
     'Every numeric formula on a row labelled “… check” must evaluate to zero (within half a cent).',
   kinds: ['xlsx'],
   run({ head }) {
+    const skipped = notRun(head);
+    if (skipped) return skipped;
     const findings: CheckFinding[] = [];
     let checked = 0;
     for (const sheet of head.sheets) {

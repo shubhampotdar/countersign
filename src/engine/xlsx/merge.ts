@@ -23,6 +23,7 @@ import { sheetAddAddConflict, sheetDeleteEditConflict, sheetRenameConflict } fro
 import { mergeAxis } from './merge-axis';
 import { mergeCells, type ChangedCells } from './merge-cells';
 import { sequentialOrigins, type MergePlan, type PlanSheet, type Side } from './plan';
+import { changedFromMain } from './changed';
 import { recalcModel } from './recalc';
 import type { WorkbookModel } from './types';
 
@@ -42,6 +43,28 @@ export interface MergeResult {
   changedBy: ChangedCells;
   diffMain: WorkbookDiff;
   diffBranch: WorkbookDiff;
+  /**
+   * Plain sentences about work the merge did not do, when there are any:
+   * RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED (recalc.ts) when the
+   * merged formulas were not recalculated, so their values are the ones each
+   * side had; and a sentence when rows or columns were lined up by position
+   * because comparing them all would take too long (`coarseMergeNotice`).
+   */
+  notices?: string[];
+}
+
+/**
+ * One sentence when either side's alignment paired some rows or columns by
+ * position (its work budget ran out), naming how many of base's sheets.
+ */
+function coarseMergeNotice(base: WorkbookModel, ...contexts: DiffContext[]): string | undefined {
+  const sheets = new Set<number>();
+  for (const context of contexts)
+    for (const [index, alignment] of context.alignments) if (alignment.coarse) sheets.add(index);
+  if (!sheets.size) return undefined;
+  const where =
+    sheets.size === 1 ? `“${base.sheets[[...sheets][0]].name}”` : `${sheets.size} sheets`;
+  return `Some rows or columns of ${where} were lined up by position rather than by content, because comparing them all would take too long, so the merge may have paired rows or columns that do not belong together. Check ${sheets.size === 1 ? 'that sheet' : 'those sheets'} in the merged file.`;
 }
 
 export interface MergeOptions {
@@ -311,8 +334,17 @@ export function mergeWorkbooks(
 
   const sheets = mergeCells(planSheets, { base, main, branch }, log, stats, changedBy);
   let model: WorkbookModel = { sheets };
-  if (opts.recalc !== false) model = recalcModel(model).model;
+  let notice: string | undefined;
+  // only what the merge changed in Main's file is recalculated: Excel's values stand for the rest
+  if (opts.recalc !== false)
+    ({ model, notice } = recalcModel(model, {
+      changed: changedFromMain(model, { sheets: planSheets }, main),
+    }));
+  const notices = [coarseMergeNotice(base, mainContext, branchContext), notice].filter(
+    (sentence): sentence is string => sentence !== undefined,
+  );
   return {
+    ...(notices.length ? { notices } : {}),
     model,
     plan: { sheets: planSheets },
     conflicts: log.conflicts,

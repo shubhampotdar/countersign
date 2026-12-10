@@ -59,6 +59,31 @@ export function linesOf(sheet: SheetModel): SheetLines {
   return lines;
 }
 
+const orderedLines = new WeakMap<SheetModel, SheetLines>();
+
+/**
+ * A sheet's cells by row and by column, each line in position order, built
+ * once per sheet. For questions about a line, which would otherwise walk
+ * every position of it: a row reaching column XFD has 16,384. The sheet must
+ * not change after the first call, as models read from a file never do.
+ */
+export function orderedLinesOf(sheet: SheetModel): SheetLines {
+  let lines = orderedLines.get(sheet);
+  if (!lines) {
+    lines = linesOf(sheet);
+    for (const row of lines.rows.values()) row.sort((x, y) => x.c - y.c);
+    for (const col of lines.cols.values()) col.sort((x, y) => x.r - y.r);
+    orderedLines.set(sheet, lines);
+  }
+  return lines;
+}
+
+/** The cells of one row or column, in position order. */
+export function cellsOnLine(sheet: SheetModel, axis: 'row' | 'col', index: number): CellModel[] {
+  const lines = orderedLinesOf(sheet);
+  return (axis === 'row' ? lines.rows : lines.cols).get(index) ?? [];
+}
+
 /** A cell somewhere in a workbook. */
 export interface Pos {
   sheet: string;

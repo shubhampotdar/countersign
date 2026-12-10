@@ -22,6 +22,18 @@ export type { CellModel, CellValue, Pos, SheetModel, WorkbookModel } from './xls
 export type { CellEdit } from './xlsx/write';
 export type { Interaction } from './xlsx/deps';
 export type { OutputImpact, OutputReading } from './xlsx/outputs';
-export { driversOf, editsOf, outputsFed, type Driver, type DriverRef } from './xlsx/trace';
+export { TRACE_SKIPPED, traceNotice } from './xlsx/formula';
+export {
+  driversOf,
+  driversOfDetailed,
+  editsOf,
+  outputsFed,
+  outputsFedDetailed,
+  TRACE_INCOMPLETE,
+  type Driver,
+  type DriverRef,
+  type DriversResult,
+  type OutputsFed,
+} from './xlsx/trace';
 export type { BlockDiff, DocDiff, Segment } from './docx/diff';
 export type { DocBlock, DocModel } from './docx/parse';

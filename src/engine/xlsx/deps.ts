@@ -3,9 +3,13 @@
  * Used to warn when two non-overlapping changes still interact: one side's
  * change feeds a cell the other side changed, or both feed the same key
  * output, so the merged numbers are something neither side saw.
+ *
+ * A workbook whose formulas reference more cells than the formula budget
+ * allows (formula.ts) is not traced: `dependents` and `findInteractions`
+ * return nothing without looking, and `traceNotice(model)` says why.
  */
 import { toA1 } from './a1';
-import { referencedCells } from './formula';
+import { forEachReferencedKey, formulaAtKey, sheetsByName, tracesBeyondBudget } from './formula';
 import { rowLabel } from './labels';
 import { positionKey, type Pos, type WorkbookModel } from './types';
 
@@ -17,19 +21,24 @@ export function posKey(pos: Pos): string {
   return positionKey(pos.sheet, pos.r, pos.c);
 }
 
-/** For every referenced cell, the formula cells that refer to it directly. */
+/**
+ * For every referenced cell, the formula cells that refer to it directly.
+ * Empty, without looking, when the workbook is beyond the formula budget
+ * (`traceNotice(model)` then says so).
+ */
 export function dependents(model: WorkbookModel): Map<string, string[]> {
   const out = new Map<string, string[]>();
+  if (tracesBeyondBudget(model)) return out;
+  const sheets = sheetsByName(model);
   for (const sheet of model.sheets) {
     for (const cell of Object.values(sheet.cells)) {
       if (!cell.formula) continue;
       const self = positionKey(sheet.name, cell.r, cell.c);
-      for (const ref of referencedCells(cell.formula, sheet.name)) {
-        const key = posKey(ref);
+      forEachReferencedKey(cell.formula, sheet.name, sheets, (key) => {
         const list = out.get(key);
         if (list) list.push(self);
         else out.set(key, [self]);
-      }
+      });
     }
   }
   return out;
@@ -68,12 +77,68 @@ function describe(model: WorkbookModel, side: Side, pos: Pos): Interaction['from
   };
 }
 
-/** Changes on one side that feed, through formulas, a cell the other side changed. */
+/**
+ * The keys of every cell from which a formula path of one step or more
+ * leads to one of `targets`: the cells upstream of them, the targets
+ * themselves only when they feed one another. One pass, following each
+ * formula’s references once.
+ */
+function strictlyUpstream(model: WorkbookModel, targets: Pos[]): Set<string> {
+  const sheets = sheetsByName(model);
+  const seen = new Set<string>();
+  const stack: string[] = [];
+  const visit = (key: string): void => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    stack.push(key);
+  };
+  const expand = (key: string): void => {
+    const at = formulaAtKey(sheets, key);
+    if (at) forEachReferencedKey(at.formula, at.sheet, sheets, visit);
+  };
+  for (const target of targets) expand(posKey(target));
+  for (let current = stack.pop(); current !== undefined; current = stack.pop()) expand(current);
+  return seen;
+}
+
+/**
+ * Pairs (index into `starts`, index into `targets`) where the first feeds
+ * the second, at most `limit`, ordered by start and then by target. One
+ * pass backwards from all the targets finds the starts that feed any of
+ * them; only those are followed forwards, each yielding a pair, so at most
+ * `limit` are. The work is a few passes over the formulas’ references,
+ * never one per changed cell.
+ */
+function feedingPairs(
+  model: WorkbookModel,
+  deps: Map<string, string[]>,
+  starts: Pos[],
+  targets: Pos[],
+  limit: number,
+): Array<[number, number]> {
+  const pairs: Array<[number, number]> = [];
+  if (limit <= 0 || !starts.length || !targets.length) return pairs;
+  const feeding = strictlyUpstream(model, targets);
+  for (let i = 0; i < starts.length && pairs.length < limit; i++) {
+    if (!feeding.has(posKey(starts[i]))) continue;
+    const reach = cone(deps, [starts[i]]);
+    for (let j = 0; j < targets.length && pairs.length < limit; j++)
+      if (reach.has(posKey(targets[j]))) pairs.push([i, j]);
+  }
+  return pairs;
+}
+
+/**
+ * Changes on one side that feed, through formulas, a cell the other side
+ * changed. Empty, without looking, when the workbook is beyond the formula
+ * budget (`traceNotice(model)` then says so).
+ */
 export function findInteractions(
   model: WorkbookModel,
   changed: { main: Pos[]; branch: Pos[] },
   limit = MAX_INTERACTIONS,
 ): Interaction[] {
+  if (tracesBeyondBudget(model)) return [];
   const deps = dependents(model);
   const out: Interaction[] = [];
   const directions: Array<[Side, Side]> = [
@@ -81,14 +146,11 @@ export function findInteractions(
     ['branch', 'main'],
   ];
   for (const [side, other] of directions) {
-    const otherChanged = new Map(changed[other].map((pos) => [posKey(pos), pos]));
-    for (const pos of changed[side]) {
-      for (const key of cone(deps, [pos])) {
-        const fed = otherChanged.get(key);
-        if (fed) out.push({ from: describe(model, side, pos), to: describe(model, other, fed) });
-        if (out.length >= limit) return out;
-      }
-    }
+    const starts = changed[side];
+    const targets = changed[other];
+    for (const [i, j] of feedingPairs(model, deps, starts, targets, limit - out.length))
+      out.push({ from: describe(model, side, starts[i]), to: describe(model, other, targets[j]) });
+    if (out.length >= limit) return out;
   }
   return out;
 }

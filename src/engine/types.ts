@@ -122,10 +122,20 @@ export interface EngineMergeResult<M> {
   ): Promise<WriteOutcome>;
   /** non-blocking: changes on one side that feed cells the other side changed (workbooks only) */
   interactions?: () => Interaction[];
+  /**
+   * Set when `interactions` does not look (it then returns []): one plain
+   * sentence saying why, so a caller can tell "not traced" from "none found"
+   */
+  interactionsSkipped?: string;
   /** cells each side changed, in merged coordinates (workbooks only) */
   changedBy?: { main: Pos[]; branch: Pos[] };
   /** verify a written file by re-diffing it against both sides */
   selfCheck(written: M): SelfCheckResult;
+  /**
+   * Plain sentences about work the merge did not do, when there are any (for
+   * workbooks: formulas not recalculated); `write` adds them to its notices
+   */
+  notices?: string[];
 }
 
 export interface FileEngine<K extends FileKind> {

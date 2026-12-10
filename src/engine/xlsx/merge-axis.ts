@@ -13,11 +13,13 @@ import { lineDeleteEditConflict, type Axis } from './conflicts';
 import { canonicalFormula } from './formula';
 import { colLabel, rowLabel } from './labels';
 import type { Origin, Side } from './plan';
-import { cellKey, type SheetModel } from './types';
+import { cellsOnLine, type SheetModel } from './types';
 import { valueToString } from './values';
 
 /** Joins the cells of a line into one comparable string. */
 const LINE_SEPARATOR = '\u0001';
+/** Separates a cell's position from its content in that string. */
+const POSITION_SEPARATOR = '\u0002';
 
 export interface AxisMergeInput {
   axis: Axis;
@@ -58,24 +60,28 @@ function sideLayout(pairs: AlignPair[], baseLength: number): SideLayout {
       nextBase = pair.a + 1;
       if (pair.b !== null) positionOf[pair.a + 1] = pair.b + 1;
     } else {
-      const list = insertedBefore.get(nextBase) ?? [];
-      list.unshift(pair.b + 1);
-      insertedBefore.set(nextBase, list);
+      // collected backwards and reversed once below: adding at the front would copy the list each time
+      const list = insertedBefore.get(nextBase);
+      if (list) list.push(pair.b + 1);
+      else insertedBefore.set(nextBase, [pair.b + 1]);
     }
   }
+  for (const list of insertedBefore.values()) list.reverse();
   return { positionOf, insertedBefore };
 }
 
-/** A line's content as one string, to recognise the same line inserted on both sides. */
+/**
+ * A line's content as one string, to recognise the same line inserted on both
+ * sides: each cell with content, with its position along the line. Two lines
+ * give the same string exactly when every position holds the same content.
+ * Built from the line's cells, never from its positions: a row reaching column
+ * XFD has 16,384.
+ */
 function lineText(sheet: SheetModel, axis: Axis, index: number): string {
   const parts: string[] = [];
-  const length = axis === 'row' ? sheet.colCount : sheet.rowCount;
-  for (let i = 1; i <= length; i++) {
-    const cell = axis === 'row' ? sheet.cells[cellKey(index, i)] : sheet.cells[cellKey(i, index)];
-    let text = '';
-    if (cell?.formula) text = '=' + canonicalFormula(cell.formula);
-    else if (cell) text = valueToString(cell.value);
-    parts.push(text);
+  for (const cell of cellsOnLine(sheet, axis, index)) {
+    const text = cell.formula ? '=' + canonicalFormula(cell.formula) : valueToString(cell.value);
+    if (text) parts.push(`${axis === 'row' ? cell.c : cell.r}${POSITION_SEPARATOR}${text}`);
   }
   return parts.join(LINE_SEPARATOR);
 }
@@ -88,13 +94,16 @@ function insertedLines(
 ): Origin[] {
   const out: Origin[] = [];
   const pairedBranchLines = new Set<number>();
+  // the draft's lines by content, each list in the draft's order: a line pairs with the first unpaired twin
+  const branchByText = new Map<string, number[]>();
+  for (const branchLine of branchLines) {
+    const text = lineText(input.branch, input.axis, branchLine);
+    const twins = branchByText.get(text);
+    if (twins) twins.push(branchLine);
+    else branchByText.set(text, [branchLine]);
+  }
   for (const mainLine of mainLines) {
-    const text = lineText(input.main, input.axis, mainLine);
-    const twin = branchLines.find(
-      (branchLine) =>
-        !pairedBranchLines.has(branchLine) &&
-        lineText(input.branch, input.axis, branchLine) === text,
-    );
+    const twin = branchByText.get(lineText(input.main, input.axis, mainLine))?.shift();
     if (twin === undefined) out.push({ main: mainLine });
     else {
       pairedBranchLines.add(twin);
