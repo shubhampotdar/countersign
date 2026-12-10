@@ -54,6 +54,11 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A time (`9:30`, `9:30 pm`) and a date with a time (`2024-03-04 09:30`) typed into a cell are stored as Excel stores them, and the cell gets a time format if it has none.
 - A table of formulas against every operation that can change a value, by edit and by merge from the draft, from Main and from both: the value written equals one the test computes for itself, or the cell is marked "not recalculated" along with everything that reads it.
 - A change request page says who was asked to review, apart from who reviewed.
+- A comparison lists a table that was added, removed or changed (its range, columns, name, totals row), and names what else differs that it has no item for. An inserted or deleted row or column counts as a change even when it is empty. In a document, a paragraph whose formatting changed counts, and tracked changes a document arrived with are named with their authors.
+- Every API answer to a signed-in browser names the person signed in (`Countersign-User`), and a request that says who its tab is acting as (`Countersign-Acting-As`) is refused with 409 `signed_in_as_another` when someone else is signed in. The web app sends it on every write and stops a tab whose person has changed.
+- One server per data folder is enforced: a second server refuses to start while the first is alive, and takes over within 15 seconds of one that died.
+- A fraction typed as `1 1/2`, a date typed as `2024/03/04` and an amount typed as `$-5` are read as Excel reads them.
+- A test built over every function the calculation engine knows: after a cell a formula names changes its value or its kind, the value written equals a full recalculation or the formula is marked.
 - Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -116,6 +121,18 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A refusal for size says what to do about it.
 - The notice that a file asks to be recalculated when opened is shown on the draft and on a request's changes, not only on the version.
 - A copy placed on a draft, and the message typed for it, are kept through a reload for as long as the server holds the copy.
+- Every function declares how it reads its arguments: their values, a stretched range (`SUMIF`, `AVERAGEIF`, `LOOKUP`), a cell's kind or formula (`ISFORMULA`, `FORMULATEXT`, `CELL`), or position and shape (`ROW`, `ROWS`, `MATCH`, `INDEX`). A function that does not is treated as reading everything. A formula is fed by a cell changing kind and by a line inserted or deleted inside what it reads, not only by a changed value.
+- Whether a side changed a cell is answered in one place: a formula that only moved with that side's own rows or columns did not change. The comparison and the merge now agree.
+- Past the end of the data a merge goes by position: what each side typed stays where it was typed. When both sides add a different record in the same new row, both are kept, Main's first, and a notice says so. A table never grows over a row neither side put in it.
+- A typed formula must be well formed (parentheses, brackets and quotes closed, operators with operands) or it is refused with what is wrong. The check runs on every formula written.
+- A rename of a sheet, a table or a table column on one side is carried into formulas the other side added.
+- A formula that a change reaches is always marked when it cannot be recalculated. A range written out to the last row is sized like a whole column, and totals by criteria over whole columns are recalculated for models of a few thousand rows.
+- A refusal that follows from the files (too large, over a limit) is remembered, so opening the request again does not repeat the work. Lists never wait for a comparison: they say "Not compared yet".
+- The number of changes shown everywhere is the comparison's own count.
+- Whatever a request read before waiting (a password, a link, a role, the newest version) is checked again in the write. A password reset ends every session and token; a password change ends the other sessions.
+- The merge size limit counts empty cells that carry only a format.
+- Defined names in any script are computed, not only followed.
+- For a save sent with a key, anything that is not the server's own answer (a timeout, a gateway error, a cut-off reply) is "cannot tell", and the page asks what became of it.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -198,6 +215,21 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - When a save was refused because someone had saved in the meantime, one message said to make the change again while another offered to put the edits on the newer version, and Save stayed enabled.
 - In the document editor, pressing Enter on a paragraph left the keyboard on the paragraph, so typing went nowhere.
 - A returned copy carrying another file's stamp was told it had no stamp.
+- `SUMIF` and `AVERAGEIF` with a sum range written shorter than the criteria range kept their old value when a cell in the stretched part changed.
+- `ISFORMULA` and `FORMULATEXT` kept their old value when the cell they point at became a formula.
+- Deleting a row on one sheet while the other side edited a formula reading that sheet raised a conflict, or said Main had deleted a row it had not.
+- Main typing anywhere below the data pushed the rows the draft had added further down, and stretched a table the draft had grown over blank rows and unrelated cells.
+- One very large range stopped recalculation for the whole workbook and left other formulas with old values and no mark.
+- A formula typed incomplete, such as `=SUM(`, was written into the file.
+- A request said "No changes" when a column had been inserted or a table had changed. Two files that differed only in column widths, merged cells, formatting of a paragraph or tracked changes compared as the same.
+- Editing a paragraph in the document editor, and the redline of a paragraph, dropped its footnote and comment references, pictures and bookmarks.
+- A merge dropped column widths and merged cells from what it compared afterwards, and a file carrying a version stamp compared as different from the same file without one.
+- A merge whose formulas share one definition took 24 seconds at the size limit, from a list copied for every cell. It now takes about 15.
+- With two tabs open, signing out and in as another person in one tab let the other tab post the first person's text under the second person's name.
+- Edits typed while a save's outcome was unknown were thrown away when the save turned out to have gone through.
+- With the browser's storage full, a save whose outcome was unknown left the page on "Still saving" with no way out.
+- A sign-in being checked against the old password while a reset completed still got a session.
+- The status of a request key still gave the saved version's record to someone who had since lost access to the workspace.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.
