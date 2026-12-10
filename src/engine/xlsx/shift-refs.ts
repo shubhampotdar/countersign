@@ -42,6 +42,13 @@ const RANGE_ATTRIBUTES: Array<[element: string, attribute: string]> = [
   ['autoFilter', 'ref'],
 ];
 
+/** The lists holding those elements, whose count follows the elements they keep. */
+const RANGE_LISTS: Array<[list: string, item: string]> = [
+  ['mergeCells', 'mergeCell'],
+  ['dataValidations', 'dataValidation'],
+  ['hyperlinks', 'hyperlink'],
+];
+
 /** The elements of a worksheet part whose text is a formula: those of conditional formats and data validation. */
 const FORMULA_ELEMENTS = ['formula', 'formula1', 'formula2'];
 
@@ -62,34 +69,42 @@ export function sheetRangeSplices(
 ): Splice[] | null {
   const { part } = sheet;
   const splices: Splice[] = [];
-  const goneMerges = new Set<XmlElement>();
+  // an element whose every range was deleted goes: Excel refuses an empty range list
+  const gone = new Set<XmlElement>();
   for (const [elementName, attribute] of RANGE_ATTRIBUTES) {
     for (const element of part.named(elementName)) {
       const ranges = part.attribute(element, attribute);
       if (ranges === undefined) continue;
       const shifted = shiftRangeList(ranges, name, shift);
-      // a merged range that was deleted entirely goes
-      if (elementName === 'mergeCell' && !shifted) goneMerges.add(element);
+      if (!shifted) gone.add(element);
       else if (shifted !== ranges) splices.push(part.setAttribute(element, attribute, shifted));
     }
   }
-  // keep the count of merged ranges right after removals, and drop a list left empty
-  for (const list of part.named('mergeCells')) {
-    const merges = part.childrenOf(list, 'mergeCell');
-    const kept = merges.filter((merge) => !goneMerges.has(merge));
-    if (kept.length === merges.length) continue;
-    if (!kept.length) {
-      splices.push({ from: list.start, to: list.end, text: '' });
-      for (const merge of merges) goneMerges.delete(merge);
-      continue;
+  // keep each list's count right after removals, and drop a list left empty
+  const removed = new Set<XmlElement>();
+  for (const [listName, itemName] of RANGE_LISTS) {
+    for (const list of part.named(listName)) {
+      const items = part.childrenOf(list, itemName);
+      const kept = items.filter((item) => !gone.has(item));
+      if (kept.length === items.length) continue;
+      if (!kept.length) {
+        removed.add(list);
+        for (const item of items) gone.delete(item);
+        continue;
+      }
+      if (part.attribute(list, 'count') !== undefined)
+        splices.push(part.setAttribute(list, 'count', String(kept.length)));
     }
-    if (part.attribute(list, 'count') !== undefined)
-      splices.push(part.setAttribute(list, 'count', String(kept.length)));
   }
-  for (const merge of goneMerges) splices.push({ from: merge.start, to: merge.end, text: '' });
+  for (const element of gone) removed.add(element);
+  for (const element of removed) splices.push({ from: element.start, to: element.end, text: '' });
+  const inRemoved = (element: XmlElement): boolean => {
+    for (let up = element.parent; up; up = up.parent) if (removed.has(up)) return true;
+    return false;
+  };
   for (const elementName of FORMULA_ELEMENTS) {
     for (const element of part.named(elementName)) {
-      if (element.empty) continue;
+      if (element.empty || inRemoved(element)) continue;
       const text = part.textOf(element);
       if (text === null) return null;
       const shifted = shift(text, name);

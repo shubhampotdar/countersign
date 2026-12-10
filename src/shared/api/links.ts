@@ -28,3 +28,11 @@ export function invitationLink(base: string, token: string): string {
 export function passwordResetLink(base: string, token: string): string {
   return link(base, PASSWORD_RESET_PATH, token);
 }
+
+/** The web app's page for a change request; emails and webhooks link to it. */
+export const CHANGE_REQUEST_PATH = '/cr/:id';
+
+/** The link to a change request's page. */
+export function changeRequestLink(base: string, id: number): string {
+  return `${base.replace(/\/+$/, '')}${CHANGE_REQUEST_PATH.replace(':id', String(id))}`;
+}

@@ -11,7 +11,7 @@ export interface FakeCall {
   /** the path without the /api prefix */
   path: string;
   method: string;
-  /** the JSON body, parsed; undefined when there was none */
+  /** the JSON body, parsed, or a form's text fields; undefined when there was none */
   body: unknown;
   /** the request's headers, by lower-case name */
   headers: Record<string, string>;
@@ -33,8 +33,20 @@ export function failing(status: number, error: string, extra: object = {}): () =
   return () => Response.json({ error, code: 'x', requestId: 'req-test-1', ...extra }, { status });
 }
 
+/**
+ * The JSON body, or a form's text fields (its files left out), as the server reads them against
+ * the endpoint's body schema; undefined when there was none.
+ */
 function bodyOf(init: RequestInit | undefined): unknown {
-  return typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+  if (typeof init?.body === 'string') return JSON.parse(init.body);
+  if (init?.body instanceof FormData) {
+    const fields: Record<string, string> = {};
+    for (const [name, value] of init.body.entries())
+      if (typeof value === 'string') fields[name] = value;
+    // a form of files alone has no body for the schema to read
+    return Object.keys(fields).length ? fields : undefined;
+  }
+  return undefined;
 }
 
 /** Stands for the release of an answer a test holds back, until the answer is asked for. */

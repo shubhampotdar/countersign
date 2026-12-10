@@ -23,7 +23,9 @@ export type TargetKind =
   | 'version'
   | 'comment'
   | 'key-output'
-  | 'invitation';
+  | 'invitation'
+  | 'webhook'
+  | 'delivery';
 
 /** A thing a route acts on: its workspace and, for drafts and change requests, whose it is. */
 export interface Found {
@@ -99,6 +101,12 @@ export const commentAt = lookup('comment', 'Comment not found', (id, db) =>
 );
 export const keyOutputAt = lookup('key-output', 'Key output not found', (id, db) =>
   found(fileWorkspace(db, db.keyOutputs.get(id)?.fileId)),
+);
+export const webhookAt = lookup('webhook', 'Webhook not found', (id, db) =>
+  found(workspaceOf(db, db.webhooks.get(id)?.workspaceId)),
+);
+export const deliveryAt = lookup('delivery', 'Delivery not found', (id, db) =>
+  found(workspaceOf(db, db.webhooks.get(db.deliveries.get(id)?.webhookId ?? 0)?.workspaceId)),
 );
 export const invitationAt = lookup('invitation', 'Invitation not found', (id, db) =>
   found(workspaceOf(db, db.invitations.get(id)?.workspaceId)),

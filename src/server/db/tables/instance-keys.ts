@@ -1,12 +1,24 @@
 /** This installation's own secrets, each made once and then kept. */
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import type { Connection } from '../connection';
 import { timestamp } from '../time';
 
 /** 256 bits, as base64. */
 const KEY_BYTES = 32;
 
-export type InstanceKeyName = 'stamp-hmac';
+/**
+ * `stamp-hmac`: signs version stamps (D17). `evidence-ed25519`: the private
+ * key (PKCS #8 PEM) that signs evidence packs (D17). `secret-box`: encrypts
+ * secrets the server must read back, such as webhook signing secrets (D19).
+ */
+export type InstanceKeyName = 'stamp-hmac' | 'evidence-ed25519' | 'secret-box';
+
+const MAKE: Record<InstanceKeyName, () => string> = {
+  'stamp-hmac': () => randomBytes(KEY_BYTES).toString('base64'),
+  'secret-box': () => randomBytes(KEY_BYTES).toString('base64'),
+  'evidence-ed25519': () =>
+    generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+};
 
 export class InstanceKeys {
   constructor(private readonly sql: Connection) {}
@@ -19,7 +31,7 @@ export class InstanceKeys {
         name,
       );
       if (row) return row.value;
-      const value = randomBytes(KEY_BYTES).toString('base64');
+      const value = MAKE[name]();
       this.sql.run(
         'INSERT INTO instance_keys (name, value, created_at) VALUES (?,?,?)',
         name,

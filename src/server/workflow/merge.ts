@@ -4,6 +4,7 @@
  * that fails the check is recorded as a refused attempt and Main is left as
  * it was.
  */
+import { stillAllowed } from '../work/request-context';
 import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { HttpError } from '../errors';
 import type { Interactions } from '../../shared/api/change-requests';
@@ -15,7 +16,23 @@ import { type Comparison, compareVersions } from './comparisons';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import { computeMerge, interactions, type MergePlan } from './merge-plan';
-import { allBlockers } from './merge-rules';
+import { allBlockers, mergeBlockers, reviewState } from './merge-rules';
+
+function headMoved(): never {
+  throw new HttpError(
+    'conflict',
+    'A new version was added to the draft while this merge was being prepared, so nothing was merged. It needs review before it can be merged.',
+    { reason: 'head_moved' },
+  );
+}
+
+function mainMoved(): never {
+  throw new HttpError(
+    'conflict',
+    'Main has changed since this merge was prepared: another change was merged into this file. Look at the change request again and merge.',
+    { reason: 'main_moved' },
+  );
+}
 
 /** How many self-check discrepancies the event log keeps; the merge record keeps all of them. */
 const LOGGED_RESIDUE = 20;
@@ -44,21 +61,9 @@ export interface MergeDecision {
   decidedBy: string;
 }
 
-/** How many changes a diff contains, counting each changed cell, row, column or paragraph once. */
+/** How many changes a diff contains: each changed cell, row, column, paragraph or other item once. */
 function changeCount(diff: Comparison): number {
-  const c = diff.counts;
-  if ('rowsInserted' in c) {
-    return (
-      c.input +
-      c.formula +
-      c.rowsInserted +
-      c.rowsDeleted +
-      c.colsInserted +
-      c.colsDeleted +
-      c.format
-    );
-  }
-  return c.modified + c.inserted + c.deleted;
+  return diff.counts.changes;
 }
 
 /** Write the merged file, check it, and store it if it passes. */
@@ -70,7 +75,8 @@ async function writeAndCheck(core: WorkflowCore, plan: MergePlan): Promise<Writt
       blob: plan.head.blob,
       size: plan.head.size,
       writer: 'copy',
-      notices: [],
+      // the merged file is the draft's: what it could not represent, it cannot here
+      notices: JSON.parse(plan.head.notices ?? '[]'),
       check: {
         ok: true,
         confirmed: { fromMain: 0, fromDraft: changeCount(diff), decisions: 0 },
@@ -91,14 +97,24 @@ export async function merge(
 ): Promise<VersionRow> {
   const { db, records } = core;
   const cr = records.cr(crId);
-  const { blockers } = await allBlockers(core, crId, resolutions);
-  if (blockers.length) throw new HttpError('conflict', blockers.join(' '), { blockers });
+  // what the merge is of, fixed now: whatever arrives while it is prepared is not merged (below)
+  const startHead = records.draft(cr.draftId).headVersionId;
+  const startMain = records.file(cr.fileId).mainVersionId;
+  const { blockers, rule } = await allBlockers(core, crId, resolutions);
+  if (blockers.length)
+    throw new HttpError('conflict', blockers.join(' '), {
+      blockers,
+      // a closed or merged request is its own conflict, not a rule to meet
+      reason: records.cr(crId).status === 'open' ? 'merge_blocked' : 'request_not_open',
+    });
   const plan = await computeMerge(core, crId, resolutions);
+  if (plan.head.id !== startHead) headMoved();
+  if (plan.main.id !== startMain) mainMoved();
   if (plan.unresolved.length)
     throw new HttpError(
       'conflict',
       `${plural(plan.unresolved.length, 'conflict')} still need a decision.`,
-      { conflicts: plan.unresolved },
+      { conflicts: plan.unresolved, reason: 'unresolved_conflicts' },
     );
   const file = records.file(cr.fileId);
   const draft = records.draft(cr.draftId);
@@ -155,22 +171,32 @@ export async function merge(
     throw new HttpError(
       'conflict',
       `The merged file did not pass its self-check, so Main was not changed: ${check.residue[0]}`,
-      { residue: check.residue },
+      { residue: check.residue, reason: 'self_check_failed' },
     );
   }
 
   const found = file.kind === 'xlsx' ? await interactions(core, crId, resolutions) : null;
   let number = 0;
   const versionId = db.immediate(() => {
+    stillAllowed();
     // the merge was computed against the Main it saw: between then and now another merge into
     // this file, or of this change request, may have landed, and writing would undo it
-    if (records.file(file.id).mainVersionId !== plan.main.id)
-      throw new HttpError(
-        'conflict',
-        'Main has changed since this merge was prepared: another change was merged into this file. Look at the change request again and merge.',
-      );
+    if (records.file(file.id).mainVersionId !== plan.main.id) mainMoved();
     if (records.cr(crId).status !== 'open')
-      throw new HttpError('conflict', 'This change request is no longer open.');
+      throw new HttpError('conflict', 'This change request is no longer open.', {
+        reason: 'request_not_open',
+      });
+    // nor a version added to the draft since: approvals are of what was reviewed
+    if (records.draft(draft.id).headVersionId !== plan.head.id) headMoved();
+    // and the rules again, as they stand now, approvals included
+    const now = mergeBlockers(core, crId).blockers;
+    if (rule?.applies && rule.triggered.length) {
+      const latest = reviewState(core, crId).get(rule.approver);
+      if (latest?.state !== 'approved' || latest.dismissed)
+        now.push(`Needs approval from ${rule.approverName} under the impact rule.`);
+    }
+    if (now.length)
+      throw new HttpError('conflict', now.join(' '), { blockers: now, reason: 'merge_blocked' });
     number = db.versions.nextMainNumber(file.id);
     const id = db.versions.insert({
       fileId: file.id,

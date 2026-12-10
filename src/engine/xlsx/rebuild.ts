@@ -10,6 +10,7 @@
  */
 import ExcelJS from 'exceljs';
 import { Package } from '../common/archive';
+import { keepMacros } from './macros';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
 import { parseA1, parseRange } from './a1';
@@ -345,5 +346,6 @@ export async function writeMergedXlsx(
     (worksheet as ExcelJS.Worksheet & { orderNo: number }).orderNo = i + 1;
   });
   out.calcProperties = { ...out.calcProperties, fullCalcOnLoad: true };
-  return Buffer.from(await out.xlsx.writeBuffer());
+  // ExcelJS drops a VBA project; Main's is put back as it was
+  return keepMacros(Buffer.from(await out.xlsx.writeBuffer()), read.main);
 }

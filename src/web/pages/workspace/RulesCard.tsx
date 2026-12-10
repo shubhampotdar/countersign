@@ -3,12 +3,16 @@
  * by impact. Owners change them; everyone else sees them with the controls disabled.
  */
 import { useState, type ReactElement } from 'react';
-import type { WorkspaceRecord } from '../../../shared/api/records';
+import { listMembers } from '../../../shared/api/members';
+import type { User, WorkspaceRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { updateWorkspaceSettings } from '../../../shared/api/workspaces';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
+import { usePages } from '../../api/usePages';
+import { MoreButton } from '../../components/MoreButton';
 import { useSession } from '../../session';
+import { REVIEWING_ROLES } from './settings/roles';
 import { useToast } from '../../toast';
 
 /** The choices for how many approvals a merge needs. */
@@ -47,8 +51,22 @@ export function RulesCard({
   onSaved: () => void;
 }): ReactElement {
   const toast = useToast();
-  const { boot } = useSession();
+  const { users } = useSession();
   const [form, setForm] = useState(() => rulesForm(workspace));
+  // the sign-off is an approval, so only the workspace's members who may review can give it
+  const members = usePages(listMembers, { params: { id: workspace.id } });
+  const approvers: Pick<User, 'id' | 'name' | 'title'>[] = (members.items ?? [])
+    .filter((m) => REVIEWING_ROLES.has(m.role))
+    .map((m) => m.user);
+  // an approver set before they lost the right to review stays shown, so it can be changed
+  const chosen = form.impactApprover;
+  if (chosen && members.items && !members.more && !approvers.some((u) => u.id === chosen)) {
+    approvers.push({
+      id: chosen,
+      name: `${users[chosen]?.name ?? 'Someone'} (may no longer review)`,
+      title: '',
+    });
+  }
   const { busy, run } = useAction();
   const update = (change: Partial<RulesForm>): void =>
     setForm((current) => ({ ...current, ...change }));
@@ -147,12 +165,19 @@ export function RulesCard({
             data-testid="rule-approver"
           >
             <option value="">(nobody: rule off)</option>
-            {boot?.users.map((u) => (
+            {approvers.map((u) => (
               <option key={u.id} value={u.id}>
-                {u.name} · {u.title}
+                {u.name}
+                {u.title ? ` · ${u.title}` : ''}
               </option>
             ))}
           </select>
+          <MoreButton
+            more={members.more}
+            busy={members.loadingMore}
+            error={members.error}
+            label="Show more people"
+          />
         </div>
         {editable ? (
           <div>

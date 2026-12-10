@@ -129,7 +129,7 @@ export class DiskBlobStore implements BlobStore {
     }
   }
 
-  async collect(hash: string, olderThan: number): Promise<boolean> {
+  async collect(hash: string, olderThan: number, inUse = () => false): Promise<boolean> {
     const file = this.pathFor(hash);
     const aside = `${file}.collect`;
     // moved aside first: a store of the same bytes from now on writes the file anew
@@ -139,7 +139,8 @@ export class DiskBlobStore implements BlobStore {
       return false;
     }
     const info = await stat(aside).catch(() => null);
-    if (info && info.mtimeMs >= olderThan) {
+    // a version or placed copy may have come to use it since it was listed
+    if ((info && info.mtimeMs >= olderThan) || inUse()) {
       // stored again just before it was moved: put it back, unless it was written anew
       if (await this.has(hash)) await rm(aside, { force: true });
       else await rename(aside, file);

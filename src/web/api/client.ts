@@ -35,6 +35,8 @@ export class ApiError extends Error {
     readonly body: unknown = null,
     /** the server's id for the request, to quote when reporting a problem; null without an answer */
     readonly requestId: string | null = null,
+    /** from Retry-After: how long the server asks to be left alone before trying again */
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -195,24 +197,64 @@ function requestIdOf(res: Response, body: unknown): string | null {
   return res.headers.get('x-request-id');
 }
 
+/** Retry-After in seconds; null when it is missing, or a date rather than a number of seconds. */
+function retryAfterOf(res: Response): number | null {
+  const value = res.headers.get('retry-after');
+  if (value === null || !/^\d+$/.test(value.trim())) return null;
+  return Number(value);
+}
+
+/** "in 30 seconds", "in 3 minutes": rounded up, so trying then is never too soon. */
+function waitText(seconds: number): string {
+  if (seconds < 60) return `in ${seconds} second${seconds === 1 ? '' : 's'}`;
+  const minutes = Math.ceil(seconds / 60);
+  return `in ${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+/**
+ * Words for an answer that has no explanation of its own, such as a proxy's error page, for the
+ * statuses a person can act on; null for any other.
+ */
+function plainWords(status: number, retryAfter: number | null): string | null {
+  const when = retryAfter === null ? 'in a moment' : waitText(retryAfter);
+  switch (status) {
+    case 413:
+      return 'This is more than the server accepts at once. A smaller file, or fewer changes at a time, will go through.';
+    case 421:
+      return 'This server does not answer to the address the app was opened at. Open it at the address your administrator gave you.';
+    case 429:
+      return `Too many requests for now. Try again ${when}.`;
+    case 503:
+      return `The server is busy. Try again ${when}.`;
+    default:
+      return null;
+  }
+}
+
 async function failure(res: Response): Promise<ApiError> {
   const read = await readJson(res).catch(() => null);
   const body = read?.json ?? null;
   const explanation = serverExplanation(body);
   const requestId = requestIdOf(res, body);
+  const retryAfter = retryAfterOf(res);
   if (res.status === 401) {
     // a wrong password is a 401 with its own explanation; a lapsed session may have none
     const error = new ApiError(explanation ?? SIGNED_OUT, 'signed-out', 401, body, requestId);
     for (const listener of signedOutListeners) listener(error);
     return error;
   }
-  if (explanation) return new ApiError(explanation, 'refused', res.status, body, requestId);
+  if (explanation) {
+    return new ApiError(explanation, 'refused', res.status, body, requestId, retryAfter);
+  }
+  const words = plainWords(res.status, retryAfter);
+  if (words) return new ApiError(words, 'refused', res.status, body, requestId, retryAfter);
   return new ApiError(
     `The server could not complete this (${res.status} ${res.statusText}). Try again in a moment.`,
     'unreadable',
     res.status,
     body,
     requestId,
+    retryAfter,
   );
 }
 

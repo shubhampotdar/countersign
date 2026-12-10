@@ -10,6 +10,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { MulterError } from 'multer';
 import type { EndpointSpec } from '../../shared/api/endpoint';
 import { ERROR_STATUS, type ErrorBody } from '../../shared/api/common';
+import * as draftsApi from '../../shared/api/drafts';
 import * as workspacesApi from '../../shared/api/workspaces';
 import type { IdentityCore } from '../auth/core';
 import { addressKey } from '../auth/rate-limit';
@@ -126,6 +127,24 @@ function describeError(err: unknown, maxUploadBytes: number, exposeBugs: boolean
  * The API's router. `routes` are every route of the API; a test may pass
  * them with other handlers, to check what the route layer does before one runs.
  */
+/**
+ * Who a request is from, for its limits and its share of the engine: the
+ * account, or the address without one and in the demo, whose visitors share
+ * its sample people.
+ */
+export function personKey(demo: boolean, gate: Gate, req: Request, res: Response): string {
+  const userId: unknown = res.locals.userId;
+  if (typeof userId === 'string' && !demo) return `user:${userId}`;
+  return addressKey(gate.client(req).address);
+}
+
+/** Saving a new draft version: each one costs engine work and a stored file. */
+const EDITS: ReadonlySet<EndpointSpec> = new Set([
+  draftsApi.editWorkbookDraft,
+  draftsApi.editDocumentDraft,
+  draftsApi.uploadDraftVersion,
+]);
+
 export function apiRouter(
   options: ApiOptions,
   routes: readonly Route[] = apiRoutes(options),
@@ -139,11 +158,12 @@ export function apiRouter(
     maxUploadBytes,
     checkResponses: options.checkResponses,
     onRoute: options.onRoute,
-    limitUpload: (endpoint, req, res) => {
-      const address = addressKey(gate.client(req).address);
-      const userId: unknown = res.locals.userId;
-      options.identity.limits.uploads.take(typeof userId === 'string' ? userId : address);
-      if (endpoint === workspacesApi.compareFiles) options.identity.limits.compare.take(address);
+    limit: (endpoint, req, res) => {
+      const { limits } = options.identity;
+      const person = personKey(options.identity.settings.demo, gate, req, res);
+      if (endpoint.files?.length) limits.uploads.take(person);
+      if (endpoint === workspacesApi.compareFiles) limits.compare.take(person);
+      if (EDITS.has(endpoint)) limits.edits.take(person);
     },
   });
   router.use((req: Request) => {

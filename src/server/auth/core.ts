@@ -20,6 +20,8 @@ export interface IdentitySettings {
   sessionIdleMs: number;
   sessionMaxMs: number;
   demo: boolean;
+  /** the instance sends email (D18): invitation and reset links go by email, not to whoever made them */
+  email?: boolean;
 }
 
 /** One set per server, so tests get their own. */
@@ -46,8 +48,10 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
     demoSignIn: make(120, 1, 'Too many changes of person'),
     // every upload costs a parse in a worker: per account, or per address without one (D15)
     uploads: make(120, 15, 'Too many uploads'),
-    // comparing two files stores nothing and needs no workspace, so it is limited by address too
-    compare: make(60, 15, 'Too many comparisons from this network address'),
+    // comparing two files stores nothing and needs no workspace: limited separately, per person
+    compare: make(60, 15, 'Too many comparisons'),
+    // each saves a version, which costs engine work: per person
+    edits: make(30, 1, 'Too many versions saved'),
     // each writes a workspace and an audit row: per person
     createWorkspace: make(20, 60, 'Too many workspaces created'),
   };
@@ -66,6 +70,7 @@ export type LimitName =
   | 'demoSignIn'
   | 'uploads'
   | 'compare'
+  | 'edits'
   | 'createWorkspace';
 
 export interface IdentityCore {

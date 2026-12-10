@@ -15,6 +15,11 @@ const KIND_TITLE: Record<MergeConflict['kind'], string> = {
   'sheet-add-add': 'Both sides added a sheet with the same name',
   paragraph: 'Both sides changed this paragraph',
   'paragraph-delete-edit': 'Paragraph deleted on one side, edited on the other',
+  'row-replace': 'Both sides replaced these rows with different ones',
+  'col-replace': 'Both sides replaced these columns with different ones',
+  'paragraph-replace': 'Both sides replaced these paragraphs with different ones',
+  // a name, note, rule, header or the like: the conflict's own description says which
+  item: 'Both sides changed this differently',
 };
 
 function CustomValue({

@@ -33,7 +33,7 @@ import type { InvitationCreated } from '../../src/shared/api/invitations';
 import type { Session } from '../../src/shared/api/sessions';
 import type { TokenCreated } from '../../src/shared/api/tokens';
 import type { AdminUser, AdminWorkspace, AuditEvent } from '../../src/shared/api/admin';
-import type { Page } from '../../src/shared/api/common';
+import { ErrorBody, type Page } from '../../src/shared/api/common';
 import type { Member } from '../../src/shared/api/members';
 import {
   addPeople,
@@ -162,12 +162,16 @@ describe('every route', () => {
 
   it('drafts a change: in the browser, then by upload', async () => {
     draft = await ok('POST', `/files/${model.id}/drafts`, { json: { name: 'Lender comments' } });
-    await ok<VersionView>('POST', `/drafts/${draft.id}/edits`, {
-      json: { edits: [{ kind: 'set', sheet: 'Assumptions', addr: 'B5', input: '0.035' }] },
+    const edited1 = await ok<VersionView>('POST', `/drafts/${draft.id}/edits`, {
+      json: {
+        edits: [{ kind: 'set', sheet: 'Assumptions', addr: 'B5', input: '0.035' }],
+        headVersionId: draft.headVersionId,
+      },
     });
     await ok<VersionView>('POST', `/drafts/${draft.id}/versions`, {
       form: upload('file', example(MODEL_EDITED), 'Harbor Way Model.xlsx', {
         message: 'From Excel',
+        headVersionId: String(edited1.id),
       }),
     });
     await ok('GET', `/drafts/${draft.id}`);
@@ -196,8 +200,9 @@ describe('every route', () => {
     expect(JSON.parse(evidence.bytes.toString())).toMatchObject({
       changeRequest: { number: cr.number, workspaceId, fileId: model.id },
     });
+    const page = await ok<{ draft: { headVersionId: number } }>('GET', `/change-requests/${cr.id}`);
     await ok('POST', `/change-requests/${cr.id}/reviews`, {
-      json: { state: 'approved' },
+      json: { state: 'approved', versionId: page.draft.headVersionId },
       user: 'vp',
     });
     await ok('POST', `/change-requests/${cr.id}/merge-preview`, { json: {} });
@@ -241,7 +246,10 @@ describe('every route', () => {
   it('edits a document, sends its redline, and closes and reopens its change request', async () => {
     const docDraft = await ok<DraftRecord>('POST', `/files/${lease.id}/drafts`, { json: {} });
     await ok('POST', `/drafts/${docDraft.id}/doc-edits`, {
-      json: { blocks: [{ index: 1, text: 'A new second paragraph.' }] },
+      json: {
+        blocks: [{ index: 1, text: 'A new second paragraph.' }],
+        headVersionId: docDraft.headVersionId,
+      },
     });
     const docCr = await ok<ChangeRequestRecord>('POST', `/drafts/${docDraft.id}/change-request`, {
       json: { title: 'Tenant wording' },
@@ -283,8 +291,25 @@ describe('every route', () => {
       `/files/${model.id}/versions?limit=1&cursor=${file.versions[0].number}`,
     );
     expect(second.items[0].changes).toEqual(file.versions[1].changes);
+    // what the page counts is the whole list, not what it embeds
+    expect(space.totals.files).toBe(space.files.length);
+    expect(file.totals).toEqual({
+      versions: file.versions.length,
+      drafts: file.drafts.length,
+      activeDrafts: file.drafts.filter((d) => d.status === 'active').length,
+    });
+    // a request's lists go back in time from the newest, which the page shows oldest first
     const page = await ok<ChangeRequestPageData>('GET', `/change-requests/${cr.id}`);
-    expect(await walk(`/change-requests/${cr.id}/timeline`)).toEqual(ids(page.timeline));
+    const newestFirst = (items: Array<{ id: number }>) => ids(items).toReversed();
+    expect(await walk(`/change-requests/${cr.id}/timeline`)).toEqual(newestFirst(page.timeline));
+    expect(page.totals.timeline).toBe(page.timeline.length);
+    expect(page.threads.length).toBeGreaterThan(0);
+    expect(await walk(`/change-requests/${cr.id}/threads`)).toEqual(newestFirst(page.threads));
+    expect(page.totals.threads).toBe(page.threads.length);
+    const thread = page.threads[0];
+    expect(await walk(`/comments/${thread.id}/replies`)).toEqual(ids(thread.replies));
+    expect(await walk(`/drafts/${page.draft.id}/versions`)).toEqual(newestFirst(page.versions));
+    expect(page.totals.versions).toBe(page.versions.length);
     const refused = await call('GET', `/workspaces/${workspaceId}/files?cursor=not-ours`);
     expect(refused.status).toBe(400);
   });
@@ -418,10 +443,12 @@ describe('every route of identity', () => {
 
   it('resets a forgotten password with a link', async () => {
     const stranger = new ApiClient(site);
-    expect(
-      (await stranger.call('POST', '/auth/password-reset', { json: { email: 'ben@example.com' } }))
-        .status,
-    ).toBe(409);
+    // every 409 says which conflict it is, in the contract's shape
+    const refused = await stranger.call('POST', '/auth/password-reset', {
+      json: { email: 'ben@example.com' },
+    });
+    expect(refused.status).toBe(409);
+    expect(ErrorBody.parse(refused.json)).toMatchObject({ code: 'conflict', reason: 'other' });
     const ben = accounts.db.users.byEmail('ben@example.com');
     const { link } = createPasswordReset(accounts.identity, String(ben?.id), site.origin);
     const token = link.split('#')[1];

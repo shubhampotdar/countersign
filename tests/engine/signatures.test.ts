@@ -190,4 +190,27 @@ describe('signed version stamps', () => {
     ).async('string');
     expect(xml.match(/name="CountersignSignature"/g)).toHaveLength(1);
   });
+
+  it('stamps custom properties named in another case under their own name, keeping what they hold', async () => {
+    const zip = await JSZip.loadAsync(await makeXlsx({ S: [['a']] }));
+    const props =
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Client"><vt:lpwstr>Harbor</vt:lpwstr></property></Properties>';
+    zip.file('docProps/Custom.xml', props);
+    const types = must(zip.file('[Content_Types].xml'), 'types');
+    zip.file(
+      '[Content_Types].xml',
+      (await types.async('string')).replace(
+        '</Types>',
+        '<Override PartName="/docProps/Custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>',
+      ),
+    );
+    const file = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    const stamped = await stampPackage(file, STAMP, { secret });
+    expect(await readStamp(stamped, { secret })).toEqual({ stamp: STAMP, verified: true });
+    const out = await JSZip.loadAsync(stamped);
+    expect(Object.keys(out.files).filter((name) => /custom\.xml$/i.test(name))).toEqual([
+      'docProps/Custom.xml',
+    ]);
+    expect(await must(out.file('docProps/Custom.xml'), 'part').async('string')).toContain('Harbor');
+  });
 });

@@ -1,9 +1,12 @@
 /**
  * Who is in a workspace and in which role. Everyone in it can see this; an owner (`administer`)
  * can change a member's role or remove them. The server keeps at least one owner and says so when
- * a change would leave none.
+ * a change would leave none. A role changes only once confirmed (an arrow key on a closed select
+ * would otherwise send one audited change per step), and a change to yourself loads the page's
+ * access again, or leaves the workspace when you removed yourself.
  */
 import { useState, type ReactElement } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import {
   changeMemberRole,
@@ -18,21 +21,30 @@ import { usePages } from '../../../api/usePages';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { ErrorState } from '../../../components/states';
 import { Avatar } from '../../../components/ui';
+import { useFocusAfterRemoval } from '../../../components/useFocusAfterRemoval';
+import { useSession } from '../../../session';
 import { useToast } from '../../../toast';
-import { MoreButton } from './MoreButton';
+import { MoreButton } from '../../../components/MoreButton';
 import { ROLES, ROLE_WORDS } from './roles';
 
 export function MembersCard({
   workspaceId,
   canChange,
+  onAccessChanged,
 }: {
   workspaceId: number;
   /** the page's access allows `administer` */
   canChange: boolean;
+  /** your own role changed: the page loads its access again */
+  onAccessChanged: () => void;
 }): ReactElement {
   const toast = useToast();
+  const navigate = useNavigate();
+  const { userId } = useSession();
+  const { headingRef, removed } = useFocusAfterRemoval<HTMLHeadingElement>();
+  const [moving, setMoving] = useState<{ member: Member; role: WorkspaceRole } | null>(null);
   const members = usePages(listMembers, { params: { id: workspaceId } });
-  const changing = useAction();
+  const changing = useAction({ inDialog: true });
   const removing = useAction({ inDialog: true });
   const [leaving, setLeaving] = useState<Member | null>(null);
 
@@ -42,14 +54,26 @@ export function MembersCard({
         params: { id: workspaceId, userId: member.user.id },
         body: { role },
       });
-      toast('ok', `${member.user.name} is now ${ROLE_WORDS[role].toLowerCase()}`);
+      setMoving(null);
+      const self = member.user.id === userId;
+      toast(
+        'ok',
+        `${self ? 'You are' : `${member.user.name} is`} now ${ROLE_WORDS[role].toLowerCase()}`,
+      );
       members.reload();
+      if (self) onAccessChanged();
     });
   const remove = (member: Member): Promise<boolean> =>
     removing.run(async () => {
       await call(removeMember, { params: { id: workspaceId, userId: member.user.id } });
       setLeaving(null);
+      if (member.user.id === userId) {
+        toast('ok', 'You left this workspace');
+        navigate('/');
+        return;
+      }
       toast('ok', `${member.user.name} was removed from this workspace`);
+      removed();
       members.reload();
     });
 
@@ -57,7 +81,9 @@ export function MembersCard({
     <div className="card" data-testid="members">
       <div className="card-h">
         <Users size={16} />
-        <h3 className="grow">Members</h3>
+        <h3 className="grow" ref={headingRef} tabIndex={-1}>
+          Members
+        </h3>
       </div>
       {members.error && !members.items ? (
         <div className="card-b">
@@ -82,7 +108,7 @@ export function MembersCard({
                   disabled={changing.busy}
                   onChange={(e) => {
                     const role = ROLES.find((r) => r === e.target.value);
-                    if (role) void changeRole(member, role);
+                    if (role && role !== member.role) setMoving({ member, role });
                   }}
                 >
                   {ROLES.map((role) => (
@@ -107,6 +133,24 @@ export function MembersCard({
         ))}
         <MoreButton more={members.more} busy={members.loadingMore} />
       </div>
+      {moving ? (
+        <ConfirmDialog
+          title={`Change ${moving.member.user.id === userId ? 'your role' : `${moving.member.user.name}’s role`}?`}
+          confirmLabel="Change role"
+          busy={changing.busy}
+          failure={changing.failure}
+          onConfirm={() => void changeRole(moving.member, moving.role)}
+          onCancel={() => setMoving(null)}
+        >
+          {moving.member.user.id === userId ? 'You' : moving.member.user.name} go
+          {moving.member.user.id === userId ? '' : 'es'} from{' '}
+          <b>{ROLE_WORDS[moving.member.role]}</b> to <b>{ROLE_WORDS[moving.role]}</b> in this
+          workspace.
+          {moving.member.user.id === userId && moving.role !== 'owner'
+            ? ' You will lose what only owners can do here, such as changing roles.'
+            : ''}
+        </ConfirmDialog>
+      ) : null}
       {leaving ? (
         <ConfirmDialog
           title={`Remove ${leaving.user.name}?`}

@@ -240,7 +240,16 @@ describe('migrations', () => {
         .filter((name) => withIds.some((t) => t.name === name))
         .filter((name) => !reused.includes(name) && !NOT_NAMED.has(name))
         .toSorted(),
-    ).toEqual(['api_tokens', 'invitations', 'password_resets', 'sessions']);
+    ).toEqual([
+      'api_tokens',
+      'email_outbox',
+      'invitations',
+      'notifications',
+      'password_resets',
+      'sessions',
+      'webhook_deliveries',
+      'webhooks',
+    ]);
   });
 
   it('numbers the migrations 1 to n, each once', () => {

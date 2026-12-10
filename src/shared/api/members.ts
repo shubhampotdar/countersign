@@ -64,6 +64,19 @@ export const MemberPage = page(Member);
 
 const MemberParams = z.object({ id: IdParam, userId: UserId });
 
+/**
+ * People who share a workspace with you, by name: for choosing reviewers
+ * and writing mentions. `q` matches the start of any word of a name.
+ */
+export const listPeople = endpoint({
+  method: 'GET',
+  path: '/people',
+  summary: 'People who share a workspace with you, a page at a time, by name',
+  access: 'user',
+  query: PageQuery.extend({ q: z.string().trim().max(100).optional() }),
+  response: page(User),
+});
+
 /** Members in the order owners, editors, reviewers, viewers, then by name. */
 export const listMembers = endpoint({
   method: 'GET',

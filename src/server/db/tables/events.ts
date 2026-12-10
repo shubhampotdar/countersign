@@ -54,6 +54,20 @@ export class Events {
     );
   }
 
+  /** A page of a change request's timeline, newest first: `limit` events below `below`. */
+  pageOfChangeRequestBefore(crId: number, below: number, limit: number): EventRow[] {
+    return this.sql.all<EventRow>(
+      'SELECT * FROM events WHERE cr_id = ? AND id < ? ORDER BY id DESC LIMIT ?',
+      crId,
+      below,
+      limit,
+    );
+  }
+
+  countOfChangeRequest(crId: number): number {
+    return this.sql.scalar('SELECT COUNT(*) AS n FROM events WHERE cr_id = ?', crId);
+  }
+
   ofChangeRequest(crId: number): EventRow[] {
     return this.sql.all<EventRow>('SELECT * FROM events WHERE cr_id = ? ORDER BY id', crId);
   }

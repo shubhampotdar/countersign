@@ -25,6 +25,43 @@ export const QueryFlag = z.string().max(16).optional();
 export const UserId = z.string().min(1).max(64);
 export type UserId = z.infer<typeof UserId>;
 
+/**
+ * A check's name (checks.ts): 1 to 64 characters, letters, digits, spaces and
+ * `._:/-`, starting with a letter or digit. Names are compared exactly.
+ */
+export const CheckName = z
+  .string()
+  .trim()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}$/,
+    'must be 1 to 64 letters, digits, spaces or ._:/- and start with a letter or digit',
+  );
+export type CheckName = z.infer<typeof CheckName>;
+
+/** At most this many checks a workspace can require by name. */
+export const MAX_REQUIRED_CHECKS = 20;
+
+/**
+ * A mention in a comment: `@[shown name](user id)`. The app shows `@shown
+ * name`; the server notifies the person with that id if they can read the
+ * change request, and ignores the mention otherwise.
+ */
+export const MENTION = /@\[([^\]\n]{1,100})\]\(([A-Za-z0-9_-]{1,64})\)/g;
+
+/** At most this many people are notified by one comment's mentions. */
+export const MAX_MENTIONS = 20;
+
+/** The ids a comment mentions, each once, in order. */
+export function mentionsIn(body: string): string[] {
+  const ids = [...body.matchAll(MENTION)].map((m) => m[2]);
+  return [...new Set(ids)];
+}
+
+/** How a comment writes a mention of `id`. */
+export function mention(name: string, id: string): string {
+  return `@[${name.replace(/[\]\n]/g, ' ').slice(0, 100)}](${id})`;
+}
+
 /** A UTC instant as `Date.toISOString()` writes it. */
 export const Timestamp = z.iso.datetime().max(40);
 export type Timestamp = z.infer<typeof Timestamp>;
@@ -82,6 +119,35 @@ export const ERROR_STATUS = {
   unavailable: 503,
 } as const satisfies Record<ErrorCode, number>;
 
+/**
+ * Which conflict a 409 is, for a client to act on without reading the words.
+ * Every 409 carries one; `other` is any conflict not listed here.
+ */
+export const ConflictReason = z.enum([
+  /** the draft has a newer version than the one the request was based on */
+  'head_moved',
+  /** Main changed since the merge was prepared */
+  'main_moved',
+  /** the change request is closed or merged */
+  'request_not_open',
+  /** the draft is merged or closed */
+  'draft_not_active',
+  /** the copy's token was used already or has expired: upload the copy again */
+  'copy_expired',
+  /** a merge refused by the rules: `blockers` says which */
+  'merge_blocked',
+  /** a merge refused while conflicts need a decision: `conflicts` lists them */
+  'unresolved_conflicts',
+  /** the merged file failed its self-check: `residue` says what it found */
+  'self_check_failed',
+  /** a name, account, membership, lock or open change request that exists already */
+  'already_exists',
+  /** the file is identical to the draft's latest version */
+  'unchanged',
+  'other',
+]);
+export type ConflictReason = z.infer<typeof ConflictReason>;
+
 /** What was wrong with one field of a request; `path` is dotted, `reviewers.0`. */
 export const FieldIssue = z.object({ path: z.string(), message: z.string() });
 export type FieldIssue = z.infer<typeof FieldIssue>;
@@ -91,6 +157,8 @@ export const ErrorBody = z.object({
   /** plain words for a person: what happened and what to do next */
   error: z.string(),
   code: ErrorCode,
+  /** on every 409 (code `conflict`): which conflict it is */
+  reason: ConflictReason.optional(),
   /** also in the X-Request-Id header and the server log */
   requestId: z.string(),
   /** a request that did not match its schema: what was wrong with each field */

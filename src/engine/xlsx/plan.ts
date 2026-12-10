@@ -74,6 +74,17 @@ export function sequentialOrigins(length: number, side: SourceSide): Origin[] {
 }
 
 /** Whether every position of the axis is `side`'s own position, in place. */
+/**
+ * Whether the side's lines keep their positions: each the same line of the
+ * side, in order, with only new lines after the last (an appended column
+ * moves nothing).
+ */
+export function keepsPositions(origins: Origin[], side: SourceSide): boolean {
+  let end = origins.length;
+  while (end > 0 && origins[end - 1][side] === undefined) end--;
+  return origins.slice(0, end).every((origin, i) => origin[side] === i + 1);
+}
+
 export function isIdentityAxis(origins: Origin[], side: SourceSide): boolean {
   return origins.every((origin, i) => origin[side] === i + 1);
 }

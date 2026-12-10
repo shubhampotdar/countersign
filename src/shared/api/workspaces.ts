@@ -5,7 +5,16 @@
  */
 import { z } from 'zod';
 import type { KindKey } from '../kinds';
-import { Id, IdParam, NextCursor, page, PageQuery, UserId } from './common';
+import {
+  CheckName,
+  Id,
+  IdParam,
+  MAX_REQUIRED_CHECKS,
+  NextCursor,
+  page,
+  PageQuery,
+  UserId,
+} from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess, WorkspaceRole } from './members';
 import { FileKind } from './engine';
@@ -44,6 +53,10 @@ export type KindExample = z.infer<typeof KindExample>;
 
 export const Bootstrap = z.object({
   app: z.string(),
+  /**
+   * you, and in the demo the sample people; everyone else you share a
+   * workspace with is found with `GET /people`
+   */
   users: z.array(User),
   /** the workspaces you are a member of, oldest first: the first page (`EMBEDDED_PAGE_SIZE`) */
   workspaces: z.array(WorkspaceSummary),
@@ -107,6 +120,13 @@ export const WorkspacePageData = z.object({
   requests: z.array(ChangeRequestSummary),
   /** the rest: `GET /workspaces/:id/change-requests?cursor=` */
   requestsNextCursor: NextCursor,
+  /** whole counts, for what the page shows as numbers */
+  totals: z.object({
+    files: z.number().int().min(0),
+    openRequests: z.number().int().min(0),
+    mergedRequests: z.number().int().min(0),
+    closedRequests: z.number().int().min(0),
+  }),
   /** the latest events, newest first */
   activity: z.array(ActivityEvent),
   users: UsersById,
@@ -131,6 +151,8 @@ export const WorkspaceSettingsBody = z.strictObject({
   impactApprover: UserId.nullable().optional(),
   /** only owners may merge, not editors */
   onlyOwnersMerge: z.boolean().optional(),
+  /** reported checks (checks.ts), by name, that must have passed on the version under review before merging */
+  requiredChecks: z.array(CheckName).max(MAX_REQUIRED_CHECKS).optional(),
 });
 export type WorkspaceSettingsBody = z.infer<typeof WorkspaceSettingsBody>;
 
@@ -196,13 +218,43 @@ export const listWorkspaceFiles = endpoint({
   response: page(WorkspaceFile),
 });
 
+/**
+ * Which change requests a list shows. Each filter left out matches
+ * everything; `status` matches every status when left out.
+ */
+export const ChangeRequestFilter = PageQuery.extend({
+  status: z.enum(['open', 'merged', 'closed']).optional(),
+  /** words that must all appear in the title, in any case */
+  q: z.string().trim().max(100).optional(),
+  author: UserId.optional(),
+  /** someone asked to review it */
+  reviewer: UserId.optional(),
+  file: IdParam.optional(),
+});
+export type ChangeRequestFilter = z.infer<typeof ChangeRequestFilter>;
+
+export const ChangeRequestSearchResult = ChangeRequestSummary.extend({
+  workspace: z.object({ id: Id, name: z.string() }),
+});
+export type ChangeRequestSearchResult = z.infer<typeof ChangeRequestSearchResult>;
+
+/** Change requests in every workspace you are a member of, newest first. */
+export const searchChangeRequests = endpoint({
+  method: 'GET',
+  path: '/change-requests',
+  summary: 'Find change requests across your workspaces, a page at a time, newest first',
+  access: 'user',
+  query: ChangeRequestFilter.extend({ workspace: IdParam.optional() }),
+  response: page(ChangeRequestSearchResult),
+});
+
 export const listWorkspaceChangeRequests = endpoint({
   method: 'GET',
   path: '/workspaces/:id/change-requests',
-  summary: "A workspace's change requests, a page at a time, newest first",
+  summary: "A workspace's change requests, filtered, a page at a time, newest first",
   access: 'user',
   params: WorkspaceParams,
-  query: PageQuery,
+  query: ChangeRequestFilter,
   response: page(ChangeRequestSummary),
 });
 
@@ -234,5 +286,6 @@ export const addFile = endpoint({
   params: WorkspaceParams,
   files: ['file'],
   body: z.strictObject({ message: z.string().trim().max(500).default('') }),
-  response: FileRecord,
+  /** `notices`: what reading the file could not represent (as on its first version) */
+  response: FileRecord.extend({ notices: z.array(z.string()) }),
 });

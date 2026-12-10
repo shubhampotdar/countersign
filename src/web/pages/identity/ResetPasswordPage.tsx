@@ -13,7 +13,7 @@ import { FormFailure, PasswordField, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
-import { useTokenLookup } from './useTokenLookup';
+import { forgetToken, useTokenLookup } from './useTokenLookup';
 
 function NewPasswordForm({ token, email }: { token: string; email: string }): ReactElement {
   const { signedIn } = useIdentity();
@@ -21,6 +21,7 @@ function NewPasswordForm({ token, email }: { token: string; email: string }): Re
   const [password, setPassword] = useState('');
   const form = useCheckedForm(CompletePasswordResetBody, { token, password }, async (body) => {
     const me = await call(completePasswordReset, { body });
+    forgetToken(lookUpPasswordReset);
     navigate('/', { replace: true });
     signedIn(me);
   });

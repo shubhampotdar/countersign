@@ -43,7 +43,11 @@ export interface BlobStore {
    * `olderThan` (ms since the epoch); true when it was deleted. A store of the
    * same bytes at the same moment keeps them.
    */
-  collect(hash: string, olderThan: number): Promise<boolean>;
+  /**
+   * Delete a stored file last stored before `olderThan`, unless `inUse` says
+   * otherwise once the file is moved aside (a use may arrive meanwhile).
+   */
+  collect(hash: string, olderThan: number, inUse?: () => boolean): Promise<boolean>;
   deleteStaged(path: string): Promise<void>;
 }
 

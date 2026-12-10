@@ -20,6 +20,12 @@ import {
   type TaskResult,
 } from './engine-work';
 import type { Envelope, WorkerSettings } from './protocol';
+import { currentRequest } from './request-context';
+
+/** A task dropped because its request went away, or the server is stopping. */
+function gone(): HttpError {
+  return new HttpError('unavailable', 'The request was cancelled before the work was done.');
+}
 
 export interface PoolSettings extends WorkerSettings {
   workers: number;
@@ -27,10 +33,14 @@ export interface PoolSettings extends WorkerSettings {
   heapMb: number;
   taskTimeoutMs: number;
   taskQueue: number;
+  /** tasks one person may have running or waiting at once */
+  tasksPerPerson: number;
 }
 
 /** How long a client is asked to wait when the queue is full. */
 const RETRY_AFTER_SECONDS = 10;
+/** How long one person is asked to wait when they have too many tasks running. */
+const PERSON_RETRY_AFTER_SECONDS = 5;
 
 /** The worker's module: built JavaScript in production, TypeScript through tsx in development. */
 function workerFile(): { filename: string; execArgv: string[] } {
@@ -43,8 +53,11 @@ function workerFile(): { filename: string; execArgv: string[] } {
 export class EnginePool implements EngineWork {
   private readonly pool: Piscina;
   private closed = false;
+  private destroyed = false;
   /** tasks submitted and not finished: running, or waiting in the queue */
   private inFlight = 0;
+  /** the same, by person (request-context.ts) */
+  private readonly byPerson = new Map<string, number>();
 
   constructor(
     private readonly settings: PoolSettings,
@@ -78,9 +91,26 @@ export class EnginePool implements EngineWork {
         {},
         { retryAfterSeconds: RETRY_AFTER_SECONDS },
       );
+    const request = currentRequest();
+    // nobody waits for it any more: not started at all
+    if (request?.signal.aborted) throw gone();
+    const person = request?.person();
+    const theirs = person === undefined ? 0 : (this.byPerson.get(person) ?? 0);
+    // one person cannot fill the queue for everyone
+    if (person !== undefined && theirs >= this.settings.tasksPerPerson)
+      throw new HttpError(
+        'rate_limited',
+        'You already have files being worked on. Wait for them to finish, then try again.',
+        {},
+        { retryAfterSeconds: PERSON_RETRY_AFTER_SECONDS },
+      );
+    if (person !== undefined) this.byPerson.set(person, theirs + 1);
     this.inFlight++;
     const { port1, port2 } = new MessageChannel();
     const abort = new AbortController();
+    // the request's connection closed: drop the task if it waits, stop its worker if it runs
+    const onGone = (): void => abort.abort();
+    request?.signal.addEventListener('abort', onGone, { once: true });
     let timer: NodeJS.Timeout | undefined;
     let timedOut = false;
     port1.once('message', () => {
@@ -97,9 +127,16 @@ export class EnginePool implements EngineWork {
       )) as Envelope<TaskResult<N>>;
       return opened(envelope);
     } catch (e) {
+      if (request?.signal.aborted || this.destroyed) throw gone();
       throw this.explain(e, name, timedOut);
     } finally {
       this.inFlight--;
+      if (person !== undefined) {
+        const left = (this.byPerson.get(person) ?? 1) - 1;
+        if (left) this.byPerson.set(person, left);
+        else this.byPerson.delete(person);
+      }
+      request?.signal.removeEventListener('abort', onGone);
       clearTimeout(timer);
       port1.close();
     }
@@ -135,5 +172,19 @@ export class EnginePool implements EngineWork {
     if (this.closed) return;
     this.closed = true;
     await this.pool.close();
+  }
+
+  /** At the shutdown deadline: drop what waits, stop what runs, end the workers. */
+  async destroy(): Promise<void> {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.closed = true;
+    // piscina rejects what waits and terminates the workers
+    await this.pool.destroy();
+  }
+
+  /** For tests: tasks running or waiting. */
+  get tasks(): number {
+    return this.inFlight;
   }
 }

@@ -78,9 +78,31 @@ export async function callWith<E extends EndpointSpec>(
   const { body, form, signal, timeLimitMs }: RequestOptions = input;
   const url = urlOf(endpoint, input);
   const options: RequestOptions = { method: endpoint.method, body, form, signal, timeLimitMs };
-  // the response's type is the endpoint's: the server is held to the same contract
   if (endpoint.response === 'file') return (await requestBlob(url, options)) as ResponseBody<E>;
-  return request<ResponseBody<E>>(url, options);
+  return checkedResponse(endpoint, await request<unknown>(url, options));
+}
+
+/**
+ * An answer as its endpoint's type. In development and in tests it is first checked against the
+ * endpoint's response schema, and an answer outside the contract fails loudly: a field the server
+ * renamed or added unread shows at once. The production build trusts the server and skips this.
+ */
+export function checkedResponse<E extends EndpointSpec>(
+  endpoint: E,
+  value: unknown,
+): ResponseBody<E> {
+  if (import.meta.env.DEV && endpoint.response !== 'file') {
+    const parsed = endpoint.response.safeParse(value);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+      const text = `${endpoint.method} ${endpoint.path} answered outside the contract (${issues.join('; ')})`;
+      // the thrown error may be shown as a plain failure: the console keeps what broke the contract
+      // oxlint-disable-next-line no-console
+      console.error(text);
+      throw new Error(text);
+    }
+  }
+  return value as ResponseBody<E>;
 }
 
 /** The address of an endpoint for a link (a download the browser saves). */

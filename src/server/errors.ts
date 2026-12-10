@@ -6,7 +6,10 @@
  */
 import { ERROR_STATUS, type ErrorBody, type ErrorCode } from '../shared/api/common';
 
-export type ErrorExtra = Pick<ErrorBody, 'fields' | 'blockers' | 'conflicts' | 'residue'>;
+export type ErrorExtra = Pick<
+  ErrorBody,
+  'fields' | 'blockers' | 'conflicts' | 'residue' | 'reason'
+>;
 
 export interface HttpErrorOptions extends ErrorOptions {
   /** for a 429: when the client may try again, sent as Retry-After */
@@ -17,17 +20,20 @@ export class HttpError extends Error {
   override name = 'HttpError';
   readonly status: number;
   readonly retryAfterSeconds: number | undefined;
+  readonly extra: ErrorExtra;
 
   /** `options.cause`: what went wrong underneath, logged by type and stack but never shown. */
   constructor(
     readonly code: ErrorCode,
     message: string,
-    readonly extra: ErrorExtra = {},
+    extra: ErrorExtra = {},
     options?: HttpErrorOptions,
   ) {
     super(message, options);
     this.status = ERROR_STATUS[code];
     this.retryAfterSeconds = options?.retryAfterSeconds;
+    // every 409 says which conflict it is
+    this.extra = code === 'conflict' ? { reason: 'other', ...extra } : extra;
   }
 }
 

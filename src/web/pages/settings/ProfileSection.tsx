@@ -38,6 +38,7 @@ export function ProfileSection({ me }: { me: Me }): ReactElement {
       />
       <TextField
         label="Title"
+        testId="profile-title"
         value={title}
         onChange={setTitle}
         error={form.errors.title}

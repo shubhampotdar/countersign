@@ -67,12 +67,18 @@ beforeAll(async () => {
   });
   bookDraft = await ok('POST', `/files/${book.id}/drafts`, { json: {} });
   await ok('POST', `/drafts/${bookDraft.id}/edits`, {
-    json: { edits: [{ kind: 'set', sheet: 'Assumptions', addr: 'B4', input: '1' }] },
+    json: {
+      edits: [{ kind: 'set', sheet: 'Assumptions', addr: 'B4', input: '1' }],
+      headVersionId: head(bookDraft.id),
+    },
   });
   bookCr = await ok('POST', `/drafts/${bookDraft.id}/change-request`, { json: { title: 'Model' } });
   docDraft = await ok<DraftRecord>('POST', `/files/${doc.id}/drafts`, { json: {} });
   await ok('POST', `/drafts/${docDraft.id}/doc-edits`, {
-    json: { blocks: [{ index: 1, text: 'A new second paragraph.' }] },
+    json: {
+      blocks: [{ index: 1, text: 'A new second paragraph.' }],
+      headVersionId: head(docDraft.id),
+    },
   });
   docCr = await ok('POST', `/drafts/${docDraft.id}/change-request`, { json: { title: 'Lease' } });
 });
@@ -123,9 +129,12 @@ describe('the contract', () => {
   });
 });
 
+/** The draft's newest version, which an edit names (409 when it has moved). */
+const head = (draftId: number): number => services.wf.draft(draftId).headVersionId;
+
 const edit = (change: Record<string, unknown>): Promise<Reply> =>
   client.call('POST', `/drafts/${bookDraft.id}/edits`, {
-    json: { edits: [{ sheet: 'Assumptions', ...change }] },
+    json: { edits: [{ sheet: 'Assumptions', ...change }], headVersionId: head(bookDraft.id) },
   });
 
 describe('workbook edits', () => {
@@ -156,8 +165,11 @@ describe('the words of a refusal', () => {
       input: '1',
     }));
     expect(
-      refusal(await client.call('POST', `/drafts/${bookDraft.id}/edits`, { json: { edits: many } }))
-        .fields,
+      refusal(
+        await client.call('POST', `/drafts/${bookDraft.id}/edits`, {
+          json: { edits: many, headVersionId: head(bookDraft.id) },
+        }),
+      ).fields,
     ).toEqual([{ path: 'edits', message: 'must have at most 10,000 items' }]);
     const empty = await client.call('PUT', `/change-requests/${bookCr.id}/reviewers`, {
       json: { reviewers: [''] },
@@ -184,7 +196,7 @@ describe('who last changed a cell', () => {
 describe('document edits', () => {
   it('refuse a paragraph past the end of the document', async () => {
     const reply = await client.call('POST', `/drafts/${docDraft.id}/doc-edits`, {
-      json: { blocks: [{ index: 99_999, text: 'x' }] },
+      json: { blocks: [{ index: 99_999, text: 'x' }], headVersionId: head(docDraft.id) },
     });
     expect(refusal(reply).code).toBe('invalid_request');
   });

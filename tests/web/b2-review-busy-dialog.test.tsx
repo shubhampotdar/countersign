@@ -23,7 +23,13 @@ describe('P10 a busy dialog whose request never settles', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     render(
       <ToastProvider>
-        <ReviewModal crId={7} initial="approved" onClose={onClose} onDone={vi.fn()} />
+        <ReviewModal
+          crId={7}
+          versionId={41}
+          initial="approved"
+          onClose={onClose}
+          onDone={vi.fn()}
+        />
       </ToastProvider>,
     );
     fireEvent.click(screen.getByTestId('submit-review'));

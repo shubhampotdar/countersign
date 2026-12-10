@@ -14,8 +14,28 @@ import type { WorkspaceRow } from '../db/tables/workspaces';
 import type { EventData } from '../../shared/api/records';
 import { HttpError } from '../errors';
 
+/** Something that happened, as the activity feed records it. */
+export interface WorkflowEvent {
+  type: string;
+  actor: string | null;
+  scope: EventScope;
+  data: EventData;
+}
+
 export class Records {
+  private readonly listeners = new Set<(event: WorkflowEvent) => void>();
+
   constructor(private readonly db: Db) {}
+
+  /**
+   * Hear every event as it is recorded, inside the same transaction, so what a
+   * listener writes (a notification, a queued webhook delivery) is kept or
+   * dropped with it. A listener must not throw.
+   */
+  listen(listener: (event: WorkflowEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
 
   user(id: string): UserRow {
     const row = this.db.users.get(id);
@@ -79,5 +99,6 @@ export class Records {
   /** Append to the activity log. `actor` is null for things the system did (checks, merge self-check). */
   event(type: string, actor: string | null, scope: EventScope, data: EventData = {}): void {
     this.db.events.insert(type, actor, scope, data);
+    for (const listener of this.listeners) listener({ type, actor, scope, data });
   }
 }

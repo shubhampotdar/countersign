@@ -207,7 +207,7 @@ describe('version stamps and returned copies', () => {
     const back = await applyEdits(sent, [
       { kind: 'set', sheet: 'Rent Roll', addr: 'C3', input: '29' },
     ]);
-    const placed = await wf.placeCopy(ctx.f.id, back, 'Model - their comments.xlsx');
+    const placed = await wf.placeCopy(ctx.f.id, back, 'Model - their comments.xlsx', 'ana');
     expect(placed).toMatchObject({
       how: 'stamp',
       version: { id: v1, number: 1 },
@@ -246,7 +246,7 @@ describe('version stamps and returned copies', () => {
     const back = await applyEdits(raw1, [
       { kind: 'set', sheet: 'Assumptions', addr: 'B2', input: '2.5%' },
     ]);
-    const placed = await wf.placeCopy(ctx.f.id, back, 'old copy.xlsx');
+    const placed = await wf.placeCopy(ctx.f.id, back, 'old copy.xlsx', 'ana');
     expect(placed.how).toBe('guess');
     expect(placed.version.id).toBe(v1);
     expect(placed.similarity).toBeGreaterThan(0.8);

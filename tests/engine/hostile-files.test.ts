@@ -13,7 +13,7 @@ import { parseDocx } from '../../src/engine/docx/parse';
 import { readStamp, stampPackage } from '../../src/engine/stamp';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
-import { makeXlsx } from '../helpers';
+import { makeXlsx, must } from '../helpers';
 import { expectInvalid, expectLimit, limits, MB, QUICKLY_MS } from './builders/refusals';
 import { buildZip, endRecordOffset, type RawEntry } from './builders/zip';
 
@@ -250,6 +250,33 @@ describe('files that are not what they claim', () => {
     const wrongCrc = buildZip([{ ...part('xl/workbook.xml'), declaredCrc: 1 }]);
     const error = await expectInvalid(() => parseXlsx(wrongCrc), 'damaged');
     expect(error.message).toBe('The file is damaged: a part does not match its checksum.');
+  });
+
+  it('refuses bytes hidden after a part’s deflate stream, inside its compressed size', async () => {
+    const hidden = { ...part('xl/workbook.xml'), trailing: Buffer.from('hidden payload') };
+    const error = await expectInvalid(() => parseXlsx(buildZip([hidden])), 'damaged');
+    expect(error.message).toBe(
+      'The file is damaged: a part holds bytes after its compressed data ends.',
+    );
+    // nor is it carried into a stamped copy, whose other parts pass through as bytes
+    const file = await workbook();
+    const zip = await JSZip.loadAsync(file);
+    const entries: RawEntry[] = await Promise.all(
+      Object.keys(zip.files).map(async (name) => ({
+        name,
+        content: await must(zip.file(name), 'the part').async('uint8array'),
+        ...(name === 'xl/workbook.xml' ? { trailing: Buffer.from('hidden payload') } : {}),
+      })),
+    );
+    const stamp = {
+      versionId: 1,
+      fileId: 1,
+      fileName: 'f.xlsx',
+      label: 'Main 1',
+      sha256: '',
+      downloadedAt: '',
+    };
+    await expectInvalid(() => stampPackage(buildZip(entries), stamp), 'damaged');
   });
 
   it('refuses encryption, unusual compression and ZIP64 as unsupported', async () => {

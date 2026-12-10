@@ -5,5 +5,13 @@ import { identity } from './002-identity';
 import { instanceKeys } from './003-instance-keys';
 import { audit } from './004-audit';
 import { indexes } from './005-indexes';
+import { workingTogether } from './006-working-together';
 
-export const MIGRATIONS: readonly Migration[] = [initial, identity, instanceKeys, audit, indexes];
+export const MIGRATIONS: readonly Migration[] = [
+  initial,
+  identity,
+  instanceKeys,
+  audit,
+  indexes,
+  workingTogether,
+];

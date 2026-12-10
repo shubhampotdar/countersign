@@ -250,7 +250,8 @@ describe('lossless writer', () => {
     );
     expect(out.writer).toBe('rebuild');
     expect(out.notices[0]).toMatch(
-      /rebuilt because sheets were added.*Charts, pivot tables, images, macros/,
+      // what a rebuild drops is named (nothing-lost.test.ts): this workbook's chart
+      /^The file was rebuilt because sheets were added or removed\. It does not have 1 chart and 1 drawing that Main’s file has/,
     );
     const merged = await parseXlsx(out.buffer);
     expect(merged.sheets.map((x) => x.name)).toEqual(['Assumptions', 'Rent Roll', 'Notes']);

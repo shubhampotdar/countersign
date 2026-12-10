@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCircle2, CircleSlash, MessageSquare, XCircle } from 'lucide-react';
 import type { RequestStatus } from '../../../shared/api/records';
-import type { ChangeRequestSummary } from '../../../shared/api/workspaces';
+import type { ChangeRequestSummary, WorkspacePageData } from '../../../shared/api/workspaces';
 import { KindChips } from '../../components/Kinds';
 import { Empty } from '../../components/states';
 import { FileIcon, Person, StatusPill, Time } from '../../components/ui';
@@ -35,10 +35,20 @@ function useStatusFilter(): [RequestStatus, (status: RequestStatus) => void] {
   return [filter, setFilter];
 }
 
-export function RequestsTab({ requests }: { requests: ChangeRequestSummary[] }): ReactElement {
+export function RequestsTab({
+  requests,
+  totals,
+}: {
+  /** the requests loaded so far: a long list comes a page at a time */
+  requests: ChangeRequestSummary[];
+  /** the whole counts, from the server */
+  totals: Pick<WorkspacePageData['totals'], 'openRequests' | 'mergedRequests' | 'closedRequests'>;
+}): ReactElement {
   const [filter, setFilter] = useStatusFilter();
   const countOf = (status: RequestStatus): number =>
-    requests.filter((r) => r.status === status).length;
+    ({ open: totals.openRequests, merged: totals.mergedRequests, closed: totals.closedRequests })[
+      status
+    ];
   const shown = requests.filter((r) => r.status === filter);
   return (
     <div className="card">
@@ -65,26 +75,23 @@ export function RequestsTab({ requests }: { requests: ChangeRequestSummary[] }):
   );
 }
 
-function ChecksIcon({ checks }: { checks: ChangeRequestSummary['checks'] }): ReactElement | null {
+/** The checks' state in words beside its icon: a hover title reaches neither screen readers nor touch. */
+function ChecksStatus({ checks }: { checks: ChangeRequestSummary['checks'] }): ReactElement | null {
   if (checks.total === 0) return null;
+  let icon = <CheckCircle2 size={15} color="var(--ok)" aria-hidden />;
+  let words = 'Checks passing';
   if (checks.failed) {
-    return (
-      <span title="Checks failing">
-        <XCircle size={15} color="var(--bad)" />
-      </span>
-    );
-  }
-  // a check that could not run has not passed, and blocks the merge like a failure
-  if (checks.notRun) {
-    return (
-      <span title={`${plural(checks.notRun, 'check')} did not run`}>
-        <CircleSlash size={15} color="var(--warn)" />
-      </span>
-    );
+    icon = <XCircle size={15} color="var(--bad)" aria-hidden />;
+    words = 'Checks failing';
+  } else if (checks.notRun) {
+    // a check that could not run has not passed, and blocks the merge like a failure
+    icon = <CircleSlash size={15} color="var(--warn)" aria-hidden />;
+    words = `${plural(checks.notRun, 'check')} did not run`;
   }
   return (
-    <span title="Checks passing">
-      <CheckCircle2 size={15} color="var(--ok)" />
+    <span className="row tiny muted" style={{ gap: 4 }}>
+      {icon}
+      <span>{words}</span>
     </span>
   );
 }
@@ -113,7 +120,7 @@ function RequestRow({ request }: { request: ChangeRequestSummary }): ReactElemen
         ) : null}
       </div>
       <div className="row small muted" style={{ gap: 12 }}>
-        <ChecksIcon checks={request.checks} />
+        <ChecksStatus checks={request.checks} />
         {request.status === 'open' ? (
           <span className={`tag ${request.approvals >= request.required ? 'ok' : ''}`}>
             {approvalCount(request.approvals, request.required)}

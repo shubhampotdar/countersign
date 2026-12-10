@@ -22,7 +22,7 @@ import { Time } from '../../../components/ui';
 import { FormFailure, TextField } from '../../../identity/fields';
 import { useCheckedForm } from '../../../identity/form';
 import { useToast } from '../../../toast';
-import { MoreButton } from './MoreButton';
+import { MoreButton } from '../../../components/MoreButton';
 import { ROLES, ROLE_WORDS } from './roles';
 
 export function InvitationsCard({ workspaceId }: { workspaceId: number }): ReactElement {
@@ -63,6 +63,7 @@ export function InvitationsCard({ workspaceId }: { workspaceId: number }): React
           <div className="grow">
             <TextField
               label="Email"
+              testId="invite-email"
               type="email"
               value={email}
               onChange={setEmail}

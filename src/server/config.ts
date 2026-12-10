@@ -58,6 +58,12 @@ const PathSetting = (fallback: string) =>
 /** A label of a host name: letters, digits and hyphens, not starting or ending with a hyphen. */
 const LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 
+/** Listen addresses only this machine can reach. */
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+export function isLoopback(host: string): boolean {
+  return LOOPBACK.has(host.toLowerCase());
+}
+
 /** Where the server listens unless COUNTERSIGN_HOST says otherwise: this machine only. */
 export const DEFAULT_HOST = '127.0.0.1';
 
@@ -86,6 +92,26 @@ const BaseUrl = z
     'must be the address alone, such as https://countersign.example.com, with no path, query, # or password; serving Countersign under a path is not supported',
   )
   .transform((url) => new URL(url).origin);
+
+/** Where email is sent from: an SMTP server, with its user name and password if it needs them. */
+const SmtpUrl = z
+  .url({
+    protocol: /^smtps?$/,
+    error: 'must be an SMTP address such as smtps://user:password@mail.example.com:465',
+  })
+  .refine(
+    (url) => !URL.canParse(url) || (!new URL(url).search && new URL(url).pathname.length <= 1),
+    'must be the server alone, with no path or query',
+  );
+
+const EmailFrom = z
+  .string()
+  .trim()
+  .max(254)
+  .regex(
+    /^(?:[^<>\r\n]{1,100} <[^\s<>@]+@[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+)$/,
+    'must be an email address, or a name and an address such as Countersign <countersign@example.com>',
+  );
 
 /**
  * The heap each engine worker may use (D12): every engine operation on a file
@@ -138,6 +164,7 @@ const Settings = z.object({
   COUNTERSIGN_WORKER_MEMORY_MB: WholeNumber(256, 1_048_576).optional(),
   COUNTERSIGN_TASK_SECONDS: WholeNumber(5, 3600).default(120),
   COUNTERSIGN_TASK_QUEUE: WholeNumber(1, 10_000).default(64),
+  COUNTERSIGN_TASKS_PER_PERSON: WholeNumber(1, 1000).default(4),
   COUNTERSIGN_CACHE_MB: WholeNumber(0, 65_536).default(256),
   COUNTERSIGN_MODEL_CACHE_MB: WholeNumber(0, 1024).default(256),
   COUNTERSIGN_SHUTDOWN_SECONDS: WholeNumber(1, 600).default(30),
@@ -154,6 +181,9 @@ const Settings = z.object({
   COUNTERSIGN_SESSION_IDLE_DAYS: WholeNumber(1, 365).default(14),
   COUNTERSIGN_SESSION_MAX_DAYS: WholeNumber(1, 365).default(30),
   COUNTERSIGN_DEMO: Flag.default(false),
+  COUNTERSIGN_SMTP_URL: SmtpUrl.optional(),
+  COUNTERSIGN_EMAIL_FROM: EmailFrom.optional(),
+  COUNTERSIGN_WEBHOOKS_ALLOW_PRIVATE: Flag.default(false),
 });
 
 /** The names of every setting, for the documentation test. */
@@ -192,6 +222,8 @@ export interface Config {
   taskTimeoutMs: number;
   /** engine tasks waiting for a worker; past this the server answers 503 */
   taskQueue: number;
+  /** engine tasks one person may have running or waiting at once */
+  tasksPerPerson: number;
   /** results of engine work kept by the request thread */
   cacheBytes: number;
   /** parsed files kept by each worker */
@@ -200,6 +232,10 @@ export interface Config {
   workerHeapMb: number;
   /** how long a stopping server waits for requests in flight */
   shutdownMs: number;
+  /** where email goes out (D18); null: no email, and links are shown to whoever made them */
+  email: { smtpUrl: string; from: string } | null;
+  /** let webhooks reach private, loopback and link-local addresses (D19) */
+  webhooksAllowPrivate: boolean;
 }
 
 /** A setting has a bad value; the message names each one and what it must be. */
@@ -241,6 +277,15 @@ export function loadConfig(
     throw new ConfigError(
       'The server cannot start: COUNTERSIGN_SESSION_IDLE_DAYS must not be more than COUNTERSIGN_SESSION_MAX_DAYS. See docs/configuration.md.',
     );
+  if (Boolean(s.COUNTERSIGN_SMTP_URL) !== Boolean(s.COUNTERSIGN_EMAIL_FROM))
+    throw new ConfigError(
+      'The server cannot start: COUNTERSIGN_SMTP_URL and COUNTERSIGN_EMAIL_FROM go together; set both to send email, or neither. See docs/configuration.md.',
+    );
+  // other machines can reach it: the Host check needs the one address people use (D15)
+  if (s.COUNTERSIGN_HOST && !isLoopback(s.COUNTERSIGN_HOST) && !s.COUNTERSIGN_BASE_URL)
+    throw new ConfigError(
+      `The server cannot start: COUNTERSIGN_HOST is ${s.COUNTERSIGN_HOST}, which other machines can reach, so set COUNTERSIGN_BASE_URL to the address people use to open it (https://countersign.example.com). See docs/configuration.md.`,
+    );
   const dataDir = path.resolve(cwd, s.COUNTERSIGN_DATA);
   return {
     dataDir,
@@ -266,9 +311,15 @@ export function loadConfig(
     workerHeapMb: WORKER_HEAP_MB + s.COUNTERSIGN_MODEL_CACHE_MB,
     taskTimeoutMs: s.COUNTERSIGN_TASK_SECONDS * 1000,
     taskQueue: s.COUNTERSIGN_TASK_QUEUE,
+    tasksPerPerson: s.COUNTERSIGN_TASKS_PER_PERSON,
     cacheBytes: s.COUNTERSIGN_CACHE_MB * MEGABYTE,
     modelCacheBytes: s.COUNTERSIGN_MODEL_CACHE_MB * MEGABYTE,
     shutdownMs: s.COUNTERSIGN_SHUTDOWN_SECONDS * 1000,
+    email:
+      s.COUNTERSIGN_SMTP_URL && s.COUNTERSIGN_EMAIL_FROM
+        ? { smtpUrl: s.COUNTERSIGN_SMTP_URL, from: s.COUNTERSIGN_EMAIL_FROM }
+        : null,
+    webhooksAllowPrivate: s.COUNTERSIGN_WEBHOOKS_ALLOW_PRIVATE,
   };
 }
 

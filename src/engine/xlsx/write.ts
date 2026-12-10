@@ -8,13 +8,15 @@
  * Edits made in the browser (typed values, inserted and deleted rows) go
  * through the same writers.
  */
-import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
+import { checkLimit, limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { must } from '../common/must';
 import type { WriteOutcome } from '../types';
-import { MAX_ROW } from './a1';
+import { MAX_ROW, quoteSheetName, toA1 } from './a1';
 import { checkCellEdit, noSuchSheet, sheetFull, type CellEdit } from './edits';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
-import { loadExcel, modelFromWorkbook, readWorkbook } from './parse';
+import { placeItems } from './items-merge';
+import { modelOf, readWorkbook } from './parse';
+import { listText, lostParts, partInventory } from './parts';
 import { patchXlsx } from './patch';
 import {
   axisMapFromOrigins,
@@ -24,14 +26,14 @@ import {
   type PlanSheet,
 } from './plan';
 import { readSources, writeMergedXlsx, type ReadSources, type WriteSources } from './rebuild';
-import { recalcModel } from './recalc';
+import { recalcModel, notRecalculatedNotice, staleCells } from './recalc';
 import { changedFromMain } from './changed';
 import { cellKey, type CellModel, type Pos, type WorkbookModel } from './types';
 import { parseUserInput } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 
-const REBUILD_WARNING =
-  'Charts, pivot tables, images, macros, comments and some formatting in Main’s file may not survive. Check the merged file in Excel.';
+/** After the parts it lost are named (or found to be none): what a rebuild can still change. */
+const REBUILD_WARNING = 'Some formatting may differ: check the written file in Excel.';
 
 /**
  * Tiered writer: patch Main's original package when possible (lossless for
@@ -43,17 +45,30 @@ export async function writeXlsxTiered(
   sources: WriteSources | ReadSources,
   limits: Limits,
   mainModel?: WorkbookModel,
+  /** the file written from, as the notice naming lost parts calls it */
+  source = 'Main’s file',
 ): Promise<WriteOutcome> {
+  // never write a file this app would refuse to read: a merge's output stays within the limits its inputs met
+  checkLimit(
+    limits,
+    'cells',
+    model.sheets.reduce((n, sheet) => n + Object.keys(sheet.cells).length, 0),
+  );
   // each file is read and checked once, here, and its package handed to both writers
   const read = readSources(sources, limits);
   const patched = await patchXlsx({
     main: read.main,
     branch: read.branch,
-    mainModel: mainModel ?? modelFromWorkbook(await loadExcel(read.main, limits, 'model'), limits),
+    mainModel: mainModel ?? (await modelOf(read.main, limits)),
     model,
     plan,
     limits,
   });
+  // formulas written with Excel's value, not recalculated: a stored file read again cannot tell
+  const stale = staleCells(model).map(
+    (pos) => `${quoteSheetName(pos.sheet)}!${toA1(pos.r, pos.c)}`,
+  );
+  const notRecalculated = stale.length ? { notRecalculated: stale } : {};
   if (patched.ok) {
     return {
       buffer: patched.buffer,
@@ -61,14 +76,25 @@ export async function writeXlsxTiered(
       notices: patched.notices,
       restructured: patched.restructured,
       touched: patched.touched,
+      ...notRecalculated,
     };
   }
   const buffer = await writeMergedXlsx(model, plan, read, limits);
+  // the rebuild keeps only what ExcelJS models: name every part it dropped
+  const lost = lostParts(
+    partInventory(read.main.names),
+    partInventory(readWorkbook(buffer, limits).names),
+  );
+  const lostNotice = lost.length
+    ? `It does not have ${listText(lost)} that ${source} has: they are lost if this file is used.`
+    : `Nothing ${source} holds beyond its cells (charts, pivot tables, pictures, comments, macros) was dropped.`;
   return {
     buffer,
     writer: 'rebuild',
     reason: patched.reason,
-    notices: [`The file was rebuilt because ${patched.reason}. ${REBUILD_WARNING}`],
+    notices: [`The file was rebuilt because ${patched.reason}. ${lostNotice} ${REBUILD_WARNING}`],
+    ...(lost.length ? { lost } : {}),
+    ...notRecalculated,
   };
 }
 
@@ -109,6 +135,11 @@ export async function applyEditsDetailed(
     let current = buf;
     const notices: string[] = [];
     let writer: WriteOutcome['writer'] = 'patch';
+    // why a row edit was rebuilt, and what each rebuild lost
+    let reason: string | undefined;
+    const lost: string[] = [];
+    // the cells the last write left not recalculated (an untraceable formula is marked again by each)
+    let lastStale: string[] | undefined;
     // row edits first, one at a time (each rewrites formulas)
     for (const edit of edits) {
       if (edit.kind === 'set') continue;
@@ -117,15 +148,24 @@ export async function applyEditsDetailed(
       if (outcome.writer === 'rebuild') {
         writer = 'rebuild';
         notices.push(...outcome.notices);
+        reason ??= outcome.reason;
+        lost.push(...(outcome.lost ?? []));
       }
+      lastStale = outcome.notRecalculated;
       if (recalcNotice) notices.push(recalcNotice);
     }
     // no cell typed: the row edits wrote and recalculated the file
     if (!edits.some((edit) => edit.kind === 'set'))
-      return { buffer: current, writer, notices: unique(notices) };
+      return {
+        buffer: current,
+        writer,
+        notices: unique(notices),
+        ...rebuilt(reason, lost),
+        ...(lastStale ? { notRecalculated: lastStale } : {}),
+      };
     const pkg = readWorkbook(current, limits);
     // the reader's workbook is not kept: it is several times the model's size
-    const before = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits);
+    const before = await modelOf(pkg, limits);
     // one model, not two: an edit replaces a cell and never changes one, so only
     // an edited sheet needs its own map of cells, and recalculation copies what it changes
     const editedSheets = new Set(
@@ -166,6 +206,7 @@ export async function applyEditsDetailed(
     const recalculated = recalcModel(model, { changed: typed });
     model = recalculated.model;
     if (recalculated.notice) notices.push(recalculated.notice);
+    if (recalculated.stale) notices.push(notRecalculatedNotice(recalculated.stale));
     const out = await writeXlsxTiered(
       model,
       inPlacePlan(model, before),
@@ -177,9 +218,19 @@ export async function applyEditsDetailed(
       ...out,
       writer: writer === 'rebuild' ? 'rebuild' : out.writer,
       notices: unique([...notices, ...out.notices]),
+      ...rebuilt(reason ?? out.reason, [...lost, ...(out.lost ?? [])]),
     };
   });
 }
+
+/** The rebuild fields of an outcome made of several writes: the first reason, everything lost. */
+const rebuilt = (
+  reason: string | undefined,
+  lost: string[],
+): Pick<WriteOutcome, 'reason' | 'lost'> => ({
+  ...(reason ? { reason } : {}),
+  ...(lost.length ? { lost } : {}),
+});
 
 /** Each notice once, in the order first said. */
 const unique = (notices: string[]): string[] => [...new Set(notices)];
@@ -191,7 +242,7 @@ async function applyRowEdit(
   limits: Limits,
 ): Promise<{ outcome: WriteOutcome; recalcNotice?: string }> {
   const pkg = readWorkbook(buf, limits);
-  const model = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits);
+  const model = await modelOf(pkg, limits);
   const target = model.sheets.find((sheet) => sheet.name === edit.sheet);
   if (!target) throw noSuchSheet(edit);
   if (edit.kind === 'insertRow' && target.rowCount >= MAX_ROW) throw sheetFull(edit);
@@ -243,9 +294,21 @@ async function applyRowEdit(
     plan.sheets.push(planSheet);
     out.sheets.push({ ...sheet, rowCount: sheetRows.length, cells });
   }
+  // names, notes and rules move with the rows
+  placeItems(model, plan, out);
   const recalculated = recalcModel(out, { changed: changedFromMain(out, plan, model) });
-  const outcome = await writeXlsxTiered(recalculated.model, plan, { main: pkg }, limits, model);
-  return { outcome, recalcNotice: recalculated.notice };
+  const outcome = await writeXlsxTiered(
+    recalculated.model,
+    plan,
+    { main: pkg },
+    limits,
+    model,
+    'the file before this edit',
+  );
+  const recalcNotice = recalculated.stale
+    ? [recalculated.notice, notRecalculatedNotice(recalculated.stale)].filter(Boolean).join(' ')
+    : recalculated.notice;
+  return { outcome, recalcNotice };
 }
 
 /** A file with its formulas recalculated, or as it was with the reason it was not. */
@@ -298,9 +361,10 @@ export async function recalcXlsxDetailed(
   return oneAtATime(async () => {
     const limits = limitsOf(options);
     const pkg = readWorkbook(buf, limits);
-    const before = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits);
-    const { model, notice } = recalcModel(before);
+    const before = await modelOf(pkg, limits);
+    const { model, notice, stale } = recalcModel(before);
     if (notice) return { buffer: buf, recalculated: false, notices: [notice] };
+    const staleNotice = stale ? [notRecalculatedNotice(stale)] : [];
     const out = await writeXlsxTiered(
       model,
       inPlacePlan(model, before),
@@ -308,6 +372,6 @@ export async function recalcXlsxDetailed(
       limits,
       before,
     );
-    return { buffer: out.buffer, recalculated: true, notices: out.notices };
+    return { buffer: out.buffer, recalculated: true, notices: [...staleNotice, ...out.notices] };
   });
 }

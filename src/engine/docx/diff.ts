@@ -11,6 +11,7 @@
  */
 import { diffArrays } from 'diff';
 import { AlignBudget, alignSequences, sortedBagSimilarity, type AlignPair } from '../common/align';
+import { must } from '../common/must';
 import { plural } from '../common/text';
 import type { DocBlock, DocModel } from './parse';
 
@@ -480,16 +481,62 @@ function detectMoves(
 }
 
 /** Align paragraphs with word bags already made, drawing on `budget`. */
+/** A paragraph on one side only. */
+function unpaired(pair: AlignPair | undefined): boolean {
+  return pair !== undefined && (pair.a === null || pair.b === null);
+}
+
+/**
+ * Where all that changed between two kept paragraphs is one empty paragraph
+ * out and one paragraph in, it is the same paragraph typed into (or cleared):
+ * a change, not an insertion. Word similarity cannot pair them, an empty
+ * paragraph having no words.
+ */
+function pairBlankParagraphs(pairs: AlignPair[], a: DocModel, b: DocModel): AlignPair[] {
+  const out: AlignPair[] = [];
+  for (let k = 0; k < pairs.length; k++) {
+    const first = pairs[k];
+    const second = pairs[k + 1];
+    if (
+      unpaired(first) &&
+      unpaired(second) &&
+      !unpaired(out.at(-1)) &&
+      !unpaired(pairs[k + 2]) &&
+      (first.a === null) !== (second.a === null)
+    ) {
+      const from = must(first.a ?? second.a, 'one of the two is a deleted paragraph');
+      const to = must(first.b ?? second.b, 'one of the two is an inserted paragraph');
+      const before = a.blocks[from];
+      const after = b.blocks[to];
+      if (
+        before.kind === 'p' &&
+        after.kind === 'p' &&
+        (!normText(before.text) || !normText(after.text))
+      ) {
+        out.push({ a: from, b: to, kind: 'similar' });
+        k++;
+        continue;
+      }
+    }
+    out.push(first);
+  }
+  return out;
+}
+
 function alignWithBags(a: DocModel, b: DocModel, bags: WordBags, budget: AlignBudget): AlignPair[] {
-  return alignSequences(a.blocks.map(blockSignature), b.blocks.map(blockSignature), {
-    similarity: (i, j) =>
-      a.blocks[i].kind !== b.blocks[j].kind ? 0 : sortedBagSimilarity(bags.a[i], bags.b[j]),
-    weightA: (i) => bags.a[i].length,
-    weightB: (j) => bags.b[j].length,
-    budget,
-    threshold: PARAGRAPH_THRESHOLD,
-    equalGapThreshold: PARAGRAPH_EQUAL_GAP_THRESHOLD,
-  });
+  return pairBlankParagraphs(
+    alignSequences(a.blocks.map(blockSignature), b.blocks.map(blockSignature), {
+      similarity: (i, j) =>
+        a.blocks[i].kind !== b.blocks[j].kind ? 0 : sortedBagSimilarity(bags.a[i], bags.b[j]),
+      weightA: (i) => bags.a[i].length,
+      weightB: (j) => bags.b[j].length,
+      budget,
+      threshold: PARAGRAPH_THRESHOLD,
+      equalGapThreshold: PARAGRAPH_EQUAL_GAP_THRESHOLD,
+    }),
+    a,
+    b,
+  );
 }
 
 /**
@@ -696,7 +743,8 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
   });
   detectMoves(blocks, a, b, bags, counts, work);
   const diff: DocDiff = { blocks, counts, summary: summarizeDoc(counts) };
-  const notices = work.notices();
+  // what the reader could not represent in either version comes first
+  const notices = [...new Set([...(a.notices ?? []), ...(b.notices ?? []), ...work.notices()])];
   if (notices.length) diff.notices = notices;
   return diff;
 }

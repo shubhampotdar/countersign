@@ -33,6 +33,8 @@ export function MergePage(): ReactElement {
   const { data: page, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
   const [resolutions, setResolutions] = useState<Resolutions>({});
   const [customText, setCustomText] = useState<Readonly<Record<string, string>>>({});
+  /** why the last merge was refused when Main (or the request) changed since this preview */
+  const [moved, setMoved] = useState<string | null>(null);
   const { preview, error: previewError } = useMergePreview(id, resolutions);
   // the same decisions as a new object, so the preview is asked for again
   const retry = (): void => setResolutions((current) => ({ ...current }));
@@ -65,16 +67,29 @@ export function MergePage(): ReactElement {
     choose(conflictId, `${CUSTOM_CHOICE_PREFIX}${text}`);
   };
   const merge = (): Promise<boolean> =>
-    run(async () => {
-      const version = await call(mergeEndpoint, {
-        params: { id: page.cr.id },
-        body: { resolutions },
-        // a merge rebuilds a workbook, which can take a while on a large one
-        timeLimitMs: LONG_TIME_LIMIT_MS,
-      });
-      toast('ok', `Merged into ${T.main} as version ${version.number}`);
-      navigate(`/cr/${id}`);
-    });
+    run(
+      async () => {
+        const version = await call(mergeEndpoint, {
+          params: { id: page.cr.id },
+          body: { resolutions },
+          // a merge rebuilds a workbook, which can take a while on a large one
+          timeLimitMs: LONG_TIME_LIMIT_MS,
+        });
+        toast('ok', `Merged into ${T.main} as version ${version.number}`);
+        navigate(`/cr/${id}`);
+      },
+      (e) => {
+        // the preview is out of date; comparing again keeps the decisions made so far
+        if (e.status !== 409) return false;
+        setMoved(e.message);
+        return true;
+      },
+    );
+  const compareAgain = (): void => {
+    setMoved(null);
+    reload();
+    retry();
+  };
 
   if (page.cr.status !== 'open') {
     return (
@@ -155,6 +170,15 @@ export function MergePage(): ReactElement {
           onCustom={(text) => typeCustom(conflict.id, text)}
         />
       ))}
+      {moved ? (
+        <div className="banner warn mb" role="alert" data-testid="main-moved">
+          <AlertTriangle size={16} />
+          <div className="grow">{moved}</div>
+          <button type="button" className="btn sm" onClick={compareAgain}>
+            Compare again
+          </button>
+        </div>
+      ) : null}
       {previewError ? (
         <div className="mb">
           <ErrorState error={previewError} onRetry={retry} />
@@ -165,7 +189,7 @@ export function MergePage(): ReactElement {
         total={conflicts.length}
         note={footerNote}
         // a preview that failed to update may not reflect the latest decisions
-        canMerge={allDecided && otherBlockers.length === 0 && !previewError && !refused}
+        canMerge={allDecided && otherBlockers.length === 0 && !previewError && !refused && !moved}
         busy={busy}
         onMerge={() => void merge()}
       />

@@ -27,6 +27,10 @@ interface Decisions {
   deleted: Set<number>;
   /** starting-point paragraph -> wording typed by a person, normalised */
   typed: Map<number, string>;
+  /** paragraphs a side put in place of others that a person replaced with the other side's, by side */
+  dropped: { main: Set<string>; branch: Set<string> };
+  /** starting-point paragraphs [from, to) both sides replaced, and the side whose version a person dropped */
+  replaced: Array<{ from: number; to: number; loser: 'main' | 'branch' }>;
 }
 
 function decisionsOf(conflicts: MergeConflict[]): Decisions {
@@ -35,6 +39,8 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     decided: new Set(),
     deleted: new Set(),
     typed: new Map(),
+    dropped: { main: new Set(), branch: new Set() },
+    replaced: [],
   };
   for (const conflict of conflicts) {
     if (conflict.resolution === undefined) continue;
@@ -45,6 +51,13 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     if (conflict.resolution === 'delete') decisions.deleted.add(index);
     const typed = typedText(conflict.resolution);
     if (typed !== undefined) decisions.typed.set(index, normText(typed));
+    if (conflict.kind === 'paragraph-replace') {
+      const loser = conflict.resolution === 'branch' ? 'main' : 'branch';
+      for (const text of (conflict[loser]?.text ?? '').split('\n'))
+        decisions.dropped[loser].add(text);
+      // ids are "parareplace|<from>|<to>"
+      decisions.replaced.push({ from: index, to: Number(conflict.id.split('|')[2]), loser });
+    }
   }
   return decisions;
 }
@@ -59,6 +72,8 @@ interface SideCheckInput {
   /** names for messages, e.g. "The draft" and "Main" */
   sideName: string;
   otherName: string;
+  /** which side `side` is */
+  sideKey: 'main' | 'branch';
 }
 
 /** Strings counted with repetition: texts that may each explain one paragraph. */
@@ -143,7 +158,16 @@ function checkSide(
   mergedTexts: Set<string>,
   residue: string[],
 ): number {
-  const { base, side, other, merged, sideName, otherName } = input;
+  const { base, side, other, merged, sideName, otherName, sideKey } = input;
+  const otherKey = sideKey === 'main' ? 'branch' : 'main';
+  // the starting point's paragraphs the winner of a replace conflict kept, where the other side lost
+  const keptByDecision = new Set(
+    decisions.replaced
+      .filter((region) => region.loser === otherKey)
+      .flatMap((region) =>
+        base.blocks.slice(region.from, region.to).map((block) => normText(block.text)),
+      ),
+  );
   let confirmed = 0;
   for (const block of diffDocs(base, side).blocks) {
     if (block.status !== 'modified' && block.status !== 'inserted') continue;
@@ -152,7 +176,7 @@ function checkSide(
     );
     if (block.status === 'modified' && decisions.decided.has(must(block.oldIndex, 'old index')))
       continue;
-    if (!text) continue;
+    if (!text || (block.status === 'inserted' && decisions.dropped[sideKey].has(text))) continue;
     if (!mergedTexts.has(text)) {
       residue.push(`${sideName}’s paragraph “${quote(text)}” is missing from the merged document.`);
       continue;
@@ -180,6 +204,7 @@ function checkSide(
     if (block.status === 'deleted') {
       const text = normText(other.blocks[must(otherIndex, 'old index')].text);
       if (!text || removalExplained(baseIndex)) continue;
+      if (baseIndex === undefined && decisions.dropped[otherKey].has(text)) continue;
       residue.push(
         baseIndex === undefined
           ? `${otherName}’s new paragraph “${quote(text)}” is missing from the merged document.`
@@ -198,6 +223,7 @@ function checkSide(
       // otherwise the paragraph was replaced: one removed, another put in its place
       if (removalExplained(baseIndex) && changes.insertions.take(text)) continue;
     } else if (changes.insertions.take(text)) continue;
+    if (keptByDecision.has(text)) continue;
     residue.push(`Unexplained paragraph (compared with ${otherName}): “${quote(text)}”.`);
   }
   return confirmed;
@@ -214,13 +240,29 @@ export function selfCheckDocx(
   const decisions = decisionsOf(conflicts);
   const mergedTexts = new Set(merged.blocks.map((block) => normText(block.text)));
   const fromDraft = checkSide(
-    { base, side: draft, other: main, merged, sideName: 'The draft', otherName: 'Main' },
+    {
+      base,
+      side: draft,
+      other: main,
+      merged,
+      sideName: 'The draft',
+      otherName: 'Main',
+      sideKey: 'branch',
+    },
     decisions,
     mergedTexts,
     residue,
   );
   const fromMain = checkSide(
-    { base, side: main, other: draft, merged, sideName: 'Main', otherName: 'the draft' },
+    {
+      base,
+      side: main,
+      other: draft,
+      merged,
+      sideName: 'Main',
+      otherName: 'the draft',
+      sideKey: 'main',
+    },
     decisions,
     mergedTexts,
     residue,

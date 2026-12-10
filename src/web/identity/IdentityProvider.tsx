@@ -43,9 +43,26 @@ export interface Identity {
   actAs: (id: string) => Promise<void>;
   /** ask the server again after it could not be reached */
   retry: () => void;
+  /**
+   * read the instance's settings and who you are again, in place: after a change to your own
+   * role, or a refusal (403) of something the page offered, so the controls follow what changed
+   */
+  refresh: () => Promise<void>;
 }
 
 const IdentityContext = createContext<Identity | null>(null);
+
+/** The instance's settings, for the parts that only need its limits (a page without them has none). */
+export const InstanceContext = createContext<InstanceInfo | null>(null);
+
+export function useInstance(): InstanceInfo | null {
+  return useContext(InstanceContext);
+}
+
+/** The identity where there is one: parts also shown outside the app (tests, the compare page). */
+export function useOptionalIdentity(): Identity | null {
+  return useContext(IdentityContext);
+}
 
 export function useIdentity(): Identity {
   const identity = useContext(IdentityContext);
@@ -144,9 +161,27 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
     start();
   }, [start]);
 
+  const refresh = useCallback(async () => {
+    const [instance, me] = await Promise.all([
+      call(getInstance),
+      state.status === 'signed-in' ? call(getMe) : Promise.resolve(null),
+    ]);
+    if (!mounted.current) return;
+    setState((was) => {
+      if (was.status === 'signed-in') return { ...was, instance, me: me ?? was.me };
+      return 'instance' in was ? { ...was, instance } : was;
+    });
+  }, [state.status]);
+
   const identity = useMemo(
-    (): Identity => ({ state, signedIn, signOut, actAs, retry }),
-    [state, signedIn, signOut, actAs, retry],
+    (): Identity => ({ state, signedIn, signOut, actAs, retry, refresh }),
+    [state, signedIn, signOut, actAs, retry, refresh],
   );
-  return <IdentityContext.Provider value={identity}>{children}</IdentityContext.Provider>;
+  return (
+    <IdentityContext.Provider value={identity}>
+      <InstanceContext.Provider value={'instance' in state ? state.instance : null}>
+        {children}
+      </InstanceContext.Provider>
+    </IdentityContext.Provider>
+  );
 }

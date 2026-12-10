@@ -19,8 +19,12 @@ export const RELATIVE_TOLERANCE = 1e-9;
 /** Decimals shown for a number without a format: enough for rates, short enough to read. */
 const UNFORMATTED_PRECISION = 1e6;
 
-export function dateToSerial(d: Date): number {
-  return (d.getTime() - EXCEL_EPOCH) / MS_PER_DAY;
+/** Days from 1900's day 0 to 1904's: the difference between a date's serial number in the two systems. */
+export const DAYS_1900_TO_1904 = 1462;
+
+/** A date's serial number, in the 1904 system when `date1904` (a workbook saved that way). */
+export function dateToSerial(d: Date, date1904 = false): number {
+  return (d.getTime() - EXCEL_EPOCH) / MS_PER_DAY - (date1904 ? DAYS_1900_TO_1904 : 0);
 }
 
 export function serialToDate(n: number): Date {

@@ -20,12 +20,15 @@ import {
   getChangeRequest,
   type ChangeRequestPageData,
   type ReviewerState,
+  listThreads,
+  listTimeline,
 } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { can } from '../../access';
 import { hrefOf } from '../../api/call';
 import { RoleNote } from '../../components/RoleNote';
 import { useApi } from '../../api/hooks';
+import { useRest } from '../../api/useRest';
 import { KindChips } from '../../components/Kinds';
 import { FileIcon, Person, StatusPill } from '../../components/ui';
 import { PageState, ReloadFailed } from '../../components/states';
@@ -42,6 +45,17 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
   const { data, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
   const { userId } = useSession();
   const [reviewing, setReviewing] = useState<ReviewState | null>(null);
+  const listInput = id ? { params: { id } } : null;
+  const timeline = useRest(
+    listTimeline,
+    listInput,
+    data ? { items: data.timeline, nextCursor: data.timelineNextCursor } : null,
+  );
+  const threads = useRest(
+    listThreads,
+    listInput,
+    data ? { items: data.threads, nextCursor: data.threadsNextCursor } : null,
+  );
   useCrumbs(
     data
       ? [
@@ -96,7 +110,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
           aria-current={tab === 'conversation' ? 'page' : undefined}
         >
           <MessageSquare size={15} /> Conversation{' '}
-          <span className="count">{data.threads.length}</span>
+          <span className="count">{data.totals.threads}</span>
         </Link>
         <Link
           to={`/cr/${cr.id}/changes`}
@@ -116,13 +130,20 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
         </span>
       </nav>
       {tab === 'conversation' ? (
-        <ConversationTab data={data} reload={reload} isAuthor={isAuthor} />
+        <ConversationTab
+          data={data}
+          reload={reload}
+          isAuthor={isAuthor}
+          timeline={timeline}
+          threads={threads}
+        />
       ) : (
         <ChangesTab data={data} reload={reload} />
       )}
       {reviewing ? (
         <ReviewModal
           crId={cr.id}
+          versionId={data.head.id}
           initial={reviewing}
           onClose={() => setReviewing(null)}
           onDone={reviewDone}
@@ -146,7 +167,7 @@ function Header({ data }: { data: ChangeRequestPageData }): ReactElement {
         <span>
           <Person id={cr.authorId} withAvatar={false} />{' '}
           {cr.status === 'merged' ? 'merged' : 'wants to merge'}{' '}
-          {plural(data.versions.length, 'version')} from the draft{' '}
+          {plural(data.totals.versions, 'version')} from the draft{' '}
           <Link to={`/d/${data.draft.id}`}>
             <GitBranch size={12} /> {data.draft.name}
           </Link>{' '}

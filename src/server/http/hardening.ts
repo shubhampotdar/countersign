@@ -5,14 +5,13 @@
  */
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import helmet from 'helmet';
-import type { Config } from '../config';
+import { type Config, isLoopback } from '../config';
 
 /** A year: browsers keep to HTTPS for this long after a visit. */
 const HSTS_SECONDS = 365 * 24 * 60 * 60;
 
 /** Host names that only this machine can reach. */
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
-const LOOPBACK_ADDRESSES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 /** The paths a load balancer or an orchestrator asks for by address, whatever the Host. */
 export const PROBE_PATHS: ReadonlySet<string> = new Set(['/healthz', '/readyz']);
@@ -55,7 +54,7 @@ export function securityHeaders(config: Pick<Config, 'baseUrl'>): RequestHandler
  */
 export function allowedHosts(config: Pick<Config, 'baseUrl' | 'host'>): ReadonlySet<string> | null {
   if (config.baseUrl) return new Set([new URL(config.baseUrl).host]);
-  if (LOOPBACK_ADDRESSES.has(config.host.toLowerCase())) return LOOPBACK_HOSTS;
+  if (isLoopback(config.host)) return LOOPBACK_HOSTS;
   return null;
 }
 
@@ -72,13 +71,20 @@ function hostName(host: string): string {
 export function hostCheck(config: Pick<Config, 'baseUrl' | 'host'>): RequestHandler {
   const allowed = allowedHosts(config);
   const withPort = Boolean(config.baseUrl);
+  // `https://x` and `x:443` are the same place; URL leaves a default port out of `host`
+  const defaultPort = config.baseUrl
+    ? new URL(config.baseUrl).protocol === 'https:'
+      ? ':443'
+      : ':80'
+    : '';
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!allowed || PROBE_PATHS.has(req.path)) {
       next();
       return;
     }
-    // behind a trusted proxy, the host the visitor asked for (X-Forwarded-Host)
-    const host = (req.host ?? '').toLowerCase();
+    // the Host header itself, never X-Forwarded-Host: a client can send that one through a proxy
+    let host = (req.headers.host ?? '').toLowerCase();
+    if (defaultPort && host.endsWith(defaultPort)) host = host.slice(0, -defaultPort.length);
     if (allowed.has(withPort ? host : hostName(host))) {
       next();
       return;

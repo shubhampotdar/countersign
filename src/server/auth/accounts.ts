@@ -12,6 +12,7 @@ import { accountTarget, audit } from './audit';
 import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
 import { colorFor, initialsOf } from './people';
 import { addressKey } from './rate-limit';
+import { queueEmail } from '../mail/outbox';
 import { hashSecret, newSecret, newUserId } from './secrets';
 
 /** How long a password-reset link works. */
@@ -45,6 +46,7 @@ interface NewAccount {
 function addressTaken(): HttpError {
   return new HttpError('conflict', 'There is already an account with this email address.', {
     fields: [{ path: 'email', message: 'already has an account' }],
+    reason: 'already_exists',
   });
 }
 
@@ -298,12 +300,30 @@ export function endAccess(
 }
 
 /** Without email (D18 comes later) nobody can be sent a link; an administrator makes one instead. */
-export function requestPasswordReset(core: IdentityCore, client: Client): never {
+export function requestPasswordReset(
+  core: IdentityCore,
+  client: Client,
+  email: string,
+  origin: string,
+): void {
   notInDemo(core, 'Passwords');
   // its own limit: asking for links must not stop anyone using one
   core.limits.resetRequests.take(addressKey(client.address));
-  throw new HttpError(
-    'conflict',
-    'This server cannot send email, so it cannot send a reset link. Ask an administrator for one.',
-  );
+  if (!core.settings.email)
+    throw new HttpError(
+      'conflict',
+      'This server cannot send email, so it cannot send a reset link. Ask an administrator for one.',
+    );
+  // the same work, and the same answer, whether or not the address has an account
+  const token = newSecret();
+  const tokenHash = hashSecret(token);
+  const account = core.db.users.byEmail(email);
+  if (!account?.email) return;
+  const expiresAt = isoIn(core, RESET_LIFETIME_MS);
+  core.db.passwordResets.insert({ userId: account.id, tokenHash, expiresAt });
+  queueEmail(core.db, {
+    to: account.email,
+    subject: 'Choose a new password',
+    text: `Someone asked to reset the password of your account.\n\nChoose a new password:\n${passwordResetLink(origin, token)}\n\nThe link works once, for 24 hours. If it was not you, ignore this email: your password has not changed.`,
+  });
 }

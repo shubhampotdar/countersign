@@ -33,6 +33,7 @@ export function PasswordSection(): ReactElement {
     >
       <PasswordField
         label="Current password"
+        testId="change-current-password"
         value={currentPassword}
         onChange={setCurrent}
         error={form.errors.currentPassword}
@@ -40,6 +41,7 @@ export function PasswordSection(): ReactElement {
       />
       <PasswordField
         label="New password"
+        testId="change-new-password"
         value={newPassword}
         onChange={setNew}
         error={form.errors.newPassword}

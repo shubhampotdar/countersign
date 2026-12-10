@@ -9,7 +9,13 @@
  * return nothing without looking, and `traceNotice(model)` says why.
  */
 import { toA1 } from './a1';
-import { forEachReferencedKey, formulaAtKey, sheetsByName, tracesBeyondBudget } from './formula';
+import {
+  forEachReferencedKey,
+  formulaAtKey,
+  sheetsByName,
+  traceNotice,
+  tracesBeyondBudget,
+} from './formula';
 import { rowLabel } from './labels';
 import { positionKey, type Pos, type WorkbookModel } from './types';
 
@@ -22,9 +28,22 @@ export function posKey(pos: Pos): string {
 }
 
 /**
+ * For every referenced cell, the formula cells that refer to it directly;
+ * with `notice`, the sentence to show, when the workbook is beyond the
+ * formula budget and the map is empty without looking.
+ */
+export function dependentsTraced(model: WorkbookModel): {
+  deps: Map<string, string[]>;
+  notice?: string;
+} {
+  const notice = traceNotice(model);
+  return notice ? { deps: new Map(), notice } : { deps: dependents(model) };
+}
+
+/**
  * For every referenced cell, the formula cells that refer to it directly.
- * Empty, without looking, when the workbook is beyond the formula budget
- * (`traceNotice(model)` then says so).
+ * Empty, without looking, when the workbook is beyond the formula budget:
+ * call `dependentsTraced` to get the notice saying so with the map.
  */
 export function dependents(model: WorkbookModel): Map<string, string[]> {
   const out = new Map<string, string[]>();

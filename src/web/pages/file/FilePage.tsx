@@ -5,7 +5,13 @@
 import { useState, type ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
 import { Activity, Download, FileInput, FileSearch, Gauge, GitBranch, History } from 'lucide-react';
-import { addKeyOutput, getFile, removeKeyOutput } from '../../../shared/api/files';
+import {
+  addKeyOutput,
+  getFile,
+  listFileDrafts,
+  listFileVersions,
+  removeKeyOutput,
+} from '../../../shared/api/files';
 import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { can } from '../../access';
@@ -13,6 +19,8 @@ import { call } from '../../api/call';
 import { RoleNote } from '../../components/RoleNote';
 import { downloadUrl } from '../../api/call';
 import { useAction, useApi } from '../../api/hooks';
+import { useRest } from '../../api/useRest';
+import { MoreButton } from '../../components/MoreButton';
 import { PlaceCopyModal } from '../../components/PlaceCopy';
 import { PageState, ReloadFailed } from '../../components/states';
 import { EventLine } from '../../components/timeline/Timeline';
@@ -40,6 +48,17 @@ export function FilePage(): ReactElement {
   const [placing, setPlacing] = useState(false);
   const toast = useToast();
   const { run } = useAction();
+  const listInput = id ? { params: { id } } : null;
+  const versions = useRest(
+    listFileVersions,
+    listInput,
+    data ? { items: data.versions, nextCursor: data.versionsNextCursor } : null,
+  );
+  const drafts = useRest(
+    listFileDrafts,
+    listInput,
+    data ? { items: data.drafts, nextCursor: data.draftsNextCursor } : null,
+  );
   useCrumbs(
     data
       ? [{ label: data.workspace.name, to: `/w/${data.workspace.id}` }, { label: data.file.name }]
@@ -60,7 +79,8 @@ export function FilePage(): ReactElement {
       await call(removeKeyOutput, { params: { id: outputId } });
       reload();
     });
-  const activeDrafts = data.drafts.filter((d) => d.status === 'active');
+  const versionItems = versions.items ?? data.versions;
+  const draftItems = drafts.items ?? data.drafts;
   return (
     <div className="page">
       <ReloadFailed error={error} onRetry={reload} />
@@ -113,17 +133,18 @@ export function FilePage(): ReactElement {
         </div>
       </div>
       <RoleNote access={data.access} relevant={['contribute', 'manage']} />
-      <LockedVersions data={data} />
+      <LockedVersions data={data} versions={versionItems} />
       <TabList label="File views">
         <TabButton tab="preview" current={tab} onSelect={setTab}>
           <FileSearch size={15} /> {T.main}
         </TabButton>
         <TabButton tab="history" current={tab} onSelect={setTab} testId="tab-history">
           <History size={15} /> Version history{' '}
-          <span className="count">{data.versions.length}</span>
+          <span className="count">{data.totals.versions}</span>
         </TabButton>
         <TabButton tab="drafts" current={tab} onSelect={setTab}>
-          <GitBranch size={15} /> {T.drafts} <span className="count">{activeDrafts.length}</span>
+          <GitBranch size={15} /> {T.drafts}{' '}
+          <span className="count">{data.totals.activeDrafts}</span>
         </TabButton>
         {file.kind === 'xlsx' ? (
           <TabButton tab="outputs" current={tab} onSelect={setTab} testId="tab-outputs">
@@ -151,9 +172,21 @@ export function FilePage(): ReactElement {
         />
       ) : null}
       {tab === 'history' ? (
-        <HistoryTab data={data} onLock={manages ? setLocking : undefined} />
+        <>
+          <HistoryTab
+            data={data}
+            versions={versionItems}
+            onLock={manages ? setLocking : undefined}
+          />
+          <MoreButton more={versions.more} busy={versions.loadingMore} error={versions.error} />
+        </>
       ) : null}
-      {tab === 'drafts' ? <DraftsTab drafts={data.drafts} /> : null}
+      {tab === 'drafts' ? (
+        <>
+          <DraftsTab drafts={draftItems} />
+          <MoreButton more={drafts.more} busy={drafts.loadingMore} error={drafts.error} />
+        </>
+      ) : null}
       {tab === 'activity' ? (
         <div className="card">
           <div className="card-b">

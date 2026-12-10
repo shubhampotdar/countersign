@@ -36,6 +36,7 @@ import {
 import {
   axisMapFromOrigins,
   isIdentityAxis,
+  keepsPositions,
   mergedIndex,
   type MergePlan,
   type PlanSheet,
@@ -139,7 +140,8 @@ function planRefusal(plan: MergePlan, pkg: XlsxPackage): PatchRefusal | null {
       planSheet.mainName === pkg.order[i] &&
       planSheet.name === planSheet.mainName;
     if (!sameSheet) return refuse('sheets were added, removed, renamed or reordered');
-    if (!isIdentityAxis(planSheet.cols, 'main'))
+    // columns appended after Main's last move nothing; one inserted or deleted moves every address after it
+    if (!keepsPositions(planSheet.cols, 'main'))
       return refuse(`columns were inserted or deleted on “${planSheet.name}”`);
   }
   return null;
@@ -208,6 +210,8 @@ interface SheetPatch {
   draftStyles: DraftStyles;
   /** cells whose draft formatting could not be copied */
   skippedStyles: number;
+  /** the workbook counts dates from 1904 */
+  date1904: boolean;
 }
 
 /** A cell to rewrite in place: its content in the result, and a new style index when one applies. */
@@ -324,7 +328,7 @@ function patchCells(sheet: SheetPatch): string | null | PatchRefusal {
       // the formula changed: dynamic-array metadata no longer applies
       let keep = setAttribute(setAttribute(existing?.attrText ?? '', 'cm', null), 'vm', null);
       if (styleAttr !== undefined) keep = setAttribute(keep, 's', styleAttr);
-      cells.set(c, cellXml(toA1(r, c), cell, keep));
+      cells.set(c, cellXml(toA1(r, c), cell, keep, sheet.date1904));
     }
     const ordered = [...cells.entries()];
     ordered.sort((x, y) => x[0] - y[0]);
@@ -424,7 +428,9 @@ function regenerateRows(sheet: SheetPatch): string {
       if (style === undefined && isNewRow && template) style = styleIndexAt(template, c);
       const cell = result.cells[key];
       if (!cell && style === undefined) continue;
-      cellsOut.push(cellXml(toA1(r, c), cell, style !== undefined ? ` s="${style}"` : ''));
+      cellsOut.push(
+        cellXml(toA1(r, c), cell, style !== undefined ? ` s="${style}"` : '', sheet.date1904),
+      );
     }
     if (!cellsOut.length && !template) return;
     out.push(rowXml(rowAttributes(template?.attrText ?? '', r), cellsOut.join('')));
@@ -628,6 +634,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     if (!rows) return refuse(`unusual cell markup on “${planSheet.name}”`);
     const transform = transforms.get(planSheet.name.toLowerCase());
     const sheet: SheetPatch = {
+      date1904: !!input.mainModel.date1904,
       planSheet,
       rows,
       mainSheet: must(

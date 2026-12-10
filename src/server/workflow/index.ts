@@ -116,6 +116,8 @@ export class Workflow {
   // checks
   readonly runChecks = this.op(checks.runChecks);
   readonly latestChecks = this.op(checks.latestChecks);
+  readonly reportCheck = this.op(checks.reportCheck);
+  readonly expectedChecks = this.op(checks.expectedChecks);
 
   // merge rules and merging
   readonly reviewState = this.op(mergeRules.reviewState);

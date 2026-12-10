@@ -104,10 +104,12 @@ export async function cleanPath(ui: Ui): Promise<void> {
     (await page.$('[data-testid="approve"]')) === null,
     'the author does not get an Approve button on their own request',
   );
+  // a review names the draft version it was of; the author's is refused all the same
+  const shown = await json<ChangeRequestJson>(`/change-requests/${crId}`);
   const selfApprove = await attempt(`/change-requests/${crId}/reviews`, 'marcus', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ state: 'approved' }),
+    body: JSON.stringify({ state: 'approved', versionId: shown.head.id }),
   });
   assert(selfApprove.status === 403, 'the server refuses self-approval (403)');
 

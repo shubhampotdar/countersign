@@ -6,8 +6,15 @@ import { T } from '../../../shared/glossary';
 import { Person, Time } from '../../components/ui';
 
 /** Locked versions other than the current one, each a click away from "what changed since". */
-export function LockedVersions({ data }: { data: FilePageData }): ReactElement | null {
-  const locked = data.versions.filter((v) => v.locked && v.id !== data.main.id);
+export function LockedVersions({
+  data,
+  versions,
+}: {
+  data: FilePageData;
+  /** the versions loaded so far */
+  versions: FilePageData['versions'];
+}): ReactElement | null {
+  const locked = versions.filter((v) => v.locked && v.id !== data.main.id);
   if (locked.length === 0) return null;
   return (
     <div className="card mb" data-testid="locked-versions">

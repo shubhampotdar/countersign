@@ -22,7 +22,7 @@
  * Prints a Markdown table, one row per case, and exits with 1 when any case
  * breaks the bar or fails.
  *
- * Usage: npx tsx benchmarks/engine/bar.ts [case ...]
+ * Usage: npm run bench:bar [-- case ...]
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

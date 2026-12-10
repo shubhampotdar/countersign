@@ -76,6 +76,14 @@ export const FilePageData = z.object({
   draftsNextCursor: NextCursor,
   activity: z.array(ActivityEvent),
   keyOutputs: z.array(KeyOutputValue),
+  /** whole counts, for what the page shows as numbers */
+  totals: z.object({
+    versions: z.number().int().min(0),
+    drafts: z.number().int().min(0),
+    activeDrafts: z.number().int().min(0),
+  }),
+  /** asked to review every change request opened on this file (D21) */
+  defaultReviewers: z.array(UserId),
   users: UsersById,
 });
 export type FilePageData = z.infer<typeof FilePageData>;
@@ -118,7 +126,10 @@ export const AddKeyOutputBody = z.strictObject({
 
 /** Which version a returned copy was based on. */
 export const PlacedCopy = z.object({
-  /** content hash of the upload, to open it as a draft next */
+  /**
+   * to make the copy a draft next: works once, for you, on this file, for an
+   * hour (`COPY_TOKEN_MINUTES`)
+   */
   token: z.string(),
   how: z.enum(['stamp', 'guess']),
   /** share of matching content, for a guess */
@@ -156,9 +167,14 @@ export const PlacedCopy = z.object({
 });
 export type PlacedCopy = z.infer<typeof PlacedCopy>;
 
+/** How long a placed copy's token works. */
+export const COPY_TOKEN_MINUTES = 60;
+
 export const DraftFromCopyBody = z.strictObject({
   /** `token` from placing the copy */
-  token: z.string().regex(/^[a-f0-9]{64}$/, 'must be the token returned when the copy was placed'),
+  token: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{43}$/, 'must be the token returned when the copy was placed'),
   versionId: Id,
   name: z.string().trim().max(100).default(''),
   message: z.string().trim().max(500).default(''),
@@ -216,6 +232,23 @@ export const blame = endpoint({
   }),
   // null when it cannot be told
   response: Blame.nullable(),
+});
+
+export const MAX_DEFAULT_REVIEWERS = 10;
+
+/**
+ * Each must be a member who may review. The author of a change request is
+ * left out of its reviewers.
+ */
+export const setDefaultReviewers = endpoint({
+  method: 'PUT',
+  path: '/files/:id/default-reviewers',
+  summary: 'Choose who is asked to review every change request on a file',
+  // a review rule: a session only (D7)
+  access: 'session',
+  params: FileParams,
+  body: z.strictObject({ reviewers: z.array(UserId).max(MAX_DEFAULT_REVIEWERS) }),
+  response: z.object({ reviewers: z.array(UserId) }),
 });
 
 export const addKeyOutput = endpoint({

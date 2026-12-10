@@ -25,7 +25,7 @@ export function SettingsTab({
     <div className="col gap-lg">
       <RoleNote access={access} relevant={['administer']} />
       <RulesCard workspace={workspace} editable={administers} onSaved={onSaved} />
-      <MembersCard workspaceId={workspace.id} canChange={administers} />
+      <MembersCard workspaceId={workspace.id} canChange={administers} onAccessChanged={onSaved} />
       {administers ? <InvitationsCard workspaceId={workspace.id} /> : null}
     </div>
   );

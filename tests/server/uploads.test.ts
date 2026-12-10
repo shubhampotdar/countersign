@@ -4,7 +4,7 @@
  * be readable. Real files from other projects go through the real route, and
  * nothing a request stages outlives it.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FileRecord } from '../../src/shared/api/records';
@@ -34,7 +34,10 @@ function form(fields: Record<string, [bytes: Uint8Array, name: string]>): FormDa
 const real = (file: string): Uint8Array => readFileSync(path.join(REAL, file));
 
 /** What is in the staging folder: anything there after a request ended was left behind. */
-const staged = (): string[] => readdirSync(path.join(services.root, 'blobs', 'staging'));
+const staged = (): string[] => {
+  const dir = path.join(services.root, 'blobs', 'staging');
+  return existsSync(dir) ? readdirSync(dir) : [];
+};
 
 /** The hashes of every stored file. */
 async function stored(): Promise<string[]> {
@@ -116,6 +119,24 @@ describe('uploads', () => {
       }),
     });
     expect(reply.status).toBe(429);
+    expect(staged()).toEqual([]);
+  });
+
+  it('delete what was staged of an upload refused before its handler ran', async () => {
+    const file = await services.wf.addFile(
+      workspaceId,
+      'Refused.xlsx',
+      Buffer.from(real('xlsx/WithThreeCharts.xlsx')),
+      'ana',
+    );
+    const draft = services.wf.startDraft(file.id, 'Refused', 'ana');
+    const data = form({ file: [real('xlsx/WithThreeCharts.xlsx'), 'Refused.xlsx'] });
+    data.append('message', 'x');
+    // read in full, then refused: the version it names is not a number
+    data.append('headVersionId', 'not a version');
+    const reply = await client.call('POST', `/drafts/${draft.id}/versions`, { form: data });
+    expect(reply.status).toBe(400);
+    for (let i = 0; i < 50 && staged().length > 0; i++) await new Promise((r) => setTimeout(r, 20));
     expect(staged()).toEqual([]);
   });
 });

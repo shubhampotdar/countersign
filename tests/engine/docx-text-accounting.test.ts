@@ -1,0 +1,94 @@
+/**
+ * Every character of visible text in a document's body is in the model, or
+ * the model says what it does not hold (third review, item 2): text in a table
+ * nested in a cell, or in a content control or custom XML inside a cell, is
+ * compared and merged like any other.
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { diffDocs } from '../../src/engine/docx/diff';
+import { docxEngine } from '../../src/engine/docx/engine';
+import { parseDocx } from '../../src/engine/docx/parse';
+import { documentParts } from './builders/packages';
+import { buildZip } from './builders/zip';
+
+const p = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+const table = (...cells: string[]) =>
+  `<w:tbl><w:tr>${cells.map((cell) => `<w:tc>${cell}</w:tc>`).join('')}</w:tr></w:tbl>`;
+const docOf = (body: string) => buildZip(documentParts(body));
+
+/** Ways of putting a price inside a table cell. */
+const WRAPPED: Array<[string, (price: string) => string]> = [
+  ['a table nested in the cell', (price) => table(p('Item') + table(p('Price'), p(price)) + p(''))],
+  [
+    'a content control in the cell',
+    (price) => table(p('Rent'), `<w:sdt><w:sdtContent>${p(price)}</w:sdtContent></w:sdt>`),
+  ],
+  [
+    'custom XML in the cell',
+    (price) => table(p('Rent'), `<w:customXml w:element="price">${p(price)}</w:customXml>`),
+  ],
+];
+
+describe.each(WRAPPED)('text in %s', (_where, wrap) => {
+  const files = {
+    base: docOf(p('Intro') + wrap('EUR 100') + p('End')),
+    main: docOf(p('Intro, reworded by Main') + wrap('EUR 100') + p('End')),
+    branch: docOf(p('Intro') + wrap('EUR 900') + p('End')),
+  };
+
+  it('is compared', async () => {
+    const [base, branch] = await Promise.all([parseDocx(files.base), parseDocx(files.branch)]);
+    expect(branch.blocks[1].text).toContain('EUR 900');
+    expect(diffDocs(base, branch).counts).toMatchObject({ modified: 1 });
+    expect(branch.notices).toBeUndefined();
+  });
+
+  it('is merged: the draft’s change arrives beside Main’s', async () => {
+    const [base, main, branch] = await Promise.all([
+      parseDocx(files.base),
+      parseDocx(files.main),
+      parseDocx(files.branch),
+    ]);
+    const merged = docxEngine.merge(base, main, branch, {});
+    expect(merged.conflicts).toEqual([]);
+    const after = await parseDocx((await merged.write(files)).buffer);
+    const text = after.blocks.map((block) => block.text).join('\n');
+    expect(text).toContain('EUR 900');
+    expect(text).toContain('reworded by Main');
+    expect(merged.selfCheck(after).residue).toEqual([]);
+  });
+});
+
+describe('text the model does not hold', () => {
+  it('in a text box is named in a notice, which every diff and merge carries', async () => {
+    const box = `<w:p><w:r><w:t>Before</w:t></w:r><w:r><w:pict><w:txbxContent>${p('Boxed words')}</w:txbxContent></w:pict></w:r></w:p>`;
+    const model = await parseDocx(docOf(box));
+    expect(model.notices).toEqual([
+      expect.stringMatching(/text boxes.*11 characters.*Boxed words/),
+    ]);
+    expect(diffDocs(model, model).notices).toEqual(model.notices);
+    expect(docxEngine.merge(model, model, model, {}).notices).toEqual(model.notices);
+  });
+
+  it('is none when tracked deletions are the only text left out', async () => {
+    const tracked = `<w:p><w:r><w:t>Kept</w:t></w:r><w:del w:id="1" w:author="A"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>`;
+    expect((await parseDocx(docOf(tracked))).notices).toBeUndefined();
+  });
+});
+
+describe('every real document', () => {
+  const dir = join(__dirname, '../fixtures/real/docx');
+  /** Real files with text the model does not hold, and where it is. */
+  const KNOWN: Record<string, RegExp> = { 'WordWithAttachments.docx': /^Some text in text boxes/ };
+
+  it.each(readdirSync(dir).filter((name) => name.endsWith('.docx')))(
+    '%s: the model holds all its body text, or says what it does not',
+    async (name) => {
+      const model = await parseDocx(readFileSync(join(dir, name)));
+      if (KNOWN[name]) expect(model.notices).toEqual([expect.stringMatching(KNOWN[name])]);
+      else expect(model.notices).toBeUndefined();
+    },
+  );
+});

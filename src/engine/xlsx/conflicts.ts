@@ -247,3 +247,62 @@ export function danglingReferenceConflict(ref: DanglingReference): MergeConflict
     allowCustom: true,
   };
 }
+
+export interface LineReplace {
+  axis: Axis;
+  /** the merged sheet's name */
+  sheetName: string;
+  base: SheetModel;
+  main: SheetModel;
+  branch: SheetModel;
+  /** the lines [from, to) of the starting point, 1-based, that both sides replaced (each deleted by one side or both) */
+  from: number;
+  to: number;
+  /** the lines each side put in their place */
+  mainLines: number[];
+  branchLines: number[];
+}
+
+/** At most this many lines of each version are shown in a replace conflict. */
+const REPLACE_SHOWN = 5;
+
+function linesText(sheet: SheetModel, axis: Axis, lines: number[]): string {
+  const shown = lines.slice(0, REPLACE_SHOWN).map((line) => lineSummary(sheet, axis, line));
+  if (lines.length > REPLACE_SHOWN) shown.push(`… and ${lines.length - REPLACE_SHOWN} more`);
+  return shown.join('\n');
+}
+
+/**
+ * Both sides deleted the same rows or columns and put different ones in their
+ * place: one side's lines stay, never both. Decisions: 'main' or 'branch'.
+ */
+export function lineReplaceConflict(line: LineReplace): MergeConflict {
+  const { axis, from, to } = line;
+  const name = (position: number) => (axis === 'row' ? `${position}` : colToLetters(position));
+  const plural = axis === 'row' ? 'Rows' : 'Columns';
+  const where =
+    to - from === 1
+      ? `${axis === 'row' ? 'Row' : 'Column'} ${name(from)}`
+      : `${plural} ${name(from)}–${name(to - 1)}`;
+  const word = axis === 'row' ? 'rows' : 'columns';
+  const baseLines = Array.from({ length: to - from }, (_, i) => from + i);
+  return {
+    // the end is in the id for the self-check, which excuses the lines a person dropped
+    id: `${axis}replace|${line.base.name}|${from}|${to}`,
+    kind: axis === 'row' ? 'row-replace' : 'col-replace',
+    sheet: line.sheetName,
+    location: `${where} (at the starting point)`,
+    description: `Both Main and this draft replaced these ${word}, differently. Only one version can stay.`,
+    base: { exists: true, text: linesText(line.base, axis, baseLines) },
+    main: { exists: line.mainLines.length > 0, text: linesText(line.main, axis, line.mainLines) },
+    branch: {
+      exists: line.branchLines.length > 0,
+      text: linesText(line.branch, axis, line.branchLines),
+    },
+    options: [
+      { key: 'main', label: `Keep Main’s ${word}` },
+      { key: 'branch', label: `Use the draft’s ${word}` },
+    ],
+    allowCustom: false,
+  };
+}

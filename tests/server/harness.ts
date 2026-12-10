@@ -5,6 +5,7 @@
  * every response checked against its schema. `ApiClient` calls it the way a
  * browser or a script would, keeping its session cookie.
  */
+import { request as httpRequest } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,8 @@ import type { UserRow } from '../../src/server/db/tables/users';
 import { createLogger, type Logger } from '../../src/server/log';
 import { openIdentity, type Services } from '../../src/server/services';
 import { InlineWork } from '../../src/server/work/inline';
+import type { EngineWork } from '../../src/server/work/engine-work';
+import { EnginePool, type PoolSettings } from '../../src/server/work/pool';
 import { Workflow } from '../../src/server/workflow';
 
 export interface TestServices extends Services {
@@ -42,7 +45,11 @@ export const CHEAP_PASSWORDS = { N: 2 ** 10, r: 8, p: 1 };
  * `demo`: the demo (D9), as `npm run demo` runs it, on a database marked as
  * the demo's; otherwise an installation with accounts.
  */
-export function openTestServices(settings: Partial<IdentitySettings> = {}): TestServices {
+export function openTestServices(
+  settings: Partial<IdentitySettings> = {},
+  /** run tasks in a real pool of workers, with these settings, instead of in this thread */
+  pool?: Partial<PoolSettings>,
+): TestServices {
   const root = mkdtempSync(path.join(tmpdir(), 'countersign-test-'));
   const db = Db.open(':memory:');
   if (settings.demo) makeDemoDatabase(db);
@@ -55,13 +62,27 @@ export function openTestServices(settings: Partial<IdentitySettings> = {}): Test
     { sessionIdleMs: 14 * DAY_MS, sessionMaxMs: 30 * DAY_MS, demo: false, ...settings },
     new Passwords(CHEAP_PASSWORDS),
   );
-  // tasks run in the test's own thread, through the same structured clone a worker's would
-  const engine = new InlineWork({
+  const workerSettings = {
     blobDir,
     limits: DEFAULT_LIMITS,
     modelCacheBytes: 64 * 1024 * 1024,
     demo: settings.demo ?? false,
-  });
+  };
+  // tasks run in the test's own thread, through the same structured clone a worker's would
+  const engine: EngineWork = pool
+    ? new EnginePool(
+        {
+          ...workerSettings,
+          workers: 1,
+          heapMb: 1536,
+          taskTimeoutMs: 60_000,
+          taskQueue: 8,
+          tasksPerPerson: 4,
+          ...pool,
+        },
+        log,
+      )
+    : new InlineWork(workerSettings);
   return {
     db,
     blobs,
@@ -164,6 +185,40 @@ export interface CallOptions {
  * cookie the server sets, and sends what `headers` says with every call (an
  * API token, an Origin).
  */
+/**
+ * fetch, except that a server with a base URL is sent its Host, as a proxy
+ * passes it on: fetch does not let a caller choose the Host header.
+ */
+async function send(
+  server: Pick<TestServer, 'host'>,
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string | FormData },
+): Promise<Response> {
+  if (!server.host) return fetch(url, init);
+  // let fetch's Request write the body (a multipart form, its boundary), then send it by hand
+  const prepared = new Request(url, init);
+  const bytes = init.body === undefined ? undefined : Buffer.from(await prepared.arrayBuffer());
+  const headers: Record<string, string> = Object.fromEntries(prepared.headers);
+  headers.host = server.host;
+  if (bytes) headers['content-length'] = String(bytes.length);
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(url, { method: init.method, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => {
+        const out = new Headers();
+        for (const [name, value] of Object.entries(res.headers))
+          for (const one of [value ?? []].flat()) out.append(name, String(one));
+        const status = res.statusCode ?? 0;
+        const empty = status === 204 || status === 304;
+        resolve(new Response(empty ? null : Buffer.concat(chunks), { status, headers: out }));
+      });
+    });
+    req.on('error', reject);
+    req.end(bytes);
+  });
+}
+
 export class ApiClient {
   /** the session cookie, as `name=value`, when one is set */
   cookie: string | undefined;
@@ -175,15 +230,13 @@ export class ApiClient {
 
   async call(method: string, url: string, options: CallOptions = {}): Promise<Reply> {
     const headers: Record<string, string> = { ...this.headers, ...options.headers };
-    // fetch sends its own Host, so the host comes as a proxy would pass it on
-    if (this.server.host) headers['x-forwarded-host'] = this.server.host;
     if (this.cookie) headers.cookie = this.cookie;
     let body: string | FormData | undefined = options.form;
     if (options.json !== undefined) {
       headers['content-type'] = 'application/json';
       body = JSON.stringify(options.json);
     }
-    const res = await fetch(this.server.api + url, { method, headers, body });
+    const res = await send(this.server, this.server.api + url, { method, headers, body });
     for (const line of res.headers.getSetCookie()) {
       const pair = line.split(';')[0];
       const value = pair.slice(pair.indexOf('=') + 1);

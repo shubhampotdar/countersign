@@ -1,6 +1,6 @@
 {
   "format": "countersign.evidence/1",
-  "generatedAt": "2026-12-10T01:59:14.146Z",
+  "generatedAt": "2026-12-10T03:13:05.689Z",
   "generatedBy": {
     "id": "priya",
     "name": "Priya Raman",
@@ -95,7 +95,10 @@
         "before": "If Seller defaults and fails to cure within five (5) Business Days after notice, Buyer may either terminate this Agreement and receive the return of the Deposit, or bring an action for specific performance within sixty (60) days after the scheduled Closing Date.",
         "after": "If Seller defaults and fails to cure within five (5) Business Days after notice, Buyer may either terminate this Agreement and receive the return of the Deposit, or bring an action for specific performance within ninety (90) days after the scheduled Closing Date."
       }
-    ]
+    ],
+    "items": [],
+    "notices": [],
+    "notRecalculated": []
   },
   "keyOutputImpact": null,
   "rules": {
@@ -278,5 +281,12 @@
         "resolutions": []
       }
     }
-  ]
+  ],
+  "signature": {
+    "algorithm": "Ed25519",
+    "canonicalization": "RFC 8785, without the signature field",
+    "keyId": "sha256:2cc1bb987cce453ea66a37dbdc0b8a26480134b68e8edd3c0f15b1f7b7e15fd6",
+    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAA0xOBlgRYxOWpfWFQy0ifvJc/x+M7C4M/pYpDMbfYX0=\n-----END PUBLIC KEY-----\n",
+    "value": "x1dohh0NTbY0PnmMiDGkq9YXGAg71DfcpgVQJz6kyokvOL3TBPkSO0vJgrE9CwFKgyPb9i9M0BYhH246TD6CAw=="
+  }
 }

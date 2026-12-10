@@ -2,10 +2,16 @@
 import { useState, type ReactElement } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Activity, FileStack, GitPullRequest, Settings, Upload } from 'lucide-react';
-import { getWorkspace } from '../../../shared/api/workspaces';
+import {
+  getWorkspace,
+  listWorkspaceChangeRequests,
+  listWorkspaceFiles,
+} from '../../../shared/api/workspaces';
 import { T } from '../../../shared/glossary';
 import { can } from '../../access';
 import { useApi } from '../../api/hooks';
+import { useRest } from '../../api/useRest';
+import { MoreButton } from '../../components/MoreButton';
 import { RoleNote } from '../../components/RoleNote';
 import { PageState, ReloadFailed } from '../../components/states';
 import { EventLine } from '../../components/timeline/Timeline';
@@ -25,10 +31,22 @@ export function WorkspacePage(): ReactElement {
   const [params] = useSearchParams();
   const [tab, setTab] = useState<WorkspaceTab>(params.has('status') ? 'requests' : 'files');
   const [adding, setAdding] = useState(false);
+  const listInput = id ? { params: { id } } : null;
+  const files = useRest(
+    listWorkspaceFiles,
+    listInput,
+    data ? { items: data.files, nextCursor: data.filesNextCursor } : null,
+  );
+  const requests = useRest(
+    listWorkspaceChangeRequests,
+    listInput,
+    data ? { items: data.requests, nextCursor: data.requestsNextCursor } : null,
+  );
   useCrumbs(data ? [{ label: data.workspace.name }] : null);
   if (!data) return <PageState error={error} onRetry={reload} />;
   const { workspace } = data;
-  const openRequests = data.requests.filter((r) => r.status === 'open').length;
+  const fileItems = files.items ?? data.files;
+  const requestItems = requests.items ?? data.requests;
   return (
     <div className="page">
       <ReloadFailed error={error} onRetry={reload} />
@@ -55,21 +73,31 @@ export function WorkspacePage(): ReactElement {
       )}
       <TabList label="Workspace views">
         <TabButton tab="files" current={tab} onSelect={setTab}>
-          <FileStack size={15} /> Files <span className="count">{data.files.length}</span>
+          <FileStack size={15} /> Files <span className="count">{data.totals.files}</span>
         </TabButton>
         <TabButton tab="requests" current={tab} onSelect={setTab} testId="tab-requests">
           <GitPullRequest size={15} /> {T.changeRequests}{' '}
-          <span className="count">{openRequests}</span>
+          <span className="count">{data.totals.openRequests}</span>
         </TabButton>
         <TabButton tab="activity" current={tab} onSelect={setTab}>
           <Activity size={15} /> Activity
         </TabButton>
-        <TabButton tab="settings" current={tab} onSelect={setTab}>
+        <TabButton tab="settings" current={tab} onSelect={setTab} testId="tab-settings">
           <Settings size={15} /> Settings
         </TabButton>
       </TabList>
-      {tab === 'files' ? <FilesTab files={data.files} /> : null}
-      {tab === 'requests' ? <RequestsTab requests={data.requests} /> : null}
+      {tab === 'files' ? (
+        <>
+          <FilesTab files={fileItems} />
+          <MoreButton more={files.more} busy={files.loadingMore} error={files.error} />
+        </>
+      ) : null}
+      {tab === 'requests' ? (
+        <>
+          <RequestsTab requests={requestItems} totals={data.totals} />
+          <MoreButton more={requests.more} busy={requests.loadingMore} error={requests.error} />
+        </>
+      ) : null}
       {tab === 'activity' ? (
         <div className="card">
           <div className="card-b col" style={{ gap: 2 }}>

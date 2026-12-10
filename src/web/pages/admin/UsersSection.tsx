@@ -1,9 +1,13 @@
 /**
  * The people of the instance: make an account (its owner chooses a password from a link shown
  * here once), change someone's instance role, make a password reset link, or end all their
- * sessions and API tokens. The server keeps at least one administrator and says so.
+ * sessions and API tokens. The server keeps at least one administrator and says so. A role changes
+ * only once confirmed; after a change to your own, who you are is read again, and an administrator
+ * no longer leaves this page. Your own row offers neither a reset link nor "End access": each would
+ * sign you out.
  */
 import { useState, type ReactElement } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { UserPlus } from 'lucide-react';
 import { endUserAccess, listUsers, setUserRole, type AdminUser } from '../../../shared/api/admin';
 import { InstanceRole, type Me } from '../../../shared/api/identity';
@@ -15,8 +19,9 @@ import { OneTimeSecret } from '../../components/OneTimeSecret';
 import { ErrorState } from '../../components/states';
 import { Avatar } from '../../components/ui';
 import { plural } from '../../format';
+import { useIdentity } from '../../identity/IdentityProvider';
 import { useToast } from '../../toast';
-import { MoreButton } from '../workspace/settings/MoreButton';
+import { MoreButton } from '../../components/MoreButton';
 import { NewAccountForm } from './NewAccountForm';
 import { ResetLinkDialog } from './ResetLinkDialog';
 
@@ -25,7 +30,10 @@ const ROLE_WORDS: Record<InstanceRole, string> = { admin: 'Administrator', membe
 export function UsersSection({ me }: { me: Me }): ReactElement {
   const toast = useToast();
   const users = usePages(listUsers, {});
-  const changing = useAction();
+  const navigate = useNavigate();
+  const { refresh } = useIdentity();
+  const changing = useAction({ inDialog: true });
+  const [moving, setMoving] = useState<{ user: AdminUser; role: InstanceRole } | null>(null);
   const ending = useAction({ inDialog: true });
   const [made, setMade] = useState<{ user: AdminUser; link: string } | null>(null);
   const [resetting, setResetting] = useState<AdminUser | null>(null);
@@ -34,8 +42,15 @@ export function UsersSection({ me }: { me: Me }): ReactElement {
   const changeRole = (user: AdminUser, role: InstanceRole): Promise<boolean> =>
     changing.run(async () => {
       await call(setUserRole, { params: { userId: user.id }, body: { role } });
-      toast('ok', `${user.name} is now ${ROLE_WORDS[role].toLowerCase()}`);
-      users.reload();
+      setMoving(null);
+      const self = user.id === me.id;
+      toast('ok', `${self ? 'You are' : `${user.name} is`} now ${ROLE_WORDS[role].toLowerCase()}`);
+      if (!self) {
+        users.reload();
+        return;
+      }
+      await refresh();
+      if (role !== 'admin') navigate('/');
     });
   const endAccess = (user: AdminUser): Promise<boolean> =>
     ending.run(async () => {
@@ -92,7 +107,7 @@ export function UsersSection({ me }: { me: Me }): ReactElement {
               disabled={changing.busy}
               onChange={(e) => {
                 const role = InstanceRole.options.find((r) => r === e.target.value);
-                if (role) void changeRole(user, role);
+                if (role && role !== user.role) setMoving({ user, role });
               }}
             >
               {InstanceRole.options.map((role) => (
@@ -101,14 +116,16 @@ export function UsersSection({ me }: { me: Me }): ReactElement {
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              className="btn sm ghost"
-              aria-label={`Password reset link for ${user.name}`}
-              onClick={() => setResetting(user)}
-            >
-              Reset link
-            </button>
+            {user.id === me.id ? null : (
+              <button
+                type="button"
+                className="btn sm ghost"
+                aria-label={`Password reset link for ${user.name}`}
+                onClick={() => setResetting(user)}
+              >
+                Reset link
+              </button>
+            )}
             {user.id === me.id ? null : (
               <button
                 type="button"
@@ -124,6 +141,26 @@ export function UsersSection({ me }: { me: Me }): ReactElement {
         <MoreButton more={users.more} busy={users.loadingMore} />
       </div>
       {resetting ? <ResetLinkDialog user={resetting} onClose={() => setResetting(null)} /> : null}
+      {moving ? (
+        <ConfirmDialog
+          title={
+            moving.user.id === me.id
+              ? 'Change your instance role?'
+              : `Change ${moving.user.name}’s instance role?`
+          }
+          confirmLabel="Change role"
+          busy={changing.busy}
+          failure={changing.failure}
+          onConfirm={() => void changeRole(moving.user, moving.role)}
+          onCancel={() => setMoving(null)}
+        >
+          {moving.user.id === me.id ? 'You go' : `${moving.user.name} goes`} from{' '}
+          <b>{ROLE_WORDS[moving.user.role]}</b> to <b>{ROLE_WORDS[moving.role]}</b>.
+          {moving.user.id === me.id && moving.role !== 'admin'
+            ? ' You will no longer see this administration page.'
+            : ''}
+        </ConfirmDialog>
+      ) : null}
       {cutting ? (
         <ConfirmDialog
           title={`End access for ${cutting.name}?`}

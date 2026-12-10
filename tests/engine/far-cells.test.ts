@@ -17,8 +17,12 @@ import { cellKey, type WorkbookModel } from '../../src/engine/xlsx/types';
 import { oneSheet } from './builders/packages';
 import { buildZip } from './builders/zip';
 
-/** Fast enough to mean "does not walk the positions"; walking them takes hours. */
-const QUICKLY_MS = 5000;
+/**
+ * Fast enough to mean "does not walk the positions": walking them takes hours,
+ * and each step here takes under 2 s on its own. The headroom is for a busy
+ * machine (the whole suite in parallel took one to 5.7 s), not for slower code.
+ */
+const QUICKLY_MS = 60_000;
 
 type Cells = Record<string, number | string>;
 
@@ -77,7 +81,8 @@ async function mergeAndWrite(sides: Sides) {
 const inPlace = (length: number): Origin[] =>
   Array.from({ length }, (_, i) => ({ base: i + 1, main: i + 1, branch: i + 1 }));
 
-describe('a sheet reaching its far corner', () => {
+// each test runs up to four timed steps, so its own limit is above theirs together
+describe('a sheet reaching its far corner', { timeout: 300_000 }, () => {
   it('has its cells merged in time proportional to its cells, in reading order', async () => {
     const [base, main, branch] = await Promise.all([
       parseXlsx(workbook(BASE)),

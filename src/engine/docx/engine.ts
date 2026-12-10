@@ -1,7 +1,7 @@
 /** The document engine: Word files (.docx) behind the common FileEngine contract. */
 import { docxChecks } from '../checks/docx-checks';
 import { lastPair } from '../common/last-pair';
-import { limitsOf } from '../common/limits';
+import { checkLimit, limitsOf, type Limits } from '../common/limits';
 import type { FileEngine } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
 import { mergeDocs } from './merge';
@@ -21,6 +21,16 @@ const blockMapOf = lastPair(
     ),
 );
 
+/** The limits to write with, after checking the merge stays within them (the file is read back with the same ones). */
+function writableLimits(
+  result: { model: DocModel },
+  options: Parameters<typeof limitsOf>[0],
+): Limits {
+  const limits = limitsOf(options);
+  checkLimit(limits, 'paragraphs', result.model.blocks.length);
+  return limits;
+}
+
 export const docxEngine: FileEngine<'docx'> = {
   kind: 'docx',
   label: 'Word document',
@@ -36,7 +46,7 @@ export const docxEngine: FileEngine<'docx'> = {
       stats: result.stats,
       write: (sources, options) =>
         oneAtATime(async () => ({
-          buffer: await writeMergedDocx(result.origins, sources, limitsOf(options)),
+          buffer: await writeMergedDocx(result.origins, sources, writableLimits(result, options)),
           writer: 'patch',
           // the merge's own simplifications, as the contract asks
           notices: result.notices ?? [],

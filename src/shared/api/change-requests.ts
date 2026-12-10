@@ -64,6 +64,12 @@ export const CheckRun = z.object({
   runner: z.string(),
   startedAt: Timestamp,
   completedAt: Timestamp.nullable(),
+  /** `built-in`: run by this instance; `reported`: reported through the API by another system (checks.ts) */
+  source: z.enum(['built-in', 'reported']),
+  /** a reported check's link to its full result */
+  detailsUrl: z.string().nullable(),
+  /** who reported it; null for a built-in check */
+  reportedBy: UserId.nullable(),
 });
 export type CheckRun = z.infer<typeof CheckRun>;
 
@@ -116,7 +122,10 @@ export const CommentThread = z.object({
   outdated: z.boolean(),
   resolved: z.boolean(),
   resolvedBy: UserId.nullable(),
+  /** oldest first: the first `EMBEDDED_PAGE_SIZE` */
   replies: z.array(CommentReply),
+  /** the rest: `GET /comments/:id/replies?cursor=` */
+  repliesNextCursor: NextCursor,
 });
 export type CommentThread = z.infer<typeof CommentThread>;
 
@@ -131,6 +140,8 @@ export const CommentRecord = z.object({
   anchor: Anchor.nullable(),
   versionId: Id.nullable(),
   createdAt: Timestamp,
+  /** the people its mentions notified (`MENTION` in common.ts) */
+  mentions: z.array(UserId),
 });
 export type CommentRecord = z.infer<typeof CommentRecord>;
 
@@ -171,11 +182,16 @@ export const ChangeRequestPageData = z.object({
   impact: Impact.nullable(),
   checks: z.array(CheckRun),
   requireChecks: z.boolean(),
-  /** oldest first: the first page (`EMBEDDED_PAGE_SIZE`) */
+  /** checks the workspace requires by name that have not passed on the version under review */
+  expectedChecks: z.array(z.string()),
+  /** the newest `EMBEDDED_PAGE_SIZE` events, shown oldest first */
   timeline: z.array(ActivityEvent),
-  /** the rest: `GET /change-requests/:id/timeline?cursor=` */
+  /** earlier events: `GET /change-requests/:id/timeline?cursor=` */
   timelineNextCursor: NextCursor,
+  /** the draft's newest versions (`EMBEDDED_PAGE_SIZE`), shown oldest first */
   versions: z.array(VersionView),
+  /** earlier versions: `GET /drafts/:id/versions?cursor=` */
+  versionsNextCursor: NextCursor,
   summary: z.string(),
   counts: z.custom<WorkbookDiffType['counts'] | DocDiffType['counts']>(
     (value) => typeof value === 'object' && value !== null,
@@ -185,7 +201,17 @@ export const ChangeRequestPageData = z.object({
     conflicts: z.number().int().min(0),
     mainVersionsSince: z.number().int().min(0),
   }),
+  /** the newest `EMBEDDED_PAGE_SIZE` threads, shown oldest first */
   threads: z.array(CommentThread),
+  /** earlier threads: `GET /change-requests/:id/threads?cursor=` */
+  threadsNextCursor: NextCursor,
+  /** whole counts, for what the page shows as numbers */
+  totals: z.object({
+    threads: z.number().int().min(0),
+    resolvedThreads: z.number().int().min(0),
+    versions: z.number().int().min(0),
+    timeline: z.number().int().min(0),
+  }),
   users: UsersById,
 });
 export type ChangeRequestPageData = z.infer<typeof ChangeRequestPageData>;
@@ -204,7 +230,9 @@ const DiffExtra = {
   to: VersionView,
   /** workbooks only */
   outputs: z.array(KeyOutputPlacement).nullable(),
+  /** the newest threads, shown oldest first; earlier ones: `GET /change-requests/:id/threads?cursor=` */
   threads: z.array(CommentThread),
+  threadsNextCursor: NextCursor,
   users: UsersById,
 };
 export const ChangeRequestDiff = z.discriminatedUnion('kind', [
@@ -244,9 +272,15 @@ export const AddCommentBody = z.strictObject({
   parentId: Id.nullable().optional(),
 });
 
+/**
+ * `versionId` is the draft version the reviewer looked at. A review of any
+ * version but the draft's newest is refused with 409: there is a newer
+ * version to look at first.
+ */
 export const ReviewBody = z.strictObject({
   state: z.enum(['approved', 'changes_requested']).default('approved'),
   body: z.string().trim().max(20_000).default(''),
+  versionId: Id,
 });
 
 const CrParams = z.object({ id: IdParam });
@@ -254,11 +288,32 @@ const CrParams = z.object({ id: IdParam });
 export const listTimeline = endpoint({
   method: 'GET',
   path: '/change-requests/:id/timeline',
-  summary: "A change request's timeline, a page at a time, oldest first",
+  summary: "A change request's timeline, a page at a time, newest first",
   access: 'user',
   params: CrParams,
   query: PageQuery,
   response: page(ActivityEvent),
+});
+
+/** Each thread with its first page of replies; the cursor goes back in time. */
+export const listThreads = endpoint({
+  method: 'GET',
+  path: '/change-requests/:id/threads',
+  summary: "A change request's comment threads, a page at a time, newest first",
+  access: 'user',
+  params: CrParams,
+  query: PageQuery,
+  response: page(CommentThread),
+});
+
+export const listReplies = endpoint({
+  method: 'GET',
+  path: '/comments/:id/replies',
+  summary: 'The replies in a thread, a page at a time, oldest first',
+  access: 'user',
+  params: z.object({ id: IdParam }),
+  query: PageQuery,
+  response: page(CommentReply),
 });
 
 export const getChangeRequest = endpoint({

@@ -3,6 +3,7 @@
  * into them) and files (each with a line of Main versions), and the checks
  * every uploaded file goes through before it is stored.
  */
+import { stillAllowed } from '../work/request-context';
 import { Readable } from 'node:stream';
 import type { FileKind } from '../../engine';
 import type { WorkspaceRole } from '../../shared/api/members';
@@ -150,6 +151,9 @@ export function updateWorkspaceSettings(
         ? current.impactApprover
         : settings.impactApprover || null,
     onlyOwnersMerge: settings.onlyOwnersMerge ?? current.onlyOwnersMerge,
+    requiredChecks: settings.requiredChecks
+      ? [...new Set(settings.requiredChecks)]
+      : current.requiredChecks,
   });
   return records.workspace(id);
 }
@@ -162,15 +166,24 @@ export async function addFile(
   content: Content,
   actor: string,
   message = 'First version',
-): Promise<FileRow> {
+): Promise<FileRow & { notices: string[] }> {
   const { db, records } = core;
   records.workspace(workspaceId);
   const kind = kindFromName(name);
   if (!kind) throw new HttpError('invalid_request', UNSUPPORTED_TYPE);
   if (db.files.nameTaken(workspaceId, name))
-    throw new HttpError('conflict', 'A file with this name already exists in the workspace.');
+    throw new HttpError('conflict', 'A file with this name already exists in the workspace.', {
+      reason: 'already_exists',
+    });
   const { blob, size } = await storeContent(core, kind, content);
-  return db.tx(() => {
+  const notices = await core.results.of('notices', { kind, blob });
+  const file = db.tx(() => {
+    stillAllowed();
+    // another upload of the same name may have finished while this one was read
+    if (db.files.nameTaken(workspaceId, name))
+      throw new HttpError('conflict', 'A file with this name already exists in the workspace.', {
+        reason: 'already_exists',
+      });
     const fileId = db.files.insert({ workspaceId, name, kind, createdBy: actor });
     const versionId = db.versions.insert({
       fileId,
@@ -182,6 +195,7 @@ export async function addFile(
       authorId: actor,
       source: 'initial',
       originalName: name,
+      notices: JSON.stringify(notices),
     });
     db.files.setMainVersion(fileId, versionId);
     records.event(
@@ -192,4 +206,5 @@ export async function addFile(
     );
     return records.file(fileId);
   });
+  return { ...file, notices };
 }

@@ -31,9 +31,12 @@ export async function collectBlobs(
 ): Promise<Collected> {
   const collected: Collected = { blobs: 0, staged: 0 };
   const cutoff = now - graceMs;
+  const used = (hash: string): boolean =>
+    db.versions.usesBlob(hash) || db.placedCopies.holds(hash, Date.now());
+  db.placedCopies.prune(now);
   for await (const blob of blobs.list()) {
-    if (blob.storedAt >= cutoff || db.versions.usesBlob(blob.hash)) continue;
-    if (await blobs.collect(blob.hash, cutoff)) collected.blobs++;
+    if (blob.storedAt >= cutoff || used(blob.hash)) continue;
+    if (await blobs.collect(blob.hash, cutoff, () => used(blob.hash))) collected.blobs++;
   }
   for await (const file of blobs.staged()) {
     if (file.writtenAt >= now - stagedGraceMs) continue;

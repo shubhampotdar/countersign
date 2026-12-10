@@ -20,6 +20,9 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Operator commands: `countersign serve`, `migrate`, and `user list`, `create`, `reset-password` and `set-role`.
 - Limits on what an uploaded file may contain: parts, unpacked size, XML elements and nesting, sheets, rows, columns, cells, merged ranges, text and paragraphs. One reader checks the file and hands the parsers only what it verified, and a file over a limit is refused with a message naming the limit. The limits and what each costs are in [docs/limitations.md](docs/limitations.md).
 - Work budgets for what file limits cannot bound. A comparison or a trace that would take too long is cut short and says so in a notice, and a workbook whose formulas reach too many cells is accepted but not recalculated. A check that needs recalculated values then reports "not run", and where checks are required that blocks the merge like a failure.
+- A formula the engine cannot recalculate, and that a change may feed, is marked "not recalculated" instead of showing a number that may be out of date: `INDIRECT`, `OFFSET`, references across a range of sheets, references into tables, newer functions and array formulas. Checks that need its value report "not run".
+- A check, "Nothing is lost in writing", that fails when writing a merge would drop parts of the workbook such as pivot tables, charts or drawings, and names them.
+- A warning wherever a document holds text the comparison does not cover, such as text boxes.
 - Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -39,6 +42,9 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A merge or an edit recalculates only the formulas its changes feed. Every other formula keeps the value Excel saved.
 - Uploads are written to disk as they arrive instead of being held in memory, and stored files nothing refers to are removed after a day.
 - Long lists come a page at a time.
+- A review names the version the reviewer saw, and approving anything but the newest version is refused. Saving a draft names the version it started from, so two saves cannot overwrite each other.
+- The token for turning a returned copy into a draft is random, single use and tied to the person and the file. It was the file's hash.
+- One person can run only a few engine tasks at a time, so nobody can hold up the queue for everyone.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -56,6 +62,12 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Selecting a cell that was already in view scrolled the grid to centre it.
 - Merging or editing a workbook replaced the saved values of formulas it had not touched with recalculated ones, which could differ from Excel's: `TEXT` with month names, references into tables, `XLOOKUP`.
 - Two merges into the same file at the same moment could both succeed.
+- When both sides rewrote the same paragraph or the same rows, the merge kept both versions and reported no conflict.
+- Text in a table inside a table, or in a content control inside a table cell, was not compared or merged.
+- Formulas fed through defined names kept their old values after a change.
+- Editing a workbook that uses the 1904 date system moved every date by four years.
+- Deleting rows could write a workbook that could not be read back.
+- An approval could count for a version the reviewer had not seen, and an edit saved while its request was being merged could reach Main unapproved.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.

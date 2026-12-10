@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import type { BrowserContext } from 'puppeteer-core';
 import { assert, ok, serverEnv, startFreshServer, watched, type ServerSetup } from '../harness';
 import { Ui } from '../ui';
+import { accountsAndAdmin } from './accounts-and-admin';
 
 const ADMIN = { name: 'Ada Lovelace', email: 'ada@example.com' };
 const PASSWORD = 'first password, long enough';
@@ -196,6 +197,16 @@ export async function identity(ui: Ui): Promise<void> {
     await newcomer.as.at(`/w/${workspaceId}`);
     await newcomer.as.waitText(WORKSPACE);
     ok('a newcomer makes an account from the link and lands in the workspace, signed in');
+
+    await accountsAndAdmin({
+      base,
+      admin: third.as,
+      adminEmail: ADMIN.email,
+      adminPassword: NEW_PASSWORD,
+      grace: newcomer.as,
+      workspaceId,
+      fresh: async () => freshBrowser(ui, base),
+    });
   } finally {
     await Promise.all(
       [first, other, third, newcomer].map(async (browser) => browser.context.close()),

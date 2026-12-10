@@ -9,6 +9,7 @@ import type { FileKind } from '../../engine/browser';
 import { draftFromCopy, placeCopy, type PlacedCopy } from '../../shared/api/files';
 import { call } from '../api/call';
 import { T } from '../../shared/glossary';
+import type { ApiError } from '../api/client';
 import { useAction } from '../api/hooks';
 import { absTime } from '../format';
 import { useToast } from '../toast';
@@ -74,7 +75,16 @@ export function PlaceCopyModal({
       });
       toast('ok', `Opened as draft “${opened.draft.name}”`);
       navigate(`/d/${opened.draft.id}`);
-    });
+    }, tokenSpent);
+  };
+  // the hold on a read copy works once, for an hour: past that, the server's words say so and the
+  // copy is chosen and read again
+  const tokenSpent = (error: ApiError): boolean => {
+    if (error.status === 409 || error.status === 410) {
+      setExamined(null);
+      setReading(null);
+    }
+    return false;
   };
 
   const canOpen = examined !== null && !examined.placed.unchanged;

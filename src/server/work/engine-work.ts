@@ -21,6 +21,8 @@ export interface EngineWork {
   ready(): boolean;
   /** wait for running tasks, then stop */
   close(): Promise<void>;
+  /** stop now: drop waiting tasks and stop running ones (the shutdown deadline) */
+  destroy(): Promise<void>;
 }
 
 /** A task's value, or the error its envelope describes. */

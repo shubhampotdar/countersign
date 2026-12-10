@@ -11,22 +11,25 @@ import { VersionTag } from './VersionTag';
 
 export function HistoryTab({
   data,
+  versions,
   onLock,
 }: {
   data: FilePageData;
+  /** the versions loaded so far, newest first: the page's first ones and any shown after */
+  versions: readonly FileHistoryVersion[];
   /** absent when this person may not lock versions */
   onLock?: (version: VersionView) => void;
 }): ReactElement {
   return (
     <div className="card">
       <div className="list">
-        {data.versions.map((version, index) => (
+        {versions.map((version, index) => (
           <HistoryRow
             key={version.id}
             data={data}
             version={version}
             // versions are newest first, so the one before this is next in the list
-            previous={data.versions[index + 1]}
+            previous={versions[index + 1]}
             isCurrent={index === 0}
             onLock={onLock}
           />

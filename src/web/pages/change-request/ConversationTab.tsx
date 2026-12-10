@@ -6,6 +6,9 @@
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ChangeRequestPageData, CommentThread } from '../../../shared/api/change-requests';
+import type { ActivityEvent } from '../../../shared/api/records';
+import type { Rest } from '../../api/useRest';
+import { MoreButton } from '../../components/MoreButton';
 import { can } from '../../access';
 import { NewComment } from '../../components/Comments';
 import { ImpactPanel, changeLink } from '../../components/Impact';
@@ -27,18 +30,36 @@ function threadLink(crId: number, thread: CommentThread): string | null {
   return `/cr/${crId}/changes?${place}`;
 }
 
+/** Oldest first: the page's newest events, with earlier pages loaded after them, back in order. */
+function inTimeOrder(events: readonly ActivityEvent[]): ActivityEvent[] {
+  return events.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id);
+}
+
 export function ConversationTab({
   data,
   reload,
   isAuthor,
+  timeline,
+  threads,
 }: {
   data: ChangeRequestPageData;
   reload: () => void;
   isAuthor: boolean;
+  /** the timeline and the threads loaded so far, and the way to the rest */
+  timeline: Rest<ActivityEvent>;
+  threads: Rest<CommentThread>;
 }): ReactElement {
   const navigate = useNavigate();
   const { users, me } = useSession();
   const { cr } = data;
+  // a comment in the timeline is shown with its thread, so earlier events come with earlier threads
+  const earlier =
+    timeline.more || threads.more
+      ? (): void => {
+          timeline.more?.();
+          threads.more?.();
+        }
+      : null;
   const jump = (thread: CommentThread): void => {
     const to = threadLink(cr.id, thread);
     if (to) navigate(to);
@@ -72,9 +93,15 @@ export function ConversationTab({
         </div>
         <SummaryCard data={data} />
         <ChecksCard data={data} reload={reload} />
+        <MoreButton
+          more={earlier}
+          busy={timeline.loadingMore || threads.loadingMore}
+          error={timeline.error ?? threads.error}
+          label="Show earlier activity"
+        />
         <Conversation
-          events={data.timeline}
-          threads={data.threads}
+          events={inTimeOrder(timeline.items ?? data.timeline)}
+          threads={threads.items ?? data.threads}
           onChanged={reload}
           onJump={jump}
           canWrite={can(data.access, 'comment')}

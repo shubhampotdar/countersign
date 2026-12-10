@@ -39,12 +39,16 @@ export function lockVersion(
   const v = records.version(versionId);
   if (v.draftId) throw new HttpError('invalid_request', 'Only versions on Main can be locked.');
   if (v.locked)
-    throw new HttpError('conflict', `Version ${v.number} is already locked as “${v.tag}”.`);
+    throw new HttpError('conflict', `Version ${v.number} is already locked as “${v.tag}”.`, {
+      reason: 'already_exists',
+    });
   const tag = name.trim();
   if (!tag)
     throw new HttpError('invalid_request', 'Give the locked version a name, e.g. “IC version”.');
   if (db.versions.lockedNameTaken(v.fileId, tag))
-    throw new HttpError('conflict', `Another version of this file is already locked as “${tag}”.`);
+    throw new HttpError('conflict', `Another version of this file is already locked as “${tag}”.`, {
+      reason: 'already_exists',
+    });
   db.versions.lock(versionId, tag, actor);
   const file = records.file(v.fileId);
   records.event(

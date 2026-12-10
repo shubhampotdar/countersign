@@ -13,9 +13,24 @@ import type { Logger } from '../log';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { FileReply, OK, RawJson, type Route, route } from './route';
-import { commentView, eventView, threads, usersById, versionView } from './views';
+import {
+  commentView,
+  draftVersionsOf,
+  eventView,
+  repliesOf,
+  threads,
+  usersById,
+  versionView,
+} from './views';
 import { accessTo, changeRequestAt, commentAt, inWorkspace } from './access';
-import { EMBEDDED_PAGE_SIZE, FIRST_ASCENDING, keyFrom, mapPage, pageOf } from './pages';
+import {
+  EMBEDDED_PAGE_SIZE,
+  FIRST_ASCENDING,
+  FIRST_DESCENDING,
+  keyFrom,
+  mapPage,
+  pageOf,
+} from './pages';
 
 /** Long titles are cut so the evidence file name stays usable. */
 const EVIDENCE_NAME_LENGTH = 120;
@@ -72,16 +87,34 @@ function mergeRecord(wf: Workflow, crId: number): api.MergeRecord | null {
 export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
   const { db } = wf;
 
-  /** A page of a change request's timeline, oldest first. */
-  const timelineOf = (crId: number, after: number, limit: number) =>
+  /** A page of a change request's timeline, newest first. */
+  const timelineOf = (crId: number, below: number, limit: number) =>
     mapPage(
-      pageOf(db.events.pageOfChangeRequest(crId, after, limit + 1), limit, (e) => e.id),
+      pageOf(db.events.pageOfChangeRequestBefore(crId, below, limit + 1), limit, (e) => e.id),
       eventView,
     );
 
   return [
     route(api.listTimeline, inWorkspace('read', changeRequestAt()), ({ params, query }) =>
-      timelineOf(params.id, keyFrom(query.cursor, FIRST_ASCENDING), query.limit),
+      timelineOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+    ),
+
+    route(api.listThreads, inWorkspace('read', changeRequestAt()), ({ params, query }) => {
+      const cr = wf.cr(params.id);
+      const draft = wf.draft(cr.draftId);
+      return threads(
+        wf,
+        log,
+        cr.id,
+        wf.file(cr.fileId).kind,
+        draft.headVersionId,
+        keyFrom(query.cursor, FIRST_DESCENDING),
+        query.limit,
+      );
+    }),
+
+    route(api.listReplies, inWorkspace('read', commentAt()), ({ params, query }) =>
+      repliesOf(wf, params.id, keyFrom(query.cursor, FIRST_ASCENDING), query.limit),
     ),
 
     route(
@@ -97,7 +130,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const reviewers = reviewerRows(wf, cr, ruleNow);
         const { blockers, approvals, required, rule } = await wf.allBlockers(cr.id);
         const impact = await wf.crImpact(cr.id);
-        const timeline = await timelineOf(cr.id, FIRST_ASCENDING, EMBEDDED_PAGE_SIZE);
+        const timeline = await timelineOf(cr.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
         const head = wf.version(draft.headVersionId);
         const base = wf.version(draft.baseVersionId);
         const main = wf.version(file.mainVersionId);
@@ -132,13 +165,29 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           impact,
           checks: wf.latestChecks(cr.id, head.id),
           requireChecks: workspace.requireChecks,
-          timeline: timeline.items,
+          expectedChecks: wf.expectedChecks(cr.id),
+          // the newest page, shown oldest first
+          timeline: timeline.items.toReversed(),
           timelineNextCursor: timeline.nextCursor,
-          versions: db.versions.ofDraft(draft.id, 'oldest first').map(versionView),
+          // the newest page, shown oldest first; older ones from GET /drafts/:id/versions
+          ...(({ items, nextCursor }) => ({
+            versions: items.toReversed(),
+            versionsNextCursor: nextCursor,
+          }))(draftVersionsOf(wf, draft.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE)),
           summary: diff.summary,
           counts: diff.counts,
           merge,
-          threads: await threads(wf, log, cr.id, file.kind, head.id),
+          ...(({ items, nextCursor }) => ({
+            threads: items.toReversed(),
+            threadsNextCursor: nextCursor,
+          }))(await threads(wf, log, cr.id, file.kind, head.id)),
+          totals: {
+            ...(({ threads: t, resolved }) => ({ threads: t, resolvedThreads: resolved }))(
+              db.comments.threadCounts(cr.id),
+            ),
+            versions: db.versions.countInDraft(draft.id),
+            timeline: db.events.countOfChangeRequest(cr.id),
+          },
           users: usersById(wf),
         };
       },
@@ -157,7 +206,10 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const extra = {
           from: versionView(from),
           to: versionView(to),
-          threads: await threads(wf, log, cr.id, file.kind, draft.headVersionId),
+          ...(({ items, nextCursor }) => ({
+            threads: items.toReversed(),
+            threadsNextCursor: nextCursor,
+          }))(await threads(wf, log, cr.id, file.kind, draft.headVersionId)),
           users: usersById(wf),
         };
         const [before, after, compared] = await Promise.all([
@@ -244,7 +296,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     }),
 
     route(api.review, inWorkspace('review', changeRequestAt()), ({ params, body, actor }) => {
-      wf.review(params.id, body.state, body.body, actor());
+      wf.review(params.id, body.state, body.body, actor(), body.versionId);
       return OK;
     }),
 

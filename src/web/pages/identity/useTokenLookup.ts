@@ -41,6 +41,14 @@ function lookUp(endpoint: LookupEndpoint, token: string, signal: AbortSignal) {
     : call(lookUpPasswordReset, input);
 }
 
+/**
+ * Drop a link's token once it is used, so going Back and Forward to its page finds nothing to show
+ * the form again with.
+ */
+export function forgetToken(endpoint: LookupEndpoint): void {
+  held.delete(endpoint.path);
+}
+
 export function useTokenLookup<E extends LookupEndpoint>(
   endpoint: E,
 ): { token: string; lookup: Lookup<ResponseBody<E>> } {

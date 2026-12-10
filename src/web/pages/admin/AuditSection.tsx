@@ -17,7 +17,7 @@ import { hrefOf } from '../../api/call';
 import { usePages } from '../../api/usePages';
 import { ErrorState } from '../../components/states';
 import { Time } from '../../components/ui';
-import { MoreButton } from '../workspace/settings/MoreButton';
+import { MoreButton } from '../../components/MoreButton';
 import { AUDIT_WORDS } from './audit-words';
 
 /** The start of a day picked in a date box, in this browser's time zone; undefined when empty. */

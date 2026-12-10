@@ -31,6 +31,8 @@ export interface RawEntry {
    * these sizes ([uncompressed, compressed]; zeros when absent)
    */
   streamedZip64?: { sizes?: [number, number] };
+  /** bytes after the end of the deflate stream, inside the compressed size: data no reader inflates */
+  trailing?: Uint8Array;
 }
 
 const LOCAL = 0x04034b50;
@@ -145,7 +147,9 @@ export function buildZip(entries: RawEntry[], comment = ''): Buffer {
     return {
       entry,
       name: Buffer.from(entry.name, 'utf8'),
-      data: stored ? content : deflateRawSync(content),
+      data: stored
+        ? content
+        : Buffer.concat([deflateRawSync(content), entry.trailing ?? new Uint8Array()]),
       size: entry.declaredSize ?? content.length,
       crc: entry.declaredCrc ?? crc32(content),
       method: entry.method ?? (stored ? 0 : 8),

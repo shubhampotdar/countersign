@@ -60,8 +60,15 @@ export function OpenMergeBox({
       },
       (e) => {
         // Main moved and now conflicts: decide them on the merge page
-        if (!hasConflicts(e)) return false;
-        navigate(`/cr/${cr.id}/merge`);
+        if (hasConflicts(e)) {
+          navigate(`/cr/${cr.id}/merge`);
+          return true;
+        }
+        // Main moved (or the request changed) since this page was loaded: say so, and load it
+        // again so what is merged next is compared with Main as it is now
+        if (e.status !== 409) return false;
+        toast('error', e.message);
+        reload();
         return true;
       },
     );

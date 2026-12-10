@@ -37,12 +37,15 @@ describe('checks that did not run', () => {
     render(
       <MemoryRouter>
         <SessionProvider userId="priya" account={null}>
-          <RequestsTab requests={[openRequestWith({ total: 3, failed: 0, notRun: 1 })]} />
+          <RequestsTab
+            requests={[openRequestWith({ total: 3, failed: 0, notRun: 1 })]}
+            totals={{ openRequests: 1, mergedRequests: 0, closedRequests: 0 }}
+          />
         </SessionProvider>
       </MemoryRouter>,
     );
-    expect(screen.queryByTitle('Checks passing')).toBeNull();
-    expect(screen.getByTitle('1 check did not run')).toBeTruthy();
+    expect(screen.queryByText('Checks passing')).toBeNull();
+    expect(screen.getByText('1 check did not run')).toBeTruthy();
   });
 
   it('are counted in the timeline instead of "all passed"', () => {

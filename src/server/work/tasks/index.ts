@@ -15,6 +15,7 @@ import * as outputs from './outputs';
 export const TASKS = {
   validate: files.validate,
   modelJson: files.modelJson,
+  notices: files.notices,
   stamp: files.stamp,
   readCopy: files.readCopy,
   closest: files.closest,

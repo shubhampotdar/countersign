@@ -3,7 +3,14 @@ import { useState, type ReactElement } from 'react';
 import { CheckCircle2, Grid3x3, MessageSquare, Pilcrow, RotateCcw } from 'lucide-react';
 import type { Anchor } from '../../engine/browser';
 import type { CommentAnchor } from '../../shared/api/engine';
-import { addComment, resolveComment, type CommentThread } from '../../shared/api/change-requests';
+import {
+  addComment,
+  listReplies,
+  resolveComment,
+  type CommentThread,
+} from '../../shared/api/change-requests';
+import { useRest } from '../api/useRest';
+import { MoreButton } from './MoreButton';
 import { call } from '../api/call';
 import { errorMessage } from '../api/client';
 import { useSession } from '../session';
@@ -109,6 +116,11 @@ export function ThreadCard({
   canWrite?: boolean;
 }): ReactElement {
   const { users } = useSession();
+  const replies = useRest(
+    listReplies,
+    { params: { id: thread.id } },
+    { items: thread.replies, nextCursor: thread.repliesNextCursor },
+  );
   const label = anchorLabel(thread.anchor);
   const author = users[thread.authorId];
   return (
@@ -143,7 +155,7 @@ export function ThreadCard({
         ) : null}
       </div>
       <div className="cb">{thread.body}</div>
-      {thread.replies.map((r) => (
+      {(replies.items ?? thread.replies).map((r) => (
         <div key={r.id} className="reply">
           <Avatar user={users[r.authorId]} size="sm" />
           <div className="grow">
@@ -157,6 +169,12 @@ export function ThreadCard({
           </div>
         </div>
       ))}
+      <MoreButton
+        more={replies.more}
+        busy={replies.loadingMore}
+        error={replies.error}
+        label="Show more replies"
+      />
       {canWrite ? <ReplyBox thread={thread} compact={compact} onChanged={onChanged} /> : null}
     </div>
   );

@@ -16,8 +16,10 @@ import {
   type FileKind,
   type WorkbookDiff,
 } from '../../../engine';
+import type { ItemChange } from '../../../engine/items';
 import type {
   EvidenceCellChange,
+  EvidenceItemChange,
   EvidencePack,
   EvidenceStructuralChange,
 } from '../../../shared/api/evidence';
@@ -42,9 +44,53 @@ function asDocument(model: AnyModel): DocModel {
 export async function diff(
   ctx: WorkContext,
   args: { kind: FileKind; a: string; b: string },
-): Promise<{ counts: AnyDiff['counts']; summary: string; json: Uint8Array }> {
+): Promise<{ counts: DiffCountsWithItems; summary: string; json: Uint8Array }> {
   const found = await diffOf(ctx, args.kind, args.a, args.b);
-  return { counts: { ...found.counts }, summary: found.summary, json: jsonBytes(found) };
+  return { counts: countsOf(found), summary: found.summary, json: jsonBytes(found) };
+}
+
+/** A diff's counts, with `items` and `changes` (countsOf). */
+export type DiffCountsWithItems = AnyDiff['counts'] & { items: number; changes: number };
+
+/**
+ * The lists of other items a diff carries besides cells and paragraphs; a
+ * diff stored before a list existed lacks it, and it counts as empty.
+ */
+const ITEM_LISTS = [
+  'definedNames',
+  'cellNotes',
+  'dataValidations',
+  'conditionalFormats',
+  'sheetOrder',
+  'sheetVisibility',
+  'headersFooters',
+  'notes',
+] as const;
+
+/** Every item change a diff carries, in the order of ITEM_LISTS. */
+export function itemChanges(found: AnyDiff): ItemChange[] {
+  const lists = found as Partial<Record<(typeof ITEM_LISTS)[number], ItemChange[]>>;
+  return ITEM_LISTS.flatMap((name) => lists[name] ?? []);
+}
+
+/**
+ * The engine's counts, with `items` (other items changed) and `changes`
+ * (every change, items included) for lists that say "N changes".
+ */
+export function countsOf(found: AnyDiff): DiffCountsWithItems {
+  const c: Record<string, number> = { ...found.counts };
+  const items = itemChanges(found).length;
+  const main =
+    'rowsInserted' in found.counts
+      ? c.input +
+        c.formula +
+        c.rowsInserted +
+        c.rowsDeleted +
+        c.colsInserted +
+        c.colsDeleted +
+        c.format
+      : c.modified + c.inserted + c.deleted;
+  return { ...found.counts, items, changes: main + items };
 }
 
 /** Follow an anchor from one stored version to another; null when what it pointed at is gone. */
@@ -194,6 +240,20 @@ function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
     recalculatedCells: changed.counts.recalc,
     cells,
     structural,
+    items: itemChanges(changed).map(itemEntry),
+    notices: changed.notices ?? [],
+    notRecalculated: changed.notRecalculated ?? [],
+  };
+}
+
+function itemEntry(item: ItemChange): EvidenceItemChange {
+  return {
+    kind: item.kind,
+    label: item.label,
+    change: item.change,
+    before: item.before,
+    after: item.after,
+    sheet: item.sheet ?? null,
   };
 }
 
@@ -226,5 +286,8 @@ function documentChanges(
         before: textBefore(b),
         after: b.newIndex !== null ? (after.blocks[b.newIndex]?.text ?? null) : null,
       })),
+    items: itemChanges(changed).map(itemEntry),
+    notices: changed.notices ?? [],
+    notRecalculated: [],
   };
 }

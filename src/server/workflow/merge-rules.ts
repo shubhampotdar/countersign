@@ -10,7 +10,7 @@ import type { Impact } from '../../shared/api/records';
 import type { MergeRow } from '../db/tables/merges';
 import type { ReviewRow } from '../db/tables/reviews';
 import { plural, sentence } from '../text';
-import { latestChecks } from './checks';
+import { expectedChecks, latestChecks } from './checks';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact } from './key-outputs';
 import { computeMerge } from './merge-plan';
@@ -54,7 +54,10 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
       `${changesRequested.map((r) => records.user(r.userId).name).join(', ')} requested changes.`,
     );
   if (workspace.requireChecks) {
-    const checks = latestChecks(core, crId, draft.headVersionId);
+    // the built-in checks; reported ones count only when required by name, below
+    const checks = latestChecks(core, crId, draft.headVersionId).filter(
+      (c) => c.source === 'built-in',
+    );
     if (!checks.length) blockers.push('Checks have not run yet.');
     if (checks.some((c) => c.status === 'running')) blockers.push('Checks are still running.');
     const failed = checks.filter((c) => c.status === 'failed');
@@ -66,6 +69,11 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
     for (const check of checks.filter((c) => c.status === 'not-run'))
       blockers.push(`The check “${check.name}” did not run. ${sentence(check.summary)}`.trimEnd());
   }
+  const expected = expectedChecks(core, crId);
+  if (expected.length)
+    blockers.push(
+      `${plural(expected.length, 'required check')} not passed yet: ${expected.join(', ')}.`,
+    );
   return { blockers, approvals, required: workspace.requiredApprovals };
 }
 

@@ -38,7 +38,8 @@
     "impactBps": 50,
     "impactApprover": "sarah",
     "createdAt": "2026-11-12T17:05:00.000Z",
-    "onlyOwnersMerge": false
+    "onlyOwnersMerge": false,
+    "requiredChecks": []
   },
   "draft": {
     "id": 5,
@@ -64,6 +65,7 @@
     "size": 11426,
     "originalName": null,
     "writeMode": "copy",
+    "notices": [],
     "locked": true,
     "lockedBy": "david",
     "lockedAt": "2026-11-13T22:00:00.000Z",
@@ -83,6 +85,7 @@
     "size": 11437,
     "originalName": "Office Lease - Suite 410 (Brightline Dental).docx",
     "writeMode": "upload",
+    "notices": [],
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
@@ -102,6 +105,7 @@
     "size": 11383,
     "originalName": null,
     "writeMode": "copy",
+    "notices": [],
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
@@ -138,7 +142,7 @@
   "impact": null,
   "checks": [
     {
-      "id": 12,
+      "id": 15,
       "checkKey": "docx.placeholders",
       "name": "No unfilled placeholders",
       "status": "passed",
@@ -146,10 +150,13 @@
       "details": [],
       "runner": "In-process runner",
       "startedAt": "2026-11-17T19:35:00.000Z",
-      "completedAt": "2026-11-17T19:35:00.000Z"
+      "completedAt": "2026-11-17T19:35:00.000Z",
+      "source": "built-in",
+      "detailsUrl": null,
+      "reportedBy": null
     },
     {
-      "id": 13,
+      "id": 16,
       "checkKey": "docx.cross-references",
       "name": "Section references are valid",
       "status": "passed",
@@ -157,10 +164,14 @@
       "details": [],
       "runner": "In-process runner",
       "startedAt": "2026-11-17T19:35:00.000Z",
-      "completedAt": "2026-11-17T19:35:00.000Z"
+      "completedAt": "2026-11-17T19:35:00.000Z",
+      "source": "built-in",
+      "detailsUrl": null,
+      "reportedBy": null
     }
   ],
   "requireChecks": true,
+  "expectedChecks": [],
   "timeline": [
     {
       "id": 36,
@@ -221,12 +232,14 @@
       "size": 11437,
       "originalName": "Office Lease - Suite 410 (Brightline Dental).docx",
       "writeMode": "upload",
+      "notices": [],
       "locked": false,
       "lockedBy": null,
       "lockedAt": null,
       "sha256": "eb8b2bc274ac4e4139179001dbac445cc1b399f6eea97d7428ed2c8fa3f48c93"
     }
   ],
+  "versionsNextCursor": null,
   "summary": "3 paragraphs changed (+8 / −7 words)",
   "counts": {
     "modified": 3,
@@ -234,7 +247,9 @@
     "deleted": 0,
     "moved": 0,
     "wordsAdded": 8,
-    "wordsRemoved": 7
+    "wordsRemoved": 7,
+    "items": 0,
+    "changes": 3
   },
   "merge": {
     "mainMoved": true,
@@ -242,6 +257,13 @@
     "mainVersionsSince": 1
   },
   "threads": [],
+  "threadsNextCursor": null,
+  "totals": {
+    "threads": 0,
+    "resolvedThreads": 0,
+    "versions": 1,
+    "timeline": 3
+  },
   "users": {
     "priya": {
       "id": "priya",

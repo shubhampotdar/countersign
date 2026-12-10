@@ -4,6 +4,7 @@
  * the draft has an open change request, a new version re-runs its checks and,
  * if the workspace says so, dismisses approvals given to earlier versions.
  */
+import { stillAllowed } from '../work/request-context';
 import type { CellEdit, ParagraphEdit } from '../../engine';
 import type { DraftRow } from '../db/tables/drafts';
 import type { EventScope } from '../db/tables/events';
@@ -56,16 +57,44 @@ export async function addDraftVersion(
   actor: string,
   source: 'upload' | 'editor',
   originalName?: string,
+  /** the draft's newest version when the person started; by default, when this starts */
+  headVersionId?: number,
 ): Promise<VersionRow> {
-  const draft = core.records.draft(draftId);
-  if (draft.status !== 'active')
-    throw new HttpError('conflict', 'This draft has already been merged or closed.');
+  const draft = startingHead(core, draftId, headVersionId);
   const kind = core.records.file(draft.fileId).kind;
   const stored = await storeContent(core, kind, content, originalName);
-  return addStoredVersion(core, draftId, stored, message, actor, source, originalName);
+  return addStoredVersion(core, draftId, stored, message, actor, source, draft.headVersionId, {
+    originalName,
+  });
 }
 
-/** Add a file already stored and checked to a draft as its next version. */
+/**
+ * The draft, refused unless it is active and, when the request names the
+ * version it started from, that is still the newest.
+ */
+function startingHead(core: WorkflowCore, draftId: number, headVersionId?: number): DraftRow {
+  const draft = core.records.draft(draftId);
+  if (draft.status !== 'active')
+    throw new HttpError('conflict', 'This draft has already been merged or closed.', {
+      reason: 'draft_not_active',
+    });
+  if (headVersionId !== undefined && headVersionId !== draft.headVersionId) moved();
+  return draft;
+}
+
+function moved(): never {
+  throw new HttpError(
+    'conflict',
+    'Another version was added to this draft since you started, so this was not saved. Open the newest version and make the change again.',
+    { reason: 'head_moved' },
+  );
+}
+
+/**
+ * Add a file already stored and checked to a draft as its next version, on
+ * top of `expectedHead`: if another version arrived since the bytes were
+ * made from it, nothing is saved (409), so no version is written over.
+ */
 export async function addStoredVersion(
   core: WorkflowCore,
   draftId: number,
@@ -73,20 +102,30 @@ export async function addStoredVersion(
   message: string,
   actor: string,
   source: 'upload' | 'editor',
-  originalName?: string,
-  write?: WriteInfo,
+  expectedHead: number,
+  { originalName, write }: { originalName?: string; write?: WriteInfo } = {},
 ): Promise<VersionRow> {
   const { db, records } = core;
-  const draft = records.draft(draftId);
-  if (draft.status !== 'active')
-    throw new HttpError('conflict', 'This draft has already been merged or closed.');
-  const file = records.file(draft.fileId);
-  const head = records.version(draft.headVersionId);
-  if (head.blob === blob)
-    throw new HttpError('conflict', 'This file is identical to the latest version of the draft.');
-  const number = db.versions.nextDraftNumber(draftId);
-  const cr = records.openCrForDraft(draftId);
+  let crId: number | null = null;
+  const kind = records.file(records.draft(draftId).fileId).kind;
+  const read = await core.results.of('notices', { kind, blob });
   const version = db.tx(() => {
+    // read, checked and written in one transaction: nothing can come between
+    stillAllowed();
+    const draft = startingHead(core, draftId, expectedHead);
+    const file = records.file(draft.fileId);
+    const head = records.version(draft.headVersionId);
+    if (head.blob === blob)
+      throw new HttpError(
+        'conflict',
+        'This file is identical to the latest version of the draft.',
+        {
+          reason: 'unchanged',
+        },
+      );
+    const number = db.versions.nextDraftNumber(draftId);
+    const cr = records.openCrForDraft(draftId);
+    crId = cr?.id ?? null;
     const id = db.versions.insert({
       fileId: file.id,
       draftId,
@@ -99,7 +138,7 @@ export async function addStoredVersion(
       source,
       originalName: originalName ?? null,
       writeMode: write?.writer ?? 'upload',
-      notices: JSON.stringify(write?.notices ?? []),
+      notices: JSON.stringify([...new Set([...read, ...(write?.notices ?? [])])]),
     });
     db.drafts.setHead(draftId, id);
     if (cr) {
@@ -111,7 +150,7 @@ export async function addStoredVersion(
     }
     return records.version(id);
   });
-  if (cr) await runChecks(core, cr.id);
+  if (crId !== null) await runChecks(core, crId);
   return version;
 }
 
@@ -140,9 +179,10 @@ export async function editDraft(
   edits: CellEdit[],
   message: string,
   actor: string,
+  headVersionId?: number,
 ): Promise<VersionRow> {
   const { records } = core;
-  const draft = records.draft(draftId);
+  const draft = startingHead(core, draftId, headVersionId);
   const file = records.file(draft.fileId);
   if (file.kind !== 'xlsx')
     throw new HttpError(
@@ -160,8 +200,8 @@ export async function editDraft(
     message || `Edited ${plural(edits.length, 'cell')} in the browser`,
     actor,
     'editor',
-    undefined,
-    written,
+    draft.headVersionId,
+    { write: written },
   );
 }
 
@@ -172,9 +212,10 @@ export async function editDocDraft(
   blocks: ParagraphEdit[],
   message: string,
   actor: string,
+  headVersionId?: number,
 ): Promise<VersionRow> {
   const { records } = core;
-  const draft = records.draft(draftId);
+  const draft = startingHead(core, draftId, headVersionId);
   const file = records.file(draft.fileId);
   if (file.kind !== 'docx') throw new HttpError('invalid_request', 'Not a document.');
   const blob = records.version(draft.headVersionId).blob;
@@ -186,6 +227,8 @@ export async function editDocDraft(
     message || `Edited ${plural(blocks.length, 'paragraph')} in the browser`,
     actor,
     'editor',
+    draft.headVersionId,
+    { write: written },
   );
 }
 

@@ -50,7 +50,7 @@ describe('the demo’s stamp key', () => {
       },
       { secret: DEMO_STAMP_KEY },
     );
-    const placed = await wf.placeCopy(file.id, forged, 'Model.xlsx');
+    const placed = await wf.placeCopy(file.id, forged, 'Model.xlsx', 'ana');
     expect(placed).toMatchObject({ how: 'stamp', stamp: { verified: false } });
   });
 });

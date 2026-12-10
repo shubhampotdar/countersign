@@ -60,8 +60,8 @@ updated); numbering as displayed (a list item's number); section and page proper
 redline keeps all of these as Main has them. Tracked changes already in an uploaded document are read
 as if accepted, and who made them is not shown; a redline keeps them, with their authors.
 
-Only `.xlsx`, `.xlsm` and `.docx` are accepted. Macros in an `.xlsm` are not compared; the patch
-writer keeps them, a rebuild does not. Old binary files (`.xls`, `.doc`), binary workbooks (`.xlsb`)
+Only `.xlsx`, `.xlsm` and `.docx` are accepted. Macros in an `.xlsm` are not compared; every writer keeps them byte for
+byte ([`tests/engine/macros.test.ts`](../tests/engine/macros.test.ts)). Old binary files (`.xls`, `.doc`), binary workbooks (`.xlsb`)
 and password-protected files are refused at upload.
 
 ## Files the engine refuses
@@ -116,7 +116,7 @@ process by 1.8 GB. It holds for one operation at a time, and the engine makes su
 operations that read or write a file take turns in a process, so three versions read at once, or
 two requests, do not add up. The demo deployment gives a function 1,024 MB in all, less than the
 costliest files need. The files and operations are in [`benchmarks/engine/`](../benchmarks/engine/), run by
-`bar.ts`, and their numbers are in [`benchmarks/engine/RESULTS.md`](../benchmarks/engine/RESULTS.md).
+`npm run bench:bar`, and their numbers are in [`benchmarks/engine/RESULTS.md`](../benchmarks/engine/RESULTS.md).
 
 Counting fails closed. A cell reference, range or column bound must be written the way Excel writes
 it (upper-case letters, digits without leading zeros, within the sheet); a defined name must be plain

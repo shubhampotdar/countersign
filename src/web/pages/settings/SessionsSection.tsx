@@ -13,16 +13,19 @@ import { ErrorState } from '../../components/states';
 import { Time } from '../../components/ui';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
-import { MoreButton } from '../workspace/settings/MoreButton';
+import { useFocusAfterRemoval } from '../../components/useFocusAfterRemoval';
+import { MoreButton } from '../../components/MoreButton';
 
 export function SessionsSection(): ReactElement {
   const toast = useToast();
   const sessions = usePages(listSessions, {});
   const ending = useAction();
+  const { headingRef, removed } = useFocusAfterRemoval<HTMLHeadingElement>();
   const end = (session: Session): Promise<boolean> =>
     ending.run(async () => {
       await call(endSession, { params: { id: session.id } });
       toast('ok', 'Signed out of that browser');
+      removed();
       sessions.reload();
     });
   const endOthers = (): Promise<boolean> =>
@@ -57,6 +60,11 @@ export function SessionsSection(): ReactElement {
           <ErrorState error={sessions.error} onRetry={sessions.reload} />
         </div>
       ) : null}
+      <div className="card-h">
+        <h3 className="grow" ref={headingRef} tabIndex={-1}>
+          Browsers you are signed in on
+        </h3>
+      </div>
       <div className="list">
         {sessions.items?.map((session) => (
           <div className="list-item" key={session.id}>

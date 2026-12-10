@@ -6,16 +6,20 @@ import { T } from '../../../shared/glossary';
 import { sampleEdit } from '../../../shared/api/demo';
 import { uploadDraftVersion } from '../../../shared/api/drafts';
 import { call, hrefOf } from '../../api/call';
+import type { ApiError } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { FileDrop } from '../../components/FileDrop';
 import { useToast } from '../../toast';
 
 export function UploadCard({
   draftId,
+  headVersionId,
   kind,
   onDone,
 }: {
   draftId: number;
+  /** the draft's newest version on screen: if another arrives first, the server refuses (409) */
+  headVersionId: number;
   kind: FileKind;
   onDone: () => void;
 }): ReactElement {
@@ -28,12 +32,21 @@ export function UploadCard({
       const form = new FormData();
       form.append('file', chosen);
       form.append('message', message);
+      form.append('headVersionId', String(headVersionId));
       await call(uploadDraftVersion, { params: { id: draftId }, form });
       toast('ok', 'New version added to the draft');
       setFile(null);
       setMessage('');
       onDone();
-    });
+    }, newerArrived);
+  // refused as out of date (someone added a version, or the draft closed): the server's words
+  // say which; the page loads again to show it, and the chosen file stays to send again
+  const newerArrived = (error: ApiError): boolean => {
+    if (error.status !== 409) return false;
+    toast('error', error.message);
+    onDone();
+    return true;
+  };
   return (
     <div className="card">
       <div className="card-h">

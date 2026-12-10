@@ -122,11 +122,6 @@ export class ModelStore {
       sizeOf as ((value: unknown) => number) | undefined,
     ) as Promise<T>;
   }
-
-  /** Forget every entry, so the next task starts with all the worker's memory. */
-  clear(): void {
-    this.cache.clear();
-  }
 }
 
 /** One string naming a merge, for cache keys. */

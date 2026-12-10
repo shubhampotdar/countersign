@@ -83,6 +83,17 @@ export class ChangeRequests {
       .map((row) => row.id);
   }
 
+  /** How many change requests a workspace has in each status. */
+  countByStatus(workspaceId: number): Record<'open' | 'merged' | 'closed', number> {
+    const counts = { open: 0, merged: 0, closed: 0 };
+    for (const row of this.sql.all<{ status: keyof typeof counts; n: number }>(
+      'SELECT status, COUNT(*) AS n FROM change_requests WHERE workspace_id = ? GROUP BY status',
+      workspaceId,
+    ))
+      counts[row.status] = row.n;
+    return counts;
+  }
+
   countOpenInWorkspace(workspaceId: number): number {
     return this.sql.scalar(
       "SELECT COUNT(*) AS n FROM change_requests WHERE workspace_id = ? AND status = 'open'",

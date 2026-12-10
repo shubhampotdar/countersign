@@ -23,6 +23,8 @@ export const InstanceInfo = z.object({
   maxUploadBytes: z.number().int().positive(),
   /** who may create a workspace: anyone signed in, or administrators only (admin.ts) */
   workspaceCreation: z.enum(['anyone', 'admins']),
+  /** the public key that signs this instance's evidence packs (D17), to check them against */
+  evidenceKey: z.object({ keyId: z.string(), publicKey: z.string() }),
 });
 export type InstanceInfo = z.infer<typeof InstanceInfo>;
 

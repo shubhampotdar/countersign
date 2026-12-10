@@ -9,7 +9,7 @@ Run on 10 December 2026, on:
 Run them from the repository root:
 
 ```bash
-npx tsx benchmarks/engine/bar.ts
+npm run bench:bar
 ```
 
 ```bash
@@ -20,7 +20,7 @@ npx tsx benchmarks/engine/limits.ts
 npx tsx benchmarks/engine/guard-cost.ts
 ```
 
-`bar.ts` and `limits.ts` take case names to run only those cases. `bar.ts` exits with 1 when any case breaks the bar; the whole run takes about 25 minutes.
+`npm run bench:bar` runs `bar.ts`. Both it and `limits.ts` take case names to run only those cases (`npm run bench:bar -- merge-rebuild`). `bar.ts` exits with 1 when any case breaks the bar; the whole run takes about 25 minutes.
 
 ## The bar: every operation, with V8's heap capped at 1,280 MB
 

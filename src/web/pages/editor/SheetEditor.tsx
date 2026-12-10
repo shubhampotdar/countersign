@@ -12,6 +12,7 @@ import { Grid } from '../../components/sheet-grid/Grid';
 import type { SelectedBy } from '../../components/sheet-grid/GridCell';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
+import { DraftMoved, useDraftHead } from './DraftMoved';
 import { EditorHeader } from './EditorHeader';
 import { FormulaBar } from './FormulaBar';
 import {
@@ -38,6 +39,7 @@ export function SheetEditor({
   const navigate = useNavigate();
   const toast = useToast();
   const { busy, run } = useAction();
+  const head = useDraftHead(draft);
   const [sheets, setSheets] = useState<SheetModel[]>(() => copySheets(model));
   const [sheetIndex, setSheetIndex] = useState(0);
   const [selected, setSelected] = useState<Selection | null>(null);
@@ -97,11 +99,16 @@ export function SheetEditor({
     run(async () => {
       await call(editWorkbookDraft, {
         params: { id: draft.draft.id },
-        body: { edits: cellEdits(typed, rowEdits), message },
+        body: {
+          edits: cellEdits(typed, rowEdits),
+          message,
+          // what was edited: if another version arrived since, the server refuses (409)
+          headVersionId: head.headVersionId,
+        },
       });
       toast('ok', 'Saved as a new draft version');
       navigate(`/d/${draft.draft.id}`);
-    });
+    }, head.moved);
   const editing = draft.head.draftId
     ? `draft version ${draft.head.number}`
     : `Main version ${draft.head.number} (no draft versions yet)`;
@@ -133,6 +140,7 @@ export function SheetEditor({
           {busy ? 'Saving…' : `Save ${editCount ? plural(editCount, 'change') : ''} as new version`}
         </button>
       </EditorHeader>
+      <DraftMoved draftId={draft.draft.id} newer={head.newer} />
       <div className="banner info small mb">
         <Info size={15} /> Type a number, text, a date (2027-01-31) or a formula starting with =.
         Formulas are recalculated when you save. Inserting a row shifts references below it exactly

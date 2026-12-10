@@ -45,4 +45,8 @@ export class InlineWork implements EngineWork {
     this.closed = true;
     return Promise.resolve();
   }
+
+  destroy(): Promise<void> {
+    return this.close();
+  }
 }

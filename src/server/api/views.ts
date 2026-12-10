@@ -5,7 +5,8 @@
  * neighbours); this is where stored rows become them.
  */
 import type { Anchor, FileKind } from '../../engine';
-import type { CommentRecord, CommentThread } from '../../shared/api/change-requests';
+import type { Page } from '../../shared/api/common';
+import type { CommentRecord, CommentReply, CommentThread } from '../../shared/api/change-requests';
 import type { ActivityEvent, UsersById, VersionView } from '../../shared/api/records';
 import type { ChangeRequestSummary } from '../../shared/api/workspaces';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
@@ -14,6 +15,7 @@ import type { EventRow } from '../db/tables/events';
 import type { VersionRow } from '../db/tables/versions';
 import { errorFields, type Logger } from '../log';
 import type { Workflow } from '../workflow';
+import { EMBEDDED_PAGE_SIZE, FIRST_ASCENDING, FIRST_DESCENDING, pageOf } from './pages';
 
 export function versionView(v: VersionRow): VersionView {
   return {
@@ -30,6 +32,7 @@ export function versionView(v: VersionRow): VersionView {
     size: v.size,
     originalName: v.originalName,
     writeMode: v.writeMode,
+    notices: JSON.parse(v.notices ?? '[]'),
     locked: v.locked,
     lockedBy: v.lockedBy,
     lockedAt: v.lockedAt,
@@ -56,6 +59,7 @@ export function commentView(c: CommentRow): CommentRecord {
     anchor: anchorOf(c),
     versionId: c.versionId,
     createdAt: c.createdAt,
+    mentions: JSON.parse(c.mentions) as string[],
   };
 }
 
@@ -91,10 +95,37 @@ export async function crSummary(wf: Workflow, cr: ChangeRequestRow): Promise<Cha
   };
 }
 
+/** A page of a draft's versions, newest first. */
+export function draftVersionsOf(
+  wf: Workflow,
+  draftId: number,
+  below: number,
+  limit: number,
+): Page<VersionView> {
+  const page = pageOf(wf.db.versions.draftPage(draftId, below, limit + 1), limit, (v) => v.number);
+  return { items: page.rows.map(versionView), nextCursor: page.nextCursor };
+}
+
+function replyView(reply: CommentRow): CommentReply {
+  return { id: reply.id, authorId: reply.authorId, body: reply.body, createdAt: reply.createdAt };
+}
+
+/** A page of a thread's replies, oldest first. */
+export function repliesOf(
+  wf: Workflow,
+  threadId: number,
+  after: number,
+  limit: number,
+): Page<CommentReply> {
+  const page = pageOf(wf.db.comments.replyPage(threadId, after, limit + 1), limit, (r) => r.id);
+  return { items: page.rows.map(replyView), nextCursor: page.nextCursor };
+}
+
 /**
- * The comment threads of a change request, each anchor followed to the head
- * version. A thread whose cell or paragraph was deleted since is marked
- * outdated and keeps its original anchor.
+ * A page of the comment threads of a change request, newest first, each anchor
+ * followed to the head version and each with its first page of replies. A
+ * thread whose cell or paragraph was deleted since is marked outdated and
+ * keeps its original anchor.
  */
 export async function threads(
   wf: Workflow,
@@ -102,11 +133,12 @@ export async function threads(
   crId: number,
   kind: FileKind,
   headVersionId: number,
-): Promise<CommentThread[]> {
-  const comments = wf.db.comments.ofChangeRequest(crId);
+  below = FIRST_DESCENDING,
+  limit = EMBEDDED_PAGE_SIZE,
+): Promise<Page<CommentThread>> {
+  const page = pageOf(wf.db.comments.threadPage(crId, below, limit + 1), limit, (c) => c.id);
   const views: CommentThread[] = [];
-  for (const comment of comments) {
-    if (comment.parentId) continue;
+  for (const comment of page.rows) {
     const original = anchorOf(comment);
     let mapped = original;
     let outdated = false;
@@ -135,15 +167,10 @@ export async function threads(
       outdated,
       resolved: comment.resolved,
       resolvedBy: comment.resolvedBy,
-      replies: comments
-        .filter((reply) => reply.parentId === comment.id)
-        .map((reply) => ({
-          id: reply.id,
-          authorId: reply.authorId,
-          body: reply.body,
-          createdAt: reply.createdAt,
-        })),
+      ...(({ items, nextCursor }) => ({ replies: items, repliesNextCursor: nextCursor }))(
+        repliesOf(wf, comment.id, FIRST_ASCENDING, EMBEDDED_PAGE_SIZE),
+      ),
     });
   }
-  return views;
+  return { items: views, nextCursor: page.nextCursor };
 }

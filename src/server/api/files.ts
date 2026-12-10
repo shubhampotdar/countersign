@@ -76,6 +76,12 @@ export function fileRoutes(wf: Workflow): Route[] {
         draftsNextCursor: drafts.nextCursor,
         activity: db.events.latestForFile(file.id, ACTIVITY_LIMIT).map(eventView),
         keyOutputs: file.kind === 'xlsx' ? await wf.outputValues(file.id, file.mainVersionId) : [],
+        defaultReviewers: db.defaultReviewers.of(file.id),
+        totals: {
+          versions: db.versions.countOnMain(file.id),
+          drafts: db.drafts.countOfFile(file.id),
+          activeDrafts: db.drafts.countActive(file.id),
+        },
         users: usersById(wf),
       };
     }),
@@ -104,8 +110,10 @@ export function fileRoutes(wf: Workflow): Route[] {
       return OK;
     }),
 
-    route(api.placeCopy, inWorkspace('contribute', fileAt()), ({ params, files: { file } }) =>
-      wf.placeCopy(params.id, file, file.name),
+    route(
+      api.placeCopy,
+      inWorkspace('contribute', fileAt()),
+      ({ params, files: { file }, actor }) => wf.placeCopy(params.id, file, file.name, actor()),
     ),
 
     route(

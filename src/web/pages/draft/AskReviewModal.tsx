@@ -17,7 +17,7 @@ import { Modal } from '../../components/Modal';
 import { ErrorState } from '../../components/states';
 import { Avatar } from '../../components/ui';
 import { useSession } from '../../session';
-import { MoreButton } from '../workspace/settings/MoreButton';
+import { MoreButton } from '../../components/MoreButton';
 import { REVIEWING_ROLES } from '../workspace/settings/roles';
 import { useToast } from '../../toast';
 

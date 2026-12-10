@@ -270,3 +270,9 @@ vercel deploy --prebuilt --prod
 
 The function copies the seeded data to `/tmp` on a cold start, so visitors' changes last until the
 function goes cold ([`deploy/vercel/entry.ts`](../deploy/vercel/entry.ts)).
+
+There the engine runs in the request's own thread, not in workers, so the worker heap, the time
+limit on a task and the queue do not apply. The demo has small limits of its own instead: uploads
+of at most 10 MB and workbooks of at most 50,000 cells (`COUNTERSIGN_MAX_UPLOAD_MB` and
+`COUNTERSIGN_LIMIT_CELLS` in the project's settings override them). Vercel's own function timeout
+ends anything that still runs too long.

@@ -3,8 +3,20 @@
  * from Main: the cells whose values Excel did not compute in that file. A
  * merge or an edit recalculates only what these feed (recalc.ts), and keeps
  * the value Excel stored for every other formula.
+ *
+ * The rule this narrowing keeps, held by a test that compares it with a full
+ * recalculation over generated edits (recalc-oracle.test.ts): after any edit
+ * or merge, every formula the engine can compute has the value a full
+ * recalculation gives it, and every formula it cannot compute that a change
+ * may feed is marked not recalculated (`CellModel.stale`). So a change
+ * that inserts or drops a row, column or sheet feeds every formula on that
+ * sheet and every formula naming it (ROW(), ROWS, INDEX, whole columns: their
+ * text may not change while their value does), and formulas whose inputs the
+ * dependency graph cannot see (defined names, INDIRECT, OFFSET, 3D and table
+ * references, _xlfn. functions) are fed by any change (recalc.ts).
  */
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
+import { untraceable } from './recalc';
 import { axisMapFromOrigins, mergedIndex, type MergePlan, type Origin } from './plan';
 import { cellKey, type CellValue, type Pos, type SheetModel, type WorkbookModel } from './types';
 
@@ -83,6 +95,8 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
     }
     changed.push(...emptied(sheet, mainSheet, planSheet.rows, planSheet.cols));
   }
+  changed.push(...structurallyFed(model, plan, main));
+  changed.push(...namesFed(model, main, lookup));
   return changed;
 
   /** Whether Main's formula, its references moved as the plan moves them, is the one written. */
@@ -119,5 +133,96 @@ function emptied(sheet: SheetModel, mainSheet: SheetModel, rows: Origin[], cols:
     const c = colAt[cell.c] ?? 0;
     if (r && c && !sheet.cells[cellKey(r, c)]) out.push({ sheet: sheet.name, r, c });
   }
+  return out;
+}
+
+/**
+ * Whether a sheet's lines are not Main's lines in Main's order: one of Main's
+ * was dropped, or a line was inserted before one of Main's. Lines added after
+ * Main's last move nothing.
+ */
+function moved(origins: Origin[], count: number): boolean {
+  let next = 1;
+  let inserted = false;
+  for (const origin of origins) {
+    if (origin.main === undefined) inserted = true;
+    else if (inserted || origin.main !== next++) return true;
+  }
+  return next <= count;
+}
+
+/** Whether a formula names one of \`sheets\` (lower-cased) in a reference. */
+function namesSheet(formula: string, sheets: string[]): boolean {
+  const lower = formula.toLowerCase();
+  return sheets.some(
+    (name) => lower.includes(`${name}!`) || lower.includes(`'${name.replace(/'/g, "''")}'!`),
+  );
+}
+
+/**
+ * The formulas a row, column or sheet inserted or deleted may feed without
+ * their text changing: every formula on a sheet whose rows or columns are not
+ * Main's in Main's order, and every formula elsewhere that names such a sheet.
+ * Sheets added or removed change the text of what names them (#REF!), and 3D
+ * references are fed by any change (recalc.ts).
+ */
+function structurallyFed(model: WorkbookModel, plan: MergePlan, main: WorkbookModel): Pos[] {
+  const shifted = new Set<string>();
+  const names: string[] = [];
+  for (const planSheet of plan.sheets) {
+    const mainSheet = main.sheets.find((sheet) => sheet.name === planSheet.mainName);
+    if (!mainSheet) continue;
+    if (!moved(planSheet.rows, mainSheet.rowCount) && !moved(planSheet.cols, mainSheet.colCount))
+      continue;
+    shifted.add(planSheet.name);
+    names.push(planSheet.name.toLowerCase(), mainSheet.name.toLowerCase());
+  }
+  if (!shifted.size) return [];
+  const out: Pos[] = [];
+  for (const sheet of model.sheets) {
+    const own = shifted.has(sheet.name);
+    for (const cell of Object.values(sheet.cells))
+      if (cell.formula && (own || namesSheet(cell.formula, names)))
+        out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+  }
+  return out;
+}
+
+/** A defined name's key: its name and the sheet it belongs to, both lower-cased. */
+const nameKey = (name: string, scope: string | undefined): string =>
+  `${(scope ?? '').toLowerCase()}|${name.toLowerCase()}`;
+
+/**
+ * The formulas using a defined name the result defines differently from Main
+ * (another formula, added or removed): no cell they read changed, yet their
+ * value may have.
+ */
+function namesFed(
+  model: WorkbookModel,
+  main: WorkbookModel,
+  lookup: (name: string) => SheetTransform | undefined,
+): Pos[] {
+  const first = main.sheets[0]?.name ?? '';
+  const before = new Map<string, string>();
+  for (const name of main.names ?? []) {
+    const scope = name.scope === undefined ? undefined : (lookup(name.scope)?.newName ?? undefined);
+    before.set(
+      nameKey(name.name, scope),
+      transformFormula(name.formula, name.scope ?? first, lookup),
+    );
+  }
+  const after = new Map(
+    (model.names ?? []).map((name) => [nameKey(name.name, name.scope), name.formula]),
+  );
+  const differ = new Set<string>();
+  for (const [key, formula] of after)
+    if (before.get(key) !== formula) differ.add(key.split('|')[1]);
+  for (const key of before.keys()) if (!after.has(key)) differ.add(key.split('|')[1]);
+  if (!differ.size) return [];
+  const out: Pos[] = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells))
+      if (cell.formula && untraceable(cell.formula, differ))
+        out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
   return out;
 }

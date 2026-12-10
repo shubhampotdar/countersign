@@ -53,7 +53,10 @@ beforeAll(async () => {
   const draft = await ok<DraftRecord>(ana.call('POST', `/files/${file.id}/drafts`, { json: {} }));
   await ok(
     ana.call('POST', `/drafts/${draft.id}/edits`, {
-      json: { edits: [{ kind: 'set', sheet: 'Assumptions', addr: 'B4', input: '1' }] },
+      json: {
+        edits: [{ kind: 'set', sheet: 'Assumptions', addr: 'B4', input: '1' }],
+        headVersionId: draft.headVersionId,
+      },
     }),
   );
   cr = await ok(ana.call('POST', `/drafts/${draft.id}/change-request`, { json: { title: 'x' } }));

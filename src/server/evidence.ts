@@ -4,7 +4,9 @@
  * (versions, reviews, checks, the merge record) and identified by SHA-256 of
  * the exact file bytes, so it can be checked against the files themselves.
  */
+import { createPublicKey } from 'node:crypto';
 import type { OutputImpact, SelfCheckResult } from '../engine';
+import { publicKeyId, signEvidence } from '../engine/evidence';
 import { APP_NAME } from '../shared/glossary';
 import type { EvidencePack } from '../shared/api/evidence';
 import type { Impact } from '../shared/api/records';
@@ -146,10 +148,10 @@ export async function buildEvidence(
     event: e.type,
     data: e.data ? JSON.parse(e.data) : {},
   }));
-  const threads = db.comments.ofChangeRequest(crId).filter((c) => c.parentId === null);
+  const threads = db.comments.threadCounts(crId);
   const decisions: MergeDecision[] = merge ? JSON.parse(merge.decisions ?? '[]') : [];
 
-  return {
+  const pack: Omit<EvidencePack, 'signature'> = {
     format: EVIDENCE_FORMAT,
     generatedAt: new Date().toISOString(),
     generatedBy: person(viewer),
@@ -177,7 +179,11 @@ export async function buildEvidence(
       mainBeforeMerge: merge ? versionRef(merge.mainVersionId) : null,
       mergedMain: merge ? versionRef(merge.mergedVersionId) : null,
     },
-    whatChanged: changes,
+    whatChanged: {
+      ...changes,
+      // and what writing the final draft could not recalculate, which a diff of stored files cannot see
+      notices: [...new Set([...changes.notices, ...JSON.parse(head.notices ?? '[]')])],
+    },
     keyOutputImpact: outputImpactSection(impact),
     rules: {
       requiredApprovals: workspace.requiredApprovals,
@@ -195,6 +201,7 @@ export async function buildEvidence(
     checks,
     conflicts: merge
       ? decisions.map((c) => ({
+          kind: c.kind,
           location: c.sheet && c.sheet !== 'Document' ? `${c.sheet} · ${c.location}` : c.location,
           label: c.label ?? null,
           problem: c.description,
@@ -220,7 +227,17 @@ export async function buildEvidence(
           }),
         }
       : null,
-    comments: { threads: threads.length, resolved: threads.filter((t) => t.resolved).length },
+    comments: threads,
     auditTrail,
   };
+  // signed with the instance's key, so the pack can be checked offline (D17)
+  return signEvidence(pack, db.instanceKeys.get('evidence-ed25519'));
+}
+
+/** The public half of the key that signs this instance's evidence packs. */
+export function evidenceKey(db: Workflow['db']): { keyId: string; publicKey: string } {
+  const publicKey = createPublicKey(db.instanceKeys.get('evidence-ed25519'))
+    .export({ type: 'spki', format: 'pem' })
+    .toString();
+  return { keyId: publicKeyId(publicKey), publicKey };
 }

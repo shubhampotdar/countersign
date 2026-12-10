@@ -8,7 +8,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { EndpointSpec } from '../shared/api/endpoint';
-import { apiRouter, requestIdOf } from './api';
+import { apiRouter, personKey, requestIdOf } from './api';
+import { requestContext } from './work/request-context';
 import { routeOf } from './api/route';
 import { Gate } from './auth/gate';
 import type { Config } from './config';
@@ -103,6 +104,8 @@ export function createApp(options: AppOptions): express.Express {
   app.use(requestLog(log));
   app.use(securityHeaders(config));
   app.use(hostCheck(config));
+  // engine work knows whose it is, and stops when nobody waits for it
+  app.use(requestContext((req, res) => personKey(identity.settings.demo, gate, req, res)));
   app.use(probes({ db, engine: services.engine, draining: options.draining ?? (() => false) }));
   app.use(
     '/api',

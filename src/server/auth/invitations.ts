@@ -20,6 +20,7 @@ import { accountTarget, audit } from './audit';
 import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
 import { WORKSPACE_ACTIONS } from './policy';
 import { addressKey } from './rate-limit';
+import { queueEmail } from '../mail/outbox';
 import { hashSecret, newSecret } from './secrets';
 
 export const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
@@ -54,7 +55,9 @@ export function createInvitation(
   workspaceOf(core, workspaceId);
   const invitee = core.db.users.byEmail(body.email);
   if (invitee && core.db.members.get(workspaceId, invitee.id))
-    throw new HttpError('conflict', `${body.email} is already a member of this workspace.`);
+    throw new HttpError('conflict', `${body.email} is already a member of this workspace.`, {
+      reason: 'already_exists',
+    });
   const token = newSecret();
   const id = core.db.invitations.replace({
     workspaceId,
@@ -66,7 +69,17 @@ export function createInvitation(
   });
   const row = core.db.invitations.get(id);
   if (!row) throw new Error(`Invitation ${id} was not stored`);
-  return { invitation: view(core, row), link: invitationLink(origin, token) };
+  const link = invitationLink(origin, token);
+  if (!core.settings.email) return { invitation: view(core, row), link };
+  const workspace = workspaceOf(core, workspaceId);
+  const by = core.db.users.get(inviter)?.name ?? 'Someone';
+  queueEmail(core.db, {
+    to: body.email,
+    subject: `${by} invited you to ${workspace.name}`,
+    text: `${by} invited you to the workspace “${workspace.name}” as ${body.role === 'owner' ? 'an' : 'a'} ${body.role}.\n\nAccept the invitation:\n${link}\n\nThe link works once, until ${row.expiresAt.slice(0, 10)}. If you did not expect it, ignore this email.`,
+  });
+  // sent by email: nobody else sees the link
+  return { invitation: view(core, row), link: null };
 }
 
 export function revokeInvitation(core: IdentityCore, id: number): void {

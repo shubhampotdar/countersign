@@ -12,7 +12,14 @@ import { toA1 } from '../xlsx/a1';
 import type { SheetDiff, WorkbookDiff } from '../xlsx/diff';
 import { rowLabel } from '../xlsx/labels';
 import { cellKey, type CellModel, type SheetModel, type WorkbookModel } from '../xlsx/types';
-import { RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT, recalcNotice } from '../xlsx/recalc';
+import {
+  RECALC_SKIPPED,
+  RECALC_TOO_MUCH_TEXT,
+  notRecalculatedNotice,
+  recalcNotice,
+  staleCells,
+} from '../xlsx/recalc';
+import { listText, lostParts } from '../xlsx/parts';
 import { isError, numericValue } from '../xlsx/values';
 import type { CheckDefinition, CheckFinding, CheckOutcome } from './types';
 
@@ -43,7 +50,16 @@ const NOT_RECALCULATED =
 /** The outcome of a value check on workbooks whose formulas the engine does not recalculate, or null when it runs. */
 function notRun(...models: WorkbookModel[]): CheckOutcome | null {
   const notice = models.map((model) => recalcNotice(model)).find((found) => found !== null);
-  if (!notice) return null;
+  if (!notice) {
+    // formulas a change may feed that the engine could not recalculate: their values may be out of date
+    const stale = models.flatMap(staleCells);
+    if (!stale.length) return null;
+    return {
+      status: 'not-run',
+      summary: `This check did not run, so it has not passed: ${notRecalculatedNotice(stale)} Check them in Excel`,
+      findings: [],
+    };
+  }
   return { status: 'not-run', summary: NOT_RUN[notice] ?? NOT_RECALCULATED, findings: [] };
 }
 
@@ -162,4 +178,47 @@ const balanceChecks: XlsxCheck = {
   },
 };
 
-export const xlsxChecks: XlsxCheck[] = [newFormulaErrors, hardcodedOverwrites, balanceChecks];
+/**
+ * What a writer dropped: the charts, pivot tables, pictures, comments, macros
+ * and the like the version before has and this one has fewer of. The cell
+ * model cannot show them, so without this a rebuild that lost one would pass
+ * every other check.
+ */
+const nothingLost: XlsxCheck = {
+  key: 'xlsx.nothing-lost',
+  name: 'Nothing is lost in writing',
+  description:
+    'Fails if this version has fewer charts, pivot tables, pictures, comments, tables, macros or embedded objects than the version before.',
+  kinds: ['xlsx'],
+  run({ base, head }) {
+    if (!base.parts || !head.parts)
+      return {
+        status: 'not-run',
+        summary:
+          'This check did not run, so it has not passed: what one version holds beyond its cells is not known.',
+        findings: [],
+      };
+    const lost = lostParts(base.parts, head.parts);
+    if (!lost.length)
+      return {
+        status: 'passed',
+        summary: 'Everything the version before holds beyond its cells is still there.',
+        findings: [],
+      };
+    return {
+      status: 'failed',
+      summary: `This version does not have ${listText(lost)} that the version before has. If nobody removed them on purpose, a writer dropped them: check the file in Excel.`,
+      findings: lost.map((what) => ({
+        location: 'Workbook',
+        message: `${what} fewer than before`,
+      })),
+    };
+  },
+};
+
+export const xlsxChecks: XlsxCheck[] = [
+  newFormulaErrors,
+  hardcodedOverwrites,
+  balanceChecks,
+  nothingLost,
+];

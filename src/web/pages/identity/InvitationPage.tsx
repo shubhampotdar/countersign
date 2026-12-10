@@ -22,7 +22,7 @@ import { useIdentity } from '../../identity/IdentityProvider';
 import { useSession } from '../../session';
 import { AuthCard, AuthFrame } from '../../shell/AuthFrame';
 import { AcceptForm, arrivedToJoin } from './AcceptForm';
-import { useTokenLookup } from './useTokenLookup';
+import { forgetToken, useTokenLookup } from './useTokenLookup';
 
 function Offer({ invitation }: { invitation: InvitationLookup }): ReactElement {
   const role = WORKSPACE_ROLE[invitation.role];
@@ -53,6 +53,7 @@ function JoinAsSignedIn({
   const { pathname, state: arrival } = useLocation();
   const form = useCheckedForm(AcceptInvitationBody, { token }, async (body) => {
     const accepted = await call(acceptInvitation, { body });
+    forgetToken(lookUpInvitation);
     // the workspace just joined is not in the list the app loaded at sign-in
     refreshBoot();
     navigate(`/w/${accepted.workspaceId}`, { replace: true });

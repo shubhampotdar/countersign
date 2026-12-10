@@ -114,3 +114,29 @@ describe('refused files', () => {
     expect(services.lines.filter((line) => line.level === 'error')).toEqual([]);
   });
 });
+
+describe('a file that needs more memory than a task is given', () => {
+  it('is refused with 413, saying so, and the server goes on', async () => {
+    // a real pool whose workers have 16 MB: the example model cannot be read in that
+    const small = openTestServices({ demo: true }, { heapMb: 16 });
+    addPeople(small, [['ana', 'Ana', 'Analyst']]);
+    const ws = small.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } });
+    const site = await startTestServer(small);
+    try {
+      const res = await fetch(`${site.api}/workspaces/${ws.id}/files`, {
+        method: 'POST',
+        body: form('file', MODEL, 'Harbor Way Model.xlsx'),
+      });
+      expect(res.status).toBe(413);
+      expect(ErrorBody.parse(await res.json())).toMatchObject({
+        code: 'too_large',
+        error: expect.stringContaining('more memory than the server gives one task (16 MB)'),
+      });
+      const instance = await fetch(`${site.api}/instance`);
+      expect(instance.status).toBe(200);
+    } finally {
+      await site.close();
+      await small.close();
+    }
+  });
+});

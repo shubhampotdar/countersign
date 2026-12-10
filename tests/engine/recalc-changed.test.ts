@@ -89,11 +89,12 @@ describe('recalculating only what a change feeds', () => {
     );
   });
 
-  it('does not count a formula that only moved with its row as changed', () => {
+  it('recomputes every formula on a sheet where a row was inserted, even one whose text only moved', () => {
+    // ROW(), ROWS, INDEX and whole columns change value with no change of text (third review, item 3)
     const model = book({ A2: { value: 5 }, B2: { formula: 'A2*2', value: 99 } });
     const changed = changedFromMain(model, plan([undefined, 1]), main);
-    expect(changed).toEqual([]);
-    expect(valueAt(recalcModel(model, { changed }).model, 2, 2)).toBe(99);
+    expect(changed).toEqual([{ sheet: 'S', r: 2, c: 2 }]);
+    expect(valueAt(recalcModel(model, { changed }).model, 2, 2)).toBe(10);
   });
 
   it('recomputes a moved formula when the result dropped one of Main’s rows', () => {

@@ -8,6 +8,7 @@
 import type { MergeConflict, Resolutions } from '../../engine';
 import type { Interactions, WriterPlan } from '../../shared/api/change-requests';
 import type { VersionRow } from '../db/tables/versions';
+import { HttpError } from '../errors';
 import type { MergeKey } from '../work/tasks/context';
 import type { WorkflowCore } from './core';
 import { outputSpecs } from './key-outputs';
@@ -51,8 +52,39 @@ export async function computeMerge(
     head: head.blob,
     resolutions,
   };
-  return { ...versions, ...(await core.results.of('merge', key)), key };
+  const merged = await core.results.of('merge', key);
+  refuseUnoffered(merged.conflicts);
+  // undecided is the engine's "Main for now"; for the workflow it is undecided, whatever the kind
+  const unresolved = merged.conflicts.filter((c) => c.resolution === undefined);
+  return { ...versions, ...merged, unresolved, key };
 }
+
+/**
+ * The engine applies any decision it is given; only an option the conflict
+ * offers is one, or typed text where the conflict takes it.
+ */
+function refuseUnoffered(conflicts: readonly MergeConflict[]): void {
+  const fields = conflicts
+    .filter((c) => c.resolution !== undefined && !offered(c, c.resolution))
+    .map((c) => ({
+      path: `resolutions.${c.id}`,
+      message: `must be one of ${c.options.map((o) => o.key).join(', ')}${c.allowCustom ? ', or custom:<text>' : ''}`,
+    }));
+  if (fields.length)
+    throw new HttpError(
+      'invalid_request',
+      'A conflict was given a decision it does not offer. Choose one of its options.',
+      { fields },
+    );
+}
+
+function offered(conflict: MergeConflict, decision: string): boolean {
+  if (conflict.options.some((o) => o.key === decision)) return true;
+  return conflict.allowCustom && decision.startsWith(CUSTOM_PREFIX);
+}
+
+/** A decision with this prefix carries text a person typed (the engine's convention). */
+const CUSTOM_PREFIX = 'custom:';
 
 /** Which writer a merge would use, and any warning to show before merging; null while conflicts are undecided. */
 export async function plannedWriter(

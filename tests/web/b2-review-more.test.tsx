@@ -9,6 +9,7 @@ import type { InstanceInfo } from '../../src/shared/api/instance';
 import { App } from '../../src/web/App';
 import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
+import { TEST_EVIDENCE_KEY } from './instances';
 import workspace from './fixtures/workspaces-1.json';
 
 const INSTANCE: InstanceInfo = {
@@ -20,6 +21,7 @@ const INSTANCE: InstanceInfo = {
   emailEnabled: true,
   maxUploadBytes: 50_000_000,
   workspaceCreation: 'anyone',
+  evidenceKey: TEST_EVIDENCE_KEY,
 };
 const ADA: Me = {
   id: 'ada',

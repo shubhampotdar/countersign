@@ -21,6 +21,7 @@ function withNotices(engine: EngineWork): EngineWork {
   return {
     ready: () => engine.ready(),
     close: () => engine.close(),
+    destroy: () => engine.destroy(),
     run: (async (name: string, args: unknown) => {
       const value = (await engine.run(name as never, args as never)) as Record<string, unknown>;
       if (name === 'merge') return { ...value, notices: [PLAN_NOTICE] };
@@ -63,4 +64,54 @@ it('records each notice of a merge once', async () => {
   await wf.merge(second.id, {}, 'vp');
   const verified = db.events.ofChangeRequest(second.id).find((e) => e.type === 'cr.merge_verified');
   expect(JSON.parse(verified?.data ?? '{}').notices).toEqual([PLAN_NOTICE, WRITER_NOTICE]);
+});
+
+it('refuses a merge whose written file fails its self-check, saying so in its reason', async () => {
+  services = openTestServices();
+  const { db, blobs, log, engine } = services;
+  // the engine, with a self-check that finds a cell missing from the written file
+  const failing: EngineWork = {
+    ready: () => engine.ready(),
+    close: () => engine.close(),
+    destroy: () => engine.destroy(),
+    run: (async (name: string, args: unknown) => {
+      const value = (await engine.run(name as never, args as never)) as Record<string, unknown>;
+      if (name !== 'writeMerge') return value;
+      return { ...value, blob: null, check: { ok: false, residue: ['Sheet1!B1 is missing'] } };
+    }) as EngineWork['run'],
+  };
+  const wf = new Workflow(db, blobs, log, failing);
+  addPeople(services, [
+    ['ana', 'Ana', 'Analyst'],
+    ['vp', 'Vera', 'VP'],
+  ]);
+  const ws = wf.createWorkspace('Test', '', { members: { ana: 'owner', vp: 'owner' } });
+  const file = await wf.addFile(
+    ws.id,
+    'Model.xlsx',
+    await makeXlsx({
+      Sheet1: [
+        ['Rent', 100],
+        ['Vacancy', 0.05],
+      ],
+    }),
+    'ana',
+  );
+  const crs = [];
+  for (const [addr, input] of [
+    ['B1', '110'],
+    ['B2', '0.07'],
+  ]) {
+    const draft = wf.startDraft(file.id, addr, 'ana');
+    await wf.editDraft(draft.id, [{ kind: 'set', sheet: 'Sheet1', addr, input }], addr, 'ana');
+    const cr = await wf.openChangeRequest(draft.id, addr, '', ['vp'], 'ana');
+    await wf.review(cr.id, 'approved', '', 'vp');
+    crs.push(cr);
+  }
+  await wf.merge(crs[0].id, {}, 'vp');
+  // Main moved, so the second is written by merging, and its check fails
+  await expect(wf.merge(crs[1].id, {}, 'vp')).rejects.toMatchObject({
+    status: 409,
+    extra: { reason: 'self_check_failed', residue: ['Sheet1!B1 is missing'] },
+  });
 });

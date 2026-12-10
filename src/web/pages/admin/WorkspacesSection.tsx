@@ -1,6 +1,6 @@
 /**
- * Every workspace on the instance and who owns it. An administrator who is not a member can make
- * themself an owner (for a workspace whose owners have left); that is recorded in the audit log,
+ * Every workspace on the instance and who owns it. An administrator who is not an owner can make
+ * themself one (for a workspace whose owners have left); that is recorded in the audit log,
  * and the dialog says so first.
  */
 import { useState, type ReactElement } from 'react';
@@ -14,7 +14,8 @@ import { ErrorState } from '../../components/states';
 import { plural } from '../../format';
 import { useSession } from '../../session';
 import { useToast } from '../../toast';
-import { MoreButton } from '../workspace/settings/MoreButton';
+import { MoreButton } from '../../components/MoreButton';
+import { useFocusAfterRemoval } from '../../components/useFocusAfterRemoval';
 import { ROLE_WORDS } from '../workspace/settings/roles';
 
 export function WorkspacesSection(): ReactElement {
@@ -23,16 +24,23 @@ export function WorkspacesSection(): ReactElement {
   const workspaces = usePages(listAllWorkspaces, {});
   const claiming = useAction({ inDialog: true });
   const [chosen, setChosen] = useState<AdminWorkspace | null>(null);
+  const { headingRef, removed } = useFocusAfterRemoval<HTMLHeadingElement>();
   const claim = (workspace: AdminWorkspace): Promise<boolean> =>
     claiming.run(async () => {
       await call(claimWorkspace, { params: { id: workspace.id } });
       setChosen(null);
       toast('ok', `You are now an owner of ${workspace.name}`);
       refreshBoot();
+      removed();
       workspaces.reload();
     });
   return (
     <div>
+      <div className="card-h">
+        <h3 className="grow" ref={headingRef} tabIndex={-1}>
+          Every workspace
+        </h3>
+      </div>
       {workspaces.error && !workspaces.items ? (
         <div className="card-b">
           <ErrorState error={workspaces.error} onRetry={workspaces.reload} />
@@ -58,7 +66,8 @@ export function WorkspacesSection(): ReactElement {
             </div>
             {workspace.yourRole ? (
               <span className="tag">You: {ROLE_WORDS[workspace.yourRole]}</span>
-            ) : (
+            ) : null}
+            {workspace.yourRole === 'owner' ? null : (
               <button
                 type="button"
                 className="btn sm"

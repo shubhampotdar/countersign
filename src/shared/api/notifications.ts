@@ -27,6 +27,8 @@ export const NotificationType = z.enum([
   'closed',
   /** you were added to a workspace */
   'invited',
+  /** checks on your change request failed or did not run */
+  'checks',
 ]);
 export type NotificationType = z.infer<typeof NotificationType>;
 
@@ -38,6 +40,7 @@ export const Notification = z.object({
   readAt: Timestamp.nullable(),
   /** who did it; null for something the system did */
   actor: User.nullable(),
+  /** a notification from a workspace you have left is not shown */
   workspace: z.object({ id: Id, name: z.string() }),
   changeRequest: z.object({ id: Id, number: z.number().int(), title: z.string() }).nullable(),
   /** the comment it is about, for comments, replies and mentions */
@@ -57,6 +60,8 @@ export const NotificationQuery = PageQuery.extend({
 /** Which kinds of notification are also emailed. */
 export const NotificationPreferences = z.object({
   email: z.record(NotificationType, z.boolean()),
+  /** false when the instance cannot send email (no SMTP): choices are kept but nothing is sent */
+  emailAvailable: z.boolean(),
 });
 export type NotificationPreferences = z.infer<typeof NotificationPreferences>;
 

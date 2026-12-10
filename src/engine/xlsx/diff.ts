@@ -18,7 +18,10 @@
 import { AlignBudget, type AlignPair } from '../common/align';
 import { must } from '../common/must';
 import { plural } from '../common/text';
-import { toA1 } from './a1';
+import type { WorkbookItemChanges } from '../items';
+import { quoteSheetName, toA1 } from './a1';
+import { notRecalculatedNotice, staleCells } from './recalc';
+import { diffItems, summarizeItems } from './items-diff';
 import {
   alignSheets,
   axisMapFrom,
@@ -73,7 +76,10 @@ export interface SheetDiff {
   counts: DiffCounts;
 }
 
-export interface WorkbookDiff {
+/** A workbook diff: its sheets, and a list for each other kind of item (seam 6; absent from diffs saved before them). */
+export interface WorkbookDiff extends Partial<WorkbookItemChanges> {
+  /** cells of the later version marked not recalculated (CellModel.stale), as 'Sheet 1'!B4 */
+  notRecalculated?: string[];
   sheets: SheetDiff[];
   counts: DiffCounts & {
     sheetsAdded: number;
@@ -223,8 +229,18 @@ export function diffWorkbooks(
     if (hasChanges(sheet.counts)) counts.sheetsChanged++;
     addCounts(counts, sheet.counts);
   }
-  const diff: WorkbookDiff = { sheets, counts, summary: summarize(counts) };
+  const items = diffItems(a, b, lookup);
+  const summary = [summarize(counts), summarizeItems(items)]
+    .filter((part) => part !== undefined && part !== 'No changes')
+    .join('; ');
+  const diff: WorkbookDiff = { sheets, counts, summary: summary || 'No changes', ...items };
   if (coarseSheets) diff.notices = [coarseNotice(coarseSheets)];
+  // formulas of the later version that may be out of date (recalc.ts): never shown as current
+  const stale = staleCells(b);
+  if (stale.length) {
+    diff.notRecalculated = stale.map((pos) => `${quoteSheetName(pos.sheet)}!${toA1(pos.r, pos.c)}`);
+    diff.notices = [...(diff.notices ?? []), notRecalculatedNotice(stale)];
+  }
   return diff;
 }
 

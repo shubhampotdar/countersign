@@ -141,6 +141,41 @@ function deleteEditConflict(
   };
 }
 
+const blockTexts = (model: DocModel, indices: number[]): string =>
+  indices.map((index) => normText(model.blocks[index].text)).join('\n');
+
+/** Both sides replaced the paragraphs `[from, to)` of the starting point (each deleted by one side or both), differently. */
+function replaceReplaceConflict(
+  from: number,
+  to: number,
+  sections: (string | undefined)[],
+  base: DocModel,
+  main: DocModel,
+  branch: DocModel,
+  mainInserted: number[],
+  branchInserted: number[],
+): MergeConflict {
+  const baseIndices = Array.from({ length: to - from }, (_, i) => from + i);
+  const where = to - from === 1 ? `Paragraph ${from + 1}` : `Paragraphs ${from + 1}–${to}`;
+  return {
+    id: `parareplace|${from}|${to}`,
+    kind: 'paragraph-replace',
+    sheet: 'Document',
+    location: `${where} (at the starting point)`,
+    label: sections[from] ? `${sections[from]}` : where,
+    description:
+      'Both Main and this draft replaced this text, differently. Only one version can stay.',
+    base: { exists: true, text: blockTexts(base, baseIndices) },
+    main: { exists: mainInserted.length > 0, text: blockTexts(main, mainInserted) },
+    branch: { exists: branchInserted.length > 0, text: blockTexts(branch, branchInserted) },
+    options: [
+      { key: 'main', label: 'Keep Main’s version' },
+      { key: 'branch', label: 'Use the draft’s version' },
+    ],
+    allowCustom: false,
+  };
+}
+
 function editEditConflict(
   index: number,
   mainIndex: number,
@@ -177,6 +212,44 @@ function editEditConflict(
   };
 }
 
+/**
+ * Where both sides replaced paragraphs in one place: from `start`, the run
+ * of paragraphs either side deleted, when one in it was deleted by both or
+ * one side's new paragraphs sit inside the other's deleted run, and both
+ * brought new paragraphs of their own. Both versions cannot be kept.
+ */
+function replacedRegion(
+  main: DocModel,
+  branch: DocModel,
+  mainLayout: SideLayout,
+  branchLayout: SideLayout,
+  start: number,
+): { end: number; mainInserted: number[]; branchInserted: number[] } | null {
+  const baseLength = mainLayout.indexOf.length;
+  let end = start;
+  while (end < baseLength && (mainLayout.indexOf[end] < 0 || branchLayout.indexOf[end] < 0)) end++;
+  if (end === start) return null;
+  const gaps = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  const deletedBy = (side: SideLayout, index: number) =>
+    index >= start && index < end && side.indexOf[index] < 0;
+  // a side's new paragraphs at a gap strictly inside the other's deleted run
+  const inside = (side: SideLayout, other: SideLayout) =>
+    gaps.some(
+      (gap) => side.insertedBefore.has(gap) && deletedBy(other, gap - 1) && deletedBy(other, gap),
+    );
+  const touched =
+    gaps.some((index) => deletedBy(mainLayout, index) && deletedBy(branchLayout, index)) ||
+    inside(mainLayout, branchLayout) ||
+    inside(branchLayout, mainLayout);
+  if (!touched) return null;
+  const mainInserted = gaps.flatMap((at) => mainLayout.insertedBefore.get(at) ?? []);
+  const branchInserted = gaps.flatMap((at) => branchLayout.insertedBefore.get(at) ?? []);
+  const twins = twinsOf(main, branch, mainInserted, branchInserted);
+  const branchOwn = branchInserted.filter((index) => !twins.has(index)).length;
+  const mainOwn = mainInserted.length - (branchInserted.length - branchOwn);
+  return mainOwn > 0 && branchOwn > 0 ? { end, mainInserted, branchInserted } : null;
+}
+
 export function mergeDocs(
   base: DocModel,
   main: DocModel,
@@ -192,20 +265,55 @@ export function mergeDocs(
   const stats = { fromMain: 0, fromBranch: 0, both: 0, inserted: 0, deleted: 0 };
   const origins: DocOrigin[] = [];
 
-  for (let gap = 0; gap <= baseLength; gap++) {
-    // paragraphs inserted here: Main's first, the draft's after; one inserted by both appears once
-    const mainInserted = mainLayout.insertedBefore.get(gap) ?? [];
-    const branchInserted = branchLayout.insertedBefore.get(gap) ?? [];
-    const twins = twinsOf(main, branch, mainInserted, branchInserted);
-    for (const mainIndex of mainInserted) {
-      origins.push({ side: 'main', index: mainIndex });
-      stats.inserted++;
+  for (let start = 0; start <= baseLength; start++) {
+    const region = replacedRegion(main, branch, mainLayout, branchLayout, start);
+    let gap = start;
+    if (region) {
+      // both replaced the same paragraphs, differently: one side's version of them, never both
+      const conflict = replaceReplaceConflict(
+        start,
+        region.end,
+        sections,
+        base,
+        main,
+        branch,
+        region.mainInserted,
+        region.branchInserted,
+      );
+      const winner: Side = log.decide(conflict, 'main') === 'branch' ? 'branch' : 'main';
+      const layout = winner === 'main' ? mainLayout : branchLayout;
+      for (let at = start; at <= region.end; at++) {
+        for (const index of layout.insertedBefore.get(at) ?? []) {
+          origins.push({ side: winner, index });
+          stats.inserted++;
+        }
+        if (at === region.end) break;
+        if (layout.indexOf[at] < 0) stats.deleted++;
+        else origins.push({ side: winner, index: layout.indexOf[at] });
+      }
+      gap = region.end;
+    } else {
+      // paragraphs both sides deleted from here on, and the gaps around them: one region
+      while (gap < baseLength && mainLayout.indexOf[gap] < 0 && branchLayout.indexOf[gap] < 0)
+        gap++;
+      const gaps = Array.from({ length: gap - start + 1 }, (_, i) => start + i);
+      const mainInserted = gaps.flatMap((at) => mainLayout.insertedBefore.get(at) ?? []);
+      const branchInserted = gaps.flatMap((at) => branchLayout.insertedBefore.get(at) ?? []);
+      stats.deleted += gap - start;
+      // paragraphs inserted here (both sides' own: replacements are regions above): Main's
+      // first, the draft's after; one inserted by both appears once
+      const twins = twinsOf(main, branch, mainInserted, branchInserted);
+      for (const mainIndex of mainInserted) {
+        origins.push({ side: 'main', index: mainIndex });
+        stats.inserted++;
+      }
+      for (const branchIndex of branchInserted) {
+        if (twins.has(branchIndex)) continue;
+        origins.push({ side: 'branch', index: branchIndex });
+        stats.inserted++;
+      }
     }
-    for (const branchIndex of branchInserted) {
-      if (twins.has(branchIndex)) continue;
-      origins.push({ side: 'branch', index: branchIndex });
-      stats.inserted++;
-    }
+    start = gap;
     if (gap === baseLength) break;
 
     const baseBlock = base.blocks[gap];
@@ -214,10 +322,6 @@ export function mergeDocs(
     const mainBlock = mainIndex >= 0 ? main.blocks[mainIndex] : undefined;
     const branchBlock = branchIndex >= 0 ? branch.blocks[branchIndex] : undefined;
     const section = sections[gap] ? `${sections[gap]}` : `Paragraph ${gap + 1}`;
-    if (!mainBlock && !branchBlock) {
-      stats.deleted++;
-      continue;
-    }
     if (!mainBlock || !branchBlock) {
       // deleted on one side: gone, unless the other side edited it
       const deletedBy: Side = mainBlock ? 'branch' : 'main';
@@ -300,7 +404,14 @@ export function mergeDocs(
     unresolved: log.unresolved(),
     stats,
   };
-  const notices = work.notices('merge');
+  const notices = [
+    ...new Set([
+      ...(base.notices ?? []),
+      ...(main.notices ?? []),
+      ...(branch.notices ?? []),
+      ...work.notices('merge'),
+    ]),
+  ];
   if (notices.length) result.notices = notices;
   return result;
 }

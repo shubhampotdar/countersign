@@ -16,8 +16,10 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
+import { addItems } from './items-read';
 import { formatValue } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
+import { partInventory } from './parts';
 
 /** Packages read with the workbook profile, the only ones ExcelJS may be given. */
 const workbookPackages = new WeakSet<Package>();
@@ -129,6 +131,7 @@ function sheetFromWorksheet(ws: ExcelJS.Worksheet, text: TextCount): SheetModel 
         if (!formula) return;
         if (formula.startsWith('=')) formula = formula.slice(1);
         model = { r, c, formula, value: toCellValue(cell.result), numFmt };
+        if ((cell.model as { shareType?: string }).shareType === 'array') model.array = true;
       } else {
         const value = toCellValue(cell.value);
         // styled but empty cells stay out of the model
@@ -164,9 +167,18 @@ function sheetFromWorksheet(ws: ExcelJS.Worksheet, text: TextCount): SheetModel 
 export function modelFromWorkbook(
   workbook: ExcelJS.Workbook,
   limits: Limits = DEFAULT_LIMITS,
+  text: TextCount = new TextCount(limits),
 ): WorkbookModel {
-  const text = new TextCount(limits);
   return { sheets: workbook.worksheets.map((ws) => sheetFromWorksheet(ws, text)) };
+}
+
+/** The model of a workbook's verified package: its cells, and its names, notes, rules and sheet states. */
+export async function modelOf(pkg: Package, limits: Limits): Promise<WorkbookModel> {
+  const text = new TextCount(limits);
+  const model = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits, text);
+  addItems(model, pkg, limits, text);
+  model.parts = partInventory(pkg.names);
+  return model;
 }
 
 export async function parseXlsx(
@@ -175,6 +187,6 @@ export async function parseXlsx(
 ): Promise<WorkbookModel> {
   return oneAtATime(async () => {
     const limits = limitsOf(options);
-    return modelFromWorkbook(await loadExcel(buf, limits, 'model'), limits);
+    return modelOf(readWorkbook(buf, limits), limits);
   });
 }

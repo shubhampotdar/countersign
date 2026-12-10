@@ -6,12 +6,17 @@ import * as api from '../../shared/api/drafts';
 import type { Impact } from '../../shared/api/records';
 import type { Workflow } from '../workflow';
 import { OK, type Route, route } from './route';
-import { usersById, versionView } from './views';
+import { EMBEDDED_PAGE_SIZE, FIRST_DESCENDING, keyFrom } from './pages';
+import { draftVersionsOf, usersById, versionView } from './views';
 import { accessTo, draftAt, inWorkspace } from './access';
 
 export function draftRoutes(wf: Workflow): Route[] {
   const { db } = wf;
   return [
+    route(api.listDraftVersions, inWorkspace('read', draftAt()), ({ params, query }) =>
+      draftVersionsOf(wf, params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+    ),
+
     route(api.getDraft, inWorkspace('read', draftAt()), async ({ params, who, found }) => {
       const draft = wf.draft(params.id);
       const file = wf.file(draft.fileId);
@@ -35,7 +40,9 @@ export function draftRoutes(wf: Workflow): Route[] {
         draft,
         file,
         workspace: wf.workspace(file.workspaceId),
-        versions: db.versions.ofDraft(draft.id, 'newest first').map(versionView),
+        ...(({ items, nextCursor }) => ({ versions: items, versionsNextCursor: nextCursor }))(
+          draftVersionsOf(wf, draft.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE),
+        ),
         base: versionView(base),
         head: versionView(head),
         cr: db.changeRequests.latestOfDraft(draft.id) ?? null,
@@ -52,7 +59,15 @@ export function draftRoutes(wf: Workflow): Route[] {
       inWorkspace('contribute', draftAt()),
       async ({ params, body, files: { file }, actor }) =>
         versionView(
-          await wf.addDraftVersion(params.id, file, body.message, actor(), 'upload', file.name),
+          await wf.addDraftVersion(
+            params.id,
+            file,
+            body.message,
+            actor(),
+            'upload',
+            file.name,
+            body.headVersionId,
+          ),
         ),
     ),
 
@@ -60,14 +75,18 @@ export function draftRoutes(wf: Workflow): Route[] {
       api.editWorkbookDraft,
       inWorkspace('contribute', draftAt()),
       async ({ params, body, actor }) =>
-        versionView(await wf.editDraft(params.id, body.edits, body.message, actor())),
+        versionView(
+          await wf.editDraft(params.id, body.edits, body.message, actor(), body.headVersionId),
+        ),
     ),
 
     route(
       api.editDocumentDraft,
       inWorkspace('contribute', draftAt()),
       async ({ params, body, actor }) =>
-        versionView(await wf.editDocDraft(params.id, body.blocks, body.message, actor())),
+        versionView(
+          await wf.editDocDraft(params.id, body.blocks, body.message, actor(), body.headVersionId),
+        ),
     ),
 
     route(api.closeDraft, inWorkspace('contribute', draftAt()), ({ params, actor }) => {

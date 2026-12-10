@@ -14,6 +14,9 @@ import { createLogger } from '../../src/server/log';
 import { openServices } from '../../src/server/services';
 
 const LIVE = '/tmp/countersign';
+/** The hosted demo's own limits: a few seconds of engine work at most. */
+const DEMO_UPLOAD_MB = 10;
+const DEMO_CELLS = 50_000;
 
 /** The deployment's production address, which Vercel sets without the scheme. */
 function productionUrl(): string | undefined {
@@ -33,6 +36,10 @@ const config = loadConfig({
   COUNTERSIGN_TRUST_PROXY: process.env.COUNTERSIGN_TRUST_PROXY ?? '1',
   // links and the cross-site check use the production address, not the function's own
   COUNTERSIGN_BASE_URL: process.env.COUNTERSIGN_BASE_URL ?? productionUrl(),
+  // the engine runs in the request's own thread here, with no worker heap, time limit or queue to
+  // stop a heavy file, so the demo takes only small ones (D9)
+  COUNTERSIGN_MAX_UPLOAD_MB: process.env.COUNTERSIGN_MAX_UPLOAD_MB ?? String(DEMO_UPLOAD_MB),
+  COUNTERSIGN_LIMIT_CELLS: process.env.COUNTERSIGN_LIMIT_CELLS ?? String(DEMO_CELLS),
 });
 if (!existsSync(config.databaseFile)) {
   mkdirSync(LIVE, { recursive: true });

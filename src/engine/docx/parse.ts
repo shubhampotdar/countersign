@@ -35,6 +35,13 @@ export interface DocBlock {
 
 export interface DocModel {
   blocks: DocBlock[];
+  /** what the reader could not represent, for every diff and merge of the document to show */
+  notices?: string[];
+}
+
+/** Characters of <w:t> text the reader put into the model, to hold against what the body has. */
+interface Tally {
+  chars: number;
 }
 
 export interface LoadedDocx {
@@ -74,11 +81,14 @@ function runFormat(run: Element): Omit<DocRun, 'text'> {
   };
 }
 
-function runText(run: Element): string {
+function runText(run: Element, tally?: Tally): string {
   let text = '';
   for (const child of childElements(run)) {
-    if (child.nodeName === 'w:t') text += child.textContent ?? '';
-    else if (child.nodeName === 'w:tab') text += '\t';
+    if (child.nodeName === 'w:t') {
+      const t = child.textContent ?? '';
+      text += t;
+      if (tally) tally.chars += t.length;
+    } else if (child.nodeName === 'w:tab') text += '\t';
     else if (child.nodeName === 'w:br' || child.nodeName === 'w:cr') text += '\n';
     else if (child.nodeName === 'w:noBreakHyphen') text += '-';
   }
@@ -95,7 +105,7 @@ function pushLastFirst(stack: Element[], elements: Element[]): void {
  * The walk keeps its own stack, so however deep the elements nest it cannot
  * overflow the call stack.
  */
-function paragraphText(paragraph: Element): { text: string; runs: DocRun[] } {
+function paragraphText(paragraph: Element, tally?: Tally): { text: string; runs: DocRun[] } {
   const runs: DocRun[] = [];
   // children still to visit, last first
   const pending: Element[] = [];
@@ -109,7 +119,7 @@ function paragraphText(paragraph: Element): { text: string; runs: DocRun[] } {
       continue;
     }
     const format = runFormat(child);
-    const text = runText(child);
+    const text = runText(child, tally);
     if (!text) continue;
     const previous = runs.at(-1);
     const sameFormat =
@@ -205,15 +215,66 @@ export function bodyBlocks(body: Element): Element[] {
   );
 }
 
-function tableBlock(table: Element, index: number, text: TextCount): DocBlock {
-  const visibleRows = childrenNamed(table, 'w:tr').filter((row) => !rowDeleted(row));
-  const rows = visibleRows.map((row) =>
-    childrenNamed(row, 'w:tc').map((cell) =>
-      childrenNamed(cell, 'w:p')
-        .map((paragraph) => paragraphText(paragraph).text)
-        .join('\n'),
-    ),
-  );
+/** A table's visible rows, each a list of its cells' text. */
+function tableRows(table: Element, tally: Tally | undefined, depth: number): string[][] {
+  return childrenNamed(table, 'w:tr')
+    .filter((row) => !rowDeleted(row))
+    .map((row) => childrenNamed(row, 'w:tc').map((cell) => cellText(cell, tally, depth)));
+}
+
+/**
+ * A table cell's text, its content walked as the body's is: paragraphs, tables
+ * nested in it (rows on lines, cells between bars), and the content of content
+ * controls and custom XML around either, one line each.
+ */
+function cellText(cell: Element, tally: Tally | undefined, depth: number): string {
+  const lines: string[] = [];
+  const walk = (parent: Element, level: number): void => {
+    for (const child of childElements(parent)) {
+      const name = child.nodeName;
+      if (name === 'w:tcPr' || DELETED_ELEMENTS.has(name) || HIDDEN_ELEMENTS.has(name)) continue;
+      if (name === 'w:p') lines.push(paragraphText(child, tally).text);
+      else if (name === 'w:tbl') {
+        if (level >= depth)
+          throw new InvalidFileError(
+            'damaged',
+            'The document is damaged: its tables nest too deeply.',
+          );
+        if (trackedAsDeleted(child)) continue;
+        lines.push(
+          tableRows(child, tally, depth - 1)
+            .map((row) => row.join(' | '))
+            .join('\n'),
+        );
+      } else if (name === 'w:sdt') {
+        const content = childNamed(child, 'w:sdtContent');
+        if (content) walk(content, level);
+      } else if (
+        name === 'w:customXml' ||
+        name === 'w:smartTag' ||
+        name === 'w:ins' ||
+        name === 'w:moveTo'
+      )
+        walk(child, level);
+      else {
+        // anything else holding runs (bookmarks hold none)
+        const text = paragraphText(child, tally).text;
+        if (text) lines.push(text);
+      }
+    }
+  };
+  walk(cell, 0);
+  return lines.join('\n');
+}
+
+function tableBlock(
+  table: Element,
+  index: number,
+  text: TextCount,
+  tally?: Tally,
+  depth = MAX_TABLE_NESTING,
+): DocBlock {
+  const rows = tableRows(table, tally, depth);
   for (const row of rows) for (const cell of row) text.add(cell);
   const block: DocBlock = {
     index,
@@ -225,11 +286,16 @@ function tableBlock(table: Element, index: number, text: TextCount): DocBlock {
   return block;
 }
 
-function blockFromElement(element: Element, index: number, count: TextCount): DocBlock {
-  if (element.nodeName === 'w:tbl') return tableBlock(element, index, count);
+function blockFromElement(
+  element: Element,
+  index: number,
+  count: TextCount,
+  tally?: Tally,
+): DocBlock {
+  if (element.nodeName === 'w:tbl') return tableBlock(element, index, count, tally);
   const properties = childNamed(element, 'w:pPr');
   const style = attr(childNamed(properties, 'w:pStyle'), 'w:val');
-  const { text, runs } = paragraphText(element);
+  const { text, runs } = paragraphText(element, tally);
   // the text, and the same text again in its runs
   count.add(text);
   count.add(text);
@@ -247,7 +313,73 @@ function blockFromElement(element: Element, index: number, count: TextCount): Do
 /** The model of a loaded document's body; throws `EngineLimitError` once its text passes `limits.text`. */
 export function modelFromBody(body: Element, limits: Limits = DEFAULT_LIMITS): DocModel {
   const text = new TextCount(limits);
-  return { blocks: bodyBlocks(body).map((element, i) => blockFromElement(element, i, text)) };
+  const tally: Tally = { chars: 0 };
+  const model: DocModel = {
+    blocks: bodyBlocks(body).map((element, i) => blockFromElement(element, i, text, tally)),
+  };
+  const notice = unreadTextNotice(body, tally.chars);
+  if (notice) model.notices = [notice];
+  return model;
+}
+
+/** Tables nested deeper than this in table cells are refused: Word itself stops well before. */
+const MAX_TABLE_NESTING = 64;
+
+/** Containers whose text the model does not hold, named for a person, by element. */
+const UNREAD_CONTAINERS: Record<string, string> = {
+  'w:txbxContent': 'text boxes',
+  'w:drawing': 'drawings',
+  'w:pict': 'drawings',
+  'w:object': 'embedded objects',
+  'w:fldData': 'fields',
+};
+
+/**
+ * Every character of <w:t> text in the body that a reader sees (changes
+ * accepted), counted apart from the reader: with what the model took in, it
+ * shows text the model does not hold.
+ */
+export function bodyTextChars(body: Element): {
+  chars: number;
+  containers: Set<string>;
+  sample: string;
+} {
+  let chars = 0;
+  const containers = new Set<string>();
+  let sample = '';
+  const pending: Array<{ element: Element; container?: string }> = bodyBlocks(body).map(
+    (element) => ({ element }),
+  );
+  for (let entry = pending.pop(); entry; entry = pending.pop()) {
+    const { element, container } = entry;
+    const name = element.nodeName;
+    if (name === 'w:t') {
+      const t = element.textContent ?? '';
+      chars += t.length;
+      if (container && t.trim()) {
+        containers.add(container);
+        sample ||= t.trim();
+      }
+      continue;
+    }
+    if (DELETED_ELEMENTS.has(name) || HIDDEN_ELEMENTS.has(name)) continue;
+    if (name === 'w:tr' && rowDeleted(element)) continue;
+    if (name === 'w:tbl' && trackedAsDeleted(element)) continue;
+    for (const child of childElements(element))
+      pending.push({ element: child, container: UNREAD_CONTAINERS[name] ?? container });
+  }
+  return { chars, containers, sample };
+}
+
+/** A notice when the body holds visible text the model does not, naming where it is. */
+function unreadTextNotice(body: Element, read: number): string | undefined {
+  const { chars, containers, sample } = bodyTextChars(body);
+  if (chars <= read) return undefined;
+  const where = containers.size ? ` in ${[...containers].join(' and ')}` : '';
+  const quoted = sample
+    ? `, such as “${sample.length > 40 ? `${sample.slice(0, 40)}…` : sample}”`
+    : '';
+  return `Some text${where} is not compared or merged: ${chars - read} characters${quoted}. Changes to it are not shown, and a merge keeps Main’s.`;
 }
 
 export async function parseDocx(

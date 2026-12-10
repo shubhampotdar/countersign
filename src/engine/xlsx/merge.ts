@@ -24,8 +24,9 @@ import { mergeAxis } from './merge-axis';
 import { mergeCells, type ChangedCells } from './merge-cells';
 import { sequentialOrigins, type MergePlan, type PlanSheet, type Side } from './plan';
 import { changedFromMain } from './changed';
-import { recalcModel } from './recalc';
-import type { WorkbookModel } from './types';
+import { mergeItems } from './items-merge';
+import { notRecalculatedNotice, recalcModel } from './recalc';
+import type { Pos, WorkbookModel } from './types';
 
 export interface MergeResult {
   model: WorkbookModel;
@@ -334,19 +335,24 @@ export function mergeWorkbooks(
 
   const sheets = mergeCells(planSheets, { base, main, branch }, log, stats, changedBy);
   let model: WorkbookModel = { sheets };
+  const plan: MergePlan = { sheets: planSheets };
+  // names, notes, rules, visibility and the sheet order; may reorder model and plan together
+  mergeItems({ base, main, branch }, plan, model, log);
   let notice: string | undefined;
+  let stale: Pos[] | undefined;
   // only what the merge changed in Main's file is recalculated: Excel's values stand for the rest
   if (opts.recalc !== false)
-    ({ model, notice } = recalcModel(model, {
-      changed: changedFromMain(model, { sheets: planSheets }, main),
+    ({ model, notice, stale } = recalcModel(model, {
+      changed: changedFromMain(model, plan, main),
     }));
-  const notices = [coarseMergeNotice(base, mainContext, branchContext), notice].filter(
+  const staleNotice = stale ? notRecalculatedNotice(stale) : undefined;
+  const notices = [coarseMergeNotice(base, mainContext, branchContext), notice, staleNotice].filter(
     (sentence): sentence is string => sentence !== undefined,
   );
   return {
     ...(notices.length ? { notices } : {}),
     model,
-    plan: { sheets: planSheets },
+    plan,
     conflicts: log.conflicts,
     unresolved: log.unresolved(),
     stats,

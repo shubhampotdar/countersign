@@ -132,6 +132,12 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
         filesNextCursor: files.nextCursor,
         requests: requests.items,
         requestsNextCursor: requests.nextCursor,
+        totals: (({ open, merged, closed }) => ({
+          files: db.files.countInWorkspace(workspace.id),
+          openRequests: open,
+          mergedRequests: merged,
+          closedRequests: closed,
+        }))(db.changeRequests.countByStatus(workspace.id)),
         activity,
         users: usersById(wf),
       };
@@ -156,7 +162,7 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
         action: 'workspace-settings-changed',
         target: { type: 'workspace', id: updated.id, label: updated.name },
         workspaceId: updated.id,
-        detail: { ...ctx.body },
+        detail: auditedSettings(ctx.body),
       });
       return updated;
     }),
@@ -168,4 +174,14 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
         wf.addFile(params.id, file.name, file, actor(), body.message || 'First version'),
     ),
   ];
+}
+
+/** Settings as the audit log records them: a list of checks as one line. */
+function auditedSettings(
+  body: api.WorkspaceSettingsBody,
+): Record<string, string | number | boolean | null> {
+  const detail: Record<string, string | number | boolean | null> = {};
+  for (const [key, value] of Object.entries(body))
+    if (value !== undefined) detail[key] = Array.isArray(value) ? value.join(', ') : value;
+  return detail;
 }

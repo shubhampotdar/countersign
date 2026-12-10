@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Me } from '../../src/shared/api/identity';
 import { App } from '../../src/web/App';
 import { request } from '../../src/web/api/client';
+import { INSTANCE } from './instances';
 import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 
@@ -34,15 +35,7 @@ const ADA: Me = {
 describe('P7 the session-ended dialog fails', () => {
   it('leaves the page the person was working on standing', async () => {
     fakeApi({
-      '/instance': {
-        name: 'Countersign',
-        version: '1.0.0',
-        commit: null,
-        demo: false,
-        setupRequired: false,
-        emailEnabled: true,
-        maxUploadBytes: 50_000_000,
-      },
+      '/instance': INSTANCE,
       '/me': ADA,
       '/bootstrap': bootstrap,
       '/drafts/1/close': failing(401, 'Your session has ended.'),

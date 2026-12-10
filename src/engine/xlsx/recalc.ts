@@ -32,7 +32,7 @@ import {
   type SimpleCellRange,
 } from 'hyperformula';
 import { must } from '../common/must';
-import { MAX_COL, MAX_ROW } from './a1';
+import { MAX_COL, MAX_ROW, quoteSheetName, toA1 } from './a1';
 import { FORMULA_WORK_BUDGET, REFERENCES_PER_UNIT, WorkTally, type FormulaWork } from './formula';
 import {
   positionKey,
@@ -84,12 +84,16 @@ export interface RecalcResult {
   model: WorkbookModel;
   /** Number of formula cells whose value changed. */
   changed: number;
+  /** formula cells a change may feed that the engine cannot compute: they keep Excel's value and are marked `stale` */
+  stale?: Pos[];
   /** RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED when nothing was recalculated: `model` is then the model given */
   notice?: string;
 }
 
-const config = (): Partial<ConfigParams> => ({
+const config = (date1904 = false): Partial<ConfigParams> => ({
   licenseKey: 'gpl-v3',
+  // serial numbers count from the workbook's own day 0, so date functions agree with its dates
+  ...(date1904 ? { nullDate: { year: 1904, month: 1, day: 1 } } : {}),
   useColumnIndex: false,
   // HyperFormula's own defaults stop at 40,000 rows; a sheet may be as large as Excel allows
   maxRows: MAX_ROW,
@@ -98,18 +102,20 @@ const config = (): Partial<ConfigParams> => ({
 });
 
 /** A model value as HyperFormula reads it: dates as serial numbers. */
-function calcValue(value: CellValue): number | string | boolean | null {
+function calcValue(value: CellValue, date1904: boolean): number | string | boolean | null {
   if (value === null) return null;
-  if (typeof value === 'object') return 'date' in value ? dateToSerial(new Date(value.date)) : null;
+  if (typeof value === 'object')
+    return 'date' in value ? dateToSerial(new Date(value.date), date1904) : null;
   return value;
 }
 
 function toHyperFormula(
   cell: { formula?: string; value: CellValue },
   quoted: Map<string, string>,
+  date1904: boolean,
 ): RawCellContent {
   if (cell.formula) return '=' + cell.formula;
-  const raw = calcValue(cell.value);
+  const raw = calcValue(cell.value, date1904);
   if (typeof raw !== 'string') return raw;
   // a leading apostrophe keeps text that looks like a number or a formula as
   // text; made once per text, since HyperFormula keeps a copy of each it gets
@@ -143,6 +149,7 @@ function rowEnds(sheet: SheetModel): { ends: Map<number, number>; height: number
 export function sheetGrid(
   sheet: SheetModel,
   quoted = new Map<string, string>(),
+  date1904 = false,
 ): RawCellContent[][] {
   const { ends, height } = rowEnds(sheet);
   const empty: RawCellContent[] = [];
@@ -150,7 +157,7 @@ export function sheetGrid(
   for (const [r, end] of ends)
     grid[r - 1] = Array.from({ length: end }, (): RawCellContent => null);
   for (const cell of Object.values(sheet.cells))
-    grid[cell.r - 1][cell.c - 1] = toHyperFormula(cell, quoted);
+    grid[cell.r - 1][cell.c - 1] = toHyperFormula(cell, quoted, date1904);
   return grid;
 }
 
@@ -590,6 +597,110 @@ function countText(): void {
   textCounted = true;
 }
 
+/**
+ * Formulas whose inputs the engine's dependency graph cannot see: INDIRECT
+ * and OFFSET (computed references), 3D references (Sheet1:Sheet3!A1), table
+ * references (Table1[Amount]) and functions saved with Excel's _xlfn. or
+ * _xlws. prefix. Any change may feed them.
+ */
+const UNTRACEABLE =
+  /\b(?:INDIRECT|OFFSET)\s*\(|_xl(?:fn|ws)\.|\[|'[^']*:[^']*'!|[^\s'!:(),=+\-*/&^<>{};[\]]+:[^\s'!:(),=+\-*/&^<>{};[\]]+!/i;
+
+/** Text in double quotes, left out when looking for names in a formula. */
+const QUOTED = /"(?:[^"]|"")*"/g;
+const IDENTIFIER = /[A-Za-z_\\][\w.\\?]*/g;
+
+/** The workbook's defined names, lower-cased, Excel's own (_xlnm.) aside. */
+function definedNames(model: WorkbookModel): Set<string> {
+  return new Set(
+    (model.names ?? [])
+      .filter((name) => !name.name.startsWith('_xlnm.'))
+      .map((name) => name.name.toLowerCase()),
+  );
+}
+
+/** Whether a formula is one whose inputs the dependency graph cannot see (UNTRACEABLE), or one that uses a defined name. */
+export function untraceable(formula: string, names: ReadonlySet<string>): boolean {
+  if (UNTRACEABLE.test(formula)) return true;
+  if (!names.size) return false;
+  for (const match of formula.replace(QUOTED, '').matchAll(IDENTIFIER))
+    if (names.has(match[0].toLowerCase())) return true;
+  return false;
+}
+
+/** The formula cells `untraceable` finds. */
+function untraceablePositions(model: WorkbookModel): Pos[] {
+  const names = definedNames(model);
+  const out: Pos[] = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells))
+      if (cell.formula && (cell.array || untraceable(cell.formula, names)))
+        out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+  return out;
+}
+
+/**
+ * Gives HyperFormula the workbook's defined names, each it accepts, scoped to
+ * its sheet when it is a sheet's own; a name it refuses leaves the formulas
+ * using it uncomputed (#NAME?), and so not recalculated.
+ */
+function addNames(hf: HyperFormula, model: WorkbookModel): void {
+  const names = (model.names ?? []).filter(
+    (name) => !name.name.startsWith('_xlnm.') && !name.formula.includes('#REF!'),
+  );
+  if (!names.length) return;
+  hf.batch(() => {
+    for (const name of names) {
+      const scope = name.scope === undefined ? undefined : hf.getSheetId(name.scope);
+      if (name.scope !== undefined && scope === undefined) continue;
+      const expression = '=' + name.formula;
+      try {
+        if (hf.isItPossibleToAddNamedExpression(name.name, expression, scope))
+          hf.addNamedExpression(name.name, expression, scope);
+      } catch {
+        // refused: formulas using it stay #NAME?, kept and marked as not recalculated
+      }
+    }
+  });
+}
+
+/**
+ * Whether the engine could not compute a formula: an array formula (it would
+ * evaluate it as one value), a function it does not implement (#NAME?) or a
+ * formula it cannot read (#ERROR!, an error Excel does not have), where Excel
+ * did not store that same error.
+ */
+function cannotCompute(computed: unknown, cell: CellModel): boolean {
+  if (cell.array) return true;
+  if (!(computed instanceof DetailedCellError)) return false;
+  const error = computed.value;
+  if (error !== '#NAME?' && error !== '#ERROR!') return false;
+  return !(isError(cell.value) && cell.value.error === error);
+}
+
+const STALE_SHOWN = 10;
+
+/** Said wherever cells are marked not recalculated, naming them. */
+export function notRecalculatedNotice(
+  stale: Array<{ sheet: string; r: number; c: number }>,
+): string {
+  const names = stale
+    .slice(0, STALE_SHOWN)
+    .map((pos) => `${quoteSheetName(pos.sheet)}!${toA1(pos.r, pos.c)}`);
+  const more = stale.length > STALE_SHOWN ? `, and ${stale.length - STALE_SHOWN} more` : '';
+  const count = stale.length === 1 ? '1 formula' : `${stale.length} formulas`;
+  return `${count} may be out of date: the engine cannot recalculate ${stale.length === 1 ? 'it' : 'them'} (${names.join(', ')}${more}). Excel recalculates ${stale.length === 1 ? 'it' : 'them'} when the file is opened.`;
+}
+
+/** The cells of a model marked not recalculated. */
+export function staleCells(model: WorkbookModel): Pos[] {
+  const out: Pos[] = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells))
+      if (cell.stale) out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+  return out;
+}
+
 /** A computed value as the model holds it. */
 function modelValue(computed: unknown, cell: CellModel): CellValue {
   let value: CellValue;
@@ -647,6 +758,8 @@ function fedBy(hf: HyperFormula, changed: Pos[]): Set<string> {
         if (ranges.has(key)) continue;
         ranges.add(key);
       } else {
+        // a defined name's own vertex: what uses the name is fed through untraceablePositions
+        if (dependent.sheet < 0) continue;
         const key = positionKey(
           hf.getSheetName(dependent.sheet) ?? '',
           dependent.row + 1,
@@ -678,31 +791,44 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
     textLeft = { chars: TEXT_BUDGET - textHeld(model) };
     const sheets: Sheets = {};
     const quoted = new Map<string, string>();
-    for (const sheet of model.sheets) sheets[sheet.name] = sheetGrid(sheet, quoted);
-    hf = HyperFormula.buildFromSheets(sheets, config());
+    for (const sheet of model.sheets)
+      sheets[sheet.name] = sheetGrid(sheet, quoted, !!model.date1904);
+    hf = HyperFormula.buildFromSheets(sheets, config(!!model.date1904));
+    addNames(hf, model);
     let changed = 0;
-    // worked out only if a formula's value disagrees with the stored one
+    const stale: Pos[] = [];
+    const given = options.changed;
+    // worked out only when needed: what the changes feed, and every formula the dependency graph cannot see through
     let fed: Set<string> | undefined;
-    const keepsStored = (sheet: string, cell: CellModel): boolean => {
-      if (!options.changed) return false;
-      fed ??= fedBy(must(hf, 'the calculation engine'), options.changed);
-      return !fed.has(positionKey(sheet, cell.r, cell.c));
+    const isFed = (sheet: string, cell: CellModel): boolean => {
+      if (!given) return true;
+      if (!given.length) return false;
+      fed ??= fedBy(must(hf, 'the calculation engine'), [...given, ...untraceablePositions(model)]);
+      return fed.has(positionKey(sheet, cell.r, cell.c));
     };
-    const out: WorkbookModel = { sheets: [] };
+    const out: WorkbookModel = { ...model, sheets: [] };
     for (const sheet of model.sheets) {
       const sheetId = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
       const cells = { ...sheet.cells };
       for (const [key, cell] of Object.entries(sheet.cells)) {
         if (!cell.formula) continue;
         const computed = hf.getCellValue({ sheet: sheetId, row: cell.r - 1, col: cell.c - 1 });
+        if (cannotCompute(computed, cell)) {
+          // Excel's value is kept; marked when a change may feed it, so it never looks current
+          if (isFed(sheet.name, cell)) {
+            cells[key] = { ...cell, stale: true };
+            stale.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+          }
+          continue;
+        }
         const value = modelValue(computed, cell);
-        if (sameValue(value, cell.value) || keepsStored(sheet.name, cell)) continue;
+        if (sameValue(value, cell.value) || !isFed(sheet.name, cell)) continue;
         changed++;
         cells[key] = { ...cell, value, text: formatValue(value, cell.numFmt) };
       }
       out.sheets.push({ ...sheet, cells });
     }
-    return { model: out, changed };
+    return stale.length ? { model: out, changed, stale } : { model: out, changed };
   } catch (error) {
     const failed = error instanceof TooMuchText ? RECALC_TOO_MUCH_TEXT : RECALC_FAILED;
     return { model, changed: 0, notice: failed };

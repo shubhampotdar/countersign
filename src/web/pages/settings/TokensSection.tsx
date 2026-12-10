@@ -21,7 +21,8 @@ import { Time } from '../../components/ui';
 import { FormFailure, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
 import { useToast } from '../../toast';
-import { MoreButton } from '../workspace/settings/MoreButton';
+import { useFocusAfterRemoval } from '../../components/useFocusAfterRemoval';
+import { MoreButton } from '../../components/MoreButton';
 
 const SCOPE_WORDS: Record<TokenScope, string> = {
   read: 'Read only',
@@ -59,11 +60,13 @@ export function TokensSection(): ReactElement {
       tokens.reload();
     },
   );
+  const { headingRef, removed } = useFocusAfterRemoval<HTMLHeadingElement>();
   const confirmRevoke = (token: ApiToken): Promise<boolean> =>
     revoke.run(async () => {
       await call(revokeToken, { params: { id: token.id } });
       setRevoking(null);
       toast('ok', `${token.name} revoked: it no longer works`);
+      removed();
       tokens.reload();
     });
 
@@ -79,6 +82,7 @@ export function TokensSection(): ReactElement {
           <div className="grow">
             <TextField
               label="Name"
+              testId="token-name"
               value={name}
               onChange={setName}
               error={form.errors.name}
@@ -134,6 +138,11 @@ export function TokensSection(): ReactElement {
           <ErrorState error={tokens.error} onRetry={tokens.reload} />
         </div>
       ) : null}
+      <div className="card-h">
+        <h3 className="grow" ref={headingRef} tabIndex={-1}>
+          Your API tokens
+        </h3>
+      </div>
       <div className="list" data-testid="tokens">
         {tokens.items?.length === 0 ? (
           <div className="list-item small muted">No API tokens.</div>

@@ -76,8 +76,12 @@ interface Decisions {
   /** base sheet names, lower-cased */
   sheetsDeleted: Set<string>;
   sheetsKept: Set<string>;
+  /** lines [from, to) of a base sheet (lower-cased) both sides replaced, and the side whose lines a person dropped */
+  replaced: Array<{ axis: 'row' | 'col'; sheet: string; from: number; to: number; loser: SideKey }>;
   count: number;
 }
+
+type SideKey = 'main' | 'branch';
 
 const CELL_ADDRESS = /^([A-Z]+)(\d+)$/;
 
@@ -90,6 +94,7 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     colsKept: new Set(),
     sheetsDeleted: new Set(),
     sheetsKept: new Set(),
+    replaced: [],
     count: 0,
   };
   for (const conflict of conflicts) {
@@ -117,6 +122,18 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
           `${sheet.toLowerCase()}|${position}`,
         );
         break;
+      case 'row-replace':
+      case 'col-replace': {
+        const to = Number(conflict.id.split('|')[3]);
+        decisions.replaced.push({
+          axis: conflict.kind === 'row-replace' ? 'row' : 'col',
+          sheet: sheet.toLowerCase(),
+          from: Number(position),
+          to,
+          loser: conflict.resolution === 'branch' ? 'main' : 'branch',
+        });
+        break;
+      }
       case 'sheet-delete-edit':
         (kept ? decisions.sheetsKept : decisions.sheetsDeleted).add(sheet.toLowerCase());
         break;
@@ -190,6 +207,8 @@ export interface SideCheckInput {
   /** how messages name each side */
   sideName: string;
   otherName: string;
+  /** which side `side` is */
+  sideKey: SideKey;
 }
 
 /**
@@ -243,6 +262,8 @@ class SideCheck {
   private readonly formatExpected = new Set<string>();
   /** `mergedSheet|row` of rows kept by a decision */
   private readonly keptRows = new Set<string>();
+  /** merged columns a decision kept: the winner's of a replace conflict */
+  private readonly keptCols = new Set<string>();
   private readonly baseToSide: WorkbookDiff;
   private readonly baseToOther: WorkbookDiff;
   private readonly otherToMerged: WorkbookDiff;
@@ -273,6 +294,19 @@ class SideCheck {
       const mergedRow = transform?.rows.get(Number(row));
       if (transform?.newName && mergedRow)
         this.keptRows.add(`${transform.newName.toLowerCase()}|${mergedRow}`);
+    }
+    // a replace conflict decided against the other side: the winner's lines of the region,
+    // the starting point's that the other side deleted among them, are the decision's
+    const otherKey: SideKey = input.sideKey === 'main' ? 'branch' : 'main';
+    for (const region of decisions.replaced) {
+      if (region.loser !== otherKey) continue;
+      const transform = this.baseToMerged.transforms.get(region.sheet);
+      if (!transform?.newName) continue;
+      const kept = region.axis === 'row' ? this.keptRows : this.keptCols;
+      for (let line = region.from; line < region.to; line++) {
+        const at = (region.axis === 'row' ? transform.rows : transform.cols).get(line);
+        if (at) kept.add(`${transform.newName.toLowerCase()}|${at}`);
+      }
     }
   }
 
@@ -372,12 +406,19 @@ class SideCheck {
       const mergedCol = transform.cols.get(position.c);
       const sideCell = sideSheet.cells[cellKey(position.r, position.c)];
       const where = `${sideSheet.name}!${toA1(position.r, position.c)}`;
+      // a change to a line of a region both sides replaced, where a person chose the other side's
+      if (this.lostToDecision(sheetDiff, baseSheet, position)) continue;
       if (!mergedRow || !mergedCol) {
         // the row or column went, as a person decided
         const { baseRow, baseCol } = position;
         if (baseRow !== undefined && this.decisions.rowsDeleted.has(`${baseSheet}|${baseRow}`))
           continue;
         if (baseCol !== undefined && this.decisions.colsDeleted.has(`${baseSheet}|${baseCol}`))
+          continue;
+        const side = this.input.sideKey;
+        if (!mergedRow && baseRow === undefined && this.dropped(sheetDiff, 'row', position.r, side))
+          continue;
+        if (!mergedCol && baseCol === undefined && this.dropped(sheetDiff, 'col', position.c, side))
           continue;
         this.residue.push(
           `${sideName}’s change to ${where} (${show(sideCell)}) is missing from the merged file.`,
@@ -400,11 +441,33 @@ class SideCheck {
     }
   }
 
+  /**
+   * Whether a changed position lies on a line of a replace conflict this side
+   * lost: a starting-point line of the region, or one the side put in it.
+   */
+  private lostToDecision(
+    sheetDiff: SheetDiff,
+    baseSheet: string,
+    position: { r: number; c: number; baseRow?: number; baseCol?: number },
+  ): boolean {
+    const side = this.input.sideKey;
+    if (position.baseRow === undefined && this.dropped(sheetDiff, 'row', position.r, side))
+      return true;
+    if (position.baseCol === undefined && this.dropped(sheetDiff, 'col', position.c, side))
+      return true;
+    return this.decisions.replaced.some((region) => {
+      if (region.loser !== side || region.sheet !== baseSheet) return false;
+      const line = region.axis === 'row' ? position.baseRow : position.baseCol;
+      return line !== undefined && line >= region.from && line < region.to;
+    });
+  }
+
   /** A difference between the other side and the merged file must be one of the side's changes or a decision. */
   private explain(sheet: string, r: number, c: number, what: string): void {
     const key = mergedKey(sheet, r, c);
     if (this.expected.has(key) || this.decisions.cells.has(key)) return;
     if (this.keptRows.has(`${sheet.toLowerCase()}|${r}`)) return;
+    if (this.keptCols.has(`${sheet.toLowerCase()}|${c}`)) return;
     this.residue.push(
       `Unexplained difference from ${this.input.otherName} at ${sheet}!${toA1(r, c)}: ${what}.`,
     );
@@ -470,6 +533,33 @@ class SideCheck {
     }
   }
 
+  /**
+   * Whether `line`, which `loser` inserted (`sheetDiff` is from the starting
+   * point to that side), was dropped by a person's decision of a replace conflict.
+   */
+  private dropped(
+    sheetDiff: SheetDiff,
+    axis: 'row' | 'col',
+    line: number,
+    loser: SideKey,
+  ): boolean {
+    const sheet = (sheetDiff.oldName ?? '').toLowerCase();
+    const regions = this.decisions.replaced.filter(
+      (region) => region.axis === axis && region.sheet === sheet && region.loser === loser,
+    );
+    if (!regions.length) return false;
+    // the starting point's lines kept around it, nearest first
+    let before = 0;
+    let after = Infinity;
+    for (const entry of axis === 'row' ? sheetDiff.rows : sheetDiff.cols) {
+      if (!entry.new || !entry.old) continue;
+      if (entry.new < line) before = Math.max(before, entry.old);
+      if (entry.new > line) after = Math.min(after, entry.old);
+    }
+    // inserted at a gap of the region: between the side's kept lines around it, which may lie inside it
+    return regions.some((region) => before < region.to && after >= region.from);
+  }
+
   private rowIndex(sheetDiff: SheetDiff): RowIndex {
     let index = this.rowIndexes.get(sheetDiff);
     if (!index) {
@@ -505,6 +595,8 @@ class SideCheck {
     );
     const baseRow = baseDiff && this.rowIndex(baseDiff).oldOf.get(otherRow);
     const baseName = baseDiff?.oldName;
+    const otherKey: SideKey = this.input.sideKey === 'main' ? 'branch' : 'main';
+    if (!baseRow && baseDiff && this.dropped(baseDiff, 'row', otherRow, otherKey)) return;
     if (!baseRow || !baseName) {
       this.residue.push(
         `${otherName}’s new row ${otherRow} on “${sheetDiff.oldName}” (${rowLabel(otherSheet, otherRow) ?? ''}) is missing from the merged file.`,
@@ -542,14 +634,30 @@ export function selfCheckXlsx(
   if (known.baseToDraft) seeded.push([base, draft, known.baseToDraft]);
   const diffs = new CheckDiffs(seeded);
   const fromDraft = new SideCheck(
-    { base, side: draft, other: main, merged, sideName: 'The draft', otherName: 'Main' },
+    {
+      base,
+      side: draft,
+      other: main,
+      merged,
+      sideName: 'The draft',
+      otherName: 'Main',
+      sideKey: 'branch',
+    },
     decisions,
     residue,
     notes,
     diffs,
   ).run();
   const fromMain = new SideCheck(
-    { base, side: main, other: draft, merged, sideName: 'Main', otherName: 'the draft' },
+    {
+      base,
+      side: main,
+      other: draft,
+      merged,
+      sideName: 'Main',
+      otherName: 'the draft',
+      sideKey: 'main',
+    },
     decisions,
     residue,
     notes,

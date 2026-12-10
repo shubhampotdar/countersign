@@ -62,15 +62,24 @@ const MAX_CUSTOM_PART = 1024 * 1024;
 const CONTENT_TYPES_PART = '[Content_Types].xml';
 const PACKAGE_RELS_PART = '_rels/.rels';
 
-const CUSTOM_OVERRIDE =
-  '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>';
-const CUSTOM_RELATIONSHIP =
-  '<Relationship Id="rIdCountersignStamp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>';
+const customOverride = (name: string): string =>
+  `<Override PartName="/${escapeXml(name)}" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>`;
+const customRelationship = (name: string): string =>
+  `<Relationship Id="rIdCountersignStamp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="${escapeXml(name)}"/>`;
+
+/**
+ * Whether a part name or relationship target names the custom properties
+ * part. Part names ignore case (OPC), so docProps/Custom.xml is the same part.
+ */
+const isCustomPart = (name: string | undefined): boolean =>
+  (name ?? '').replace(/^\//, '').toLowerCase() === CUSTOM_PART.toLowerCase();
+
+/** The custom properties part under the name the package gives it, or the usual name when it has none. */
+const customPartName = (pkg: Package): string => pkg.names.find(isCustomPart) ?? CUSTOM_PART;
 
 /** The stamp reads only these parts; every other is carried as verified bytes. */
 const STAMP_READS: ScanProfile = {
-  reads: (name) =>
-    name === CUSTOM_PART || name === CONTENT_TYPES_PART || name === PACKAGE_RELS_PART,
+  reads: (name) => isCustomPart(name) || name === CONTENT_TYPES_PART || name === PACKAGE_RELS_PART,
 };
 
 const EMPTY_PROPERTIES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="${PROPERTIES_NS}" xmlns:vt="${VTYPES_NS}"></Properties>`;
@@ -139,7 +148,7 @@ function readCustomPart(
   pkg: Package,
   limits: Limits,
 ): { xml: string; ours: Map<string, string> } | null {
-  const content = pkg.content(CUSTOM_PART);
+  const content = pkg.content(customPartName(pkg));
   if (!content) return null;
   if (content.length > MAX_CUSTOM_PART)
     throw new InvalidFileError(
@@ -232,10 +241,6 @@ function withRootChild(
   return part.spliced([part.appendTo(root, child)]);
 }
 
-/** Whether a part name or relationship target names the custom properties part. */
-const isCustomPart = (name: string | undefined): boolean =>
-  (name ?? '').replace(/^\//, '').toLowerCase() === CUSTOM_PART.toLowerCase();
-
 /** A copy of the file carrying the stamp, and its HMAC under `options.secret` when one is given. */
 export async function stampPackage(
   buf: Buffer,
@@ -250,7 +255,9 @@ export async function stampPackage(
     const properties = stampProperties(stamp);
     if (options.secret !== undefined)
       properties.set(SIGNATURE_PROPERTY, stampMac(properties, options.secret));
-    zip.file(CUSTOM_PART, stampedProperties(existing, properties, limits));
+    // stamped under its own name: a second part differing only in case is a duplicate
+    const partName = customPartName(pkg);
+    zip.file(partName, stampedProperties(existing, properties, limits));
     const contentTypes = await requiredPart(zip, CONTENT_TYPES_PART);
     zip.file(
       CONTENT_TYPES_PART,
@@ -259,7 +266,7 @@ export async function stampPackage(
         'Types',
         'Override',
         (override) => isCustomPart(override.PartName),
-        CUSTOM_OVERRIDE,
+        customOverride(partName),
         limits,
       ),
     );
@@ -271,7 +278,7 @@ export async function stampPackage(
         'Relationships',
         'Relationship',
         (relationship) => isCustomPart(relationship.Target),
-        CUSTOM_RELATIONSHIP,
+        customRelationship(partName),
         limits,
       ),
     );

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** Your own settings: profile, password, the browsers you are signed in on, and API tokens. */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { Session } from '../../src/shared/api/sessions';
@@ -91,6 +91,47 @@ describe('your settings', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.path === '/me/sessions/end-others')).toBe(
         true,
+      ),
+    );
+  });
+
+  it('keep focus in the list once a revoked token or ended session is gone (review of B3)', async () => {
+    let revoked = false;
+    let ended = false;
+    openAt('/settings/tokens', {
+      '/me/tokens': () => ({ items: revoked ? [] : [TOKEN], nextCursor: null }),
+      '/me/tokens/4': () => {
+        revoked = true;
+        return { ok: true };
+      },
+    });
+    const revoke = await screen.findByRole('button', { name: 'Revoke Nightly export' });
+    revoke.focus();
+    fireEvent.click(revoke);
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }));
+    await waitFor(() => expect(screen.queryByText('Nightly export')).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your API tokens' })),
+    );
+    cleanup();
+    openAt('/settings/sessions', {
+      '/me/sessions': () => ({ items: ended ? [THIS] : [THIS, OTHER], nextCursor: null }),
+      '/me/sessions/2': () => {
+        ended = true;
+        return { ok: true };
+      },
+    });
+    const signOut = await screen.findByRole('button', {
+      name: /^Sign out of this unknown browser/,
+    });
+    signOut.focus();
+    fireEvent.click(signOut);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Sign out of this/ })).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('heading', { name: 'Browsers you are signed in on' }),
       ),
     );
   });

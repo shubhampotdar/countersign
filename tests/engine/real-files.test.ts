@@ -238,12 +238,10 @@ describe.each(documents.map((listed) => [listed.file]))('%s', (file) => {
     const edited = await applyParagraphEdits(bytes, [{ index, text }]);
     const after = await docxEngine.parse(edited);
     expect(after.blocks[index].text).toBe(text);
-    // TestTableCellAlign.docx's only paragraph is empty: the diff skips empty
-    // paragraphs, so one that gains text reads as a paragraph added
-    const empty = !model.blocks[index].text.trim();
+    // TestTableCellAlign.docx's only paragraph is empty: filled in, it is still a change
     expect(docxEngine.diff(model, after).counts).toEqual({
       ...NO_DOCUMENT_CHANGE,
-      [empty ? 'inserted' : 'modified']: 1,
+      modified: 1,
       wordsAdded: 1,
     });
     expect(changedParts(bytes, edited)).toEqual(['word/document.xml']);

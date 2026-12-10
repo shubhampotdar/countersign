@@ -9,7 +9,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { xlsxChecks } from '../../src/engine/checks/xlsx-checks';
 import { colToLetters, MAX_COL, MAX_ROW, parseA1 } from '../../src/engine/xlsx/a1';
-import { dependents, findInteractions } from '../../src/engine/xlsx/deps';
+import { dependents, dependentsTraced, findInteractions } from '../../src/engine/xlsx/deps';
 import { diffWorkbooks } from '../../src/engine/xlsx/diff';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import {
@@ -204,6 +204,9 @@ describe('beyond the budget, tracing is skipped and says so', () => {
     const big = model({ C1: BEYOND });
     expect(traceNotice(big)).toBe(TRACE_SKIPPED);
     expect(dependents(big).size).toBe(0);
+    // never an empty map alone: the reason comes with it
+    expect(dependentsTraced(big)).toEqual({ deps: new Map(), notice: TRACE_SKIPPED });
+    expect(dependentsTraced(model({ C1: '=A1' })).notice).toBeUndefined();
     expect(
       findInteractions(big, {
         main: [{ sheet: 'S', r: 1, c: 1 }],

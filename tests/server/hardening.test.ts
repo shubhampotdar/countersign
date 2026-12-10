@@ -15,9 +15,10 @@ function get(
   origin: string,
   path: string,
   host: string,
+  extra: Record<string, string> = {},
 ): Promise<{ status: number; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
-    const req = request(`${origin}${path}`, { headers: { host } }, (res) => {
+    const req = request(`${origin}${path}`, { headers: { ...extra, host } }, (res) => {
       res.resume();
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers }));
     });
@@ -35,6 +36,8 @@ afterAll(async () => {
   await server.close();
   await services.close();
 });
+
+const forwarded = (value: string) => ({ 'x-forwarded-host': value });
 
 describe('host names', () => {
   it('are the base URL’s, this machine’s on loopback, or any when neither is known', () => {
@@ -73,6 +76,28 @@ describe('host names', () => {
         expect((await get(site.origin, '/api/instance', host)).status, host).toBe(421);
       // the probes come by address
       expect((await get(site.origin, '/healthz', '10.0.0.7:4300')).status).toBe(200);
+    } finally {
+      await site.close();
+    }
+  });
+
+  it('behind a proxy, go by Host alone, which the client cannot set past the proxy', async () => {
+    const site = await startTestServer(services, {
+      baseUrl: 'https://countersign.example.com',
+      trustProxy: 1,
+    });
+    try {
+      for (const value of ['countersign.example.com', 'countersign.example.com, evil.example'])
+        expect(
+          (await get(site.origin, '/api/instance', 'evil.example', forwarded(value))).status,
+          value,
+        ).toBe(421);
+      // the default port of the base URL's scheme is the same host
+      for (const host of ['countersign.example.com:443', 'COUNTERSIGN.example.com'])
+        expect((await get(site.origin, '/api/instance', host)).status, host).not.toBe(421);
+      expect((await get(site.origin, '/api/instance', 'countersign.example.com:80')).status).toBe(
+        421,
+      );
     } finally {
       await site.close();
     }

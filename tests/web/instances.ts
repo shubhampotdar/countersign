@@ -2,6 +2,12 @@
 import type { Me } from '../../src/shared/api/identity';
 import type { InstanceInfo } from '../../src/shared/api/instance';
 
+/** stands for the instance's evidence signing key; nothing here verifies with it */
+export const TEST_EVIDENCE_KEY: InstanceInfo['evidenceKey'] = {
+  keyId: 'sha256:test',
+  publicKey: '-----BEGIN PUBLIC KEY-----\ntest\n-----END PUBLIC KEY-----',
+};
+
 export const INSTANCE: InstanceInfo = {
   name: 'Countersign',
   version: '1.0.0',
@@ -11,6 +17,7 @@ export const INSTANCE: InstanceInfo = {
   emailEnabled: true,
   maxUploadBytes: 50_000_000,
   workspaceCreation: 'anyone',
+  evidenceKey: TEST_EVIDENCE_KEY,
 };
 
 export const ADA: Me = {

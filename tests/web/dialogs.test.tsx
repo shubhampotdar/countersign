@@ -12,7 +12,7 @@ function openReview(): { onClose: () => void; onDone: () => void } {
   const props = { onClose: vi.fn(), onDone: vi.fn() };
   render(
     <ToastProvider>
-      <ReviewModal crId={7} initial="approved" {...props} />
+      <ReviewModal crId={7} versionId={41} initial="approved" {...props} />
     </ToastProvider>,
   );
   return props;
@@ -30,7 +30,9 @@ describe('a dialog’s action (review of B1)', () => {
 
   it('cannot be closed while its action is in flight', async () => {
     let answer: () => void = notYet;
-    fakeApi({ [REVIEWS]: () => new Promise<object>((done) => (answer = () => done({}))) });
+    fakeApi({
+      [REVIEWS]: () => new Promise<object>((done) => (answer = () => done({ ok: true }))),
+    });
     const { onClose, onDone } = openReview();
     fireEvent.click(screen.getByTestId('submit-review'));
     await waitFor(() =>

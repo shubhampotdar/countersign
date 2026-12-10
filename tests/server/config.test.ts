@@ -59,6 +59,9 @@ describe('configuration', () => {
       workers: 4,
       taskTimeoutMs: 120_000,
       taskQueue: 64,
+      tasksPerPerson: 4,
+      email: null,
+      webhooksAllowPrivate: false,
       cacheBytes: 256 * MB,
       modelCacheBytes: 256 * MB,
       workerHeapMb: 1536,
@@ -193,8 +196,18 @@ describe('configuration', () => {
       expect(() => loadConfig({ COUNTERSIGN_HOST: host }, CWD), host).toThrow(
         'COUNTERSIGN_HOST must be a host name or an IP address',
       );
-    for (const host of ['127.0.0.1', '::1', '0.0.0.0', 'countersign.internal', 'localhost'])
+    for (const host of ['127.0.0.1', '::1', 'localhost'])
       expect(loadConfig({ COUNTERSIGN_HOST: host }, CWD).host).toBe(host);
+    // reachable from the network: the Host check needs the address people use
+    for (const host of ['0.0.0.0', 'countersign.internal']) {
+      expect(() => loadConfig({ COUNTERSIGN_HOST: host }, CWD), host).toThrow(
+        `The server cannot start: COUNTERSIGN_HOST is ${host}, which other machines can reach, so set COUNTERSIGN_BASE_URL`,
+      );
+      const base = 'https://cs.example.com';
+      expect(loadConfig({ COUNTERSIGN_HOST: host, COUNTERSIGN_BASE_URL: base }, CWD).host).toBe(
+        host,
+      );
+    }
     expect(() => loadConfig({ COUNTERSIGN_DATA: '  ' }, CWD)).toThrow(
       'COUNTERSIGN_DATA must not be blank',
     );

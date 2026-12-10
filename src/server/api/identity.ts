@@ -43,7 +43,10 @@ export function identityRoutes(core: IdentityCore): Route[] {
       return OK;
     }),
 
-    route(api.requestPasswordReset, PUBLIC, (ctx) => requestPasswordReset(core, ctx.client)),
+    route(api.requestPasswordReset, PUBLIC, (ctx) => {
+      requestPasswordReset(core, ctx.client, ctx.body.email, ctx.origin);
+      return OK;
+    }),
 
     route(api.lookUpPasswordReset, PUBLIC, (ctx) =>
       lookUpPasswordReset(core, ctx.body.token, ctx.client),

@@ -13,6 +13,7 @@ import { DiskBlobStore } from '../../src/server/blobs/disk-blob-store';
 import { createLogger } from '../../src/server/log';
 import { Refusal } from '../../src/server/errors';
 import { EnginePool, type PoolSettings } from '../../src/server/work/pool';
+import { asRequest } from '../../src/server/work/request-context';
 import { makeXlsx } from '../helpers';
 
 const pools: EnginePool[] = [];
@@ -38,6 +39,7 @@ function open(settings: Partial<PoolSettings> = {}) {
       heapMb: 1536,
       taskTimeoutMs: 60_000,
       taskQueue: 8,
+      tasksPerPerson: 4,
       ...settings,
     },
     createLogger('debug', (line) => lines.push(JSON.parse(line))),
@@ -46,8 +48,19 @@ function open(settings: Partial<PoolSettings> = {}) {
   return { pool, blobs: new DiskBlobStore(blobDir), lines };
 }
 
-/** 30,000 rows of two cells, the numbers multiplied by `n`. */
-const rows = (n: number) => Array.from({ length: 30_000 }, (_, i) => [`Row ${i}`, i * n]);
+/** 30,000 rows of two cells (or `length`), the numbers multiplied by `n`. */
+const rows = (n: number, length = 30_000) => Array.from({ length }, (_, i) => [`Row ${i}`, i * n]);
+
+/** Work done for a request by `person`, cancelled when `signal` fires. */
+const asPerson = <T>(person: string, fn: () => Promise<T>, signal = new AbortController().signal) =>
+  asRequest({ person: () => person, signal }, fn);
+
+/** Two workbooks whose diff keeps a worker busy for seconds. */
+async function slowPair(blobs: DiskBlobStore) {
+  const a = await blobs.put(await makeXlsx({ Sheet1: rows(1, 120_000) }));
+  const b = await blobs.put(await makeXlsx({ Sheet1: rows(2, 120_000) }));
+  return { a, b };
+}
 
 const rent = (value: number) =>
   makeXlsx({
@@ -106,6 +119,80 @@ describe('the engine pool', () => {
       code: 'too_large',
       message: expect.stringContaining('more memory than the server gives one task (16 MB)'),
     });
+  });
+
+  it('lets one person have only so many tasks at once, answering 429, and others go on', async () => {
+    const { pool, blobs } = open({ tasksPerPerson: 2 });
+    const a = await blobs.put(await rent(100));
+    const b = await blobs.put(await rent(120));
+    const diff = () => pool.run('diff', { kind: 'xlsx', a, b });
+    const theirs = [1, 2, 3].map(() => asPerson('user:ana', diff).catch((e: unknown) => e));
+    const other = asPerson('user:ben', diff);
+    const outcomes = await Promise.all(theirs);
+    expect(outcomes.filter((o) => o instanceof Error)).toEqual([
+      expect.objectContaining({ code: 'rate_limited', retryAfterSeconds: 5 }),
+    ]);
+    await expect(other).resolves.toMatchObject({ counts: { input: 1 } });
+  });
+
+  it('drops a waiting task and stops a running one when its request goes away', async () => {
+    const { pool, blobs } = open();
+    const { a, b } = await slowPair(blobs);
+    const running = new AbortController();
+    const waiting = new AbortController();
+    const started = Date.now();
+    const first = asPerson(
+      'user:ana',
+      () => pool.run('diff', { kind: 'xlsx', a, b }),
+      running.signal,
+    );
+    const second = asPerson(
+      'user:ben',
+      () => pool.run('diff', { kind: 'xlsx', a, b }),
+      waiting.signal,
+    );
+    const firstDone = first.catch((e: unknown) => e);
+    const secondDone = second.catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 300));
+    waiting.abort();
+    running.abort();
+    expect(await secondDone).toMatchObject({ code: 'unavailable' });
+    expect(await firstDone).toMatchObject({ code: 'unavailable' });
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(pool.tasks).toBe(0);
+    // the pool goes on with a new worker
+    await expect(pool.run('checkList', { kind: 'xlsx' })).resolves.toBeInstanceOf(Array);
+  });
+
+  it('at the shutdown deadline, drops what waits and stops what runs at once', async () => {
+    const { pool, blobs } = open();
+    const { a, b } = await slowPair(blobs);
+    const runs = [1, 2, 3].map(() =>
+      pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e),
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    const started = Date.now();
+    await pool.destroy();
+    const outcomes = await Promise.all(runs);
+    expect(Date.now() - started).toBeLessThan(1500);
+    for (const o of outcomes) expect(o).toMatchObject({ code: 'unavailable' });
+    expect(pool.ready()).toBe(false);
+  });
+
+  it('ends a close that waits for tasks when the pool is destroyed meanwhile', async () => {
+    const { pool, blobs } = open();
+    const { a, b } = await slowPair(blobs);
+    const run = pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 300));
+    let closed = false;
+    const closing = pool.close().then(() => (closed = true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(closed).toBe(false);
+    const started = Date.now();
+    await pool.destroy();
+    await closing;
+    expect(Date.now() - started).toBeLessThan(1500);
+    await run;
   });
 
   it('answers 503 with Retry-After when the queue is full', async () => {

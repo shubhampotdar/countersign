@@ -7,10 +7,13 @@ import { useMemo, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   getChangeRequestDiff,
+  listThreads,
   type ChangeRequestPageData,
 } from '../../../shared/api/change-requests';
 import { can } from '../../access';
 import { useApi } from '../../api/hooks';
+import { useRest } from '../../api/useRest';
+import { MoreButton } from '../../components/MoreButton';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { columnNumber } from '../../components/sheet-grid/addresses';
@@ -47,6 +50,19 @@ export function ChangesTab({
     reload: reloadDiff,
   } = useApi(getChangeRequestDiff, { params: { id: crId } });
   const focus = useMemo(() => focusFromParams(params), [params]);
+  const threads = useRest(
+    listThreads,
+    { params: { id: crId } },
+    diff ? { items: diff.threads, nextCursor: diff.threadsNextCursor } : null,
+  );
+  const moreThreads = (
+    <MoreButton
+      more={threads.more}
+      busy={threads.loadingMore}
+      error={threads.error}
+      label="Show more comments"
+    />
+  );
   if (error) return <ErrorState error={error} />;
   if (!diff) return <Loading label="Comparing versions…" />;
   // a new comment changes both the threads in the diff and the counts on the page
@@ -58,16 +74,19 @@ export function ChangesTab({
   if (diff.kind === 'docx') {
     const block = params.get('block');
     return (
-      <DocDiffView
-        diff={diff.diff}
-        before={diff.before}
-        after={diff.after}
-        threads={diff.threads}
-        crId={crId}
-        canComment={canComment}
-        onThreadsChanged={refresh}
-        initialBlock={block === null ? null : Number(block)}
-      />
+      <>
+        <DocDiffView
+          diff={diff.diff}
+          before={diff.before}
+          after={diff.after}
+          threads={threads.items ?? diff.threads}
+          crId={crId}
+          canComment={canComment}
+          onThreadsChanged={refresh}
+          initialBlock={block === null ? null : Number(block)}
+        />
+        {moreThreads}
+      </>
     );
   }
   return (
@@ -81,13 +100,14 @@ export function ChangesTab({
         diff={diff.diff}
         before={diff.before}
         after={diff.after}
-        threads={diff.threads}
+        threads={threads.items ?? diff.threads}
         crId={crId}
         canComment={canComment}
         onThreadsChanged={refresh}
         initialFocus={focus}
         outputs={diff.outputs}
       />
+      {moreThreads}
     </>
   );
 }

@@ -12,12 +12,14 @@ import { call } from '../../api/call';
 import {
   AcceptInvitationBody,
   acceptInvitation,
+  lookUpInvitation,
   type InvitationAccepted,
   type InvitationLookup,
 } from '../../../shared/api/invitations';
 import { FormFailure, PasswordField, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
+import { forgetToken } from './useTokenLookup';
 
 /** What the invitation page is told after signing in: accept the invitation straight away. */
 export const JOIN_ON_ARRIVAL = { join: true } as const;
@@ -33,6 +35,7 @@ function useAccepted(): (accepted: InvitationAccepted) => void {
   const { signedIn } = useIdentity();
   const navigate = useNavigate();
   return (accepted) => {
+    forgetToken(lookUpInvitation);
     navigate(`/w/${accepted.workspaceId}`, { replace: true });
     signedIn(accepted.me);
   };

@@ -69,7 +69,13 @@ export interface MergeConflict {
     | 'sheet-rename'
     | 'sheet-add-add'
     | 'paragraph'
-    | 'paragraph-delete-edit';
+    | 'paragraph-delete-edit'
+    /** both sides deleted the same rows, columns or paragraphs and put different ones in their place: one side's, never both */
+    | 'row-replace'
+    | 'col-replace'
+    | 'paragraph-replace'
+    /** a defined name, note, rule, sheet's visibility or the sheet order; a header, footer or note (`location` is the item's key) */
+    | 'item';
   sheet: string;
   location: string;
   label?: string;
@@ -97,6 +103,14 @@ export interface WriteOutcome {
   restructured?: string[];
   /** package parts whose bytes changed */
   touched?: string[];
+  /** what the source file holds that the written one does not, as "2 charts", "1 pivot table" (rebuild only) */
+  lost?: string[];
+  /**
+   * formulas written with the value they had, because the engine cannot
+   * recalculate them ("S!B1", "'My Sheet'!C4"); the file read again does not
+   * know them, so whoever stores it keeps this list
+   */
+  notRecalculated?: string[];
 }
 
 /** The verdict of re-reading a written merge and comparing it with both sides. */

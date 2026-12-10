@@ -4,8 +4,8 @@
  * changes them; anyone else reads them with the controls left out and the reason given.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
 import type { Invitation } from '../../src/shared/api/invitations';
 import type { Member, WorkspaceAccess } from '../../src/shared/api/members';
 import { SettingsTab } from '../../src/web/pages/workspace/settings/SettingsTab';
@@ -51,7 +51,11 @@ const CREATED = {
   link: 'http://127.0.0.1:4333/invite#tok-9',
 };
 
-function open(access: WorkspaceAccess, answers: Record<string, unknown> = {}): FakeCall[] {
+function open(
+  access: WorkspaceAccess,
+  answers: Record<string, unknown> = {},
+  onSaved: () => void = () => undefined,
+): FakeCall[] {
   const api = fakeApi({
     '/bootstrap': bootstrap,
     [`${W}/members`]: MEMBERS,
@@ -62,10 +66,16 @@ function open(access: WorkspaceAccess, answers: Record<string, unknown> = {}): F
     ...answers,
   });
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[`/w/${workspace.id}/settings`]}>
       <SessionProvider userId="elena" account={null}>
         <ToastProvider>
-          <SettingsTab workspace={workspace} access={access} onSaved={() => undefined} />
+          <Routes>
+            <Route path="/" element={<h1>Your workspaces</h1>} />
+            <Route
+              path="/w/:id/*"
+              element={<SettingsTab workspace={workspace} access={access} onSaved={onSaved} />}
+            />
+          </Routes>
         </ToastProvider>
       </SessionProvider>
     </MemoryRouter>,
@@ -93,11 +103,58 @@ describe('workspace settings, as an owner', () => {
     fireEvent.change(within(list).getByLabelText('Role of Priya Raman'), {
       target: { value: 'owner' },
     });
+    // a role is changed only once confirmed, naming the person and both roles (review of B3)
+    const confirm = await screen.findByRole('dialog');
+    expect(confirm.textContent).toContain('Priya Raman');
+    expect(confirm.textContent).toMatch(/Editor[\s\S]*Owner/);
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Change role' }));
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({
         path: `${W}/members/priya`,
         body: { role: 'owner' },
       }),
+    );
+  });
+
+  it('loads the page’s access again after you change your own role (review of B3)', async () => {
+    const onSaved = vi.fn();
+    open(OWNER, { [`${W}/members/elena`]: member('elena', 'Elena Ruiz', 'viewer') }, onSaved);
+    const list = await screen.findByTestId('members');
+    fireEvent.change(within(list).getByLabelText('Role of Elena Ruiz'), {
+      target: { value: 'viewer' },
+    });
+    const confirm = await screen.findByRole('dialog');
+    expect(confirm.textContent).toContain('You');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Change role' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
+  it('leaves the workspace’s pages after you remove yourself (review of B3)', async () => {
+    open(OWNER, { [`${W}/members/elena`]: { ok: true } });
+    const list = await screen.findByTestId('members');
+    fireEvent.click(within(list).getByRole('button', { name: 'Remove Elena Ruiz' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    expect(await screen.findByRole('heading', { name: 'Your workspaces' })).toBeTruthy();
+  });
+
+  it('puts focus on the members heading once a removed member’s row is gone (review of B3)', async () => {
+    let removed = false;
+    open(OWNER, {
+      [`${W}/members`]: () => (removed ? { items: [MEMBERS.items[0]], nextCursor: null } : MEMBERS),
+      [`${W}/members/priya`]: () => {
+        removed = true;
+        return { ok: true };
+      },
+    });
+    const list = await screen.findByTestId('members');
+    const trigger = within(list).getByRole('button', { name: 'Remove Priya Raman' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(within(list).queryByText('Priya Raman')).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(list).getByRole('heading', { name: 'Members' })),
     );
   });
 

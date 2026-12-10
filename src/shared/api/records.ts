@@ -48,6 +48,8 @@ export const WorkspaceRecord = z.object({
   impactApprover: UserId.nullable(),
   /** only owners may merge, not editors */
   onlyOwnersMerge: z.boolean(),
+  /** reported checks, by name, that must have passed before merging */
+  requiredChecks: z.array(z.string()),
   createdAt: Timestamp,
 });
 export type WorkspaceRecord = z.infer<typeof WorkspaceRecord>;
@@ -110,6 +112,12 @@ export const VersionView = z.object({
   size: z.number().int().min(0),
   originalName: z.string().nullable(),
   writeMode: WriteMode.nullable(),
+  /**
+   * what reading or writing this version could not represent or check, one
+   * sentence each: content the engine does not compare, tracked changes it
+   * read as accepted, formulas it could not recalculate
+   */
+  notices: z.array(z.string()),
   locked: z.boolean(),
   lockedBy: UserId.nullable(),
   lockedAt: Timestamp.nullable(),
@@ -143,6 +151,8 @@ export const EventData = z.object({
   body: z.string().optional(),
   excerpt: z.string().optional(),
   commentId: z.number().optional(),
+  /** a reported check's result (`cr.check_reported`) */
+  status: z.string().optional(),
   passed: z.number().optional(),
   failed: z.number().optional(),
   notRun: z.number().optional(),
@@ -188,7 +198,12 @@ export const ActivityEvent = z.object({
 });
 export type ActivityEvent = z.infer<typeof ActivityEvent>;
 
-/** What changed between two versions, as stored for lists (counts are null when nothing did). */
+/**
+ * What changed between two versions, as stored for lists (counts are null
+ * when nothing did). `counts.items` is how many other items changed: defined
+ * names, notes, validation and formatting rules, sheet order and visibility,
+ * headers, footers and notes; `counts.changes` is every change, items included.
+ */
 export const DiffSummary = z.object({
   kind: FileKind,
   counts: DiffCounts.nullable(),

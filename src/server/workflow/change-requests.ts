@@ -2,7 +2,9 @@
  * Change requests (pull requests): opening one on a draft, reviewers,
  * reviews, comment threads, closing and reopening. Merging is in merge.ts.
  */
+import { stillAllowed } from '../work/request-context';
 import type { Anchor, FileKind } from '../../engine';
+import { MAX_MENTIONS, mentionsIn } from '../../shared/api/common';
 import { HttpError } from '../errors';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import type { CommentRow } from '../db/tables/comments';
@@ -24,14 +26,19 @@ export async function openChangeRequest(
 ): Promise<ChangeRequestRow> {
   const { db, records } = core;
   const draft = records.draft(draftId);
-  if (draft.status !== 'active') throw new HttpError('conflict', 'This draft is no longer active.');
+  if (draft.status !== 'active')
+    throw new HttpError('conflict', 'This draft is no longer active.', {
+      reason: 'draft_not_active',
+    });
   if (draft.headVersionId === draft.baseVersionId)
     throw new HttpError(
       'invalid_request',
       'Add at least one version to the draft before asking for review.',
     );
   if (records.openCrForDraft(draftId))
-    throw new HttpError('conflict', 'This draft already has an open change request.');
+    throw new HttpError('conflict', 'This draft already has an open change request.', {
+      reason: 'already_exists',
+    });
   if (!title.trim()) throw new HttpError('invalid_request', 'Give the change request a title.');
   const file = records.file(draft.fileId);
   const number = db.changeRequests.nextNumber(file.workspaceId);
@@ -88,10 +95,15 @@ export function review(
   state: ReviewState,
   body: string,
   actor: string,
+  /** the draft version the reviewer looked at; it must still be the newest */
+  versionId?: number,
 ): void {
   const { db, records } = core;
   const cr = records.cr(crId);
-  if (cr.status !== 'open') throw new HttpError('conflict', 'This change request is not open.');
+  if (cr.status !== 'open')
+    throw new HttpError('conflict', 'This change request is not open.', {
+      reason: 'request_not_open',
+    });
   if (cr.authorId === actor)
     throw new HttpError(
       'forbidden',
@@ -101,6 +113,12 @@ export function review(
     throw new HttpError('invalid_request', 'Say what needs to change.');
   const draft = records.draft(cr.draftId);
   const reviewed = records.version(draft.headVersionId);
+  if (versionId !== undefined && versionId !== reviewed.id)
+    throw new HttpError(
+      'conflict',
+      `There is a newer version of this draft (version ${reviewed.number}) than the one you looked at. Look at it before you ${state === 'approved' ? 'approve' : 'request changes'}.`,
+      { reason: 'head_moved' },
+    );
   db.reviews.insert({
     crId,
     userId: actor,
@@ -187,6 +205,17 @@ export async function addComment(
     const head = records.version(draft.headVersionId);
     await checkAnchor(core, records.file(cr.fileId).kind, head.blob, threadAnchor);
   }
+  // a mention notifies a member, never the writer; anyone else's id is left as text
+  stillAllowed();
+  if (records.cr(crId).status !== cr.status)
+    throw new HttpError(
+      'conflict',
+      'This change request changed while you wrote; look at it again.',
+      { reason: records.cr(crId).status === 'open' ? 'other' : 'request_not_open' },
+    );
+  const mentions = mentionsIn(body)
+    .filter((id) => id !== actor && db.members.get(cr.workspaceId, id))
+    .slice(0, MAX_MENTIONS);
   const id = db.comments.insert({
     crId,
     parentId,
@@ -194,6 +223,7 @@ export async function addComment(
     body: body.trim(),
     anchor: threadAnchor ? JSON.stringify(threadAnchor) : null,
     versionId: draft.headVersionId,
+    mentions,
   });
   db.changeRequests.touch(crId);
   records.event(
@@ -205,6 +235,7 @@ export async function addComment(
       parentId,
       excerpt: body.trim().slice(0, COMMENT_EXCERPT_LENGTH),
       anchor: threadAnchor,
+      users: mentions,
     },
   );
   const comment = db.comments.get(id);
@@ -247,12 +278,17 @@ export function closeChangeRequest(
     if (cr.status !== 'closed')
       throw new HttpError('conflict', 'Only closed change requests can be reopened.');
     if (records.draft(cr.draftId).status !== 'active')
-      throw new HttpError('conflict', 'The draft is no longer active.');
+      throw new HttpError('conflict', 'The draft is no longer active.', {
+        reason: 'draft_not_active',
+      });
     db.changeRequests.setStatus(crId, 'open');
     records.event('cr.reopened', actor, scope);
     return;
   }
-  if (cr.status !== 'open') throw new HttpError('conflict', 'This change request is not open.');
+  if (cr.status !== 'open')
+    throw new HttpError('conflict', 'This change request is not open.', {
+      reason: 'request_not_open',
+    });
   db.changeRequests.setStatus(crId, 'closed');
   records.event('cr.closed', actor, scope);
 }

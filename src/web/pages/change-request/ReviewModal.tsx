@@ -12,11 +12,14 @@ export type ReviewState = 'approved' | 'changes_requested';
 
 export function ReviewModal({
   crId,
+  versionId,
   initial,
   onClose,
   onDone,
 }: {
   crId: number;
+  /** the draft version on screen: a newer one arriving meanwhile makes the server refuse (409) */
+  versionId: number;
   initial: ReviewState;
   onClose: () => void;
   onDone: () => void;
@@ -25,13 +28,22 @@ export function ReviewModal({
   const { busy, failure, run } = useAction({ inDialog: true });
   const [state, setState] = useState(initial);
   const [body, setBody] = useState('');
+  // refused as out of date (a newer draft version, or the request closed meanwhile): the server's
+  // words say which, and the page is loaded again from here
+  const [outdated, setOutdated] = useState(false);
   const approving = state === 'approved';
   const submit = (): Promise<boolean> =>
-    run(async () => {
-      await call(review, { params: { id: crId }, body: { state, body } });
-      toast('ok', approving ? 'Approved' : 'Changes requested');
-      onDone();
-    });
+    run(
+      async () => {
+        await call(review, { params: { id: crId }, body: { state, body, versionId } });
+        toast('ok', approving ? 'Approved' : 'Changes requested');
+        onDone();
+      },
+      (error) => {
+        if (error.status === 409) setOutdated(true);
+        return false;
+      },
+    );
   return (
     <Modal
       title="Submit your review"
@@ -44,20 +56,31 @@ export function ReviewModal({
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className={`btn ${approving ? 'ok' : 'primary'}`}
-            disabled={busy || (!approving && !body.trim())}
-            data-testid="submit-review"
-          >
-            {approving ? (
-              <>
-                <Check size={15} /> Approve
-              </>
-            ) : (
-              'Request changes'
-            )}
-          </button>
+          {outdated ? (
+            <button
+              type="button"
+              className="btn primary"
+              onClick={onDone}
+              data-testid="review-reload"
+            >
+              Load the page again
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className={`btn ${approving ? 'ok' : 'primary'}`}
+              disabled={busy || (!approving && !body.trim())}
+              data-testid="submit-review"
+            >
+              {approving ? (
+                <>
+                  <Check size={15} /> Approve
+                </>
+              ) : (
+                'Request changes'
+              )}
+            </button>
+          )}
         </>
       }
     >

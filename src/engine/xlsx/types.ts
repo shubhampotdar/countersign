@@ -19,6 +19,14 @@ export interface CellModel {
   text?: string;
   /** Short fingerprint of visual style (font/fill/border/alignment), used for format-change detection. */
   styleKey?: string;
+  /** An array formula (entered with Ctrl+Shift+Enter): the engine does not evaluate it as one. */
+  array?: true;
+  /**
+   * Not recalculated: the value is the one Excel stored, and a change may have
+   * made it out of date, because the engine cannot compute this formula
+   * (recalc.ts). Never read from a file; set by a recalculation.
+   */
+  stale?: true;
 }
 
 export interface SheetModel {
@@ -30,10 +38,54 @@ export interface SheetModel {
   cells: Record<string, CellModel>;
   colWidths?: Record<number, number>;
   merges?: string[];
+  /** how a hidden sheet is hidden: 'veryHidden' sheets are shown only through VBA */
+  state?: 'hidden' | 'veryHidden';
+  /** cell notes (Excel's legacy comments) as their text, keyed by `${r}:${c}` */
+  notes?: Record<string, string>;
+  /** data validation, one item per rule */
+  validations?: RangeItem[];
+  /** conditional formats, one item per range and its rules */
+  conditionalFormats?: RangeItem[];
+}
+
+/**
+ * A rule over cells (data validation, conditional format). `sig` is the rule
+ * as written with its range left out and its format written out in full, so
+ * two versions' rules are the same when their `sig`s are.
+ */
+export interface RangeItem {
+  /** the cells, as Excel writes them: ranges separated by spaces, e.g. "A1:A10 C3" */
+  ref: string;
+  /** the rule for a person, e.g. "Whole number greater than 0" */
+  text: string;
+  sig: string;
+  /** the rule's element as written, its range left out */
+  xml: string;
+  /** conditional formats: the <dxf> format of each rule that has one, as written in the styles part */
+  dxfs?: string[];
+}
+
+/** A defined name: a name for a range, a constant or a formula. */
+export interface DefinedNameModel {
+  name: string;
+  /** the sheet the name belongs to, when it is local to one */
+  scope?: string;
+  /** what it refers to, without the leading "=" */
+  formula: string;
+  hidden?: boolean;
 }
 
 export interface WorkbookModel {
   sheets: SheetModel[];
+  /** defined names in the order the workbook lists them, Excel's own (_xlnm.*) included */
+  names?: DefinedNameModel[];
+  /** dates are counted from 1904 (workbookPr date1904), as Excel for the Mac once saved them */
+  date1904?: true;
+  /**
+   * what the package holds beyond cells, counted by kind ("charts": 2), from
+   * parts.ts; set when read from a file, absent from models built otherwise
+   */
+  parts?: Record<string, number>;
 }
 
 export const cellKey = (r: number, c: number): string => `${r}:${c}`;

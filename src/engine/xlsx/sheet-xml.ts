@@ -230,13 +230,17 @@ function numberText(n: number): string {
 }
 
 /** The cell type attribute and the <v> text for a value; a string is inline unless a formula computed it. */
-function valueParts(value: CellValue, isFormula: boolean): { type: string | null; text: string } {
+function valueParts(
+  value: CellValue,
+  isFormula: boolean,
+  date1904: boolean,
+): { type: string | null; text: string } {
   if (value === null || value === undefined) return { type: null, text: '' };
   if (typeof value === 'number') return { type: null, text: numberText(value) };
   if (typeof value === 'boolean') return { type: 'b', text: value ? '1' : '0' };
   if (typeof value === 'string') return { type: isFormula ? 'str' : 'inlineStr', text: value };
   if ('error' in value) return { type: 'e', text: value.error };
-  return { type: null, text: numberText(dateToSerial(new Date(value.date))) };
+  return { type: null, text: numberText(dateToSerial(new Date(value.date), date1904)) };
 }
 
 /**
@@ -244,12 +248,18 @@ function valueParts(value: CellValue, isFormula: boolean): { type: string | null
  * index, and others when the formula is unchanged); the address and type are
  * always written afresh.
  */
-export function cellXml(address: string, cell: CellModel | undefined, keepAttrs: string): string {
+/** A cell's XML; dates written as serial numbers of the workbook's date system (`date1904`). */
+export function cellXml(
+  address: string,
+  cell: CellModel | undefined,
+  keepAttrs: string,
+  date1904 = false,
+): string {
   const kept = setAttribute(setAttribute(keepAttrs, 'r', null), 't', null).trim();
   const attrs = ` r="${address}"${kept ? ' ' + kept : ''}`;
   if (!cell || isEmptyCell(cell)) return `<c${attrs}/>`;
   const hasValue = cell.value !== null && cell.value !== undefined;
-  const { type, text } = valueParts(cell.value, !!cell.formula);
+  const { type, text } = valueParts(cell.value, !!cell.formula, date1904);
   const typeAttr = type ? ` t="${type}"` : '';
   if (cell.formula) {
     const cached = hasValue ? `<v>${escapeXml(text)}</v>` : '';

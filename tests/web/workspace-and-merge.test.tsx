@@ -13,6 +13,7 @@ import { ToastProvider } from '../../src/web/toast';
 import { fakeApi, notYet } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
+import { totalsOf } from './fixtures/typed';
 
 const summary = (id: number, status: ChangeRequestSummary['status']): ChangeRequestSummary =>
   ({
@@ -44,7 +45,7 @@ function Tabs(): ReactElement {
       <button type="button" onClick={() => setOnRequests((was) => !was)}>
         switch tab
       </button>
-      {onRequests ? <RequestsTab requests={REQUESTS} /> : null}
+      {onRequests ? <RequestsTab requests={REQUESTS} totals={totalsOf(REQUESTS)} /> : null}
       <Where />
     </>
   );
@@ -76,7 +77,10 @@ describe('the requests filter', () => {
   });
 
   it('opens on the filter a link names', () => {
-    openAt('/workspaces/1?status=closed', <RequestsTab requests={REQUESTS} />);
+    openAt(
+      '/workspaces/1?status=closed',
+      <RequestsTab requests={REQUESTS} totals={totalsOf(REQUESTS)} />,
+    );
     expect(screen.getByText('Request 3')).toBeTruthy();
     expect(screen.queryByText('Request 1')).toBeNull();
   });

@@ -156,6 +156,7 @@ const NEEDS: Record<string, Need> = {
 
   'GET /drafts/:id': 'viewer',
   'POST /drafts/:id/versions': 'own',
+  'GET /drafts/:id/versions': 'viewer',
   'POST /drafts/:id/edits': 'own',
   'POST /drafts/:id/doc-edits': 'own',
   'POST /drafts/:id/change-request': 'own',
@@ -169,6 +170,8 @@ const NEEDS: Record<string, Need> = {
   'POST /change-requests/:id/comments': 'reviewer',
   'POST /comments/:id/resolve': 'reviewer',
   'POST /change-requests/:id/reviews': 'reviewer',
+  'GET /change-requests/:id/threads': 'viewer',
+  'GET /comments/:id/replies': 'viewer',
   'PUT /change-requests/:id/reviewers': 'own',
   'POST /change-requests/:id/close': 'own',
   'POST /change-requests/:id/reopen': 'own',

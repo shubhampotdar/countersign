@@ -298,13 +298,15 @@ describe('sessions', () => {
 // D7: members, invitations, tokens, sessions, passwords, the account, settings and rules, and
 // creating a workspace
 const governing = (e: { group: string; method: string; path: string }): boolean =>
-  ['members', 'invitations', 'tokens', 'sessions'].includes(e.group) ||
+  ['members', 'invitations', 'tokens', 'sessions', 'webhooks'].includes(e.group) ||
   (e.method === 'POST' && e.path === '/workspaces') ||
   /^\/me(\/password|\/notification-preferences)?$|^\/workspaces\/:id\/(settings|rules|webhooks)|^\/admin\//.test(
     e.path,
   ) ||
   // key outputs decide which approvals the impact rule asks for: they are rules too
-  (e.method !== 'GET' && /^\/files\/:id\/key-outputs$|^\/key-outputs\/:id$/.test(e.path));
+  (e.method !== 'GET' && /^\/files\/:id\/key-outputs$|^\/key-outputs\/:id$/.test(e.path)) ||
+  // and so do the reviewers asked by default (D21)
+  e.path === '/files/:id/default-reviewers';
 
 describe('API tokens', () => {
   let read: TokenCreated;
@@ -366,7 +368,7 @@ describe('API tokens', () => {
 
   it('work within the workflow, and the contract marks everything else as needing a session', () => {
     // reads the workflow needs: who can be asked to review
-    const workflowReads = new Set(['GET /workspaces/:id/members', 'GET /me']);
+    const workflowReads = new Set(['GET /workspaces/:id/members', 'GET /people', 'GET /me']);
     const wrong = allEndpoints()
       .filter((e) => {
         const key = `${e.method} ${e.path}`;

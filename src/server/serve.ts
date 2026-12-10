@@ -153,6 +153,49 @@ export interface ServeOptions {
  * Serve until SIGTERM, SIGINT or `options.signal`; resolves with the exit code
  * once requests in flight are done. Rejects with a StartupError when the server cannot start.
  */
+/**
+ * Stop taking requests, give those in flight `deadlineMs` to finish, then
+ * stop the engine and close the database (D24).
+ */
+export function stopServing(
+  server: Server,
+  services: Pick<Services, 'engine' | 'close'>,
+  deadlineMs: number,
+  log: Logger,
+): Promise<void> {
+  return new Promise((resolve) => {
+    let serverClosed = false;
+    // one deadline for both: requests, and then the engine's tasks (queued ones included)
+    const deadline = setTimeout(() => {
+      if (!serverClosed) {
+        log.warn('Requests were still running at the shutdown deadline, and were cut off', {
+          setting: 'COUNTERSIGN_SHUTDOWN_SECONDS',
+        });
+        server.closeAllConnections();
+      }
+      log.warn('The engine was still working at the shutdown deadline, and was stopped', {
+        setting: 'COUNTERSIGN_SHUTDOWN_SECONDS',
+      });
+      services.engine
+        .destroy()
+        .catch((e: unknown) => log.error('Stopping the engine failed', errorFields(e)));
+    }, deadlineMs);
+    // the engine's workers keep the process alive until then; nothing else should
+    deadline.unref();
+    server.close(() => {
+      serverClosed = true;
+      services
+        .close()
+        .catch((e: unknown) => log.error('Closing the engine failed', errorFields(e)))
+        .finally(() => {
+          clearTimeout(deadline);
+          resolve();
+        });
+    });
+    server.closeIdleConnections();
+  });
+}
+
 export async function serve(options: ServeOptions = {}): Promise<number> {
   const env = options.env ?? process.env;
   const config = settingsOrFail(env);
@@ -204,21 +247,7 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
       log.info('Shutting down', { signal, deadlineMs: config.shutdownMs });
       stopSweeping();
       stopCollecting();
-      const deadline = setTimeout(() => {
-        log.warn('Requests were still running at the shutdown deadline, and were cut off', {
-          setting: 'COUNTERSIGN_SHUTDOWN_SECONDS',
-        });
-        server.closeAllConnections();
-      }, config.shutdownMs);
-      deadline.unref();
-      server.close(() => {
-        clearTimeout(deadline);
-        services
-          .close()
-          .catch((e: unknown) => log.error('Closing the engine failed', errorFields(e)))
-          .finally(() => resolve(0));
-      });
-      server.closeIdleConnections();
+      void stopServing(server, services, config.shutdownMs, log).then(() => resolve(0));
     }
     process.once('SIGTERM', onTerm);
     process.once('SIGINT', onInt);

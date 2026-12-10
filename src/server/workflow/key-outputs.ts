@@ -5,6 +5,7 @@
  * keeps pointing at the same number as the model changes shape. Following
  * them is engine work (work/tasks/outputs.ts); this is the record keeping.
  */
+import { stillAllowed } from '../work/request-context';
 import type { OutputImpact } from '../../engine';
 import { colToLetters } from '../../engine/xlsx/a1';
 import { HttpError } from '../errors';
@@ -51,6 +52,7 @@ export async function addKeyOutput(
   const { sheets } = await core.results.of('outline', { kind: 'xlsx', blob: main.blob });
   if (!sheets.includes(o.sheet))
     throw new HttpError('invalid_request', `No sheet named ${o.sheet}`);
+  stillAllowed();
   const id = db.keyOutputs.insert({
     fileId,
     label,

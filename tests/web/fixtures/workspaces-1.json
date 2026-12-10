@@ -13,7 +13,8 @@
     "impactBps": 50,
     "impactApprover": "sarah",
     "createdAt": "2026-11-12T17:05:00.000Z",
-    "onlyOwnersMerge": false
+    "onlyOwnersMerge": false,
+    "requiredChecks": []
   },
   "files": [
     {
@@ -38,6 +39,7 @@
         "size": 15162,
         "originalName": null,
         "writeMode": "copy",
+        "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
@@ -68,6 +70,7 @@
         "size": 11383,
         "originalName": null,
         "writeMode": "copy",
+        "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
@@ -118,7 +121,9 @@
           "deleted": 1,
           "moved": 0,
           "wordsAdded": 16,
-          "wordsRemoved": 34
+          "wordsRemoved": 34,
+          "items": 0,
+          "changes": 2
         },
         "summary": "1 paragraph changed, 1 removed (+16 / −34 words)"
       }
@@ -149,7 +154,7 @@
       "ready": false,
       "comments": 1,
       "checks": {
-        "total": 3,
+        "total": 4,
         "failed": 0,
         "notRun": 0
       },
@@ -169,7 +174,9 @@
           "sheetsAdded": 0,
           "sheetsRemoved": 0,
           "sheetsRenamed": 0,
-          "sheetsChanged": 3
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 1
         },
         "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted"
       }
@@ -200,7 +207,7 @@
       "ready": false,
       "comments": 0,
       "checks": {
-        "total": 3,
+        "total": 4,
         "failed": 0,
         "notRun": 0
       },
@@ -220,7 +227,9 @@
           "sheetsAdded": 0,
           "sheetsRemoved": 0,
           "sheetsRenamed": 0,
-          "sheetsChanged": 3
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 2
         },
         "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated"
       }
@@ -264,7 +273,9 @@
           "deleted": 0,
           "moved": 0,
           "wordsAdded": 80,
-          "wordsRemoved": 0
+          "wordsRemoved": 0,
+          "items": 0,
+          "changes": 2
         },
         "summary": "1 paragraph changed, 1 added (+80 / −0 words)"
       }
@@ -308,7 +319,9 @@
           "deleted": 0,
           "moved": 0,
           "wordsAdded": 8,
-          "wordsRemoved": 7
+          "wordsRemoved": 7,
+          "items": 0,
+          "changes": 3
         },
         "summary": "3 paragraphs changed (+8 / −7 words)"
       }
@@ -339,7 +352,7 @@
       "ready": true,
       "comments": 0,
       "checks": {
-        "total": 3,
+        "total": 4,
         "failed": 0,
         "notRun": 0
       },
@@ -359,7 +372,9 @@
           "sheetsAdded": 0,
           "sheetsRemoved": 0,
           "sheetsRenamed": 0,
-          "sheetsChanged": 4
+          "sheetsChanged": 4,
+          "items": 0,
+          "changes": 4
         },
         "summary": "87 cells changed on 4 sheets: 4 inputs, 83 recalculated"
       }
@@ -390,7 +405,7 @@
       "ready": false,
       "comments": 2,
       "checks": {
-        "total": 3,
+        "total": 4,
         "failed": 0,
         "notRun": 0
       },
@@ -410,7 +425,9 @@
           "sheetsAdded": 0,
           "sheetsRemoved": 0,
           "sheetsRenamed": 0,
-          "sheetsChanged": 4
+          "sheetsChanged": 4,
+          "items": 0,
+          "changes": 2
         },
         "summary": "74 cells changed on 4 sheets: 1 input, 73 recalculated; 1 row inserted"
       }
@@ -454,7 +471,9 @@
           "deleted": 0,
           "moved": 0,
           "wordsAdded": 14,
-          "wordsRemoved": 3
+          "wordsRemoved": 3,
+          "items": 0,
+          "changes": 3
         },
         "summary": "3 paragraphs changed (+14 / −3 words)"
       }
@@ -485,7 +504,7 @@
       "ready": false,
       "comments": 2,
       "checks": {
-        "total": 3,
+        "total": 4,
         "failed": 0,
         "notRun": 0
       },
@@ -505,13 +524,21 @@
           "sheetsAdded": 0,
           "sheetsRemoved": 0,
           "sheetsRenamed": 0,
-          "sheetsChanged": 3
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 2
         },
         "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated"
       }
     }
   ],
   "requestsNextCursor": null,
+  "totals": {
+    "files": 2,
+    "openRequests": 4,
+    "mergedRequests": 5,
+    "closedRequests": 0
+  },
   "activity": [
     {
       "id": 62,
@@ -676,7 +703,8 @@
         "commentId": 7,
         "parentId": null,
         "excerpt": "This drops occupancy to about 83%. Should vacancy stay at 7% given the bigger vacant block?",
-        "anchor": null
+        "anchor": null,
+        "users": []
       },
       "createdAt": "2026-11-20T23:00:00.000Z"
     },
@@ -689,10 +717,10 @@
       "actorId": null,
       "data": {
         "versionId": 13,
-        "passed": 3,
+        "passed": 4,
         "failed": 0,
         "notRun": 0,
-        "total": 3
+        "total": 4
       },
       "createdAt": "2026-11-20T22:35:00.000Z"
     },
@@ -780,10 +808,10 @@
       "actorId": null,
       "data": {
         "versionId": 11,
-        "passed": 3,
+        "passed": 4,
         "failed": 0,
         "notRun": 0,
-        "total": 3
+        "total": 4
       },
       "createdAt": "2026-11-19T17:25:00.000Z"
     },
@@ -827,7 +855,8 @@
         "anchor": {
           "block": 19,
           "excerpt": "Tenant shall not assign this Lease or sublet any part of the Premises without La"
-        }
+        },
+        "users": []
       },
       "createdAt": "2026-11-19T00:20:00.000Z"
     },
@@ -950,10 +979,10 @@
       "actorId": null,
       "data": {
         "versionId": 8,
-        "passed": 3,
+        "passed": 4,
         "failed": 0,
         "notRun": 0,
-        "total": 3
+        "total": 4
       },
       "createdAt": "2026-11-17T18:20:00.000Z"
     },
@@ -994,7 +1023,8 @@
         "commentId": 5,
         "parentId": 4,
         "excerpt": "Fair point. I left it at 5.5% because both roll-overs have renewal notices in hand. Happy to discuss before IC.",
-        "anchor": null
+        "anchor": null,
+        "users": []
       },
       "createdAt": "2026-11-16T23:30:00.000Z"
     },
@@ -1014,7 +1044,8 @@
           "addr": "B19",
           "r": 19,
           "c": 2
-        }
+        },
+        "users": []
       },
       "createdAt": "2026-11-16T23:10:00.000Z"
     },
@@ -1027,10 +1058,10 @@
       "actorId": null,
       "data": {
         "versionId": 7,
-        "passed": 3,
+        "passed": 4,
         "failed": 0,
         "notRun": 0,
-        "total": 3
+        "total": 4
       },
       "createdAt": "2026-11-16T18:50:00.000Z"
     },

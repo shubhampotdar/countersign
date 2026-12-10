@@ -12,13 +12,15 @@ import {
   type FileKind,
   type ParagraphEdit,
   readStamp,
+  recalcNotice,
   redlineDocx,
   type Stamp,
   stampPackage,
   type StampReading,
 } from '../../../engine';
 import { readFile } from 'node:fs/promises';
-import { jsonBytes, Refused, refusingWith, type WorkContext } from './context';
+import { notRecalculatedNotice, staleCells } from '../../../engine/xlsx/recalc';
+import { asWorkbook, jsonBytes, Refused, refusingWith, type WorkContext } from './context';
 
 /** A file the engine failed on without saying why. */
 export const UNREADABLE =
@@ -40,6 +42,27 @@ export async function validate(
       ? ctx.models.model(args.kind, args.blob)
       : ctx.models.staged(args.kind, args.file.path, args.file.sha256),
   );
+}
+
+/**
+ * What reading a stored file could not represent or check, one sentence each:
+ * content a document holds that is not compared, formulas a workbook holds
+ * that were not recalculated. Every version shows them, so a reviewer knows
+ * what the comparison leaves out.
+ */
+export async function notices(
+  ctx: WorkContext,
+  args: { kind: FileKind; blob: string },
+): Promise<string[]> {
+  const model = await ctx.models.model(args.kind, args.blob);
+  if ('blocks' in model) return [...(model.notices ?? [])];
+  const book = asWorkbook(model);
+  const found: string[] = [];
+  const recalc = recalcNotice(book);
+  if (recalc) found.push(recalc);
+  const stale = staleCells(book);
+  if (stale.length) found.push(notRecalculatedNotice(stale));
+  return found;
 }
 
 /** A stored file's model, as JSON for the browser. */

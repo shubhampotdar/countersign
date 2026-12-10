@@ -55,6 +55,7 @@ function NewWorkspaceModal({ onClose }: { onClose: () => void }): ReactElement {
     >
       <TextField
         label="Name"
+        testId="new-workspace-name"
         value={name}
         onChange={setName}
         error={form.errors.name}

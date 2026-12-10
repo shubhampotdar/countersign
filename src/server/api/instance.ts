@@ -4,6 +4,7 @@ import { APP_NAME } from '../../shared/glossary';
 import { setupRequired } from '../auth/accounts';
 import { instanceSettings } from '../auth/admin';
 import type { IdentityCore } from '../auth/core';
+import { evidenceKey } from '../evidence';
 import { PUBLIC } from './access';
 import { type Route, route } from './route';
 
@@ -21,10 +22,10 @@ export function instanceRoutes(core: IdentityCore, facts: InstanceFacts): Route[
       commit: null,
       demo: core.settings.demo,
       setupRequired: setupRequired(core),
-      // email arrives with notifications (D18)
-      emailEnabled: false,
+      emailEnabled: core.settings.email ?? false,
       maxUploadBytes: facts.maxUploadBytes,
       workspaceCreation: instanceSettings(core).workspaceCreation,
+      evidenceKey: evidenceKey(core.db),
     })),
   ];
 }

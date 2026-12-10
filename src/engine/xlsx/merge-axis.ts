@@ -9,7 +9,7 @@
  */
 import type { AlignPair } from '../common/align';
 import type { ConflictLog } from '../common/conflicts';
-import { lineDeleteEditConflict, type Axis } from './conflicts';
+import { lineDeleteEditConflict, lineReplaceConflict, type Axis } from './conflicts';
 import { canonicalFormula } from './formula';
 import { colLabel, rowLabel } from './labels';
 import type { Origin, Side } from './plan';
@@ -115,6 +115,16 @@ function insertedLines(
   return out;
 }
 
+/** The draft's inserted lines in its own order, each with its twin of Main's when it has one. */
+function inBranchOrder(origins: Origin[], branchLines: number[]): Origin[] {
+  const byLine = new Map(
+    origins.flatMap((origin) =>
+      origin.branch === undefined ? [] : [[origin.branch, origin] as const],
+    ),
+  );
+  return branchLines.map((line) => byLine.get(line) ?? { branch: line });
+}
+
 /** Whether a line of the starting point stays in the result. */
 function keepsLine(
   input: AxisMergeInput,
@@ -146,6 +156,43 @@ function keepsLine(
   return log.decide(conflict, 'delete') === 'keep';
 }
 
+/**
+ * Where both sides replaced lines in one place: from `start`, the run of
+ * lines either side deleted, when a line in it was deleted by both or one
+ * side's new lines sit inside the other's deleted run, and both brought new
+ * lines of their own. The two versions of the run cannot both be kept.
+ */
+function replacedRegion(
+  input: AxisMergeInput,
+  main: SideLayout,
+  branch: SideLayout,
+  start: number,
+  baseLength: number,
+): { end: number; mainLines: number[]; branchLines: number[] } | null {
+  let end = start;
+  while (end <= baseLength && (!main.positionOf[end] || !branch.positionOf[end])) end++;
+  if (end === start) return null;
+  const gaps = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  const deletedBy = (side: SideLayout, line: number) =>
+    line >= start && line < end && !side.positionOf[line];
+  // a side's new lines at a gap strictly inside the other's deleted run
+  const inside = (side: SideLayout, other: SideLayout) =>
+    gaps.some(
+      (gap) => side.insertedBefore.has(gap) && deletedBy(other, gap - 1) && deletedBy(other, gap),
+    );
+  const touched =
+    gaps.some((line) => deletedBy(main, line) && deletedBy(branch, line)) ||
+    inside(main, branch) ||
+    inside(branch, main);
+  if (!touched) return null;
+  const mainLines = gaps.flatMap((at) => main.insertedBefore.get(at) ?? []);
+  const branchLines = gaps.flatMap((at) => branch.insertedBefore.get(at) ?? []);
+  const inserted = insertedLines(input, mainLines, branchLines);
+  const mainOwn = inserted.some((origin) => origin.branch === undefined);
+  const branchOwn = inserted.some((origin) => origin.main === undefined);
+  return mainOwn && branchOwn ? { end, mainLines, branchLines } : null;
+}
+
 /** The lines of the merged sheet along one axis, with where each came from. */
 export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeResult {
   const baseLength = input.axis === 'row' ? input.base.rowCount : input.base.colCount;
@@ -154,14 +201,53 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
   const origins: Origin[] = [];
   let inserted = 0;
   let deleted = 0;
-  for (let gap = 1; gap <= baseLength + 1; gap++) {
-    const insertedHere = insertedLines(
-      input,
-      main.insertedBefore.get(gap) ?? [],
-      branch.insertedBefore.get(gap) ?? [],
-    );
-    origins.push(...insertedHere);
-    inserted += insertedHere.length;
+  const insertedAt = (at: number, winner: Side): Origin[] => {
+    const mainLines = main.insertedBefore.get(at) ?? [];
+    const branchLines = branch.insertedBefore.get(at) ?? [];
+    const here = insertedLines(input, mainLines, branchLines);
+    return winner === 'main'
+      ? here.filter((origin) => origin.main !== undefined)
+      : inBranchOrder(here, branchLines);
+  };
+  for (let start = 1; start <= baseLength + 1; start++) {
+    const region = replacedRegion(input, main, branch, start, baseLength);
+    let gap = start;
+    if (region) {
+      // both replaced the same lines, differently: one side's version of them, never both
+      const conflict = lineReplaceConflict({ ...input, from: start, to: region.end, ...region });
+      const winner: Side = log.decide(conflict, 'main') === 'branch' ? 'branch' : 'main';
+      const kept = winner === 'main' ? main : branch;
+      for (; gap < region.end; gap++) {
+        const here = insertedAt(gap, winner);
+        origins.push(...here);
+        inserted += here.length;
+        if (!kept.positionOf[gap]) {
+          deleted++;
+          continue;
+        }
+        origins.push({
+          base: gap,
+          main: main.positionOf[gap] || undefined,
+          branch: branch.positionOf[gap] || undefined,
+        });
+      }
+      const here = insertedAt(gap, winner);
+      origins.push(...here);
+      inserted += here.length;
+    } else {
+      // lines both sides deleted from here on, and the gaps around them
+      while (gap <= baseLength && !main.positionOf[gap] && !branch.positionOf[gap]) gap++;
+      deleted += gap - start;
+      const gaps = Array.from({ length: gap - start + 1 }, (_, i) => start + i);
+      const here = insertedLines(
+        input,
+        gaps.flatMap((at) => main.insertedBefore.get(at) ?? []),
+        gaps.flatMap((at) => branch.insertedBefore.get(at) ?? []),
+      );
+      origins.push(...here);
+      inserted += here.length;
+    }
+    start = gap;
     if (gap > baseLength) break;
     const mainPosition = main.positionOf[gap];
     const branchPosition = branch.positionOf[gap];

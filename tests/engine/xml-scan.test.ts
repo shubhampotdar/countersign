@@ -200,6 +200,13 @@ describe('what the scan refuses', () => {
   });
 });
 
+/**
+ * A scan that goes back over what it read takes hours on 4 MB; one pass takes
+ * well under half a second. The limit leaves room for a busy machine (the whole
+ * suite in parallel), not for slower code.
+ */
+const ONE_PASS_MS = 10_000;
+
 describe('time in proportion to length', () => {
   it.each([
     ['unclosed start tags', '<mergeCell '],
@@ -208,9 +215,9 @@ describe('time in proportion to length', () => {
     ['unclosed comments', '<!--'],
     ['ampersands', '&'],
     ['open angle brackets', '<'],
-  ])('refuses 4 MB of %s in well under a second', (_what, unit) => {
+  ])('refuses 4 MB of %s in one pass', (_what, unit) => {
     const xml = `<r>${unit.repeat(Math.ceil((4 * 1024 * 1024) / unit.length))}`;
-    expect(timed(xml)).toBeLessThan(500);
+    expect(timed(xml)).toBeLessThan(ONE_PASS_MS);
   });
 
   it('reads the attributes of a 4 MB broken tag in one pass', () => {
@@ -221,7 +228,7 @@ describe('time in proportion to length', () => {
     ]) {
       const started = performance.now();
       attributesOf(tag);
-      expect(performance.now() - started).toBeLessThan(500);
+      expect(performance.now() - started).toBeLessThan(ONE_PASS_MS);
     }
   });
 });

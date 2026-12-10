@@ -5,8 +5,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EndpointSpec, ResponseBody } from '../../shared/api';
+import { useOptionalIdentity } from '../identity/IdentityProvider';
 import { useToast } from '../toast';
-import { urlOf, type CallInput } from './call';
+import { urlOf, type CallInput, checkedResponse } from './call';
 import {
   type ApiError,
   isCancelled,
@@ -43,11 +44,15 @@ export function useApi<E extends EndpointSpec>(
   endpoint: E,
   input: CallInput<E> | null,
 ): ApiState<ResponseBody<E>> {
-  return usePath<ResponseBody<E>>(input === null ? null : urlOf(endpoint, input));
+  return usePath(input === null ? null : urlOf(endpoint, input), endpoint);
 }
 
 /** useApi by the request's path, which tells one input from another. */
-function usePath<T>(path: string | null): ApiState<T> {
+function usePath<E extends EndpointSpec>(
+  path: string | null,
+  endpoint: E,
+): ApiState<ResponseBody<E>> {
+  type T = ResponseBody<E>;
   const [answer, setAnswer] = useState<Answer<T> | null>(null);
   /** bumped by reload, so the same path is requested again */
   const [generation, setGeneration] = useState(0);
@@ -55,10 +60,10 @@ function usePath<T>(path: string | null): ApiState<T> {
   useEffect(() => {
     if (path === null) return;
     const controller = new AbortController();
-    request<T>(path, { signal: controller.signal })
-      .then((data) => {
+    request<unknown>(path, { signal: controller.signal })
+      .then((value) => {
         if (controller.signal.aborted) return;
-        setAnswer({ path, generation, data, error: null });
+        setAnswer({ path, generation, data: checkedResponse(endpoint, value), error: null });
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted || isCancelled(e)) return;
@@ -71,7 +76,7 @@ function usePath<T>(path: string | null): ApiState<T> {
         }));
       });
     return () => controller.abort();
-  }, [path, generation]);
+  }, [path, generation, endpoint]);
 
   const reload = useCallback(() => setGeneration((n) => n + 1), []);
   const forPath = answer?.path === path ? answer : null;
@@ -109,6 +114,7 @@ export interface Action {
  */
 export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Action {
   const toast = useToast();
+  const refresh = useOptionalIdentity()?.refresh;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ApiError | null>(null);
   const mounted = useRef(true);
@@ -128,6 +134,8 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
       } catch (e) {
         if (isCancelled(e)) return false;
         const error = toApiError(e);
+        // a refusal of what the page offered: a setting or your role changed since it loaded
+        if (error.status === 403) void refresh?.().catch(() => undefined);
         if (handled?.(error)) return false;
         // a session that ended is taken in one place, the dialog over the page; a toast for it
         // would sit under that dialog's backdrop
@@ -140,7 +148,7 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
         if (mounted.current) setBusy(false);
       }
     },
-    [toast, inDialog],
+    [toast, inDialog, refresh],
   );
   return { busy, failure, run };
 }

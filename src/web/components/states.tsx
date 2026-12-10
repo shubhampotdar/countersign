@@ -49,7 +49,9 @@ export function ErrorState({
   const retryable =
     starting ||
     (error instanceof ApiError &&
-      (error.reason === 'network' ||
+      // a busy server (503) asks to be tried again later, which the message says when
+      (error.status === 503 ||
+        error.reason === 'network' ||
         error.reason === 'unreadable' ||
         error.reason === 'signed-out'));
   // someone signed out has no workspaces to go to

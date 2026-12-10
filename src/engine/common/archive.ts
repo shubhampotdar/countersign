@@ -114,15 +114,26 @@ function isOverrun(error: unknown): boolean {
   );
 }
 
-/** A part's bytes, inflated with a cap at its declared size and checked against its checksum. */
+/**
+ * A part's bytes, inflated with a cap at its declared size and checked
+ * against its checksum. The deflate stream must fill the compressed size:
+ * bytes after its end are inflated by no reader, yet a copy carrying the part
+ * as bytes would pass them on unchecked.
+ */
 function inflateEntry(bytes: Uint8Array, entry: ZipEntry): Buffer {
   const data = bytes.subarray(entry.dataStart, entry.dataEnd);
   let content: Buffer;
+  let consumed = data.byteLength;
   if (entry.method === STORED) content = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   else {
     try {
       // the cap must be at least 1; an empty part that inflates to a byte fails the size check below
-      content = inflateRawSync(data, { maxOutputLength: Math.max(1, entry.size) });
+      const inflated = inflateRawSync(data, {
+        maxOutputLength: Math.max(1, entry.size),
+        info: true,
+      }) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+      content = inflated.buffer;
+      consumed = inflated.engine.bytesWritten;
     } catch (error) {
       // the inflater's own message is not passed on
       if (isOverrun(error))
@@ -133,6 +144,11 @@ function inflateEntry(bytes: Uint8Array, entry: ZipEntry): Buffer {
       throw new InvalidFileError('damaged', 'The file is damaged: a part cannot be unpacked.');
     }
   }
+  if (consumed !== data.byteLength)
+    throw new InvalidFileError(
+      'damaged',
+      'The file is damaged: a part holds bytes after its compressed data ends.',
+    );
   if (content.length !== entry.size || crc32(content) !== entry.crc32)
     throw new InvalidFileError(
       'damaged',

@@ -9,6 +9,7 @@
  * parameters, query and body already parsed and typed, and returns what the
  * endpoint's response schema describes, or a `FileReply` for a download.
  */
+import { currentRequest } from '../work/request-context';
 import { randomBytes } from 'node:crypto';
 import express, {
   type NextFunction,
@@ -133,8 +134,8 @@ export interface MountOptions {
   /** where uploads are staged */
   blobs: BlobStore;
   maxUploadBytes: number;
-  /** refuse an upload the rate limits do not allow, before its body is read (D15) */
-  limitUpload?: (endpoint: EndpointSpec, req: Request, res: Response) => void;
+  /** refuse a request the rate limits do not allow, once signed in and before its body is read (D15) */
+  limit?: (endpoint: EndpointSpec, req: Request, res: Response) => void;
   /** check every JSON response against its schema (tests; it costs time on large pages) */
   checkResponses: boolean;
   /** told of each route as it is handled, so a test can see which routes it reached */
@@ -255,6 +256,9 @@ function guard(r: Route, gate: Gate, db: Db): RequestHandler {
     admit(endpoint, auth);
     const params = parse(endpoint.params, req.params);
     const found = authorize(r.permission, auth, params, db);
+    // the same check, for a write that comes after the engine's work (stillAllowed)
+    const request = currentRequest();
+    if (request) request.recheck = () => void authorize(r.permission, auth, params, db);
     guarded.set(res, { auth, params, found });
     next();
   };
@@ -352,9 +356,8 @@ const METHODS = {
  * body busboy cannot read (no boundary, cut short) is the client's mistake.
  */
 function readUpload(
-  endpoint: EndpointSpec,
   files: readonly string[],
-  { maxUploadBytes, blobs, limitUpload }: MountOptions,
+  { maxUploadBytes, blobs }: MountOptions,
 ): RequestHandler {
   const upload = multer({
     storage: stagingStorage(blobs),
@@ -362,12 +365,6 @@ function readUpload(
     limits: { fileSize: maxUploadBytes, files: files.length, fields: MAX_UPLOAD_FIELDS },
   }).fields(files.map((name) => ({ name, maxCount: 1 })));
   return (req, res, next) => {
-    try {
-      limitUpload?.(endpoint, req, res);
-    } catch (e) {
-      next(e);
-      return;
-    }
     // and if the request ends before its handler runs (refused, or cut off), when it closes
     res.on('close', () => {
       discardUploads(blobs, req).catch(() => undefined);
@@ -390,7 +387,13 @@ export function mountRoutes(router: Router, routes: readonly Route[], options: M
     seen.add(key);
     // the guard names the route for the log before anything else can refuse the request
     const handlers: RequestHandler[] = [guard(r, options.gate, options.db)];
-    if (files?.length) handlers.push(readUpload(r.endpoint, files, options));
+    const { limit } = options;
+    if (limit)
+      handlers.push((req, res, next) => {
+        limit(r.endpoint, req, res);
+        next();
+      });
+    if (files?.length) handlers.push(readUpload(files, options));
     else if (r.endpoint.body) handlers.push(readJson);
     handlers.push(handlerFor(r, options));
     router[METHODS[method]](path, ...handlers);

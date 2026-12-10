@@ -1,5 +1,5 @@
 /** The versions added to a draft, newest first, down to the version of Main it started from. */
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { Download, GitBranch } from 'lucide-react';
 import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
@@ -12,9 +12,12 @@ import { useSession } from '../../session';
 export function VersionsCard({
   versions,
   base,
+  more,
 }: {
   versions: VersionView[];
   base: VersionView;
+  /** the way to older versions, while there are more than those shown */
+  more?: ReactNode;
 }): ReactElement {
   const { users } = useSession();
   return (
@@ -50,6 +53,7 @@ export function VersionsCard({
             </a>
           </div>
         ))}
+        {more}
         <div className="list-item small muted">
           <GitBranch size={14} /> Started from {T.main} version {base.number}
         </div>

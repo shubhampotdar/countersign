@@ -21,6 +21,9 @@ export interface CheckRunRow {
   runner: string;
   startedAt: string;
   completedAt: string | null;
+  source: 'built-in' | 'reported';
+  detailsUrl: string | null;
+  reportedBy: string | null;
 }
 
 export class CheckRuns {
@@ -48,6 +51,42 @@ export class CheckRuns {
       timestamp(),
       id,
     );
+  }
+
+  /**
+   * Record a check another system reported (D20). A new report of the same
+   * name on the same version is a new row; the latest one counts.
+   */
+  report(r: {
+    crId: number;
+    versionId: number;
+    key: string;
+    name: string;
+    status: 'running' | 'passed' | 'failed' | 'neutral';
+    summary: string;
+    detailsUrl: string | null;
+    reportedBy: string;
+  }): number {
+    const at = timestamp();
+    return this.sql.run(
+      `INSERT INTO check_runs (cr_id, version_id, check_key, name, status, summary, details, runner,
+         started_at, completed_at, source, details_url, reported_by)
+       VALUES (?,?,?,?,?,?, '[]', 'reported', ?,?, 'reported', ?,?)`,
+      r.crId,
+      r.versionId,
+      r.key,
+      r.name,
+      r.status,
+      r.summary,
+      at,
+      r.status === 'running' ? null : at,
+      r.detailsUrl,
+      r.reportedBy,
+    ).id;
+  }
+
+  get(id: number): CheckRunRow | undefined {
+    return this.sql.get<CheckRunRow>('SELECT * FROM check_runs WHERE id = ?', id);
   }
 
   /** The latest run of each check on one version, in the order the checks first ran. */

@@ -5,13 +5,15 @@
 import { useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Download, GitBranch, GitPullRequest, Info, PencilLine, Trash2 } from 'lucide-react';
-import { closeDraft, getDraft } from '../../../shared/api/drafts';
+import { closeDraft, getDraft, listDraftVersions } from '../../../shared/api/drafts';
 import { T } from '../../../shared/glossary';
 import { can } from '../../access';
 import { call } from '../../api/call';
 import { RoleNote } from '../../components/RoleNote';
 import { downloadUrl } from '../../api/call';
 import { useAction, useApi } from '../../api/hooks';
+import { useRest } from '../../api/useRest';
+import { MoreButton } from '../../components/MoreButton';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { PageState, ReloadFailed } from '../../components/states';
@@ -26,6 +28,11 @@ import { VersionsCard } from './VersionsCard';
 export function DraftPage(): ReactElement {
   const { id } = useParams();
   const { data, error, reload } = useApi(getDraft, id ? { params: { id } } : null);
+  const versions = useRest(
+    listDraftVersions,
+    id ? { params: { id } } : null,
+    data ? { items: data.versions, nextCursor: data.versionsNextCursor } : null,
+  );
   const [asking, setAsking] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const toast = useToast();
@@ -127,10 +134,23 @@ export function DraftPage(): ReactElement {
             linkFor={data.cr ? changeLink(data.cr.id) : undefined}
           />
           <ChangesCard data={data} hasChanges={hasChanges} />
-          {changeable ? <UploadCard draftId={draft.id} kind={file.kind} onDone={reload} /> : null}
+          {changeable ? (
+            <UploadCard
+              draftId={draft.id}
+              headVersionId={data.head.id}
+              kind={file.kind}
+              onDone={reload}
+            />
+          ) : null}
         </div>
         <div className="col">
-          <VersionsCard versions={data.versions} base={data.base} />
+          <VersionsCard
+            versions={versions.items ?? data.versions}
+            base={data.base}
+            more={
+              <MoreButton more={versions.more} busy={versions.loadingMore} error={versions.error} />
+            }
+          />
           {changeable && !openCr ? (
             <button type="button" className="btn danger sm" onClick={() => setDiscarding(true)}>
               <Trash2 size={13} /> Discard draft

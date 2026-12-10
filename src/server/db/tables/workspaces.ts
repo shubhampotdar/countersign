@@ -1,6 +1,6 @@
 /** Workspaces: a set of files and the rules for merging into them. */
 import type { WorkspaceRole } from '../../../shared/api/members';
-import type { Connection } from '../connection';
+import type { Connection, SqlValue } from '../connection';
 import { FlagReader } from '../flags';
 import { timestamp } from '../time';
 
@@ -16,6 +16,8 @@ export interface WorkspaceRow {
   impactApprover: string | null;
   /** only owners may merge, not editors (D8) */
   onlyOwnersMerge: boolean;
+  /** reported checks, by name, that must have passed before merging (D20) */
+  requiredChecks: string[];
   createdAt: string;
 }
 
@@ -27,16 +29,31 @@ export type WorkspaceRules = Pick<
   | 'impactBps'
   | 'impactApprover'
   | 'onlyOwnersMerge'
+  | 'requiredChecks'
 >;
 
 export class Workspaces {
-  private readonly rows: FlagReader<
-    WorkspaceRow,
+  private readonly flagged: FlagReader<
+    Omit<WorkspaceRow, 'requiredChecks'> & { requiredChecks: string },
     'requireChecks' | 'dismissStaleApprovals' | 'onlyOwnersMerge'
   >;
 
+  /** Rows with their flags as booleans and their list of checks parsed. */
+  private readonly rows = {
+    get: (query: string, ...params: SqlValue[]): WorkspaceRow | undefined => {
+      const row = this.flagged.get(query, ...params);
+      return row && parsed(row);
+    },
+    all: (query: string, ...params: SqlValue[]): WorkspaceRow[] =>
+      this.flagged.all(query, ...params).map(parsed),
+  };
+
   constructor(private readonly sql: Connection) {
-    this.rows = new FlagReader(sql, ['requireChecks', 'dismissStaleApprovals', 'onlyOwnersMerge']);
+    this.flagged = new FlagReader(sql, [
+      'requireChecks',
+      'dismissStaleApprovals',
+      'onlyOwnersMerge',
+    ]);
   }
 
   get(id: number): WorkspaceRow | undefined {
@@ -89,14 +106,21 @@ export class Workspaces {
 
   setRules(id: number, rules: WorkspaceRules): void {
     this.sql.run(
-      'UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ?, only_owners_merge = ? WHERE id = ?',
+      'UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ?, only_owners_merge = ?, required_checks = ? WHERE id = ?',
       rules.requiredApprovals,
       rules.requireChecks ? 1 : 0,
       rules.dismissStaleApprovals ? 1 : 0,
       rules.impactBps,
       rules.impactApprover,
       rules.onlyOwnersMerge ? 1 : 0,
+      JSON.stringify(rules.requiredChecks),
       id,
     );
   }
+}
+
+function parsed<T extends { requiredChecks: string }>(
+  row: T,
+): Omit<T, 'requiredChecks'> & { requiredChecks: string[] } {
+  return { ...row, requiredChecks: JSON.parse(row.requiredChecks) as string[] };
 }

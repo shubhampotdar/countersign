@@ -4,18 +4,20 @@
  * in `diff_summaries`, so lists of change requests and versions do not have
  * to parse every file to say what changed.
  */
-import type { Anchor, AnyDiff, FileKind } from '../../engine';
+import type { Anchor, FileKind } from '../../engine';
 import { DOCX_KINDS, kindCounts, XLSX_KINDS } from '../../shared/kinds';
 import { HttpError } from '../errors';
 import type { DiffSummary } from '../../shared/api/records';
 import type { KindExample } from '../../shared/api/workspaces';
+import type { DiffCountsWithItems } from '../work/tasks/comparing';
 import type { WorkflowCore } from './core';
 
 /**
  * Version of the stored diff summaries. Change it when the diff engine starts
  * counting differently, so summaries stored by the old engine are ignored.
  */
-const DIFF_SUMMARY_VERSION = 'diff-3';
+// diff-4: counts carry `items` and `changes`
+const DIFF_SUMMARY_VERSION = 'diff-4';
 
 /** When picking an example change request for a kind of change: open ones first... */
 const OPEN_EXAMPLE_BONUS = 100;
@@ -24,7 +26,8 @@ const FOCUSED_EXAMPLE_WEIGHT = 50;
 
 /** Two versions compared: what changed, in counts and one line, and the whole diff as JSON. */
 export interface Comparison {
-  counts: AnyDiff['counts'];
+  /** the engine's counts, with `items` and `changes` */
+  counts: DiffCountsWithItems;
   summary: string;
   /** the engine's diff, as JSON to send on as it is */
   json: Uint8Array;

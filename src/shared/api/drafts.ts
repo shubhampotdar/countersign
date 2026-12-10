@@ -3,7 +3,7 @@
  * browser), closing a draft, and opening a change request from it.
  */
 import { z } from 'zod';
-import { IdParam, Ok, UserId } from './common';
+import { Id, IdParam, NextCursor, Ok, page, PageQuery, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess } from './members';
 import { CellAddress, DiffCounts, ParagraphIndex, RowNumber, SheetName } from './engine';
@@ -30,8 +30,10 @@ export const DraftPageData = z.object({
   draft: DraftRecord,
   file: FileRecord,
   workspace: WorkspaceRecord,
-  /** the draft's versions, newest first */
+  /** the draft's versions, newest first: the first page (`EMBEDDED_PAGE_SIZE`) */
   versions: z.array(VersionView),
+  /** the rest: `GET /drafts/:id/versions?cursor=` */
+  versionsNextCursor: NextCursor,
   base: VersionView,
   head: VersionView,
   cr: ChangeRequestRecord.nullable(),
@@ -87,6 +89,21 @@ export const getDraft = endpoint({
   response: DraftPageData,
 });
 
+export const listDraftVersions = endpoint({
+  method: 'GET',
+  path: '/drafts/:id/versions',
+  summary: "A draft's versions, a page at a time, newest first",
+  access: 'user',
+  params: DraftParams,
+  query: PageQuery,
+  response: page(VersionView),
+});
+
+/**
+ * Adding a version names the draft's newest version when the person started
+ * (`headVersionId`). If another version arrived since, the answer is 409 and
+ * nothing is saved, so one person's work never silently replaces another's.
+ */
 export const uploadDraftVersion = endpoint({
   method: 'POST',
   path: '/drafts/:id/versions',
@@ -94,7 +111,7 @@ export const uploadDraftVersion = endpoint({
   access: 'user',
   params: DraftParams,
   files: ['file'],
-  body: z.strictObject({ message: Message }),
+  body: z.strictObject({ message: Message, headVersionId: IdParam }),
   response: VersionView,
 });
 
@@ -104,7 +121,11 @@ export const editWorkbookDraft = endpoint({
   summary: "Save edits to a workbook draft's latest version as a new version",
   access: 'user',
   params: DraftParams,
-  body: z.strictObject({ edits: z.array(CellEdit).max(MAX_EDITS).default([]), message: Message }),
+  body: z.strictObject({
+    edits: z.array(CellEdit).max(MAX_EDITS).default([]),
+    message: Message,
+    headVersionId: Id,
+  }),
   response: VersionView,
 });
 
@@ -117,6 +138,7 @@ export const editDocumentDraft = endpoint({
   body: z.strictObject({
     blocks: z.array(ParagraphEdit).max(MAX_EDITS).default([]),
     message: Message,
+    headVersionId: Id,
   }),
   response: VersionView,
 });

@@ -44,6 +44,17 @@ export const EvidenceStructuralChange = z.object({
 });
 export type EvidenceStructuralChange = z.infer<typeof EvidenceStructuralChange>;
 
+/** A change to something besides cells and paragraphs: a defined name, a note, a rule, a header. */
+export const EvidenceItemChange = z.object({
+  kind: z.string(),
+  label: z.string(),
+  change: z.enum(['added', 'removed', 'changed']),
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+  sheet: z.string().nullable(),
+});
+export type EvidenceItemChange = z.infer<typeof EvidenceItemChange>;
+
 export const EvidenceParagraphChange = z.object({
   change: z.string(),
   section: z.string().nullable(),
@@ -54,6 +65,23 @@ export type EvidenceParagraphChange = z.infer<typeof EvidenceParagraphChange>;
 
 const Person = EvidencePerson.nullable();
 const VersionRef = EvidenceVersionRef.nullable();
+
+/**
+ * The instance's Ed25519 signature over the pack's canonical JSON (RFC 8785)
+ * without this field (D17). `countersign verify-evidence` checks it offline;
+ * the instance's public key is in `GET /instance` as `evidenceKey`.
+ */
+export const EvidenceSignature = z.object({
+  algorithm: z.literal('Ed25519'),
+  canonicalization: z.string(),
+  /** `sha256:` and the hex SHA-256 of the public key's DER encoding */
+  keyId: z.string(),
+  /** PEM */
+  publicKey: z.string(),
+  /** base64 */
+  value: z.string(),
+});
+export type EvidenceSignature = z.infer<typeof EvidenceSignature>;
 
 export const EvidencePack = z.object({
   format: z.string(),
@@ -92,6 +120,15 @@ export const EvidencePack = z.object({
     structural: z.array(EvidenceStructuralChange).optional(),
     /** documents */
     paragraphs: z.array(EvidenceParagraphChange).optional(),
+    /** defined names, notes, rules, sheet order and visibility; headers, footers and notes */
+    items: z.array(EvidenceItemChange),
+    /**
+     * what the comparison did not cover, one sentence each: what was reviewed
+     * is no more than this pack says
+     */
+    notices: z.array(z.string()),
+    /** cells whose formulas could not be recalculated, so their values may be out of date */
+    notRecalculated: z.array(z.string()),
   }),
   keyOutputImpact: z
     .object({
@@ -158,6 +195,8 @@ export const EvidencePack = z.object({
   ),
   conflicts: z.array(
     z.object({
+      /** the engine's kind: cell, row-replace, paragraph-replace, item, … */
+      kind: z.string(),
       location: z.string(),
       label: z.string().nullable(),
       problem: z.string(),
@@ -183,6 +222,7 @@ export const EvidencePack = z.object({
     .nullable(),
   comments: z.object({ threads: z.number().int(), resolved: z.number().int() }),
   auditTrail: z.array(z.object({ at: Timestamp, by: Person, event: z.string(), data: EventData })),
+  signature: EvidenceSignature,
 });
 export type EvidencePack = z.infer<typeof EvidencePack>;
 

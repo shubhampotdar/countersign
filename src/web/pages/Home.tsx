@@ -2,9 +2,11 @@
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeftRight, ArrowRight, Briefcase, FileStack, GitPullRequest } from 'lucide-react';
-import type { Bootstrap, KindExample } from '../../shared/api/workspaces';
+import { listWorkspaces, type Bootstrap, type KindExample } from '../../shared/api/workspaces';
 import { APP_NAME, APP_TAGLINE, T } from '../../shared/glossary';
 import { DOCX_KINDS, XLSX_KINDS, type KindDef } from '../../shared/kinds';
+import { useRest } from '../api/useRest';
+import { MoreButton } from '../components/MoreButton';
 import { PageState } from '../components/states';
 import { useCrumbs } from '../crumbs';
 import { capitalize } from '../format';
@@ -14,6 +16,11 @@ import { NewWorkspaceButton } from './NewWorkspace';
 export function HomePage(): ReactElement {
   useCrumbs([]);
   const { boot, bootError, refreshBoot } = useSession();
+  const workspaces = useRest(
+    listWorkspaces,
+    {},
+    boot ? { items: boot.workspaces, nextCursor: boot.workspacesNextCursor } : null,
+  );
   if (!boot) return <PageState error={bootError} onRetry={refreshBoot} />;
   return (
     <div className="page">
@@ -41,7 +48,7 @@ export function HomePage(): ReactElement {
         <ArrowRight size={18} color="var(--brand-2)" />
       </Link>
       <div className="col" style={{ gap: 14 }}>
-        {boot.workspaces.map((w) => (
+        {(workspaces.items ?? []).map((w) => (
           <Link key={w.id} to={`/w/${w.id}`} className="card ws-card" data-testid="workspace-card">
             <div className="row" style={{ alignItems: 'flex-start' }}>
               <span className="file-ic" style={{ background: 'var(--brand)' }}>
@@ -62,6 +69,7 @@ export function HomePage(): ReactElement {
             </div>
           </Link>
         ))}
+        <MoreButton more={workspaces.more} busy={workspaces.loadingMore} error={workspaces.error} />
       </div>
       {boot.examples.length > 0 ? <KindExamples boot={boot} /> : null}
       <div className="card mt">

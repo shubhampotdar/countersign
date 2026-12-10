@@ -40,6 +40,10 @@ export class Drafts {
     );
   }
 
+  countOfFile(fileId: number): number {
+    return this.sql.scalar('SELECT COUNT(*) AS n FROM drafts WHERE file_id = ?', fileId);
+  }
+
   countActive(fileId: number): number {
     return this.sql.scalar(
       "SELECT COUNT(*) AS n FROM drafts WHERE file_id = ? AND status = 'active'",

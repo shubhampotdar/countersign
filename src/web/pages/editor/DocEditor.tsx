@@ -10,6 +10,7 @@ import { useAction } from '../../api/hooks';
 import { DocView } from '../../components/doc-diff/DocView';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
+import { DraftMoved, useDraftHead } from './DraftMoved';
 import { EditorHeader } from './EditorHeader';
 
 export function DocEditor({
@@ -40,15 +41,21 @@ export function DocEditor({
       return next;
     });
   const { busy, run } = useAction();
+  const head = useDraftHead(draft);
   const save = (): Promise<boolean> =>
     run(async () => {
       await call(editDocumentDraft, {
         params: { id: draft.draft.id },
-        body: { blocks: [...edits.entries()].map(([index, text]) => ({ index, text })), message },
+        body: {
+          blocks: [...edits.entries()].map(([index, text]) => ({ index, text })),
+          message,
+          // what was edited: if another version arrived since, the server refuses (409)
+          headVersionId: head.headVersionId,
+        },
       });
       toast('ok', 'Saved as a new draft version');
       navigate(`/d/${draft.draft.id}`);
-    });
+    }, head.moved);
   return (
     <div className="page wide">
       <EditorHeader
@@ -67,6 +74,7 @@ export function DocEditor({
           <Save size={15} /> Save {edits.size ? plural(edits.size, 'paragraph') : ''} as new version
         </button>
       </EditorHeader>
+      <DraftMoved draftId={draft.draft.id} newer={head.newer} />
       <div className="doc-layout" style={{ height: 'calc(100vh - 200px)' }}>
         <div className="pane">
           <DocView model={model} onSelect={setSelected} selected={selected} edited={edits} />

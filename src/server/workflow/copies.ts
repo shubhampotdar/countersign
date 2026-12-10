@@ -5,10 +5,13 @@
  * exactly which version it started from; without one, the closest version by
  * content is offered as a stated guess.
  */
+import { stillAllowed } from '../work/request-context';
 import type { Stamp } from '../../engine';
 import { HttpError } from '../errors';
 import type { PlacedCopy } from '../../shared/api/files';
-import { BLOB_HASH } from '../blobs/blob-store';
+import { COPY_TOKEN_MINUTES } from '../../shared/api/files';
+import { newSecret } from '../auth/secrets';
+import { hashToken } from '../db/tables/placed-copies';
 import type { DraftRow } from '../db/tables/drafts';
 import type { VersionRow } from '../db/tables/versions';
 import type { WorkflowCore } from './core';
@@ -54,14 +57,15 @@ export async function stampedDownload(
 
 /**
  * Work out which version a returned copy was based on: exactly, from its
- * stamp, or as a stated guess from content. The upload is stored by content
- * hash so it can be opened as a draft next.
+ * stamp, or as a stated guess from content. The upload is stored, and a
+ * token for it handed out, so this person can open it as a draft next.
  */
 export async function placeCopy(
   core: WorkflowCore,
   fileId: number,
   content: Content,
   originalName: string,
+  actor: string,
 ): Promise<PlacedCopy> {
   const { db, records } = core;
   const file = records.file(fileId);
@@ -73,7 +77,7 @@ export async function placeCopy(
     file: { path: staged.path, sha256: staged.sha256 },
     secret: db.instanceKeys.get('stamp-hmac'),
   });
-  const token = await core.blobs.adopt(staged);
+  const blob = await core.blobs.adopt(staged);
   const stamp = reading?.stamp;
   let match: Match | null = null;
   if (stamp) {
@@ -93,7 +97,7 @@ export async function placeCopy(
     }
     const closest = await core.results.of('closest', {
       kind: file.kind,
-      blob: token,
+      blob,
       candidates: versions.map((version) => version.blob),
     });
     const best = closest && { version: versions[closest.index], similarity: closest.similarity };
@@ -105,11 +109,19 @@ export async function placeCopy(
   }
   if (!match) throw new HttpError('invalid_request', 'This file has no versions to compare with.');
   const v = match.version;
-  const diff = await core.results.of('diff', { kind: file.kind, a: v.blob, b: token });
+  const diff = await core.results.of('diff', { kind: file.kind, a: v.blob, b: blob });
   const draft = v.draftId ? records.draft(v.draftId) : null;
   let suggestion: PlacedCopy['suggestion'] = 'new-draft';
   if (draft) suggestion = draft.status === 'active' ? 'add-to-draft' : 'new-draft-from-base';
   const main = records.version(file.mainVersionId);
+  // not the content hash, which versions, evidence and stamps show: random, kept only hashed
+  const token = newSecret();
+  stillAllowed();
+  db.placedCopies.add(
+    hashToken(token),
+    { userId: actor, fileId, blob },
+    Date.now() + COPY_TOKEN_MINUTES * 60_000,
+  );
   return {
     token,
     how: match.how,
@@ -163,14 +175,46 @@ export async function draftFromCopy(
   originalName: string,
   actor: string,
 ): Promise<{ draft: DraftRow; version: VersionRow }> {
+  const { db, records, blobs } = core;
+  const file = records.file(fileId);
+  // one answer for every token that does not work, whatever the reason
+  const tokenHash = hashToken(token);
+  const blob = db.placedCopies.use(tokenHash, actor, fileId, Date.now());
+  if (!blob || !(await blobs.has(blob)))
+    // one answer for every bad token: used, expired or never issued
+    throw new HttpError('conflict', 'Upload the copy again.', { reason: 'copy_expired' });
+  try {
+    return await draftFromPlaced(
+      core,
+      file.id,
+      blob,
+      versionId,
+      name,
+      message,
+      originalName,
+      actor,
+    );
+  } catch (e) {
+    // nothing was made from it: it may be tried again
+    db.placedCopies.unuse(tokenHash);
+    throw e;
+  }
+}
+
+async function draftFromPlaced(
+  core: WorkflowCore,
+  fileId: number,
+  blob: string,
+  versionId: number,
+  name: string,
+  message: string,
+  originalName: string,
+  actor: string,
+): Promise<{ draft: DraftRow; version: VersionRow }> {
   const { records, blobs } = core;
   const file = records.file(fileId);
-  if (!BLOB_HASH.test(token) || !(await blobs.has(token)))
-    throw new HttpError('invalid_request', 'Upload the copy again.');
   const v = records.versionOf(fileId, versionId);
-  // the token names a stored file; it must be one of this file's kind
-  await core.engine.run('validate', { kind: file.kind, blob: token });
-  const stored = { blob: token, size: await blobs.size(token) };
+  const stored = { blob, size: await blobs.size(blob) };
   const sourceDraft = v.draftId ? records.draft(v.draftId) : null;
   let draftId: number;
   if (sourceDraft?.status === 'active') {
@@ -186,7 +230,8 @@ export async function draftFromCopy(
     message || `Returned copy of ${records.versionLabel(v)}`,
     actor,
     'upload',
-    originalName,
+    records.draft(draftId).headVersionId,
+    { originalName },
   );
   records.event(
     'draft.from_copy',

@@ -76,6 +76,14 @@ export class Users {
   }
 
   /** `email` lower-cased, as every address is stored. */
+  /** Someone's email address; null for a person without an account. */
+  emailOf(id: string): string | null {
+    return (
+      this.sql.get<{ email: string | null }>('SELECT email FROM users WHERE id = ?', id)?.email ??
+      null
+    );
+  }
+
   byEmail(email: string): AccountRow | undefined {
     return this.sql.get<AccountRow>(`SELECT ${ACCOUNT} FROM users WHERE email = ?`, email);
   }

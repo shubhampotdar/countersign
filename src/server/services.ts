@@ -61,6 +61,7 @@ type OpenConfig = Pick<
   | 'workers'
   | 'taskTimeoutMs'
   | 'taskQueue'
+  | 'tasksPerPerson'
   | 'cacheBytes'
   | 'modelCacheBytes'
   | 'workerHeapMb'
@@ -86,6 +87,7 @@ export function openEngine(config: OpenConfig, log: Logger, inline = false): Eng
       heapMb: config.workerHeapMb,
       taskTimeoutMs: config.taskTimeoutMs,
       taskQueue: config.taskQueue,
+      tasksPerPerson: config.tasksPerPerson,
     },
     log,
   );

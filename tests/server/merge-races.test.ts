@@ -47,7 +47,11 @@ it('lets one of two simultaneous merges into a file through, and refuses the oth
   const refused = outcomes.filter((o) => o.status === 'rejected');
   expect(merged).toHaveLength(1);
   expect(refused).toHaveLength(1);
-  expect(refused[0].reason).toMatchObject({ code: 'conflict', status: 409 });
+  expect(refused[0].reason).toMatchObject({
+    code: 'conflict',
+    status: 409,
+    extra: { reason: 'main_moved' },
+  });
   expect(String(refused[0].reason.message)).toMatch(/Main has changed/);
 
   // Main moved once, from the version both drafts started on

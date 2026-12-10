@@ -86,6 +86,16 @@ export class Versions {
     );
   }
 
+  /** A page of a draft's versions, newest first: `limit` below number `below`. */
+  draftPage(draftId: number, below: number, limit: number): VersionRow[] {
+    return this.rows.all(
+      'SELECT * FROM versions WHERE draft_id = ? AND number < ? ORDER BY number DESC LIMIT ?',
+      draftId,
+      below,
+      limit,
+    );
+  }
+
   mainOf(fileId: number): VersionRow[] {
     return this.rows.all(
       'SELECT * FROM versions WHERE file_id = ? AND draft_id IS NULL ORDER BY number DESC',
@@ -105,6 +115,13 @@ export class Versions {
   allOf(fileId: number): VersionRow[] {
     return this.rows.all(
       'SELECT * FROM versions WHERE file_id = ? ORDER BY draft_id IS NOT NULL, number DESC',
+      fileId,
+    );
+  }
+
+  countOnMain(fileId: number): number {
+    return this.sql.scalar(
+      'SELECT COUNT(*) AS n FROM versions WHERE file_id = ? AND draft_id IS NULL',
       fileId,
     );
   }
