@@ -3,43 +3,70 @@
  * into them) and files (each with a line of Main versions), and the checks
  * every uploaded file goes through before it is stored.
  */
-import { engineFor, type FileKind, kindFromName } from '../../engine';
+import { Readable } from 'node:stream';
+import type { FileKind } from '../../engine';
 import type { WorkspaceRole } from '../../shared/api/members';
 import type { WorkspaceSettingsBody } from '../../shared/api/workspaces';
 import { WORKSPACE_ACTIONS } from '../auth/policy';
-import { HttpError, unreadableFile } from '../errors';
+import type { StagedFile } from '../blobs/blob-store';
+import { HttpError } from '../errors';
+import { kindFromName } from '../file-kinds';
 import type { FileRow } from '../db/tables/files';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import type { WorkflowCore } from './core';
 
 export const UNSUPPORTED_TYPE = 'Only .xlsx workbooks and .docx documents are supported.';
 
-/** A file the engine failed on without saying why. */
-export const UNREADABLE =
-  'This file could not be read. It may be damaged: open it in Office, save it again and upload the saved copy.';
+/** New file content: bytes (scripts, tests), or an upload the route has staged already (D3). */
+export type Content = Buffer | StagedFile;
+
+/** Content stored and known to be readable. */
+export interface StoredContent {
+  blob: string;
+  size: number;
+}
+
+/** Refuse a file whose name says it is not of `kind`. */
+export function checkName(kind: FileKind, name: string): void {
+  const uploaded = kindFromName(name);
+  if (!uploaded) throw new HttpError('invalid_request', UNSUPPORTED_TYPE);
+  if (uploaded !== kind) {
+    const expected = kind === 'xlsx' ? 'workbook (.xlsx)' : 'document (.docx)';
+    throw new HttpError(
+      'invalid_request',
+      `This file is a ${expected}; you uploaded a .${name.split('.').pop()} file.`,
+    );
+  }
+}
+
+/** Content in the staging folder, written there first when it arrived as bytes. */
+export function stage(core: WorkflowCore, content: Content): Promise<StagedFile> {
+  return Buffer.isBuffer(content)
+    ? core.blobs.stage(Readable.from([content]))
+    : Promise.resolve(content);
+}
 
 /**
  * Refuse anything that is not a readable file of `kind`: a different type
  * (judged by the name when there is one), an old binary Office file, a
- * password-protected file, or one the engine cannot parse.
+ * password-protected file, or one the engine cannot parse. A readable file is
+ * stored; a refused one never reaches the store.
  */
-export async function validateUpload(kind: FileKind, buf: Buffer, name?: string): Promise<void> {
-  if (name) {
-    const uploaded = kindFromName(name);
-    if (!uploaded) throw new HttpError('invalid_request', UNSUPPORTED_TYPE);
-    if (uploaded !== kind) {
-      const expected = kind === 'xlsx' ? 'workbook (.xlsx)' : 'document (.docx)';
-      throw new HttpError(
-        'invalid_request',
-        `This file is a ${expected}; you uploaded a .${name.split('.').pop()} file.`,
-      );
-    }
-  }
+export async function storeContent(
+  core: WorkflowCore,
+  kind: FileKind,
+  content: Content,
+  name?: string,
+): Promise<StoredContent> {
+  if (name) checkName(kind, name);
+  const staged = await stage(core, content);
   try {
-    await engineFor(kind).parse(buf);
+    await core.engine.run('validate', { kind, file: { path: staged.path, sha256: staged.sha256 } });
   } catch (e) {
-    throw unreadableFile(e, UNREADABLE);
+    await core.blobs.deleteStaged(staged.path);
+    throw e;
   }
+  return { blob: await core.blobs.adopt(staged), size: staged.size };
 }
 
 export function createWorkspace(
@@ -83,12 +110,19 @@ export function mustReview(
   userId: string,
   field: string,
 ): void {
-  const user = core.records.user(userId);
   const role = core.db.members.roleOf(workspaceId, userId);
-  if (!role || !WORKSPACE_ACTIONS.review.includes(role))
+  // anyone outside the workspace gets one answer, whether or not the account exists, so it
+  // cannot be used to learn which ids the instance has
+  if (!role)
     throw new HttpError(
       'invalid_request',
-      `${user.name} cannot review in this workspace: only its owners, editors and reviewers can.`,
+      'That person is not a member of this workspace. Invite them first, as an owner, editor or reviewer.',
+      { fields: [{ path: field, message: 'is not a member of this workspace' }] },
+    );
+  if (!WORKSPACE_ACTIONS.review.includes(role))
+    throw new HttpError(
+      'invalid_request',
+      `${core.records.user(userId).name} cannot review in this workspace: only its owners, editors and reviewers can.`,
       { fields: [{ path: field, message: 'cannot review in this workspace' }] },
     );
 }
@@ -125,18 +159,17 @@ export async function addFile(
   core: WorkflowCore,
   workspaceId: number,
   name: string,
-  buf: Buffer,
+  content: Content,
   actor: string,
   message = 'First version',
 ): Promise<FileRow> {
-  const { db, records, blobs } = core;
+  const { db, records } = core;
   records.workspace(workspaceId);
   const kind = kindFromName(name);
   if (!kind) throw new HttpError('invalid_request', UNSUPPORTED_TYPE);
-  await validateUpload(kind, buf);
   if (db.files.nameTaken(workspaceId, name))
     throw new HttpError('conflict', 'A file with this name already exists in the workspace.');
-  const blob = await blobs.put(buf);
+  const { blob, size } = await storeContent(core, kind, content);
   return db.tx(() => {
     const fileId = db.files.insert({ workspaceId, name, kind, createdBy: actor });
     const versionId = db.versions.insert({
@@ -144,7 +177,7 @@ export async function addFile(
       draftId: null,
       number: 1,
       blob,
-      size: buf.length,
+      size,
       message,
       authorId: actor,
       source: 'initial',

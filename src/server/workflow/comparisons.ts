@@ -1,10 +1,10 @@
 /**
- * Comparing two versions of a file. The full diff is computed by the file's
- * engine and kept in memory; its counts and one-line summary are also stored
+ * Comparing two versions of a file. The full diff is computed by an engine
+ * task and kept, as JSON, with the results; its counts and one-line summary are also stored
  * in `diff_summaries`, so lists of change requests and versions do not have
  * to parse every file to say what changed.
  */
-import { type Anchor, type AnyDiff, engineFor, type FileKind } from '../../engine';
+import type { Anchor, AnyDiff, FileKind } from '../../engine';
 import { DOCX_KINDS, kindCounts, XLSX_KINDS } from '../../shared/kinds';
 import { HttpError } from '../errors';
 import type { DiffSummary } from '../../shared/api/records';
@@ -22,30 +22,36 @@ const OPEN_EXAMPLE_BONUS = 100;
 /** ...then the one with the fewest kinds of change in it, the most focused example. */
 const FOCUSED_EXAMPLE_WEIGHT = 50;
 
-/** The engine's diff of two versions of the same file. */
+/** Two versions compared: what changed, in counts and one line, and the whole diff as JSON. */
+export interface Comparison {
+  counts: AnyDiff['counts'];
+  summary: string;
+  /** the engine's diff, as JSON to send on as it is */
+  json: Uint8Array;
+}
+
+/** The diff of two versions of the same file. */
 export async function compareVersions(
   core: WorkflowCore,
   fromId: number,
   toId: number,
-): Promise<AnyDiff> {
-  const { db, records, models } = core;
+): Promise<Comparison> {
+  const { db, records } = core;
   const a = records.version(fromId);
   const b = records.version(toId);
   if (a.fileId !== b.fileId)
     throw new HttpError('invalid_request', 'Versions belong to different files.');
   const kind = records.file(a.fileId).kind;
-  const [before, after] = await Promise.all([models.get(kind, a.blob), models.get(kind, b.blob)]);
-  return models.memoize(`diff:${a.blob}:${b.blob}`, () => {
-    const diff = engineFor(kind).diff(before, after);
+  const found = await core.results.of('diff', { kind, a: a.blob, b: b.blob });
+  if (!db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION))
     db.diffSummaries.put({
       aBlob: a.blob,
       bBlob: b.blob,
       engine: DIFF_SUMMARY_VERSION,
-      counts: JSON.stringify(diff.counts),
-      summary: diff.summary,
+      counts: JSON.stringify(found.counts),
+      summary: found.summary,
     });
-    return diff;
-  });
+  return found;
 }
 
 /** Counts and summary of what changed between two versions; read from the database when known. */
@@ -61,8 +67,8 @@ export async function diffSummary(
   if (a.blob === b.blob) return { kind, counts: null, summary: 'No changes yet' };
   const stored = db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION);
   if (stored) return { kind, counts: JSON.parse(stored.counts), summary: stored.summary };
-  const diff = await compareVersions(core, fromId, toId);
-  return { kind, counts: { ...diff.counts }, summary: diff.summary };
+  const found = await compareVersions(core, fromId, toId);
+  return { kind, counts: { ...found.counts }, summary: found.summary };
 }
 
 /** Follow a comment's anchor from the version it was written on to a later one. */
@@ -74,13 +80,10 @@ export async function mapAnchorToVersion(
   anchor: Anchor,
 ): Promise<Anchor | null> {
   if (fromVersionId === toVersionId) return anchor;
-  const { records, models } = core;
-  const a = records.version(fromVersionId);
-  const b = records.version(toVersionId);
-  const [from, to] = await Promise.all([models.get(kind, a.blob), models.get(kind, b.blob)]);
-  return models.memoize(`anchor:${a.blob}:${b.blob}:${JSON.stringify(anchor)}`, () =>
-    engineFor(kind).mapAnchor(from, to, anchor),
-  );
+  const { records } = core;
+  const a = records.version(fromVersionId).blob;
+  const b = records.version(toVersionId).blob;
+  return core.results.of('mapAnchor', { kind, a, b, anchor });
 }
 
 /**

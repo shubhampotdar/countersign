@@ -1,0 +1,174 @@
+/**
+ * Tasks on whole files: checking an upload can be read, a stored file's model
+ * for the browser, stamped downloads and returned copies, comparing two
+ * uploads, edits made in the browser, and Word redlines.
+ */
+import {
+  applyEditsDetailed,
+  applyParagraphEdits,
+  type CellEdit,
+  contentSimilarity,
+  engineFor,
+  type FileKind,
+  type ParagraphEdit,
+  readStamp,
+  redlineDocx,
+  type Stamp,
+  stampPackage,
+  type StampReading,
+} from '../../../engine';
+import { readFile } from 'node:fs/promises';
+import { jsonBytes, Refused, refusingWith, type WorkContext } from './context';
+
+/** A file the engine failed on without saying why. */
+export const UNREADABLE =
+  'This file could not be read. It may be damaged: open it in Office, save it again and upload the saved copy.';
+
+/** An upload waiting in the staging folder, named by the hash it will be stored under. */
+export interface StagedFile {
+  path: string;
+  sha256: string;
+}
+
+/** Refuse a staged upload the engine cannot read; its model is kept for what comes next. */
+export async function validate(
+  ctx: WorkContext,
+  args: { kind: FileKind } & ({ file: StagedFile } | { blob: string }),
+): Promise<void> {
+  await refusingWith(UNREADABLE, () =>
+    'blob' in args
+      ? ctx.models.model(args.kind, args.blob)
+      : ctx.models.staged(args.kind, args.file.path, args.file.sha256),
+  );
+}
+
+/** A stored file's model, as JSON for the browser. */
+export async function modelJson(
+  ctx: WorkContext,
+  args: { kind: FileKind; blob: string },
+): Promise<Uint8Array> {
+  return jsonBytes(await ctx.models.model(args.kind, args.blob));
+}
+
+/** A stored file's bytes, stamped with the version they came from. */
+export async function stamp(
+  ctx: WorkContext,
+  args: { blob: string; stamp: Stamp; secret: string },
+): Promise<Uint8Array> {
+  const bytes = await ctx.blobs.get(args.blob);
+  return stampPackage(bytes, args.stamp, { secret: args.secret, limits: ctx.limits });
+}
+
+/** A returned copy's stamp, after checking the copy can be read. */
+export async function readCopy(
+  ctx: WorkContext,
+  args: { kind: FileKind; file: StagedFile; secret: string },
+): Promise<StampReading | null> {
+  await validate(ctx, args);
+  return readStamp(await readFile(args.file.path), { secret: args.secret, limits: ctx.limits });
+}
+
+/** Two versions closer than this in similarity count as a tie; the first wins. */
+const SIMILARITY_TIE = 1e-9;
+
+/** Which of `candidates` the stored file `blob` is most like, by content. */
+export async function closest(
+  ctx: WorkContext,
+  args: { kind: FileKind; blob: string; candidates: string[] },
+): Promise<{ index: number; similarity: number } | null> {
+  const upload = await ctx.models.model(args.kind, args.blob);
+  let best: { index: number; similarity: number } | null = null;
+  for (const [index, candidate] of args.candidates.entries()) {
+    const similarity = contentSimilarity(await ctx.models.model(args.kind, candidate), upload);
+    if (!best || similarity > best.similarity + SIMILARITY_TIE) best = { index, similarity };
+  }
+  return best;
+}
+
+/** Two uploads compared without storing them; a refusal names the file. */
+export async function compareUploads(
+  ctx: WorkContext,
+  args: {
+    kind: FileKind;
+    a: StagedFile & { name: string };
+    b: StagedFile & { name: string };
+  },
+): Promise<{ diff: Uint8Array; before: Uint8Array; after: Uint8Array }> {
+  const read = (file: StagedFile & { name: string }) =>
+    refusingWith(UNREADABLE, () => ctx.models.staged(args.kind, file.path, file.sha256)).catch(
+      (e: unknown) => {
+        if (!(e instanceof Refused)) throw e;
+        throw new Refused({ ...e.info, message: `“${file.name}”: ${e.info.message}` });
+      },
+    );
+  const before = await read(args.a);
+  const after = await read(args.b);
+  const diff = engineFor(args.kind).diff(before, after);
+  return { diff: jsonBytes(diff), before: jsonBytes(before), after: jsonBytes(after) };
+}
+
+/** A file written by a task and stored, ready to become a version. */
+export interface WrittenFile {
+  blob: string;
+  size: number;
+  writer: 'patch' | 'rebuild' | 'upload';
+  notices: string[];
+}
+
+/** Store bytes a writer made, keeping their model, which also checks them. */
+async function storeWritten(
+  ctx: WorkContext,
+  kind: FileKind,
+  bytes: Buffer,
+): Promise<{ blob: string; size: number }> {
+  const blob = await ctx.blobs.put(bytes);
+  await ctx.models.model(kind, blob);
+  return { blob, size: bytes.length };
+}
+
+/** Cell edits made in the browser, written into the workbook as a new file. */
+export async function editCells(
+  ctx: WorkContext,
+  args: { blob: string; edits: CellEdit[] },
+): Promise<WrittenFile> {
+  const source = await ctx.blobs.get(args.blob);
+  const out = await refusingWith('The edits could not be applied to the workbook.', () =>
+    applyEditsDetailed(source, args.edits, { limits: ctx.limits }),
+  );
+  return {
+    ...(await storeWritten(ctx, 'xlsx', out.buffer)),
+    writer: out.writer,
+    notices: out.notices,
+  };
+}
+
+/** Paragraph edits made in the browser, written into the document as a new file. */
+export async function editParagraphs(
+  ctx: WorkContext,
+  args: { blob: string; blocks: ParagraphEdit[] },
+): Promise<WrittenFile> {
+  const source = await ctx.blobs.get(args.blob);
+  const out = await refusingWith('The edits could not be applied to the document.', () =>
+    applyParagraphEdits(source, args.blocks, { limits: ctx.limits }),
+  );
+  return { ...(await storeWritten(ctx, 'docx', out)), writer: 'upload', notices: [] };
+}
+
+/** A Word redline (tracked changes) from one stored document to another. */
+export async function redline(
+  ctx: WorkContext,
+  args: { base: string; head: string; author: string; date: string },
+): Promise<Uint8Array> {
+  const [base, head] = await Promise.all([ctx.blobs.get(args.base), ctx.blobs.get(args.head)]);
+  return redlineDocx(base, head, args.author, new Date(args.date), { limits: ctx.limits });
+}
+
+/** What a stored file is made of, for checking what a request points at: sheets, or paragraphs. */
+export async function outline(
+  ctx: WorkContext,
+  args: { kind: FileKind; blob: string },
+): Promise<{ sheets: string[]; paragraphs: number }> {
+  const model = await ctx.models.model(args.kind, args.blob);
+  if ('sheets' in model) return { sheets: model.sheets.map((s) => s.name), paragraphs: 0 };
+  return { sheets: [], paragraphs: model.blocks.length };
+}

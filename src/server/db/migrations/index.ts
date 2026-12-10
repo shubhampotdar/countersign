@@ -4,5 +4,6 @@ import { initial } from './001-initial';
 import { identity } from './002-identity';
 import { instanceKeys } from './003-instance-keys';
 import { audit } from './004-audit';
+import { indexes } from './005-indexes';
 
-export const MIGRATIONS: readonly Migration[] = [initial, identity, instanceKeys, audit];
+export const MIGRATIONS: readonly Migration[] = [initial, identity, instanceKeys, audit, indexes];

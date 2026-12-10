@@ -13,6 +13,7 @@ import { createApp } from './app';
 import { appOrigin, type Config, ConfigError, loadConfig, unknownSettings } from './config';
 import { DatabaseVersionError, MigrationError } from './db/migrate';
 import { createLogger, errorFields, type Logger } from './log';
+import { startCollecting } from './blobs/collect';
 import { DatabaseKindError, openServices, type Services, startSweeping } from './services';
 
 /** Why the server cannot start, in words for the operator. */
@@ -94,10 +95,15 @@ export function databaseProblem(
 }
 
 /** The database and file store, or a StartupError when the data folder or the database cannot be used. */
-export function servicesOrFail(config: Config, log: Logger, lead = CANNOT_START): Services {
+export function servicesOrFail(
+  config: Config,
+  log: Logger,
+  lead = CANNOT_START,
+  options: { inline?: boolean } = {},
+): Services {
   dataFolderOrFail(config, lead);
   try {
-    return openServices(config, log);
+    return openServices(config, log, options);
   } catch (e) {
     if (e instanceof DatabaseKindError)
       throw new StartupError(`${lead} ${e.message}`, { cause: e });
@@ -156,14 +162,17 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
   for (const name of unknownSettings(env))
     log.warn('Ignoring an environment variable that is not a setting', { variable: name });
   const services = servicesOrFail(config, log);
-  const { wf, db, identity } = services;
-  const server = createServer(createApp({ config, services, log }));
+  const { wf, identity } = services;
+  let draining = false;
+  const server = createServer(createApp({ config, services, log, draining: () => draining }));
   const stopSweeping = startSweeping(identity, log);
+  const stopCollecting = startCollecting(services.db, services.blobs, log);
   try {
     await listen(server, config);
   } catch (e) {
     stopSweeping();
-    db.close();
+    stopCollecting();
+    await services.close();
     throw e;
   }
 
@@ -182,17 +191,34 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
     const onTerm = (): void => shutDown('SIGTERM');
     const onInt = (): void => shutDown('SIGINT');
     const onAbort = (): void => shutDown('abort');
-    /** Finish the requests in flight, then close the database. */
+    /**
+     * Stop taking requests, give those in flight COUNTERSIGN_SHUTDOWN_SECONDS to
+     * finish, close what is left, then stop the engine's workers and close the
+     * database (D24). Idle keep-alive connections close at once.
+     */
     function shutDown(signal: string): void {
       process.off('SIGTERM', onTerm);
       process.off('SIGINT', onInt);
       options.signal?.removeEventListener('abort', onAbort);
-      log.info('Shutting down', { signal });
+      draining = true;
+      log.info('Shutting down', { signal, deadlineMs: config.shutdownMs });
       stopSweeping();
+      stopCollecting();
+      const deadline = setTimeout(() => {
+        log.warn('Requests were still running at the shutdown deadline, and were cut off', {
+          setting: 'COUNTERSIGN_SHUTDOWN_SECONDS',
+        });
+        server.closeAllConnections();
+      }, config.shutdownMs);
+      deadline.unref();
       server.close(() => {
-        db.close();
-        resolve(0);
+        clearTimeout(deadline);
+        services
+          .close()
+          .catch((e: unknown) => log.error('Closing the engine failed', errorFields(e)))
+          .finally(() => resolve(0));
       });
+      server.closeIdleConnections();
     }
     process.once('SIGTERM', onTerm);
     process.once('SIGINT', onInt);

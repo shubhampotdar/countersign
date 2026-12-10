@@ -110,10 +110,22 @@ name. The audit log's own ids are `AUTOINCREMENT` too.
 **File contents** are stored by the SHA-256 of their bytes (`data/blobs/ab/cdef...`). The database
 only ever refers to a hash. This makes versions immutable by construction, de-duplicates identical
 uploads, and lets the evidence pack identify every file by a hash anyone can recompute. The
-[`BlobStore`](../src/server/blobs/blob-store.ts) interface has three methods (`put`, `get`, `has`);
+[`BlobStore`](../src/server/blobs/blob-store.ts) interface stores, reads, lists and collects them;
 [`DiskBlobStore`](../src/server/blobs/disk-blob-store.ts) keeps them in the data folder, writing each
 to a temporary file and renaming it so a reader never sees half a file, and refusing any name that is
 not a hash.
+
+**Uploads are streamed** (D3): multer hands each file's stream to a storage engine
+([`uploads.ts`](../src/server/api/uploads.ts)) that writes it to `blobs/staging/` and hashes it on
+the way, so a request never holds a whole file in memory. An engine worker reads the staged file;
+only a readable one is adopted into the store, by a rename on the same disk. Whatever a request
+stages and does not adopt is deleted before its answer is sent, or when its connection closes.
+
+**Collection** ([`collect.ts`](../src/server/blobs/collect.ts)) runs hourly: a stored file no
+version refers to is deleted once a day has passed since it was last stored (a returned copy waits
+there until its person makes a draft of it), and a staged file after an hour. Storing the same bytes
+again touches the file, and collection moves a file aside before deleting it and puts it back if it
+was touched meanwhile, so an upload racing the collector keeps its bytes.
 
 **Derived data** is kept apart from records. `diff_summaries` stores the counts and one-line summary
 of a diff per pair of blob hashes, so lists of requests and versions can say "4 formulas changed · 2
@@ -122,12 +134,12 @@ rows inserted" without parsing every file; it can be deleted at any time and is 
 ## The workflow layer
 
 [`src/server/workflow/`](../src/server/workflow) holds the rules, one concern per file, as plain
-functions of a shared core (database, blob store, record lookups, model cache, log):
+functions of a shared core (database, blob store, record lookups, engine work, results cache, log):
 
 | File                 | Concern                                                                         |
 | -------------------- | ------------------------------------------------------------------------------- |
 | `records.ts`         | Typed lookups (a missing id becomes a 404) and the event log                    |
-| `model-cache.ts`     | Parsed models, alignments, diffs and merge results, cached by content hash      |
+| `results.ts`         | Results of engine work (diffs, models as JSON, merge plans), cached by input    |
 | `files.ts`           | Workspaces, files, and the checks every upload goes through                     |
 | `drafts.ts`          | Starting drafts, adding versions (upload or browser edit), closing              |
 | `comparisons.ts`     | Diffs between versions, stored summaries, following comment anchors             |
@@ -344,16 +356,41 @@ address and the request id (`Client.requestId`). Triggers make the table refuse 
 done later can stop an event being kept. Administrators page it newest first by id and export it as
 CSV, oldest first, in batches.
 
-## Caching
+## Engine work and caching
 
-On a laptop, parsing the largest demo workbook (12 sheets, 4,622 cells) takes about 20 ms (75 ms
-the first time) and diffing two versions of it 150 to 180 ms; production models are tens of times larger, and one change
-request page needs the same three or four models, their alignment, the diff and the merge several
-times.
-[`ModelCache`](../src/server/workflow/model-cache.ts) keeps parsed models by blob hash (up to 200) and
-results such as diffs, merges and written merge files by a key that names every input (up to 300).
-Because every key is a content hash, an entry is never stale; the limits only bound memory. On start
-the server prepares every open change request in the background so the first visit is fast.
+**The request thread never runs the engine** (D12). Reading a file at the limits can take more than
+a gigabyte and many seconds, which in the thread that answers requests would stall everyone. Every
+piece of engine work is a named task ([`src/server/work/tasks/`](../src/server/work/tasks)) run by a
+pool of worker threads ([`pool.ts`](../src/server/work/pool.ts), on piscina). A task names its
+files by content hash; the worker reads them from the blob store itself, and sends back plain data.
+Models and diffs come back as JSON bytes, moved between threads rather than copied, and the API
+splices them into its answer (`RawJson` in [`route.ts`](../src/server/api/route.ts)), so the request
+thread never parses or serialises them. A lint rule refuses an engine import (other than types and
+the engine's pure modules) anywhere in `src/server` outside the tasks.
+
+Each worker's heap is capped (`resourceLimits`), at the 1,280 MB the engine's benchmarks show
+every operation fits in, plus its own model cache. A file that still needs more stops that worker
+alone: the request is refused as too large (`413`), and a new worker takes its place. So is a task
+past `COUNTERSIGN_TASK_SECONDS`, counted from when it starts, not from when it was queued. When
+more tasks wait than `COUNTERSIGN_TASK_QUEUE`, a request is answered `503` with `Retry-After`.
+A refusal from the engine (a file past a limit, a file it cannot read) crosses back as a code and a
+message in the server's words; any other failure crosses back as its type and stack frames only,
+never its message, which could quote the file. Scripts and tests run the same tasks in their own
+thread ([`inline.ts`](../src/server/work/inline.ts)), through the same structured clone.
+
+**Two caches, both bounded by bytes** (D13). Each worker keeps parsed models and merge results by
+content hash (`COUNTERSIGN_MODEL_CACHE_MB`), so a change request page that needs the same three
+models several times parses each once. The request thread keeps finished results by task and
+arguments (`COUNTERSIGN_CACHE_MB`), so a second visit asks no worker at all. Every key names its
+inputs by hash, so an entry is never stale; the budgets only bound memory, least recently used going
+first. On start the server prepares every open change request in the background.
+
+**Lists are paged by key.** Each list that grows with use (a person's workspaces, a workspace's
+files and change requests, a file's versions and drafts, a change request's timeline) has an
+endpoint taking `?limit=` and `?cursor=`; a page that embeds such a list carries its first hundred
+items and the cursor of the rest (`…NextCursor`). A cursor is the key of the last item, so a page
+costs the same however deep it is. Every query has an index (migration 5); a test records the
+queries the broadest suites make and fails on any that reads a whole table.
 
 ## Copies that leave and come back
 

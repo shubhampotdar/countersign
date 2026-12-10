@@ -8,6 +8,7 @@ import { HttpError } from '../errors';
 import type { Workflow } from '../workflow';
 import { OK, type Route, route } from './route';
 import { eventView, usersById, versionView } from './views';
+import { EMBEDDED_PAGE_SIZE, FIRST_DESCENDING, keyFrom, mapPage, pageOf } from './pages';
 import { accessTo, fileAt, inWorkspace, keyOutputAt } from './access';
 
 /** Events shown in a file's activity feed. */
@@ -15,22 +16,31 @@ const ACTIVITY_LIMIT = 40;
 
 export function fileRoutes(wf: Workflow): Route[] {
   const { db } = wf;
-  return [
-    route(api.getFile, inWorkspace('read', fileAt()), async ({ params, who, found }) => {
-      const file = wf.file(params.id);
-      const mainVersions = db.versions.mainOf(file.id);
-      const versions = [];
-      for (const [i, v] of mainVersions.entries()) {
-        const previous = mainVersions[i + 1];
+
+  /** A page of Main's versions, newest first, each with what it changed. */
+  const versionsOf = async (fileId: number, below: number, limit: number) => {
+    // one more than the page: it says there is a next page, and is the last version's previous
+    const rows = db.versions.mainPage(fileId, below, limit + 1);
+    return mapPage(
+      pageOf(rows, limit, (v) => v.number),
+      async (v, i) => {
+        const previous = rows[i + 1];
         const cr = v.changeRequestId ? wf.cr(v.changeRequestId) : null;
-        versions.push({
+        return {
           ...versionView(v),
           cr: cr && { id: cr.id, number: cr.number, title: cr.title, authorId: cr.authorId },
           // what this version changed compared with the one before it
           changes: previous ? await wf.diffSummary(previous.id, v.id) : null,
-        });
-      }
-      const drafts = db.drafts.ofFile(file.id).map((d) => {
+        };
+      },
+    );
+  };
+
+  /** A page of the file's drafts, newest first. */
+  const draftsOf = (fileId: number, before: number, limit: number) =>
+    mapPage(
+      pageOf(db.drafts.pageOfFile(fileId, before, limit + 1), limit, (d) => d.id),
+      (d) => {
         const cr = db.changeRequests.latestOfDraft(d.id);
         return {
           ...d,
@@ -39,14 +49,31 @@ export function fileRoutes(wf: Workflow): Route[] {
           versions: db.versions.countInDraft(d.id),
           cr: cr && { id: cr.id, number: cr.number, title: cr.title, status: cr.status },
         };
-      });
+      },
+    );
+
+  return [
+    route(api.listFileVersions, inWorkspace('read', fileAt()), ({ params, query }) =>
+      versionsOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+    ),
+
+    route(api.listFileDrafts, inWorkspace('read', fileAt()), ({ params, query }) =>
+      draftsOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+    ),
+
+    route(api.getFile, inWorkspace('read', fileAt()), async ({ params, who, found }) => {
+      const file = wf.file(params.id);
+      const versions = await versionsOf(file.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
+      const drafts = await draftsOf(file.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
       return {
         access: accessTo(who(), found[0]),
         file,
         workspace: wf.workspace(file.workspaceId),
         main: versionView(wf.version(file.mainVersionId)),
-        versions,
-        drafts,
+        versions: versions.items,
+        versionsNextCursor: versions.nextCursor,
+        drafts: drafts.items,
+        draftsNextCursor: drafts.nextCursor,
         activity: db.events.latestForFile(file.id, ACTIVITY_LIMIT).map(eventView),
         keyOutputs: file.kind === 'xlsx' ? await wf.outputValues(file.id, file.mainVersionId) : [],
         users: usersById(wf),
@@ -78,7 +105,7 @@ export function fileRoutes(wf: Workflow): Route[] {
     }),
 
     route(api.placeCopy, inWorkspace('contribute', fileAt()), ({ params, files: { file } }) =>
-      wf.placeCopy(params.id, file.buffer, file.name),
+      wf.placeCopy(params.id, file, file.name),
     ),
 
     route(

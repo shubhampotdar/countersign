@@ -241,6 +241,7 @@ describe('sessions', () => {
     const wrong = await laptop.call('POST', '/me/password', {
       json: { currentPassword: 'not it at all', newPassword: 'second password' },
     });
+    // 400, never 401: the web app signs out on a 401, and a mistyped password must not end the session
     expect(wrong.status).toBe(400);
     expect(error(wrong).fields).toEqual([{ path: 'currentPassword', message: 'is not right' }]);
     await ok(laptop, 'POST', '/me/password', {
@@ -301,7 +302,9 @@ const governing = (e: { group: string; method: string; path: string }): boolean 
   (e.method === 'POST' && e.path === '/workspaces') ||
   /^\/me(\/password|\/notification-preferences)?$|^\/workspaces\/:id\/(settings|rules|webhooks)|^\/admin\//.test(
     e.path,
-  );
+  ) ||
+  // key outputs decide which approvals the impact rule asks for: they are rules too
+  (e.method !== 'GET' && /^\/files\/:id\/key-outputs$|^\/key-outputs\/:id$/.test(e.path));
 
 describe('API tokens', () => {
   let read: TokenCreated;
@@ -351,6 +354,8 @@ describe('API tokens', () => {
         { email: 'x@example.com', role: 'viewer' },
       ],
       ['PATCH', settings(), { requireChecks: false }],
+      ['POST', '/files/999999/key-outputs', { sheet: 'S', r: 1, c: 1, label: 'IRR' }],
+      ['DELETE', '/key-outputs/999999', undefined],
     ] as const) {
       const reply = await as(write.secret).call(method, url, json === undefined ? {} : { json });
       expect(reply.status, `${method} ${url}`).toBe(403);

@@ -126,6 +126,8 @@ describe('the route walk', () => {
 type Need = WorkspaceRole | 'own' | 'merge';
 const NEEDS: Record<string, Need> = {
   'GET /workspaces/:id': 'viewer',
+  'GET /workspaces/:id/files': 'viewer',
+  'GET /workspaces/:id/change-requests': 'viewer',
   'GET /workspaces/:id/members': 'viewer',
   'POST /workspaces/:id/files': 'editor',
   'PATCH /workspaces/:id/settings': 'owner',
@@ -136,6 +138,8 @@ const NEEDS: Record<string, Need> = {
   'DELETE /invitations/:id': 'owner',
 
   'GET /files/:id': 'viewer',
+  'GET /files/:id/versions': 'viewer',
+  'GET /files/:id/drafts': 'viewer',
   'GET /files/:id/blame': 'viewer',
   'GET /files/:id/since/:vid': 'viewer',
   'POST /files/:id/drafts': 'editor',
@@ -158,6 +162,7 @@ const NEEDS: Record<string, Need> = {
   'POST /drafts/:id/close': 'own',
 
   'GET /change-requests/:id': 'viewer',
+  'GET /change-requests/:id/timeline': 'viewer',
   'GET /change-requests/:id/diff': 'viewer',
   'GET /change-requests/:id/evidence': 'viewer',
   'GET /change-requests/:id/redline': 'viewer',
@@ -370,6 +375,29 @@ describe('the role matrix', () => {
       error,
     };
   }
+
+  it('hands no file, evidence pack or redline to anyone outside the workspace', async () => {
+    const downloads = [
+      `/versions/${ids.main}/download`,
+      `/change-requests/${ids.cr.own}/evidence`,
+      `/change-requests/${ids.cr.other}/evidence`,
+      `/change-requests/${ids.cr.own}/redline`,
+      `/change-requests/${ids.cr.other}/redline`,
+    ];
+    // an instance administrator is outside it too, until they claim it
+    for (const who of ['out', 'adm']) {
+      for (const url of downloads) {
+        const reply = await as[who].call('GET', url);
+        expect(reply.status, `${who} ${url}`).toBe(404);
+        expect(reply.headers.get('content-disposition'), `${who} ${url}`).toBeNull();
+        expect(reply.headers.get('content-type'), `${who} ${url}`).toMatch(/^application\/json/);
+      }
+    }
+    // and a viewer gets the file
+    const file = await as.view.call('GET', `/versions/${ids.main}/download`);
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-disposition')).toMatch(/^attachment/);
+  });
 
   it('covers every route in a workspace, and no other', () => {
     const inWorkspace = apiRoutes({

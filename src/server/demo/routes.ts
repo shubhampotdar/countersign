@@ -7,16 +7,15 @@
  */
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { engineFor } from '../../engine';
 import * as api from '../../shared/api/demo';
 import { me } from '../auth/accounts';
 import type { IdentityCore } from '../auth/core';
 import { FileReply, type Route, route } from '../api/route';
-import { engineRefusal, HttpError } from '../errors';
+import { HttpError } from '../errors';
+import { MIME_TYPES } from '../file-kinds';
 import { addressKey } from '../auth/rate-limit';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
-import { sampleEditDocx, sampleEditXlsx } from './sample-edits';
 import { draftAt, inWorkspace, PUBLIC, SIGNED_IN } from '../api/access';
 
 const DEMO_FILE = /\.(xlsx|docx)$/;
@@ -54,35 +53,22 @@ export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: st
         throw new HttpError('not_found', 'No such sample file.');
       const kind = params.name.endsWith('.xlsx') ? 'xlsx' : 'docx';
       const bytes = await readFile(path.join(examplesDir, params.name));
-      return new FileReply(bytes, params.name, engineFor(kind).mime);
+      return new FileReply(bytes, params.name, MIME_TYPES[kind]);
     }),
 
     route(api.sampleEdit, inWorkspace('read', draftAt()), async ({ params, query, actor }) => {
       const draft = wf.draft(params.id);
       const file = wf.file(draft.fileId);
       const downloaded = await wf.stampedDownload(draft.headVersionId, actor());
-      let edited: Buffer;
-      try {
-        edited =
-          file.kind === 'xlsx'
-            ? await sampleEditXlsx(downloaded, { mistake: query.mistake === '1' })
-            : await sampleEditDocx(downloaded);
-      } catch (e) {
-        // the sample edit only knows the layout of the sample files
-        throw (
-          engineRefusal(e) ??
-          new HttpError(
-            'invalid_request',
-            'The sample edit only knows the sample files, and this is not one of them.',
-            {},
-            { cause: e },
-          )
-        );
-      }
+      const edited = await wf.engine.run('sampleEdit', {
+        kind: file.kind,
+        bytes: downloaded,
+        mistake: query.mistake === '1',
+      });
       return new FileReply(
-        edited,
+        Buffer.from(edited.buffer, edited.byteOffset, edited.byteLength),
         `${stem(file.name)} - edited.${file.kind}`,
-        engineFor(file.kind).mime,
+        MIME_TYPES[file.kind],
       );
     }),
   ];

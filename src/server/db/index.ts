@@ -118,6 +118,15 @@ export class Db {
     return this.sql.immediate(fn);
   }
 
+  /** Whether the database answers a query. */
+  ping(): boolean {
+    try {
+      return this.sql.get<{ one: number }>('SELECT 1 AS one')?.one === 1;
+    } catch {
+      return false;
+    }
+  }
+
   close(): void {
     this.sql.close();
   }

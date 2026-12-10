@@ -77,7 +77,8 @@ mkdirSync(config.dataDir, { recursive: true });
 const fresh = Db.open(config.databaseFile);
 if (!real) makeDemoDatabase(fresh);
 fresh.close();
-const services = openServices({ ...config, demo: !real }, createLogger('warn'));
+// in this thread, so the seed's clock is the engine's too
+const services = openServices({ ...config, demo: !real }, createLogger('warn'), { inline: true });
 const { db } = services;
 
 // every record and every file is stamped with the time the story says it happened, not the
@@ -119,7 +120,7 @@ await seedPortfolio(services.wf, at);
 if (writeExamples) await writeExampleFiles(EXAMPLES_DIR, services, harborWay);
 if (examplesOnly) {
   clock.release();
-  db.close();
+  await services.close();
   console.log(`Wrote the sample files to ${path.relative(process.cwd(), EXAMPLES_DIR) || '.'}/.`);
   process.exit(0);
 }
@@ -133,7 +134,7 @@ const workspaceCount = workspaces.length;
 const fileCount = sum((id) => db.files.countInWorkspace(id));
 const crCount = sum((id) => db.changeRequests.inWorkspace(id).length);
 const openCount = sum((id) => db.changeRequests.countOpenInWorkspace(id));
-db.close();
+await services.close();
 console.log(
   `Seeded${real ? ' a real instance' : ' the demo'}: ${PEOPLE.length} people, ${workspaceCount} workspaces, ${fileCount} files, ${crCount} change requests (${openCount} open).${writeExamples ? ' Sample files in examples/.' : ''}`,
 );

@@ -100,7 +100,7 @@ describe('locked versions and what changed since', () => {
     );
     const s = await wf.changesSince(ctx.f.id, v1);
     expect(s.crs.map((c) => c.title)).toEqual(['Vacancy to 5%', 'Add Hooli']);
-    expect(s.diff.summary).toMatch(/1 input.*1 row inserted/);
+    expect(JSON.parse(new TextDecoder().decode(s.diff)).summary).toMatch(/1 input.*1 row inserted/);
     // the key output followed its cell from row 6 to row 7
     const yieldRow = must(s.impact, 'impact on the key output').rows[0];
     expect(yieldRow).toMatchObject({

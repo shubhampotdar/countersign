@@ -12,6 +12,8 @@ import { apiRouter, requestIdOf } from './api';
 import { routeOf } from './api/route';
 import { Gate } from './auth/gate';
 import type { Config } from './config';
+import { hostCheck, noStore, securityHeaders } from './http/hardening';
+import { probes } from './http/probes';
 import { errorFields, type Logger } from './log';
 import type { Services } from './services';
 import { SERVER_VERSION } from './version';
@@ -23,7 +25,7 @@ const INCOMING_REQUEST_ID = /^[\w.-]{1,64}$/;
 const REQUEST_ID_BYTES = 8;
 
 export interface AppOptions {
-  config: Pick<Config, 'webDir' | 'maxUploadBytes' | 'baseUrl' | 'trustProxy'>;
+  config: Pick<Config, 'webDir' | 'maxUploadBytes' | 'baseUrl' | 'trustProxy' | 'host'>;
   services: Services;
   log: Logger;
   /** the sample files of the demo; default: examples/ in the working directory */
@@ -32,6 +34,8 @@ export interface AppOptions {
   checkResponses?: boolean;
   /** told of each API route as it is handled (tests only) */
   onRoute?: (endpoint: EndpointSpec) => void;
+  /** true once the server is shutting down, so /readyz turns traffic away */
+  draining?: () => boolean;
 }
 
 /**
@@ -97,8 +101,12 @@ export function createApp(options: AppOptions): express.Express {
     visitor: identity.settings.demo ? () => db.users.firstSample() : undefined,
   });
   app.use(requestLog(log));
+  app.use(securityHeaders(config));
+  app.use(hostCheck(config));
+  app.use(probes({ db, engine: services.engine, draining: options.draining ?? (() => false) }));
   app.use(
     '/api',
+    noStore,
     apiRouter({
       wf: services.wf,
       identity,

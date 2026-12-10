@@ -1,0 +1,117 @@
+/**
+ * Tasks of a three-way merge: the dry run, the file it would write, writing
+ * and checking that file, and the formula interactions between the two sides.
+ * The merge itself is kept in the worker's cache, so each of these computes it
+ * once; only plain results go back to the request thread.
+ */
+import {
+  cone,
+  dependents,
+  engineFor,
+  type MergeConflict,
+  posKey,
+  type SelfCheckResult,
+  type WriteOutcome,
+} from '../../../engine';
+import type { Interactions } from '../../../shared/api/change-requests';
+import { asWorkbook, type MergeKey, mergeId, type WorkContext } from './context';
+import { locate, type OutputSpec } from './outputs';
+
+export interface MergeSummary {
+  conflicts: MergeConflict[];
+  unresolved: MergeConflict[];
+  stats: Record<string, number>;
+  /** what to know when a work budget made the merge coarser than usual (D14) */
+  notices: string[];
+}
+
+/** The three-way merge of a draft into Main, as a dry run. */
+export async function merge(ctx: WorkContext, args: MergeKey): Promise<MergeSummary> {
+  const result = await ctx.models.merged(args);
+  return {
+    conflicts: result.conflicts,
+    unresolved: result.unresolved,
+    stats: result.stats,
+    notices: result.notices ?? [],
+  };
+}
+
+/** The merged file for a merge whose conflicts are all decided. */
+async function written(ctx: WorkContext, key: MergeKey): Promise<WriteOutcome> {
+  return ctx.models.memo(
+    `write:${mergeId(key)}`,
+    async () => {
+      const result = await ctx.models.merged(key);
+      const [base, main, branch] = await Promise.all([
+        ctx.blobs.get(key.base),
+        ctx.blobs.get(key.main),
+        ctx.blobs.get(key.head),
+      ]);
+      return result.write({ base, main, branch }, { limits: ctx.limits });
+    },
+    (out) => out.buffer.length,
+  );
+}
+
+/** Which writer a merge would use, and what to know about the file it would write. */
+export async function plannedWrite(
+  ctx: WorkContext,
+  args: MergeKey,
+): Promise<Pick<WriteOutcome, 'writer' | 'notices' | 'reason'>> {
+  const out = await written(ctx, args);
+  return { writer: out.writer, notices: out.notices, reason: out.reason };
+}
+
+/**
+ * Write the merged file, read it back and compare it with both sides (the
+ * self-check). It is stored only when the check passes. The writer's notices
+ * already include the merge's own.
+ */
+export async function writeMerge(
+  ctx: WorkContext,
+  args: MergeKey,
+): Promise<{
+  blob: string | null;
+  size: number;
+  writer: WriteOutcome['writer'];
+  notices: string[];
+  check: SelfCheckResult;
+}> {
+  const result = await ctx.models.merged(args);
+  const out = await written(ctx, args);
+  // check the bytes that will be stored, not the merge held in memory
+  const model = await engineFor(args.kind).parse(out.buffer, { limits: ctx.limits });
+  const check = result.selfCheck(model);
+  const blob = check.ok ? await ctx.blobs.put(out.buffer) : null;
+  if (blob) await ctx.models.memo(`model:${args.kind}:${blob}`, () => Promise.resolve(model));
+  return { blob, size: out.buffer.length, writer: out.writer, notices: out.notices, check };
+}
+
+/**
+ * For workbooks: changes that do not overlap but interact through formulas,
+ * and key outputs that both sides' changes feed. When the merged workbook is
+ * beyond the formula budget nothing is traced, and `notice` says so.
+ */
+export async function interactions(
+  ctx: WorkContext,
+  args: { merge: MergeKey; outputs: OutputSpec[] },
+): Promise<Interactions | null> {
+  const result = await ctx.models.merged(args.merge);
+  if (!result.interactions || !result.changedBy) return null;
+  const skipped = result.interactionsSkipped;
+  if (skipped) return { pairs: [], sharedOutputs: [], notice: skipped };
+  const pairs = result.interactions();
+  const merged = asWorkbook(result.model);
+  const deps = dependents(merged);
+  const fedByMain = cone(deps, result.changedBy.main);
+  const fedByBranch = cone(deps, result.changedBy.branch);
+  const located = await locate(ctx, args.outputs, merged);
+  const sharedOutputs = args.outputs.flatMap((o) => {
+    const at = located.get(o.id);
+    if (!at) return [];
+    const cell = posKey({ sheet: at.sheet, r: at.r, c: at.c });
+    return fedByMain.has(cell) && fedByBranch.has(cell) ? [o.label] : [];
+  });
+  if (!pairs.length && !sharedOutputs.length) return null;
+  return { pairs, sharedOutputs };
+}

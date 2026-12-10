@@ -48,7 +48,7 @@ function withDb<T>(look: (db: Db) => T): T {
 describe('countersign migrate', () => {
   it('applies every migration once, and says so', async () => {
     expect(await migrateCommand([], io)).toBe(0);
-    expect(printed.out).toEqual(['Applied migrations 1, 2, 3, 4. The database is up to date.']);
+    expect(printed.out).toEqual(['Applied migrations 1, 2, 3, 4, 5. The database is up to date.']);
     printed.out = [];
     expect(await migrateCommand([], io)).toBe(0);
     expect(printed.out).toEqual(['The database is already up to date.']);

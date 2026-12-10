@@ -140,8 +140,8 @@ async function checkAnchor(
   if (kind === 'xlsx') {
     if (anchor.sheet === undefined || anchor.block !== undefined)
       throw badAnchor('A comment on a workbook points at a cell.', 'anchor', 'must be a cell');
-    const model = await core.models.get('xlsx', blob);
-    if (!model.sheets.some((s) => s.name === anchor.sheet))
+    const { sheets } = await core.results.of('outline', { kind, blob });
+    if (!sheets.includes(anchor.sheet))
       throw badAnchor(
         `The workbook has no sheet “${anchor.sheet}”.`,
         'anchor.sheet',
@@ -155,10 +155,10 @@ async function checkAnchor(
       'anchor',
       'must be a paragraph',
     );
-  const model = await core.models.get('docx', blob);
-  if (anchor.block >= model.blocks.length)
+  const { paragraphs } = await core.results.of('outline', { kind, blob });
+  if (anchor.block >= paragraphs)
     throw badAnchor(
-      `The document has ${model.blocks.length} paragraphs, so there is no paragraph ${anchor.block + 1}.`,
+      `The document has ${paragraphs} paragraphs, so there is no paragraph ${anchor.block + 1}.`,
       'anchor.block',
       'is past the last paragraph',
     );

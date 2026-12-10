@@ -46,8 +46,9 @@ it. To report a vulnerability, see [SECURITY.md](../SECURITY.md). How each part 
 - A token works within the workflow (files, drafts, change requests, reviews, merges, checks) as far
   as its owner's role and its scope allow. It cannot change who has access or what the rules are:
   members, invitations, tokens, sessions, passwords and the account, creating a workspace,
-  workspace settings and review rules, webhooks and instance administration all need a signed-in
-  browser. So a leaked token can neither entrench itself nor let anyone in. Each endpoint says
+  workspace settings and review rules, adding and removing key outputs (which decide the approvals
+  the impact rule asks for), webhooks and instance administration all need a signed-in browser.
+  Locking and tagging a version stay open to a write token. So a leaked token can neither entrench itself nor let anyone in. Each endpoint says
   which it is in the contract (`access: 'session'`), and a test holds every endpoint to this rule.
 - The public routes that change something (setup, sign-in, accepting an invitation, using a reset
   link) refuse tokens too; only a browser session counts as signed in when an invitation is
@@ -114,6 +115,30 @@ it. To report a vulnerability, see [SECURITY.md](../SECURITY.md). How each part 
   known; uploads are limited by `COUNTERSIGN_MAX_UPLOAD_MB`. A body the server cannot read (a
   broken %-escape in the address, a body that says it is gzip but is not, a multipart upload with
   no boundary or cut short) is a 400.
+- An upload is streamed to the staging folder, never held in memory, and read by an engine worker
+  whose heap is capped: a file built to exhaust memory or time stops that worker alone and is
+  refused with `413` (see [configuration](configuration.md#memory)). Before any of it is read,
+  uploads are limited to 120 per 15 minutes per account (or address, without one), and comparing
+  two files, which needs no workspace, to 60 per 15 minutes per address.
+
+## Headers, host names and caching
+
+- Every response carries a Content-Security-Policy that allows the app's own scripts, styles,
+  fonts and connections only: no inline script, no other origin, no plugins, and no framing
+  (`frame-ancestors 'none'`, and `X-Frame-Options: DENY` for older browsers), with
+  `X-Content-Type-Options: nosniff` and no referrer. When `COUNTERSIGN_BASE_URL` is an `https://`
+  address, `Strict-Transport-Security` tells browsers to use HTTPS for a year.
+- A request must name a host the instance answers to, or it is refused with `421`: with
+  `COUNTERSIGN_BASE_URL`, its host and port; without one, on a loopback address, only
+  `localhost`, `127.0.0.1` and `[::1]`. This stops a page on another site from reaching a server
+  on the visitor's machine by pointing its own name at `127.0.0.1` (DNS rebinding). Behind a proxy,
+  the host comes from `X-Forwarded-Host` when `COUNTERSIGN_TRUST_PROXY` trusts the proxy, so the
+  proxy must pass the host it was asked for on. `/healthz` and `/readyz` are exempt, since
+  probes come by address.
+- Every API answer, downloads included, is `Cache-Control: no-store`: neither the browser nor a
+  proxy keeps a copy of private data.
+- An error never carries a stack trace or a path: an unexpected one is answered with a generic
+  message and the request id.
 
 ## Requests from other sites
 
@@ -139,8 +164,8 @@ Sign-in counts failures only (a success takes its attempt back), in windows of 1
 
 An IPv6 address counts by its /64, the block one subscriber is usually given; an IPv4 address on its
 own. Setup (10), password checks when you change yours (10), asking for a reset link (20), using
-reset links (20) and invitation links (30) in 15 minutes, and invitations sent (50 an hour), have
-limits of their own. Asking for reset links and using them are counted apart, so a flood of requests
+reset links (20) and invitation links (30) in 15 minutes, invitations sent (50 an hour), and workspaces created (20
+an hour per person), have limits of their own. Asking for reset links and using them are counted apart, so a flood of requests
 for links cannot stop a link from being used. Over a limit the answer is 429 with `Retry-After`.
 
 What an attacker can still do:

@@ -43,6 +43,16 @@ export class ChangeRequests {
   }
 
   /** Newest first. */
+  /** A page of the workspace's change requests, newest first: `limit` of them before `before`. */
+  pageInWorkspace(workspaceId: number, before: number, limit: number): ChangeRequestRow[] {
+    return this.sql.all<ChangeRequestRow>(
+      'SELECT * FROM change_requests WHERE workspace_id = ? AND id < ? ORDER BY id DESC LIMIT ?',
+      workspaceId,
+      before,
+      limit,
+    );
+  }
+
   inWorkspace(workspaceId: number): ChangeRequestRow[] {
     return this.sql.all<ChangeRequestRow>(
       'SELECT * FROM change_requests WHERE workspace_id = ? ORDER BY id DESC',

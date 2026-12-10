@@ -21,6 +21,16 @@ export class Files {
     return this.sql.get<FileRow>('SELECT * FROM files WHERE id = ?', id);
   }
 
+  /** A page of the workspace's files, oldest first: `limit` of them after the file `after`. */
+  pageInWorkspace(workspaceId: number, after: number, limit: number): FileRow[] {
+    return this.sql.all<FileRow>(
+      'SELECT * FROM files WHERE workspace_id = ? AND id > ? ORDER BY id LIMIT ?',
+      workspaceId,
+      after,
+      limit,
+    );
+  }
+
   inWorkspace(workspaceId: number): FileRow[] {
     return this.sql.all<FileRow>(
       'SELECT * FROM files WHERE workspace_id = ? ORDER BY id',

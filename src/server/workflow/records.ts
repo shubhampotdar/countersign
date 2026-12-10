@@ -47,6 +47,18 @@ export class Records {
     return row;
   }
 
+  /**
+   * A version of this file (on Main only, with `mainOnly`). Any other id, of a
+   * file in another workspace included, is the same 404 as one that does not
+   * exist, so a request cannot learn which ids exist elsewhere.
+   */
+  versionOf(fileId: number, id: number, mainOnly = false): VersionRow {
+    const row = this.db.versions.get(id);
+    if (!row || row.fileId !== fileId || (mainOnly && row.draftId !== null))
+      throw new HttpError('not_found', 'Version not found');
+    return row;
+  }
+
   cr(id: number): ChangeRequestRow {
     const row = this.db.changeRequests.get(id);
     if (!row) throw new HttpError('not_found', 'Change request not found');

@@ -4,32 +4,26 @@
  * that fails the check is recorded as a refused attempt and Main is left as
  * it was.
  */
-import {
-  type AnyDiff,
-  engineFor,
-  type FileKind,
-  type MergeConflict,
-  type Resolutions,
-  type SelfCheckResult,
-} from '../../engine';
+import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { HttpError } from '../errors';
 import type { Interactions } from '../../shared/api/change-requests';
 import type { Impact } from '../../shared/api/records';
 import type { MergeWriter } from '../db/tables/merges';
 import type { VersionRow } from '../db/tables/versions';
 import { plural } from '../text';
-import { compareVersions } from './comparisons';
+import { type Comparison, compareVersions } from './comparisons';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
-import { computeMerge, interactions, type MergePlan, writeMerge } from './merge-plan';
+import { computeMerge, interactions, type MergePlan } from './merge-plan';
 import { allBlockers } from './merge-rules';
-import { asWorkbook } from './model-cache';
 
 /** How many self-check discrepancies the event log keeps; the merge record keeps all of them. */
 const LOGGED_RESIDUE = 20;
 
 interface WrittenMerge {
-  buf: Buffer;
+  /** the stored merged file; null when it failed its self-check and was not stored */
+  blob: string | null;
+  size: number;
   writer: MergeWriter;
   notices: string[];
   check: SelfCheckResult & { note?: string };
@@ -51,9 +45,9 @@ export interface MergeDecision {
 }
 
 /** How many changes a diff contains, counting each changed cell, row, column or paragraph once. */
-function changeCount(diff: AnyDiff): number {
-  if ('sheets' in diff) {
-    const c = diff.counts;
+function changeCount(diff: Comparison): number {
+  const c = diff.counts;
+  if ('rowsInserted' in c) {
     return (
       c.input +
       c.formula +
@@ -64,21 +58,17 @@ function changeCount(diff: AnyDiff): number {
       c.format
     );
   }
-  const c = diff.counts;
   return c.modified + c.inserted + c.deleted;
 }
 
-/** Produce the bytes of the merged file and check them. */
-async function writeAndCheck(
-  core: WorkflowCore,
-  plan: MergePlan,
-  kind: FileKind,
-): Promise<WrittenMerge> {
-  if (!plan.result) {
+/** Write the merged file, check it, and store it if it passes. */
+async function writeAndCheck(core: WorkflowCore, plan: MergePlan): Promise<WrittenMerge> {
+  if (!plan.key) {
     // nothing new on Main: the merged file is the reviewed draft version, byte for byte
     const diff = await compareVersions(core, plan.base.id, plan.head.id);
     return {
-      buf: await core.blobs.get(plan.head.blob),
+      blob: plan.head.blob,
+      size: plan.head.size,
       writer: 'copy',
       notices: [],
       check: {
@@ -89,15 +79,8 @@ async function writeAndCheck(
       },
     };
   }
-  const out = await writeMerge(core, { ...plan, result: plan.result });
-  // check the bytes that will be stored, not the in-memory merge result
-  const written = await engineFor(kind).parse(out.buffer);
-  return {
-    buf: out.buffer,
-    writer: out.writer,
-    notices: [...plan.notices, ...out.notices],
-    check: plan.result.selfCheck(written),
-  };
+  // not cached: it stores the file, and a merge is written once
+  return core.engine.run('writeMerge', plan.key);
 }
 
 export async function merge(
@@ -106,7 +89,7 @@ export async function merge(
   resolutions: Resolutions,
   actor: string,
 ): Promise<VersionRow> {
-  const { db, records, models, blobs } = core;
+  const { db, records } = core;
   const cr = records.cr(crId);
   const { blockers } = await allBlockers(core, crId, resolutions);
   if (blockers.length) throw new HttpError('conflict', blockers.join(' '), { blockers });
@@ -119,18 +102,15 @@ export async function merge(
     );
   const file = records.file(cr.fileId);
   const draft = records.draft(cr.draftId);
-  const { buf, writer, notices, check } = await writeAndCheck(core, plan, file.kind);
-  const blob = await blobs.put(buf);
+  const { blob, size, writer, notices, check } = await writeAndCheck(core, plan);
 
   let impact: Impact | null = null;
-  if (file.kind === 'xlsx' && keyOutputs(core, file.id).length) {
-    const mainModel = await models.get('xlsx', plan.main.blob);
-    const mergedModel = await models.get('xlsx', blob);
+  if (blob && file.kind === 'xlsx' && keyOutputs(core, file.id).length) {
     impact = {
       mode: 'merged',
       from: `Main v${plan.main.number}`,
       to: 'after merging',
-      rows: await outputImpact(core, file.id, mainModel, asWorkbook(mergedModel)),
+      rows: await outputImpact(core, file.id, { blob: plan.main.blob }, { blob }),
       note: null,
     };
   }
@@ -166,7 +146,7 @@ export async function merge(
   };
   const scope = { workspace: file.workspaceId, file: file.id, cr: crId };
 
-  if (!check.ok) {
+  if (!check.ok || !blob) {
     recordMerge(null, null);
     records.event('cr.merge_check_failed', actor, scope, {
       residue: check.residue.slice(0, LOGGED_RESIDUE),
@@ -180,14 +160,24 @@ export async function merge(
   }
 
   const found = file.kind === 'xlsx' ? await interactions(core, crId, resolutions) : null;
-  const number = db.versions.nextMainNumber(file.id);
-  const versionId = db.tx(() => {
+  let number = 0;
+  const versionId = db.immediate(() => {
+    // the merge was computed against the Main it saw: between then and now another merge into
+    // this file, or of this change request, may have landed, and writing would undo it
+    if (records.file(file.id).mainVersionId !== plan.main.id)
+      throw new HttpError(
+        'conflict',
+        'Main has changed since this merge was prepared: another change was merged into this file. Look at the change request again and merge.',
+      );
+    if (records.cr(crId).status !== 'open')
+      throw new HttpError('conflict', 'This change request is no longer open.');
+    number = db.versions.nextMainNumber(file.id);
     const id = db.versions.insert({
       fileId: file.id,
       draftId: null,
       number,
       blob,
-      size: buf.length,
+      size,
       parentId: plan.main.id,
       mergeParentId: plan.head.id,
       message: `Merged change request #${cr.number}: ${cr.title}`,

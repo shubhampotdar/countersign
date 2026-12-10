@@ -64,11 +64,28 @@ export class Versions {
     this.rows = new FlagReader(sql, ['locked']);
   }
 
+  /** Whether any version, of any file, is these bytes. */
+  usesBlob(blob: string): boolean {
+    return (
+      this.sql.get('SELECT 1 AS used FROM versions WHERE blob = ? LIMIT 1', blob) !== undefined
+    );
+  }
+
   get(id: number): VersionRow | undefined {
     return this.rows.get('SELECT * FROM versions WHERE id = ?', id);
   }
 
   /** Main's versions, newest first. */
+  /** A page of Main's versions, newest first: `limit` of them numbered below `below`. */
+  mainPage(fileId: number, below: number, limit: number): VersionRow[] {
+    return this.rows.all(
+      'SELECT * FROM versions WHERE file_id = ? AND draft_id IS NULL AND number < ? ORDER BY number DESC LIMIT ?',
+      fileId,
+      below,
+      limit,
+    );
+  }
+
   mainOf(fileId: number): VersionRow[] {
     return this.rows.all(
       'SELECT * FROM versions WHERE file_id = ? AND draft_id IS NULL ORDER BY number DESC',

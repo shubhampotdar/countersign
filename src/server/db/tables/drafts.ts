@@ -23,6 +23,16 @@ export class Drafts {
   }
 
   /** Newest first. */
+  /** A page of the file's drafts, newest first: `limit` of them before `before`. */
+  pageOfFile(fileId: number, before: number, limit: number): DraftRow[] {
+    return this.sql.all<DraftRow>(
+      'SELECT * FROM drafts WHERE file_id = ? AND id < ? ORDER BY id DESC LIMIT ?',
+      fileId,
+      before,
+      limit,
+    );
+  }
+
   ofFile(fileId: number): DraftRow[] {
     return this.sql.all<DraftRow>(
       'SELECT * FROM drafts WHERE file_id = ? ORDER BY id DESC',

@@ -77,4 +77,17 @@ describe('creating a workspace', () => {
     expect((await create(new ApiClient(server), { name: 'By nobody' })).status).toBe(401);
     expect(services.db.workspaces.all().map((w) => w.name)).not.toContain('By a script');
   });
+
+  it('is limited per person, since each one writes a workspace and an audit row', async () => {
+    const before = services.db.workspaces.all().length;
+    let refused: Reply | undefined;
+    for (let i = 0; i < 30 && !refused; i++) {
+      const reply = await create(admin, { name: `Workspace ${i}` });
+      if (reply.status !== 200) refused = reply;
+    }
+    expect(refused?.status).toBe(429);
+    expect(refused?.headers.get('retry-after')).toBeTruthy();
+    // twenty an hour, whatever the earlier tests made
+    expect(services.db.workspaces.all().length - before).toBeLessThanOrEqual(20);
+  });
 });

@@ -44,6 +44,12 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
     invitationLinks: make(30, 15, 'Too many attempts with invitation links'),
     invite: make(50, 60, 'Too many invitations sent'),
     demoSignIn: make(120, 1, 'Too many changes of person'),
+    // every upload costs a parse in a worker: per account, or per address without one (D15)
+    uploads: make(120, 15, 'Too many uploads'),
+    // comparing two files stores nothing and needs no workspace, so it is limited by address too
+    compare: make(60, 15, 'Too many comparisons from this network address'),
+    // each writes a workspace and an audit row: per person
+    createWorkspace: make(20, 60, 'Too many workspaces created'),
   };
 }
 
@@ -57,7 +63,10 @@ export type LimitName =
   | 'resetRequests'
   | 'invitationLinks'
   | 'invite'
-  | 'demoSignIn';
+  | 'demoSignIn'
+  | 'uploads'
+  | 'compare'
+  | 'createWorkspace';
 
 export interface IdentityCore {
   db: Db;

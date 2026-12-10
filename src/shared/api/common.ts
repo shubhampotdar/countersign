@@ -121,6 +121,16 @@ export const PageQuery = z.object({
 });
 export type PageQuery = z.infer<typeof PageQuery>;
 
+/**
+ * How many items a page's own data carries of each list that grows with use
+ * (a workspace's files, a file's versions, a timeline). Past it, the page has
+ * a cursor, as `…NextCursor`, for that list's own endpoint.
+ */
+export const EMBEDDED_PAGE_SIZE = 100;
+
+/** The cursor of the rest of an embedded list, or null when the page has all of it. */
+export const NextCursor = z.string().nullable();
+
 /** One page of a list: the items, and the cursor of the next page (null on the last). */
 export function page<T extends z.ZodType>(
   item: T,

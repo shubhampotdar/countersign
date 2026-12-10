@@ -2,57 +2,36 @@
  * Key outputs: the cells a team watches (IRR, DSCR, equity multiple). Each is
  * stored with the version its coordinates refer to and followed through
  * inserted and deleted rows to whichever version is being looked at, so it
- * keeps pointing at the same number as the model changes shape.
+ * keeps pointing at the same number as the model changes shape. Following
+ * them is engine work (work/tasks/outputs.ts); this is the record keeping.
  */
-import {
-  colToLetters,
-  mapOutputAnchors,
-  type OutputAnchor,
-  type OutputImpact,
-  outputImpact as computeOutputImpact,
-  traceOutputs,
-  type WorkbookModel,
-} from '../../engine';
+import type { OutputImpact } from '../../engine';
+import { colToLetters } from '../../engine/xlsx/a1';
 import { HttpError } from '../errors';
 import type { KeyOutputRow } from '../db/tables/key-outputs';
+import type { ModelRef } from '../work/tasks/context';
+import type { OutputPosition, OutputSpec } from '../work/tasks/outputs';
 import type { WorkflowCore } from './core';
+
+export type { OutputPosition } from '../work/tasks/outputs';
 
 /** A key output's value in one workbook; null when its cell no longer exists there. */
 type Reading = OutputImpact['after'];
-
-/** Where a key output sits in one workbook model; null when its cell no longer exists there. */
-export interface OutputPosition {
-  id: number;
-  label: string;
-  pos: { sheet: string; r: number; c: number } | null;
-}
 
 export function keyOutputs(core: WorkflowCore, fileId: number): KeyOutputRow[] {
   return core.db.keyOutputs.ofFile(fileId);
 }
 
-function positionOf(reading: Reading): { sheet: string; r: number; c: number } | null {
-  return reading ? { sheet: reading.sheet, r: reading.r, c: reading.c } : null;
-}
-
-function anchorOf(o: KeyOutputRow): OutputAnchor {
-  return { id: o.id, label: o.label, sheet: o.sheet, r: o.r, c: o.c };
-}
-
-/** The workbook model a key output's stored coordinates refer to. */
-function anchorModel(core: WorkflowCore, o: KeyOutputRow): Promise<WorkbookModel> {
-  return core.models.get('xlsx', core.records.version(o.versionId).blob);
-}
-
-/** Follow one key output into another workbook model. */
-export async function locateOutput(
-  core: WorkflowCore,
-  o: KeyOutputRow,
-  target: WorkbookModel,
-): Promise<OutputAnchor | undefined> {
-  const from = await anchorModel(core, o);
-  const [mapped] = mapOutputAnchors(from, target, [anchorOf(o)], core.models.diffContext);
-  return mapped ?? undefined;
+/** A file's key outputs as engine tasks take them, each with the file its coordinates refer to. */
+export function outputSpecs(core: WorkflowCore, fileId: number): OutputSpec[] {
+  return keyOutputs(core, fileId).map((o) => ({
+    id: o.id,
+    label: o.label,
+    sheet: o.sheet,
+    r: o.r,
+    c: o.c,
+    anchor: core.records.version(o.versionId).blob,
+  }));
 }
 
 export async function addKeyOutput(
@@ -61,7 +40,7 @@ export async function addKeyOutput(
   o: { sheet: string; r: number; c: number; label: string },
   actor: string,
 ): Promise<KeyOutputRow> {
-  const { db, records, models } = core;
+  const { db, records } = core;
   const file = records.file(fileId);
   if (file.kind !== 'xlsx')
     throw new HttpError('invalid_request', 'Key outputs apply to workbooks.');
@@ -69,8 +48,8 @@ export async function addKeyOutput(
   if (!label)
     throw new HttpError('invalid_request', 'Give the output a label, e.g. “Levered IRR”.');
   const main = records.version(file.mainVersionId);
-  const model = await models.get('xlsx', main.blob);
-  if (!model.sheets.some((s) => s.name === o.sheet))
+  const { sheets } = await core.results.of('outline', { kind: 'xlsx', blob: main.blob });
+  if (!sheets.includes(o.sheet))
     throw new HttpError('invalid_request', `No sheet named ${o.sheet}`);
   const id = db.keyOutputs.insert({
     fileId,
@@ -107,65 +86,31 @@ export function removeKeyOutput(core: WorkflowCore, id: number, actor: string): 
 }
 
 /**
- * Impact on the key outputs of going from one workbook model to another.
- * Anchors are followed from the version they were recorded on, so they
- * survive inserted and deleted rows. An output that moved also lists its
- * drivers: the edits upstream of it, in the old or the new workbook.
+ * Impact on the key outputs of going from one workbook to another. An output
+ * that moved also lists its drivers, the edits upstream of it, or why they
+ * were not traced. With `focus`, drivers point into the workbooks the Changes
+ * view shows instead.
  */
 export async function outputImpact(
   core: WorkflowCore,
   fileId: number,
-  before: WorkbookModel,
-  after: WorkbookModel,
+  before: ModelRef,
+  after: ModelRef,
+  focus?: { before: ModelRef; after: ModelRef },
 ): Promise<OutputImpact[]> {
-  const { records, models } = core;
-  if (records.file(fileId).kind !== 'xlsx') return [];
-  const outputs = keyOutputs(core, fileId);
+  if (core.records.file(fileId).kind !== 'xlsx') return [];
+  const outputs = outputSpecs(core, fileId);
   if (!outputs.length) return [];
-  // outputs recorded on the same version share one anchor model
-  const byVersion = new Map<number, KeyOutputRow[]>();
-  for (const o of outputs) byVersion.set(o.versionId, [...(byVersion.get(o.versionId) ?? []), o]);
-  const impactById = new Map<number, OutputImpact>();
-  for (const [versionId, group] of byVersion) {
-    const from = await models.get('xlsx', records.version(versionId).blob);
-    const impacts = computeOutputImpact(
-      from,
-      group.map(anchorOf),
-      before,
-      after,
-      models.diffContext,
-    );
-    for (const impact of impacts) impactById.set(impact.id, impact);
-  }
-  const rows = outputs.flatMap((o) => impactById.get(o.id) ?? []);
-  if (before === after || !rows.some((r) => r.changed)) return rows;
-  const traced = traceOutputs(
-    before,
-    after,
-    models.workbookDiff(before, after),
-    rows
-      .filter((r) => r.changed)
-      .map((r) => ({ id: r.id, before: positionOf(r.before), after: positionOf(r.after) })),
-  );
-  return rows.map((r) => (r.changed ? { ...r, drivers: traced.get(r.id) ?? [] } : r));
+  return core.results.of('outputImpact', { outputs, before, after, ...(focus ? { focus } : {}) });
 }
 
-/** Where each key output sits in a workbook model. */
-export async function outputPositions(
+/** Where each key output sits in a workbook. */
+export function outputPositions(
   core: WorkflowCore,
   fileId: number,
-  model: WorkbookModel,
+  target: ModelRef,
 ): Promise<OutputPosition[]> {
-  const positions: OutputPosition[] = [];
-  for (const o of keyOutputs(core, fileId)) {
-    const mapped = await locateOutput(core, o, model);
-    positions.push({
-      id: o.id,
-      label: o.label,
-      pos: mapped ? { sheet: mapped.sheet, r: mapped.r, c: mapped.c } : null,
-    });
-  }
-  return positions;
+  return core.results.of('outputPositions', { outputs: outputSpecs(core, fileId), target });
 }
 
 /** Values of the key outputs on one version, for the file page. */
@@ -174,8 +119,8 @@ export async function outputValues(
   fileId: number,
   versionId: number,
 ): Promise<Array<{ id: number; label: string; kind: OutputImpact['kind']; reading: Reading }>> {
-  const model = await core.models.get('xlsx', core.records.version(versionId).blob);
-  const impacts = await outputImpact(core, fileId, model, model);
+  const at = { blob: core.records.version(versionId).blob };
+  const impacts = await outputImpact(core, fileId, at, at);
   return impacts.map((i) => ({ id: i.id, label: i.label, kind: i.kind, reading: i.after }));
 }
 
@@ -187,49 +132,12 @@ export async function reanchorOutputs(
 ): Promise<void> {
   const outputs = keyOutputs(core, fileId);
   if (!outputs.length) return;
-  const target = await core.models.get('xlsx', core.records.version(newVersionId).blob);
-  for (const o of outputs) {
-    if (o.versionId === newVersionId) continue;
-    const mapped = await locateOutput(core, o, target);
+  const target = { blob: core.records.version(newVersionId).blob };
+  const positions = await outputPositions(core, fileId, target);
+  for (const [i, o] of outputs.entries()) {
+    const pos = positions[i]?.pos;
     // an output whose cell was deleted keeps its old anchor and reads as "no longer exists"
-    if (!mapped) continue;
-    core.db.keyOutputs.move(o.id, mapped, newVersionId);
+    if (o.versionId === newVersionId || !pos) continue;
+    core.db.keyOutputs.move(o.id, pos, newVersionId);
   }
-}
-
-/** Two workbook models an impact compares: before and after. */
-export interface ModelPair {
-  before: WorkbookModel;
-  after: WorkbookModel;
-}
-
-/**
- * Move each driver's "where to look" from the models an impact compares to
- * the models the Changes view shows (they differ when Main moved on since the
- * draft started). A driver that cannot be placed keeps no link.
- */
-export function refocusDrivers(
-  core: WorkflowCore,
-  rows: OutputImpact[],
-  from: ModelPair,
-  to: ModelPair,
-): OutputImpact[] {
-  if (from.after === to.after && from.before === to.before) return rows;
-  return rows.map((row) => {
-    if (!row.drivers) return row;
-    const drivers = row.drivers.map((driver) => {
-      const focus = driver.focus;
-      if (!focus) return driver;
-      const onOldSide = focus.side === 'old';
-      const context = onOldSide
-        ? core.models.diffContext(from.before, to.before)
-        : core.models.diffContext(from.after, to.after);
-      const transform = context.transforms.get(focus.sheet.toLowerCase());
-      const r = transform?.rows.get(focus.r);
-      const c = transform?.cols.get(focus.c);
-      if (!transform?.newName || !r || !c) return { ...driver, focus: undefined };
-      return { ...driver, focus: { ...focus, sheet: transform.newName, r, c } };
-    });
-    return { ...row, drivers };
-  });
 }

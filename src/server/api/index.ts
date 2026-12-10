@@ -10,7 +10,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { MulterError } from 'multer';
 import type { EndpointSpec } from '../../shared/api/endpoint';
 import { ERROR_STATUS, type ErrorBody } from '../../shared/api/common';
+import * as workspacesApi from '../../shared/api/workspaces';
 import type { IdentityCore } from '../auth/core';
+import { addressKey } from '../auth/rate-limit';
 import type { Gate } from '../auth/gate';
 import { demoRoutes } from '../demo/routes';
 import { adminRoutes } from './admin';
@@ -62,7 +64,7 @@ export function apiRoutes(
     ...tokenRoutes(identity),
     ...invitationRoutes(identity),
     ...memberRoutes(identity),
-    ...workspaceRoutes(wf),
+    ...workspaceRoutes(wf, identity.limits),
     ...fileRoutes(wf),
     ...draftRoutes(wf),
     ...versionRoutes(wf),
@@ -133,9 +135,16 @@ export function apiRouter(
   mountRoutes(router, routes, {
     gate,
     db: options.wf.db,
+    blobs: options.wf.blobs,
     maxUploadBytes,
     checkResponses: options.checkResponses,
     onRoute: options.onRoute,
+    limitUpload: (endpoint, req, res) => {
+      const address = addressKey(gate.client(req).address);
+      const userId: unknown = res.locals.userId;
+      options.identity.limits.uploads.take(typeof userId === 'string' ? userId : address);
+      if (endpoint === workspacesApi.compareFiles) options.identity.limits.compare.take(address);
+    },
   });
   router.use((req: Request) => {
     throw new HttpError('not_found', `No API route for ${req.method} ${req.path}`);

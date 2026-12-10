@@ -4,21 +4,9 @@
  * (versions, reviews, checks, the merge record) and identified by SHA-256 of
  * the exact file bytes, so it can be checked against the files themselves.
  */
-import type {
-  BlockDiff,
-  CellChange,
-  DocDiff,
-  DocModel,
-  OutputImpact,
-  SelfCheckResult,
-  WorkbookDiff,
-} from '../engine';
+import type { OutputImpact, SelfCheckResult } from '../engine';
 import { APP_NAME } from '../shared/glossary';
-import type {
-  EvidenceCellChange,
-  EvidencePack,
-  EvidenceStructuralChange,
-} from '../shared/api/evidence';
+import type { EvidencePack } from '../shared/api/evidence';
 import type { Impact } from '../shared/api/records';
 import type { WorkspaceRow } from './db/tables/workspaces';
 import type { Workflow } from './workflow';
@@ -44,80 +32,6 @@ interface VersionRef {
   number: number;
   sha256: string;
   size: number;
-}
-
-function cellEntry(sheet: string, c: CellChange): EvidenceCellChange {
-  let type = c.type === 'input' ? 'input changed' : 'formula changed';
-  if (c.hardcoded) type = 'formula replaced by a typed value';
-  return {
-    sheet,
-    cell: c.newAddr,
-    wasCell: c.oldAddr !== c.newAddr ? c.oldAddr : undefined,
-    label: c.label ?? null,
-    type,
-    before: {
-      value: c.before?.text ?? '',
-      formula: c.before?.formula ? `=${c.before.formula}` : null,
-    },
-    after: {
-      value: c.after?.text ?? '',
-      formula: c.after?.formula ? `=${c.after.formula}` : null,
-    },
-  };
-}
-
-/** Typed-in and formula changes cell by cell, and structural changes; recalculated values are only counted. */
-function workbookChanges(diff: WorkbookDiff): EvidencePack['whatChanged'] {
-  const cells: EvidenceCellChange[] = [];
-  const structural: EvidenceStructuralChange[] = [];
-  for (const s of diff.sheets) {
-    // a sheet diff names the sheet on at least one side
-    const sheet = s.newName ?? s.oldName ?? '';
-    if (s.status === 'added' || s.status === 'removed' || s.status === 'renamed')
-      structural.push({ kind: `sheet-${s.status}`, sheet, from: s.oldName });
-    for (const st of s.structural)
-      structural.push({ kind: st.kind, sheet, index: st.index, label: st.label ?? null });
-    for (const c of s.changes)
-      if (c.type === 'input' || c.type === 'formula') cells.push(cellEntry(sheet, c));
-  }
-  return {
-    summary: diff.summary,
-    recalculatedCells: diff.counts.recalc,
-    cells,
-    structural,
-  };
-}
-
-function changeOf(b: BlockDiff): string {
-  if (!b.move) return b.status;
-  return b.move.edited ? 'moved and edited' : 'moved';
-}
-
-/** Changed paragraphs with their text before and after. A move is listed once, at its new place. */
-function documentChanges(
-  diff: DocDiff,
-  before: DocModel,
-  after: DocModel,
-): EvidencePack['whatChanged'] {
-  const textBefore = (b: BlockDiff): string | null => {
-    if (b.oldIndex !== null) return before.blocks[b.oldIndex]?.text ?? null;
-    // the inserted half of a move: the old text is at the deleted half
-    const from = b.move?.from;
-    const oldIndex = from === undefined ? null : diff.blocks[from]?.oldIndex;
-    if (oldIndex === null || oldIndex === undefined) return null;
-    return before.blocks[oldIndex]?.text ?? null;
-  };
-  return {
-    summary: diff.summary,
-    paragraphs: diff.blocks
-      .filter((b) => b.status !== 'same' && !(b.move && b.status === 'deleted'))
-      .map((b) => ({
-        change: changeOf(b),
-        section: b.section ?? null,
-        before: textBefore(b),
-        after: b.newIndex !== null ? (after.blocks[b.newIndex]?.text ?? null) : null,
-      })),
-  };
 }
 
 /** Where a key output is, in the newer version if it still exists there. */
@@ -185,17 +99,11 @@ export async function buildEvidence(
   const failedMerges = db.merges.refused(crId);
 
   // what changed: starting point -> final draft version
-  const diff = await wf.compareVersions(base.id, head.id);
-  let changes;
-  if ('sheets' in diff) {
-    changes = workbookChanges(diff);
-  } else {
-    const [before, after] = await Promise.all([
-      wf.model('docx', base.blob),
-      wf.model('docx', head.blob),
-    ]);
-    changes = documentChanges(diff, before, after);
-  }
+  const changes = await wf.results.of('evidenceChanges', {
+    kind: file.kind,
+    base: base.blob,
+    head: head.blob,
+  });
 
   const impact = await wf.crImpact(crId);
   const rule = cr.status === 'open' ? await wf.impactRule(crId) : null;

@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Me } from '../../src/shared/api/identity';
+import { allEndpoints } from './schema-walk';
 import {
   addPeople,
   ApiClient,
@@ -123,6 +124,18 @@ describe('demo mode', () => {
         userId,
       ).toBe(404);
     expect(services.db.users.firstSample()?.id).toBe('priya');
+  });
+
+  it('mounts no administration route at all: they answer as routes that do not exist', async () => {
+    const visitor = new ApiClient(server);
+    const admin = allEndpoints().filter((e) => e.group === 'admin');
+    expect(admin.length).toBeGreaterThan(0);
+    for (const e of admin) {
+      const url = e.path.replace(/:\w+/g, '1');
+      const reply = await visitor.call(e.method, url, e.method === 'GET' ? {} : { json: {} });
+      expect(reply.status, `${e.method} ${url}`).toBe(404);
+      expect((reply.json as { error: string }).error).toBe(`No API route for ${e.method} ${url}`);
+    }
   });
 
   it('turns off accounts, passwords, invitations, tokens and session lists', async () => {

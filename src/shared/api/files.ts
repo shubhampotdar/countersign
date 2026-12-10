@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import type { OutputImpact as OutputImpactType } from '../../engine/browser';
-import { Id, IdParam, Ok, Timestamp, UserId } from './common';
+import { Id, IdParam, NextCursor, Ok, page, PageQuery, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess } from './members';
 import {
@@ -66,9 +66,14 @@ export const FilePageData = z.object({
   file: FileRecord,
   workspace: WorkspaceRecord,
   main: VersionView,
-  /** versions on Main, newest first */
+  /** versions on Main, newest first: the first page (`EMBEDDED_PAGE_SIZE`) */
   versions: z.array(FileHistoryVersion),
+  /** the rest: `GET /files/:id/versions?cursor=` */
+  versionsNextCursor: NextCursor,
+  /** newest first: the first page */
   drafts: z.array(FileDraft),
+  /** the rest: `GET /files/:id/drafts?cursor=` */
+  draftsNextCursor: NextCursor,
   activity: z.array(ActivityEvent),
   keyOutputs: z.array(KeyOutputValue),
   users: UsersById,
@@ -162,6 +167,26 @@ export const DraftFromCopyBody = z.strictObject({
 
 const FileParams = z.object({ id: IdParam });
 
+export const listFileVersions = endpoint({
+  method: 'GET',
+  path: '/files/:id/versions',
+  summary: "A file's versions on Main, a page at a time, newest first",
+  access: 'user',
+  params: FileParams,
+  query: PageQuery,
+  response: page(FileHistoryVersion),
+});
+
+export const listFileDrafts = endpoint({
+  method: 'GET',
+  path: '/files/:id/drafts',
+  summary: "A file's drafts, a page at a time, newest first",
+  access: 'user',
+  params: FileParams,
+  query: PageQuery,
+  response: page(FileDraft),
+});
+
 export const getFile = endpoint({
   method: 'GET',
   path: '/files/:id',
@@ -197,7 +222,8 @@ export const addKeyOutput = endpoint({
   method: 'POST',
   path: '/files/:id/key-outputs',
   summary: 'Follow a cell of a workbook as a key output',
-  access: 'user',
+  // key outputs decide which approvals the impact rule asks for: a rule, so a session only (D7)
+  access: 'session',
   params: FileParams,
   body: AddKeyOutputBody,
   response: KeyOutputRecord,
@@ -207,7 +233,8 @@ export const removeKeyOutput = endpoint({
   method: 'DELETE',
   path: '/key-outputs/:id',
   summary: 'Stop following a key output',
-  access: 'user',
+  // key outputs decide which approvals the impact rule asks for: a rule, so a session only (D7)
+  access: 'session',
   params: z.object({ id: IdParam }),
   response: Ok,
 });

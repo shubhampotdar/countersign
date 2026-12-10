@@ -44,6 +44,16 @@ export class Events {
   }
 
   /** Oldest first. */
+  /** A page of a change request's timeline, oldest first: `limit` events after `after`. */
+  pageOfChangeRequest(crId: number, after: number, limit: number): EventRow[] {
+    return this.sql.all<EventRow>(
+      'SELECT * FROM events WHERE cr_id = ? AND id > ? ORDER BY id LIMIT ?',
+      crId,
+      after,
+      limit,
+    );
+  }
+
   ofChangeRequest(crId: number): EventRow[] {
     return this.sql.all<EventRow>('SELECT * FROM events WHERE cr_id = ? ORDER BY id', crId);
   }

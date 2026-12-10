@@ -1,0 +1,44 @@
+/**
+ * What crosses between the request thread and an engine worker. Only plain
+ * data survives the crossing (an error arrives without its class or its own
+ * fields), so a task's outcome is sent as an envelope: its value, a refusal
+ * of the file in words for the person who sent it, or a failure described by
+ * its class and stack frames only, since an error's message may quote the
+ * file it was reading.
+ */
+import type { Limits } from '../../engine/common/limits';
+
+/** An error as the log may record it: its class and stack frames, never its message. */
+export interface ErrorInfo {
+  errorType: string;
+  stack: string;
+}
+
+/** The engine refused the file, or the work on it: too large (413) or not readable (400). */
+export interface RefusalInfo {
+  code: 'too_large' | 'invalid_request';
+  message: string;
+  /** what failed underneath when the refusal stands in for an unexpected error */
+  cause?: ErrorInfo;
+}
+
+export type Envelope<T> =
+  { ok: true; value: T } | { ok: false; refusal: RefusalInfo } | { ok: false; failure: ErrorInfo };
+
+/** What every worker is started with. */
+export interface WorkerSettings {
+  /** the blob store's folder, which workers read and write too */
+  blobDir: string;
+  limits: Limits;
+  /** parsed files each worker keeps */
+  modelCacheBytes: number;
+  /** load the demo's tasks (D9) */
+  demo: boolean;
+}
+
+/** A task as it is posted to a worker. `started` hears when the worker begins it. */
+export interface TaskMessage {
+  name: string;
+  args: unknown;
+  started?: MessagePort;
+}

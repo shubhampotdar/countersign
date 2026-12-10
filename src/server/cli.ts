@@ -88,7 +88,8 @@ async function withIdentity(
       );
       return FAILED;
     }
-    services = servicesOrFail(config, createLogger('warn'), CANNOT_OPEN);
+    // the operator commands do no engine work worth a pool of workers
+    services = servicesOrFail(config, createLogger('warn'), CANNOT_OPEN, { inline: true });
   } catch (e) {
     if (!(e instanceof StartupError)) throw e;
     io.err(e.message);
@@ -102,7 +103,7 @@ async function withIdentity(
     io.err(e.message);
     return FAILED;
   } finally {
-    services.db.close();
+    await services.close();
   }
 }
 

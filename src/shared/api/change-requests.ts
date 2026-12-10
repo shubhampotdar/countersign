@@ -8,7 +8,7 @@ import type {
   DocDiff as DocDiffType,
   WorkbookDiff as WorkbookDiffType,
 } from '../../engine/browser';
-import { Id, IdParam, Ok, Timestamp, UserId } from './common';
+import { Id, IdParam, NextCursor, Ok, page, PageQuery, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess } from './members';
 import {
@@ -71,6 +71,8 @@ export type CheckRun = z.infer<typeof CheckRun>;
 export const Interactions = z.object({
   pairs: z.array(Interaction),
   sharedOutputs: z.array(z.string()),
+  /** set when the workbook was too large to trace: why nothing is listed, in one sentence */
+  notice: z.string().optional(),
 });
 export type Interactions = z.infer<typeof Interactions>;
 
@@ -169,7 +171,10 @@ export const ChangeRequestPageData = z.object({
   impact: Impact.nullable(),
   checks: z.array(CheckRun),
   requireChecks: z.boolean(),
+  /** oldest first: the first page (`EMBEDDED_PAGE_SIZE`) */
   timeline: z.array(ActivityEvent),
+  /** the rest: `GET /change-requests/:id/timeline?cursor=` */
+  timelineNextCursor: NextCursor,
   versions: z.array(VersionView),
   summary: z.string(),
   counts: z.custom<WorkbookDiffType['counts'] | DocDiffType['counts']>(
@@ -245,6 +250,16 @@ export const ReviewBody = z.strictObject({
 });
 
 const CrParams = z.object({ id: IdParam });
+
+export const listTimeline = endpoint({
+  method: 'GET',
+  path: '/change-requests/:id/timeline',
+  summary: "A change request's timeline, a page at a time, oldest first",
+  access: 'user',
+  params: CrParams,
+  query: PageQuery,
+  response: page(ActivityEvent),
+});
 
 export const getChangeRequest = endpoint({
   method: 'GET',

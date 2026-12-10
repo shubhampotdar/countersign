@@ -9,6 +9,7 @@
  * parameters, query and body already parsed and typed, and returns what the
  * endpoint's response schema describes, or a `FileReply` for a download.
  */
+import { randomBytes } from 'node:crypto';
 import express, {
   type NextFunction,
   type Request,
@@ -17,6 +18,7 @@ import express, {
   type Router,
 } from 'express';
 import multer, { MulterError } from 'multer';
+import type { BlobStore } from '../blobs/blob-store';
 import type { z } from 'zod';
 import type { Ok } from '../../shared/api/common';
 import type { Body, EndpointSpec, Params, Query } from '../../shared/api/endpoint';
@@ -30,18 +32,15 @@ import type { Db } from '../db';
 import { HttpError } from '../errors';
 import { safeFileName } from '../text';
 import { actorOf, findAll, type Found, type Permission, resourceOf } from './access';
+import { discardUploads, stagingStorage, type UploadedFile, uploadsOf } from './uploads';
+
+export type { UploadedFile } from './uploads';
 
 /** The text fields a multipart upload may carry besides its files. */
 const MAX_UPLOAD_FIELDS = 10;
 /** JSON bodies are small (comments, cell edits); files arrive as multipart uploads. */
 const JSON_BODY_LIMIT = '5mb';
 const readJson = express.json({ limit: JSON_BODY_LIMIT });
-
-/** A file from a multipart upload, kept in memory: the engine needs the whole file to parse it. */
-export interface UploadedFile {
-  name: string;
-  buffer: Buffer;
-}
 
 /** A download: bytes, the name to save them under and their media type. */
 export class FileReply {
@@ -86,8 +85,19 @@ export interface RouteContext<E extends EndpointSpec> {
   attachment(name: string): void;
 }
 
+/**
+ * JSON made elsewhere (by an engine worker), sent on as it is: the request
+ * thread neither parses nor serialises a model or a diff (D12).
+ */
+export class RawJson {
+  constructor(readonly bytes: Uint8Array) {}
+}
+
+/** A reply, or a reply whose fields may be JSON made elsewhere. */
+type WithRaw<T> = T | RawJson | (T extends object ? { [K in keyof T]: T[K] | RawJson } : never);
+
 type Result<E extends EndpointSpec> = E['response'] extends z.ZodType
-  ? z.output<E['response']>
+  ? WithRaw<z.output<E['response']>>
   : FileReply;
 
 export interface Route {
@@ -120,7 +130,11 @@ export interface MountOptions {
   gate: Gate;
   /** where the policy finds roles, and what each route's path points at */
   db: Db;
+  /** where uploads are staged */
+  blobs: BlobStore;
   maxUploadBytes: number;
+  /** refuse an upload the rate limits do not allow, before its body is read (D15) */
+  limitUpload?: (endpoint: EndpointSpec, req: Request, res: Response) => void;
   /** check every JSON response against its schema (tests; it costs time on large pages) */
   checkResponses: boolean;
   /** told of each route as it is handled, so a test can see which routes it reached */
@@ -148,14 +162,6 @@ function parse<S extends z.ZodType>(
 /** The JSON or multipart body; express.json leaves `req.body` undefined when there is none. */
 function bodyOf(req: Request): unknown {
   return req.body === undefined ? {} : req.body;
-}
-
-function uploadsOf(req: Request): Record<string, UploadedFile> {
-  const files: Record<string, UploadedFile> = {};
-  if (!req.files || Array.isArray(req.files)) return files;
-  for (const [field, [file]] of Object.entries(req.files))
-    if (file) files[field] = { name: file.originalname, buffer: file.buffer };
-  return files;
 }
 
 function sendFile(res: Response, reply: FileReply): void {
@@ -190,11 +196,9 @@ function undeclared(sent: unknown, kept: unknown, at: string): string[] {
  * does not declare: one would reach the client unnoticed (a hash, an address
  * on a list of people), since zod only drops such fields from what it parses.
  */
-function checkResponse(endpoint: EndpointSpec, data: unknown): void {
+function checkResponse(endpoint: EndpointSpec, sent: unknown): void {
   if (endpoint.response === 'file') return;
   const where = `${endpoint.method} ${endpoint.path}`;
-  // what the client gets is the JSON, so check what survives JSON
-  const sent: unknown = data === undefined ? undefined : JSON.parse(JSON.stringify(data));
   const parsed = endpoint.response.safeParse(sent);
   if (!parsed.success)
     throw new ResponseMismatch(`${where} answered with ${issueSummary(fieldIssues(parsed.error))}`);
@@ -292,7 +296,13 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
         throw new HttpError('invalid_request', 'Choose a file to upload.', {
           fields: [{ path: field, message: 'is required' }],
         });
-    const result = await r.handle(context);
+    let result;
+    try {
+      result = await r.handle(context);
+    } finally {
+      // what the handler did not adopt into the store goes before the answer does
+      if (endpoint.files?.length) await discardUploads(options.blobs, req);
+    }
     if (endpoint.response === 'file') {
       if (!(result instanceof FileReply))
         throw new ResponseMismatch(
@@ -301,9 +311,32 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
       sendFile(res, result);
       return;
     }
-    if (options.checkResponses) checkResponse(endpoint, result);
-    res.json(result);
+    const body = jsonBody(result);
+    // what the client gets is the JSON, so check what it reads
+    if (options.checkResponses) checkResponse(endpoint, JSON.parse(body.toString('utf8')));
+    res.type('application/json').send(body);
   };
+}
+
+/** A reply as JSON, with each RawJson field's bytes in its place. */
+export function jsonBody(value: unknown): Buffer {
+  if (value instanceof RawJson) return Buffer.from(value.bytes);
+  const raw: Uint8Array[] = [];
+  // a marker no string in the reply can contain by chance, since its nonce is new each time
+  const nonce = randomBytes(8).toString('hex');
+  const text = JSON.stringify(value, (_key, v: unknown) =>
+    v instanceof RawJson ? `\u0000${nonce}:${raw.push(v.bytes) - 1}` : v,
+  );
+  if (!raw.length) return Buffer.from(text);
+  const marker = new RegExp(`"\\\\u0000${nonce}:(\\d+)"`, 'g');
+  const parts: Uint8Array[] = [];
+  let last = 0;
+  for (const match of text.matchAll(marker)) {
+    parts.push(Buffer.from(text.slice(last, match.index)), raw[Number(match[1])]);
+    last = match.index + match[0].length;
+  }
+  parts.push(Buffer.from(text.slice(last)));
+  return Buffer.concat(parts);
 }
 
 const METHODS = {
@@ -318,13 +351,27 @@ const METHODS = {
  * Read a multipart upload. Names are read as UTF-8, as browsers send them. A
  * body busboy cannot read (no boundary, cut short) is the client's mistake.
  */
-function readUpload(files: readonly string[], maxUploadBytes: number): RequestHandler {
+function readUpload(
+  endpoint: EndpointSpec,
+  files: readonly string[],
+  { maxUploadBytes, blobs, limitUpload }: MountOptions,
+): RequestHandler {
   const upload = multer({
-    storage: multer.memoryStorage(),
+    storage: stagingStorage(blobs),
     defParamCharset: 'utf8',
     limits: { fileSize: maxUploadBytes, files: files.length, fields: MAX_UPLOAD_FIELDS },
   }).fields(files.map((name) => ({ name, maxCount: 1 })));
   return (req, res, next) => {
+    try {
+      limitUpload?.(endpoint, req, res);
+    } catch (e) {
+      next(e);
+      return;
+    }
+    // and if the request ends before its handler runs (refused, or cut off), when it closes
+    res.on('close', () => {
+      discardUploads(blobs, req).catch(() => undefined);
+    });
     upload(req, res, (err?: unknown) => {
       if (err === undefined || err instanceof MulterError) next(err);
       else
@@ -343,7 +390,7 @@ export function mountRoutes(router: Router, routes: readonly Route[], options: M
     seen.add(key);
     // the guard names the route for the log before anything else can refuse the request
     const handlers: RequestHandler[] = [guard(r, options.gate, options.db)];
-    if (files?.length) handlers.push(readUpload(files, options.maxUploadBytes));
+    if (files?.length) handlers.push(readUpload(r.endpoint, files, options));
     else if (r.endpoint.body) handlers.push(readJson);
     handlers.push(handlerFor(r, options));
     router[METHODS[method]](path, ...handlers);

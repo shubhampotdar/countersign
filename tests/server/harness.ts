@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import type { EndpointSpec } from '../../src/shared/api/endpoint';
 import { createApp } from '../../src/server/app';
 import type { IdentitySettings } from '../../src/server/auth/core';
@@ -19,6 +20,7 @@ import { makeDemoDatabase } from '../../src/server/demo/data';
 import type { UserRow } from '../../src/server/db/tables/users';
 import { createLogger, type Logger } from '../../src/server/log';
 import { openIdentity, type Services } from '../../src/server/services';
+import { InlineWork } from '../../src/server/work/inline';
 import { Workflow } from '../../src/server/workflow';
 
 export interface TestServices extends Services {
@@ -27,7 +29,8 @@ export interface TestServices extends Services {
   lines: Array<Record<string, unknown>>;
   /** the temporary folder of the blob store */
   root: string;
-  close(): void;
+  /** Close the database and delete the folder, at once: the promise is there to match Services. */
+  close(): Promise<void>;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -43,7 +46,8 @@ export function openTestServices(settings: Partial<IdentitySettings> = {}): Test
   const root = mkdtempSync(path.join(tmpdir(), 'countersign-test-'));
   const db = Db.open(':memory:');
   if (settings.demo) makeDemoDatabase(db);
-  const blobs = new DiskBlobStore(path.join(root, 'blobs'));
+  const blobDir = path.join(root, 'blobs');
+  const blobs = new DiskBlobStore(blobDir);
   const lines: Array<Record<string, unknown>> = [];
   const log = createLogger('debug', (line) => lines.push(JSON.parse(line)));
   const identity = openIdentity(
@@ -51,10 +55,18 @@ export function openTestServices(settings: Partial<IdentitySettings> = {}): Test
     { sessionIdleMs: 14 * DAY_MS, sessionMaxMs: 30 * DAY_MS, demo: false, ...settings },
     new Passwords(CHEAP_PASSWORDS),
   );
+  // tasks run in the test's own thread, through the same structured clone a worker's would
+  const engine = new InlineWork({
+    blobDir,
+    limits: DEFAULT_LIMITS,
+    modelCacheBytes: 64 * 1024 * 1024,
+    demo: settings.demo ?? false,
+  });
   return {
     db,
     blobs,
-    wf: new Workflow(db, blobs, log),
+    engine,
+    wf: new Workflow(db, blobs, log, engine),
     identity,
     log,
     lines,
@@ -62,6 +74,7 @@ export function openTestServices(settings: Partial<IdentitySettings> = {}): Test
     close: () => {
       db.close();
       rmSync(root, { recursive: true, force: true });
+      return engine.close();
     },
   };
 }
@@ -86,12 +99,20 @@ export interface TestServer {
   origin: string;
   /** the endpoints handled so far */
   reached: Set<EndpointSpec>;
+  /** the host the visitor asked for: the base URL's, which the proxy in front passes on */
+  host?: string;
   close(): Promise<void>;
 }
 
 export async function startTestServer(
   services: TestServices,
-  options: { webDir?: string; examplesDir?: string; baseUrl?: string; trustProxy?: number } = {},
+  options: {
+    webDir?: string;
+    examplesDir?: string;
+    baseUrl?: string;
+    trustProxy?: number;
+    draining?: () => boolean;
+  } = {},
 ): Promise<TestServer> {
   const reached = new Set<EndpointSpec>();
   const app = createApp({
@@ -99,13 +120,16 @@ export async function startTestServer(
       webDir: options.webDir ?? path.join(services.root, 'no-web-build'),
       maxUploadBytes: 5 * 1024 * 1024,
       baseUrl: options.baseUrl,
-      trustProxy: options.trustProxy ?? 0,
+      // with a base URL, the server sits behind one proxy, which says which host was asked for
+      trustProxy: options.trustProxy ?? (options.baseUrl ? 1 : 0),
+      host: '127.0.0.1',
     },
     services,
     log: services.log,
     examplesDir: options.examplesDir ?? path.join(services.root, 'no-examples'),
     checkResponses: true,
     onRoute: (endpoint) => reached.add(endpoint),
+    draining: options.draining,
   });
   const server = await new Promise<Server>((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -117,6 +141,7 @@ export async function startTestServer(
     api: `${origin}/api`,
     origin,
     reached,
+    host: options.baseUrl && new URL(options.baseUrl).host,
     close: () => new Promise((resolve, reject) => server.close((e) => (e ? reject(e) : resolve()))),
   };
 }
@@ -144,12 +169,14 @@ export class ApiClient {
   cookie: string | undefined;
 
   constructor(
-    readonly server: Pick<TestServer, 'api'>,
+    readonly server: Pick<TestServer, 'api' | 'host'>,
     readonly headers: Record<string, string> = {},
   ) {}
 
   async call(method: string, url: string, options: CallOptions = {}): Promise<Reply> {
     const headers: Record<string, string> = { ...this.headers, ...options.headers };
+    // fetch sends its own Host, so the host comes as a proxy would pass it on
+    if (this.server.host) headers['x-forwarded-host'] = this.server.host;
     if (this.cookie) headers.cookie = this.cookie;
     let body: string | FormData | undefined = options.form;
     if (options.json !== undefined) {

@@ -7,15 +7,19 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import {
   appOrigin,
   ConfigError,
+  LIMIT_SETTING_NAMES,
   loadConfig,
   SETTING_NAMES,
   unknownSettings,
+  workersFor,
 } from '../../src/server/config';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MB = 1024 * 1024;
 const CWD = '/srv/countersign';
 
 function attempt(): unknown {
@@ -35,7 +39,8 @@ describe('configuration', () => {
   });
 
   it('has a default for every setting', () => {
-    expect(loadConfig({}, CWD)).toEqual({
+    const GB = 1024 * MB;
+    expect(loadConfig({}, CWD, 16 * GB)).toEqual({
       dataDir: path.resolve(CWD, 'data'),
       databaseFile: path.resolve(CWD, 'data', 'countersign.db'),
       blobDir: path.resolve(CWD, 'data', 'blobs'),
@@ -49,7 +54,43 @@ describe('configuration', () => {
       sessionIdleMs: 14 * DAY_MS,
       sessionMaxMs: 30 * DAY_MS,
       demo: false,
+      limits: DEFAULT_LIMITS,
+      // half of 16 GB, in workers of 1.75 GB each: 1.5 GB for the engine, 256 MB of parsed files
+      workers: 4,
+      taskTimeoutMs: 120_000,
+      taskQueue: 64,
+      cacheBytes: 256 * MB,
+      modelCacheBytes: 256 * MB,
+      workerHeapMb: 1536,
+      shutdownMs: 30_000,
     });
+  });
+
+  it('runs as many workers as fit in the memory it is given, and at least one', () => {
+    const GB = 1024 * MB;
+    // a worker may use 1.5 GB and its cache; by default the workers get half of the machine's memory
+    expect(loadConfig({}, CWD, 4 * GB).workers).toBe(1);
+    expect(loadConfig({}, CWD, 1 * GB).workers).toBe(1);
+    expect(loadConfig({}, CWD, 64 * GB).workers).toBe(18);
+    expect(loadConfig({ COUNTERSIGN_WORKER_MEMORY_MB: '6144' }, CWD, 64 * GB).workers).toBe(3);
+    const noCache = loadConfig({ COUNTERSIGN_MODEL_CACHE_MB: '0' }, CWD, 64 * GB);
+    expect(noCache).toMatchObject({ workers: 21, workerHeapMb: 1280 });
+    expect(workersFor(1535)).toBe(1);
+    expect(workersFor(3072)).toBe(2);
+    expect(workersFor(3072, 256)).toBe(1);
+  });
+
+  it('reads every engine limit from its own setting, in MB for sizes', () => {
+    const config = loadConfig(
+      { COUNTERSIGN_LIMIT_CELLS: '1000', COUNTERSIGN_LIMIT_THEME_MB: '2' },
+      CWD,
+    );
+    expect(config.limits).toEqual({ ...DEFAULT_LIMITS, cells: 1000, themeBytes: 2 * MB });
+    expect(LIMIT_SETTING_NAMES.styledRows).toBe('COUNTERSIGN_LIMIT_STYLED_ROWS');
+    expect(LIMIT_SETTING_NAMES.themeBytes).toBe('COUNTERSIGN_LIMIT_THEME_MB');
+    expect(() => loadConfig({ COUNTERSIGN_LIMIT_CELLS: '0' }, CWD)).toThrow(
+      'COUNTERSIGN_LIMIT_CELLS',
+    );
   });
 
   it('reads the address, the proxies, the session lifetimes and the demo', () => {

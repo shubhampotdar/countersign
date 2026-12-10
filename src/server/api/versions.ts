@@ -2,11 +2,11 @@
  * Routes for versions: viewing, downloading (stamped), comparing, naming and
  * locking, and "what changed since" a version of Main.
  */
-import { engineFor } from '../../engine';
 import * as api from '../../shared/api/versions';
+import { MIME_TYPES } from '../file-kinds';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
-import { FileReply, OK, type Route, route } from './route';
+import { FileReply, OK, RawJson, type Route, route } from './route';
 import { usersById, versionView } from './views';
 import { fileAt, inWorkspace, versionAt } from './access';
 
@@ -14,18 +14,11 @@ export function versionRoutes(wf: Workflow): Route[] {
   return [
     route(api.viewVersion, inWorkspace('read', versionAt()), async ({ params }) => {
       const version = wf.version(params.id);
-      const file = wf.file(version.fileId);
-      if (file.kind === 'xlsx')
-        return {
-          kind: file.kind,
-          version: versionView(version),
-          model: await wf.model('xlsx', version.blob),
-        };
-      return {
-        kind: file.kind,
-        version: versionView(version),
-        model: await wf.model('docx', version.blob),
-      };
+      const { kind } = wf.file(version.fileId);
+      const model = new RawJson(await wf.modelJson(kind, version.blob));
+      // one branch per kind, so each reply is of one member of the union
+      if (kind === 'xlsx') return { kind, version: versionView(version), model };
+      return { kind, version: versionView(version), model };
     }),
 
     route(
@@ -44,13 +37,15 @@ export function versionRoutes(wf: Workflow): Route[] {
         return new FileReply(
           bytes,
           `${stem(file.name)} (${label}).${file.kind}`,
-          engineFor(file.kind).mime,
+          MIME_TYPES[file.kind],
         );
       },
     ),
 
-    route(api.compareVersions, inWorkspace('read', versionAt('a', 'b')), ({ params }) =>
-      wf.compareVersions(params.a, params.b),
+    route(
+      api.compareVersions,
+      inWorkspace('read', versionAt('a', 'b')),
+      async ({ params }) => new RawJson((await wf.compareVersions(params.a, params.b)).json),
     ),
 
     route(api.lockVersion, inWorkspace('manage', versionAt()), (ctx) => {
@@ -74,6 +69,9 @@ export function versionRoutes(wf: Workflow): Route[] {
       const since = await wf.changesSince(params.id, params.vid);
       return {
         ...since,
+        diff: new RawJson(since.diff),
+        before: new RawJson(since.before),
+        after: new RawJson(since.after),
         from: versionView(since.from),
         to: versionView(since.to),
         users: usersById(wf),

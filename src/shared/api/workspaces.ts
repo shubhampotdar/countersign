@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import type { KindKey } from '../kinds';
-import { Id, IdParam, UserId } from './common';
+import { Id, IdParam, NextCursor, page, PageQuery, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess, WorkspaceRole } from './members';
 import { FileKind } from './engine';
@@ -45,8 +45,10 @@ export type KindExample = z.infer<typeof KindExample>;
 export const Bootstrap = z.object({
   app: z.string(),
   users: z.array(User),
-  /** the workspaces you are a member of */
+  /** the workspaces you are a member of, oldest first: the first page (`EMBEDDED_PAGE_SIZE`) */
   workspaces: z.array(WorkspaceSummary),
+  /** the rest: `GET /workspaces?cursor=` */
+  workspacesNextCursor: NextCursor,
   /** where files are kept, in words; to be replaced by the instance information */
   storage: z.string(),
   /** where checks run, in words; to be replaced by the instance information */
@@ -97,9 +99,14 @@ export const WorkspacePageData = z.object({
   /** your role here and what it allows (members.ts) */
   access: WorkspaceAccess,
   workspace: WorkspaceRecord,
+  /** oldest first: the first page (`EMBEDDED_PAGE_SIZE`) */
   files: z.array(WorkspaceFile),
-  /** newest first */
+  /** the rest: `GET /workspaces/:id/files?cursor=` */
+  filesNextCursor: NextCursor,
+  /** newest first: the first page */
   requests: z.array(ChangeRequestSummary),
+  /** the rest: `GET /workspaces/:id/change-requests?cursor=` */
+  requestsNextCursor: NextCursor,
   /** the latest events, newest first */
   activity: z.array(ActivityEvent),
   users: UsersById,
@@ -168,6 +175,35 @@ export const compareFiles = endpoint({
   access: 'user',
   files: ['a', 'b'],
   response: CompareResult,
+});
+
+export const listWorkspaces = endpoint({
+  method: 'GET',
+  path: '/workspaces',
+  summary: 'The workspaces you are a member of, a page at a time, oldest first',
+  access: 'user',
+  query: PageQuery,
+  response: page(WorkspaceSummary),
+});
+
+export const listWorkspaceFiles = endpoint({
+  method: 'GET',
+  path: '/workspaces/:id/files',
+  summary: "A workspace's files, a page at a time, oldest first",
+  access: 'user',
+  params: WorkspaceParams,
+  query: PageQuery,
+  response: page(WorkspaceFile),
+});
+
+export const listWorkspaceChangeRequests = endpoint({
+  method: 'GET',
+  path: '/workspaces/:id/change-requests',
+  summary: "A workspace's change requests, a page at a time, newest first",
+  access: 'user',
+  params: WorkspaceParams,
+  query: PageQuery,
+  response: page(ChangeRequestSummary),
 });
 
 export const getWorkspace = endpoint({

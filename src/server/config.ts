@@ -6,8 +6,11 @@
  * docs/configuration.md and .env.example, and a test keeps the three in step.
  */
 import { isIP } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+// the limits are data only: importing them loads nothing of the engine's readers
+import { DEFAULT_LIMITS, type LimitCode, type Limits } from '../engine/common/limits';
 import { DATABASE_FILE } from './db';
 
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
@@ -84,8 +87,60 @@ const BaseUrl = z
   )
   .transform((url) => new URL(url).origin);
 
+/**
+ * The heap each engine worker may use (D12): every engine operation on a file
+ * the default limits accept stays within 1.5 GB at this cap, and uncapped V8
+ * lets garbage pile up past it (benchmarks/engine/RESULTS.md).
+ */
+export const WORKER_HEAP_MB = 1280;
+/**
+ * Memory one worker may take in all: its heap, plus the files' bytes held
+ * outside it. Every engine operation stays within it at the heap above
+ * (benchmarks/engine/RESULTS.md), so workers are counted by it.
+ */
+export const WORKER_MEMORY_MB = 1536;
+
+/** `cellsInRange` -> `CELLS_IN_RANGE`. */
+function screamingSnake(name: string): string {
+  return name.replace(/[A-Z]/g, (letter) => `_${letter}`).toUpperCase();
+}
+
+/**
+ * One setting per engine limit (D14), named from the engine's `Limits` type so
+ * a limit the engine adds is a setting at once: `cells` is
+ * COUNTERSIGN_LIMIT_CELLS. Limits counted in bytes are set in megabytes,
+ * `partBytes` as COUNTERSIGN_LIMIT_PART_MB.
+ */
+const LIMIT_SETTINGS = (Object.keys(DEFAULT_LIMITS) as LimitCode[]).map((code) => {
+  const inBytes = code.endsWith('Bytes');
+  const stem = screamingSnake(inBytes ? code.slice(0, -'Bytes'.length) : code);
+  const unit = inBytes ? MEGABYTE : 1;
+  return {
+    code,
+    unit,
+    name: `COUNTERSIGN_LIMIT_${stem}${inBytes ? '_MB' : ''}`,
+    fallback: Math.max(1, Math.round(DEFAULT_LIMITS[code] / unit)),
+  };
+});
+
+/** The variable that sets each engine limit, for the documentation and the tests. */
+export const LIMIT_SETTING_NAMES: Readonly<Record<LimitCode, string>> = Object.fromEntries(
+  LIMIT_SETTINGS.map(({ code, name }) => [code, name]),
+) as Record<LimitCode, string>;
+
+const limitSchemas = Object.fromEntries(
+  LIMIT_SETTINGS.map(({ name, fallback }) => [name, WholeNumber(1, 999_999_999).default(fallback)]),
+);
+
 /** Every setting, by its variable name. Defaults are what an unset variable means. */
 const Settings = z.object({
+  ...limitSchemas,
+  COUNTERSIGN_WORKER_MEMORY_MB: WholeNumber(256, 1_048_576).optional(),
+  COUNTERSIGN_TASK_SECONDS: WholeNumber(5, 3600).default(120),
+  COUNTERSIGN_TASK_QUEUE: WholeNumber(1, 10_000).default(64),
+  COUNTERSIGN_CACHE_MB: WholeNumber(0, 65_536).default(256),
+  COUNTERSIGN_MODEL_CACHE_MB: WholeNumber(0, 1024).default(256),
+  COUNTERSIGN_SHUTDOWN_SECONDS: WholeNumber(1, 600).default(30),
   COUNTERSIGN_DATA: PathSetting('data'),
   COUNTERSIGN_PORT: Port.default(4300),
   COUNTERSIGN_HOST: Host.optional(),
@@ -129,6 +184,22 @@ export interface Config {
   sessionMaxMs: number;
   /** the sample data, signed in as a sample person without a password (D9) */
   demo: boolean;
+  /** what a file may contain (D14) */
+  limits: Limits;
+  /** engine workers, each taking up to WORKER_MEMORY_MB */
+  workers: number;
+  /** an engine task running longer is stopped */
+  taskTimeoutMs: number;
+  /** engine tasks waiting for a worker; past this the server answers 503 */
+  taskQueue: number;
+  /** results of engine work kept by the request thread */
+  cacheBytes: number;
+  /** parsed files kept by each worker */
+  modelCacheBytes: number;
+  /** each worker's heap: what the engine needs, and its cache of parsed files on top */
+  workerHeapMb: number;
+  /** how long a stopping server waits for requests in flight */
+  shutdownMs: number;
 }
 
 /** A setting has a bad value; the message names each one and what it must be. */
@@ -140,7 +211,11 @@ export class ConfigError extends Error {
  * Read the settings from `env`. Relative paths are taken from `cwd`. `PORT`
  * is read when COUNTERSIGN_PORT is not set, since hosting platforms set it.
  */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()): Config {
+export function loadConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd = process.cwd(),
+  memory = machineMemory(),
+): Config {
   const given: Record<string, string> = {};
   for (const name of SETTING_NAMES) {
     const value = env[name];
@@ -183,7 +258,41 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
     sessionIdleMs: s.COUNTERSIGN_SESSION_IDLE_DAYS * DAY_MS,
     sessionMaxMs: s.COUNTERSIGN_SESSION_MAX_DAYS * DAY_MS,
     demo: s.COUNTERSIGN_DEMO,
+    limits: limitsFrom(s),
+    workers: workersFor(
+      s.COUNTERSIGN_WORKER_MEMORY_MB ?? Math.floor(memory / MEGABYTE / 2),
+      s.COUNTERSIGN_MODEL_CACHE_MB,
+    ),
+    workerHeapMb: WORKER_HEAP_MB + s.COUNTERSIGN_MODEL_CACHE_MB,
+    taskTimeoutMs: s.COUNTERSIGN_TASK_SECONDS * 1000,
+    taskQueue: s.COUNTERSIGN_TASK_QUEUE,
+    cacheBytes: s.COUNTERSIGN_CACHE_MB * MEGABYTE,
+    modelCacheBytes: s.COUNTERSIGN_MODEL_CACHE_MB * MEGABYTE,
+    shutdownMs: s.COUNTERSIGN_SHUTDOWN_SECONDS * 1000,
   };
+}
+
+/** The engine limits the settings ask for. */
+function limitsFrom(settings: Record<string, unknown>): Limits {
+  const limits = { ...DEFAULT_LIMITS };
+  for (const { code, name, unit } of LIMIT_SETTINGS) limits[code] = Number(settings[name]) * unit;
+  return limits;
+}
+
+/**
+ * As many workers as fit in `memoryMb`, and at least one. Each takes
+ * WORKER_MEMORY_MB, and its cache of parsed files on top: the engine's
+ * measurements assume a heap with nothing else in it.
+ */
+export function workersFor(memoryMb: number, modelCacheMb = 0): number {
+  return Math.max(1, Math.floor(memoryMb / (WORKER_MEMORY_MB + modelCacheMb)));
+}
+
+/** The memory this process may use: a container's limit when it has one, else the machine's. */
+export function machineMemory(): number {
+  const total = os.totalmem();
+  const constrained = process.constrainedMemory();
+  return constrained > 0 && constrained < total ? constrained : total;
 }
 
 /**

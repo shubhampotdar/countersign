@@ -110,6 +110,61 @@
       }
     },
     {
+      // the request thread never runs the engine: reading a file can take a gigabyte and a
+      // minute, so engine work runs in the worker pool (D12). Types are free, and so are the
+      // engine's pure, data-only modules: its limits, A1 addresses and the browser entry.
+      "files": ["src/server/**"],
+      "excludeFiles": [
+        "src/server/work/tasks/**",
+        "src/server/work/worker.ts",
+        "src/server/demo/tasks.ts",
+        "src/server/demo/sample-edits.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "../engine",
+                  "../engine/**",
+                  "!../engine/browser",
+                  "!../engine/common/limits",
+                  "!../engine/xlsx/a1",
+                  "!../engine/types",
+                  "../../engine",
+                  "../../engine/**",
+                  "!../../engine/browser",
+                  "!../../engine/common/limits",
+                  "!../../engine/xlsx/a1",
+                  "!../../engine/types",
+                  "../../../engine",
+                  "../../../engine/**",
+                  "!../../../engine/browser",
+                  "!../../../engine/common/limits",
+                  "!../../../engine/xlsx/a1",
+                  "!../../../engine/types",
+                  "../../../../engine",
+                  "../../../../engine/**",
+                  "!../../../../engine/browser",
+                  "!../../../../engine/common/limits",
+                  "!../../../../engine/xlsx/a1",
+                  "!../../../../engine/types"
+                ],
+                "allowTypeImports": true,
+                "message": "Engine work runs in the worker pool: call it through core.engine or core.results (src/server/work)."
+              },
+              {
+                "regex": "^(\\.\\./)+web(/|$)",
+                "message": "The server may not import the web app."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       // the file commands of the command line work without a server; only the entry point,
       // src/cli/bin.ts, may add the operator commands from src/server/cli.ts
       "files": ["src/cli/**"],
@@ -158,7 +213,13 @@
       }
     },
     {
-      "files": ["src/server/**"],
+      // the worker side runs the engine; it still may not import the web app
+      "files": [
+        "src/server/work/tasks/**",
+        "src/server/work/worker.ts",
+        "src/server/demo/tasks.ts",
+        "src/server/demo/sample-edits.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",

@@ -4,20 +4,15 @@
  * the draft has an open change request, a new version re-runs its checks and,
  * if the workspace says so, dismisses approvals given to earlier versions.
  */
-import {
-  applyEditsDetailed,
-  applyParagraphEdits,
-  type CellEdit,
-  type ParagraphEdit,
-} from '../../engine';
+import type { CellEdit, ParagraphEdit } from '../../engine';
 import type { DraftRow } from '../db/tables/drafts';
 import type { EventScope } from '../db/tables/events';
 import type { VersionRow, WriteMode } from '../db/tables/versions';
-import { engineRefusal, HttpError } from '../errors';
+import { HttpError } from '../errors';
 import { plural } from '../text';
 import { runChecks } from './checks';
 import type { WorkflowCore } from './core';
-import { validateUpload } from './files';
+import { type Content, type StoredContent, storeContent } from './files';
 
 /** How the bytes of a new draft version were produced. */
 export interface WriteInfo {
@@ -52,23 +47,40 @@ export function startDraft(
   return records.draft(id);
 }
 
+/** Add an uploaded file to a draft as its next version, once it is checked and stored. */
 export async function addDraftVersion(
   core: WorkflowCore,
   draftId: number,
-  buf: Buffer,
+  content: Content,
+  message: string,
+  actor: string,
+  source: 'upload' | 'editor',
+  originalName?: string,
+): Promise<VersionRow> {
+  const draft = core.records.draft(draftId);
+  if (draft.status !== 'active')
+    throw new HttpError('conflict', 'This draft has already been merged or closed.');
+  const kind = core.records.file(draft.fileId).kind;
+  const stored = await storeContent(core, kind, content, originalName);
+  return addStoredVersion(core, draftId, stored, message, actor, source, originalName);
+}
+
+/** Add a file already stored and checked to a draft as its next version. */
+export async function addStoredVersion(
+  core: WorkflowCore,
+  draftId: number,
+  { blob, size }: StoredContent,
   message: string,
   actor: string,
   source: 'upload' | 'editor',
   originalName?: string,
   write?: WriteInfo,
 ): Promise<VersionRow> {
-  const { db, records, blobs } = core;
+  const { db, records } = core;
   const draft = records.draft(draftId);
   if (draft.status !== 'active')
     throw new HttpError('conflict', 'This draft has already been merged or closed.');
   const file = records.file(draft.fileId);
-  await validateUpload(file.kind, buf, originalName);
-  const blob = await blobs.put(buf);
   const head = records.version(draft.headVersionId);
   if (head.blob === blob)
     throw new HttpError('conflict', 'This file is identical to the latest version of the draft.');
@@ -80,7 +92,7 @@ export async function addDraftVersion(
       draftId,
       number,
       blob,
-      size: buf.length,
+      size,
       parentId: head.id,
       message: message.trim() || `Version ${number}`,
       authorId: actor,
@@ -129,7 +141,7 @@ export async function editDraft(
   message: string,
   actor: string,
 ): Promise<VersionRow> {
-  const { records, blobs } = core;
+  const { records } = core;
   const draft = records.draft(draftId);
   const file = records.file(draft.fileId);
   if (file.kind !== 'xlsx')
@@ -138,28 +150,13 @@ export async function editDraft(
       'The in-browser editor currently supports workbooks only.',
     );
   if (!edits.length) throw new HttpError('invalid_request', 'No edits to save.');
-  const buf = await blobs.get(records.version(draft.headVersionId).blob);
-  let written: Awaited<ReturnType<typeof applyEditsDetailed>>;
-  try {
-    written = await applyEditsDetailed(buf, edits);
-  } catch (e) {
-    // the engine's refusals (a sheet or cell that does not exist, a row past the end) quote only
-    // what the person typed
-    // anything else may quote the workbook
-    throw (
-      engineRefusal(e) ??
-      new HttpError(
-        'invalid_request',
-        'The edits could not be applied to the workbook.',
-        {},
-        { cause: e },
-      )
-    );
-  }
-  return addDraftVersion(
+  // the engine refuses an edit naming a sheet or cell the workbook lacks, quoting only what was typed
+  const blob = records.version(draft.headVersionId).blob;
+  const written = await core.engine.run('editCells', { blob, edits });
+  return addStoredVersion(
     core,
     draftId,
-    written.buffer,
+    written,
     message || `Edited ${plural(edits.length, 'cell')} in the browser`,
     actor,
     'editor',
@@ -176,27 +173,13 @@ export async function editDocDraft(
   message: string,
   actor: string,
 ): Promise<VersionRow> {
-  const { records, blobs } = core;
+  const { records } = core;
   const draft = records.draft(draftId);
   const file = records.file(draft.fileId);
   if (file.kind !== 'docx') throw new HttpError('invalid_request', 'Not a document.');
-  const buf = await blobs.get(records.version(draft.headVersionId).blob);
-  let written: Buffer;
-  try {
-    written = await applyParagraphEdits(buf, blocks);
-  } catch (e) {
-    // a paragraph the document does not have, or a table; anything else may quote the document
-    throw (
-      engineRefusal(e) ??
-      new HttpError(
-        'invalid_request',
-        'The edits could not be applied to the document.',
-        {},
-        { cause: e },
-      )
-    );
-  }
-  return addDraftVersion(
+  const blob = records.version(draft.headVersionId).blob;
+  const written = await core.engine.run('editParagraphs', { blob, blocks });
+  return addStoredVersion(
     core,
     draftId,
     written,

@@ -48,6 +48,21 @@ export class Workspaces {
   }
 
   /** The workspaces `userId` is a member of, with their role there, oldest first. */
+  /** A page of the workspaces someone is a member of, oldest first: `limit` after `after`. */
+  pageOfMember(
+    userId: string,
+    after: number,
+    limit: number,
+  ): Array<WorkspaceRow & { role: WorkspaceRole }> {
+    return this.rows.all(
+      `SELECT w.*, m.role FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
+       WHERE m.user_id = ? AND m.workspace_id > ? ORDER BY m.workspace_id LIMIT ?`,
+      userId,
+      after,
+      limit,
+    ) as Array<WorkspaceRow & { role: WorkspaceRole }>;
+  }
+
   ofMember(userId: string): Array<WorkspaceRow & { role: WorkspaceRole }> {
     return this.rows.all(
       `SELECT w.*, m.role FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id

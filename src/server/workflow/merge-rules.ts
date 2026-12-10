@@ -12,9 +12,8 @@ import type { ReviewRow } from '../db/tables/reviews';
 import { plural, sentence } from '../text';
 import { latestChecks } from './checks';
 import type { WorkflowCore } from './core';
-import { keyOutputs, outputImpact, refocusDrivers } from './key-outputs';
+import { keyOutputs, outputImpact } from './key-outputs';
 import { computeMerge } from './merge-plan';
-import { asWorkbook } from './model-cache';
 
 export interface MergeBlockers {
   /** every reason the merge is not allowed yet, as sentences for the page */
@@ -81,7 +80,7 @@ export async function crImpact(
   crId: number,
   resolutions: Resolutions = {},
 ): Promise<Impact | null> {
-  const { records, models } = core;
+  const { records } = core;
   const cr = records.cr(crId);
   const file = records.file(cr.fileId);
   if (file.kind !== 'xlsx' || !keyOutputs(core, file.id).length) return null;
@@ -90,25 +89,25 @@ export async function crImpact(
     if (recorded?.impact) return backfillDrivers(core, recorded, JSON.parse(recorded.impact));
   }
   const plan = await computeMerge(core, crId, resolutions);
-  const baseModel = await models.get('xlsx', plan.base.blob);
-  const headModel = await models.get('xlsx', plan.head.blob);
-  if (!plan.result) {
+  const base = { blob: plan.base.blob };
+  const head = { blob: plan.head.blob };
+  if (!plan.key) {
     return {
       mode: 'merge',
       from: `Main v${plan.main.number}`,
       to: 'after merging',
-      rows: await outputImpact(core, file.id, baseModel, headModel),
+      rows: await outputImpact(core, file.id, base, head),
       note: null,
     };
   }
   if (plan.unresolved.length === 0) {
-    const mainModel = await models.get('xlsx', plan.main.blob);
-    const mergedModel = asWorkbook(plan.result.model);
-    const rows = refocusDrivers(
+    // drivers point into the draft's own versions, which the Changes view shows
+    const rows = await outputImpact(
       core,
-      await outputImpact(core, file.id, mainModel, mergedModel),
-      { before: mainModel, after: mergedModel },
-      { before: baseModel, after: headModel },
+      file.id,
+      { blob: plan.main.blob },
+      { merge: plan.key },
+      { before: base, after: head },
     );
     return {
       mode: 'merge',
@@ -122,7 +121,7 @@ export async function crImpact(
     mode: 'draft',
     from: `Starting point (Main v${plan.base.number})`,
     to: 'this draft',
-    rows: await outputImpact(core, file.id, baseModel, headModel),
+    rows: await outputImpact(core, file.id, base, head),
     note: `Main has changed since this draft started and ${plural(plan.unresolved.length, 'conflict')} still need a decision, so these are the draft's own changes; the resolution screen shows the outputs after merging.`,
   };
 }
@@ -140,25 +139,18 @@ async function backfillDrivers(
 ): Promise<Impact> {
   const needsDrivers = impact.rows.some((r) => r.changed && !r.drivers);
   if (!needsDrivers || !recorded.mergedVersionId) return impact;
-  const { records, models } = core;
+  const { records } = core;
   const cr = records.cr(recorded.crId);
   const draft = records.draft(cr.draftId);
-  const [mainBefore, mainAfter, base, head] = await Promise.all(
-    [
-      records.version(recorded.mainVersionId),
-      records.version(recorded.mergedVersionId),
-      records.version(draft.baseVersionId),
-      records.version(draft.headVersionId),
-    ].map((v) => models.get('xlsx', v.blob)),
-  );
-  const fresh = await outputImpact(core, cr.fileId, mainBefore, mainAfter);
-  const refocused = refocusDrivers(
+  const at = (versionId: number) => ({ blob: records.version(versionId).blob });
+  const fresh = await outputImpact(
     core,
-    fresh,
-    { before: mainBefore, after: mainAfter },
-    { before: base, after: head },
+    cr.fileId,
+    at(recorded.mainVersionId),
+    at(recorded.mergedVersionId),
+    { before: at(draft.baseVersionId), after: at(draft.headVersionId) },
   );
-  const byId = new Map(refocused.map((r) => [r.id, r]));
+  const byId = new Map(fresh.map((r) => [r.id, r]));
   const rows = impact.rows.map((r: OutputImpact) =>
     r.changed ? { ...r, drivers: byId.get(r.id)?.drivers ?? [] } : r,
   );
@@ -171,7 +163,7 @@ export async function impactRule(
   crId: number,
   resolutions: Resolutions = {},
 ): Promise<ImpactRule | null> {
-  const { records, models } = core;
+  const { records } = core;
   const cr = records.cr(crId);
   const workspace = records.workspace(cr.workspaceId);
   const limit = workspace.impactBps;
@@ -191,10 +183,10 @@ export async function impactRule(
   if (impact.mode === 'draft') {
     // conflicts undecided: also look at the merge with Main's values kept, and take the larger move
     const plan = await computeMerge(core, crId, resolutions);
-    if (plan.result) {
-      const mainModel = await models.get('xlsx', plan.main.blob);
-      rows.push(...(await outputImpact(core, cr.fileId, mainModel, asWorkbook(plan.result.model))));
-    }
+    if (plan.key)
+      rows.push(
+        ...(await outputImpact(core, cr.fileId, { blob: plan.main.blob }, { merge: plan.key })),
+      );
   }
   const largest = new Map<number, { row: OutputImpact; bps: number }>();
   for (const row of rows) {

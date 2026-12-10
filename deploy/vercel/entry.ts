@@ -39,7 +39,8 @@ if (!existsSync(config.databaseFile)) {
   cpSync(path.join(process.cwd(), 'seed-data'), LIVE, { recursive: true });
 }
 const log = createLogger(config.logLevel);
-const app = createApp({ config, services: openServices(config, log), log });
+// one request at a time per function instance: the engine runs in its thread, not a pool of workers
+const app = createApp({ config, services: openServices(config, log, { inline: true }), log });
 
 export default function handler(req: IncomingMessage, res: ServerResponse): void {
   return app(req as never, res as never);

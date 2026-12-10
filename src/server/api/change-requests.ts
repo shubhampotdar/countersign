@@ -3,18 +3,19 @@
  * the evidence pack, comments, reviews, reviewers, checks, the merge preview
  * and the merge itself, closing and reopening.
  */
-import { engineFor, redlineDocx } from '../../engine';
 import * as api from '../../shared/api/change-requests';
 import * as evidenceApi from '../../shared/api/evidence';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import { buildEvidence } from '../evidence';
 import { HttpError } from '../errors';
+import { MIME_TYPES } from '../file-kinds';
 import type { Logger } from '../log';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
-import { FileReply, OK, type Route, route } from './route';
+import { FileReply, OK, RawJson, type Route, route } from './route';
 import { commentView, eventView, threads, usersById, versionView } from './views';
 import { accessTo, changeRequestAt, commentAt, inWorkspace } from './access';
+import { EMBEDDED_PAGE_SIZE, FIRST_ASCENDING, keyFrom, mapPage, pageOf } from './pages';
 
 /** Long titles are cut so the evidence file name stays usable. */
 const EVIDENCE_NAME_LENGTH = 120;
@@ -70,7 +71,19 @@ function mergeRecord(wf: Workflow, crId: number): api.MergeRecord | null {
 
 export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
   const { db } = wf;
+
+  /** A page of a change request's timeline, oldest first. */
+  const timelineOf = (crId: number, after: number, limit: number) =>
+    mapPage(
+      pageOf(db.events.pageOfChangeRequest(crId, after, limit + 1), limit, (e) => e.id),
+      eventView,
+    );
+
   return [
+    route(api.listTimeline, inWorkspace('read', changeRequestAt()), ({ params, query }) =>
+      timelineOf(params.id, keyFrom(query.cursor, FIRST_ASCENDING), query.limit),
+    ),
+
     route(
       api.getChangeRequest,
       inWorkspace('read', changeRequestAt()),
@@ -84,6 +97,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const reviewers = reviewerRows(wf, cr, ruleNow);
         const { blockers, approvals, required, rule } = await wf.allBlockers(cr.id);
         const impact = await wf.crImpact(cr.id);
+        const timeline = await timelineOf(cr.id, FIRST_ASCENDING, EMBEDDED_PAGE_SIZE);
         const head = wf.version(draft.headVersionId);
         const base = wf.version(draft.baseVersionId);
         const main = wf.version(file.mainVersionId);
@@ -118,7 +132,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           impact,
           checks: wf.latestChecks(cr.id, head.id),
           requireChecks: workspace.requireChecks,
-          timeline: db.events.ofChangeRequest(cr.id).map(eventView),
+          timeline: timeline.items,
+          timelineNextCursor: timeline.nextCursor,
           versions: db.versions.ofDraft(draft.id, 'oldest first').map(versionView),
           summary: diff.summary,
           counts: diff.counts,
@@ -137,35 +152,29 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const cr = wf.cr(params.id);
         const draft = wf.draft(cr.draftId);
         const file = wf.file(cr.fileId);
-        const from = wf.version(query.from ?? draft.baseVersionId);
-        const to = wf.version(query.to ?? draft.headVersionId);
-        if (from.fileId !== file.id || to.fileId !== file.id)
-          throw new HttpError('invalid_request', 'Compare versions of this change request’s file.');
+        const from = wf.records.versionOf(file.id, query.from ?? draft.baseVersionId);
+        const to = wf.records.versionOf(file.id, query.to ?? draft.headVersionId);
         const extra = {
           from: versionView(from),
           to: versionView(to),
           threads: await threads(wf, log, cr.id, file.kind, draft.headVersionId),
           users: usersById(wf),
         };
-        if (file.kind === 'docx') {
-          const [before, after] = await Promise.all([
-            wf.model('docx', from.blob),
-            wf.model('docx', to.blob),
-          ]);
-          const diff = await wf.compareVersions(from.id, to.id);
-          if ('sheets' in diff) throw new Error('A document diff has sheets');
-          return { kind: 'docx' as const, diff, before, after, outputs: null, ...extra };
-        }
-        const [before, after] = await Promise.all([
-          wf.model('xlsx', from.blob),
-          wf.model('xlsx', to.blob),
+        const [before, after, compared] = await Promise.all([
+          wf.modelJson(file.kind, from.blob),
+          wf.modelJson(file.kind, to.blob),
+          wf.compareVersions(from.id, to.id),
         ]);
-        const diff = await wf.compareVersions(from.id, to.id);
-        if (!('sheets' in diff)) throw new Error('A workbook diff has no sheets');
+        const raw = {
+          diff: new RawJson(compared.json),
+          before: new RawJson(before),
+          after: new RawJson(after),
+        };
+        if (file.kind === 'docx') return { kind: 'docx' as const, ...raw, outputs: null, ...extra };
         // key outputs in both versions, so the cell details can say which outputs an edited cell feeds
         const [inBefore, inAfter] = await Promise.all([
-          wf.outputPositions(file.id, before),
-          wf.outputPositions(file.id, after),
+          wf.outputPositions(file.id, { blob: from.blob }),
+          wf.outputPositions(file.id, { blob: to.blob }),
         ]);
         const outputs = inAfter.map((o, i) => ({
           id: o.id,
@@ -173,7 +182,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           after: o.pos,
           before: inBefore[i]?.pos ?? null,
         }));
-        return { kind: 'xlsx' as const, diff, before, after, outputs, ...extra };
+        return { kind: 'xlsx' as const, ...raw, outputs, ...extra };
       },
     ),
 
@@ -186,16 +195,16 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       const draft = wf.draft(cr.draftId);
       const base = wf.version(draft.baseVersionId);
       const head = wf.version(draft.headVersionId);
-      const redline = await redlineDocx(
-        await wf.blobs.get(base.blob),
-        await wf.blobs.get(head.blob),
-        wf.user(cr.authorId).name,
-        new Date(head.createdAt),
-      );
+      const redline = await wf.engine.run('redline', {
+        base: base.blob,
+        head: head.blob,
+        author: wf.user(cr.authorId).name,
+        date: head.createdAt,
+      });
       return new FileReply(
-        redline,
+        Buffer.from(redline.buffer, redline.byteOffset, redline.byteLength),
         `${stem(file.name)} - redline #${cr.number}.docx`,
-        engineFor('docx').mime,
+        MIME_TYPES.docx,
       );
     }),
 

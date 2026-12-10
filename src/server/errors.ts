@@ -4,7 +4,6 @@
  * the extra fields some refusals add. Anything else that is thrown is a bug,
  * answered with a 500 that reveals nothing.
  */
-import { EngineLimitError, InvalidEditError, InvalidFileError } from '../engine';
 import { ERROR_STATUS, type ErrorBody, type ErrorCode } from '../shared/api/common';
 
 export type ErrorExtra = Pick<ErrorBody, 'fields' | 'blockers' | 'conflicts' | 'residue'>;
@@ -33,22 +32,16 @@ export class HttpError extends Error {
 }
 
 /**
- * The engine's refusal of a file, in its own words, which are written for the
- * person who sent the file and never quote it: over a limit (413), not a
- * readable Office file, or an edit naming something the file lacks (400).
- * Anything else, or nothing, is undefined.
+ * The engine's refusal of a file, as an engine task reports it (work/), in
+ * words written for the person who sent the file that never quote it: over a
+ * limit (413), not a readable Office file, or an edit naming something the
+ * file lacks (400).
  */
-export function engineRefusal(error: unknown): HttpError | undefined {
-  if (error instanceof EngineLimitError) return new HttpError('too_large', error.message);
-  if (error instanceof InvalidFileError || error instanceof InvalidEditError)
-    return new HttpError('invalid_request', error.message);
-  return undefined;
+export class Refusal extends HttpError {
+  override name = 'Refusal';
 }
 
-/**
- * The answer to a file that could not be read: the engine's refusal, or for
- * anything else it threw (whose message may quote the file), `fallback`.
- */
-export function unreadableFile(error: unknown, fallback: string): HttpError {
-  return engineRefusal(error) ?? new HttpError('invalid_request', fallback, {}, { cause: error });
+/** The error, when it is the engine's refusal of a file; else undefined. */
+export function engineRefusal(error: unknown): HttpError | undefined {
+  return error instanceof Refusal ? error : undefined;
 }

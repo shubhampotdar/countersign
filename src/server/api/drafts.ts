@@ -21,15 +21,11 @@ export function draftRoutes(wf: Workflow): Route[] {
       const main = wf.version(file.mainVersionId);
       let impact: Impact | null = null;
       if (file.kind === 'xlsx' && head.id !== base.id && wf.keyOutputs(file.id).length) {
-        const [baseModel, headModel] = await Promise.all([
-          wf.model('xlsx', base.blob),
-          wf.model('xlsx', head.blob),
-        ]);
         impact = {
           mode: 'draft',
           from: `Starting point (Main v${base.number})`,
           to: 'this draft',
-          rows: await wf.outputImpact(file.id, baseModel, headModel),
+          rows: await wf.outputImpact(file.id, { blob: base.blob }, { blob: head.blob }),
           note: null,
         };
       }
@@ -56,14 +52,7 @@ export function draftRoutes(wf: Workflow): Route[] {
       inWorkspace('contribute', draftAt()),
       async ({ params, body, files: { file }, actor }) =>
         versionView(
-          await wf.addDraftVersion(
-            params.id,
-            file.buffer,
-            body.message,
-            actor(),
-            'upload',
-            file.name,
-          ),
+          await wf.addDraftVersion(params.id, file, body.message, actor(), 'upload', file.name),
         ),
     ),
 

@@ -18,8 +18,14 @@ import type {
   FileRecord,
   VersionView,
 } from '../../src/shared/api/records';
-import type { CommentRecord } from '../../src/shared/api/change-requests';
-import type { KeyOutputRecord, PlacedCopy } from '../../src/shared/api/files';
+import type { ChangeRequestPageData, CommentRecord } from '../../src/shared/api/change-requests';
+import type { Bootstrap, WorkspacePageData } from '../../src/shared/api/workspaces';
+import type {
+  FileHistoryVersion,
+  FilePageData,
+  KeyOutputRecord,
+  PlacedCopy,
+} from '../../src/shared/api/files';
 import { apiRoutes } from '../../src/server/api';
 import { createPasswordReset } from '../../src/server/auth/accounts';
 import type { Me } from '../../src/shared/api/identity';
@@ -247,6 +253,42 @@ describe('every route', () => {
     await ok('POST', `/drafts/${docDraft.id}/close`);
   });
 
+  it('pages every list one item at a time, in the order of the page that embeds it', async () => {
+    /** Every item of a list, a page of one at a time; ids in order. */
+    async function walk(url: string): Promise<number[]> {
+      const ids: number[] = [];
+      let cursor: string | null = null;
+      do {
+        const query: string = cursor ? `?limit=1&cursor=${cursor}` : '?limit=1';
+        const got: Page<{ id: number }> = await ok('GET', url + query);
+        expect(got.items.length).toBeLessThanOrEqual(1);
+        ids.push(...got.items.map((item) => item.id));
+        cursor = got.nextCursor;
+      } while (cursor);
+      return ids;
+    }
+    const space = await ok<WorkspacePageData>('GET', `/workspaces/${workspaceId}`);
+    expect(space.filesNextCursor).toBeNull();
+    expect(await walk(`/workspaces/${workspaceId}/files`)).toEqual(ids(space.files));
+    expect(await walk(`/workspaces/${workspaceId}/change-requests`)).toEqual(ids(space.requests));
+    const boot = await ok<Bootstrap>('GET', '/bootstrap');
+    expect(await walk('/workspaces')).toEqual(ids(boot.workspaces));
+    const file = await ok<FilePageData>('GET', `/files/${model.id}`);
+    expect(file.versions.length).toBeGreaterThan(1);
+    expect(await walk(`/files/${model.id}/versions`)).toEqual(ids(file.versions));
+    expect(await walk(`/files/${model.id}/drafts`)).toEqual(ids(file.drafts));
+    // each version on a page of one still says what it changed
+    const second: Page<FileHistoryVersion> = await ok(
+      'GET',
+      `/files/${model.id}/versions?limit=1&cursor=${file.versions[0].number}`,
+    );
+    expect(second.items[0].changes).toEqual(file.versions[1].changes);
+    const page = await ok<ChangeRequestPageData>('GET', `/change-requests/${cr.id}`);
+    expect(await walk(`/change-requests/${cr.id}/timeline`)).toEqual(ids(page.timeline));
+    const refused = await call('GET', `/workspaces/${workspaceId}/files?cursor=not-ours`);
+    expect(refused.status).toBe(400);
+  });
+
   it('lists and hands out the sample files', async () => {
     const names = await ok<string[]>('GET', '/demo-files');
     expect(names).toContain(MODEL);
@@ -261,6 +303,9 @@ async function okAs<T>(client: ApiClient, method: string, url: string, json?: un
   expect(reply.status, `${method} ${url}: ${JSON.stringify(reply.json)}`).toBe(200);
   return reply.json as T;
 }
+
+/** The ids of a list, in order. */
+const ids = (items: Array<{ id: number }>): number[] => items.map((item) => item.id);
 
 const key = (e: { method: string; path: string }): string => `${e.method} ${e.path}`;
 

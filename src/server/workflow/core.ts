@@ -6,8 +6,9 @@
 import type { BlobStore } from '../blobs/blob-store';
 import type { Db } from '../db';
 import type { Logger } from '../log';
-import type { ModelCache } from './model-cache';
+import type { EngineWork } from '../work/engine-work';
 import type { Records } from './records';
+import type { Results } from './results';
 
 export interface WorkflowCore {
   /** metadata: who changed what, reviews, comments, the event log */
@@ -15,6 +16,9 @@ export interface WorkflowCore {
   /** file contents, by SHA-256 */
   readonly blobs: BlobStore;
   readonly records: Records;
-  readonly models: ModelCache;
+  /** reading, comparing, merging and writing files, in workers (D12) */
+  readonly engine: EngineWork;
+  /** results of engine work, cached by their arguments (D13) */
+  readonly results: Results;
   readonly log: Logger;
 }

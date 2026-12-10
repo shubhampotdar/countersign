@@ -8,7 +8,7 @@
  * exposes the operations, which live one concern per file in this folder as
  * plain functions of that core.
  */
-import type { FileKind, ModelOf } from '../../engine';
+import type { FileKind } from '../../engine';
 import type { BlobStore } from '../blobs/blob-store';
 import type { Db } from '../db';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
@@ -18,6 +18,7 @@ import type { UserRow } from '../db/tables/users';
 import type { VersionRow } from '../db/tables/versions';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import { errorFields, type Logger } from '../log';
+import type { EngineWork } from '../work/engine-work';
 import * as changeRequests from './change-requests';
 import * as checks from './checks';
 import * as comparisons from './comparisons';
@@ -30,27 +31,32 @@ import * as keyOutputs from './key-outputs';
 import * as merging from './merge';
 import * as mergePlan from './merge-plan';
 import * as mergeRules from './merge-rules';
-import { ModelCache } from './model-cache';
 import { Records } from './records';
+import { Results } from './results';
 
 export type { MergePlan } from './merge-plan';
 
 /** Yield to the event loop between change requests, so warming up never delays a request. */
 const nextTick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
+/** Results of engine work kept when no size is given (COUNTERSIGN_CACHE_MB). */
+const DEFAULT_CACHE_BYTES = 256 * 1024 * 1024;
+
 export class Workflow {
   readonly records: Records;
-  readonly models: ModelCache;
+  readonly results: Results;
   private readonly core: WorkflowCore;
 
   constructor(
     readonly db: Db,
     readonly blobs: BlobStore,
     private readonly log: Logger,
+    readonly engine: EngineWork,
+    cacheBytes = DEFAULT_CACHE_BYTES,
   ) {
     this.records = new Records(db);
-    this.models = new ModelCache(blobs);
-    this.core = { db, blobs, log, records: this.records, models: this.models };
+    this.results = new Results(engine, cacheBytes);
+    this.core = { db, blobs, log, records: this.records, engine, results: this.results };
   }
 
   /** Bind an operation to this workflow's core, keeping its parameter names and types. */
@@ -68,9 +74,9 @@ export class Workflow {
   readonly versionLabel = (v: VersionRow): string => this.records.versionLabel(v);
   readonly event = (...args: Parameters<Records['event']>): void => this.records.event(...args);
 
-  /** The parsed model of a stored file (cached). */
-  model<K extends FileKind>(kind: K, blob: string): Promise<ModelOf<K>> {
-    return this.models.get(kind, blob);
+  /** The parsed model of a stored file, as JSON for the browser (cached). */
+  modelJson(kind: FileKind, blob: string): Promise<Uint8Array> {
+    return this.results.of('modelJson', { kind, blob });
   }
 
   // workspaces and files

@@ -1,0 +1,139 @@
+/**
+ * The pool of engine workers (D12, piscina). Each worker has a heap of
+ * WORKER_HEAP_MB (config.ts); a task that runs out of it, or runs past the time limit, is
+ * stopped with its worker and answered with a clear error, and a new worker
+ * takes its place. Tasks wait in a bounded queue; when it is full the server
+ * answers 503 with Retry-After.
+ */
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MessageChannel } from 'node:worker_threads';
+import { Piscina } from 'piscina';
+import { HttpError } from '../errors';
+import type { Logger } from '../log';
+import {
+  type EngineWork,
+  opened,
+  type TaskArgs,
+  type TaskName,
+  type TaskResult,
+} from './engine-work';
+import type { Envelope, WorkerSettings } from './protocol';
+
+export interface PoolSettings extends WorkerSettings {
+  workers: number;
+  /** each worker's heap, in megabytes: WORKER_HEAP_MB but in the test that runs one out */
+  heapMb: number;
+  taskTimeoutMs: number;
+  taskQueue: number;
+}
+
+/** How long a client is asked to wait when the queue is full. */
+const RETRY_AFTER_SECONDS = 10;
+
+/** The worker's module: built JavaScript in production, TypeScript through tsx in development. */
+function workerFile(): { filename: string; execArgv: string[] } {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const built = path.join(here, 'worker.js');
+  if (existsSync(built)) return { filename: built, execArgv: [] };
+  return { filename: path.join(here, 'worker.ts'), execArgv: ['--import', 'tsx'] };
+}
+
+export class EnginePool implements EngineWork {
+  private readonly pool: Piscina;
+  private closed = false;
+  /** tasks submitted and not finished: running, or waiting in the queue */
+  private inFlight = 0;
+
+  constructor(
+    private readonly settings: PoolSettings,
+    private readonly log: Logger,
+  ) {
+    const { filename, execArgv } = workerFile();
+    const workerData: WorkerSettings = {
+      blobDir: settings.blobDir,
+      limits: settings.limits,
+      modelCacheBytes: settings.modelCacheBytes,
+      demo: settings.demo,
+    };
+    this.pool = new Piscina({
+      filename,
+      execArgv,
+      workerData,
+      minThreads: settings.workers,
+      maxThreads: settings.workers,
+      // workers keep their caches; they are only replaced when one is stopped
+      idleTimeout: Number.POSITIVE_INFINITY,
+      resourceLimits: { maxOldGenerationSizeMb: settings.heapMb },
+    });
+  }
+
+  async run<N extends TaskName>(name: N, args: TaskArgs<N>): Promise<TaskResult<N>> {
+    // counted here rather than by piscina, whose limit leaves out tasks waiting for a worker to start
+    if (this.inFlight >= this.settings.workers + this.settings.taskQueue)
+      throw new HttpError(
+        'unavailable',
+        'The server is busy working on other files. Try again in a moment.',
+        {},
+        { retryAfterSeconds: RETRY_AFTER_SECONDS },
+      );
+    this.inFlight++;
+    const { port1, port2 } = new MessageChannel();
+    const abort = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    let timedOut = false;
+    port1.once('message', () => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        abort.abort();
+      }, this.settings.taskTimeoutMs);
+    });
+    try {
+      const envelope = (await this.pool.run(
+        { name, args, started: port2 },
+        // piscina types its transfer list by the DOM's MessagePort, not node's
+        { transferList: [port2] as never, signal: abort.signal },
+      )) as Envelope<TaskResult<N>>;
+      return opened(envelope);
+    } catch (e) {
+      throw this.explain(e, name, timedOut);
+    } finally {
+      this.inFlight--;
+      clearTimeout(timer);
+      port1.close();
+    }
+  }
+
+  /** The pool's own failures, in words for the person waiting; anything else as it is. */
+  private explain(e: unknown, task: string, timedOut: boolean): unknown {
+    if (e instanceof HttpError) return e;
+    const code = (e as { code?: unknown } | null)?.code;
+    if (timedOut) {
+      const seconds = Math.round(this.settings.taskTimeoutMs / 1000);
+      this.log.warn('An engine task ran out of time and was stopped', { task, seconds });
+      return new HttpError(
+        'too_large',
+        `This file took too long to work on: the server stops any one task after ${seconds} seconds. Try a smaller file, or ask the administrator to raise COUNTERSIGN_TASK_SECONDS.`,
+      );
+    }
+    if (code === 'ERR_WORKER_OUT_OF_MEMORY') {
+      this.log.warn('An engine task ran out of memory and was stopped', { task });
+      return new HttpError(
+        'too_large',
+        `This file needed more memory than the server gives one task (${this.settings.heapMb.toLocaleString('en-US')} MB). Try a smaller file, or ask the administrator to lower the limits on files.`,
+      );
+    }
+    return e;
+  }
+
+  ready(): boolean {
+    return !this.closed && this.pool.threads.length > 0;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.pool.close();
+  }
+}

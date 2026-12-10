@@ -102,6 +102,25 @@ function framesOf(error: Error): string {
  * and fields say what the server was doing.
  */
 export function errorFields(error: unknown): LogFields {
+  if (error instanceof RemoteError) return { ...error.info };
   if (!(error instanceof Error)) return { errorType: typeof error };
   return { errorType: classOf(error), stack: framesOf(error) };
+}
+
+/** `errorFields` as data, for an error that will be logged in another thread. */
+export function errorInfo(error: unknown): { errorType: string; stack: string } {
+  if (error instanceof RemoteError) return error.info;
+  if (!(error instanceof Error)) return { errorType: typeof error, stack: '' };
+  return { errorType: classOf(error), stack: framesOf(error) };
+}
+
+/**
+ * An error thrown in another thread (an engine worker), known here only by
+ * its class and stack frames; the log records those, as it would the error itself.
+ */
+export class RemoteError extends Error {
+  override name = 'RemoteError';
+  constructor(readonly info: { errorType: string; stack: string }) {
+    super(`${info.errorType} in an engine worker`);
+  }
 }

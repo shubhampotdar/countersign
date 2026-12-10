@@ -5,18 +5,15 @@
  * exactly which version it started from; without one, the closest version by
  * content is offered as a stated guess.
  */
-import { contentSimilarity, engineFor, readStamp, type Stamp, stampPackage } from '../../engine';
+import type { Stamp } from '../../engine';
 import { HttpError } from '../errors';
 import type { PlacedCopy } from '../../shared/api/files';
 import { BLOB_HASH } from '../blobs/blob-store';
 import type { DraftRow } from '../db/tables/drafts';
 import type { VersionRow } from '../db/tables/versions';
 import type { WorkflowCore } from './core';
-import { addDraftVersion, startDraft } from './drafts';
-import { validateUpload } from './files';
-
-/** Two versions closer than this in similarity count as a tie; the first (newest Main) wins. */
-const SIMILARITY_TIE = 1e-9;
+import { addStoredVersion, startDraft } from './drafts';
+import { checkName, type Content, stage } from './files';
 /** Similarity is shown to three decimals. */
 const SIMILARITY_DECIMALS = 3;
 
@@ -35,7 +32,7 @@ export async function stampedDownload(
   versionId: number,
   actor: string,
 ): Promise<Buffer> {
-  const { db, records, blobs } = core;
+  const { db, records } = core;
   const v = records.version(versionId);
   const file = records.file(v.fileId);
   const stamp: Stamp = {
@@ -47,9 +44,12 @@ export async function stampedDownload(
     downloadedAt: db.now(),
     downloadedBy: records.user(actor).name,
   };
-  return stampPackage(await blobs.get(v.blob), stamp, {
+  const bytes = await core.engine.run('stamp', {
+    blob: v.blob,
+    stamp,
     secret: db.instanceKeys.get('stamp-hmac'),
   });
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 /**
@@ -60,15 +60,20 @@ export async function stampedDownload(
 export async function placeCopy(
   core: WorkflowCore,
   fileId: number,
-  buf: Buffer,
+  content: Content,
   originalName: string,
 ): Promise<PlacedCopy> {
-  const { db, records, models, blobs } = core;
+  const { db, records } = core;
   const file = records.file(fileId);
-  await validateUpload(file.kind, buf, originalName);
-  const token = await blobs.put(buf);
-  const upload = await engineFor(file.kind).parse(buf);
-  const reading = await readStamp(buf, { secret: db.instanceKeys.get('stamp-hmac') });
+  checkName(file.kind, originalName);
+  const staged = await stage(core, content);
+  // the copy is checked as it is read; one that cannot be read never reaches the store
+  const reading = await core.engine.run('readCopy', {
+    kind: file.kind,
+    file: { path: staged.path, sha256: staged.sha256 },
+    secret: db.instanceKeys.get('stamp-hmac'),
+  });
+  const token = await core.blobs.adopt(staged);
   const stamp = reading?.stamp;
   let match: Match | null = null;
   if (stamp) {
@@ -79,15 +84,19 @@ export async function placeCopy(
   }
   if (!match) {
     // Main versions first, newest first, so a tie goes to the most recent Main
-    const versions = db.versions.allOf(fileId);
-    let best: { version: VersionRow; similarity: number } | null = null;
+    const versions: VersionRow[] = [];
     const seen = new Set<string>();
-    for (const version of versions) {
+    for (const version of db.versions.allOf(fileId)) {
       if (seen.has(version.blob)) continue;
       seen.add(version.blob);
-      const similarity = contentSimilarity(await models.get(file.kind, version.blob), upload);
-      if (!best || similarity > best.similarity + SIMILARITY_TIE) best = { version, similarity };
+      versions.push(version);
     }
+    const closest = await core.results.of('closest', {
+      kind: file.kind,
+      blob: token,
+      candidates: versions.map((version) => version.blob),
+    });
+    const best = closest && { version: versions[closest.index], similarity: closest.similarity };
     if (best) {
       const scale = 10 ** SIMILARITY_DECIMALS;
       const similarity = Math.round(best.similarity * scale) / scale;
@@ -96,7 +105,7 @@ export async function placeCopy(
   }
   if (!match) throw new HttpError('invalid_request', 'This file has no versions to compare with.');
   const v = match.version;
-  const diff = engineFor(file.kind).diff(await models.get(file.kind, v.blob), upload);
+  const diff = await core.results.of('diff', { kind: file.kind, a: v.blob, b: token });
   const draft = v.draftId ? records.draft(v.draftId) : null;
   let suggestion: PlacedCopy['suggestion'] = 'new-draft';
   if (draft) suggestion = draft.status === 'active' ? 'add-to-draft' : 'new-draft-from-base';
@@ -158,10 +167,10 @@ export async function draftFromCopy(
   const file = records.file(fileId);
   if (!BLOB_HASH.test(token) || !(await blobs.has(token)))
     throw new HttpError('invalid_request', 'Upload the copy again.');
-  const v = records.version(versionId);
-  if (v.fileId !== fileId)
-    throw new HttpError('invalid_request', 'That version belongs to another file.');
-  const buf = await blobs.get(token);
+  const v = records.versionOf(fileId, versionId);
+  // the token names a stored file; it must be one of this file's kind
+  await core.engine.run('validate', { kind: file.kind, blob: token });
+  const stored = { blob: token, size: await blobs.size(token) };
   const sourceDraft = v.draftId ? records.draft(v.draftId) : null;
   let draftId: number;
   if (sourceDraft?.status === 'active') {
@@ -170,10 +179,10 @@ export async function draftFromCopy(
     const base = sourceDraft ? sourceDraft.baseVersionId : v.id;
     draftId = startDraft(core, fileId, name || `Returned copy: ${originalName}`, actor, base).id;
   }
-  const version = await addDraftVersion(
+  const version = await addStoredVersion(
     core,
     draftId,
-    buf,
+    stored,
     message || `Returned copy of ${records.versionLabel(v)}`,
     actor,
     'upload',

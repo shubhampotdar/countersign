@@ -8,6 +8,9 @@ import { DiskBlobStore } from './blobs/disk-blob-store';
 import type { Config } from './config';
 import { Db } from './db';
 import { errorFields, type Logger } from './log';
+import type { EngineWork } from './work/engine-work';
+import { InlineWork } from './work/inline';
+import { EnginePool } from './work/pool';
 import { Workflow } from './workflow';
 
 /** How often ended sessions and reset links are deleted. */
@@ -20,6 +23,10 @@ export interface Services {
   blobs: BlobStore;
   wf: Workflow;
   identity: IdentityCore;
+  /** where engine work runs: worker threads in the server, the calling thread in scripts */
+  engine: EngineWork;
+  /** Stop the engine's workers, then close the database. */
+  close(): Promise<void>;
 }
 
 /** Read through Date each time, as the stored timestamps are, so a test that moves the clock moves both. */
@@ -44,8 +51,45 @@ export class DatabaseKindError extends Error {
 
 type OpenConfig = Pick<
   Config,
-  'dataDir' | 'databaseFile' | 'blobDir' | 'sessionIdleMs' | 'sessionMaxMs' | 'demo'
+  | 'dataDir'
+  | 'databaseFile'
+  | 'blobDir'
+  | 'sessionIdleMs'
+  | 'sessionMaxMs'
+  | 'demo'
+  | 'limits'
+  | 'workers'
+  | 'taskTimeoutMs'
+  | 'taskQueue'
+  | 'cacheBytes'
+  | 'modelCacheBytes'
+  | 'workerHeapMb'
 >;
+
+/**
+ * Where engine work runs. The server gives it worker threads, each with its
+ * own heap limit, so no file can exhaust the process that answers requests
+ * (D12); a script that runs one task at a time runs it in its own thread.
+ */
+export function openEngine(config: OpenConfig, log: Logger, inline = false): EngineWork {
+  const settings = {
+    blobDir: config.blobDir,
+    limits: config.limits,
+    modelCacheBytes: config.modelCacheBytes,
+    demo: config.demo,
+  };
+  if (inline) return new InlineWork(settings);
+  return new EnginePool(
+    {
+      ...settings,
+      workers: config.workers,
+      heapMb: config.workerHeapMb,
+      taskTimeoutMs: config.taskTimeoutMs,
+      taskQueue: config.taskQueue,
+    },
+    log,
+  );
+}
 
 /** Why demo mode cannot open this database, or null when it can. */
 function demoProblem(db: Db, dataDir: string): string | null {
@@ -92,7 +136,11 @@ function endPasswordlessAccess(db: Db, log: Logger): void {
  * Open the database (bringing its schema up to date) and the blob store.
  * Demo mode never creates a database: the demo's seed makes it.
  */
-export function openServices(config: OpenConfig, log: Logger): Services {
+export function openServices(
+  config: OpenConfig,
+  log: Logger,
+  options: { inline?: boolean } = {},
+): Services {
   if (config.demo && config.databaseFile !== ':memory:' && !existsSync(config.databaseFile))
     throw new DatabaseKindError(
       `COUNTERSIGN_DEMO is true, but there is no demo data in ${config.dataDir} yet: \`npm run demo\` seeds it and starts the demo.`,
@@ -102,11 +150,17 @@ export function openServices(config: OpenConfig, log: Logger): Services {
   if (!config.demo) endPasswordlessAccess(db, log);
   const blobs = new DiskBlobStore(config.blobDir);
   const { sessionIdleMs, sessionMaxMs, demo } = config;
+  const engine = openEngine(config, log, options.inline);
   return {
     db,
     blobs,
-    wf: new Workflow(db, blobs, log),
+    engine,
+    wf: new Workflow(db, blobs, log, engine, config.cacheBytes),
     identity: openIdentity(db, { sessionIdleMs, sessionMaxMs, demo }),
+    close: async () => {
+      await engine.close();
+      db.close();
+    },
   };
 }
 
@@ -146,10 +200,11 @@ export function startSweeping(identity: IdentityCore, log: Logger): () => void {
  * mode its database was made for, the demo's or a real instance's.
  */
 export function openAsItIs(config: OpenConfig, log: Logger): Services {
+  // scripts/dev run one thing at a time, in their own thread
   if (!existsSync(config.databaseFile))
     throw new Error(`There is no database in ${config.dataDir}.`);
   const probe = Db.open(config.databaseFile);
   const demo = probe.instance.isDemo();
   probe.close();
-  return openServices({ ...config, demo }, log);
+  return openServices({ ...config, demo }, log, { inline: true });
 }
