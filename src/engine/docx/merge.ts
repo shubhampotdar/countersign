@@ -38,6 +38,8 @@ export interface DocMergeResult {
    * one plain sentence each; absent when nothing was.
    */
   notices?: string[];
+  /** formatting one side changed that the merged document does not hold, a sentence each */
+  lost?: string[];
 }
 
 type Side = 'main' | 'branch';
@@ -147,6 +149,16 @@ const notesPair = (a: string[], b: string[]): boolean =>
 export function signature(block: DocBlock | undefined): string {
   return block ? `${block.kind}|${block.style ?? ''}|${normText(block.text)}` : '∅';
 }
+
+/** Whether a paragraph is as another reads and looks: its signature and its formatting. */
+const same = (a: DocBlock | undefined, b: DocBlock | undefined): boolean =>
+  signature(a) === signature(b) && a?.shape === b?.shape;
+
+/** A paragraph as a person finds it in a sentence. */
+const quoted = (block: DocBlock | undefined): string => {
+  const text = normText(block?.text ?? '');
+  return text ? `“${text.length > 60 ? `${text.slice(0, 57)}…` : text}”` : 'an empty paragraph';
+};
 
 /** One side's paragraphs seen from the starting point. */
 export interface SideLayout {
@@ -460,6 +472,7 @@ export function mergeDocs(
   const notesChanged = (side: Side, index: number, at: number): boolean =>
     notesAt(side, index).join('\u0001') !== notesAt('base', at).join('\u0001');
   const stats = { fromMain: 0, fromBranch: 0, both: 0, inserted: 0, deleted: 0 };
+  const lost: string[] = [];
   const origins: DocOrigin[] = [];
 
   for (let start = 0; start <= baseLength; start++) {
@@ -549,8 +562,10 @@ export function mergeDocs(
       );
       continue;
     }
-    const mainUnchanged = signature(mainBlock) === signature(baseBlock);
-    const branchUnchanged = signature(branchBlock) === signature(baseBlock);
+    const mainUnchanged = same(mainBlock, baseBlock);
+    const branchUnchanged = same(branchBlock, baseBlock);
+    const mainReworded = signature(mainBlock) !== signature(baseBlock);
+    const branchReworded = signature(branchBlock) !== signature(baseBlock);
     // both changed the paragraph's notes in ways that do not pair note by note
     // (one removed a note the other edited): one version of the paragraph, whole
     const noteClash =
@@ -597,6 +612,27 @@ export function mergeDocs(
     if (signature(mainBlock) === signature(branchBlock)) {
       origins.push({ side: 'main', index: mainIndex });
       stats.both++;
+      if (mainBlock?.shape !== branchBlock?.shape)
+        lost.push(
+          `The draft’s formatting of the paragraph ${quoted(branchBlock)}, which Main also reformatted: Main’s is kept.`,
+        );
+      continue;
+    }
+    // one side reworded it, the other only reformatted it: the wording wins, the formatting is named
+    if (!mainReworded || !branchReworded) {
+      const reworded: Side = mainReworded ? 'main' : 'branch';
+      origins.push(
+        reworded === 'main'
+          ? { side: 'main', index: mainIndex }
+          : { side: 'branch', index: branchIndex },
+      );
+      if (reworded === 'main') stats.fromMain++;
+      else stats.fromBranch++;
+      lost.push(
+        reworded === 'main'
+          ? `The draft’s formatting of the paragraph ${quoted(branchBlock)}, which Main reworded: Main’s is kept.`
+          : `Main’s formatting of the paragraph ${quoted(mainBlock)}, which the draft reworded: the draft’s is kept.`,
+      );
       continue;
     }
     const conflict = editEditConflict(
@@ -662,5 +698,6 @@ export function mergeDocs(
     ]),
   ];
   if (notices.length) result.notices = notices;
+  if (lost.length) result.lost = lost;
   return result;
 }

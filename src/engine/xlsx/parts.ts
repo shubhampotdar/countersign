@@ -100,6 +100,13 @@ const SHEET_KINDS: Array<
   ],
   ['form control', 'form controls', ['control'], false],
   ['protected range', 'protected ranges', ['protectedRange'], false],
+  ['sheet filter', 'sheet filters', ['autoFilter'], false],
+  ['sort order', 'sort orders', ['sortState'], false],
+  ['ignored error check', 'ignored error checks', ['ignoredError'], false],
+  ['watched cell', 'watched cells', ['cellWatch'], false],
+  ['what-if scenario', 'what-if scenarios', ['scenario'], false],
+  ['data consolidation setting', 'data consolidation settings', ['dataConsolidate'], false],
+  ['page break', 'page breaks', ['brk'], false],
 ];
 
 /** What lives in a sheet's cells that the cell model does not hold, found by its markup. */

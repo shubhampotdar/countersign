@@ -41,6 +41,8 @@ export interface PlanSheet {
 
 export interface MergePlan {
   sheets: PlanSheet[];
+  /** the merge had conflicts: what the model decided is not to be filled in from the draft's file */
+  conflicted?: true;
 }
 
 /** The name of the sheet on `side` that a planned sheet comes from, if that side has one. */

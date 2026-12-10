@@ -35,7 +35,6 @@ import {
 } from './package';
 import {
   axisMapFromOrigins,
-  isIdentityAxis,
   keepsPositions,
   mergedIndex,
   type MergePlan,
@@ -58,6 +57,7 @@ import {
 import {
   sheetRangeSplices,
   shiftChartFormulas,
+  shiftTableFormulas,
   shiftControlFormulas,
   shiftDefinedNames,
   shiftDrawingAnchors,
@@ -96,6 +96,8 @@ export interface PatchResult {
 export interface PatchRefusal {
   ok: false;
   reason: string;
+  /** the change that sent the write to the rebuild, as a person makes it ("inserting or deleting columns on “Data”") */
+  change?: string;
 }
 
 export interface PatchInput {
@@ -120,23 +122,33 @@ const CALC_CHAIN_PART = /calcChain\.xml$/;
 /** Style table of a package. */
 const STYLES_PART = 'xl/styles.xml';
 
-function refuse(reason: string): PatchRefusal {
-  return { ok: false, reason };
+function refuse(reason: string, change?: string): PatchRefusal {
+  return change ? { ok: false, reason, change } : { ok: false, reason };
 }
 
 /** The first reason the plan cannot be written by patching Main's package, if there is one. */
 function planRefusal(plan: MergePlan, pkg: XlsxPackage): PatchRefusal | null {
-  if (plan.sheets.length !== pkg.order.length) return refuse('sheets were added or removed');
+  if (plan.sheets.length !== pkg.order.length)
+    return refuse('sheets were added or removed', 'adding or deleting a sheet');
   for (let i = 0; i < plan.sheets.length; i++) {
     const planSheet = plan.sheets[i];
     const sameSheet =
       planSheet.kind !== 'branch' &&
       planSheet.mainName === pkg.order[i] &&
       planSheet.name === planSheet.mainName;
-    if (!sameSheet) return refuse('sheets were added, removed, renamed or reordered');
+    if (!sameSheet)
+      return refuse(
+        'sheets were added, removed, renamed or reordered',
+        planSheet.name === planSheet.mainName
+          ? 'adding, deleting or moving a sheet'
+          : `renaming the sheet “${planSheet.mainName}” to “${planSheet.name}”`,
+      );
     // columns appended after Main's last move nothing; one inserted or deleted moves every address after it
     if (!keepsPositions(planSheet.cols, 'main'))
-      return refuse(`columns were inserted or deleted on “${planSheet.name}”`);
+      return refuse(
+        `columns were inserted or deleted on “${planSheet.name}”`,
+        `inserting or deleting columns on “${planSheet.name}”`,
+      );
   }
   return null;
 }
@@ -821,9 +833,11 @@ function rowTransforms(plan: MergePlan, mainModel: WorkbookModel): Map<string, S
       mainModel.sheets.find((sheet) => sheet.name === planSheet.mainName),
       `Main's model has the sheet “${planSheet.mainName}”`,
     );
-    // rows deleted at the end move nothing, but what pointed at them must shrink or go
-    if (isIdentityAxis(planSheet.rows, 'main') && planSheet.rows.length >= mainSheet.rowCount)
-      continue;
+    // rows added after Main's last move nothing (a drawing whose edge lies in one stays where it
+    // is, as in the draft's own file); rows deleted at the end move nothing either, but what
+    // pointed at them must shrink or go, so those keep their transform
+    const mainRows = planSheet.rows.filter((origin) => origin.main !== undefined).length;
+    if (keepsPositions(planSheet.rows, 'main') && mainRows >= mainSheet.rowCount) continue;
     const lastMainRow = planSheet.rows.reduce(
       (last, origin) => Math.max(last, origin.main ?? 0),
       0,
@@ -1059,6 +1073,24 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       if (shifted === chartXml) continue;
       zip.file(path, shifted);
       touched.push(path);
+    }
+  }
+  // the formulas of tables on sheets whose rows did not move (those of moved sheets moved with them)
+  if (transforms.size) {
+    for (const planSheet of plan.sheets) {
+      if (transforms.has(planSheet.name.toLowerCase())) continue;
+      const path = sheetPathOf(planSheet);
+      for (const rel of await readRels(zip, path, input.limits.depth)) {
+        if (rel.mode === 'External' || !TABLE.test(rel.type ?? '')) continue;
+        const target = resolveTarget(folderOf(path), rel.target);
+        const text = await zip.file(target)?.async('string');
+        if (text === undefined) continue;
+        const shifted = shiftTableFormulas(text, planSheet.name, shiftRefs, input.limits.depth);
+        if (shifted === null) return refuse('a table formula is stored in an unusual form');
+        if (shifted === text) continue;
+        zip.file(target, shifted);
+        touched.push(target);
+      }
     }
   }
   // form controls' links, on any sheet: the cell a control sets and the range it lists

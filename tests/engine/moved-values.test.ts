@@ -23,7 +23,7 @@ const BOOK = buildZip(
       v('A1', 0) +
       '</row><row r="2">' +
       t('A2', 'x') +
-      '<c r="B2" t="e"><f>AND(E2)</f><v>#VALUE!</v></c><c r="C2"><f>SUM(A3:A5)</f><v>12</v></c><c r="D2"><f>ROW(A3)</f><v>3</v></c></row>' +
+      '<c r="B2" t="e"><f>AND(E2)</f><v>#VALUE!</v></c><c r="C2"><f>SUM(A3:A5)</f><v>15</v></c><c r="D2"><f>ROW(A3)</f><v>3</v></c></row>' +
       [3, 4, 5].map((r) => `<row r="${r}">${v(`A${r}`, r + 1)}</row>`).join('') +
       '</sheetData>',
   ),

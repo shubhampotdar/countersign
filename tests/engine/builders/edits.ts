@@ -89,9 +89,17 @@ export function applyEdit(model: WorkbookModel, edit: Edit): WorkbookModel {
   switch (edit.kind) {
     case 'value': {
       const sheet = sheetAt(edit.sheet);
+      // typing over a cell keeps its format, as in Excel
+      const was = sheet.cells[cellKey(edit.r, edit.c)];
       const cells = {
         ...sheet.cells,
-        [cellKey(edit.r, edit.c)]: { r: edit.r, c: edit.c, value: edit.value },
+        [cellKey(edit.r, edit.c)]: {
+          r: edit.r,
+          c: edit.c,
+          value: edit.value,
+          ...(was?.numFmt === undefined ? {} : { numFmt: was.numFmt }),
+          ...(was?.styleKey === undefined ? {} : { styleKey: was.styleKey }),
+        },
       };
       const changed = {
         ...sheet,

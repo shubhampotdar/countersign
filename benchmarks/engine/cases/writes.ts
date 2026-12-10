@@ -132,6 +132,25 @@ async function mergeWorkbooks(
   return check;
 }
 
+/** A merge written and read back, ready for its self-check, which alone is measured. */
+interface Written {
+  check: (written: WorkbookModel) => { ok: boolean; residue: string[] };
+  written: WorkbookModel;
+}
+
+async function writtenMerge(input: Loaded<WorkbookModel>): Promise<Written> {
+  const result = xlsxEngine.merge(...input.models, {});
+  const written = await result.write(input.files);
+  return { check: result.selfCheck, written: await xlsxEngine.parse(written.buffer) };
+}
+
+/** The self-check alone, on a merge already written and read back. */
+function selfCheck(input: Written): unknown {
+  const check = input.check(input.written);
+  if (!check.ok) throw new Error(`self-check failed: ${check.residue.slice(0, 3).join('; ')}`);
+  return check;
+}
+
 /** A document of the paragraph limit, each paragraph's text from `text`. */
 export const document = (text: (i: number) => string, count = L.paragraphs - 10): Buffer =>
   zip(
@@ -227,6 +246,17 @@ export const CASES: OperationCases = {
     }),
     load: loadWorkbooks,
     run: (input: Loaded<WorkbookModel>) => mergeWorkbooks(input, 'patch'),
+  }),
+  'selfcheck-rows-inserted': operationCase({
+    operation: 'self-check of a merged workbook read back',
+    what: `the merge of merge-rows-inserted, written and read back beforehand: the check alone, which once aligned every sheet of each side with the file again`,
+    prepare: async (): Promise<MergeInput> => ({
+      base: fourSheets(),
+      main: fourSheets(plain, () => 1),
+      branch: fourSheets((s, i) => (s === 2 && evenRow(i) ? i + 0.5 : i)),
+    }),
+    load: async (files: MergeInput) => writtenMerge(await loadWorkbooks(files)),
+    run: selfCheck,
   }),
   'merge-far-rows': operationCase({
     operation:

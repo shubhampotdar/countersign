@@ -13,6 +13,8 @@ import { DOMParser } from '@xmldom/xmldom';
 import type JSZip from 'jszip';
 import type { Package } from '../common/archive';
 import { validatePackage, type PackageProblem } from '../common/validate';
+import { rememberFaults } from '../common/written-faults';
+import { mergeDocxParts } from './unmodelled';
 import { PartCarrier, relativeTarget } from './carry';
 import {
   documentRelationships,
@@ -82,6 +84,8 @@ export async function writeMergedDocx(
   items?: DocItemPlan,
   /** what the writer could not carry over, one sentence each, added to as it writes */
   notices: string[] = [],
+  /** the draft's changes the document does not hold (docx/unmodelled.ts), added to as it writes */
+  lost: string[] = [],
 ): Promise<Buffer> {
   const mainPackage = readDocument(sources.main, limits);
   const zip = mainPackage.jszip();
@@ -169,8 +173,27 @@ export async function writeMergedDocx(
   }
   carrier.flush();
   zip.file(DOCUMENT_PART, document);
-  const written = await mainPackage.write(zip);
-  notices.push(...repairNotices(mainPackage, written, limits));
+  // what the engine does not model, merged part by part
+  const parts = await mergeDocxParts({
+    base: sources.base,
+    main: sources.main,
+    draft: sources.branch,
+    written: await mainPackage.write(zip),
+    limits,
+  });
+  const written = parts.buffer;
+  lost.push(...parts.lost);
+  if (parts.lost.length)
+    notices.push(
+      `Not everything the draft changed outside the text is in the merged document: ${parts.lost.join(' ')}`,
+    );
+  notices.push(
+    ...repairNotices(
+      [mainPackage, readDocument(sources.branch, limits), readDocument(sources.base, limits)],
+      written,
+      limits,
+    ),
+  );
   return written;
 }
 
@@ -181,13 +204,18 @@ const problemKey = (problem: PackageProblem): string => `${problem.where}\u0000$
  * Main's: a relationship or content type missing, a note or comment referred
  * to and not there, a section's header that is not one (common/validate.ts).
  */
-function repairNotices(main: Package, written: Buffer, limits: Limits): string[] {
-  const before = new Set(validatePackage(main).map(problemKey));
+function repairNotices(inputs: Package[], written: Buffer, limits: Limits): string[] {
+  const before = new Set(inputs.flatMap((input) => validatePackage(input).map(problemKey)));
   // read as Main was read: the parts it verifies and the ones it carries as bytes
   const found = validatePackage(readDocument(written, limits)).filter(
     (problem) => !before.has(problemKey(problem)),
   );
   if (!found.length) return [];
+  // the merge's self-check fails on them: the document is not written
+  rememberFaults(
+    written,
+    found.map((problem) => `${problem.where}: ${problem.message}`),
+  );
   return [
     `Word may repair this document on opening: ${found.map((problem) => `${problem.where}: ${problem.message}`).join('; ')}.`,
   ];

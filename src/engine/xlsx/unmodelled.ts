@@ -26,19 +26,28 @@
  * namespace declarations, revision ids and whitespace between tags left
  * out), so a file Excel saved again is not a change in itself. View state
  * (the selected cell, the scroll position, the active sheet) is not a change.
+ * A block's relationships are compared by what they point at, so a link's
+ * target changed only in the relationships is a change; one to a web address
+ * is carried with a relationship of its own. A row's settings (height,
+ * hidden, grouping: row-attributes.ts) are merged the same way, row by row.
+ * The workbook's calculation settings are merged as a block, the writer's
+ * request that Excel recalculate on opening kept.
  */
 import { createHash } from 'node:crypto';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { attributesOf } from '../common/xml';
+import { canonicalXml } from '../common/canonical-xml';
+import { withoutSavedNoise } from '../common/saved-noise';
 import { readWorkbook } from './workbook-package';
 import { reach } from './carry';
 import { workbookParts } from './items-read';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { partKindName } from './parts';
 import { must } from '../common/must';
+import { movedRowSettings, rowSettings, withRowSettings } from './row-attributes';
 import { transformFormula, type SheetTransform } from './formula';
-import { axisMapFromOrigins, keepsPositions, type MergePlan } from './plan';
+import { axisMapFromOrigins, isIdentityAxis, keepsPositions, type MergePlan } from './plan';
 import { WorksheetText } from './sheet-xml';
 import {
   extensionSplices,
@@ -52,12 +61,37 @@ import {
   shiftChartFormulas,
   shiftControlFormulas,
   shiftDrawingAnchors,
+  shiftTableFormulas,
   type ShiftRefs,
 } from './shift-refs';
 
 /** Parts the writers write from the model, or that are written afresh: not merged here. */
 const MODELLED_PART =
-  /^(\[Content_Types\]\.xml|.*\.rels|xl\/styles\.xml|xl\/sharedStrings\.xml|xl\/calcChain\.xml|docProps\/(core|app)\.xml|xl\/comments[^/]*\.xml|xl\/drawings\/[^/]*\.vml)$/i;
+  /^(\[Content_Types\]\.xml|.*\.rels|xl\/styles\.xml|xl\/sharedStrings\.xml|xl\/calcChain\.xml|xl\/comments[^/]*\.xml|xl\/drawings\/[^/]*\.vml)$/i;
+
+/** A sheet's notes: the writer writes their text (items-write.ts); the rest is merged here. */
+const COMMENTS_PART = /^xl\/comments[^/]*\.xml$/i;
+
+/**
+ * The shapes of a comments part's notes: each note's XML with its text and
+ * cell left out, and the list of authors. A draft whose part holds a shape
+ * the base's does not changed what the model does not hold: a note's
+ * formatting, or who wrote it.
+ */
+function noteShapes(pkg: Package, name: string): Set<string> | undefined {
+  const bytes = pkg.content(name);
+  if (!bytes) return undefined;
+  const xml = canonicalXml(
+    UTF8.decode(bytes)
+      .replace(/^\uFEFF/, '')
+      .replace(/(<(?:\w+:)?t\b[^>]*>)[^<]*(<\/(?:\w+:)?t>)/g, '$1$2')
+      .replace(/\sref="[^"]*"/g, ''),
+  );
+  return new Set([
+    /<authors>[\s\S]*?<\/authors>|<authors\/>/.exec(xml)?.[0] ?? '',
+    ...[...xml.matchAll(/<comment\b[\s\S]*?<\/comment>/g)].map((match) => match[0]),
+  ]);
+}
 
 /** A worksheet's children, in the order the file format requires them. */
 const SHEET_ORDER = [
@@ -109,7 +143,6 @@ const SHEET_ORDER = [
 const SHEET_MODELLED = new Set([
   'dimension',
   'sheetData',
-  'mergeCells',
   'conditionalFormatting',
   'dataValidations',
   'drawing',
@@ -154,15 +187,72 @@ const WORKBOOK_MODELLED = new Set([
   'bookViews',
   'sheets',
   'definedNames',
-  'calcPr',
   'fileRecoveryPr',
 ]);
+
+/** The styles part's children, in order. */
+const STYLES_ORDER = [
+  'numFmts',
+  'fonts',
+  'fills',
+  'borders',
+  'cellStyleXfs',
+  'cellXfs',
+  'cellStyles',
+  'dxfs',
+  'tableStyles',
+  'colors',
+  'extLst',
+];
+
+/**
+ * The styles part's blocks the writer writes: the formats cells and rules
+ * use, imported from the draft as its cells need them (styles.ts). The rest
+ * (named cell styles, default table and pivot styles, the palette, slicer
+ * and timeline styles) no cell shows, and is merged here.
+ */
+const STYLES_MODELLED = new Set(['numFmts', 'fonts', 'fills', 'borders', 'cellXfs', 'dxfs']);
+
+const STYLES_PART = 'xl/styles.xml';
 
 /** Extensions of a sheet that the items merge writes: extended data validation and conditional formats. */
 const MODELLED_EXTENSIONS = new Set([
   '{78C0D931-6437-407d-A8EE-F0AAD7539E65}',
   '{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}',
 ]);
+
+/**
+ * The blocks the writer writes from the model that the merge still compares
+ * as blocks, for what the model does not see: the defined names (a name's
+ * comment), a sheet's rules and validation (and their extended forms), the
+ * styles' formats.
+ */
+const FAST_FORWARD =
+  /^(definedNames|conditionalFormatting|dataValidations|ext:\{78C0D931-6437-407d-A8EE-F0AAD7539E65\}|ext:\{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF\}|numFmts|fonts|fills|borders|cellXfs|dxfs)(#\d+)?$/;
+
+/** The item of each style list, whose place is its number. */
+/** The items of a style list, each whole, in order. */
+function styleItems(text: string | undefined, key: string): string[] {
+  const item = STYLE_ITEM[key];
+  if (!text || !item) return [];
+  return [
+    ...text.matchAll(
+      new RegExp(`<(?:\\w+:)?${item}\\b[^>]*?(?:/>|>[\\s\\S]*?</(?:\\w+:)?${item}>)`, 'g'),
+    ),
+  ].map((match) => match[0]);
+}
+
+const STYLE_ITEM: Record<string, string> = {
+  numFmts: 'numFmt',
+  fonts: 'font',
+  fills: 'fill',
+  borders: 'border',
+  cellXfs: 'xf',
+  dxfs: 'dxf',
+};
+
+/** A row's style index, from its settings as `rowSettings` gives them ('' for none). */
+const styleOf = (settings: string): string => /(?:^| )s=(\S+)/.exec(settings)?.[1] ?? '';
 
 /** What a block is, as a person would call it. */
 const BLOCK_NAMES: Record<string, string> = {
@@ -198,6 +288,21 @@ const BLOCK_NAMES: Record<string, string> = {
   webPublishItems: 'web publishing settings',
   fileSharing: 'file sharing settings',
   workbookPr: 'workbook settings',
+  definedNames: 'defined names',
+  conditionalFormatting: 'conditional formats',
+  dataValidations: 'data validation',
+  numFmts: 'number formats',
+  fonts: 'fonts',
+  fills: 'fills',
+  borders: 'borders',
+  cellXfs: 'cell formats',
+  dxfs: 'formats of conditional formats',
+  mergeCells: 'merged cells',
+  cellStyleXfs: 'named cell styles',
+  cellStyles: 'named cell styles',
+  tableStyles: 'table styles and the default table style',
+  colors: 'colour palette',
+  calcPr: 'calculation settings (iteration, precision as displayed, manual calculation)',
   workbookProtection: 'workbook protection',
   functionGroups: 'function groups',
   externalReferences: 'links to other workbooks',
@@ -274,31 +379,7 @@ function textOf(pkg: Package, name: string): string | undefined {
   return bytes ? UTF8.decode(bytes).replace(/^﻿/, '') : undefined;
 }
 
-/** Attributes that say nothing about content: namespace declarations, revision ids, ignorable lists. */
-const NOISE_ATTRIBUTE = /^(xmlns(:.*)?|mc:Ignorable|xr\d*:uid|xr\d*:revisionPtr)$/;
-
-/** XML in a form that two saves of the same content share. */
-export function canonicalXml(xml: string): string {
-  return xml
-    .replace(/<\?xml[^>]*\?>/, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/>\s+</g, '><')
-    .replace(
-      /<([A-Za-z_][\w.:-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/g,
-      (_, name: string, attrs: string, slash: string) => {
-        const list = [...attrs.matchAll(/([^\s=]+)\s*=\s*("[^"]*"|'[^']*')/g)]
-          .filter((match) => !NOISE_ATTRIBUTE.test(match[1]))
-          .map(
-            (match) =>
-              `${match[1].replace(/^\w+:/, (prefix) => (prefix === 'r:' ? prefix : ''))}=${match[2].slice(1, -1)}`,
-          )
-          .toSorted();
-        return `<${name.replace(/^\w+:/, '')}${list.map((a) => ` ${a}`).join('')}${slash}>`;
-      },
-    )
-    .replace(/<\/\w+:/g, '</')
-    .trim();
-}
+export { canonicalXml };
 
 /** View state, which is not a change: the selected cell, the scroll position, the selected sheet. */
 function withoutViewState(text: string): string {
@@ -355,7 +436,12 @@ function blockOf(xml: string, local: string, start: number, end: number): Block 
 }
 
 /** A part's blocks by key, extension lists split into their extensions. */
-function blocksByKey(xml: string, modelled: Set<string>): Map<string, Block> | null {
+function blocksByKey(
+  xml: string,
+  modelled: Set<string>,
+  /** the extensions the items merge writes too */
+  all = false,
+): Map<string, Block> | null {
   const top = topLevel(xml);
   if (!top) return null;
   const out = new Map<string, Block>();
@@ -366,10 +452,13 @@ function blocksByKey(xml: string, modelled: Set<string>): Map<string, Block> | n
         /<(?:\w+:)?ext\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?ext>)/g,
       )) {
         const uri = attributesOf(/<[^>]*>/.exec(ext[0])?.[0] ?? '').uri ?? '';
-        if (MODELLED_EXTENSIONS.has(uri)) continue;
+        if (MODELLED_EXTENSIONS.has(uri) && !all) continue;
         const start = block.start + (ext.index ?? 0);
-        out.set(`ext:${uri}`, {
-          key: `ext:${uri}`,
+        // the same extension twice: each by its place
+        let key = `ext:${uri}`;
+        for (let n = 2; out.has(key); n++) key = `ext:${uri}#${n}`;
+        out.set(key, {
+          key,
           local: 'ext',
           text: ext[0],
           start,
@@ -386,10 +475,79 @@ function blocksByKey(xml: string, modelled: Set<string>): Map<string, Block> | n
   return out;
 }
 
-const canonicalBlock = (block: Block | undefined): string =>
+/** What a block says, the writer's own marks aside (the request to recalculate, the version that calculated). */
+function withoutWriterState(local: string, text: string): string {
+  if (local === 'sheetViews') return withoutViewState(text);
+  if (local === 'calcPr') return text.replace(/\s(fullCalcOnLoad|calcId)="[^"]*"/g, '');
+  return text;
+}
+
+/** Relationship ids in a block, each replaced by what it points at. */
+const LINK_ID = /\b(r:(?:id|embed|link|pict))="([^"]*)"/g;
+
+const canonicalBlock = (block: Block | undefined, links?: Map<string, string>): string =>
   block
-    ? canonicalXml(block.local === 'sheetViews' ? withoutViewState(block.text) : block.text)
+    ? canonicalXml(
+        withoutWriterState(
+          block.local,
+          links
+            ? block.text.replace(
+                LINK_ID,
+                (_, name: string, id: string) => `${name}="${links.get(id) ?? id}"`,
+              )
+            : block.text,
+        ),
+      )
     : '';
+
+/** A part's relationships by id, each as what it points at: its type, and its target (a part's resolved path). */
+function linksOf(pkg: Package, part: string): Map<string, string> {
+  const text = textOf(pkg, relsPathFor(part));
+  const out = new Map<string, string>();
+  if (!text) return out;
+  for (const rel of parseRelationships(text))
+    out.set(
+      rel.id,
+      `${rel.type}|${rel.mode === 'External' ? `external ${rel.target}` : resolveTarget(folderOf(part), rel.target)}`,
+    );
+  return out;
+}
+
+/**
+ * The draft's block with each of its links to a web address (a hyperlink)
+ * given a relationship of its own in the merged part, `added` collecting
+ * them; null when it links to anything else, which is not carried.
+ */
+function relinked(
+  text: string,
+  draftRels: string,
+  resultRels: string,
+  added: string[],
+): string | null {
+  const taken = new Set(parseRelationships(resultRels).map((rel) => rel.id));
+  for (const id of added.map((rel) => attributesOf(rel).Id)) taken.add(id);
+  let failed = false;
+  const out = text.replace(LINK_ID, (whole, name: string, id: string) => {
+    const rel = [...draftRels.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)]
+      .map((match) => match[0])
+      .find((tag) => attributesOf(tag).Id === id);
+    if (!rel || attributesOf(rel).TargetMode !== 'External') {
+      failed = true;
+      return whole;
+    }
+    let fresh = 'rIdMerged1';
+    for (let n = 2; taken.has(fresh); n++) fresh = `rIdMerged${n}`;
+    taken.add(fresh);
+    added.push(
+      rel
+        .replace(/\bId="[^"]*"/, `Id="${fresh}"`)
+        .replace(/\s*>$/, '/>')
+        .replace(/\/\/>$/, '/>'),
+    );
+    return `${name}="${fresh}"`;
+  });
+  return failed ? null : out;
+}
 
 /** A content hash, the key the merged file's verdicts are kept under until it is read. */
 const hashOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -412,11 +570,12 @@ function remember(bytes: Uint8Array, unmerged: string[]): void {
     unmergedByFile.delete(unmergedByFile.keys().next().value as string);
 }
 
-/** The part's relationships in a canonical form ('' when it has none). */
-function relsKey(pkg: Package, part: string): string {
+/** The part's relationships in a canonical form ('' when it has none); `only` picks those to web addresses or to parts. */
+function relsKey(pkg: Package, part: string, only?: 'external' | 'internal'): string {
   const text = textOf(pkg, relsPathFor(part));
   if (!text) return '';
   return parseRelationships(text)
+    .filter((rel) => !only || (rel.mode === 'External') === (only === 'external'))
     .map(
       (rel) =>
         `${rel.id} ${rel.type} ${rel.mode ?? ''} ${rel.mode === 'External' ? rel.target : resolveTarget(folderOf(part), rel.target)}`,
@@ -436,15 +595,26 @@ function partName(pkg: Package, name: string): string {
   return `the ${kind} ${name}`;
 }
 
+/** Each package's parts, by the sheets (by name) whose relationships reach them: worked out once a package. */
+const reachedBy = new WeakMap<Package, Map<string, Set<string>>>();
+
 /** The sheets (by name) whose relationships reach a part, in a package. */
 function owners(pkg: Package, part: string, sheets: Map<string, string>): Set<string> {
-  const out = new Set<string>();
-  for (const [name, path] of sheets) {
-    const reached = new Set<string>();
-    reach(pkg, path, reached);
-    if (reached.has(part)) out.add(name);
+  let index = reachedBy.get(pkg);
+  if (!index) {
+    index = new Map();
+    for (const [name, path] of sheets) {
+      const reached = new Set<string>();
+      reach(pkg, path, reached);
+      for (const reachedPart of reached) {
+        const set = index.get(reachedPart) ?? new Set<string>();
+        set.add(name);
+        index.set(reachedPart, set);
+      }
+    }
+    reachedBy.set(pkg, index);
   }
-  return out;
+  return index.get(part) ?? new Set();
 }
 
 export async function mergeUnmodelled(input: UnmodelledInput): Promise<UnmodelledOutcome> {
@@ -507,17 +677,40 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       if (!xml) return { text: '', exact: true };
       return sideMoves.part(name, UTF8.decode(bytes).replace(/^﻿/, ''), pkg, sheets);
     };
+    // with where it points outside the file: a linked workbook's path lives in its relationships
     const key = (pkg: Package, moved: Moved | undefined): string | undefined => {
       if (!moved) return undefined;
-      return xml ? canonicalXml(moved.text) : hashOf(must(pkg.content(name), 'the part'));
+      // what every save changes is not a change (the time of the last save, the statistics)
+      const own = xml
+        ? canonicalXml(withoutSavedNoise(name, moved.text))
+        : hashOf(must(pkg.content(name), 'the part'));
+      const outside = relsKey(pkg, name, 'external');
+      return outside ? `${own}\n${outside}` : own;
     };
     const draftMoved = movedPart(draft, moves.branch, draftParts.sheets);
+    const mainMoved = movedPart(main, moves.main, mainParts.sheets);
     const [b, m, d] = [
       key(base, movedPart(base, moves.base, baseParts.sheets)),
-      key(main, movedPart(main, moves.main, mainParts.sheets)),
+      key(main, mainMoved),
       key(draft, draftMoved),
     ];
     if (d === b || d === m) {
+      // Main's, as the merged file has it: a part the writer copied as it was, which the merge's
+      // moves change (a renamed sheet in a table's formulas), gets the moved text
+      const mainBytes = main.content(name);
+      const written = result.content(name);
+      if (
+        xml &&
+        mainMoved?.exact &&
+        mainBytes &&
+        written &&
+        Buffer.from(written).equals(Buffer.from(mainBytes)) &&
+        mainMoved.text !== UTF8.decode(mainBytes).replace(/^\uFEFF/, '')
+      ) {
+        zip.file(name, mainMoved.text);
+        touchedParts.push(name);
+        changed = true;
+      }
       if (m !== undefined)
         verdicts.set(name, { what: partName(main, name), want: 'main', canonicalWanted: m });
       continue;
@@ -539,7 +732,7 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       ? 'the file was rebuilt'
       : !draftMoved?.exact
         ? 'rows or columns it is about moved, and the engine cannot move it with them'
-        : relsKey(main, name) !== relsKey(draft, name)
+        : relsKey(main, name, 'internal') !== relsKey(draft, name, 'internal')
           ? 'what it links to differs between the two'
           : !result.has(name)
             ? 'the merged file does not have it'
@@ -552,9 +745,52 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     }
     zip.file(name, xml && draftMoved ? draftMoved.text : must(draft.content(name), 'the part'));
     touchedParts.push(name);
+    // where it points outside the file, as the draft has it (its links to parts are Main's, the same)
+    if (relsKey(main, name, 'external') !== relsKey(draft, name, 'external')) {
+      zip.file(relsPathFor(name), must(textOf(draft, relsPathFor(name)), 'the relationships'));
+      touchedParts.push(relsPathFor(name));
+    }
     changed = true;
     carried.push(what);
     verdicts.set(name, { what, want: 'draft', canonicalWanted: d });
+  }
+
+  // the notes: their text is the writer's, their formatting and authors are carried or named
+  const sameCells = input.plan.sheets.every(
+    (sheet) =>
+      isIdentityAxis(sheet.rows, 'main') &&
+      isIdentityAxis(sheet.cols, 'main') &&
+      isIdentityAxis(sheet.rows, 'branch') &&
+      isIdentityAxis(sheet.cols, 'branch'),
+  );
+  for (const name of [...names].toSorted()) {
+    if (!COMMENTS_PART.test(name) || goneWithSheets.has(name) || draftGone.has(name)) continue;
+    const [b, d] = [noteShapes(base, name), noteShapes(draft, name)];
+    if (!b || !d || [...d].every((shape) => b.has(shape))) continue;
+    const what = `the formatting or authors of the notes (${name})`;
+    const canonical = (pkg: Package): string =>
+      canonicalXml(UTF8.decode(pkg.content(name) ?? new Uint8Array()));
+    const why = rebuilt
+      ? 'the file was rebuilt'
+      : canonical(main) !== canonical(base)
+        ? 'Main also changed the notes'
+        : !sameCells
+          ? 'rows or columns moved'
+          : relsKey(main, name, 'internal') !== relsKey(draft, name, 'internal')
+            ? 'what they link to differs between the two'
+            : !result.has(name)
+              ? 'the merged file does not have them'
+              : null;
+    if (why) {
+      unmerged.push(
+        `The draft’s change to ${what} is not in the merged file (${why}): Main’s is kept, with the draft’s note text.`,
+      );
+      continue;
+    }
+    zip.file(name, must(draft.content(name), 'the part'));
+    touchedParts.push(name);
+    changed = true;
+    carried.push(what);
   }
 
   // the blocks of each sheet, and of the workbook part (which hold no cell positions)
@@ -582,6 +818,13 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       modelled: SHEET_MODELLED,
     });
   }
+  if ([base, main, draft, result].every((pkg) => pkg.has(STYLES_PART)))
+    pairs.push({
+      what: 'of the styles',
+      paths: [STYLES_PART, STYLES_PART, STYLES_PART, STYLES_PART],
+      order: STYLES_ORDER,
+      modelled: STYLES_MODELLED,
+    });
   pairs.push({
     what: 'of the workbook',
     paths: [baseParts.workbook, mainParts.workbook, draftParts.workbook, resultParts.workbook],
@@ -589,6 +832,10 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     modelled: WORKBOOK_MODELLED,
   });
   const blockVerdicts: Array<{ path: string; key: string; verdict: Verdict }> = [];
+  const stylesText = (pkg: Package): string => canonicalXml(textOf(pkg, STYLES_PART) ?? '');
+  const sameStyles =
+    stylesText(main) === stylesText(draft) && stylesText(result) === stylesText(main);
+  const rowVerdicts: Array<{ path: string; what: string; wanted: Map<number, string> }> = [];
   for (const pair of pairs) {
     const [basePath, mainPath, draftPath, resultPath] = pair.paths;
     // each side's part as it reads in the merged file's positions
@@ -598,7 +845,10 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       const moved =
         name === undefined ? { xml: text, exact: () => true } : sideMoves.sheet(text, name);
       const blocks = blocksByKey(moved.xml, pair.modelled);
-      return blocks && { blocks, exact: moved.exact };
+      const every = blocksByKey(moved.xml, new Set(), true);
+      return (
+        blocks && every && { blocks, every, exact: moved.exact, links: linksOf(pkg, path), text }
+      );
     };
     const [b, m, d] = [
       read(base, basePath, moves.base, pair.names?.[0]),
@@ -606,15 +856,18 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       read(draft, draftPath, moves.branch, pair.names?.[2]),
     ];
     if (!b || !m || !d) continue;
-    let resultXml = (await zip.file(resultPath)?.async('string'))?.replace(/^﻿/, '');
-    if (resultXml === undefined) continue;
+    const resultRead = (await zip.file(resultPath)?.async('string'))?.replace(/^﻿/, '');
+    if (resultRead === undefined) continue;
+    let resultXml: string = resultRead;
     const draftXml = textOf(draft, draftPath) ?? '';
     const keys = new Set([...b.blocks.keys(), ...m.blocks.keys(), ...d.blocks.keys()]);
+    const resultRelsPath = relsPathFor(resultPath);
+    const addedLinks: string[] = [];
     for (const key of keys) {
       const [cb, cm, cd] = [
-        canonicalBlock(b.blocks.get(key)),
-        canonicalBlock(m.blocks.get(key)),
-        canonicalBlock(d.blocks.get(key)),
+        canonicalBlock(b.blocks.get(key), b.links),
+        canonicalBlock(m.blocks.get(key), m.links),
+        canonicalBlock(d.blocks.get(key), d.links),
       ];
       const what = `the ${blockName(key)} ${pair.what}`;
       if (cd === cb || cd === cm) {
@@ -631,13 +884,24 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         unmerged.push(`The draft’s change to ${what}, which Main also changed: Main’s is kept.`);
         continue;
       }
-      const block = d.blocks.get(key);
+      let block = d.blocks.get(key);
       const linked = (block?.text ?? m.blocks.get(key)?.text ?? '').match(/\b\w+:id="/);
+      // links to web addresses get relationships of their own; others must be Main's
+      const relinkedText =
+        block && linked && relsKey(main, mainPath) !== relsKey(draft, draftPath)
+          ? relinked(
+              block.text,
+              textOf(draft, relsPathFor(draftPath)) ?? '',
+              (await zip.file(resultRelsPath)?.async('string')) ?? '',
+              addedLinks,
+            )
+          : undefined;
+      if (block && relinkedText) block = { ...block, text: relinkedText };
       const why = rebuilt
         ? 'the file was rebuilt'
         : !d.exact(key)
           ? 'rows or columns it is about moved, and the engine cannot move it with them'
-          : linked && relsKey(main, mainPath) !== relsKey(draft, draftPath)
+          : linked && relinkedText === null && relsKey(main, mainPath) !== relsKey(draft, draftPath)
             ? 'what it links to differs between the two'
             : null;
       if (why) {
@@ -653,13 +917,167 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         );
         continue;
       }
-      resultXml = spliced;
+      resultXml = key === 'calcPr' ? keepRecalculation(spliced, resultXml) : spliced;
       carried.push(what);
       blockVerdicts.push({
         path: resultPath,
         key,
         verdict: { what, want: 'draft', canonicalWanted: cd },
       });
+    }
+    // a block the writer writes from the model, which only the draft changed in a way the model
+    // does not see (a rule's priority, a data bar's colours, a font's character set) and which
+    // the writer left as Main has it: the draft's, as the model's own merge would have been
+    const resultEvery = blocksByKey(resultXml, new Set(), true);
+    const resultLinks = linksOf(result, resultPath);
+    const everyKey = new Set([...b.every.keys(), ...m.every.keys(), ...d.every.keys()]);
+    // style lists are numbered, and each refers to the others by number: one is the draft's only
+    // when it is all the draft changed, and Main and the merged file have base's styles
+    const sameAll = (
+      x: Map<string, Block>,
+      y: Map<string, Block>,
+      xLinks = b.links,
+      yLinks = b.links,
+    ) =>
+      [...everyKey].every(
+        (k) => canonicalBlock(x.get(k), xLinks) === canonicalBlock(y.get(k), yLinks),
+      );
+    const isStyles = pair.paths[0] === STYLES_PART;
+    // the writer imported the draft's styles its cells use (it changed the styles), or Main did:
+    // what the draft's lists hold beyond that is the model's to judge
+    const stylesAsBase =
+      isStyles &&
+      sameAll(b.every, m.every, b.links, m.links) &&
+      !!resultEvery &&
+      sameAll(m.every, resultEvery, m.links, resultLinks);
+    const stylesAlone =
+      stylesAsBase &&
+      [...everyKey].filter(
+        (k) => canonicalBlock(b.every.get(k), b.links) !== canonicalBlock(d.every.get(k), d.links),
+      ).length === 1;
+    for (const key of everyKey) {
+      // a conflict's decision is the model's: not filled in from the draft's file
+      if (!resultEvery || input.plan.conflicted) continue;
+      if (!FAST_FORWARD.test(key) && key !== 'tableParts') continue;
+      const [cb, cm, cd, cr] = [
+        canonicalBlock(b.every.get(key), b.links),
+        canonicalBlock(m.every.get(key), m.links),
+        canonicalBlock(d.every.get(key), d.links),
+        canonicalBlock(resultEvery.get(key), resultLinks),
+      ];
+      if (cd === cb || cd === cm || cm !== cb || cr !== cm) continue;
+      // which tables a sheet has: the table parts are merged on their own, and a table the draft
+      // added or removed is named there; one only unlinked or linked twice is named here
+      if (key === 'tableParts') {
+        unmerged.push(
+          `The draft’s change to which tables are on ${pair.what.replace(/^on /, '')} is not in the merged file: Main’s is kept.`,
+        );
+        continue;
+      }
+      if (STYLE_ITEM[key]) {
+        const [was, now] = [
+          styleItems(b.every.get(key)?.text, key),
+          styleItems(d.every.get(key)?.text, key),
+        ];
+        const renumbered = !stylesAsBase || now.length !== was.length;
+        // styles the draft appended keep every other style's number: the writer imports those
+        // its cells use, which is the model's merge, and the rest change nothing anyone sees
+        if (now.length > was.length && was.every((item, i) => item === now[i])) continue;
+        // a cell's font, fill, border or number format is carried by value (the writer imports
+        // it), so a list the draft's application wrote in another order loses nothing; a
+        // differential format is named by its number from conditional formats and table styles,
+        // which the model does not carry: one removed or put in between gives every later one
+        // another number, so the draft's change cannot be carried
+        if (renumbered && key !== 'dxfs') continue;
+        if (renumbered) {
+          unmerged.push(
+            `The draft’s change to the ${blockName(key)} ${pair.what} is not in the merged file (it added or removed some in between, so the others’ numbers differ): Main’s is kept.`,
+          );
+          continue;
+        }
+      }
+      const what = `the ${blockName(key)} ${pair.what}`;
+      const why = rebuilt
+        ? 'the file was rebuilt'
+        : !d.exact(key)
+          ? 'rows or columns it is about moved, and the engine cannot move it with them'
+          : STYLE_ITEM[key] && !stylesAlone
+            ? 'the draft changed other styles too, so their numbers may differ'
+            : null;
+      const spliced = why
+        ? null
+        : splice(resultXml, key, d.every.get(key), pair.order, new Set(), draftXml, true);
+      if (spliced === null) {
+        unmerged.push(
+          `The draft’s change to ${what} is not in the merged file (${why ?? 'it could not be placed'}): Main’s is kept.`,
+        );
+        continue;
+      }
+      resultXml = spliced;
+      carried.push(what);
+    }
+    // each row's settings, for a sheet
+    if (pair.names) {
+      const rowsOf = (sideMoves: Moves, name: string, pkg: Package, path: string) =>
+        movedRowSettings(
+          textOf(pkg, path) ?? '',
+          sideMoves.transforms.get(name.toLowerCase())?.rows,
+        );
+      const [rb, rm, rd] = [
+        rowsOf(moves.base, pair.names[0], base, basePath),
+        rowsOf(moves.main, pair.names[1], main, mainPath),
+        rowsOf(moves.branch, pair.names[2], draft, draftPath),
+      ];
+      const wanted = new Map<number, string>();
+      const sheetWhat = pair.what;
+      for (const r of new Set([...rb.keys(), ...rm.keys(), ...rd.keys()])) {
+        const [sb, sm, sd] = [rb.get(r) ?? '', rm.get(r) ?? '', rd.get(r) ?? ''];
+        const what = `the height, hiding, grouping or style of row ${r} ${sheetWhat}`;
+        if (sd === sb || sd === sm) {
+          if (sm || rowSettings(resultXml).has(r)) wanted.set(r, sm);
+          continue;
+        }
+        if (sm !== sb) {
+          unmerged.push(`The draft’s change to ${what}, which Main also changed: Main’s is kept.`);
+          if (sm) wanted.set(r, sm);
+          continue;
+        }
+        // a style is an index into the styles part: the draft's means the same only if the parts are alike
+        const restyled = styleOf(sd) !== styleOf(sb) && !sameStyles;
+        const placed = rebuilt || restyled ? null : withRowSettings(resultXml, r, sd);
+        if (placed === null) {
+          unmerged.push(
+            `The draft’s change to ${what} is not in the merged file (${rebuilt ? 'the file was rebuilt' : restyled ? 'the two files number their styles differently' : 'it could not be placed'}): Main’s is kept.`,
+          );
+          continue;
+        }
+        resultXml = placed;
+        carried.push(what);
+        wanted.set(r, sd);
+      }
+      if (!rebuilt) rowVerdicts.push({ path: resultPath, what: sheetWhat, wanted });
+    }
+    if (addedLinks.length) {
+      const rels =
+        (await zip.file(resultRelsPath)?.async('string')) ??
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>';
+      // the hyperlinks the draft’s block replaced, which nothing uses now, go
+      const used = (id: string): boolean => resultXml.includes(`"${id}"`);
+      zip.file(
+        resultRelsPath,
+        rels
+          .replace(/<(?:\w+:)?Relationship\b[^>]*\/>/g, (tag) => {
+            const rel = attributesOf(tag);
+            return rel.TargetMode === 'External' &&
+              (rel.Type ?? '').endsWith('/hyperlink') &&
+              !used(rel.Id ?? '')
+              ? ''
+              : tag;
+          })
+          .replace(/<\/(\w+:)?Relationships>\s*$/, (end) => `${addedLinks.join('')}${end}`),
+      );
+      touchedParts.push(resultRelsPath);
+      changed = true;
     }
     if (resultXml !== (await zip.file(resultPath)?.async('string'))?.replace(/^﻿/, '')) {
       zip.file(resultPath, resultXml);
@@ -677,29 +1095,50 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       `The merged file’s ${verdict.what.replace(/^the /, '')} is not ${verdict.want === 'main' ? 'Main’s' : 'the draft’s'}, as the merge decided.`;
     for (const [name, verdict] of verdicts) {
       const bytes = written.content(name);
-      const now =
+      const own =
         bytes === undefined
           ? undefined
           : /\.(xml|vml)$/i.test(name)
-            ? canonicalXml(UTF8.decode(bytes).replace(/^﻿/, ''))
+            ? canonicalXml(withoutSavedNoise(name, UTF8.decode(bytes).replace(/^﻿/, '')))
             : hashOf(bytes);
+      const outside = relsKey(written, name, 'external');
+      const now = own !== undefined && outside ? `${own}\n${outside}` : own;
       if (now !== verdict.canonicalWanted) unmerged.push(differs(verdict));
     }
     for (const { path, key, verdict } of blockVerdicts) {
       const text = textOf(written, path);
       const blocks = text === undefined ? null : blocksByKey(text, new Set());
       if (!blocks) continue;
-      if (canonicalBlock(blocks.get(key)) !== verdict.canonicalWanted)
+      if (canonicalBlock(blocks.get(key), linksOf(written, path)) !== verdict.canonicalWanted)
         unmerged.push(differs(verdict));
+    }
+    for (const { path, what, wanted } of rowVerdicts) {
+      const now = rowSettings(textOf(written, path) ?? '');
+      for (const r of new Set([...now.keys(), ...wanted.keys()]))
+        if ((now.get(r) ?? '') !== (wanted.get(r) ?? ''))
+          unmerged.push(
+            `The merged file’s height, hiding or grouping of row ${r} ${what} is not as the merge decided.`,
+          );
     }
   }
   if (unmerged.length) remember(buffer, unmerged);
   return { buffer, unmerged, carried, touchedParts };
 }
 
+/** The workbook part with the draft's calculation settings, the writer's request to recalculate on opening kept. */
+function keepRecalculation(spliced: string, before: string): string {
+  const had = /<(?:\w+:)?calcPr\b[^>]*\bfullCalcOnLoad="(1|true)"/.test(before);
+  if (!had) return spliced;
+  return spliced.replace(
+    /<((?:\w+:)?calcPr)\b([^>]*?)(\/?)>/,
+    (whole, name: string, attrs: string, slash: string) =>
+      /\bfullCalcOnLoad=/.test(attrs) ? whole : `<${name}${attrs} fullCalcOnLoad="1"${slash}>`,
+  );
+}
+
 function blockName(key: string): string {
   if (key.startsWith('ext:')) {
-    const uri = key.slice(4);
+    const uri = key.slice(4).replace(/#\d+$/, '');
     return EXTENSION_NAMES[uri] ?? `extension ${uri}`;
   }
   const local = key.replace(/#\d+$/, '');
@@ -729,6 +1168,7 @@ function splice(
   order: string[],
   modelled: Set<string>,
   draftXml: string,
+  all = false,
 ): string | null {
   const top = topLevel(xml);
   const draftTop = topLevel(draftXml);
@@ -761,7 +1201,7 @@ function splice(
       }
     }
   }
-  const blocks = blocksByKey(xml, modelled) ?? new Map<string, Block>();
+  const blocks = blocksByKey(xml, modelled, all) ?? new Map<string, Block>();
   const existing = blocks.get(key);
   if (key.startsWith('ext:')) {
     const list = top.blocks.find((candidate) => candidate.local === 'extLst');
@@ -879,6 +1319,11 @@ class Moves {
     if (/^xl\/(tables|pivotTables|drawings)\/[^/]+\.xml$/i.test(name)) {
       const sheet = own();
       const transform = sheet && this.transforms.get(sheet.toLowerCase());
+      // a table on a sheet that did not move: its formulas may read one that did
+      if (sheet && !transform && /^xl\/tables\//i.test(name)) {
+        const moved = shiftTableFormulas(text, sheet, this.shift, this.maxDepth);
+        return moved === null ? { text, exact: false } : { text: moved, exact: true };
+      }
       if (!sheet || !transform) return { text, exact: true };
       if (this.colsMoved.has(sheet.toLowerCase())) return { text, exact: false };
       if (/^xl\/tables\//i.test(name))

@@ -146,14 +146,29 @@ whole: a change only the draft made to one of them (a table's definition, a filt
 carried, and one it cannot carry (both sides changed it, or rows it is about moved) is named. When
 the merged file would not hold everything, the merge is not written unless `--accept-losses` is
 given, and what is lost is listed either way. Before the file is kept it is read back and compared with both
-sides (the self-check); if a change from either side is missing, nothing is written. See
-[limitations](limitations.md) for what the writers keep.
+sides (the self-check); if a change from either side is missing, nothing is written. Nor is it
+when the merged file holds a fault Excel or Word would repair on opening that none of the three
+versions had; `--accept-losses` does not change that. When a column insert or delete, or a sheet
+added, removed, renamed or moved, made the merge rebuild the file, the last line says what to do
+instead:
+
+```text
+Not merged: the merged file is one Excel or Word would repair on opening.
+  Excel would repair the merged file on opening: Data: Data!D2: Prices[Amount] names no table of the workbook
+Inserting or deleting columns on “Data” cannot be merged by Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file instead.
+```
+
+With `--json` the advice is the outcome's `wayThrough`, apart from `residue`.
+
+The output file is written whole or not at all: it is written beside `--out` and renamed over it,
+so a merge that fails part-way leaves whatever was there. See [limitations](limitations.md) for what
+the writers keep.
 
 On success it prints one line, for example `Merged main.xlsx: 4 changes from main, 2 from the
 draft, 1 decision applied; written by patching main’s file.`, and any notices. `--json` prints the
 outcome instead: `written`, `out`, `writer` (`patch` or `rebuild`), `conflicts` (each with `id`,
 `kind`, `sheet`, `location`, `label`, `description`, `choices` and the choice `decided`),
-`confirmed` (`fromMain`, `fromDraft`, `decisions`), `residue` (what the self-check found missing),
+`confirmed` (`fromMain`, `fromDraft`, `decisions`), `residue` (what the self-check found missing), `wayThrough` (see above),
 `lost`, `notices` and, when nothing was written, `reason`.
 
 `merge --git` is the form Git calls as a merge driver; see [Git](git.md).

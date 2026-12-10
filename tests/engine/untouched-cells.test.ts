@@ -22,6 +22,7 @@ import { openPackage, partText } from '../../src/engine/xlsx/package';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { must } from '../helpers';
+import { writtenOrRefused } from './builders/valid';
 import { recalculated, shiftedSheet, withValuesOf } from './builders/simple-shift';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
@@ -68,7 +69,18 @@ describe.each(FILES)('%s', (name) => {
       for (const row of new Set([1, Math.ceil(last / 2), last]))
         for (const kind of ['insertRow', 'deleteRow'] as const) {
           const edit = { kind, sheet: sheet.name, row };
-          const out = await applyEditsDetailed(buf, [edit]);
+          // deleting a table's header row is refused (the rebuild would drop the table its formulas use)
+          const out = await writtenOrRefused(
+            applyEditsDetailed(buf, [edit]),
+            /deletes the header row of the table/,
+          );
+          if (!out) {
+            expect(SKIPPED[name]?.reason.source ?? '').toContain(
+              'deletes the header row of the table',
+            );
+            skipped++;
+            continue;
+          }
           if (out.writer !== 'patch') {
             expect(out.reason, `${sheet.name} ${kind} ${row}`).toMatch(
               SKIPPED[name]?.reason ?? /^$/,

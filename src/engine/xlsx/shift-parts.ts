@@ -16,7 +16,7 @@ import { must } from '../common/must';
 import { escapeXml, setAttribute as setAttributeText } from '../common/xml';
 import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
 import type { AxisMap } from './formula';
-import { shiftRuleFormula, type ShiftRefs } from './shift-refs';
+import { shiftRuleFormula, shiftTableFormulas, type ShiftRefs } from './shift-refs';
 
 const REF = '#REF!';
 
@@ -233,20 +233,23 @@ export function shiftTable(
   xml: string,
   sheet: string,
   rows: AxisMap,
-  _shift: ShiftRefs,
+  shift: ShiftRefs,
   maxDepth: number,
 ): { xml: string } | { refusal: string } {
+  const moved = shiftTableFormulas(xml, sheet, shift, maxDepth);
+  if (moved === null)
+    return { refusal: `a formula of a table on “${sheet}” is stored in an unusual form` };
   const part = new XmlText(
-    xml,
+    moved,
     ['*:table', '*:autoFilter', '*:sortState', '*:sortCondition'],
     maxDepth,
   );
   const table = part.root();
-  if (!table) return { xml };
+  if (!table) return { xml: moved };
   const name = part.attribute(table, 'displayName') ?? part.attribute(table, 'name') ?? 'a table';
   const ref = part.attribute(table, 'ref');
   const at = ref === undefined ? null : RANGE_ROWS.exec(ref);
-  if (!ref || !at) return { xml };
+  if (!ref || !at) return { xml: moved };
   const [left, right] = [at[1].replace('$', ''), (at[3] ?? at[1]).replace('$', '')];
   const top = Number(at[2]);
   const bottom = Number(at[4] ?? at[2]);
@@ -311,7 +314,7 @@ export function shiftTable(
     const to = Math.max(Math.min(rows.rangeEnd(r1, r2) ?? last, last), from);
     set(element, `${rangeAt[1]}${from}:${rangeAt[3] ?? rangeAt[1]}${to}`);
   }
-  return { xml: splices.length ? part.spliced(splices) : xml };
+  return { xml: splices.length ? part.spliced(splices) : moved };
 }
 
 // ---------------------------------------------------------------------------

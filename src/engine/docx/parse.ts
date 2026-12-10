@@ -3,7 +3,9 @@
  * paragraph style and simple run formatting. We never diff XML or runs (Word
  * re-splits runs on every save); we diff the visible text.
  */
+import { createHash } from 'node:crypto';
 import type JSZip from 'jszip';
+import { faultsOf } from '../common/written-faults';
 import { DOMParser, type Document, type Element } from '@xmldom/xmldom';
 import { Package, readPackage } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
@@ -34,6 +36,12 @@ export interface DocBlock {
   align?: string;
   runs?: DocRun[];
   rows?: string[][];
+  /**
+   * the block's formatting: a hash of its XML with the text left out (and
+   * the revision ids Word writes on every save), so a paragraph reformatted
+   * and not reworded is a change (merge.ts)
+   */
+  shape?: string;
 }
 
 export interface DocModel {
@@ -46,6 +54,8 @@ export interface DocModel {
   notes?: DocNoteItem[];
   /** what the reader could not represent, for every diff and merge of the document to show */
   notices?: string[];
+  /** a document the engine wrote: faults Word would repair in it, which none it was written from had (common/written-faults.ts) */
+  faults?: string[];
 }
 
 /** Characters of <w:t> text the reader put into the model, to hold against what the body has. */
@@ -339,6 +349,36 @@ function cellText(cell: Element, tally: Tally | undefined, depth: number): strin
   return lines.join('\n');
 }
 
+/** Attributes that say nothing about how a block looks: revision ids, namespaces. */
+const SHAPE_NOISE = /^(xmlns(:.*)?|w:rsid\w*|w14:paraId|w14:textId)$/;
+
+/** Marks the end of an element in the walk below. */
+const END = {} as Element;
+
+/** A hash of the elements and attributes of `elements`, text left out. */
+function shapeOf(elements: Element[]): string {
+  const hash = createHash('sha256');
+  const pending = elements.toReversed();
+  for (let element = pending.pop(); element; element = pending.pop()) {
+    if (element === END) {
+      hash.update('>');
+      continue;
+    }
+    hash.update(`<${element.nodeName}`);
+    const attributes: string[] = [];
+    for (let i = 0; i < element.attributes.length; i++) {
+      const attribute = element.attributes[i];
+      if (!SHAPE_NOISE.test(attribute.name))
+        attributes.push(`${attribute.name}=${attribute.value}`);
+    }
+    hash.update(attributes.toSorted().join(' '));
+    pending.push(END);
+    const children = childElements(element);
+    for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+  }
+  return hash.digest('base64');
+}
+
 function tableBlock(
   table: Element,
   index: number,
@@ -353,6 +393,7 @@ function tableBlock(
     kind: 'table',
     text: rows.map((row) => row.join(' | ')).join('\n'),
     rows,
+    shape: shapeOf([table]),
   };
   text.add(block.text);
   return block;
@@ -393,7 +434,7 @@ function blockFromGroup(
   // the text, and the same text again in its runs
   count.add(text);
   count.add(text);
-  const block: DocBlock = { index, kind: 'p', text, runs };
+  const block: DocBlock = { index, kind: 'p', text, runs, shape: shapeOf(group) };
   if (style) block.style = style;
   const heading = style ? /^heading\s?(\d)$/i.exec(style) : null;
   if (heading) block.level = parseInt(heading[1], 10);
@@ -592,6 +633,9 @@ export async function parseDocx(
   return oneAtATime(async () => {
     const limits = limitsOf(options);
     const { body, verified } = await loadDocx(buf, limits);
-    return modelFromBody(body, limits, verified);
+    const model = modelFromBody(body, limits, verified);
+    const faults = faultsOf(buf);
+    if (faults.length) model.faults = faults;
+    return model;
   });
 }

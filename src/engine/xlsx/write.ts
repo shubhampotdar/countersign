@@ -45,12 +45,14 @@ import {
 } from './plan';
 import { readSources, writeMergedXlsx, type ReadSources, type WriteSources } from './rebuild';
 import { recalcModel, notRecalculatedNotice, staleCells } from './recalc';
-import { changedFromMain } from './changed';
+import { calibrationFor, changedFromMain } from './changed';
 import { cellKey, type CellModel, type Pos, type WorkbookModel } from './types';
 import { parseUserInput } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 import type { Package } from '../common/archive';
 import { validatePackage, type PackageProblem } from '../common/validate';
+import { cannotMergeYet, rememberFaults } from '../common/written-faults';
+import { UnsafeOutputError } from '../common/errors';
 
 /**
  * What a written file gets wrong that Main's did not, found by the package
@@ -62,6 +64,18 @@ import { validatePackage, type PackageProblem } from '../common/validate';
 const problemKey = (problem: PackageProblem): string => `${problem.where}\u0000${problem.message}`;
 
 export function writtenNotices(main: Package, written: Buffer, limits: Limits): string[] {
+  return writtenProblems([main], written, limits).notices;
+}
+
+/**
+ * `writtenNotices` against every file written from, and apart from them the
+ * faults Excel would repair (`faults`), which no written file may have.
+ */
+function writtenProblems(
+  inputs: Package[],
+  written: Buffer,
+  limits: Limits,
+): { notices: string[]; faults: string[] } {
   const key = problemKey;
   let writtenPackage: Package;
   try {
@@ -69,12 +83,17 @@ export function writtenNotices(main: Package, written: Buffer, limits: Limits): 
   } catch (error) {
     // a write can grow a file past a limit its input was just within (text escaped, rows added)
     if (!(error instanceof EngineLimitError)) throw error;
-    return [
-      `The written file is over the engine’s limits, so it was not checked for what Excel would repair, and the engine will not read it again: ${error.message}`,
-    ];
+    return {
+      notices: [
+        `The written file is over the engine’s limits, so it was not checked for what Excel would repair, and the engine will not read it again: ${error.message}`,
+      ],
+      faults: [],
+    };
   }
   // the cell checks too: they read each sheet once, in about the time parsing it takes
-  const before = new Set(validatePackage(main, { cells: true }).map(key));
+  const before = new Set(
+    inputs.flatMap((input) => validatePackage(input, { cells: true }).map(key)),
+  );
   const found = validatePackage(writtenPackage, { cells: true }).filter(
     (problem) => !before.has(key(problem)),
   );
@@ -99,11 +118,34 @@ export function writtenNotices(main: Package, written: Buffer, limits: Limits): 
     notices.push(
       `${count === 1 ? '1 rule' : `${count} rules`} on ${quoteSheetName(sheet)} ${count === 1 ? 'refers' : 'refer'} to cells that were deleted, and ${count === 1 ? 'shows' : 'show'} #REF!.`,
     );
-  const faults = found.filter((problem) => problem.kind === 'package');
-  if (faults.length)
-    notices.push(
-      `Excel may repair this file on opening: ${listText(faults.map((problem) => `${problem.where}: ${problem.message}`))}.`,
-    );
+  const faults = found
+    .filter((problem) => problem.kind === 'package')
+    .map((problem) => `${problem.where}: ${problem.message}`);
+  if (faults.length) notices.push(`Excel may repair this file on opening: ${listText(faults)}.`);
+  return { notices, faults };
+}
+
+/**
+ * Holds a written file to the validator: a fault none of the files it was
+ * written from had fails a merge's self-check, and refuses an edit.
+ */
+function checked(
+  read: ReadSources,
+  buffer: Buffer,
+  limits: Limits,
+  /** the change that sent a merge to the rebuild, for the words of a refusal */
+  change?: string,
+  /** why the patch writer could not write it, for an edit's refusal */
+  reason?: string,
+): string[] {
+  const inputs = [read.main, read.base, read.branch].filter(
+    (input): input is Package => input !== undefined,
+  );
+  const { notices, faults } = writtenProblems(inputs, buffer, limits);
+  if (faults.length) {
+    if (!read.base || !read.branch) throw new UnsafeOutputError(faults, undefined, reason);
+    rememberFaults(buffer, faults, change && cannotMergeYet(change));
+  }
   return notices;
 }
 
@@ -190,7 +232,7 @@ export async function writeXlsxTiered(
         ...patched.notices,
         ...items.notices,
         ...whole.notices,
-        ...writtenNotices(read.main, whole.buffer, limits),
+        ...checked(read, whole.buffer, limits),
       ],
       restructured: patched.restructured,
       touched: [...new Set([...patched.touched, ...whole.touched])],
@@ -210,6 +252,9 @@ export async function writeXlsxTiered(
     inventory(read.main, limits, deleted),
     inventory(readWorkbook(buffer, limits), limits),
   );
+  // ExcelJS draws each note's box itself, beside its cell: Main's sizes and places go
+  if ([...read.main.names].some((name) => /^xl\/comments[^/]*\.xml$/i.test(name)))
+    lost.push(NOTE_BOXES);
   const lostNotice = lost.length
     ? `It does not have ${listText(lost)} that ${source} has: they are lost if this file is used.`
     : `Nothing ${source} holds beyond its cells (charts, pivot tables, pictures, comments, macros) was dropped.`;
@@ -221,12 +266,15 @@ export async function writeXlsxTiered(
       `The file was rebuilt because ${patched.reason}. ${lostNotice} ${REBUILD_WARNING}`,
       ...items.notices,
       ...whole.notices,
-      ...writtenNotices(read.main, buffer, limits),
+      ...checked(read, buffer, limits, patched.change, patched.reason),
     ],
     ...(lost.length || whole.unmerged.length ? { lost: [...lost, ...whole.unmerged] } : {}),
     ...notRecalculated,
   };
 }
+
+/** What a rebuild loses of a workbook with notes. */
+export const NOTE_BOXES = 'the size and place of the note boxes (each is drawn beside its cell)';
 
 export type { CellEdit } from './edits';
 
@@ -340,7 +388,19 @@ export async function applyEditsDetailed(
       sheet.colCount = Math.max(sheet.colCount, c);
     }
     // only what the typed cells feed is recalculated: Excel's values stand for the rest
-    const recalculated = recalcModel(model, { changed: typed });
+    const recalculated = recalcModel(model, {
+      changed: typed,
+      calibration: {
+        model: before,
+        origin(sheet, r, c, formula) {
+          const was = before.sheets.find((candidate) => candidate.name === sheet);
+          if (!was) return undefined;
+          if (formula !== undefined && was.cells[cellKey(r, c)]?.formula !== formula)
+            return undefined;
+          return { sheet, r, c };
+        },
+      },
+    });
     model = recalculated.model;
     if (recalculated.notice) notices.push(recalculated.notice);
     if (recalculated.stale) notices.push(notRecalculatedNotice(recalculated.stale));
@@ -435,7 +495,10 @@ async function applyRowEdit(
   }
   // names, notes and rules move with the rows
   placeItems(model, plan, out);
-  const recalculated = recalcModel(out, { changed: changedFromMain(out, plan, model) });
+  const recalculated = recalcModel(out, {
+    changed: changedFromMain(out, plan, model),
+    calibration: calibrationFor(plan, model),
+  });
   const outcome = await writeXlsxTiered(
     recalculated.model,
     plan,

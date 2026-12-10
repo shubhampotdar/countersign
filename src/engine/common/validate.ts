@@ -19,8 +19,10 @@
  * package checks (`cells: false`) on what they write.
  */
 import { attributesOf } from './xml';
+import { contentTypeOf } from './content-types';
 import { Package, readPackage } from './archive';
 import { DEFAULT_LIMITS } from './limits';
+import { EXCEL_ERRORS } from './excel-errors';
 
 export interface PackageProblem {
   /** 'ref' for a #REF! left in a formula; 'package' for everything else */
@@ -83,19 +85,6 @@ function relationships(pkg: Package, part: string): Rel[] {
       external: a.TargetMode === 'External',
     };
   });
-}
-
-function contentTypeOf(types: string, part: string): string | undefined {
-  for (const tag of types.match(/<Override\b[^>]*>/g) ?? []) {
-    const { PartName, ContentType } = attributesOf(tag);
-    if (PartName?.toLowerCase() === `/${part}`.toLowerCase()) return ContentType;
-  }
-  const extension = part.slice(part.lastIndexOf('.') + 1).toLowerCase();
-  for (const tag of types.match(/<Default\b[^>]*>/g) ?? []) {
-    const { Extension, ContentType } = attributesOf(tag);
-    if (Extension?.toLowerCase() === extension) return ContentType;
-  }
-  return undefined;
 }
 
 /** Relationships, `r:id`s and content types: what every package must get right. */
@@ -448,6 +437,8 @@ function cellValueProblems(xml: string, sheet: string, facts: BookFacts): Packag
           problem(`${where}: a number cell holds “${value}”`);
         if (type === 'b' && value !== '0' && value !== '1')
           problem(`${where}: a true/false cell holds “${value}”`);
+        if (type === 'e' && !EXCEL_ERRORS.has(value))
+          problem(`${where}: an error cell holds “${value}”, not an error Excel has`);
       }
       const formula = cell[2] && FORMULA.exec(cell[2]);
       const formulaText = formula?.[2] && unescape(formula[2]);
@@ -459,8 +450,13 @@ function cellValueProblems(xml: string, sheet: string, facts: BookFacts): Packag
           where: sheet,
           message: `${sheet}!${where}: #REF! in its formula`,
         });
-      for (const match of formulaText.replace(/"[^"]*"/g, '').matchAll(STRUCTURED)) {
+      const bare = formulaText.replace(/"[^"]*"/g, '');
+      for (const match of bare.matchAll(STRUCTURED)) {
         const columns = facts.tables.get(match[1].toLowerCase());
+        // a table of this workbook (one of another is after its link, `[1]!Table1[Amt]`): Excel
+        // drops a formula that names one there is not
+        if (!columns && bare[(match.index ?? 0) - 1] !== '!')
+          problem(`${where}: ${match[0]} names no table of the workbook`);
         // Excel escapes ' [ ] and # in a column name with an apostrophe
         const column = match[2].trim().replace(/'(.)/g, '$1').toLowerCase();
         if (columns && !columns.has(column))
@@ -494,6 +490,14 @@ function headerTexts(xml: string, row: number, strings: string[]): Map<number, s
           : value;
     if (textOf !== undefined) out.set(at.c, unescape(textOf));
   }
+  return out;
+}
+
+/** A column's letters, from its number (1 is A). */
+function columnLetters(column: number): string {
+  let out = '';
+  for (let n = column; n > 0; n = Math.floor((n - 1) / 26))
+    out = String.fromCodePoint(65 + ((n - 1) % 26)) + out;
   return out;
 }
 
@@ -541,6 +545,42 @@ function wordProblems(pkg: Package, documentPart: string): PackageProblem[] {
           where: documentPart,
           message: `the ${what} ${match[1]} it refers to is not in the document`,
         });
+  }
+  // two notes or comments of one number: a reference could mean either
+  for (const [type, element, what] of [
+    ['footnotes', 'footnote', 'footnotes'],
+    ['endnotes', 'endnote', 'endnotes'],
+    ['comments', 'comment', 'comments'],
+  ] as const) {
+    const part = partOf(type);
+    if (!part) continue;
+    const seen = new Set<string>();
+    for (const match of text(pkg, part).matchAll(
+      new RegExp(`<w:${element}\\b[^>]*\\bw:id="([^"]*)"`, 'g'),
+    )) {
+      if (seen.has(match[1]))
+        problems.push({
+          kind: 'package',
+          where: part,
+          message: `two ${what} are numbered ${match[1]}`,
+        });
+      seen.add(match[1]);
+    }
+  }
+  // a section names one header and one footer of each type (default, first page, even pages)
+  for (const section of xml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)) {
+    const seen = new Set<string>();
+    for (const match of section[0].matchAll(/<w:(header|footer)Reference\b([^>]*)/g)) {
+      const type = /\bw:type="([^"]*)"/.exec(match[2])?.[1] ?? 'default';
+      const key = `${type} ${match[1]}s`;
+      if (seen.has(key))
+        problems.push({
+          kind: 'package',
+          where: documentPart,
+          message: `a section has two ${key}`,
+        });
+      seen.add(key);
+    }
   }
   for (const match of xml.matchAll(/<w:(header|footer)Reference\b[^>]*\br:id="([^"]*)"/g)) {
     const rel = rels.find((candidate) => candidate.id === match[2]);
@@ -653,8 +693,17 @@ export function validatePackage(
   for (const rel of rels)
     if (/\/(worksheet|chartsheet|dialogsheet)$/.test(rel.type) && !used.has(rel.id))
       packageProblem('Workbook', `the sheet part “${rel.target}” is in no sheet of the workbook`);
+  const nameScopes = new Set<string>();
   for (const match of book.matchAll(/<(?:\w+:)?definedName\b([^>]*)>([^<]*)</g)) {
     const a = attributesOf(`<n${match[1]}>`);
+    // a name once in each scope (the workbook, or a sheet), case aside
+    const scope = `${(a.name ?? '').toLowerCase()}\u0000${a.localSheetId ?? ''}`;
+    if (nameScopes.has(scope))
+      packageProblem(
+        'Workbook',
+        `two names are “${a.name ?? ''}” in ${a.localSheetId === undefined ? 'the workbook' : `sheet ${a.localSheetId}`}`,
+      );
+    nameScopes.add(scope);
     if (match[2].includes('#REF!'))
       problems.push({
         kind: 'ref',
@@ -719,22 +768,35 @@ export function validatePackage(
         packageProblem(name, message);
     }
   const tableNames = new Set<string>();
+  const bySheet = new Map<string, TableFacts[]>();
+  for (const table of tables)
+    bySheet.set(table.sheet, [...(bySheet.get(table.sheet) ?? []), table]);
   for (const table of tables) {
     const key = table.name.toLowerCase();
     if (tableNames.has(key)) packageProblem(table.sheet, `two tables are named “${table.name}”`);
     tableNames.add(key);
     facts.tables.set(key, new Set(table.columns.map((column) => column.toLowerCase())));
-    const other = tables.find(
+    const other = (bySheet.get(table.sheet) ?? []).find(
       (candidate) =>
-        candidate !== table &&
-        candidate.sheet === table.sheet &&
-        candidate.ref &&
-        table.ref &&
-        overlap(candidate.ref, table.ref),
+        candidate !== table && candidate.ref && table.ref && overlap(candidate.ref, table.ref),
     );
     if (other && tables.indexOf(other) > tables.indexOf(table))
       packageProblem(table.sheet, `the tables ${table.name} and ${other.name} overlap`);
   }
+  // a sheet's notes: one on each cell
+  for (const { name, part } of sheets)
+    for (const rel of relationships(pkg, part).filter(
+      (r) => r.type.endsWith('/comments') && !r.external,
+    )) {
+      const refs = new Set<string>();
+      for (const tag of text(pkg, resolve(folderOf(part), rel.target)).match(
+        /<(?:\w+:)?comment\b[^>]*>/g,
+      ) ?? []) {
+        const ref = (attributesOf(tag).ref ?? '').toUpperCase();
+        if (refs.has(ref)) packageProblem(name, `two notes are on ${ref}`);
+        refs.add(ref);
+      }
+    }
   const strings = options.cells && tables.length ? sharedStrings(stringsXml) : [];
   for (const { name: sheet, part } of sheets) {
     const xml = text(pkg, part);
@@ -747,8 +809,15 @@ export function validatePackage(
       if (table.sheet !== sheet || !table.ref || table.header < 1) continue;
       const header = headerTexts(xml, table.ref.r1, strings);
       table.columns.forEach((column, i) => {
-        const cell = header.get((table.ref as Range).c1 + i);
-        if (cell !== undefined && cell !== column)
+        const at = (table.ref as Range).c1 + i;
+        const cell = header.get(at);
+        // Excel reads a column's name from its header cell: none there, and it repairs the table
+        if (cell === undefined)
+          packageProblem(
+            sheet,
+            `the table ${table.name}'s column “${column}” has no header cell (${columnLetters(at)}${(table.ref as Range).r1})`,
+          );
+        else if (cell !== column)
           packageProblem(
             sheet,
             `the table ${table.name}'s column “${column}” has the header cell “${cell}”`,

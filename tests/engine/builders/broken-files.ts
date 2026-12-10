@@ -22,6 +22,7 @@ export interface BrokenFile {
 const SHEET = 'xl/worksheets/sheet1.xml';
 const OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
 /** The sound workbook: Table1 on A1:B5 of S1 (header Name, Amt; three rows; totals). */
 export const soundWorkbook = (): Buffer => tableBook();
@@ -220,6 +221,25 @@ export async function brokenFiles(): Promise<BrokenFile[]> {
       found: 'column “Amount” has the header cell “Amt”',
     },
     {
+      fault: 'a formula that names a table there is not',
+      file: await sheet((x) => x.replace('Table1[Amt]', 'Table9[Amt]')),
+      found: 'Table9[Amt] names no table',
+    },
+    {
+      fault: 'a table column with no header cell',
+      file: await sheet((x) => x.replace('<c r="B1" t="inlineStr"><is><t>Amt</t></is></c>', '')),
+      found: 'column “Amt” has no header cell (B1)',
+    },
+    {
+      fault: 'a table whose range is not on its cells',
+      file: await changed(soundWorkbook(), 'xl/tables/table1.xml', (x) =>
+        x
+          .replace('ref="A1:B5"', 'ref="B1:C5"')
+          .replace('<autoFilter ref="A1:B4"/>', '<autoFilter ref="B1:C4"/>'),
+      ),
+      found: 'column “Amt” has no header cell (C1)',
+    },
+    {
       fault: 'two tables of one name, over each other',
       file: await sheet(
         (x) =>
@@ -264,6 +284,40 @@ export async function brokenFiles(): Promise<BrokenFile[]> {
       found: 'belongs to sheet 7',
     },
     {
+      fault: 'two names alike in one scope',
+      file: await book((x) =>
+        x.replace(
+          '</sheets>',
+          '</sheets><definedNames><definedName name="X">S1!$A$1</definedName><definedName name="x">S1!$A$2</definedName></definedNames>',
+        ),
+      ),
+      found: 'two names are “x” in the workbook',
+    },
+    {
+      fault: 'two notes on one cell',
+      file: await changed(
+        soundWorkbook(),
+        '[Content_Types].xml',
+        (x) =>
+          x.replace(
+            '</Types>',
+            '<Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/></Types>',
+          ),
+
+        [
+          {
+            name: 'xl/comments1.xml',
+            content: `<?xml version="1.0" encoding="UTF-8"?><comments xmlns="${MAIN}"><authors><author>a</author></authors><commentList><comment ref="A2" authorId="0"><text><t>one</t></text></comment><comment ref="A2" authorId="0"><text><t>two</t></text></comment></commentList></comments>`,
+          },
+          {
+            name: 'xl/worksheets/_rels/sheet1.xml.rels',
+            content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${RELS}"><Relationship Id="rT" Type="${OFFICE}/table" Target="../tables/table1.xml"/><Relationship Id="rC" Type="${OFFICE}/comments" Target="../comments1.xml"/></Relationships>`,
+          },
+        ],
+      ),
+      found: 'two notes are on A2',
+    },
+    {
       fault: 'a name referring to a sheet there is not',
       file: await book((x) =>
         x.replace(
@@ -306,6 +360,21 @@ export async function brokenFiles(): Promise<BrokenFile[]> {
           '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>',
       }),
       found: 'the comment 0 it refers to',
+    },
+    {
+      fault: 'two comments of one number',
+      file: soundDocument({
+        comments:
+          '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0" w:author="A"><w:p/></w:comment><w:comment w:id="0" w:author="A"><w:p/></w:comment></w:comments>',
+      }),
+      found: 'two comments are numbered 0',
+    },
+    {
+      fault: 'a section with two default headers',
+      file: soundDocument({
+        body: '<w:p/><w:sectPr><w:headerReference w:type="default" r:id="rH"/><w:headerReference w:type="default" r:id="rH"/></w:sectPr>',
+      }),
+      found: 'a section has two default headers',
     },
     {
       fault: 'a section header that points at the footnotes',

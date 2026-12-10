@@ -85,12 +85,19 @@ async function timed<T>(run: () => T | Promise<T>): Promise<{ value: T; ms: numb
 
 /** A one-sheet workbook file (sheet "S1"); cells are A1 references to numbers or "=formulas". */
 function file(cells: Cells): Buffer {
+  // each formula's value as Excel would have stored it; beyond the budget, 0
+  const settled = recalcModel({ sheets: [sheetOf('S1', cells)] });
+  const stored = (addr: string): number => {
+    const { r, c } = parseA1(addr);
+    const value = settled.notice ? 0 : settled.model.sheets[0].cells[cellKey(r, c)]?.value;
+    return typeof value === 'number' ? value : 0;
+  };
   const rows = new Map<number, string[]>();
   for (const [addr, content] of Object.entries(cells)) {
     const { r } = parseA1(addr);
     const xml =
       typeof content === 'string' && content.startsWith('=')
-        ? `<c r="${addr}"><f>${content.slice(1).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</f><v>0</v></c>`
+        ? `<c r="${addr}"><f>${content.slice(1).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</f><v>${stored(addr)}</v></c>`
         : `<c r="${addr}"><v>${content}</v></c>`;
     rows.set(r, [...(rows.get(r) ?? []), xml]);
   }

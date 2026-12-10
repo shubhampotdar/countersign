@@ -96,6 +96,17 @@ describe('the reference scan', () => {
     expect(await scan(file, ['S9'])).toEqual([]);
   });
 
+  it('takes a name for a name, though it reads like a cell (a table named T1, a column named AB12)', async () => {
+    const file = book('', [
+      {
+        name: 'xl/tables/table1.xml',
+        content:
+          '<table id="1" name="T1" displayName="T1" ref="A1:A6"><tableColumns count="1"><tableColumn id="1" name="AB12" uniqueName="AB12" dataCellStyle="C3"/></tableColumns><tableStyleInfo name="TableStyleMedium2"/></table>',
+      },
+    ]);
+    expect(await scan(file)).toEqual([]);
+  });
+
   it('finds qualified references anywhere, but not one into another workbook', async () => {
     const file = book(
       '',

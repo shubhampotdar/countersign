@@ -23,6 +23,7 @@ import { oneAtATime } from '../common/one-at-a-time';
 import { inventory } from './parts';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { unmergedOf } from './unmodelled';
+import { faultsOf, wayThroughOf } from '../common/written-faults';
 import { addDataTables } from './data-tables';
 
 export { readWorkbook };
@@ -211,6 +212,11 @@ export async function parseXlsx(
     // a merge's output: what it could not merge outside the cells
     const unmerged = unmergedOf(buf);
     if (unmerged.length) model.unmerged = unmerged;
+    // a file the engine wrote: what Excel would repair in it
+    const faults = faultsOf(buf);
+    if (faults.length) model.faults = faults;
+    const way = faults.length ? wayThroughOf(buf) : undefined;
+    if (way) model.wayThrough = way;
     return model;
   });
 }

@@ -50,6 +50,8 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
         selfCheckXlsx(base, main, branch, written, result.conflicts, {
           baseToMain: result.diffMain,
           baseToDraft: result.diffBranch,
+          contexts: result.contexts,
+          plan: result.plan,
         }),
       interactions: () => findInteractions(result.model, result.changedBy),
       // counted when asked, like the interactions themselves

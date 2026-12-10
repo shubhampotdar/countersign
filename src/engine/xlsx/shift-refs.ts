@@ -14,14 +14,22 @@
  *   ranges; ignored errors; watched cells; manual row breaks;
  * - in its extension list (shift-parts.ts, extensionSplices): x14
  *   conditional formats and data validation, sparklines;
- * - in its other parts (shift-parts.ts): tables (range, filter, sort),
- *   notes and threaded comments, comment boxes, drawings, embedded objects
+ * - in its other parts (shift-parts.ts): tables (range, filter, sort;
+ *   their calculated-column and totals-row formulas, on every sheet, as they
+ *   may read any sheet), notes and threaded comments, comment boxes, drawings, embedded objects
  *   and form controls, pivot tables placed on it;
  * - in the workbook: defined names (print areas and titles among them),
  *   pivot cache sources, chart series (patch.ts).
  *
  * Not moved, as nothing breaks when they are stale: a sheet's selection and
  * scroll position.
+ *
+ * REFERENCE_PLACES below is the same list, one entry per place, and it is
+ * executable: the reference scan (ref-scan.ts) takes its known places from
+ * it, and tests/engine/reference-places.test.ts plants a reference in each
+ * and checks it follows a row insert and delete, a column insert and delete,
+ * and a sheet rename. A place added here fails that test until it has a
+ * fixture.
  */
 import { DEFAULT_LIMITS } from '../common/limits';
 import { must } from '../common/must';
@@ -30,6 +38,78 @@ import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
 import { offsetFormula, type AxisMap } from './formula';
 import { lettersToCol, toA1 } from './a1';
 import { WorksheetText } from './sheet-xml';
+
+/**
+ * Each place outside the cells holding a reference that moves with the rows
+ * and columns, as `kind element attribute`: the kind of part (ref-scan.ts),
+ * the element's local name, and the attribute or '#' for its text. The last
+ * eight hold positions as numbers, not A1 references: drawing and control
+ * anchors, page breaks, note boxes.
+ */
+export const REFERENCE_PLACES = [
+  'worksheet dimension ref',
+  'worksheet mergeCell ref',
+  'worksheet conditionalFormatting sqref',
+  'worksheet formula #',
+  'worksheet formula1 #',
+  'worksheet formula2 #',
+  'worksheet dataValidation sqref',
+  'worksheet hyperlink ref',
+  'worksheet hyperlink location',
+  'worksheet cfvo val',
+  'worksheet autoFilter ref',
+  'worksheet sortState ref',
+  'worksheet sortCondition ref',
+  'worksheet protectedRange sqref',
+  'worksheet ignoredError sqref',
+  'worksheet cellWatch r',
+  'worksheet scenarios sqref',
+  'worksheet inputCells r',
+  'worksheet dataRef ref',
+  // extensions: x14 rules and validations, sparklines (xm:f, xm:sqref)
+  'worksheet f #',
+  'worksheet sqref #',
+  'workbook definedName #',
+  'table table ref',
+  'table autoFilter ref',
+  'table sortState ref',
+  'table sortCondition ref',
+  'table calculatedColumnFormula #',
+  'table totalsRowFormula #',
+  'pivotTable location ref',
+  'pivotCache worksheetSource ref',
+  'chart f #',
+  'comments comment ref',
+  'threadedComments threadedComment ref',
+  'ctrlProp formControlPr fmlaLink',
+  'ctrlProp formControlPr fmlaRange',
+  'ctrlProp formControlPr fmlaGroup',
+  'ctrlProp formControlPr fmlaTxbx',
+  'vml FmlaLink #',
+  'vml FmlaRange #',
+  'vml FmlaGroup #',
+  'vml FmlaTxbx #',
+  // positions as numbers
+  'worksheet brk id',
+  'worksheet row #',
+  'worksheet col #',
+  'drawing row #',
+  'drawing col #',
+  'vml Row #',
+  'vml Column #',
+  'vml Anchor #',
+] as const;
+
+/**
+ * Where the window looks and what is selected: view state, not moved, as
+ * nothing breaks when it is stale (the merge leaves it as Main has it).
+ */
+export const VIEW_STATE_PLACES = [
+  'worksheet selection sqref',
+  'worksheet selection activeCell',
+  'worksheet pane topLeftCell',
+  'worksheet sheetView topLeftCell',
+] as const;
 
 /** Rewrites the references in a formula or range text written on sheet `ownSheet`. */
 export type ShiftRefs = (text: string, ownSheet: string) => string;
@@ -140,6 +220,14 @@ export function sheetRangeSplices(
 ): Splice[] | null {
   const { part } = sheet;
   const splices: Splice[] = [];
+  // attributes changed, by element: one splice of each tag, as a hyperlink's range and
+  // its target can both move
+  const attributes = new Map<XmlElement, Map<string, string>>();
+  const setAttribute = (element: XmlElement, attribute: string, value: string): void => {
+    const changes = attributes.get(element) ?? new Map<string, string>();
+    changes.set(attribute, value);
+    attributes.set(element, changes);
+  };
   // an element whose every range was deleted goes: Excel refuses an empty range list
   const gone = new Set<XmlElement>();
   for (const [elementName, attribute] of RANGE_ATTRIBUTES) {
@@ -150,7 +238,7 @@ export function sheetRangeSplices(
       // a merge left one cell high and wide is no merge: Excel drops it
       const oneCell = elementName === 'mergeCell' && /^(\$?[A-Z]+\$?\d+)(?::\1)?$/i.test(shifted);
       if (!shifted || oneCell) gone.add(element);
-      else if (shifted !== ranges) splices.push(part.setAttribute(element, attribute, shifted));
+      else if (shifted !== ranges) setAttribute(element, attribute, shifted);
     }
   }
   // keep each list's count right after removals, and drop a list left empty
@@ -217,7 +305,7 @@ export function sheetRangeSplices(
     const location = part.attribute(element, 'location');
     if (location === undefined) continue;
     const shifted = shift(location, name);
-    if (shifted !== location) splices.push(part.setAttribute(element, 'location', shifted));
+    if (shifted !== location) setAttribute(element, 'location', shifted);
   }
   // a colour scale's, data bar's or icon set's threshold given as a reference or a formula
   // (found by the reference scan, ref-scan.ts: before, it kept pointing at the old row)
@@ -239,6 +327,17 @@ export function sheetRangeSplices(
       const shifted = shiftRuleFormula(text, sqref, name, shift);
       if (shifted !== text) splices.push(textSplice(element, shifted));
     }
+  }
+  for (const [element, changes] of attributes) {
+    if (gone.has(element) || removed.has(element)) continue;
+    if (changes.size === 1) {
+      const [[attribute, value]] = changes;
+      splices.push(part.setAttribute(element, attribute, value));
+      continue;
+    }
+    let text = part.attributeText(element);
+    for (const [attribute, value] of changes) text = setAttributeText(text, attribute, value);
+    splices.push({ from: element.nameEnd, to: element.openEnd - (element.empty ? 2 : 1), text });
   }
   return splices;
 }
@@ -298,6 +397,28 @@ export function shiftChartFormulas(
   maxDepth = DEFAULT_LIMITS.depth,
 ): string | null {
   return shiftTexts(new XmlText(xml, ['*:f'], maxDepth), '*:f', shift);
+}
+
+/**
+ * Shift a table part's own formulas (its calculated columns and custom totals),
+ * written on `sheet`, the table's; null when one holds markup other than text.
+ */
+export function shiftTableFormulas(
+  xml: string,
+  sheet: string,
+  shift: ShiftRefs,
+  maxDepth = DEFAULT_LIMITS.depth,
+): string | null {
+  const part = new XmlText(xml, ['*:calculatedColumnFormula', '*:totalsRowFormula'], maxDepth);
+  const splices: Splice[] = [];
+  for (const element of part.elements) {
+    if (element.empty) continue;
+    const text = part.textOf(element);
+    if (text === null) return null;
+    const shifted = shift(text, sheet);
+    if (shifted !== text) splices.push(textSplice(element, shifted));
+  }
+  return splices.length ? part.spliced(splices) : xml;
 }
 
 /** Shift the defined names of a workbook part; null when one holds markup other than text. */

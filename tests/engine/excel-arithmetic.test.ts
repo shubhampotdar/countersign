@@ -82,7 +82,7 @@ describe('recalculation agrees with Excel', () => {
       0,
       0,
       'A1=B1',
-      'TRUE',
+      'FALSE',
       [
         ['A1', '1.11111111111111'],
         ['B1', '1.1111111111111'],
@@ -110,7 +110,7 @@ describe('recalculation agrees with Excel', () => {
       [['A1', '45000']],
       'March 2023',
     ],
-    ['the first day of 1900', 1, 1, 1, 'DATE(A1,B1,C1)', '2', [['A1', '1900']], 1],
+    ['the first day of 1900', 1, 1, 1, 'DATE(A1,B1,C1)', '367', [['A1', '1900']], 1],
     ['a day before March 1900', 1, 0, 0, 'DAY(A1)', '1', [['A1', '59']], 28],
     [
       'an empty cell through a formula, counted as 0',

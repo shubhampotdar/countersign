@@ -16,7 +16,7 @@
  * references, _xlfn. functions) are fed by any change (recalc.ts).
  */
 import { AxisMap, scanRefs, transformFormula, type SheetTransform } from './formula';
-import { untraceable } from './recalc';
+import { untraceable, untraceablePositions, type Calibration } from './recalc';
 import { axisMapFromOrigins, mergedIndex, type MergePlan, type Origin } from './plan';
 import { cellKey, type CellValue, type Pos, type SheetModel, type WorkbookModel } from './types';
 
@@ -97,8 +97,16 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
     }
     changed.push(...emptied(sheet, mainSheet, planSheet.rows, planSheet.cols));
   }
-  changed.push(...structurallyFed(model, plan, main, transforms));
-  changed.push(...namesFed(model, main, lookup));
+  const moves = movedSheets(plan, main);
+  changed.push(...structurallyFed(model, plan, main, transforms, moves));
+  changed.push(
+    ...namesFed(model, main, lookup, (name) =>
+      readsResized(name.formula, name.scope ?? main.sheets[0]?.name ?? '', transforms, moves),
+    ),
+  );
+  // a structure change is a change: what the dependency graph cannot see
+  // through (a 3-D reference, INDIRECT, a name) may read a moved line
+  if (moves.size || restructured(plan, main)) changed.push(...untraceablePositions(model));
   return changed;
 
   /** Whether Main's formula, its references moved as the plan moves them, is the one written. */
@@ -106,6 +114,67 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
     if (was === undefined || is === undefined) return was === is;
     return was === is || (!dropped && transformFormula(was, ownSheet, lookup) === is);
   }
+}
+
+/**
+ * Main as the version to calibrate against (recalc.ts): where each cell of
+ * the result was in Main, `plan` saying where its rows and columns came
+ * from; with a formula, only where Main holds that formula, its references
+ * moved as the plan moves them.
+ */
+export function calibrationFor(plan: MergePlan, main: WorkbookModel): Calibration {
+  const transforms = mainTransforms(plan, main);
+  const lookup = (name: string): SheetTransform | undefined => transforms.get(name.toLowerCase());
+  const dropped = droppedSheet(plan, main);
+  return {
+    model: main,
+    origin(sheet, r, c, formula) {
+      const planSheet = plan.sheets.find((candidate) => candidate.name === sheet);
+      const mainSheet =
+        planSheet && main.sheets.find((candidate) => candidate.name === planSheet.mainName);
+      const mr = planSheet?.rows[r - 1]?.main;
+      const mc = planSheet?.cols[c - 1]?.main;
+      if (!mainSheet || mr === undefined || mc === undefined) return undefined;
+      if (formula !== undefined) {
+        const was = mainSheet.cells[cellKey(mr, mc)]?.formula;
+        if (was === undefined) return undefined;
+        if (
+          was !== formula &&
+          (dropped || transformFormula(was, mainSheet.name, lookup) !== formula)
+        )
+          return undefined;
+      }
+      return { sheet: mainSheet.name, r: mr, c: mc };
+    },
+  };
+}
+
+/**
+ * Whether the result's sheets are not Main's, under Main's names, in Main's
+ * order: one added, removed, renamed or moved (a 3-D reference spans the
+ * sheets between two names).
+ */
+function restructured(plan: MergePlan, main: WorkbookModel): boolean {
+  if (plan.sheets.length !== main.sheets.length) return true;
+  return plan.sheets.some(
+    (sheet, i) => sheet.mainName !== main.sheets[i].name || sheet.name !== sheet.mainName,
+  );
+}
+
+/** Main's sheets (lower-cased) whose rows or columns the plan moves, and which. */
+function movedSheets(
+  plan: MergePlan,
+  main: WorkbookModel,
+): Map<string, { rows: boolean; cols: boolean }> {
+  const moves = new Map<string, { rows: boolean; cols: boolean }>();
+  for (const planSheet of plan.sheets) {
+    const mainSheet = main.sheets.find((sheet) => sheet.name === planSheet.mainName);
+    if (!mainSheet) continue;
+    const rows = moved(planSheet.rows, mainSheet.rowCount);
+    const cols = moved(planSheet.cols, mainSheet.colCount);
+    if (rows || cols) moves.set(mainSheet.name.toLowerCase(), { rows, cols });
+  }
+  return moves;
 }
 
 /** Whether the result leaves out any of Main's sheets. */
@@ -215,19 +284,14 @@ function structurallyFed(
   plan: MergePlan,
   main: WorkbookModel,
   transforms: Map<string, SheetTransform>,
+  moves: Map<string, { rows: boolean; cols: boolean }>,
 ): Pos[] {
   const shifted = new Set<string>();
   const names: string[] = [];
-  const moves = new Map<string, { rows: boolean; cols: boolean }>();
   for (const planSheet of plan.sheets) {
-    const mainSheet = main.sheets.find((sheet) => sheet.name === planSheet.mainName);
-    if (!mainSheet) continue;
-    const rows = moved(planSheet.rows, mainSheet.rowCount);
-    const cols = moved(planSheet.cols, mainSheet.colCount);
-    if (!rows && !cols) continue;
+    if (!planSheet.mainName || !moves.has(planSheet.mainName.toLowerCase())) continue;
     shifted.add(planSheet.name);
-    names.push(planSheet.name.toLowerCase(), mainSheet.name.toLowerCase());
-    moves.set(mainSheet.name.toLowerCase(), { rows, cols });
+    names.push(planSheet.name.toLowerCase(), planSheet.mainName.toLowerCase());
   }
   if (!shifted.size) return [];
   const out: Pos[] = [];
@@ -263,13 +327,15 @@ const nameKey = (name: string, scope: string | undefined): string =>
 
 /**
  * The formulas using a defined name the result defines differently from Main
- * (another formula, added or removed): no cell they read changed, yet their
- * value may have.
+ * (another formula, added or removed), or whose range the move resized
+ * (`resizedName`; its text, moved, looks the same): no cell they read
+ * changed, yet their value may have.
  */
 function namesFed(
   model: WorkbookModel,
   main: WorkbookModel,
   lookup: (name: string) => SheetTransform | undefined,
+  resizedName: (name: { formula: string; scope?: string }) => boolean,
 ): Pos[] {
   const first = main.sheets[0]?.name ?? '';
   const before = new Map<string, string>();
@@ -284,6 +350,7 @@ function namesFed(
     (model.names ?? []).map((name) => [nameKey(name.name, name.scope), name.formula]),
   );
   const differ = new Set<string>();
+  for (const name of main.names ?? []) if (resizedName(name)) differ.add(name.name.toLowerCase());
   for (const [key, formula] of after)
     if (before.get(key) !== formula) differ.add(key.split('|')[1]);
   for (const key of before.keys()) if (!after.has(key)) differ.add(key.split('|')[1]);

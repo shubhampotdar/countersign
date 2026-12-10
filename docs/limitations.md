@@ -64,6 +64,12 @@ one unit of the fifteenth digit ([`tests/engine/financial.test.ts`](../tests/eng
 values. A number given as text (`PMT("0.01", …)`), which Excel reads and HyperFormula refuses,
 keeps Excel's value by the error rule.
 
+`SUBTOTAL` and `AGGREGATE` with a function number that skips hidden rows (`SUBTOTAL(109, …)`)
+are computed as if no row were hidden: the engine does not read which rows are hidden. Where such a
+formula is fed by a change, its value is HyperFormula's until Excel recalculates the file.
+
+A formula the app could not recalculate stays marked, and keeps value checks from running, until the file comes back recalculated: its formula or value changed, or it no longer asks to be recalculated on opening. This rests on Excel dropping that request when it saves, which was not checked in Excel on the machine this was built on. A file saved by other software is trusted for the values it stores.
+
 HyperFormula is licensed under GPLv3 (or a commercial licence). Distributing this app, or a product
 built on it, means complying with the GPL or buying that licence.
 
@@ -90,9 +96,20 @@ objects and form controls, and the source range of a pivot cache fed by the shee
 when Excel opens the file). All 19 real workbooks in the tests take a row insert and a row delete on
 the patch writer.
 
-Column inserts and deletes stay on the rebuild writer in 1.0, whatever the sheet holds: the patch
-writer shifts rows only. On a workbook with charts, tables, threaded comments or extended rules, a
-merge that moves columns can lose them, and the change request page says which before anyone merges.
+Column inserts and deletes, and sheet renames, stay on the rebuild writer in 1.0, whatever the sheet
+holds: the patch writer shifts rows only. The rebuild moves every cell, formula and defined name, and
+keeps a renamed sheet's tables. What it cannot carry it names, one by one, before anyone merges:
+on a sheet whose columns moved, its Excel tables, hyperlinks, filter and sort, protected ranges,
+ignored error checks, watched cells, scenarios, data consolidation, sparklines and page breaks, and
+the workbook's charts, pivot tables, drawings, threaded comments and form controls; notes are kept
+but their boxes are drawn again beside their cells. When what is left would be a file Excel repairs
+on opening (a formula still naming a table the rebuild dropped, a table whose header cells no longer
+match its columns), the merge is refused instead, with the change and the way through: "Inserting or
+deleting columns on “Data” cannot be merged by Countersign yet. Make the change in Excel on top of
+Main as it is now, and propose that file instead." This was checked for every kind of place a
+reference can live, on a column insert, a column delete and a rename
+([`reference-places.test.ts`](../tests/engine/reference-places.test.ts)): each is moved, named, or
+the merge is refused; none is left silently.
 
 Documents: the visible text of each paragraph and table in the body, paragraph styles and simple run
 formatting (bold, italic, underline); and, each as its own kind, the text of headers, footers,
@@ -101,8 +118,12 @@ footnotes and endnotes. A header or footer is keyed by its section, counted in o
 changed. A note goes with the paragraph holding its reference, and is merged three ways with it; a
 merge takes a whole header, footer or note from one version, never words from two. Pictures and links
 in a paragraph, header or note taken from the draft are carried into Main's file with the parts they
-point at. The engine does not represent, so neither compares nor merges: comments; text boxes and
-shapes; images, charts and embedded files as such; field codes (a field's last displayed result is read
+point at. Comments are merged comment by comment: one the draft added (the first in the document
+too), reworded or deleted arrives in the merged document with its replies, done marks and authors;
+one both sides reworded keeps Main's words and is named. They are not compared in a diff. A bookmark
+the draft added, renamed or removed in a paragraph it did not otherwise change is named, Main's kept
+(Word's own `_GoBack`, where the cursor was, is no change). The engine
+does not represent, so neither compares nor merges: text boxes and shapes; images, charts and embedded files as such; field codes (a field's last displayed result is read
 as text, and is not updated); numbering as displayed (a list item's number); section and page
 properties other than headers and footers. A merge or a redline keeps all of these as Main has them.
 Tracked changes already in an uploaded document are read as if accepted; how many there are and who
@@ -153,7 +174,7 @@ Excel writes after formatting whole columns) would make it build 16,384 column o
 in the copy of a sheet ExcelJS is given, column formats are clipped to the last column the sheet's
 cells and merged ranges reach. They cost nothing and count towards no limit. The patch writer keeps
 them as they were; the rebuild writer, which writes the whole workbook again through ExcelJS, keeps
-them up to that column. The cell limit, 500,000, is set by the three-way merge, not the read: a workbook of 750,000 cells reads in under 2 seconds, but merging three of them, writing the result, reading it back and checking it took up to 30 seconds, most of it lining up rows. The row limit is one and a half sheets' height (1,572,864), so a sheet reaching the last row can sit beside others.
+them up to that column. The cell limit, 500,000, is set by the three-way merge, not the read: a workbook of 750,000 cells reads in under 2 seconds, but merging three of them, writing the result, reading it back and checking it took up to 30 seconds, most of it lining up rows. The check no longer lines rows up again (it takes the merge plan's layout and compares every cell there), which saves about 8 seconds a merge at 500,000 cells; the limit has not been raised for it. The row limit is one and a half sheets' height (1,572,864), so a sheet reaching the last row can sit beside others.
 
 The defaults are set so that, on the costliest files they accept, no operation of the engine takes
 more than 30 seconds or grows memory by more than 1.5 GB: a read, a diff, a merge written, read back
@@ -208,8 +229,13 @@ or because the engine cannot do what Excel would:
   the line kept;
 - typing over or clearing a table's header cell: Excel renames the column in every formula that uses
   it (`Table1[Amount]`), and the engine does not, so it refuses; do it in Excel;
-- a row edit that deletes a table's header row, or every row of a table or a pivot table's source, or
-  falls inside a pivot table's output: these go to the rebuild writer, which names what it loses.
+- a row edit that deletes a table's header row, or every data row of a table: it goes to the
+  rebuild writer, which drops the table and names that; when a formula names the table (its own
+  totals row, say), the file would be one Excel repairs, so the edit is refused with that reason;
+- a row edit that deletes every row of a pivot table's source, or falls inside a pivot table's
+  output, goes to the rebuild writer, which names what it loses;
+- a column insert or delete, or a sheet renamed, added or removed, that would leave a file Excel
+  repairs on opening (see [What is compared](#what-is-compared)): refused, with what to do instead.
 
 What the engine does not model (a table's definition, a chart, a sheet's filter and sort, page setup,
 frozen panes, the workbook's protection, slicers, links to other workbooks) is merged three ways as a
@@ -217,7 +243,11 @@ whole ([`unmodelled.ts`](../src/engine/xlsx/unmodelled.ts)): the draft's change 
 the draft made it and the draft's rows and columns are where the merged file's are; otherwise Main's
 is kept and the change is named in a notice, and the "Nothing is lost in writing" check fails. Changes
 to a whole part the draft added or removed are named, not merged. View state (the selected cell, the
-scroll position, the active sheet) is not a change.
+scroll position, the active sheet) is not a change. Two draft changes cannot be carried at all, and
+are named: a differential format (the formatting a conditional format applies) removed or added in
+the middle of the list, which gives every one after it another number; and a sheet's link to a
+table removed or written twice while the table itself stays. A cell's font, fill, border and number
+format are carried by value, however the draft's application numbered its style lists.
 
 When rows move, every part of the file is read for references to the moved sheet
 ([`ref-scan.ts`](../src/engine/xlsx/ref-scan.ts)). A reference in a place the writer does not move
@@ -240,9 +270,15 @@ filter or names disagree with its range or header cells, two tables or sheets of
 name on a sheet that is not there; in the cells, rows and cells out of order or repeated, a style or
 shared string that does not exist, a value its type does not allow, `#REF!` in a formula, a
 structured reference to a column a table does not have; in a document, a footnote, endnote or
-comment referred to and not there, a header that is not one. A problem the written file has and
-Main's did not is named in a notice. What it does not check: drawing and chart parts beyond their
-relationships, styles beyond their count, and anything Excel accepts but shows wrongly.
+comment referred to and not there, two notes or comments of one number, a header that is not one,
+a section with two headers or footers of one type. A problem the written file has and
+Main's did not blocks the write: an edit is refused with the reason, a merge's self-check fails, and
+the command line and the Git merge driver exit with the merge undone. What it does not check:
+drawing and chart parts beyond their relationships, styles beyond their count, and anything Excel
+accepts but shows wrongly. Which faults Excel or Word repair was learned from their documentation
+and from files they saved, not by opening the written files in them (see the first section). A
+Word redline larger than the limits the engine reads is written without this check, as reading it
+back would be refused.
 
 Tests use an oracle apart from the engine: after a row insert or delete on every sheet of every real
 workbook (first, middle and last row), each worksheet part must be the original moved by a separate,
@@ -285,8 +321,9 @@ pictures and embedded files. Each must be read the same twice, and must come thr
 typed cell or edited paragraph, a merge with itself and (documents) a redline with only that change
 in the diff, every part the writer had no reason to touch identical, and the merge self-check
 passing. A few values are pinned by hand from the XML. Not tested: files saved by a current
-Microsoft 365 desktop build, files larger than 150 KB, and how Excel and Word display what the engine
-writes.
+Microsoft 365 desktop build, files larger than 150 KB, a workbook with a slicer or a timeline (none
+of the real files has one, so their merge is tested only on parts built by hand), and how Excel and
+Word display what the engine writes.
 
 ## Alignment is a heuristic
 

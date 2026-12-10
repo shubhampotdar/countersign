@@ -124,6 +124,14 @@ export interface SelfCheckResult {
   confirmed: { fromMain: number; fromDraft: number; decisions: number };
   /** every discrepancy; a non-empty list blocks the merge */
   residue: string[];
+  /**
+   * When the merged file would be one Excel repairs because a change the
+   * engine cannot yet merge made it rebuild the file (columns inserted or
+   * deleted, a sheet renamed, added, removed or moved): what the person can
+   * do instead, as `cannotMergeYet` words it. Set only with a failed check;
+   * the problems themselves stay in `residue`.
+   */
+  wayThrough?: string;
   /** formatting that differs although neither side changed it (reported, not blocking) */
   notes?: string[];
 }

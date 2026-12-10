@@ -28,9 +28,16 @@
  */
 import type { Element, Node } from '@xmldom/xmldom';
 import type { AlignPair } from '../common/align';
-import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
+import { EngineLimitError, limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { alignBlocks, DocWork, wordSegments } from './diff';
-import { bodyGroups, type DocModel, loadDocx, modelFromBody, visibleText } from './parse';
+import {
+  bodyGroups,
+  type DocModel,
+  loadDocx,
+  modelFromBody,
+  readDocument,
+  visibleText,
+} from './parse';
 import { childElements, childNamed, childrenNamed, firstRunProperties } from './word-xml';
 import {
   escapeAttribute,
@@ -43,6 +50,7 @@ import {
   XmlOut,
 } from './xml-out';
 import { oneAtATime } from '../common/one-at-a-time';
+import { refuseNewFaults } from '../common/written-faults';
 
 /** A run, or a hyperlink holding runs: what a revision wraps in a paragraph. */
 function isRunLike(node: Node): boolean {
@@ -443,6 +451,14 @@ export async function redlineDocx(
     if (!sectionProperties) writeBlocks();
     const xml = withBody(doc, body, content.take());
     out.zip.file('word/document.xml', xml);
-    return out.verified.write(out.zip);
+    const written = await out.verified.write(out.zip);
+    // the redline holds both versions and the marks between them: one past what the reader
+    // takes is not read back (as a workbook write past the limits is not, xlsx/write.ts)
+    try {
+      refuseNewFaults([base, head], written, (bytes) => readDocument(bytes, limits), 'The redline');
+    } catch (error) {
+      if (!(error instanceof EngineLimitError)) throw error;
+    }
+    return written;
   });
 }

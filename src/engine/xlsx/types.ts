@@ -84,6 +84,13 @@ export interface WorkbookModel {
   /** dates are counted from 1904 (workbookPr date1904), as Excel for the Mac once saved them */
   date1904?: true;
   /**
+   * the file asks to be recalculated when it is opened (calcPr
+   * fullCalcOnLoad): every file the engine writes does, and Excel drops the
+   * request when it recalculates and saves. On a file from elsewhere its
+   * stored values may be out of date (RECALC_ON_OPEN_NOTICE).
+   */
+  recalcOnOpen?: true;
+  /**
    * what the package holds beyond cells, counted by kind ("charts": 2), from
    * parts.ts; set when read from a file, absent from models built otherwise
    */
@@ -94,7 +101,15 @@ export interface WorkbookModel {
    * (unmodelled.ts); the "Nothing is lost in writing" check fails for each
    */
   unmerged?: string[];
+  /** a file the engine wrote: faults Excel would repair in it, which none it was written from had (common/written-faults.ts); a merge's self-check fails on them */
+  faults?: string[];
+  /** with `faults`: the change the merge cannot carry yet, and what to do instead (common/written-faults.ts, cannotMergeYet); the self-check's first line */
+  wayThrough?: string;
 }
+
+/** Said of a file from elsewhere that asks to be recalculated on opening (`recalcOnOpen`). */
+export const RECALC_ON_OPEN_NOTICE =
+  'This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel.';
 
 export const cellKey = (r: number, c: number): string => `${r}:${c}`;
 

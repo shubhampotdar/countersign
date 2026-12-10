@@ -5,6 +5,7 @@
  * named were deleted).
  */
 import { validatePackage, type PackageProblem } from '../../../src/engine/common/validate';
+import { UnsafeOutputError } from '../../../src/engine/common/errors';
 
 const key = (problem: PackageProblem): string => `${problem.where}\u0000${problem.message}`;
 
@@ -31,4 +32,27 @@ export function newProblems(
     .filter((problem) => !before.some((set) => set.has(key(problem))))
     .filter((problem) => problem.kind !== 'ref' || !refSaid)
     .map((problem) => `${problem.where}: ${problem.message}`);
+}
+
+/**
+ * A row edit's outcome: the file written, or null when it was refused
+ * because the rebuild that would have written it drops an Excel table that
+ * formulas use (decision 7: no file Excel repairs leaves the engine), the
+ * reason being one of `allowed`.
+ */
+export async function writtenOrRefused<T>(
+  write: Promise<T>,
+  allowed: RegExp = /the table/,
+): Promise<T | null> {
+  try {
+    return await write;
+  } catch (error) {
+    if (
+      error instanceof UnsafeOutputError &&
+      allowed.test(error.reason ?? '') &&
+      error.faults.every((fault) => fault.includes('names no table of the workbook'))
+    )
+      return null;
+    throw error;
+  }
 }

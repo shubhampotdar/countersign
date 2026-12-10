@@ -16,7 +16,7 @@ import { parseRange } from '../../src/engine/xlsx/a1';
 import { applyEditsDetailed, type CellEdit } from '../../src/engine/xlsx/write';
 import { must } from '../helpers';
 import { oneSheet } from './builders/packages';
-import { newProblems } from './builders/valid';
+import { newProblems, writtenOrRefused } from './builders/valid';
 import { buildZip } from './builders/zip';
 
 const real = (name: string): Buffer => readFileSync(join(__dirname, '../fixtures/real/xlsx', name));
@@ -116,6 +116,11 @@ function editsAround(table: Table): Array<[string, CellEdit[]]> {
   return out;
 }
 
+/** The edits refused, by file: each would leave a totals row whose formula names a table the rebuild dropped. */
+const REFUSED: Record<string, string[]> = {
+  'a table with a totals row': ['S1 delete all 3 data rows'],
+};
+
 const FILES = [
   'ExcelPivotTableSample.xlsx',
   'StructuredReferences.xlsx',
@@ -125,16 +130,23 @@ const FILES = [
 describe.each([
   ...FILES.map((name): [string, () => Buffer] => [name, () => real(name)]),
   ['a table with a totals row', totalsBook] as [string, () => Buffer],
-])('%s', (_, file) => {
+])('%s', (name, file) => {
   it('keeps every table whole through each row edit around it', async () => {
     const bytes = file();
     const failures: string[] = [];
+    const refused: string[] = [];
     for (const table of await tablesOf(bytes))
       for (const [label, edits] of editsAround(table)) {
-        const out = await applyEditsDetailed(bytes, edits);
+        // a write that would drop the table its formulas use is refused, saying why
+        const out = await writtenOrRefused(applyEditsDetailed(bytes, edits));
+        if (!out) {
+          refused.push(`${table.sheet} ${label}`);
+          continue;
+        }
         const problems = newProblems(out.buffer, [bytes], out.notices);
         if (problems.length) failures.push(`${table.sheet} ${label}: ${problems.join('; ')}`);
       }
     expect(failures).toEqual([]);
+    expect(refused).toEqual(REFUSED[name] ?? []);
   }, 120_000);
 });

@@ -13,59 +13,14 @@
 import type { Package } from '../common/archive';
 import { unescapeXml } from '../common/xml';
 import { reach } from './carry';
+import { REFERENCE_PLACES, VIEW_STATE_PLACES } from './shift-refs';
 
-/** The places the patch writer moves with the rows, by part kind, element and attribute ('#' for the text). */
+/**
+ * The places the patch writer moves (shift-refs.ts, REFERENCE_PLACES, each
+ * with a fixture that proves it), and the view state it leaves.
+ */
 const KNOWN = new Set(
-  [
-    // the sheet's own ranges, rules and links (shift-refs.ts, shift-parts.ts)
-    'worksheet dimension ref',
-    'worksheet mergeCell ref',
-    'worksheet conditionalFormatting sqref',
-    'worksheet formula #',
-    'worksheet formula1 #',
-    'worksheet formula2 #',
-    'worksheet dataValidation sqref',
-    'worksheet hyperlink ref',
-    'worksheet hyperlink location',
-    'worksheet cfvo val',
-    'worksheet autoFilter ref',
-    'worksheet sortState ref',
-    'worksheet sortCondition ref',
-    'worksheet protectedRange sqref',
-    'worksheet ignoredError sqref',
-    'worksheet cellWatch r',
-    'worksheet scenarios sqref',
-    'worksheet inputCells r',
-    'worksheet dataRef ref',
-    // extensions: x14 rules and validations, sparklines (xm:f, xm:sqref)
-    'worksheet f #',
-    'worksheet sqref #',
-    // where the window looks and what is selected: view state, which the merge ignores
-    'worksheet selection sqref',
-    'worksheet selection activeCell',
-    'worksheet pane topLeftCell',
-    'worksheet sheetView topLeftCell',
-    'workbook definedName #',
-    'table table ref',
-    'table autoFilter ref',
-    'table sortState ref',
-    'table sortCondition ref',
-    'table calculatedColumnFormula #',
-    'table totalsRowFormula #',
-    'pivotTable location ref',
-    'pivotCache worksheetSource ref',
-    'chart f #',
-    'comments comment ref',
-    'threadedComments threadedComment ref',
-    'ctrlProp formControlPr fmlaLink',
-    'ctrlProp formControlPr fmlaRange',
-    'ctrlProp formControlPr fmlaGroup',
-    'ctrlProp formControlPr fmlaTxbx',
-    'vml FmlaLink #',
-    'vml FmlaRange #',
-    'vml FmlaGroup #',
-    'vml FmlaTxbx #',
-  ].map((key) => key.toLowerCase()),
+  [...REFERENCE_PLACES, ...VIEW_STATE_PLACES].map((key: string) => key.toLowerCase()),
 );
 
 /**
@@ -84,6 +39,7 @@ const KIND: Array<[kind: string, test: RegExp]> = [
   ['pivotTable', /^xl\/pivotTables\/[^/]+\.xml$/i],
   ['pivotCache', /^xl\/pivotCache\/pivotCacheDefinition[^/]*\.xml$/i],
   ['chart', /^xl\/charts\/chart[^/]*\.xml$/i],
+  ['drawing', /^xl\/drawings\/drawing[^/]*\.xml$/i],
   ['threadedComments', /^xl\/threadedComments\/[^/]+\.xml$/i],
   ['comments', /^xl\/comments[^/]*\.xml$/i],
   ['ctrlProp', /^xl\/ctrlProps\/[^/]+\.xml$/i],
@@ -104,8 +60,26 @@ const TOKEN =
   /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<(\/)?([A-Za-z_][\w.:-]*)((?:\s+[^\s=>/]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/)?>|([^<]+)/g;
 const ATTRIBUTE = /([^\s=>/]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
-/** Attributes that never hold a reference, whatever they look like (FF000000 is a colour, not a cell). */
-const NOT_REFERENCES = new Set(['sheet', 'rgb', 'uid', 'id', 'guid', 'xr:uid']);
+/**
+ * Attributes that never hold a reference, whatever they look like: FF000000
+ * is a colour, and T1 a table's name, AB12 a column's or a style's, not cells.
+ */
+const NOT_REFERENCES = new Set([
+  'sheet',
+  'rgb',
+  'uid',
+  'id',
+  'guid',
+  'xr:uid',
+  'name',
+  'displayName',
+  'uniqueName',
+  'caption',
+  'dataCellStyle',
+  'headerRowCellStyle',
+  'totalsRowCellStyle',
+  'totalsRowLabel',
+]);
 
 const local = (name: string): string => name.slice(name.indexOf(':') + 1);
 

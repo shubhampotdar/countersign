@@ -128,6 +128,30 @@ function positionMap(origins: Origin[], side: SourceSide): Map<number, number> {
   return map;
 }
 
+/** Rule types ExcelJS writes from their formulas. */
+const FORMULA_RULES = new Set(['expression', 'cellIs']);
+
+/**
+ * Drop the conditional format rules ExcelJS read without their formulas: the
+ * x14 extension's expression and comparison rules, which Excel writes for a
+ * rule that reads another sheet. ExcelJS reads only their type, and fails
+ * writing them. The item writer then puts the sheet's rules back from the
+ * source's XML (items-write.ts), or the write names what it lost.
+ */
+function withoutUnreadRules(worksheet: ExcelJS.Worksheet): void {
+  const formats = (
+    worksheet as ExcelJS.Worksheet & {
+      conditionalFormattings: Array<{ rules: Array<{ type: string; formulae?: unknown[] }> }>;
+    }
+  ).conditionalFormattings;
+  for (const format of formats)
+    format.rules = format.rules.filter(
+      (rule) => !FORMULA_RULES.has(rule.type) || (rule.formulae?.length ?? 0) > 0,
+    );
+  const kept = formats.filter((format) => format.rules.length);
+  formats.splice(0, formats.length, ...kept);
+}
+
 /** The source workbooks of a merge, loaded with ExcelJS. */
 class Sources {
   private constructor(private readonly workbooks: Partial<Record<SourceSide, ExcelJS.Workbook>>) {}
@@ -350,6 +374,7 @@ export async function writeMergedXlsx(
     (worksheet as ExcelJS.Worksheet & { orderNo: number }).orderNo = i + 1;
   });
   out.calcProperties = { ...out.calcProperties, fullCalcOnLoad: true };
+  for (const worksheet of out.worksheets) withoutUnreadRules(worksheet);
   // ExcelJS drops a VBA project; Main's is put back as it was
   // and its connections and custom XML (Power Query), which nothing in the cells points into
   return carryFromMain(

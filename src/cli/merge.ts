@@ -176,6 +176,8 @@ interface Outcome {
   >;
   confirmed?: { fromMain: number; fromDraft: number; decisions: number };
   residue?: string[];
+  /** what to do instead, when a change Countersign cannot merge yet made the file one Excel repairs */
+  wayThrough?: string;
   lost?: string[];
   notices: string[];
   reason?: string;
@@ -292,8 +294,11 @@ async function run(io: Output, argv: string[]): Promise<number> {
   const check = result.selfCheck(await engine.parse(written.buffer));
   outcome.confirmed = check.confirmed;
   outcome.residue = check.residue;
+  if (check.wayThrough) outcome.wayThrough = check.wayThrough;
   if (!check.ok)
-    outcome.reason = 'the merged file, read back, does not hold what the merge decided';
+    outcome.reason = check.residue.some((line) => line.includes('would repair the merged file'))
+      ? 'the merged file is one Excel or Word would repair on opening'
+      : 'the merged file, read back, does not hold what the merge decided';
   else if (outcome.lost.length && !values['accept-losses'])
     outcome.reason =
       written.writer === 'rebuild'
@@ -305,6 +310,7 @@ async function run(io: Output, argv: string[]): Promise<number> {
     else {
       io.err(`Not merged: ${outcome.reason}.`);
       for (const line of check.residue) io.err(`  ${line}`);
+      if (check.wayThrough) io.err(check.wayThrough);
       if (check.ok) for (const line of outcome.lost) io.err(`  Lost: ${line}`);
       if (outcome.lost.length && check.ok)
         io.err('Run it again with --accept-losses to write it all the same.');

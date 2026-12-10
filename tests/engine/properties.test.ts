@@ -205,6 +205,10 @@ async function entries(buffer: Buffer): Promise<Map<string, Buffer>> {
   return out;
 }
 
+/** Parts a write may touch whatever it changes: the recalc flag, the strings, the calculation chain. */
+const BOOKKEEPING =
+  /^(xl\/workbook\.xml|xl\/sharedStrings\.xml|xl\/calcChain\.xml|\[Content_Types\]\.xml|xl\/_rels\/workbook\.xml\.rels|docProps\/.*)$/;
+
 describe.each(WORKBOOKS)('the laws on %s', (name) => {
   const file = real(name);
   const loaded = parseXlsx(file);
@@ -277,9 +281,6 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
     const model = await loaded;
     const pkg = must(await openPackage(file, DEFAULT_LIMITS), 'a package');
     const pathOf = new Map([...pkg.sheetPaths].map(([sheet, path]) => [path, sheet]));
-    // parts a write may touch whatever it changes: the recalc flag, the strings, the calculation chain
-    const BOOKKEEPING =
-      /^(xl\/workbook\.xml|xl\/sharedStrings\.xml|xl\/calcChain\.xml|\[Content_Types\]\.xml|xl\/_rels\/workbook\.xml\.rels|docProps\/.*)$/;
     const before = await entries(file);
     await fc.assert(
       fc.asyncProperty(fileEdit(model, ['set'], tableHeaders(file)), async (edit) => {
@@ -298,6 +299,43 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
           expect({ part, same: after.get(part)?.equals(bytes) }).toEqual({ part, same: true });
         }
       }),
+      { numRuns: 8 },
+    );
+  }, 120_000);
+
+  it('5. a merge on the patch writer changes only the sheets the draft’s changes reach, and the bookkeeping', async () => {
+    const model = await loaded;
+    const pkg = must(await openPackage(file, DEFAULT_LIMITS), 'a package');
+    const pathOf = new Map([...pkg.sheetPaths].map(([sheet, path]) => [path, sheet]));
+    await fc.assert(
+      fc.asyncProperty(
+        fileEdit(model, ['set'], tableHeaders(file)),
+        fileEdit(model, ['set'], tableHeaders(file)),
+        async (mainEdit, draftEdit) => {
+          const [mainFile, draftFile] = await Promise.all(
+            [mainEdit, draftEdit].map(
+              async (edit) => (await applyEditsDetailed(file, [edit])).buffer,
+            ),
+          );
+          const main = await parseXlsx(mainFile);
+          const merged = xlsxEngine.merge(model, main, await parseXlsx(draftFile), {});
+          fc.pre(!merged.conflicts.length);
+          const out = await merged.write({ base: file, main: mainFile, branch: draftFile });
+          fc.pre(out.writer === 'patch');
+          // the sheet the draft typed into, and every sheet whose cells differ from Main's
+          const changedSheets = new Set([draftEdit.sheet]);
+          for (const sheet of diffWorkbooks(main, await parseXlsx(out.buffer)).sheets)
+            if (sheet.status !== 'unchanged' && sheet.oldName) changedSheets.add(sheet.oldName);
+          const before = await entries(mainFile);
+          const after = await entries(out.buffer);
+          for (const [part, bytes] of before) {
+            const sheet = pathOf.get(part);
+            if (sheet !== undefined ? changedSheets.has(sheet) : BOOKKEEPING.test(part)) continue;
+            expect({ part, same: after.get(part)?.equals(bytes) }).toEqual({ part, same: true });
+          }
+          expect([...after.keys()].filter((part) => !before.has(part))).toEqual([]);
+        },
+      ),
       { numRuns: 8 },
     );
   }, 120_000);

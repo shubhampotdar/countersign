@@ -30,7 +30,7 @@ import { spanRanges } from './spans';
 import { mergeAxis } from './merge-axis';
 import { mergeCells, type ChangedCells } from './merge-cells';
 import { sequentialOrigins, type MergePlan, type PlanSheet, type Side } from './plan';
-import { changedFromMain } from './changed';
+import { calibrationFor, changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
 import { notRecalculatedNotice, recalcModel } from './recalc';
 import { cellKey, isEmptyCell, type Pos, type SheetModel, type WorkbookModel } from './types';
@@ -52,6 +52,8 @@ export interface MergeResult {
   changedBy: ChangedCells;
   diffMain: WorkbookDiff;
   diffBranch: WorkbookDiff;
+  /** the alignments behind those diffs, for the self-check to reuse */
+  contexts?: { main: DiffContext; branch: DiffContext };
   /**
    * Plain sentences about work the merge did not do, when there are any:
    * RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED (recalc.ts) when the
@@ -485,12 +487,14 @@ export function mergeWorkbooks(
   const plan: MergePlan = { sheets: planSheets };
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
   mergeItems({ base, main, branch }, plan, model, log);
+  if (log.conflicts.length) plan.conflicted = true;
   let notice: string | undefined;
   let stale: Pos[] | undefined;
   // only what the merge changed in Main's file is recalculated: Excel's values stand for the rest
   if (opts.recalc !== false)
     ({ model, notice, stale } = recalcModel(model, {
       changed: changedFromMain(model, plan, main),
+      calibration: calibrationFor(plan, main),
     }));
   const staleNotice = stale ? notRecalculatedNotice(stale) : undefined;
   const notices = [coarseMergeNotice(base, mainContext, branchContext), notice, staleNotice].filter(
@@ -505,6 +509,7 @@ export function mergeWorkbooks(
     stats,
     diffMain: mainSide.diff,
     diffBranch: branchSide.diff,
+    contexts: { main: mainContext, branch: branchContext },
     changedBy,
   };
 }

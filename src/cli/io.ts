@@ -2,8 +2,9 @@
  * What every file command shares: where it writes, its exit codes, its
  * argument parsing, and reading and writing the files it is given.
  */
-import { readFile, stat, writeFile } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
   DEFAULT_LIMITS,
@@ -95,10 +96,23 @@ export async function readInput(
   }
 }
 
+/**
+ * Write a file whole or not at all: the bytes go to a temporary file beside
+ * it, renamed into place once written (a rename within a folder replaces the
+ * file in one step). A write that fails part way (a full disk) leaves the
+ * file as it was, which a Git merge driver's %A must be.
+ */
 export async function writeOutput(io: Output, path: string, bytes: Buffer): Promise<void> {
+  const target = pathOf(io, path);
+  const temporary = join(
+    dirname(target),
+    `.${basename(target)}.${randomBytes(6).toString('hex')}.countersign-partial`,
+  );
   try {
-    await writeFile(pathOf(io, path), bytes);
+    await writeFile(temporary, bytes, { flag: 'wx' });
+    await rename(temporary, target);
   } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
     throw new CliError(`“${path}” cannot be written: ${reason(error)}`, EXIT.FILE);
   }
 }

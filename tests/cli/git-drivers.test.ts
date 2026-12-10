@@ -15,11 +15,12 @@
  *   code other than 0 is a conflict.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseXlsx } from '../../src/engine';
-import { put, real, scratchFolder, workbook } from './files';
+import { cannotMergeYet } from '../../src/engine/common/written-faults';
+import { put, real, scratchFolder, tableWorkbook, workbook } from './files';
 
 const ROOT = join(__dirname, '../..');
 /** The program as docs/git.md configures it, with this checkout's entry for the file commands. */
@@ -68,18 +69,24 @@ function runDiff(args: string[]) {
 
 const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
 
-/** What Git does for a path whose three versions all differ, with a merge driver. */
-function gitMerge(path: string, base: Buffer, current: Buffer, other: Buffer) {
+/** What Git does for a path whose three versions all differ, with a merge driver; `limit` caps the size of a file it writes (512-byte blocks). */
+function gitMerge(path: string, base: Buffer, current: Buffer, other: Buffer, limit?: number) {
   const names = ['.merge_file_a1B2c3', '.merge_file_d4E5f6', '.merge_file_g7H8i9'];
   [base, current, other].forEach((bytes, i) => put(worktree, names[i], bytes));
   const command = MERGE_DRIVER.replace('%O', quote(`./${names[0]}`))
     .replace('%A', quote(`./${names[1]}`))
     .replace('%B', quote(`./${names[2]}`))
     .replace('%P', quote(path));
-  const run = spawnSync('/bin/sh', ['-c', command], {
+  const run = spawnSync('/bin/sh', ['-c', limit ? `ulimit -f ${limit}; ${command}` : command], {
     cwd: worktree,
     encoding: 'utf8',
-    env: { ...process.env, npm_lifecycle_event: undefined, INIT_CWD: undefined },
+    // tsx's cache would be written under the cap too
+    env: {
+      ...process.env,
+      npm_lifecycle_event: undefined,
+      INIT_CWD: undefined,
+      ...(limit ? { TSX_DISABLE_CACHE: '1' } : {}),
+    },
   });
   return { ...run, result: readFileSync(join(worktree, names[1])) };
 }
@@ -174,5 +181,35 @@ describe('the merge driver', () => {
     expect(run.stderr).toContain('Not merged: 1 conflict to decide in models/budget.xlsx.');
     expect(run.stderr).toContain('cell|Sheet1|6|2');
     expect(run.result.equals(current)).toBe(true);
+  }, 60_000);
+
+  it('leaves %A as it was and exits 1 when the merged file is one Excel would repair, saying what to do', async () => {
+    // the draft inserts a column on a sheet whose table a formula uses: the rebuild drops the table
+    const tableBase = await tableWorkbook('base');
+    const current = await tableWorkbook('main');
+    const other = await tableWorkbook('base', 'B');
+    const run = gitMerge('models/table.xlsx', tableBase, current, other);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(
+      'Not merged: the merged file is one Excel or Word would repair on opening.',
+    );
+    expect(run.stderr).toContain(cannotMergeYet('inserting or deleting columns on “S1”'));
+    expect(run.result.equals(current)).toBe(true);
+  }, 60_000);
+
+  it('leaves %A as it was when writing it fails part way (a full disk), and exits non-zero', async () => {
+    const current = await workbook(base, [
+      { kind: 'set', sheet: 'Sheet1', addr: 'B6', input: '7' },
+    ]);
+    const other = await workbook(base, [{ kind: 'set', sheet: 'Sheet1', addr: 'B8', input: '9' }]);
+    // a file-size cap below the merged file's size stands in for the disk filling up
+    const run = gitMerge('models/budget.xlsx', base, current, other, 8);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain('cannot be written');
+    expect(run.result.equals(current)).toBe(true);
+    // and leaves nothing behind
+    expect(readdirSync(worktree).filter((name) => name.includes('countersign-partial'))).toEqual(
+      [],
+    );
   }, 60_000);
 });

@@ -47,18 +47,21 @@ export const docxEngine: FileEngine<'docx'> = {
       write: (sources, options) =>
         oneAtATime(async () => {
           const written: string[] = [];
+          const lost: string[] = [...(result.lost ?? [])];
           const buffer = await writeMergedDocx(
             result.origins,
             sources,
             writableLimits(result, options),
             result.items,
             written,
+            lost,
           );
           // the merge's own simplifications, as the contract asks, and what the writer could not carry
           return {
             buffer,
             writer: 'patch' as const,
             notices: [...(result.notices ?? []), ...written],
+            ...(lost.length ? { lost } : {}),
           };
         }),
       selfCheck: (written) => selfCheckDocx(base, main, branch, written, result.conflicts),

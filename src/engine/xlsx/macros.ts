@@ -7,9 +7,10 @@
  * the content types that make Excel load them.
  */
 import JSZip from 'jszip';
+import { contentTypeOf } from '../common/content-types';
 import type { Package } from '../common/archive';
 import { must } from '../common/must';
-import { attributesOf, escapeXml } from '../common/xml';
+import { escapeXml } from '../common/xml';
 import {
   folderOf,
   parseRelationships,
@@ -25,18 +26,7 @@ const PLAIN_WORKBOOK = 'application/vnd.openxmlformats-officedocument.spreadshee
 const WRITTEN_WORKBOOK = 'xl/workbook.xml';
 
 /** The content type of a part in a package's [Content_Types].xml, by override or by extension. */
-export function contentTypeOf(types: string, part: string): string | undefined {
-  for (const tag of types.match(/<Override\b[^>]*>/g) ?? []) {
-    const { PartName, ContentType } = attributesOf(tag);
-    if (PartName?.toLowerCase() === `/${part}`.toLowerCase()) return ContentType;
-  }
-  const extension = part.slice(part.lastIndexOf('.') + 1).toLowerCase();
-  for (const tag of types.match(/<Default\b[^>]*>/g) ?? []) {
-    const { Extension, ContentType } = attributesOf(tag);
-    if (Extension?.toLowerCase() === extension) return ContentType;
-  }
-  return undefined;
-}
+export { contentTypeOf };
 
 /** Main's workbook part and its VBA project relationship, if it has one. */
 function macrosOf(main: Package): { workbook: string; project: Relationship } | undefined {

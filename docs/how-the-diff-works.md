@@ -237,8 +237,10 @@ There are three ways the merged workbook becomes bytes, tried in this order:
    table's header row or every row of a table or of a pivot table's source, or that falls inside a
    pivot table's output), the workbook is rebuilt with ExcelJS on top of
    Main's file. This keeps cells, formulas, styles, widths and heights, but can lose charts, pivot
-   tables and other parts ExcelJS does not round-trip. The change request page says so before
-   anyone merges.
+   tables and other parts ExcelJS does not round-trip; each is named, and the change request page
+   says so before anyone merges. When what is left would be a file Excel repairs on opening (a
+   formula naming a table the rebuild dropped), the merge is refused and says to make the change in
+   Excel on top of Main instead.
 
 After either writer, one pass ([`items-write.ts`](../src/engine/xlsx/items-write.ts)) reads the
 written file's defined names, notes, data validation, conditional formats and hidden sheets back and
@@ -267,6 +269,17 @@ Before Main moves, the merged bytes are parsed again and compared with both side
   three-way rule on its own: the merged file has the value both versions agree on, or the one side's
   change, or (where both changed it) one of the three values
   ([`items-check.ts`](../src/engine/xlsx/items-check.ts)).
+
+- the written file is validated: a fault Excel or Word would repair on opening that none of the
+  three versions had is residue ([`validate.ts`](../src/engine/common/validate.ts)).
+
+The check needs to know where each side's rows and columns landed in the merged file. It takes that
+from the merge's plan ([`plan-layout.ts`](../src/engine/xlsx/plan-layout.ts)) instead of aligning
+each side with the file again, which was most of its cost (on 500,000 cells, 9.6 s became 1.6 s).
+This does not take the plan's word for what is in the file: every cell is still compared at the
+place the layout gives, and a wrong layout can only make the check compare cells that differ, which
+it names. When the file read back does not have the plan's sheets in the plan's order, or has a row
+or column past the plan's, the check aligns as before.
 
 Anything left over is _residue_: something the merge or the writer lost or invented. A merge with
 residue is refused, Main does not move, and the attempt is kept in the merge record with the residue
@@ -367,7 +380,7 @@ after accepting and after rejecting all revisions; it has not been opened in Wor
   which cover each kind of change, not for a corpus of real models.
 - **Recalculated values are HyperFormula's.** See [limitations](limitations.md).
 - **What is not compared:** charts, pivot tables and threaded comments in workbooks; comments, text
-  boxes and images in documents. Extended (x14) validation and conditional formats are compared but
+  boxes and images in documents (comments are merged, comment by comment, but not shown in a diff). Extended (x14) validation and conditional formats are compared but
   not written when they change.
 - **Merges are cell by cell and paragraph by paragraph.** Interacting edits in different cells merge
   silently (with a notice); edits to different words of one paragraph conflict.

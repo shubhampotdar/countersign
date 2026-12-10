@@ -22,6 +22,9 @@ import { escapeXml } from './common/xml';
 import { XmlText, type Splice, type XmlElement } from './common/xml-edit';
 import { scanXml } from './common/xml-scan';
 import { oneAtATime } from './common/one-at-a-time';
+import { refuseNewFaults } from './common/written-faults';
+import { readDocument } from './docx/parse';
+import { readWorkbook } from './xlsx/workbook-package';
 
 export interface Stamp {
   versionId: number;
@@ -282,7 +285,19 @@ export async function stampPackage(
         limits,
       ),
     );
-    return pkg.write(zip);
+    const written = await pkg.write(zip);
+    refuseNewFaults(
+      [buf],
+      written,
+      (bytes) =>
+        pkg.has('word/document.xml')
+          ? readDocument(bytes, limits)
+          : pkg.has('xl/workbook.xml')
+            ? readWorkbook(bytes, limits)
+            : readPackage(bytes, limits),
+      'The stamped copy',
+    );
+    return written;
   });
 }
 

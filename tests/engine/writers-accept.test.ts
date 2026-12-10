@@ -17,7 +17,7 @@ import { must } from '../helpers';
 import { applyEdit, type Edit } from './builders/edits';
 import { oneSheet } from './builders/packages';
 import { refusedEdit } from './builders/refused-edits';
-import { newProblems } from './builders/valid';
+import { newProblems, writtenOrRefused } from './builders/valid';
 import { buildZip } from './builders/zip';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
@@ -103,8 +103,12 @@ describe.each(FILES)('%s', (name) => {
     const model = await parseXlsx(buf);
     await fc.assert(
       fc.asyncProperty(fileEdit(model, buf), async (edit) => {
-        const out = await applyEditsDetailed(buf, [edit]);
-        await expect(accepted(out, buf)).resolves.toBeDefined();
+        // an edit that deletes a table's header row is refused: the rebuild would drop the table its formulas use
+        const out = await writtenOrRefused(
+          applyEditsDetailed(buf, [edit]),
+          /header row of the table/,
+        );
+        if (out) await expect(accepted(out, buf)).resolves.toBeDefined();
       }),
       { numRuns: 4 },
     );
@@ -136,6 +140,14 @@ describe.each(FILES)('%s', (name) => {
       fc.asyncProperty(modelEdit(model), async (edit) => {
         const merged = xlsxEngine.merge(model, model, applyEdit(model, edit), {});
         const out = await merged.write({ base: buf, main: buf, branch: buf });
+        // a rebuild that drops a table its formulas use is refused, saying what to do instead
+        const check = merged.selfCheck(await parseXlsx(out.buffer));
+        if (check.wayThrough) {
+          expect(check.wayThrough).toContain('cannot be merged by Countersign yet');
+          expect(check.ok).toBe(false);
+          expect(check.residue.every((line) => line.includes('names no table'))).toBe(true);
+          return;
+        }
         await expect(accepted(out, buf)).resolves.toBeDefined();
       }),
       { numRuns: 3 },
@@ -146,11 +158,12 @@ describe.each(FILES)('%s', (name) => {
     const model = await parseXlsx(buf);
     await fc.assert(
       fc.asyncProperty(fileEdit(model, buf), fileEdit(model, buf), async (mainEdit, branchEdit) => {
-        const files = {
-          base: buf,
-          main: (await applyEditsDetailed(buf, [mainEdit])).buffer,
-          branch: (await applyEditsDetailed(buf, [branchEdit])).buffer,
-        };
+        // a side whose edit is refused (it deletes a table's header row) is not a version to merge
+        const refusedOr = (edit: CellEdit) =>
+          writtenOrRefused(applyEditsDetailed(buf, [edit]), /header row of the table/);
+        const [mainOut, branchOut] = [await refusedOr(mainEdit), await refusedOr(branchEdit)];
+        if (!mainOut || !branchOut) return;
+        const files = { base: buf, main: mainOut.buffer, branch: branchOut.buffer };
         const [base, main, branch] = await Promise.all([
           parseXlsx(files.base),
           parseXlsx(files.main),

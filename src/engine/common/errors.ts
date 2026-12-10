@@ -40,3 +40,24 @@ export class InvalidFileError extends Error {
     this.name = 'InvalidFileError';
   }
 }
+
+/**
+ * A file the engine would not write, because Excel or Word would repair it on
+ * opening (the package validator, common/validate.ts, found a fault none of
+ * the files it was written from had): an edit, a redline or a stamp is
+ * refused rather than handed over. An InvalidEditError, so a caller that
+ * shows an edit's refusal shows this one too.
+ */
+export class UnsafeOutputError extends InvalidEditError {
+  constructor(
+    readonly faults: string[],
+    what = 'The file',
+    /** why the writer could not keep the file as it was, when it says ("a row edit deletes the header row of the table “T” on “S1”") */
+    readonly reason?: string,
+  ) {
+    super(
+      `${what} was not written: ${reason ? `${reason}, and the file written instead` : 'it'} would be repaired on opening (${faults.join('; ')}).`,
+    );
+    this.name = 'UnsafeOutputError';
+  }
+}

@@ -23,7 +23,12 @@ export {
   type Limits,
   type ReadOptions,
 } from './common/limits';
-export { InvalidEditError, InvalidFileError, type InvalidFileCode } from './common/errors';
+export {
+  InvalidEditError,
+  InvalidFileError,
+  UnsafeOutputError,
+  type InvalidFileCode,
+} from './common/errors';
 export { docxEngine } from './docx/engine';
 export { xlsxEngine } from './xlsx/engine';
 
@@ -79,6 +84,7 @@ export {
 } from './xlsx/trace';
 export {
   cellKey,
+  RECALC_ON_OPEN_NOTICE,
   type CellModel,
   type CellValue,
   type Pos,

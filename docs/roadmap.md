@@ -26,13 +26,13 @@ Nothing in the code is a placeholder for these. When one is built, it is built w
 
 ## Comparing more
 
-**Columns moved on the patch writer.** A merge that inserts or deletes rows is written by patching Main's file, and every part of the sheet moves with its rows. Columns are not: in 1.0 a merge that inserts or deletes columns is written by the rebuild writer, which can lose charts, tables, threaded comments and extended rules (the change request page says which before the merge). The patch writer's row shifting is built on one axis map per sheet, so columns are the same work again on the other axis, plus the column widths and every part's column corners.
+**Columns and sheet renames on the patch writer.** This is the next engine item. A merge that inserts or deletes rows is written by patching Main's file, and every part of the sheet moves with its rows. Columns and renamed sheets are not: in 1.0 such a merge is written by the rebuild writer, which names each thing it cannot carry (charts, tables, threaded comments, hyperlinks, filters and more), and is refused when what is left would be a file Excel repairs, with the advice to make the change in Excel on top of Main. The patch writer's row shifting is built on one axis map per sheet, so columns are the same work again on the other axis, plus the column widths and every part's column corners; a rename is the sheet's name rewritten in every part that names it.
 
 **Charts and pivot tables.** 1.0 keeps them when it writes a merged file and does not compare them. Comparing a chart usefully means comparing what it shows (its series, ranges and titles), not its XML.
 
 **PowerPoint.** Slides are a third kind of file with their own notion of what changed: a slide moved, a text box edited, a picture replaced. The engine's alignment and three-way merge would carry over; the reader, the writer and the screen would be new.
 
-**Larger workbooks.** A workbook may hold 500,000 cells. Reading one twice that size is fast enough; merging is not. A merge, the file it writes and the check of that file line up the rows of the same three versions five times over, and at 750,000 cells that took up to 30 seconds. Sharing each version's sheet indexes between the merge and its self-check would let the limit rise.
+**Larger workbooks.** A workbook may hold 500,000 cells. Reading one twice that size is fast enough; merging is the cost. The self-check of a merged file no longer lines its rows up again (it takes where each row landed from the merge's plan, and compares every cell there), which took it from about 9.6 to 1.6 seconds at 500,000 cells; the merge itself still lines up the rows of base with each side. Measuring a merge of 750,000 cells again against the bar would say whether the limit can rise.
 
 **Rows moved within a sheet.** A block of rows cut from one place and pasted in another is reported as rows deleted and rows inserted. Detecting the move would make such a diff much shorter and would let a merge follow the rows to their new place.
 

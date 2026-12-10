@@ -6,6 +6,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import JSZip from 'jszip';
 import { afterAll } from 'vitest';
 import type { Output } from '../../src/cli/main';
 import {
@@ -57,4 +58,56 @@ export function captured(cwd?: string): Captured {
     err: (line) => stderr.push(line),
     text: () => ({ out: stdout.join('\n'), err: stderr.join('\n') }),
   };
+}
+
+const MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PKG_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const inlineText = (at: string, value: string): string =>
+  `<c r="${at}" t="inlineStr"><is><t>${value}</t></is></c>`;
+const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+
+/**
+ * A one-sheet workbook (S1) with an Excel table, Table1, on columns `first`
+ * and the next, whose totals cell is SUBTOTAL(109,Table1[Amt]), and a note
+ * in the cell right of it two columns over. `first` "B" is the book with a
+ * column inserted at A.
+ */
+export function tableWorkbook(note: string, first: 'A' | 'B' = 'A'): Promise<Buffer> {
+  const [a, b, n] = first === 'A' ? ['A', 'B', 'E'] : ['B', 'C', 'F'];
+  const rows = [
+    `<row r="1">${inlineText(`${a}1`, 'Name')}${inlineText(`${b}1`, 'Amt')}${inlineText(`${n}1`, note)}</row>`,
+    `<row r="2">${inlineText(`${a}2`, 'a')}<c r="${b}2"><v>1</v></c></row>`,
+    `<row r="3">${inlineText(`${a}3`, 'Total')}<c r="${b}3"><f>SUBTOTAL(109,Table1[Amt])</f><v>1</v></c></row>`,
+  ];
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    `${XML_HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>`,
+  );
+  zip.file(
+    '_rels/.rels',
+    `${XML_HEAD}<Relationships xmlns="${PKG_RELS}"><Relationship Id="rId1" Type="${REL_NS}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+  );
+  zip.file(
+    'xl/workbook.xml',
+    `${XML_HEAD}<workbook xmlns="${MAIN_NS}" xmlns:r="${REL_NS}"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+  );
+  zip.file(
+    'xl/_rels/workbook.xml.rels',
+    `${XML_HEAD}<Relationships xmlns="${PKG_RELS}"><Relationship Id="rId1" Type="${REL_NS}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+  );
+  zip.file(
+    'xl/worksheets/sheet1.xml',
+    `${XML_HEAD}<worksheet xmlns="${MAIN_NS}" xmlns:r="${REL_NS}"><sheetData>${rows.join('')}</sheetData><tableParts count="1"><tablePart r:id="rT"/></tableParts></worksheet>`,
+  );
+  zip.file(
+    'xl/worksheets/_rels/sheet1.xml.rels',
+    `${XML_HEAD}<Relationships xmlns="${PKG_RELS}"><Relationship Id="rT" Type="${REL_NS}/table" Target="../tables/table1.xml"/></Relationships>`,
+  );
+  zip.file(
+    'xl/tables/table1.xml',
+    `${XML_HEAD}<table xmlns="${MAIN_NS}" id="1" name="Table1" displayName="Table1" ref="${a}1:${b}3" totalsRowCount="1"><autoFilter ref="${a}1:${b}2"/><tableColumns count="2"><tableColumn id="1" name="Name" totalsRowLabel="Total"/><tableColumn id="2" name="Amt" totalsRowFunction="sum"/></tableColumns><tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>`,
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
 }

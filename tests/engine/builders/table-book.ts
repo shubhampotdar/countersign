@@ -4,6 +4,7 @@
  * SUBTOTAL(109,Table1[Amt]). Options change the table's definition the way
  * Excel writes it when a person widens, restyles or renames.
  */
+import JSZip from 'jszip';
 import { oneSheet } from './packages';
 import { buildZip, type RawEntry } from './zip';
 
@@ -86,4 +87,22 @@ export function tableBook(options: TableBookOptions = {}): Buffer {
     },
   );
   return buildZip(parts);
+}
+
+/** Addresses in columns A to E, one column right. */
+const shiftRight = (xml: string): string =>
+  xml.replace(
+    /\b([A-E])(\d+)\b/g,
+    (_, column: string, row: string) => `${String.fromCodePoint(column.charCodeAt(0) + 1)}${row}`,
+  );
+
+/** The book with a column inserted at A: every cell and the table one column right. */
+export async function withColumnInserted(book: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(book);
+  for (const name of ['xl/worksheets/sheet1.xml', 'xl/tables/table1.xml']) {
+    const file = zip.file(name);
+    if (!file) throw new Error(`no ${name}`);
+    zip.file(name, shiftRight(await file.async('string')));
+  }
+  return zip.generateAsync({ type: 'nodebuffer' });
 }

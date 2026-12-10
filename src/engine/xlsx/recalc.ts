@@ -31,6 +31,7 @@ import {
   type SimpleCellAddress,
   type SimpleCellRange,
 } from 'hyperformula';
+import { EXCEL_ERRORS } from '../common/excel-errors';
 import { must } from '../common/must';
 import { MAX_COL, MAX_ROW, parseA1, parseRange, quoteSheetName, toA1 } from './a1';
 import { FORMULA_WORK_BUDGET, REFERENCES_PER_UNIT, WorkTally, type FormulaWork } from './formula';
@@ -653,8 +654,8 @@ export function untraceable(formula: string, names: ReadonlySet<string>): boolea
   return false;
 }
 
-/** The formula cells `untraceable` finds. */
-function untraceablePositions(model: WorkbookModel): Pos[] {
+/** The formula cells `untraceable` finds, and the array formulas. */
+export function untraceablePositions(model: WorkbookModel): Pos[] {
   const names = definedNames(model);
   const out: Pos[] = [];
   for (const sheet of model.sheets)
@@ -692,18 +693,25 @@ function addNames(hf: HyperFormula, model: WorkbookModel): void {
 /**
  * Whether the engine could not compute a formula: an array formula (it would
  * evaluate it as one value), a function whose results are known to differ
- * from Excel's (NOT_COMPUTED), or an error Excel did not store for it: a
- * function it does not implement (#NAME?), a formula it cannot read (#ERROR!),
- * and #VALUE! or #NUM!, since where the engine and Excel part ways (a range
- * where Excel takes one cell, a text where it takes a number) the engine
- * mostly says one of those where Excel has a value. The oracle against
- * Excel's stored values (recalc-oracle.test.ts) holds the classes.
+ * from Excel's, or an error Excel did not store for it. `calibrated`: the
+ * engine reproduced Excel's stored value for this formula on the unchanged
+ * inputs (`calibrate`), so only what calibration cannot see is left: the
+ * differences that show on some inputs only (INPUT_DEPENDENT), and #VALUE! or
+ * #NUM! on the new inputs. Otherwise, today's whole list: those, the
+ * differences that show on any input (SEEN_BY_CALIBRATION), and #NAME? (a
+ * function the engine does not implement) and #ERROR! (a formula it cannot
+ * read). The oracle against Excel's stored values (recalc-excel.test.ts) holds
+ * the classes.
  */
-function cannotCompute(computed: unknown, cell: CellModel): boolean {
+function cannotCompute(computed: unknown, cell: CellModel, calibrated = false): boolean {
   if (cell.array) return true;
-  if (cell.formula && NOT_COMPUTED.test(cell.formula)) return true;
+  if (cell.formula && INPUT_DEPENDENT.test(cell.formula)) return true;
+  if (!calibrated && cell.formula && SEEN_BY_CALIBRATION.test(cell.formula)) return true;
   if (!(computed instanceof DetailedCellError)) return false;
-  if (!DIVERGENT_ERRORS.has(computed.value) || computed.message === TOO_LONG) return false;
+  if (computed.message === TOO_LONG) return false;
+  // an error Excel does not have (#CYCLE!: a circular reference, which Excel may iterate)
+  if (!EXCEL_ERRORS.has(computed.value)) return true;
+  if (!(calibrated ? INPUT_ERRORS : DIVERGENT_ERRORS).has(computed.value)) return false;
   return !(isError(cell.value) && cell.value.error === computed.value);
 }
 
@@ -714,15 +722,35 @@ function cannotCompute(computed: unknown, cell: CellModel): boolean {
 const DIVERGENT_ERRORS = new Set(['#NAME?', '#ERROR!', '#VALUE!', '#NUM!']);
 
 /**
- * Functions the engine computes otherwise than Excel, found by comparing with
- * the values Excel stored in real workbooks: T, ISREF and ISLOGICAL (wrong for
- * references and constants), the sums of squares SUMX2MY2, SUMX2PY2 and
- * SUMXMY2, DEVSQ and AVEDEV (errors and text in their ranges), and CONCATENATE
- * given a range (Excel takes the cell in the formula's row or column). A formula using one keeps Excel's
- * value, marked as not recalculated when a change feeds it.
+ * Of those, the ones that hang on the inputs, so a formula calibration found
+ * computed as Excel computes it can still give one where Excel has a value: a
+ * text where a number is taken, a range where Excel takes one cell.
  */
-const NOT_COMPUTED =
-  /(?<![\w.])(?:T|ISREF|ISLOGICAL|SUMX2MY2|SUMX2PY2|SUMXMY2|DEVSQ|AVEDEV)\(|(?<![\w.])CONCATENATE\([^)]*:/i;
+const INPUT_ERRORS = new Set(['#VALUE!', '#NUM!']);
+
+/**
+ * Functions the engine computes otherwise than Excel on some inputs only, so
+ * calibration on the unchanged inputs cannot clear them, found by comparing
+ * with the values Excel stored in real workbooks: the sums of squares
+ * SUMX2MY2, SUMX2PY2 and SUMXMY2, DEVSQ and AVEDEV (Excel's error when their
+ * ranges hold no number, the engine's 0), and T or CONCATENATE given a range
+ * (Excel takes the cell in the formula's row or column, the engine the first
+ * or all). A formula using one keeps Excel's value, marked as not recalculated
+ * when a change feeds it.
+ */
+const INPUT_DEPENDENT =
+  /(?<![\w.])(?:SUMX2MY2|SUMX2PY2|SUMXMY2|DEVSQ|AVEDEV)\(|(?<![\w.])(?:T|CONCATENATE)\([^)]*:/i;
+
+/**
+ * Functions the engine computes otherwise than Excel on any input, which
+ * calibration sees (Excel's stored value is not reproduced): ISREF (always
+ * FALSE in the engine) and ISLOGICAL of a constant. They count only where a
+ * formula cannot be calibrated.
+ */
+const SEEN_BY_CALIBRATION = /(?<![\w.])(?:ISREF|ISLOGICAL)\(/i;
+
+/** Functions whose value Excel stored at another moment: a formula using one, or fed by one, cannot be calibrated. */
+const VOLATILE = /(?<![\w.])(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY)\(/i;
 
 const STALE_SHOWN = 10;
 
@@ -848,6 +876,107 @@ export interface RecalcOptions {
    * engine's value.
    */
   changed?: Pos[];
+  /**
+   * The version whose stored values the unchanged cells hold, to calibrate
+   * against (`calibrate`). Given with `changed`, a formula a change feeds
+   * is recalculated only when the engine, on that version's own inputs,
+   * reproduces the value Excel stored for it there.
+   */
+  calibration?: Calibration;
+}
+
+/** The version a recalculated model was made from, and where its cells were in it. */
+export interface Calibration {
+  /** Main, or the file before an edit: its formulas' stored values are Excel's own */
+  model: WorkbookModel;
+  /**
+   * Where the cell at (sheet, r, c) of the model recalculated is in `model`;
+   * with `formula`, only when `model` holds that same formula there (its
+   * references moved as the rows and columns moved). Undefined for a cell
+   * `model` does not have.
+   */
+  origin(sheet: string, r: number, c: number, formula?: string): Pos | undefined;
+}
+
+/** What calibration found, by `positionKey` in the calibrating model. */
+interface Verdicts {
+  /** formulas whose stored value the engine reproduces from the same inputs */
+  reproduced: Set<string>;
+  /** formulas whose stored value it does not: it does not compute them as Excel does */
+  failed: Set<string>;
+}
+
+/** A computed value as Excel would have stored it: an empty result is 0, an error its kind. */
+function asStored(computed: unknown): CellValue {
+  if (computed instanceof DetailedCellError) return { error: computed.value };
+  if (computed === null || computed === undefined) return 0;
+  return computed as CellValue;
+}
+
+/**
+ * Calibration against Excel itself: the unchanged version is computed in
+ * full, and each formula the changes feed there (and each the dependency
+ * graph cannot see through) is held to the value Excel stored for it, to 15
+ * significant digits. One with no stored value, an array formula, or one a
+ * volatile function feeds (its stored value is of another moment) gets no
+ * verdict, and today's rules. The instance is destroyed before the changed
+ * model is built, so the two are never held at once.
+ */
+function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefined {
+  const original = calibration.model;
+  if (!original.sheets.some((sheet) => Object.values(sheet.cells).some((cell) => cell.formula)))
+    return undefined;
+  const starts: Pos[] = [];
+  for (const pos of changed) {
+    const at = calibration.origin(pos.sheet, pos.r, pos.c);
+    if (at) starts.push(at);
+  }
+  if (!starts.length) return undefined;
+  const hf = buildEngine(original);
+  try {
+    const cone = fedBy(hf, [...starts, ...untraceablePositions(original)]);
+    const volatile: Pos[] = [];
+    for (const sheet of original.sheets)
+      for (const cell of Object.values(sheet.cells))
+        if (cell.formula && VOLATILE.test(cell.formula))
+          volatile.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    const tainted = volatile.length ? fedBy(hf, volatile) : new Set<string>();
+    const verdicts: Verdicts = { reproduced: new Set(), failed: new Set() };
+    for (const sheet of original.sheets) {
+      const id = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
+      for (const cell of Object.values(sheet.cells)) {
+        if (!cell.formula || cell.array || cell.value === null || cell.value === undefined)
+          continue;
+        const key = positionKey(sheet.name, cell.r, cell.c);
+        if (!cone.has(key) || tainted.has(key)) continue;
+        const computed = asStored(hf.getCellValue({ sheet: id, row: cell.r - 1, col: cell.c - 1 }));
+        const stored =
+          typeof cell.value === 'object' && 'date' in cell.value
+            ? calcValue(cell.value, !!original.date1904)
+            : cell.value;
+        const same =
+          sameValue(computed, stored as CellValue) ||
+          // an empty text and an empty result read alike
+          ((computed === '' || computed === 0) && stored === '');
+        (same ? verdicts.reproduced : verdicts.failed).add(key);
+      }
+    }
+    return verdicts;
+  } finally {
+    hf.destroy();
+  }
+}
+
+/** HyperFormula holding the model, its names given; the text budget set for it. */
+function buildEngine(model: WorkbookModel): HyperFormula {
+  countText();
+  textLeft = { chars: TEXT_BUDGET - textHeld(model) };
+  const sheets: Sheets = {};
+  const quoted = new Map<string, string>();
+  for (const sheet of model.sheets) sheets[sheet.name] = sheetGrid(sheet, quoted, !!model.date1904);
+  const hf = HyperFormula.buildFromSheets(sheets, config(!!model.date1904));
+  addNames(hf, model);
+  return hf;
 }
 
 /** The cells of `changed` and the formula cells they feed, directly or not, by `positionKey`. */
@@ -896,17 +1025,22 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
   if (notice) return { model, changed: 0, notice };
   let hf: HyperFormula | undefined;
   try {
-    countText();
-    textLeft = { chars: TEXT_BUDGET - textHeld(model) };
-    const sheets: Sheets = {};
-    const quoted = new Map<string, string>();
-    for (const sheet of model.sheets)
-      sheets[sheet.name] = sheetGrid(sheet, quoted, !!model.date1904);
-    hf = HyperFormula.buildFromSheets(sheets, config(!!model.date1904));
-    addNames(hf, model);
+    const given = options.changed;
+    const calibration = options.calibration;
+    // first, and alone: the unchanged version, calibrated
+    const verdicts = calibration && given?.length ? calibrate(calibration, given) : undefined;
+    hf = buildEngine(model);
     let changed = 0;
     const stale: Pos[] = [];
-    const given = options.changed;
+    /** What calibration said of a formula: undefined when it gave no verdict. */
+    const verdictOf = (sheet: string, cell: CellModel): keyof Verdicts | undefined => {
+      if (!verdicts || !calibration || !cell.formula) return undefined;
+      const at = calibration.origin(sheet, cell.r, cell.c, cell.formula);
+      if (!at) return undefined;
+      const key = positionKey(at.sheet, at.r, at.c);
+      if (verdicts.failed.has(key)) return 'failed';
+      return verdicts.reproduced.has(key) ? 'reproduced' : undefined;
+    };
     // worked out only when needed: what the changes feed, and every formula the dependency graph cannot see through
     let fed: Set<string> | undefined;
     const isFed = (sheet: string, cell: CellModel): boolean => {
@@ -926,7 +1060,13 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
     const blockedFrom: Pos[] = [];
     for (const sheet of model.sheets)
       for (const cell of Object.values(sheet.cells)) {
-        if (!cell.formula || !cannotCompute(valueOf(sheet, cell), cell) || !isFed(sheet.name, cell))
+        if (!cell.formula || !isFed(sheet.name, cell)) continue;
+        const verdict = verdictOf(sheet.name, cell);
+        // the engine did not reproduce Excel's value from the unchanged inputs: it keeps Excel's
+        if (
+          verdict !== 'failed' &&
+          !cannotCompute(valueOf(sheet, cell), cell, verdict === 'reproduced')
+        )
           continue;
         blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
         if (!cell.spill) continue;
@@ -947,16 +1087,17 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
           stale.push({ sheet: sheet.name, r: cell.r, c: cell.c });
           continue;
         }
-        if (!cell.formula) continue;
+        // a formula no change feeds keeps the value Excel stored
+        if (!cell.formula || !isFed(sheet.name, cell)) continue;
         const computed = valueOf(sheet, cell);
-        if (cannotCompute(computed, cell)) continue;
+        if (cannotCompute(computed, cell, verdictOf(sheet.name, cell) === 'reproduced')) continue;
         const value = modelValue(computed, cell);
         // a date is the serial number the engine computes
         const stored =
           cell.value !== null && typeof cell.value === 'object' && 'date' in cell.value
             ? calcValue(cell.value, !!model.date1904)
             : cell.value;
-        if (sameValue(value, stored as CellValue) || !isFed(sheet.name, cell)) continue;
+        if (sameValue(value, stored as CellValue)) continue;
         changed++;
         cells[key] = { ...cell, value, text: formatValue(value, cell.numFmt) };
       }

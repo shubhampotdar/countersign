@@ -76,10 +76,23 @@ function readWorkbookPart(
   xml: string,
   limits: Limits,
   text: TextCount,
-): { names: DefinedNameModel[]; states: Map<string, string | undefined>; date1904: boolean } {
+): {
+  names: DefinedNameModel[];
+  states: Map<string, string | undefined>;
+  date1904: boolean;
+  recalcOnOpen: boolean;
+} {
   const part = new XmlText(
     xml,
-    ['*:workbook', '*:workbookPr', '*:sheets', '*:sheet', '*:definedNames', '*:definedName'],
+    [
+      '*:workbook',
+      '*:workbookPr',
+      '*:calcPr',
+      '*:sheets',
+      '*:sheet',
+      '*:definedNames',
+      '*:definedName',
+    ],
     limits.depth,
   );
   const order: string[] = [];
@@ -106,7 +119,11 @@ function readWorkbookPart(
   }
   const properties = part.named('*:workbookPr')[0];
   const date1904 = /^(1|true)$/.test((properties && part.attribute(properties, 'date1904')) ?? '');
-  return { names, states, date1904 };
+  const calculation = part.named('*:calcPr')[0];
+  const recalcOnOpen = /^(1|true)$/.test(
+    (calculation && part.attribute(calculation, 'fullCalcOnLoad')) ?? '',
+  );
+  return { names, states, date1904, recalcOnOpen };
 }
 
 /** The `<dxf>` formats of the styles part, as written. */
@@ -445,9 +462,10 @@ export function addItems(
   const parts = workbookParts(pkg, limits);
   const workbookXml = parts ? pkg.text(parts.workbook) : undefined;
   if (!parts || !workbookXml) return;
-  const { names, states, date1904 } = readWorkbookPart(workbookXml, limits, text);
+  const { names, states, date1904, recalcOnOpen } = readWorkbookPart(workbookXml, limits, text);
   if (names.length) model.names = names;
   if (date1904) model.date1904 = true;
+  if (recalcOnOpen) model.recalcOnOpen = true;
   const formats = readFormats(pkg, parts.styles, limits);
   for (const sheet of model.sheets) addSheetItems(sheet, pkg, parts, states, formats, limits, text);
 }

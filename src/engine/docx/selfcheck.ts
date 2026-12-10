@@ -5,6 +5,7 @@
  * changes or by a recorded decision.
  */
 import { typedText } from '../common/conflicts';
+import { faultResidue } from '../common/written-faults';
 import { must } from '../common/must';
 import type { MergeConflict, SelfCheckResult } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
@@ -270,6 +271,7 @@ export function selfCheckDocx(
   );
   const items = checkDocItems(base, main, draft, merged);
   residue.push(...items.residue);
+  residue.push(...faultResidue(merged.faults ?? [], 'Word'));
   return {
     ok: residue.length === 0,
     confirmed: {

@@ -11,6 +11,7 @@
  * Anything left over ("residue") means the merge or the writer lost or
  * invented something, and the merge is refused.
  */
+import { faultResidue } from '../common/written-faults';
 import { must } from '../common/must';
 import type { MergeConflict, SelfCheckResult } from '../types';
 import { lettersToCol, toA1 } from './a1';
@@ -35,6 +36,8 @@ import {
 } from './types';
 import { formatValue, valuesEqual } from './values';
 import { checkItems } from './items-check';
+import type { MergePlan } from './plan';
+import { planLayout } from './plan-layout';
 
 /** What a message shows of a cell. */
 type Shown = Pick<CellModel, 'formula' | 'value' | 'text' | 'numFmt'>;
@@ -226,8 +229,13 @@ class CheckDiffs {
   private readonly contexts = new Map<WorkbookModel, Map<WorkbookModel, DiffContext>>();
   private readonly diffs = new Map<WorkbookModel, Map<WorkbookModel, WorkbookDiff>>();
 
-  constructor(known: Array<[from: WorkbookModel, to: WorkbookModel, diff: WorkbookDiff]>) {
+  constructor(
+    known: Array<[from: WorkbookModel, to: WorkbookModel, diff: WorkbookDiff]>,
+    layouts: Array<[from: WorkbookModel, to: WorkbookModel, context: DiffContext]> = [],
+  ) {
     for (const [from, to, diff] of known) CheckDiffs.once(this.diffs, from, to, () => diff);
+    for (const [from, to, context] of layouts)
+      CheckDiffs.once(this.contexts, from, to, () => context);
   }
 
   context(from: WorkbookModel, to: WorkbookModel): DiffContext {
@@ -657,7 +665,13 @@ export function selfCheckXlsx(
   draft: WorkbookModel,
   merged: WorkbookModel,
   conflicts: MergeConflict[],
-  known: { baseToMain?: WorkbookDiff; baseToDraft?: WorkbookDiff } = {},
+  known: {
+    baseToMain?: WorkbookDiff;
+    baseToDraft?: WorkbookDiff;
+    /** the merge's alignments of base with Main and with the draft */
+    contexts?: { main: DiffContext; branch: DiffContext };
+    plan?: MergePlan;
+  } = {},
 ): SelfCheckResult {
   const residue: string[] = [];
   const notes: string[] = [];
@@ -665,7 +679,20 @@ export function selfCheckXlsx(
   const seeded: Array<[WorkbookModel, WorkbookModel, WorkbookDiff]> = [];
   if (known.baseToMain) seeded.push([base, main, known.baseToMain]);
   if (known.baseToDraft) seeded.push([base, draft, known.baseToDraft]);
-  const diffs = new CheckDiffs(seeded);
+  // where each side's rows and columns landed, as planned (plan-layout.ts says why that is safe)
+  const layouts: Array<[WorkbookModel, WorkbookModel, DiffContext]> = [];
+  if (known.contexts)
+    layouts.push([base, main, known.contexts.main], [base, draft, known.contexts.branch]);
+  if (known.plan)
+    for (const [from, side] of [
+      [base, 'base'],
+      [main, 'main'],
+      [draft, 'branch'],
+    ] as const) {
+      const layout = planLayout(known.plan, side, from, merged);
+      if (layout) layouts.push([from, merged, layout]);
+    }
+  const diffs = new CheckDiffs(seeded, layouts);
   const fromDraft = new SideCheck(
     {
       base,
@@ -710,7 +737,10 @@ export function selfCheckXlsx(
   });
   residue.push(...items.residue);
   notes.push(...items.notes);
+  residue.push(...faultResidue(merged.faults ?? [], 'Excel'));
+  const wayThrough = merged.faults?.length ? merged.wayThrough : undefined;
   return {
+    ...(wayThrough ? { wayThrough } : {}),
     ok: residue.length === 0,
     confirmed: {
       fromMain: fromMain + items.fromMain,
