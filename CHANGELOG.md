@@ -45,6 +45,10 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A notice on a file that arrives asking to be recalculated on opening: the values stored in it may be out of date.
 - Comments in a Word document are merged comment by comment.
 - A limit on reviews (30 in ten minutes for one person).
+- An `Idempotency-Key` header on every request that stores a version or merges. A request asked again with the same key gets the first answer, so a save or a merge that timed out can be retried without being done twice. The web app sends one for each attempt and says "Still saving" until it knows.
+- A Word table with the same rows and columns on all three sides is merged cell by cell. Styles are merged style by style and lists list by list.
+- A date typed into a cell with no date format gets one.
+- The time and memory bar fails a case within 10% of the memory cap, so a thin margin fails instead of passing by luck.
 - Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -86,6 +90,15 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A draft has at most one open change request. Reopening a request is refused while another is open on its draft, or once the draft has merged.
 - A control you may not use shows the server's own reason, and the editor does not open for someone whose save would be refused.
 - On the largest files the change request page answers at once and says the merged file is still being checked; Merge waits for that check.
+- Two typed numbers are the same only if they are the same number. A tolerance is used only to decide whether a formula's value moved, and there it is Excel's 15 significant digits.
+- A typed date is never guessed. A date that reads two ways, such as 3/4/2024, is refused with the form to type instead (2024-03-04), and a date that does not exist stays text.
+- A merge names the versions of Main and of the draft it was previewed on, and is refused if either has moved since. The page then compares again, keeps the decisions that still apply and says which to decide again. Changing a workspace's rules, a request's reviewers or a webhook is refused the same way when it was changed by someone else in the meantime.
+- A "not recalculated" mark follows the file: a stored file inherits the marks of every version it can be shown to come from, the one named by the stamp inside it included, whichever draft, file or workspace it is uploaded to.
+- A formula is marked "not recalculated" only when a change reaches something it reads. Formulas over tables, lookups and array formulas are no longer marked by every edit.
+- A merge that changes how a workbook calculates (precision as displayed, iteration) or hides rows that a total skips marks the formulas it can affect and asks Excel to recalculate. A different date system is not carried onto Main's dates, and is named.
+- The default limits are lower, so that the largest accepted file stays clear of a worker's memory: 80 MB unpacked (was 128) and 24,000,000 characters of text (was 32,000,000). Both can be raised in the [configuration](docs/configuration.md).
+- The audit entry for a refused merge carries the reason and the kinds of blocker as codes, and never words or figures from the file.
+- Unsaved edits, a review note, a comment and a request's title and description are kept through a refusal, a timeout and a reload. A comment stays with the cell it was typed about.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -134,6 +147,20 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A clock set back could stretch a rate limit or a webhook's hold-back far past its length.
 - Keyboard focus was lost after posting a comment, approving, pausing a webhook and a failed sign-in.
 - The page offered Review on your own change request, and the click was refused.
+- A small change to a large number was treated as no change: 12,345,678.90 to 12,345,678.91 was not written by an edit, not shown in a diff and dropped by a merge.
+- A date typed day first was written as another date ("31/12/2024" became 12 July 2026).
+- Inserting a row rewrote a table column whose name looks like a cell (`Sales[FY24]` became `Sales[FY25]`).
+- A copy of a version with formulas marked "not recalculated" lost the marks when it was uploaded into a new draft, placed on another version or added as a new file.
+- A merge went through on decisions made against a Main that had since changed.
+- A save that timed out threw away the editor's unsaved edits.
+- Text built from a number carried too many digits (`"Total: "&A1` gave "Total: 0.30000000000000004").
+- A number typed with more than 15 significant digits is cut to 15, as Excel does, and a notice says so.
+- The change request page stopped asking whether the merged file had been checked, so Merge could stay held.
+- A worker that died while checking a merged file gave the page an error. It now says the file could not be checked and to ask again.
+- The printed evidence pack cut off the version and hash columns of its reviews table.
+- `countersign merge --out` wrote over a read-only file and changed the mode of the file it replaced.
+- A viewer was told that only a draft's owners can change it. The reason given is now the viewer's role.
+- A webhook delivery cut off by turning the webhook off was logged as not sent when the receiver had it.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.
