@@ -7,7 +7,7 @@ import { toA1 } from './a1';
 import { buildDiffContext, type DiffContext } from './diff';
 import type { DriverRef } from './trace';
 import { cellKey, type CellValue, type WorkbookModel } from './types';
-import { formatValue, isError, numericValue, RELATIVE_TOLERANCE } from './values';
+import { formatValue, isError, numericValue, sameComputed } from './values';
 
 /** Supplies the alignment between two models; callers with immutable cached models can memoise it. */
 export type ContextFor = (from: WorkbookModel, to: WorkbookModel) => DiffContext;
@@ -146,7 +146,8 @@ export function compareOutput(
   let changed = false;
   if (numberBefore !== null && numberAfter !== null) {
     delta = numberAfter - numberBefore;
-    changed = Math.abs(delta) > RELATIVE_TOLERANCE * Math.max(1, Math.abs(numberBefore));
+    // an output is a formula's value: moved when it differs at Excel's 15 significant digits
+    changed = !sameComputed(numberBefore, numberAfter);
     if (!changed) {
       delta = 0;
       deltaText = 'no change';

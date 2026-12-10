@@ -120,6 +120,26 @@ describe('comments through a merge', () => {
     expect(out.comments).toContain('check twice');
   });
 
+  it('a comment each reworded, and one each added: all four in the merged document', async () => {
+    const out = await merged(
+      await doc(
+        commented(0, 'one') + commented(1, 'two') + p('three') + p('four'),
+        comment(0, 'first') + comment(1, 'second'),
+      ),
+      await doc(
+        commented(0, 'one') + commented(1, 'two') + commented(2, 'three') + p('four'),
+        comment(0, 'first by main') + comment(1, 'second') + comment(2, 'main adds'),
+      ),
+      await doc(
+        commented(0, 'one') + commented(1, 'two') + p('three') + commented(3, 'four'),
+        comment(0, 'first') + comment(1, 'second by draft') + comment(3, 'draft adds'),
+      ),
+    );
+    expect(out.lost).toEqual([]);
+    for (const words of ['first by main', 'second by draft', 'main adds', 'draft adds'])
+      expect(out.comments).toContain(words);
+  });
+
   it('a comment both reworded: Main’s, and the draft’s named', async () => {
     const out = await merged(
       await doc(p('one') + commented(0, 'two'), comment(0, 'check')),

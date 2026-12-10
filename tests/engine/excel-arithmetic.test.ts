@@ -111,6 +111,40 @@ describe('recalculation agrees with Excel', () => {
       'March 2023',
     ],
     ['the first day of 1900', 1, 1, 1, 'DATE(A1,B1,C1)', '367', [['A1', '1900']], 1],
+    // a number made text is written as Excel's General writes it, to 15 significant digits (review 7, S5);
+    // & is written &amp; in the sheet's XML
+    [
+      'a sum put in a label',
+      2,
+      0,
+      0,
+      '"Total: "&amp;A1',
+      'Total: 2',
+      [['A1', '=0.1+0.2']],
+      'Total: 0.3',
+    ],
+    ['the length of a third', 2, 0, 0, 'LEN(A1)', '1', [['A1', '=1/3']], 17],
+    [
+      'a large number in text',
+      2,
+      0,
+      0,
+      '"x"&amp;A1',
+      'x2',
+      [['A1', '100000000000000000000']],
+      'x1E+20',
+    ],
+    ['CONCATENATE of a sum', 2, 0, 0, 'CONCATENATE("x",A1)', 'x2', [['A1', '=0.1+0.2']], 'x0.3'],
+    [
+      'sixteen digits in text',
+      2,
+      0,
+      0,
+      '"x"&amp;A1',
+      'x2',
+      [['A1', '=1234567890123456*10']],
+      'x1.23456789012346E+16',
+    ],
     ['a day before March 1900', 1, 0, 0, 'DAY(A1)', '1', [['A1', '59']], 28],
     [
       'an empty cell through a formula, counted as 0',
@@ -129,6 +163,11 @@ describe('recalculation agrees with Excel', () => {
     const { value, stale } = await afterEdit(sheet(a, b, c, formula, cached), [...edits]);
     expect(stale).toEqual([]);
     expect(value).toEqual(excel);
+  });
+
+  it('marks a small number made text, whose form in Excel is not certain', async () => {
+    const { stale } = await afterEdit(sheet(2, 0, 0, '"x"&amp;A1', 'x2'), [['A1', '0.000001']]);
+    expect(stale).toEqual(["'S1'!D1"]);
   });
 
   it('marks a sum with empty text in it, which is #VALUE! in Excel, instead of counting the text as 0', async () => {

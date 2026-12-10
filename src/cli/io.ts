@@ -3,7 +3,8 @@
  * argument parsing, and reading and writing the files it is given.
  */
 import { randomBytes } from 'node:crypto';
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, chmod, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
@@ -100,7 +101,9 @@ export async function readInput(
  * Write a file whole or not at all: the bytes go to a temporary file beside
  * it, renamed into place once written (a rename within a folder replaces the
  * file in one step). A write that fails part way (a full disk) leaves the
- * file as it was, which a Git merge driver's %A must be.
+ * file as it was, which a Git merge driver's %A must be. A file already
+ * there keeps its mode, and one the user may not write is refused rather
+ * than replaced.
  */
 export async function writeOutput(io: Output, path: string, bytes: Buffer): Promise<void> {
   const target = pathOf(io, path);
@@ -108,8 +111,17 @@ export async function writeOutput(io: Output, path: string, bytes: Buffer): Prom
     dirname(target),
     `.${basename(target)}.${randomBytes(6).toString('hex')}.countersign-partial`,
   );
+  let mode: number | undefined;
+  try {
+    mode = (await stat(target)).mode & 0o7777;
+    await access(target, constants.W_OK);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw new CliError(`“${path}” cannot be written: ${reason(error)}`, EXIT.FILE);
+  }
   try {
     await writeFile(temporary, bytes, { flag: 'wx' });
+    if (mode !== undefined) await chmod(temporary, mode);
     await rename(temporary, target);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);

@@ -32,8 +32,12 @@ Nothing in the code is a placeholder for these. When one is built, it is built w
 
 **PowerPoint.** Slides are a third kind of file with their own notion of what changed: a slide moved, a text box edited, a picture replaced. The engine's alignment and three-way merge would carry over; the reader, the writer and the screen would be new.
 
-**Larger workbooks.** A workbook may hold 500,000 cells. Reading one twice that size is fast enough; merging is the cost. The self-check of a merged file no longer lines its rows up again (it takes where each row landed from the merge's plan, and compares every cell there), which took it from about 9.6 to 1.6 seconds at 500,000 cells; the merge itself still lines up the rows of base with each side. Measuring a merge of 750,000 cells again against the bar would say whether the limit can rise.
-
 **Rows moved within a sheet.** A block of rows cut from one place and pasted in another is reported as rows deleted and rows inserted. Detecting the move would make such a diff much shorter and would let a merge follow the rows to their new place.
 
 **Excel's own calculation.** Recalculation uses HyperFormula, which does not implement every Excel function and can differ from Excel in edge cases. Every file Countersign writes is marked so that Excel recalculates it on opening, so the file itself shows Excel's numbers; the diff and the impact panel show HyperFormula's. Closing the gap means an optional check of a merged file against a real copy of Excel.
+
+## Performance
+
+**Calibrate and apply the change inside one calculation instance, so a cell edit does not pay for two builds.** Before an edit or a merge is recalculated, the unchanged workbook is built in HyperFormula and compared with the values Excel stored; that instance is then let go and the changed workbook built again. HyperFormula computes every formula as it builds, so on the costliest workbooks an edit pays 5 to 7 seconds and about 95 MB for the second build ([results](../benchmarks/engine/RESULTS.md)). Building once, comparing, then setting the typed cells in the same instance (which recalculates only what they feed) removes it. A cheaper step first: when no formula the change can reach has a stored value, there is nothing to compare, and nothing extra need be built.
+
+**Larger workbooks.** A workbook may hold 500,000 cells. Reading one twice that size is fast enough; merging is the cost. The self-check of a merged file no longer lines its rows up again (it takes where each row landed from the merge's plan, and compares every cell there), which took it from 9.6 to 1.8 seconds at 500,000 cells in the bar; the merge itself still lines up the rows of base with each side. Measuring a merge of 750,000 cells again against the bar would say whether the limit can rise.

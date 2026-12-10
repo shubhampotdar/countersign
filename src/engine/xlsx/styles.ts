@@ -180,6 +180,11 @@ export class StyleImporter {
     if (!(numFmtId >= FIRST_CUSTOM_NUMFMT_ID)) return String(numFmtId || 0);
     const formatCode = this.sourceFormats.get(numFmtId);
     if (formatCode === undefined) return '0';
+    return this.formatId(formatCode);
+  }
+
+  /** Main's id for a custom number format, adding the format to Main when it is new. */
+  private formatId(formatCode: string): string {
     const existing = this.targetFormats.get(formatCode);
     if (existing !== undefined) return existing;
     const next = String(++this.lastFormatId);
@@ -218,6 +223,20 @@ export class StyleImporter {
     const index = String(this.findOrAdd('cellXfs', `<xf${attrText}${parsed.tail}`));
     this.imported.set(key, index);
     return index;
+  }
+
+  /**
+   * Index in Main's cellXfs of Main's own style `s` with the custom number
+   * format `formatCode` in place of its own (added when new); undefined when
+   * Main has no such style.
+   */
+  withNumberFormat(s: string | undefined, formatCode: string): string | undefined {
+    const xf = this.target.cellXfs.items[Number(s ?? '0')];
+    const parsed = xf === undefined ? null : parseItem(xf, 'xf');
+    if (!parsed) return undefined;
+    let attrText = setAttribute(parsed.attrText, 'numFmtId', this.formatId(formatCode));
+    attrText = setAttribute(attrText, 'applyNumberFormat', '1');
+    return String(this.findOrAdd('cellXfs', `<xf${attrText}${parsed.tail}`));
   }
 
   /** Main's styles.xml with the imported styles added. */

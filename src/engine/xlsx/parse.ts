@@ -25,6 +25,7 @@ import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './pack
 import { unmergedOf } from './unmodelled';
 import { faultsOf, wayThroughOf } from '../common/written-faults';
 import { addDataTables } from './data-tables';
+import { tablesOf } from './tables';
 
 export { readWorkbook };
 
@@ -198,6 +199,10 @@ export async function modelOf(pkg: Package, limits: Limits): Promise<WorkbookMod
   const model = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits, text);
   addDataTables(model, pkg, limits);
   addItems(model, pkg, limits, text);
+  const tables = [...tablesOf(pkg, limits)].flatMap(([sheet, list]) =>
+    list.map((table) => ({ name: table.name, sheet, ...table.range })),
+  );
+  if (tables.length) model.tables = tables;
   model.parts = inventory(pkg, limits);
   return model;
 }

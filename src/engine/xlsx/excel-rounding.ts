@@ -178,8 +178,11 @@ class ExcelRounding extends FunctionPlugin {
   mod(ast: Ast, state: unknown) {
     return this.call('MOD', ast, state, (n, d) => {
       if (d === 0) return new CellError(ErrorType.DIV_BY_ZERO);
-      // the remainder takes the divisor's sign, from the quotient as Excel holds it
-      return excelDigits(n - d * Math.floor(excelDigits(n / d)));
+      // the remainder takes the divisor's sign, from the quotient as Excel holds it; when the
+      // dividend and the multiple it subtracts are the same at Excel's 15 digits, it is 0
+      const multiple = d * Math.floor(excelDigits(n / d));
+      if (excelDigits(n) === excelDigits(multiple)) return 0;
+      return excelDigits(n - multiple);
     });
   }
 
@@ -232,10 +235,83 @@ function emptyTextIsNoNumber(): void {
   }
 }
 
+/** Why a number made text is not computed: below 0.0001, the form Excel writes it in is not certain. */
+export const UNCERTAIN_NUMBER_TEXT = 'A number Excel may write as text in another form';
+
+/**
+ * A number as Excel writes it when a formula makes it text (`&`, LEN,
+ * CONCATENATE): General, to the 15 significant digits Excel keeps, in
+ * scientific form from 1E+15 (1E+20, 1.23456789012346E+16). Null below
+ * 0.0001, where the form Excel picks is not certain.
+ */
+export function excelNumberText(value: number): string | null {
+  const held = excelDigits(value);
+  if (held === 0) return '0';
+  const size = Math.abs(held);
+  if (size >= 1e15) return held.toExponential().replace('e', 'E');
+  if (size < 1e-4) return null;
+  return String(held);
+}
+
+/** A value about to be made text: a number (a date's or a percentage's too) as Excel writes it. */
+export function asExcelText(value: unknown): unknown {
+  const raw =
+    typeof value === 'number'
+      ? value
+      : value instanceof Object &&
+          !(value instanceof CellError) &&
+          typeof (value as { val?: unknown }).val === 'number'
+        ? (value as { val: number }).val
+        : undefined;
+  if (raw === undefined) return value;
+  return excelNumberText(raw) ?? new CellError(ErrorType.VALUE, UNCERTAIN_NUMBER_TEXT);
+}
+
+type Coerce = (this: unknown, ...args: unknown[]) => unknown;
+
+/**
+ * HyperFormula makes a number text with JavaScript's own form
+ * (0.30000000000000004, 100000000000000000000). Its functions' text
+ * arguments and the text joins of CONCAT and TEXTJOIN take Excel's instead,
+ * through the two methods that make them (`&` is in recalc.ts, countText).
+ */
+function numbersAsExcelText(): void {
+  const plugin = FunctionPlugin.prototype as unknown as Record<string, Coerce>;
+  const coerce = plugin['coerceToType'];
+  if (typeof coerce !== 'function') throw new Error('HyperFormula changed: no coerceToType');
+  plugin['coerceToType'] = function (this: unknown, arg: unknown, type: unknown, state: unknown) {
+    if ((type as { argumentType?: unknown }).argumentType === FunctionArgumentType.STRING) {
+      const text = asExcelText(arg);
+      if (text !== arg) return text;
+    }
+    return coerce.call(this, arg, type, state);
+  };
+  const textPlugin = HyperFormula.getFunctionPlugin('TEXTJOIN')?.prototype as
+    Record<string, Coerce> | undefined;
+  const flatten = textPlugin?.['flattenArgToStrings'];
+  if (!textPlugin || typeof flatten !== 'function')
+    throw new Error('HyperFormula changed: no flattenArgToStrings');
+  textPlugin['flattenArgToStrings'] = function (this: unknown, arg: unknown) {
+    const range = arg as { valuesFromTopLeftCorner?: () => unknown[] };
+    const values =
+      typeof range.valuesFromTopLeftCorner === 'function' ? range.valuesFromTopLeftCorner() : [arg];
+    const out: unknown[] = [];
+    for (const value of values) {
+      const text = asExcelText(value);
+      if (text instanceof CellError) return text;
+      const flat = flatten.call(this, text);
+      if (!Array.isArray(flat)) return flat;
+      out.push(...(flat as unknown[]));
+    }
+    return out;
+  };
+}
+
 /** Put Excel's rounding in place of HyperFormula's, before the first workbook is built. */
 export function installExcelRounding(): void {
   if (registered) return;
   HyperFormula.registerFunctionPlugin(ExcelRounding);
   emptyTextIsNoNumber();
+  numbersAsExcelText();
   registered = true;
 }

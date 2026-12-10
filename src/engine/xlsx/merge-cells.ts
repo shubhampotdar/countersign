@@ -31,7 +31,9 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
-import { formatValue, parseUserInput, valuesEqual } from './values';
+import { formatValue, parseUserInput, sameConstant, typedFormat } from './values';
+import { InvalidEditError } from '../common/errors';
+import { toA1 } from './a1';
 
 /** How many cells came from each side; the merge adds its row counts to the same record. */
 export interface CellMergeCounts {
@@ -56,10 +58,19 @@ type Content =
 function sameContent(x: Content, y: Content): boolean {
   if (x.kind === 'empty') return y.kind === 'empty';
   if (x.kind === 'formula') return y.kind === 'formula' && x.formula === y.formula;
-  return y.kind === 'value' && valuesEqual(x.value, y.value);
+  // two constants: the same number only
+  return y.kind === 'value' && sameConstant(x.value, y.value);
 }
 
 type Lookup = (sheetName: string) => SheetTransform | undefined;
+
+/** What a person typed to resolve a conflict at `where`; a date it could be two ways is refused. */
+function typedChoice(typed: string, where: string): ReturnType<typeof parseUserInput> {
+  const parsed = parseUserInput(typed);
+  if (parsed.refused)
+    throw new InvalidEditError(`The value typed for ${where}: ${parsed.refused}.`);
+  return parsed;
+}
 
 /** One side of the merge: its workbook, and how its sheets map into the merged workbook. */
 interface SideView {
@@ -252,12 +263,14 @@ class CellMerger {
     if (choice === 'clear') return undefined;
     const typed = typedText(choice);
     if (typed === undefined) return merged;
-    const parsed = parseUserInput(typed);
+    const parsed = typedChoice(typed, `${planSheet.name}!${toA1(merged.r, merged.c)}`);
+    const numFmt = typedFormat(parsed.value, merged.numFmt);
     return {
       ...merged,
       formula: parsed.formula,
       value: parsed.value,
-      text: formatValue(parsed.value, merged.numFmt),
+      numFmt,
+      text: formatValue(parsed.value, numFmt),
     };
   }
 
@@ -418,9 +431,9 @@ class CellMerger {
     }
     const typed = typedText(choice);
     if (typed === undefined) return 'main';
-    const parsed = parseUserInput(typed);
+    const parsed = typedChoice(typed, `${at.planSheet.name}!${toA1(at.r, at.c)}`);
     if (parsed.formula || (parsed.value !== null && parsed.value !== '')) {
-      const numFmt = main.cell?.numFmt ?? branch.cell?.numFmt;
+      const numFmt = typedFormat(parsed.value, main.cell?.numFmt ?? branch.cell?.numFmt);
       at.cells[key] = {
         r: at.r,
         c: at.c,

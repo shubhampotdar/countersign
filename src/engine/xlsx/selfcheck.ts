@@ -34,7 +34,7 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
-import { formatValue, valuesEqual } from './values';
+import { formatValue, sameConstant } from './values';
 import { checkItems } from './items-check';
 import type { MergePlan } from './plan';
 import { planLayout } from './plan-layout';
@@ -65,7 +65,8 @@ function sameContent(
     const moved = transformFormula(sideCell.formula, sideSheet, lookup);
     return canonicalFormula(moved) === canonicalFormula(mergedCell.formula);
   }
-  return valuesEqual(sideCell.value, mergedCell.value);
+  // two constants: the same number only
+  return sameConstant(sideCell.value, mergedCell.value);
 }
 
 /** The conflicts a person decided, in the forms the checks look them up by. */

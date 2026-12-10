@@ -8,6 +8,7 @@
  * Edits made in the browser (typed values, inserted and deleted rows) go
  * through the same writers.
  */
+import { collectGarbage } from '../common/collect-garbage';
 import {
   checkLimit,
   EngineLimitError,
@@ -23,19 +24,22 @@ import {
   coveredByMerge,
   cutsSpan,
   renamesTableColumn,
+  ambiguousDate,
   noSuchSheet,
   sheetFull,
   type CellEdit,
 } from './edits';
 import { cutByRowEdit } from './spans';
 import { headerAt, tablesOf } from './tables';
-import { AxisMap, transformFormula, type SheetTransform } from './formula';
+import { AxisMap, scanRefs, transformFormula, type SheetTransform } from './formula';
+import { openPackage, partText } from './package';
+import { rowSettings } from './row-attributes';
 import { placeItems } from './items-merge';
 import { patchKeepsItems, writeItems } from './items-write';
 import { modelOf, readWorkbook } from './parse';
 import { inventory, listText, lostParts } from './parts';
-import { patchXlsx } from './patch';
-import { mergeUnmodelled } from './unmodelled';
+import { patchXlsx, requestFullCalculation } from './patch';
+import { mergeUnmodelled, remember, unmergedOf } from './unmodelled';
 import {
   axisMapFromOrigins,
   sequentialOrigins,
@@ -47,7 +51,7 @@ import { readSources, writeMergedXlsx, type ReadSources, type WriteSources } fro
 import { recalcModel, notRecalculatedNotice, staleCells } from './recalc';
 import { calibrationFor, changedFromMain } from './changed';
 import { cellKey, type CellModel, type Pos, type WorkbookModel } from './types';
-import { parseUserInput } from './values';
+import { parseUserInput, typedFormat } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 import type { Package } from '../common/archive';
 import { validatePackage, type PackageProblem } from '../common/validate';
@@ -78,6 +82,8 @@ function writtenProblems(
 ): { notices: string[]; faults: string[] } {
   const key = problemKey;
   let writtenPackage: Package;
+  // what writing left behind goes before the written file is read again
+  collectGarbage();
   try {
     writtenPackage = readWorkbook(written, limits);
   } catch (error) {
@@ -161,7 +167,13 @@ async function unmodelled(
   touched: readonly string[],
   plan: MergePlan,
   limits: Limits,
-): Promise<{ buffer: Buffer; notices: string[]; unmerged: string[]; touched: string[] }> {
+): Promise<{
+  buffer: Buffer;
+  notices: string[];
+  unmerged: string[];
+  touched: string[];
+  calculationChanged?: true;
+}> {
   if (!read.base || !read.branch) return { buffer, notices: [], unmerged: [], touched: [] };
   const out = await mergeUnmodelled({
     base: read.base,
@@ -178,7 +190,90 @@ async function unmodelled(
         `Not everything the draft changed outside the cells is in the merged file: ${out.unmerged.join(' ')}`,
       ]
     : [];
-  return { buffer: out.buffer, notices, unmerged: out.unmerged, touched: out.touchedParts };
+  return {
+    buffer: out.buffer,
+    notices,
+    unmerged: out.unmerged,
+    touched: out.touchedParts,
+    ...(out.calculationChanged ? { calculationChanged: out.calculationChanged } : {}),
+  };
+}
+
+/** SUBTOTAL and AGGREGATE can count only the rows that show: the engine does not compute that. */
+const VISIBILITY_FUNCTION = /\b(?:SUBTOTAL|AGGREGATE)\s*\(/i;
+
+/** The rows a sheet part hides. */
+function hiddenRows(xml: string): Set<number> {
+  const out = new Set<number>();
+  for (const [r, settings] of rowSettings(xml))
+    // settings in the form `name=value`, sorted (row-attributes.ts)
+    if (/(?:^| )hidden=(?:1|true)(?: |$)/.test(settings)) out.add(r);
+  return out;
+}
+
+/**
+ * The formulas whose value hangs on rows the merge hid or showed (a row's
+ * `hidden` in the written file is not Main's): SUBTOTAL and AGGREGATE over
+ * them, which the engine computes as if every row showed. In the written
+ * file's coordinates, as `notRecalculated` names cells.
+ */
+async function visibilityFed(
+  model: WorkbookModel,
+  plan: MergePlan,
+  main: Package,
+  written: Buffer,
+  limits: Limits,
+): Promise<string[]> {
+  const uses = model.sheets.some((sheet) =>
+    Object.values(sheet.cells).some(
+      (cell) => cell.formula && VISIBILITY_FUNCTION.test(cell.formula),
+    ),
+  );
+  if (!uses) return [];
+  const [was, now] = await Promise.all([openPackage(main, limits), openPackage(written, limits)]);
+  if (!was || !now) return [];
+  const changed = new Map<string, Set<number>>();
+  for (const planSheet of plan.sheets) {
+    const nowPath = now.sheetPaths.get(planSheet.name);
+    if (!nowPath) continue;
+    const hiddenNow = hiddenRows(await partText(now.zip, nowPath));
+    const wasPath = planSheet.mainName ? was.sheetPaths.get(planSheet.mainName) : undefined;
+    const hiddenWas = wasPath ? hiddenRows(await partText(was.zip, wasPath)) : new Set<number>();
+    const rows = new Set<number>();
+    for (const r of hiddenNow) {
+      const mainRow = planSheet.rows[r - 1]?.main;
+      if (mainRow === undefined || !hiddenWas.has(mainRow)) rows.add(r);
+    }
+    planSheet.rows.forEach((origin, i) => {
+      if (origin.main !== undefined && hiddenWas.has(origin.main) && !hiddenNow.has(i + 1))
+        rows.add(i + 1);
+    });
+    if (rows.size) changed.set(planSheet.name.toLowerCase(), rows);
+  }
+  if (!changed.size) return [];
+  const out: string[] = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula || !VISIBILITY_FUNCTION.test(cell.formula)) continue;
+      const covers = scanRefs(cell.formula).some((ref) => {
+        const rows = changed.get((ref.sheet ?? sheet.name).toLowerCase());
+        return !!rows && [...rows].some((r) => r >= ref.r1 && r <= ref.r2);
+      });
+      if (covers) out.push(`${quoteSheetName(sheet.name)}!${toA1(cell.r, cell.c)}`);
+    }
+  return out;
+}
+
+/** The written file asking Excel to recalculate on opening, what it could not merge still known for it. */
+async function withFullCalculation(written: Buffer, limits: Limits): Promise<Buffer> {
+  const pkg = await openPackage(written, limits);
+  if (!pkg) return written;
+  const xml = await partText(pkg.zip, pkg.workbookPath);
+  pkg.zip.file(pkg.workbookPath, requestFullCalculation(xml, limits.depth));
+  const out = await pkg.verified.write(pkg.zip);
+  const unmerged = unmergedOf(written);
+  if (unmerged.length) remember(out, unmerged);
+  return out;
 }
 
 /** After the parts it lost are named (or found to be none): what a rebuild can still change. */
@@ -218,15 +313,41 @@ export async function writeXlsxTiered(
   const stale = staleCells(model).map(
     (pos) => `${quoteSheetName(pos.sheet)}!${toA1(pos.r, pos.c)}`,
   );
-  const notRecalculated = stale.length ? { notRecalculated: stale } : {};
+  /**
+   * The merged file, and the formulas not recalculated: with those over rows
+   * the merge hid or showed, and every formula when the draft's precision or
+   * iteration settings were carried (the engine computes neither).
+   */
+  const settled = async (
+    buffer: Buffer,
+    calculationChanged?: true,
+  ): Promise<{ buffer: Buffer; notRecalculated?: string[] }> => {
+    const affected = calculationChanged
+      ? model.sheets.flatMap((sheet) =>
+          Object.values(sheet.cells)
+            .filter((cell) => cell.formula)
+            .map((cell) => `${quoteSheetName(sheet.name)}!${toA1(cell.r, cell.c)}`),
+        )
+      : read.base
+        ? await visibilityFed(model, plan, read.main, buffer, limits)
+        : [];
+    const staleSet = new Set(stale);
+    const hidden = affected.filter((cell) => !staleSet.has(cell));
+    const all = [...stale, ...hidden];
+    return {
+      buffer: hidden.length ? await withFullCalculation(buffer, limits) : buffer,
+      ...(all.length ? { notRecalculated: all } : {}),
+    };
+  };
   if (patched.ok) {
     // names, notes, rules and hidden sheets: Main's stand unless the model's differ
     const items = patchKeepsItems(model, plan, main)
       ? { buffer: patched.buffer, notices: [] }
       : await writeItems(patched.buffer, model, limits);
     const whole = await unmodelled(read, items.buffer, 'patch', patched.touched, plan, limits);
+    const { buffer, ...notRecalculated } = await settled(whole.buffer, whole.calculationChanged);
     return {
-      buffer: whole.buffer,
+      buffer,
       writer: 'patch',
       notices: [
         ...patched.notices,
@@ -243,7 +364,7 @@ export async function writeXlsxTiered(
   // the rebuild writes items its own way: put them right
   const items = await writeItems(await writeMergedXlsx(model, plan, read, limits), model, limits);
   const whole = await unmodelled(read, items.buffer, 'rebuild', [], plan, limits);
-  const { buffer } = whole;
+  const { buffer, ...notRecalculated } = await settled(whole.buffer, whole.calculationChanged);
   // the rebuild keeps only what ExcelJS models: name every part it dropped
   // a sheet the merge or edit deleted takes what only it holds with it: that is not lost
   const kept = new Set(plan.sheets.map((sheet) => sheet.mainName));
@@ -367,6 +488,11 @@ export async function applyEditsDetailed(
       if (covered) throw covered;
       const header = headerAt(tables.get(sheet.name), r, c);
       const parsed = parseUserInput(edit.input);
+      if (parsed.refused) throw ambiguousDate(edit, parsed.refused);
+      if (parsed.cut)
+        notices.push(
+          `${quoteSheetName(sheet.name)}!${toA1(r, c)}: Excel keeps 15 significant digits of a number, so ${edit.input.trim()} is stored as ${parsed.cut}.`,
+        );
       if (header && (parsed.formula !== undefined || String(parsed.value ?? '') !== header.column))
         throw renamesTableColumn(edit, header);
       typed.push({ sheet: sheet.name, r, c });
@@ -381,7 +507,11 @@ export async function applyEditsDetailed(
         c,
         formula: parsed.formula,
         value: parsed.value,
-        numFmt: previous?.numFmt,
+        // a new cell takes the format of the one above, as the writer gives it its style
+        numFmt: typedFormat(
+          parsed.value,
+          previous ? previous.numFmt : sheet.cells[cellKey(r - 1, c)]?.numFmt,
+        ),
         styleKey: previous?.styleKey,
       };
       sheet.rowCount = Math.max(sheet.rowCount, r);

@@ -23,6 +23,12 @@ export interface DocOrigin {
   index: number;
   /** replacement text typed while resolving a conflict */
   customText?: string;
+  /**
+   * Main's table, with these of its cells (row and column among its visible
+   * ones) taken from the draft's table `index`: both sides reworded the
+   * table, in different cells
+   */
+  draftCells?: { index: number; cells: Array<[number, number]> };
 }
 
 export interface DocMergeResult {
@@ -334,6 +340,36 @@ function deleteEditConflict(
   };
 }
 
+/**
+ * The cells to take from the draft when both sides reworded a table in
+ * different cells: the three tables of one grid and one formatting (only
+ * words changed), and no cell reworded by both, differently. Null when the
+ * table must be merged as one unit.
+ */
+/** A table's shape: how many cells each row has. */
+const grid = (rows: string[][]): string => rows.map((row) => row.length).join(',');
+
+function cellByCell(
+  base: DocBlock | undefined,
+  main: DocBlock | undefined,
+  branch: DocBlock | undefined,
+): Array<[number, number]> | null {
+  if (base?.kind !== 'table' || main?.kind !== 'table' || branch?.kind !== 'table') return null;
+  if (!base.rows || !main.rows || !branch.rows) return null;
+  if (main.shape !== base.shape || branch.shape !== base.shape) return null;
+  if (grid(main.rows) !== grid(base.rows) || grid(branch.rows) !== grid(base.rows)) return null;
+  const fromDraft: Array<[number, number]> = [];
+  for (const [r, row] of base.rows.entries())
+    for (const [c, was] of row.entries()) {
+      const ours = normText(main.rows[r][c]);
+      const theirs = normText(branch.rows[r][c]);
+      if (theirs === normText(was) || theirs === ours) continue;
+      if (ours !== normText(was)) return null;
+      fromDraft.push([r, c]);
+    }
+  return fromDraft.length ? fromDraft : null;
+}
+
 const blockTexts = (model: DocModel, indices: number[]): string =>
   indices.map((index) => normText(model.blocks[index].text)).join('\n');
 
@@ -635,6 +671,20 @@ export function mergeDocs(
       );
       continue;
     }
+    // a table both sides reworded in different cells: Main's, with the draft's cells
+    const fromDraft =
+      notesAt('main', mainIndex).length || notesAt('branch', branchIndex).length
+        ? null
+        : cellByCell(baseBlock, mainBlock, branchBlock);
+    if (fromDraft) {
+      origins.push({
+        side: 'main',
+        index: mainIndex,
+        draftCells: { index: branchIndex, cells: fromDraft },
+      });
+      stats.both++;
+      continue;
+    }
     const conflict = editEditConflict(
       gap,
       mainIndex,
@@ -656,6 +706,13 @@ export function mergeDocs(
   const sources = { main, branch, base };
   const blockAt = (origin: DocOrigin, index: number): DocBlock => {
     const source = sources[origin.side].blocks[origin.index];
+    const taken = origin.draftCells;
+    if (taken && source.rows) {
+      const draft = branch.blocks[taken.index].rows ?? [];
+      const rows = source.rows.map((row) => [...row]);
+      for (const [r, c] of taken.cells) rows[r][c] = draft[r][c];
+      return { ...source, index, rows, text: rows.map((row) => row.join(' | ')).join('\n') };
+    }
     return {
       ...source,
       index,

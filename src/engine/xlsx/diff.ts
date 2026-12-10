@@ -29,7 +29,14 @@ import {
   type SheetAlignment,
   type WorkbookMatch,
 } from './align';
-import { CHANGE_TYPE_ORDER, classify, formatDiffers, snapshot, type CellChange } from './classify';
+import {
+  CHANGE_TYPE_ORDER,
+  classify,
+  formatDiffers,
+  snapshot,
+  volatileIn,
+  type CellChange,
+} from './classify';
 import { AxisMap, type SheetTransform } from './formula';
 import { cellLabel, colLabel, rowLabel } from './labels';
 import { groupRuns, type ChangeRun } from './runs';
@@ -202,6 +209,7 @@ export function diffWorkbooks(
 ): WorkbookDiff {
   const lookup = (name: string): SheetTransform | undefined =>
     ctx.transforms.get(name.toLowerCase());
+  const volatile = volatileIn(b);
   const sheets: SheetDiff[] = [];
   let coarseSheets = 0;
   for (const pair of ctx.match.pairs) {
@@ -210,7 +218,9 @@ export function diffWorkbooks(
     else {
       const alignment = must(ctx.alignments.get(pair.a), 'every matched sheet has an alignment');
       if (alignment.coarse) coarseSheets++;
-      sheets.push(diffSheet(a.sheets[pair.a], b.sheets[pair.b], alignment, lookup, pair.a, pair.b));
+      sheets.push(
+        diffSheet(a.sheets[pair.a], b.sheets[pair.b], alignment, lookup, pair.a, pair.b, volatile),
+      );
     }
   }
   sheets.sort((x, y) => sortPosition(x) - sortPosition(y));
@@ -334,6 +344,7 @@ function diffSheet(
   lookup: (sheetName: string) => SheetTransform | undefined,
   indexA: number,
   indexB: number,
+  volatile: (formula: string) => boolean,
 ): SheetDiff {
   const counts = emptyCounts();
   const structural = structuralChanges(sheetA, sheetB, alignment, counts);
@@ -343,7 +354,7 @@ function diffSheet(
   const compare = (oldR: number, oldC: number, newR: number, newC: number): void => {
     const before = getCell(sheetA, oldR, oldC);
     const after = getCell(sheetB, newR, newC);
-    const classification = classify(before, after, sheetA.name, lookup);
+    const classification = classify(before, after, sheetA.name, lookup, volatile);
     if (!classification) return;
     counts[classification.type]++;
     if (classification.hardcoded) counts.hardcoded++;

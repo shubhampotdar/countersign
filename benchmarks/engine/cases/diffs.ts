@@ -82,9 +82,18 @@ const family = (name: string, count: number): string =>
 
 /**
  * Words per paragraph that keep 100,000 paragraphs under the text limit (a
- * paragraph's text is counted twice, for the paragraph and for its runs).
+ * paragraph's text is counted twice, for the paragraph and for its runs):
+ * each word is six characters with its space, and two are left for the tag.
+ * 18 at 24,000,000 characters (25 at 32,000,000).
  */
-const WORDS_PER_PARAGRAPH = 25;
+const WORDS_PER_PARAGRAPH = Math.floor(L.text / 2 / L.paragraphs / 6) - 2;
+
+/**
+ * Words of the word-level case's paragraphs: 1,900 of them, each word five
+ * characters with its space, counted twice, under the text limit with room
+ * for the anchors. 1,243 at 24,000,000 characters.
+ */
+const WORDS_PER_LONG_PARAGRAPH = Math.floor(L.text / 2 / 1_900 / 5) - 20;
 
 async function docs(a: string[], b: string[]): Promise<[DocModel, DocModel]> {
   return Promise.all([parseDocx(document(a)), parseDocx(document(b))]);
@@ -197,9 +206,11 @@ export const CASES: OperationCases = {
 
   'diffDocs-words': operationCase({
     operation: 'diffDocs',
-    what: '1,900 paragraphs of 1,600 words, each paired with the same words in reverse order, at the text limit (word-level diff)',
+    what: `1,900 paragraphs of ${WORDS_PER_LONG_PARAGRAPH.toLocaleString('en-US')} words, each paired with the same words in reverse order, at the text limit (word-level diff)`,
     prepare: () => {
-      const words = Array.from({ length: 1_600 }, (_, i) => i.toString(36).padStart(4, '0'));
+      const words = Array.from({ length: WORDS_PER_LONG_PARAGRAPH }, (_, i) =>
+        i.toString(36).padStart(4, '0'),
+      );
       return docs(anchored(words.join(' ')), anchored(words.toReversed().join(' ')));
     },
     run: ([a, b]) => diffDocs(a, b),

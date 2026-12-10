@@ -280,6 +280,13 @@ function tableRows(table: Element, tally: Tally | undefined, depth: number): str
     );
 }
 
+/** A table's visible cells by row, as the model's `rows` lists their text. */
+export function visibleCells(table: Element): Element[][] {
+  return childrenNamed(table, 'w:tr')
+    .filter((row) => !rowDeleted(row))
+    .map((row) => childrenNamed(row, 'w:tc').filter((cell) => !cellDeleted(cell)));
+}
+
 /** A table cell whose deletion is tracked (w:cellDel): accepted, it is gone. */
 function cellDeleted(cell: Element): boolean {
   return !!childNamed(childNamed(cell, 'w:tcPr'), 'w:cellDel');

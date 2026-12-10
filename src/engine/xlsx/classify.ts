@@ -5,8 +5,8 @@
  * of a change elsewhere), or formatting only.
  */
 import { canonicalFormula, transformFormula, type SheetTransform } from './formula';
-import { isEmptyCell, type CellModel, type CellValue } from './types';
-import { formatValue, valuesEqual } from './values';
+import { isEmptyCell, type CellModel, type CellValue, type WorkbookModel } from './types';
+import { formatValue, sameComputed, sameConstant } from './values';
 
 export type ChangeType = 'input' | 'formula' | 'recalc' | 'format';
 
@@ -53,6 +53,41 @@ export interface Classification {
 const VOLATILE_FUNCTION =
   /\b(NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY|OFFSET|INDIRECT|CELL|INFO)\s*\(/i;
 
+/** Whether a formula uses a volatile function, itself (`VOLATILE_FUNCTION`). */
+export const usesVolatile = (formula: string): boolean => VOLATILE_FUNCTION.test(formula);
+
+/** The words of a formula outside its strings, lower-cased: where its names are. */
+const wordsOf = (formula: string): string[] =>
+  formula
+    .replace(/"(?:[^"]|"")*"/g, '')
+    .toLowerCase()
+    .match(/[a-z_\\][\w.\\?]*/g) ?? [];
+
+/**
+ * Whether a formula uses a volatile function, itself or through the
+ * workbook's defined names (a name whose definition does, directly or
+ * through other names).
+ */
+export function volatileIn(model: WorkbookModel): (formula: string) => boolean {
+  const names = (model.names ?? []).filter((name) => !name.name.startsWith('_xlnm.'));
+  if (!names.length) return usesVolatile;
+  const volatile = new Set<string>();
+  const reaches = (formula: string): boolean =>
+    usesVolatile(formula) ||
+    (volatile.size > 0 && wordsOf(formula).some((word) => volatile.has(word)));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const name of names) {
+      const key = name.name.toLowerCase();
+      if (!volatile.has(key) && reaches(name.formula)) {
+        volatile.add(key);
+        grew = true;
+      }
+    }
+  }
+  return volatile.size ? reaches : usesVolatile;
+}
+
 /** Whether the number format or the visual style differs. */
 export function formatDiffers(before: CellModel, after: CellModel): boolean {
   return (
@@ -77,6 +112,8 @@ export function classify(
   after: CellModel | undefined,
   oldSheet: string,
   lookup: (sheetName: string) => SheetTransform | undefined,
+  /** whether a formula's value changes on every recalculation (default: it calls a volatile function itself) */
+  volatile: (formula: string) => boolean = usesVolatile,
 ): Classification | null {
   const beforeEmpty = isEmptyCell(before);
   const afterEmpty = isEmptyCell(after);
@@ -84,7 +121,7 @@ export function classify(
   if (before?.formula && after?.formula) {
     const expected = canonicalFormula(transformFormula(before.formula, oldSheet, lookup));
     if (expected !== canonicalFormula(after.formula)) return { type: 'formula' };
-    if (!valuesEqual(before.value, after.value) && !VOLATILE_FUNCTION.test(after.formula))
+    if (!sameComputed(before.value, after.value) && !volatile(after.formula))
       return { type: 'recalc' };
     return formatDiffers(before, after) ? { type: 'format' } : null;
   }
@@ -92,7 +129,7 @@ export function classify(
   if (after?.formula) return { type: 'formula' };
   // two constants, or a constant where there was nothing (both empty returned above)
   if (beforeEmpty !== afterEmpty || !before || !after) return { type: 'input' };
-  if (!valuesEqual(before.value, after.value)) return { type: 'input' };
+  if (!sameConstant(before.value, after.value)) return { type: 'input' };
   return formatDiffers(before, after) ? { type: 'format' } : null;
 }
 

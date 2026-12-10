@@ -10,7 +10,7 @@ import { must } from '../common/must';
 import type { MergeConflict, SelfCheckResult } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
 import { sideLayout, signature, type SideLayout } from './merge';
-import type { DocModel } from './parse';
+import type { DocBlock, DocModel } from './parse';
 import { keyedNotes, noteLabel } from './items';
 
 /** Messages quote at most this many characters of a paragraph. */
@@ -18,6 +18,44 @@ const QUOTE_LENGTH = 70;
 
 function quote(text: string): string {
   return text.length > QUOTE_LENGTH ? `${text.slice(0, QUOTE_LENGTH)}…` : text;
+}
+
+/** Whether tables have one grid: as many rows, and as many cells in each. */
+function oneGrid(...tables: Array<DocBlock | undefined>): boolean {
+  const grids = tables.map((table) => table?.rows?.map((row) => row.length).join(','));
+  return grids.every((grid) => grid !== undefined && grid === grids[0]);
+}
+
+/** Whether each cell of a table that changed from `was` to `now` reads the same in `merged` (a table merged cell by cell). */
+function cellsCarried(was?: DocBlock, now?: DocBlock, merged?: DocBlock): boolean {
+  if (!oneGrid(was, now, merged)) return false;
+  const [before, after, result] = [was, now, merged].map((table) => must(table?.rows, 'rows'));
+  return after.every((row, r) =>
+    row.every((cell, c) => {
+      const text = normText(cell);
+      return text === normText(before[r][c]) || text === normText(result[r][c]);
+    }),
+  );
+}
+
+/** Whether each cell where the merged table differs from `other`'s is `side`'s own change from the starting point. */
+function cellsExplained(
+  other: DocBlock,
+  merged: DocBlock,
+  base: DocBlock,
+  side: DocBlock,
+): boolean {
+  if (!oneGrid(other, merged, base, side)) return false;
+  const [theirs, result, before, ours] = [other, merged, base, side].map((table) =>
+    must(table.rows, 'rows'),
+  );
+  return result.every((row, r) =>
+    row.every((cell, c) => {
+      const text = normText(cell);
+      if (text === normText(theirs[r][c])) return true;
+      return text === normText(ours[r][c]) && text !== normText(before[r][c]);
+    }),
+  );
 }
 
 /** The conflicts a person decided, by the starting point's paragraph index. */
@@ -180,8 +218,18 @@ function checkSide(
       continue;
     if (!text || (block.status === 'inserted' && decisions.dropped[sideKey].has(text))) continue;
     if (!mergedTexts.has(text)) {
-      residue.push(`${sideName}’s paragraph “${quote(text)}” is missing from the merged document.`);
-      continue;
+      const was = block.oldIndex === null ? undefined : base.blocks[block.oldIndex];
+      const now = side.blocks[must(block.newIndex, 'new index')];
+      // a table merged cell by cell: the side's cells are in it
+      const carried =
+        block.status === 'modified' &&
+        merged.blocks.some((candidate) => cellsCarried(was, now, candidate));
+      if (!carried) {
+        residue.push(
+          `${sideName}’s paragraph “${quote(text)}” is missing from the merged document.`,
+        );
+        continue;
+      }
     }
     confirmed++;
   }
@@ -222,6 +270,20 @@ function checkSide(
         baseIndex !== undefined &&
         (decisions.decided.has(baseIndex) || changes.edited.get(baseIndex) === text);
       if (sameParagraph) continue;
+      // a table merged cell by cell: where it differs from the other side's, it holds this side's cells
+      const sideIndex = baseIndex === undefined ? -1 : layouts.side.indexOf[baseIndex];
+      if (
+        baseIndex !== undefined &&
+        otherIndex !== null &&
+        sideIndex >= 0 &&
+        cellsExplained(
+          other.blocks[otherIndex],
+          merged.blocks[must(block.newIndex, 'new index')],
+          base.blocks[baseIndex],
+          side.blocks[sideIndex],
+        )
+      )
+        continue;
       // otherwise the paragraph was replaced: one removed, another put in its place
       if (removalExplained(baseIndex) && changes.insertions.take(text)) continue;
     } else if (changes.insertions.take(text)) continue;

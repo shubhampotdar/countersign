@@ -3,7 +3,8 @@
  * each prints, what it writes, and its exit code.
  */
 import { generateKeyPairSync } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, truncateSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { makeFileCommands, runCli, version } from '../../src/cli/main';
@@ -40,6 +41,16 @@ describe('the entry point', () => {
       expect(help.code).toBe(0);
       expect(help.out).toContain('Usage: countersign merge <base> <main> <draft> --out <file>');
     }
+  });
+
+  it('refuses a file larger than the media limit, 80 MB, before reading it', async () => {
+    const big = join(folder, 'big.xlsx');
+    writeFileSync(big, '');
+    // sparse: nothing is written, the size is what is checked
+    truncateSync(big, 80 * 1024 * 1024 + 1);
+    const refused = await cli(['diff', big, put(folder, 'small.xlsx', base)]);
+    expect(refused.code).toBe(3);
+    expect(refused.err).toContain('the largest file this reads is 80 MB');
   });
 
   it('refuses an unknown command or option with exit code 2', async () => {

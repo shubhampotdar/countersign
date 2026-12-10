@@ -191,6 +191,14 @@ changed, Excel's value is the right one. A formula HyperFormula cannot read, or 
 implement, keeps Excel's value too, rather than showing `#ERROR!` or `#NAME?`. A browser edit
 recalculates in the same way, from the cells typed.
 
+Before that, the engine is calibrated against Excel. Main (for an edit, the file before it) is
+computed in full, and every formula the change can reach is compared with the value Excel stored. A
+formula the engine does not reproduce from the inputs Excel saw keeps Excel's value after the change,
+marked "not recalculated", and so does everything it feeds; one it reproduces is recalculated. The
+first computation is let go before the second starts, so the two are never in memory together. What
+calibration cannot judge, and the functions kept even when reproduced, are in
+[limitations](limitations.md#2-recalculated-values-are-hyperformulas-not-excels).
+
 **Example: `/cr/19/merge`.** The Pacific Western term sheet draft started before Main took a Bank of
 the West quote and deleted a tenant. The merge finds three conflicts:
 
@@ -275,7 +283,7 @@ Before Main moves, the merged bytes are parsed again and compared with both side
 
 The check needs to know where each side's rows and columns landed in the merged file. It takes that
 from the merge's plan ([`plan-layout.ts`](../src/engine/xlsx/plan-layout.ts)) instead of aligning
-each side with the file again, which was most of its cost (on 500,000 cells, 9.6 s became 1.6 s).
+each side with the file again, which was most of its cost (on 500,000 cells, 9.6 s became 1.8 s in the bar).
 This does not take the plan's word for what is in the file: every cell is still compared at the
 place the layout gives, and a wrong layout can only make the check compare cells that differ, which
 it names. When the file read back does not have the plan's sheets in the plan's order, or has a row
@@ -283,7 +291,9 @@ or column past the plan's, the check aligns as before.
 
 Anything left over is _residue_: something the merge or the writer lost or invented. A merge with
 residue is refused, Main does not move, and the attempt is kept in the merge record with the residue
-listed. Merging `/cr/3` as above gives _confirmed: 2 changes from Main, 9 from the draft, residue:
+listed. When the residue is a fault Excel would repair, and a change the patch writer cannot make yet
+(columns, a sheet renamed, added or removed) caused it, the check also says what to do instead, apart
+from the residue (`wayThrough`): make the change in Excel on top of Main as it is now. Merging `/cr/3` as above gives _confirmed: 2 changes from Main, 9 from the draft, residue:
 none_.
 
 The self-check uses the same diff as everything else, so it cannot catch a mistake the diff itself
@@ -352,6 +362,12 @@ words of the same paragraph are a conflict, not a word-level merge.
 The merged document is written from Main's .docx by rebuilding the body from the original paragraph
 XML of whichever side each paragraph came from, so numbering, styles and formatting survive. Only a
 paragraph typed during conflict resolution gets new runs, copying the formatting of its first run. A
+The parts around the body are merged whole when one side changed them, with one exception: when both
+changed the styles (`word/styles.xml`) or the lists (`word/numbering.xml`), they are merged item by
+item ([`docx/keyed-parts.ts`](../src/engine/docx/keyed-parts.ts)), a style by its id and a list by
+its number. Each item only the draft changed, added or removed is carried; one both changed
+differently keeps Main's and is named, as is a list each side added under the same number, since the
+draft's paragraphs in it would show Main's list. Comments are merged comment by comment. A
 self-check like the workbook one ([`docx/selfcheck.ts`](../src/engine/docx/selfcheck.ts)) runs before
 Main moves. Every difference it accepts is tied to one paragraph of the starting point: the side's own
 edit of that paragraph, a person's decision about it, or a paragraph the side inserted, each insertion
@@ -380,9 +396,11 @@ after accepting and after rejecting all revisions; it has not been opened in Wor
   which cover each kind of change, not for a corpus of real models.
 - **Recalculated values are HyperFormula's.** See [limitations](limitations.md).
 - **What is not compared:** charts, pivot tables and threaded comments in workbooks; comments, text
-  boxes and images in documents (comments are merged, comment by comment, but not shown in a diff). Extended (x14) validation and conditional formats are compared but
-  not written when they change.
+  boxes and images in documents (comments are merged, comment by comment, but not shown in a
+  diff). Extended (x14) validation and conditional formats are compared but not written when they
+  change.
 - **Merges are cell by cell and paragraph by paragraph.** Interacting edits in different cells merge
-  silently (with a notice); edits to different words of one paragraph conflict.
+  without a conflict (the merge screen shows the interaction); edits to different words of one
+  paragraph conflict.
 - **Tracing stops** at `INDIRECT`, `OFFSET`, whole-column references, external links and defined
   names.

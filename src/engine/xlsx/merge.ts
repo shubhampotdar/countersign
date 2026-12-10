@@ -33,7 +33,14 @@ import { sequentialOrigins, type MergePlan, type PlanSheet, type Side } from './
 import { calibrationFor, changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
 import { notRecalculatedNotice, recalcModel } from './recalc';
-import { cellKey, isEmptyCell, type Pos, type SheetModel, type WorkbookModel } from './types';
+import {
+  cellKey,
+  isEmptyCell,
+  type Pos,
+  type SheetModel,
+  type TableRange,
+  type WorkbookModel,
+} from './types';
 import type { AxisMap } from './formula';
 
 export interface MergeResult {
@@ -366,6 +373,49 @@ function spansOf(
   return out;
 }
 
+/** The first and last merged lines whose Main line is in [from, to]. */
+function mainSpan(
+  origins: readonly { main?: number }[],
+  from: number,
+  to: number,
+): { first: number; last: number } | undefined {
+  let first = 0;
+  let last = 0;
+  origins.forEach((origin, i) => {
+    if (origin.main === undefined || origin.main < from || origin.main > to) return;
+    first ||= i + 1;
+    last = i + 1;
+  });
+  return first ? { first, last } : undefined;
+}
+
+/** Main's tables where they are in the merged workbook: the rows and columns of each that the plan keeps. */
+function tablesThrough(
+  tables: readonly TableRange[] | undefined,
+  plan: MergePlan,
+): TableRange[] | undefined {
+  if (!tables) return undefined;
+  const out: TableRange[] = [];
+  for (const table of tables) {
+    const sheet = plan.sheets.find(
+      (planned) => planned.mainName?.toLowerCase() === table.sheet.toLowerCase(),
+    );
+    const rows = sheet && mainSpan(sheet.rows, table.r1, table.r2);
+    const cols = sheet && mainSpan(sheet.cols, table.c1, table.c2);
+    // a table whose rows the plan does not say: the merge cannot trace it
+    if (!sheet || !rows || !cols) return undefined;
+    out.push({
+      name: table.name,
+      sheet: sheet.name,
+      r1: rows.first,
+      r2: rows.last,
+      c1: cols.first,
+      c2: cols.last,
+    });
+  }
+  return out;
+}
+
 export function mergeWorkbooks(
   base: WorkbookModel,
   main: WorkbookModel,
@@ -488,6 +538,11 @@ export function mergeWorkbooks(
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
   mergeItems({ base, main, branch }, plan, model, log);
   if (log.conflicts.length) plan.conflicted = true;
+  // the merged file is Main's with the draft's changes: its date system, precision and tables
+  if (main.date1904) model.date1904 = true;
+  if (main.precisionAsDisplayed) model.precisionAsDisplayed = true;
+  const tables = tablesThrough(main.tables, plan);
+  if (tables) model.tables = tables;
   let notice: string | undefined;
   let stale: Pos[] | undefined;
   // only what the merge changed in Main's file is recalculated: Excel's values stand for the rest

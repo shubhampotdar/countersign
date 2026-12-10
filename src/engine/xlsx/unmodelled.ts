@@ -370,7 +370,29 @@ export interface UnmodelledOutcome {
   carried: string[];
   /** the parts changed to carry them */
   touchedParts: string[];
+  /** the draft's change to a calculation setting that changes values (precision as displayed, iteration) was carried */
+  calculationChanged?: true;
 }
+
+/** The calculation settings that change what a formula's value is: precision as displayed and iteration. */
+function valueSettings(calcPr: string | undefined): string {
+  const tag = /<(?:\w+:)?calcPr\b[^>]*>/.exec(calcPr ?? '')?.[0] ?? '';
+  const of = (name: string, fallback: string): string =>
+    new RegExp(`\\s${name}="([^"]*)"`)
+      .exec(tag)?.[1]
+      ?.replace(/^true$/, '1')
+      .replace(/^false$/, '0') ?? fallback;
+  return [
+    of('fullPrecision', '1'),
+    of('iterate', '0'),
+    of('iterateCount', '100'),
+    of('iterateDelta', '0.001'),
+  ].join(' ');
+}
+
+/** Whether a workbookPr element counts dates from 1904. */
+const counts1904 = (workbookPr: string | undefined): boolean =>
+  /\sdate1904="(?:1|true)"/.test(/<(?:\w+:)?workbookPr\b[^>]*>/.exec(workbookPr ?? '')?.[0] ?? '');
 
 const UTF8 = new TextDecoder('utf-8');
 
@@ -562,7 +584,7 @@ export function unmergedOf(bytes: Uint8Array): string[] {
   return unmergedByFile.get(hashOf(bytes)) ?? [];
 }
 
-function remember(bytes: Uint8Array, unmerged: string[]): void {
+export function remember(bytes: Uint8Array, unmerged: string[]): void {
   const key = hashOf(bytes);
   unmergedByFile.delete(key);
   unmergedByFile.set(key, unmerged);
@@ -622,6 +644,7 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
   const unmerged: string[] = [];
   const carried: string[] = [];
   const touchedParts: string[] = [];
+  let calculationChanged = false;
   const verdicts = new Map<string, Verdict>();
   const result = readWorkbook(input.written, limits);
   const baseParts = workbookParts(base, limits);
@@ -884,6 +907,17 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         unmerged.push(`The draft’s change to ${what}, which Main also changed: Main’s is kept.`);
         continue;
       }
+      // the date system: the merged file's dates are written as Main's serial numbers, so the
+      // draft's switch would move every date in it by four years
+      if (
+        key === 'workbookPr' &&
+        counts1904(d.blocks.get(key)?.text) !== counts1904(m.blocks.get(key)?.text)
+      ) {
+        unmerged.push(
+          `The draft’s change to the workbook’s date system (dates counted from 1900 or 1904) is not in the merged file: every date in it would move by four years. Main’s is kept.`,
+        );
+        continue;
+      }
       let block = d.blocks.get(key);
       const linked = (block?.text ?? m.blocks.get(key)?.text ?? '').match(/\b\w+:id="/);
       // links to web addresses get relationships of their own; others must be Main's
@@ -917,6 +951,8 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         );
         continue;
       }
+      if (key === 'calcPr' && valueSettings(block?.text) !== valueSettings(m.blocks.get(key)?.text))
+        calculationChanged = true;
       resultXml = key === 'calcPr' ? keepRecalculation(spliced, resultXml) : spliced;
       carried.push(what);
       blockVerdicts.push({
@@ -1122,7 +1158,13 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     }
   }
   if (unmerged.length) remember(buffer, unmerged);
-  return { buffer, unmerged, carried, touchedParts };
+  return {
+    buffer,
+    unmerged,
+    carried,
+    touchedParts,
+    ...(calculationChanged ? { calculationChanged: true as const } : {}),
+  };
 }
 
 /** The workbook part with the draft's calculation settings, the writer's request to recalculate on opening kept. */

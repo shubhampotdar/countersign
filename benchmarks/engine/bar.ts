@@ -33,6 +33,15 @@ import type { OperationCase, OperationCases } from './cases/types';
 
 const BAR_MS = 30_000;
 const BAR_BYTES = 1.5 * 1024 * 1024 * 1024;
+/**
+ * Memory growth varies by about 10% from run to run, so a case passes only
+ * at least 10% under the memory bar (1,382 MB): one that passes nearer it
+ * would fail on another run, and in the product a worker over its budget
+ * dies under someone's edit. RESULTS.md holds the rule: the worst of three
+ * runs at least 10% under the cap.
+ */
+const MARGIN = 0.1;
+const MARGIN_BYTES = (1 - MARGIN) * BAR_BYTES;
 const MB = 1024 * 1024;
 /**
  * V8's heap limit for each case (`--max-old-space-size`), as the server should
@@ -209,18 +218,21 @@ async function main(): Promise<void> {
     }
     const result = outcome.result as Measurement;
     const over = result.ms > BAR_MS || result.growth > BAR_BYTES;
-    if (over || result.error) broken++;
+    const thin = !over && result.growth > MARGIN_BYTES;
+    if (over || thin || result.error) broken++;
     const verdict = result.error
       ? `**failed**: ${result.error.slice(0, 200)}`
       : over
         ? '**over the bar**'
-        : 'within the bar';
+        : thin
+          ? `**within the bar, not its margin** (memory over ${megabytes(MARGIN_BYTES)})`
+          : 'within the bar';
     console.log(
       `| ${spec.operation} | ${label} | ${seconds(result.ms)} | ${megabytes(result.growth)} | ${verdict} |`,
     );
   }
   console.log(
-    `\n${all.length - broken} of ${all.length} cases within the bar (${seconds(BAR_MS)}, ${megabytes(BAR_BYTES)}).`,
+    `\n${all.length - broken} of ${all.length} cases within the bar (${seconds(BAR_MS)}, ${megabytes(BAR_BYTES)}; memory at least 10% under it, ${megabytes(MARGIN_BYTES)}).`,
   );
   if (broken > 0) process.exitCode = 1;
 }

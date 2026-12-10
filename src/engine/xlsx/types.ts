@@ -84,6 +84,12 @@ export interface WorkbookModel {
   /** dates are counted from 1904 (workbookPr date1904), as Excel for the Mac once saved them */
   date1904?: true;
   /**
+   * Excel computes with the numbers as their cells show them (calcPr
+   * fullPrecision="0", precision as displayed), which the engine does not:
+   * the formulas a change reaches keep Excel's values, marked
+   */
+  precisionAsDisplayed?: true;
+  /**
    * the file asks to be recalculated when it is opened (calcPr
    * fullCalcOnLoad): every file the engine writes does, and Excel drops the
    * request when it recalculates and saves. On a file from elsewhere its
@@ -103,6 +109,11 @@ export interface WorkbookModel {
   unmerged?: string[];
   /** a file the engine wrote: faults Excel would repair in it, which none it was written from had (common/written-faults.ts); a merge's self-check fails on them */
   faults?: string[];
+  /**
+   * the workbook's tables (Insert > Table) and where each is, when read from a
+   * file: what a formula naming a table's columns reads (recalc.ts)
+   */
+  tables?: TableRange[];
   /** with `faults`: the change the merge cannot carry yet, and what to do instead (common/written-faults.ts, cannotMergeYet); the self-check's first line */
   wayThrough?: string;
 }
@@ -157,6 +168,16 @@ export function orderedLinesOf(sheet: SheetModel): SheetLines {
 export function cellsOnLine(sheet: SheetModel, axis: 'row' | 'col', index: number): CellModel[] {
   const lines = orderedLinesOf(sheet);
   return (axis === 'row' ? lines.rows : lines.cols).get(index) ?? [];
+}
+
+/** A table and the cells it covers, its header and total rows included. */
+export interface TableRange {
+  name: string;
+  sheet: string;
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
 }
 
 /** A cell somewhere in a workbook. */

@@ -36,6 +36,7 @@ import type { Limits } from '../common/limits';
 import { COMMENT_PARTS, mergeComments } from './comments-merge';
 import { SECTION } from './page-setup';
 import { readDocument } from './parse';
+import { mergeKeyedPart } from './keyed-parts';
 
 /** Parts the writer writes from the model, or that are written afresh. */
 const WRITTEN =
@@ -158,6 +159,9 @@ const styleIds = (pkg: Package, name: string): Set<string> =>
       ),
     ].map((match) => match[1]),
   );
+
+/** Parts merged item by item when both sides changed them. */
+const KEYED = /^word\/(styles|numbering)\.xml$/i;
 
 const DOCUMENT = 'word/document.xml';
 const DOCUMENT_RELS = 'word/_rels/document.xml.rels';
@@ -329,6 +333,27 @@ export async function mergeDocxParts(input: {
     const [b, m, d] = [keyOf(base, name), keyOf(main, name), keyOf(draft, name)];
     if (d === b || d === m) continue;
     const what = partName(name);
+    // styles and lists both sides changed: item by item (keyed-parts.ts)
+    if (m !== b && KEYED.test(name) && b !== undefined && m !== undefined && d !== undefined) {
+      const text = (pkg: Package): string => UTF8.decode(pkg.content(name) ?? new Uint8Array());
+      const keyed = result.has(name)
+        ? mergeKeyedPart(name, {
+            base: text(base),
+            main: text(main),
+            draft: text(draft),
+            result: text(result),
+          })
+        : null;
+      if (keyed) {
+        lost.push(...keyed.lost.map((sentence) => `${sentence.slice(0, -1)} (${name}).`));
+        if (keyed.xml !== undefined) {
+          zip.file(name, keyed.xml);
+          carried.push(...keyed.carried.map((item) => `${item} (${name})`));
+          changed = true;
+        }
+        continue;
+      }
+    }
     if (m !== b) {
       lost.push(`The draft’s change to ${what}, which Main also changed: Main’s is kept.`);
       continue;

@@ -109,6 +109,11 @@ export function cutsSpan(edit: CellEdit, span: { kind: string; ref: string }): I
  * column, and formulas use that name (Table1[Amount]). Excel renames the
  * column and those formulas with it; the engine does not, so it refuses.
  */
+/** A typed date that is a day two ways (3/4/2024): `why` gives the ISO form of each. */
+export function ambiguousDate(edit: CellEdit, why: string): InvalidEditError {
+  return refuse(edit, why);
+}
+
 export function renamesTableColumn(
   edit: CellEdit,
   header: { table: string; column: string },

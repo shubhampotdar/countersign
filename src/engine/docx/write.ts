@@ -30,7 +30,7 @@ import {
 import type { DocItemPlan, DocOrigin } from './merge';
 import { DOCUMENT_PART } from './size-check';
 import { SECTION, withPageSetup } from './page-setup';
-import { bodyGroups, loadDocx, readDocument, type LoadedDocx } from './parse';
+import { bodyGroups, loadDocx, readDocument, visibleCells, type LoadedDocx } from './parse';
 import {
   escapeAttribute,
   missingDeclarations,
@@ -97,13 +97,38 @@ export async function writeMergedDocx(
   // then Main: each version is read only when a merged block comes from it, and
   // its tree let go before the next is read, so one is held at a time.
   const taken = new Map<number, TakenBlock[]>();
+  // cells of the draft's tables that go into Main's (DocOrigin.draftCells), as XML in its namespaces
+  const draftCells = new Map<number, Array<{ at: [number, number]; xml: string }>>();
+  let draftScope = '';
   const scopes = new Map<OtherSide, Map<string, string>>();
   for (const side of ['branch', 'base'] as const) {
-    if (!origins.some((origin) => origin.side === side)) continue;
+    const cellsWanted = side === 'branch' && origins.some((origin) => origin.draftCells);
+    if (!cellsWanted && !origins.some((origin) => origin.side === side)) continue;
     const version = await loadDocx(sources[side], limits);
     packages[side] = version.verified;
     const groups = bodyGroups(version.body);
     scopes.set(side, namespacesInScope(version.body));
+    if (cellsWanted) {
+      draftScope = [...namespacesInScope(version.body)]
+        .map(([name, value]) => ` ${name}="${escapeAttribute(value)}"`)
+        .join('');
+      for (const [i, origin] of origins.entries()) {
+        const wanted = origin.draftCells;
+        if (!wanted) continue;
+        const group = must(groups[wanted.index], 'a draft table is in the draft');
+        const cells = visibleCells(group[group.length - 1]);
+        draftCells.set(
+          i,
+          wanted.cells.map(([r, c]) => {
+            const cell = must(cells[r]?.[c], 'a draft cell is in its table');
+            carrier.carryElement(version.verified, DOCUMENT_PART, cell, DOCUMENT_PART);
+            const xml = new XmlOut();
+            writeNode(cell, xml);
+            return { at: [r, c] as [number, number], xml: Buffer.concat(xml.take()).toString() };
+          }),
+        );
+      }
+    }
     for (const [i, origin] of origins.entries()) {
       if (origin.side !== side) continue;
       const elements = placed(version.doc, origin, groups);
@@ -139,6 +164,8 @@ export async function writeMergedDocx(
           content.pushBytes([part.head, must(declarations.get(part.side), 'its scope'), part.rest]);
       else {
         const elements = placed(out.doc, origin, mainGroups);
+        const cells = draftCells.get(i);
+        if (cells) withDraftCells(out.doc, elements[elements.length - 1], cells, draftScope);
         notes.renumber(i, 'main', elements);
         for (const element of elements) writeNode(element, content);
       }
@@ -392,6 +419,22 @@ function placed(doc: Document, origin: DocOrigin, groups: Element[][]): Element[
   return origin.customText !== undefined && element.nodeName === 'w:p'
     ? [withText(doc, element, origin.customText)]
     : group;
+}
+
+/** Main's table with some of its cells replaced by the draft's, given as XML in the draft's namespaces. */
+function withDraftCells(
+  doc: Document,
+  table: Element,
+  cells: Array<{ at: [number, number]; xml: string }>,
+  scope: string,
+): void {
+  const grid = visibleCells(table);
+  for (const { at, xml } of cells) {
+    const wrapper = new DOMParser().parseFromString(`<x${scope}>${xml}</x>`, 'text/xml');
+    const cell = childElements(must(wrapper.documentElement, 'the draft cell parses'))[0];
+    const old = must(grid[at[0]]?.[at[1]], 'Main has the cell');
+    must(old.parentNode, 'a cell is in a row').replaceChild(doc.importNode(cell, true), old);
+  }
 }
 
 export interface ParagraphEdit {

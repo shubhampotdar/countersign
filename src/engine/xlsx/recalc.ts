@@ -18,6 +18,7 @@
  * uses the GPLv3 key. A commercial product must buy a licence or swap this
  * module for another engine (the rest of the engine does not depend on it).
  */
+import { collectGarbage } from '../common/collect-garbage';
 import {
   CellError,
   DenseSparseChooseBasedOnThreshold,
@@ -34,18 +35,25 @@ import {
 import { EXCEL_ERRORS } from '../common/excel-errors';
 import { must } from '../common/must';
 import { MAX_COL, MAX_ROW, parseA1, parseRange, quoteSheetName, toA1 } from './a1';
-import { FORMULA_WORK_BUDGET, REFERENCES_PER_UNIT, WorkTally, type FormulaWork } from './formula';
+import {
+  FORMULA_WORK_BUDGET,
+  REFERENCES_PER_UNIT,
+  scanRefs,
+  WorkTally,
+  type FormulaWork,
+} from './formula';
 import {
   cellKey,
   positionKey,
   type CellModel,
   type CellValue,
+  type DefinedNameModel,
   type Pos,
   type SheetModel,
   type WorkbookModel,
 } from './types';
 import { dateToSerial, formatValue, isError } from './values';
-import { excelDigits, installExcelRounding } from './excel-rounding';
+import { asExcelText, excelDigits, installExcelRounding } from './excel-rounding';
 
 /**
  * Below this share of filled cells a sheet is held sparsely. HyperFormula's
@@ -615,22 +623,32 @@ function countText(): void {
   };
   interpreter['binaryRangeWrapper'] = function (this: unknown, op: unknown, ...args: unknown[]) {
     const concat = (this as { concatOp?: unknown }).concatOp;
-    if (textLeft === null || op !== concat || typeof op !== 'function')
-      return binary.call(this, op, ...args);
-    const made = (left: unknown, right: unknown): unknown => counted(op(left, right));
+    if (op !== concat || typeof op !== 'function') return binary.call(this, op, ...args);
+    // a number joined to text is written as Excel writes it (excel-rounding.ts)
+    const made = (left: unknown, right: unknown): unknown =>
+      counted(op(asExcelText(left), asExcelText(right)));
     return binary.call(this, made, ...args);
   };
   textCounted = true;
 }
 
 /**
- * Formulas whose inputs the engine's dependency graph cannot see: INDIRECT
- * and OFFSET (computed references), 3D references (Sheet1:Sheet3!A1), table
- * references (Table1[Amount]) and functions saved with Excel's _xlfn. or
- * _xlws. prefix. Any change may feed them.
+ * Formulas whose references are computed or span sheets: INDIRECT, OFFSET, a
+ * data table (TABLE), a 3D reference (Sheet1:Sheet3!A1). Any change may feed them.
  */
-const UNTRACEABLE =
-  /\b(?:INDIRECT|OFFSET|TABLE)\s*\(|_xl(?:fn|ws)\.|\[|'[^']*:[^']*'!|[^\s'!:(),=+\-*/&^<>{};[\]]+:[^\s'!:(),=+\-*/&^<>{};[\]]+!/i;
+const COMPUTED_REFERENCE =
+  /\b(?:INDIRECT|OFFSET|TABLE)\s*\(|'[^']*:[^']*'!|[^\s'!:(),=+\-*/&^<>{};[\]]+:[^\s'!:(),=+\-*/&^<>{};[\]]+!/i;
+
+/**
+ * Formulas the engine's dependency graph does not see through, though what
+ * they read is written in them: a table's columns (Table1[Amount]) and
+ * functions saved with Excel's _xlfn. or _xlws. prefix. A change feeds them
+ * when it reaches a cell they name, or a cell of a table they name.
+ */
+const WRITTEN_REFERENCE = /_xl(?:fn|ws)\.|\[/i;
+
+/** Formulas whose inputs the engine's dependency graph cannot see: both kinds above. */
+const UNTRACEABLE = new RegExp(`${COMPUTED_REFERENCE.source}|${WRITTEN_REFERENCE.source}`, 'i');
 
 /** Text in double quotes, left out when looking for names in a formula. */
 const QUOTED = /"(?:[^"]|"")*"/g;
@@ -647,11 +665,172 @@ function definedNames(model: WorkbookModel): Set<string> {
 
 /** Whether a formula is one whose inputs the dependency graph cannot see (UNTRACEABLE), or one that uses a defined name. */
 export function untraceable(formula: string, names: ReadonlySet<string>): boolean {
-  if (UNTRACEABLE.test(formula)) return true;
+  return UNTRACEABLE.test(formula) || usesName(formula, names);
+}
+
+/** Whether a formula uses one of the workbook's defined names. */
+function usesName(formula: string, names: ReadonlySet<string>): boolean {
   if (!names.size) return false;
   for (const match of formula.replace(QUOTED, '').matchAll(IDENTIFIER))
     if (names.has(match[0].toLowerCase())) return true;
   return false;
+}
+
+/** Cells a formula reads, on one sheet. */
+interface Area {
+  sheet: string;
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+}
+
+/** The workbook's defined names by lower-cased name (a name may be defined for several sheets). */
+type NameIndex = Map<string, DefinedNameModel[]>;
+
+function nameIndex(model: WorkbookModel): NameIndex {
+  const index: NameIndex = new Map();
+  for (const name of model.names ?? []) {
+    if (name.name.startsWith('_xlnm.')) continue;
+    const key = name.name.toLowerCase();
+    index.set(key, [...(index.get(key) ?? []), name]);
+  }
+  return index;
+}
+
+/**
+ * What a formula reads, for one the graph does not see through: the cells it
+ * names; every cell of each table it names, or stands in when `at` is
+ * given; and what each defined name it uses reads, in turn. Null when that
+ * cannot be told: a computed reference, a name that uses itself, a table's
+ * columns in a workbook whose tables are not known, an external workbook's
+ * cell.
+ */
+function formulaReads(
+  model: WorkbookModel,
+  sheet: string,
+  formula: string,
+  at: { r: number; c: number } | undefined,
+  names: NameIndex,
+  using: ReadonlySet<string> = new Set(),
+): Area[] | null {
+  // INDIRECT of a constant address reads that address
+  const resolved = formula.replace(
+    /\bINDIRECT\s*\(\s*"((?:[^"]|"")*)"\s*\)/gi,
+    (whole, inner: string) => {
+      const refs = scanRefs(inner);
+      return refs.length === 1 && refs[0].start === 0 && refs[0].end === inner.length
+        ? inner
+        : whole;
+    },
+  );
+  // what is in a string is not a reference: ADDRESS(2,3,3,TRUE,"[Book1]Sheet1") reads nothing
+  const bare = resolved.replace(QUOTED, '""');
+  if (COMPUTED_REFERENCE.test(bare)) return null;
+  const areas: Area[] = scanRefs(resolved).map((ref) => ({
+    sheet: (ref.sheet ?? sheet).toLowerCase(),
+    r1: ref.r1,
+    c1: ref.c1,
+    r2: ref.r2,
+    c2: ref.c2,
+  }));
+  const text = formula.replace(QUOTED, '').toLowerCase();
+  if (bare.includes('[')) {
+    if (!model.tables) return null;
+    let named = false;
+    for (const table of model.tables) {
+      const inside =
+        !!at &&
+        table.sheet.toLowerCase() === sheet.toLowerCase() &&
+        at.r >= table.r1 &&
+        at.r <= table.r2 &&
+        at.c >= table.c1 &&
+        at.c <= table.c2;
+      if (!inside && !text.includes(`${table.name.toLowerCase()}[`)) continue;
+      named = true;
+      areas.push({ ...table, sheet: table.sheet.toLowerCase() });
+    }
+    if (!named) return null;
+  }
+  if (!names.size) return areas;
+  for (const match of text.matchAll(IDENTIFIER)) {
+    const definitions = names.get(match[0]);
+    if (!definitions) continue;
+    if (using.has(match[0])) return null;
+    const inner = new Set([...using, match[0]]);
+    for (const definition of definitions) {
+      const scope = definition.scope ?? model.sheets[0]?.name ?? sheet;
+      const reads = formulaReads(model, scope, definition.formula, undefined, names, inner);
+      if (!reads) return null;
+      areas.push(...reads);
+    }
+  }
+  return areas;
+}
+
+/** The fed cells by sheet (lower-cased), as row and column. */
+function bySheet(fed: ReadonlySet<string>): Map<string, Array<[number, number]>> {
+  const out = new Map<string, Array<[number, number]>>();
+  for (const key of fed) {
+    const last = key.lastIndexOf('|');
+    const middle = key.lastIndexOf('|', last - 1);
+    const sheet = key.slice(0, middle);
+    let cells = out.get(sheet);
+    if (!cells) out.set(sheet, (cells = []));
+    cells.push([Number(key.slice(middle + 1, last)), Number(key.slice(last + 1))]);
+  }
+  return out;
+}
+
+const reaches = (area: Area, fed: Map<string, Array<[number, number]>>): boolean =>
+  (fed.get(area.sheet) ?? []).some(
+    ([r, c]) => r >= area.r1 && r <= area.r2 && c >= area.c1 && c <= area.c2,
+  );
+
+/**
+ * What the changed cells feed: through the engine's dependency graph; every
+ * formula with a computed reference (any change may feed it); and each formula
+ * the graph does not see through (a table's columns, an _xlfn. function, a
+ * defined name, an array) once a cell it reads is changed or fed, with what
+ * it feeds in turn, until nothing more is reached.
+ */
+function fedReaching(hf: HyperFormula, model: WorkbookModel, changed: Pos[]): Set<string> {
+  const names = nameIndex(model);
+  const nameSet = new Set(names.keys());
+  const always: Pos[] = [];
+  let waiting: Array<{ pos: Pos; reads: Area[] }> = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells)) {
+      const formula = cell.formula;
+      if (!formula) continue;
+      const blind =
+        cell.array ||
+        COMPUTED_REFERENCE.test(formula) ||
+        WRITTEN_REFERENCE.test(formula) ||
+        usesName(formula, nameSet);
+      if (!blind) continue;
+      const pos = { sheet: sheet.name, r: cell.r, c: cell.c };
+      const reads = formulaReads(model, sheet.name, formula, cell, names);
+      if (reads) waiting.push({ pos, reads });
+      else always.push(pos);
+    }
+  const fed = fedBy(hf, [...changed, ...always]);
+  for (let grew = true; grew && waiting.length;) {
+    grew = false;
+    const fedCells = bySheet(fed);
+    const still: typeof waiting = [];
+    for (const item of waiting) {
+      if (fed.has(positionKey(item.pos.sheet, item.pos.r, item.pos.c))) continue;
+      if (!item.reads.some((area) => reaches(area, fedCells))) {
+        still.push(item);
+        continue;
+      }
+      for (const key of fedBy(hf, [item.pos])) fed.add(key);
+      grew = true;
+    }
+    waiting = still;
+  }
+  return fed;
 }
 
 /** The formula cells `untraceable` finds, and the array formulas. */
@@ -922,6 +1101,34 @@ function asStored(computed: unknown): CellValue {
  * verdict, and today's rules. The instance is destroyed before the changed
  * model is built, so the two are never held at once.
  */
+/** Whether a formula calls a volatile function, itself or through the defined names it uses. */
+function volatileThroughNames(model: WorkbookModel): (formula: string) => boolean {
+  const names = nameIndex(model);
+  const volatileNames = new Set<string>();
+  if (names.size) {
+    // a name is volatile when its definition is, directly or through other names: to a fixed point
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const [key, definitions] of names) {
+        if (volatileNames.has(key)) continue;
+        if (definitions.some((definition) => callsVolatile(definition.formula))) {
+          volatileNames.add(key);
+          grew = true;
+        }
+      }
+    }
+  }
+  function callsVolatile(formula: string): boolean {
+    if (VOLATILE.test(formula)) return true;
+    if (!volatileNames.size) return false;
+    const text = formula.replace(QUOTED, '').toLowerCase();
+    for (const match of text.matchAll(IDENTIFIER)) if (volatileNames.has(match[0])) return true;
+    return false;
+  }
+  return callsVolatile;
+}
+
 function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefined {
   const original = calibration.model;
   if (!original.sheets.some((sheet) => Object.values(sheet.cells).some((cell) => cell.formula)))
@@ -934,11 +1141,12 @@ function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefin
   if (!starts.length) return undefined;
   const hf = buildEngine(original);
   try {
-    const cone = fedBy(hf, [...starts, ...untraceablePositions(original)]);
+    const cone = fedReaching(hf, original, starts);
     const volatile: Pos[] = [];
+    const isVolatile = volatileThroughNames(original);
     for (const sheet of original.sheets)
       for (const cell of Object.values(sheet.cells))
-        if (cell.formula && VOLATILE.test(cell.formula))
+        if (cell.formula && isVolatile(cell.formula))
           volatile.push({ sheet: sheet.name, r: cell.r, c: cell.c });
     const tainted = volatile.length ? fedBy(hf, volatile) : new Set<string>();
     const verdicts: Verdicts = { reproduced: new Set(), failed: new Set() };
@@ -996,7 +1204,7 @@ function fedBy(hf: HyperFormula, changed: Pos[]): Set<string> {
         if (ranges.has(key)) continue;
         ranges.add(key);
       } else {
-        // a defined name's own vertex: what uses the name is fed through untraceablePositions
+        // a defined name's own vertex: what uses the name is fed through what the name reads (fedReaching)
         if (dependent.sheet < 0) continue;
         const key = positionKey(
           hf.getSheetName(dependent.sheet) ?? '',
@@ -1029,6 +1237,9 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
     const calibration = options.calibration;
     // first, and alone: the unchanged version, calibrated
     const verdicts = calibration && given?.length ? calibrate(calibration, given) : undefined;
+    // what reading the file and calibrating left behind goes before the instance is built: the
+    // build is the peak, and how much garbage it found held made it vary by 140 MB from run to run
+    collectGarbage();
     hf = buildEngine(model);
     let changed = 0;
     const stale: Pos[] = [];
@@ -1046,7 +1257,7 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
     const isFed = (sheet: string, cell: CellModel): boolean => {
       if (!given) return true;
       if (!given.length) return false;
-      fed ??= fedBy(must(hf, 'the calculation engine'), [...given, ...untraceablePositions(model)]);
+      fed ??= fedReaching(must(hf, 'the calculation engine'), model, given);
       return fed.has(positionKey(sheet, cell.r, cell.c));
     };
     const engine = must(hf, 'the calculation engine');
@@ -1063,8 +1274,10 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
         if (!cell.formula || !isFed(sheet.name, cell)) continue;
         const verdict = verdictOf(sheet.name, cell);
         // the engine did not reproduce Excel's value from the unchanged inputs: it keeps Excel's
+        // with precision as displayed Excel rounds what each cell shows first: the engine does not
         if (
           verdict !== 'failed' &&
+          !model.precisionAsDisplayed &&
           !cannotCompute(valueOf(sheet, cell), cell, verdict === 'reproduced')
         )
           continue;

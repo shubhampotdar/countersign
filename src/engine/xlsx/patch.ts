@@ -72,7 +72,7 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
-import { valuesEqual } from './values';
+import { sameComputed, sameConstant, TYPED_DATE_FORMAT } from './values';
 import { escapeXml } from '../common/xml';
 import { unshiftedNotice, unshiftedReferences } from './ref-scan';
 import {
@@ -159,10 +159,14 @@ function planRefusal(plan: MergePlan, pkg: XlsxPackage): PatchRefusal | null {
  * into Main's style table.
  */
 class DraftStyles {
+  /** Main's style table added to for Main's own cells (a typed date's format), when there is no importer */
+  private own: StyleImporter | null = null;
+
   private constructor(
     readonly pkg: XlsxPackage | null,
     private readonly sameTable: boolean,
-    readonly importer: StyleImporter | null,
+    private readonly importer: StyleImporter | null,
+    private readonly mainStyles: string | null,
     private readonly maxDepth = 0,
   ) {}
 
@@ -171,19 +175,30 @@ class DraftStyles {
     branch: Buffer | Package | undefined,
     limits: Limits,
   ): Promise<DraftStyles> {
-    const pkg = branch ? await openPackage(branch, limits) : null;
-    if (!pkg) return new DraftStyles(null, false, null);
     const depth = limits.depth;
-    const mainStyles = await mainZip.file(STYLES_PART)?.async('nodebuffer');
+    const mainBytes = await mainZip.file(STYLES_PART)?.async('nodebuffer');
+    const mainStyles = mainBytes?.toString('utf8') ?? null;
+    const pkg = branch ? await openPackage(branch, limits) : null;
+    if (!pkg) return new DraftStyles(null, false, null, mainStyles, depth);
     const branchStyles = await pkg.zip.file(STYLES_PART)?.async('nodebuffer');
-    if (!mainStyles || !branchStyles) return new DraftStyles(pkg, false, null, depth);
-    if (mainStyles.equals(branchStyles)) return new DraftStyles(pkg, true, null, depth);
-    const importer = new StyleImporter(
-      mainStyles.toString('utf8'),
-      branchStyles.toString('utf8'),
-      limits.depth,
-    );
-    return new DraftStyles(pkg, false, importer, depth);
+    if (!mainBytes || !branchStyles) return new DraftStyles(pkg, false, null, mainStyles, depth);
+    if (mainBytes.equals(branchStyles)) return new DraftStyles(pkg, true, null, mainStyles, depth);
+    const importer = new StyleImporter(mainStyles ?? '', branchStyles.toString('utf8'), depth);
+    return new DraftStyles(pkg, false, importer, mainStyles, depth);
+  }
+
+  /** The style index for Main's style `s` with a number format of its own (a typed date's). */
+  withNumberFormat(s: string | undefined, formatCode: string): string | undefined {
+    if (!this.mainStyles) return undefined;
+    this.own ??=
+      this.importer ?? new StyleImporter(this.mainStyles, this.mainStyles, this.maxDepth);
+    return this.own.withNumberFormat(s, formatCode);
+  }
+
+  /** Main's styles.xml with what was added to it, or null when nothing was. */
+  changedXml(): string | null {
+    const changed = [this.importer, this.own].find((importer) => importer?.changed);
+    return changed ? changed.xml() : null;
   }
 
   /** The draft's cells of one sheet by key, when their styles can be copied at all. */
@@ -249,6 +264,19 @@ interface SheetPatch {
 interface WantedCell {
   cell: CellModel | undefined;
   styleAttr?: string;
+  /** a number format the cell's own style is given (a date typed into a cell without a date format) */
+  numFmt?: string;
+}
+
+/** The number format a rewritten cell needs that its style does not give it: a typed date's. */
+function typedDateFormat(
+  before: CellModel | undefined,
+  after: CellModel | undefined,
+): string | undefined {
+  if (after?.formula || after?.numFmt !== TYPED_DATE_FORMAT) return undefined;
+  if (before?.numFmt === TYPED_DATE_FORMAT) return undefined;
+  const value = after.value;
+  return value && typeof value === 'object' && 'date' in value ? TYPED_DATE_FORMAT : undefined;
 }
 
 type WantedCells = Map<number, Map<number, WantedCell>>;
@@ -288,7 +316,8 @@ function staleXml(
     cell.array
   )
     return undefined;
-  if (typeof main.value !== typeof cell.value || !valuesEqual(main.value, cell.value))
+  // both are formulas: their values compared as a formula's
+  if (typeof main.value !== typeof cell.value || !sameComputed(main.value, cell.value))
     return undefined;
   if (keep !== existing.attrText || existing.formulaText === null) return undefined;
   if (existing.formulaAttribute('t') !== undefined) return undefined;
@@ -301,9 +330,10 @@ function sameCellContent(before: CellModel | undefined, after: CellModel | undef
   const afterEmpty = isEmptyCell(after);
   if (beforeEmpty || afterEmpty || !before || !after) return beforeEmpty && afterEmpty;
   if ((before.formula ?? '') !== (after.formula ?? '')) return false;
-  if (typeof before.value !== typeof after.value)
-    return before.formula ? valuesEqual(before.value, after.value) : false;
-  return valuesEqual(before.value, after.value);
+  // the same formula: its value at Excel's digits; two constants: the same number only
+  if (before.formula) return sameComputed(before.value, after.value);
+  if (typeof before.value !== typeof after.value) return false;
+  return sameConstant(before.value, after.value);
 }
 
 function formatChanged(before: CellModel | undefined, after: CellModel | undefined): boolean {
@@ -332,7 +362,8 @@ function wantedCells(sheet: SheetPatch): WantedCells {
       if (draftCell) styleAttr = sheet.draftStyles.styleIndex(draftCell.attrText) ?? '0';
       else sheet.skippedStyles++;
     }
-    want(wanted, r, c, { cell: after, styleAttr });
+    const numFmt = draftFormat ? undefined : typedDateFormat(before, after);
+    want(wanted, r, c, { cell: after, styleAttr, ...(numFmt ? { numFmt } : {}) });
   }
   return wanted;
 }
@@ -402,13 +433,15 @@ function patchCells(sheet: SheetPatch): string | null | PatchRefusal {
       cells.set(cell.c, cell.raw);
       existingAt.set(cell.c, cell);
     }
-    for (const [c, { cell, styleAttr }] of wantedHere) {
+    for (const [c, { cell, styleAttr, numFmt }] of wantedHere) {
       const existing = existingAt.get(c);
       // the formula changed: dynamic-array metadata no longer applies, unless it is still the same array
       const still = arrays.has(cellKey(r, c));
       let keep = setAttribute(existing?.attrText ?? '', 'vm', null);
       if (!still) keep = setAttribute(keep, 'cm', null);
       if (styleAttr !== undefined) keep = setAttribute(keep, 's', styleAttr);
+      const dated = numFmt && sheet.draftStyles.withNumberFormat(styleIndexOf(keep), numFmt);
+      if (dated) keep = setAttribute(keep, 's', dated);
       cells.set(
         c,
         staleXml(toA1(r, c), cell, keep, existing, sheet.mainSheet.cells[cellKey(r, c)]) ??
@@ -646,7 +679,7 @@ function movedMainCells(sheet: SheetPatch): Map<string, string> | PatchRefusal {
       const expected = before.formula === undefined ? undefined : shift(before.formula);
       if (after.formula !== expected) continue;
       if (expected === undefined) {
-        if (typeof before.value === typeof after.value && valuesEqual(before.value, after.value))
+        if (typeof before.value === typeof after.value && sameConstant(before.value, after.value))
           kept.push({ cell, key, move, after });
         continue;
       }
@@ -759,7 +792,7 @@ const BEFORE_CALC_PR = [
 ];
 
 /** Ask Excel to recalculate on open (the cached values of untouched formulas may be stale). */
-function requestFullCalculation(workbookXml: string, maxDepth: number): string {
+export function requestFullCalculation(workbookXml: string, maxDepth: number): string {
   const part = new XmlText(workbookXml, ['workbook', 'calcPr', ...BEFORE_CALC_PR], maxDepth);
   const root = part.root();
   if (root?.name !== 'workbook') return workbookXml;
@@ -1058,8 +1091,9 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     }
   }
 
-  if (draftStyles.importer?.changed) {
-    zip.file(STYLES_PART, draftStyles.importer.xml());
+  const stylesXml = draftStyles.changedXml();
+  if (stylesXml !== null) {
+    zip.file(STYLES_PART, stylesXml);
     touched.push(STYLES_PART);
   }
 

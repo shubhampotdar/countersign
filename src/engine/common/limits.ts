@@ -80,12 +80,12 @@ const MB = 1024 * 1024;
 /** Safe for a small server: see `benchmarks/engine/RESULTS.md`. */
 export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   zipEntries: 10_000,
-  uncompressedBytes: 128 * MB,
+  uncompressedBytes: 80 * MB,
   partBytes: 64 * MB,
   themeBytes: 1 * MB,
   elements: 2_000_000,
   depth: 256,
-  text: 32_000_000,
+  text: 24_000_000,
   sheets: 500,
   cells: 500_000,
   rows: 1_048_576 + 524_288,

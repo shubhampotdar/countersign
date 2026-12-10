@@ -183,6 +183,22 @@ function readQuotedName(formula: string, pos: number): { name: string; close: nu
   return { name, close: i };
 }
 
+/**
+ * Where text in brackets opening at `pos` ends: a structured reference's
+ * column names (Sales[FY24], Sales[[#This Row],[FY24]], with ' escaping the
+ * next character) or an external workbook's number ([1]Sheet1!A5).
+ */
+function skipBrackets(formula: string, pos: number): number {
+  let depth = 0;
+  for (let i = pos; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === "'") i++;
+    else if (ch === '[') depth++;
+    else if (ch === ']' && --depth === 0) return i + 1;
+  }
+  return formula.length;
+}
+
 /** Find all cell/range references in a formula (formula text without leading '='). */
 export function scanRefs(formula: string): RefToken[] {
   const out: RefToken[] = [];
@@ -191,6 +207,11 @@ export function scanRefs(formula: string): RefToken[] {
     const ch = formula[i];
     if (ch === '"') {
       i = forward(skipString(formula, i), i, 'the formula scan');
+      continue;
+    }
+    if (ch === '[') {
+      // a column's name in brackets is never a cell, even FY24
+      i = forward(skipBrackets(formula, i), i, 'the formula scan');
       continue;
     }
     if (ch === '#') {

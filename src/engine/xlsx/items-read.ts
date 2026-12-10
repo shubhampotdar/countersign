@@ -81,6 +81,7 @@ function readWorkbookPart(
   states: Map<string, string | undefined>;
   date1904: boolean;
   recalcOnOpen: boolean;
+  precisionAsDisplayed: boolean;
 } {
   const part = new XmlText(
     xml,
@@ -123,7 +124,10 @@ function readWorkbookPart(
   const recalcOnOpen = /^(1|true)$/.test(
     (calculation && part.attribute(calculation, 'fullCalcOnLoad')) ?? '',
   );
-  return { names, states, date1904, recalcOnOpen };
+  const precisionAsDisplayed = /^(0|false)$/.test(
+    (calculation && part.attribute(calculation, 'fullPrecision')) ?? '',
+  );
+  return { names, states, date1904, recalcOnOpen, precisionAsDisplayed };
 }
 
 /** The `<dxf>` formats of the styles part, as written. */
@@ -462,10 +466,15 @@ export function addItems(
   const parts = workbookParts(pkg, limits);
   const workbookXml = parts ? pkg.text(parts.workbook) : undefined;
   if (!parts || !workbookXml) return;
-  const { names, states, date1904, recalcOnOpen } = readWorkbookPart(workbookXml, limits, text);
+  const { names, states, date1904, recalcOnOpen, precisionAsDisplayed } = readWorkbookPart(
+    workbookXml,
+    limits,
+    text,
+  );
   if (names.length) model.names = names;
   if (date1904) model.date1904 = true;
   if (recalcOnOpen) model.recalcOnOpen = true;
+  if (precisionAsDisplayed) model.precisionAsDisplayed = true;
   const formats = readFormats(pkg, parts.styles, limits);
   for (const sheet of model.sheets) addSheetItems(sheet, pkg, parts, states, formats, limits, text);
 }

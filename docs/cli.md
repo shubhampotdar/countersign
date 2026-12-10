@@ -44,8 +44,8 @@ Every file command uses the same four:
 `diff` follows `diff(1)` here, so `countersign diff a.xlsx b.xlsx && echo same` works in a script.
 Messages go to the error stream; results (the diff, the merge's summary, JSON) to standard output.
 
-Files are refused at the same limits as uploads ([limitations](limitations.md#how-big-a-file-can-be)),
-and before they are read when they are larger than 128 MB.
+Files are refused at the same limits as uploads ([limitations](limitations.md#9-files-the-engine-refuses)),
+and before they are read when they are larger than 80 MB.
 
 ## diff
 
@@ -161,7 +161,9 @@ Inserting or deleting columns on “Data” cannot be merged by Countersign yet.
 With `--json` the advice is the outcome's `wayThrough`, apart from `residue`.
 
 The output file is written whole or not at all: it is written beside `--out` and renamed over it,
-so a merge that fails part-way leaves whatever was there. See [limitations](limitations.md) for what
+so a merge that fails part-way leaves whatever was there. A file already at `--out` keeps its
+permissions (a file only its owner may read stays so), and one you may not write is refused, exit 3,
+rather than replaced. See [limitations](limitations.md) for what
 the writers keep.
 
 On success it prints one line, for example `Merged main.xlsx: 4 changes from main, 2 from the
