@@ -1,0 +1,289 @@
+{
+  "source": {
+    "repository": "https://github.com/apache/poi",
+    "commit": "0d74b63842846bab98681fba664a9153bdd288ae",
+    "licence": "Apache-2.0"
+  },
+  "files": [
+    {
+      "file": "docx/bug56075-changeTracking_on.docx",
+      "from": "test-data/document/bug56075-changeTracking_on.docx",
+      "bytes": 12606,
+      "sha256": "9c837e12aaf3deac10ac20ac1bc08dc6bebdec14b553698063742b9bc12f8920",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "14.0000"
+    },
+    {
+      "file": "docx/ComplexNumberedLists.docx",
+      "from": "test-data/document/ComplexNumberedLists.docx",
+      "bytes": 14458,
+      "sha256": "297a085a7d433af2eeee7661e8db21539452cb585096484774a1e9f5f258b0b6",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "14.0000"
+    },
+    {
+      "file": "docx/delins.docx",
+      "from": "test-data/document/delins.docx",
+      "bytes": 17720,
+      "sha256": "7ecad102602586be7f1371f117fc567ea47f3ed0ca703b353e003002f1ff8d3f",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/FieldCodes.docx",
+      "from": "test-data/document/FieldCodes.docx",
+      "bytes": 17034,
+      "sha256": "9247f85ab90b15f11d0cf14d0070fdcb5cdf47c65d6bc77cc32cb7ee682aad24",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "14.0000"
+    },
+    {
+      "file": "docx/footnotes.docx",
+      "from": "test-data/document/footnotes.docx",
+      "bytes": 12823,
+      "sha256": "9070094b27ff5201477f4de4b2c027730c66cb889106a1609c5adeed207a59c1",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/HeaderFooterUnicode.docx",
+      "from": "test-data/document/HeaderFooterUnicode.docx",
+      "bytes": 15079,
+      "sha256": "ec439ac0643294e1e2961b381983304e044444f3a8f0dc465a98adf9ebee0e67",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/heading123.docx",
+      "from": "test-data/document/heading123.docx",
+      "bytes": 74810,
+      "sha256": "dac67500b907811030ab2bdd5b1c65cda97a15651d6ec0d33592ef70d34a5550",
+      "savedBy": "Microsoft Macintosh Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/IllustrativeCases.docx",
+      "from": "test-data/document/IllustrativeCases.docx",
+      "bytes": 22858,
+      "sha256": "4c2407d338f02a6ae107eac0b3e925ffb3d37921942ebe88db8660dea0891a00",
+      "savedBy": "Microsoft Office Outlook",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/PageSpecificHeadFoot.docx",
+      "from": "test-data/document/PageSpecificHeadFoot.docx",
+      "bytes": 22994,
+      "sha256": "90bb8251b18c9f94e0b8fb91192413922a09dbe418a4a210116221054378eaad",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/rtl.docx",
+      "from": "test-data/document/rtl.docx",
+      "bytes": 6838,
+      "sha256": "d159b6ac6734f14a9ecf8e97ca5029bdcddbfae2d33ba0128aa774924e0b190d",
+      "savedBy": "LibreOffice",
+      "appVersion": "15.0000"
+    },
+    {
+      "file": "docx/SampleDoc.docx",
+      "from": "test-data/document/SampleDoc.docx",
+      "bytes": 11611,
+      "sha256": "ea2c517bd7be4628887eb97f630334b93b894f4522d2c0adae263e602d76df92",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/testComment.docx",
+      "from": "test-data/document/testComment.docx",
+      "bytes": 65298,
+      "sha256": "06b63b13f0b78a7179151af52c2282557c1ed204899feee9fcef4ca575344f97",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "16.0000"
+    },
+    {
+      "file": "docx/TestDocument.docx",
+      "from": "test-data/document/TestDocument.docx",
+      "bytes": 10861,
+      "sha256": "527a906b3cc31d0a72a47290a6c8a53854a89a31178a60fa3cb314d70b57a413",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/TestTableCellAlign.docx",
+      "from": "test-data/document/TestTableCellAlign.docx",
+      "bytes": 11712,
+      "sha256": "2968d4a5d5de21dce1cbeae3235e545cdf4bfd7ae508fe0eed3a9b032773ce17",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "15.0000"
+    },
+    {
+      "file": "docx/VariousPictures.docx",
+      "from": "test-data/document/VariousPictures.docx",
+      "bytes": 103677,
+      "sha256": "c1eecbca7de9f99e21c677e1d5b045eaa1d5a442eff4c82f0cbe9af93726a070",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "docx/WordWithAttachments.docx",
+      "from": "test-data/document/WordWithAttachments.docx",
+      "bytes": 144959,
+      "sha256": "90352263823e6d3d39a4ec88212134b74bcb0f86b603bc3b51d712a3ec3df9f2",
+      "savedBy": "Microsoft Office Word",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/54084 - Greek - beyond BMP.xlsx",
+      "from": "test-data/spreadsheet/54084 - Greek - beyond BMP.xlsx",
+      "bytes": 8356,
+      "sha256": "ba91f677a35478dcdb5452a9ec65235ea506d352f74d624f8c96bfb319cd83b0",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/comments.xlsx",
+      "from": "test-data/spreadsheet/comments.xlsx",
+      "bytes": 10046,
+      "sha256": "6c0b2e28e42d80115d88ac70bf5a610a61bc325d5886a6689ddeee34eefe7a2d",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/DataValidations-49244.xlsx",
+      "from": "test-data/spreadsheet/DataValidations-49244.xlsx",
+      "bytes": 10705,
+      "sha256": "8066b12c878d74aa35b55b22dc9daba9a56e91332a35cf96c4fc0f6af6bd3bd1",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/DateFormatTests.xlsx",
+      "from": "test-data/spreadsheet/DateFormatTests.xlsx",
+      "bytes": 12394,
+      "sha256": "16445dc0deba00671ee4315015a970d415ce9886da59c974532d946e99276c66",
+      "savedBy": "Microsoft Macintosh Excel",
+      "appVersion": "16.0300"
+    },
+    {
+      "file": "xlsx/ExcelPivotTableSample.xlsx",
+      "from": "test-data/spreadsheet/ExcelPivotTableSample.xlsx",
+      "bytes": 19460,
+      "sha256": "f0ef1d61c9f3d8b27b18a876b8e24676314c6450ed64a725a7bfaa603fdd67e3",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "16.0300"
+    },
+    {
+      "file": "xlsx/Formatting.xlsx",
+      "from": "test-data/spreadsheet/Formatting.xlsx",
+      "bytes": 8847,
+      "sha256": "5a0aa7c36c53b22cd26e3eeb2ee49bf16f7e4101aafa8b1503a0778f4010ddbc",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/FormulaEvalTestData_Copy.xlsx",
+      "from": "test-data/spreadsheet/FormulaEvalTestData_Copy.xlsx",
+      "bytes": 65011,
+      "sha256": "01b21647d53501e8ec10f4eb522945d41ea3c8d1fdd57f8b0142ec34884c33eb",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "15.0300"
+    },
+    {
+      "file": "xlsx/NewStyleConditionalFormattings.xlsx",
+      "from": "test-data/spreadsheet/NewStyleConditionalFormattings.xlsx",
+      "bytes": 13378,
+      "sha256": "1e97af3b87636bd0a759c25439a21b928c2ff3b9a3c57ca49ae24cb1ccdb7e2f",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "14.0300"
+    },
+    {
+      "file": "xlsx/right-to-left.xlsx",
+      "from": "test-data/spreadsheet/right-to-left.xlsx",
+      "bytes": 14478,
+      "sha256": "419ef388b20501009a8c546f20ca0371abac168389b556ba47c52f48f0e7f3b0",
+      "savedBy": "Microsoft Excel Online",
+      "appVersion": "16.0300"
+    },
+    {
+      "file": "xlsx/SampleSS.strict.xlsx",
+      "from": "test-data/spreadsheet/SampleSS.strict.xlsx",
+      "bytes": 10006,
+      "sha256": "cbfff2096b33055de1686ae99ff649f78f3cc97d7271c242840be6b40837f6e6",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "15.0300"
+    },
+    {
+      "file": "xlsx/SampleSS.xlsx",
+      "from": "test-data/spreadsheet/SampleSS.xlsx",
+      "bytes": 9112,
+      "sha256": "44f1b6ef310c370d4902ee3452e6174da25a67bdb09f47850d51b3287cb3db71",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/shared_formulas.xlsx",
+      "from": "test-data/spreadsheet/shared_formulas.xlsx",
+      "bytes": 10137,
+      "sha256": "31612d513b5ea5aaa69764779f87ac52588687770f3ccbf4b420ec21bc70561f",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/simple-monthly-budget.xlsx",
+      "from": "test-data/spreadsheet/simple-monthly-budget.xlsx",
+      "bytes": 18700,
+      "sha256": "cae00c6894b95743017aeded4186f15a12c2d8382d71760029df490d58197db6",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "16.0300"
+    },
+    {
+      "file": "xlsx/StructuredReferences.xlsx",
+      "from": "test-data/spreadsheet/StructuredReferences.xlsx",
+      "bytes": 10459,
+      "sha256": "a746e336176f8157c50a0a3b017c4633b7b1d546bd1b8af0f8165a48d1bacc56",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "16.0300"
+    },
+    {
+      "file": "xlsx/Tables.xlsx",
+      "from": "test-data/spreadsheet/Tables.xlsx",
+      "bytes": 54387,
+      "sha256": "3402bd6406a6ef32c3b88c45decb820f0ca797a8d971007f869b5ad3743bcbc8",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/WithDrawing.xlsx",
+      "from": "test-data/spreadsheet/WithDrawing.xlsx",
+      "bytes": 101696,
+      "sha256": "97b1ab359d6aecbe37864f30c85106e386f0a19bea8f290103927362a2701066",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/WithThreeCharts.xlsx",
+      "from": "test-data/spreadsheet/WithThreeCharts.xlsx",
+      "bytes": 13841,
+      "sha256": "629b69bd250d9b4e173eb2088eb80b656b7748b0287cd7b0df0c2dc22c6af7b0",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/WithVariousData.xlsx",
+      "from": "test-data/spreadsheet/WithVariousData.xlsx",
+      "bytes": 10603,
+      "sha256": "1440a832bb810c09687d3498b841782964b0b697e9242428fed1072ab22d078a",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/xlookup.xlsx",
+      "from": "test-data/spreadsheet/xlookup.xlsx",
+      "bytes": 12031,
+      "sha256": "4d8fd3db6469df14f280964b3a447e0be027eda0e2195ca62693e92d8d353910",
+      "savedBy": "Microsoft Excel Online",
+      "appVersion": "16.0300"
+    }
+  ]
+}
