@@ -288,6 +288,34 @@ export function danglingReferenceConflict(ref: DanglingReference): MergeConflict
   };
 }
 
+/**
+ * A formula one side added or edited uses a defined name the other side
+ * deleted (#NAME?), or a table it removed (#REF!), so it would break.
+ * Decisions: 'accept', 'clear' or a typed value, as for a dangling reference.
+ */
+export function deletedNameConflict(
+  ref: DanglingReference & { name: string; table?: boolean },
+): MergeConflict {
+  const { side, source } = ref;
+  const what = !ref.table ? 'the name' : ref.name.includes('[') ? 'the table column' : 'the table';
+  const error = ref.table ? '#REF!' : '#NAME?';
+  const version = describeCell(source, toA1(source.r, source.c));
+  return {
+    id: `name|${side}|${ref.sourceSheetName}|${source.r}|${source.c}`,
+    kind: 'cell',
+    sheet: ref.sheetName,
+    location: toA1(ref.r, ref.c),
+    label: ref.label,
+    description: `${sideSubject(side)} has a formula here that uses ${what} “${ref.name}”, which the other side deleted, so it would break (${error}).`,
+    ...(side === 'main' ? { main: version } : { branch: version }),
+    options: [
+      { key: 'accept', label: `Keep it as merged (${error})` },
+      { key: 'clear', label: 'Clear the cell' },
+    ],
+    allowCustom: true,
+  };
+}
+
 export interface LineReplace {
   axis: Axis;
   /** the merged sheet's name */

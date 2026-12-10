@@ -14,6 +14,10 @@
  *   XFD1048576 holds 17 billion positions, nearly all empty. Aligning rows
  *   and columns draws on one work budget per comparison; past it some are
  *   paired by position, and the diff says so in `notices`.
+ * - The counts and the summary are derived from what the diff lists, never
+ *   counted apart from it; what the model holds and no list has an item for
+ *   is named in `alsoDifferent`, so a diff is "No changes" only for two
+ *   workbooks equal in everything the model holds (review 9, item 12).
  */
 import { AlignBudget, type AlignPair } from '../common/align';
 import { must } from '../common/must';
@@ -21,6 +25,7 @@ import { plural } from '../common/text';
 import type { WorkbookItemChanges } from '../items';
 import { quoteSheetName, toA1 } from './a1';
 import { notRecalculatedNotice, staleCells } from './recalc';
+import { alsoDifferent } from './also-different';
 import { diffItems, summarizeItems } from './items-diff';
 import {
   alignSheets,
@@ -40,7 +45,8 @@ import {
 import { AxisMap, type SheetTransform } from './formula';
 import { cellLabel, colLabel, rowLabel } from './labels';
 import { groupRuns, type ChangeRun } from './runs';
-import { getCell, linesOf, type SheetModel, type WorkbookModel } from './types';
+import { getCell, linesOf, type CellModel, type SheetModel, type WorkbookModel } from './types';
+import { sameComputed } from './values';
 
 export interface AxisEntry {
   old: number | null;
@@ -93,8 +99,26 @@ export interface WorkbookDiff extends Partial<WorkbookItemChanges> {
     sheetsRemoved: number;
     sheetsRenamed: number;
     sheetsChanged: number;
+    /**
+     * The number of entries the comparison lists, the one count of changes
+     * (review 9, item 12; the server takes it rather than adding up the others):
+     * 0 exactly when the comparison lists nothing and its summary is "No changes".
+     * Always set by the engine; optional only so that diffs built by hand still type.
+     *
+     * Counted: a sheet added, removed or renamed is one; every cell change, recalculated
+     * values included (the summary names them), one each; every row or column
+     * inserted or deleted, one each; every item of every item list (tables
+     * included), one each; every phrase of alsoDifferent, one each
+     */
+    changes?: number;
   };
   summary: string;
+  /**
+   * What the later version holds otherwise than the earlier and no list
+   * above has an item for, one phrase each ("column widths on Sales");
+   * absent when there is nothing (also-different.ts)
+   */
+  alsoDifferent?: string[];
   /**
    * What the diff simplified because the work it would take was over budget,
    * one plain sentence each; absent when nothing was.
@@ -212,6 +236,7 @@ export function diffWorkbooks(
   const volatile = volatileIn(b);
   const sheets: SheetDiff[] = [];
   let coarseSheets = 0;
+  const residue = new Set<string>();
   for (const pair of ctx.match.pairs) {
     if (pair.a === null) sheets.push(addedSheet(b.sheets[pair.b], pair.b));
     else if (pair.b === null) sheets.push(removedSheet(a.sheets[pair.a], pair.a));
@@ -219,13 +244,22 @@ export function diffWorkbooks(
       const alignment = must(ctx.alignments.get(pair.a), 'every matched sheet has an alignment');
       if (alignment.coarse) coarseSheets++;
       sheets.push(
-        diffSheet(a.sheets[pair.a], b.sheets[pair.b], alignment, lookup, pair.a, pair.b, volatile),
+        diffSheet(
+          a.sheets[pair.a],
+          b.sheets[pair.b],
+          alignment,
+          lookup,
+          pair.a,
+          pair.b,
+          volatile,
+          residue,
+        ),
       );
     }
   }
   sheets.sort((x, y) => sortPosition(x) - sortPosition(y));
 
-  const counts = {
+  const counts: WorkbookDiff['counts'] = {
     ...emptyCounts(),
     sheetsAdded: 0,
     sheetsRemoved: 0,
@@ -240,10 +274,17 @@ export function diffWorkbooks(
     addCounts(counts, sheet.counts);
   }
   const items = diffItems(a, b, lookup);
-  const summary = [summarize(counts), summarizeItems(items)]
+  const others = [...residue, ...alsoDifferent(a, b, ctx)];
+  const summary = [
+    summarize(counts),
+    summarizeItems(items),
+    others.length ? `also different: ${others.join('; ')}` : undefined,
+  ]
     .filter((part) => part !== undefined && part !== 'No changes')
     .join('; ');
   const diff: WorkbookDiff = { sheets, counts, summary: summary || 'No changes', ...items };
+  if (others.length) diff.alsoDifferent = others;
+  counts.changes = workbookEntries(diff, items);
   if (coarseSheets) diff.notices = [coarseNotice(coarseSheets)];
   // formulas of the later version that may be out of date (recalc.ts): never shown as current
   const stale = staleCells(b);
@@ -300,41 +341,65 @@ function axisEntry(pair: AlignPair): AxisEntry {
   return { old: pair.a + 1, new: pair.b + 1, status: 'same' };
 }
 
-/** Inserted and deleted rows and columns that hold something (empty ones are not worth listing). */
+/**
+ * Inserted and deleted rows and columns, empty ones too (review 9, item
+ * 12): an empty column inserted moves every cell and table after it. Only
+ * one that holds something has a label.
+ */
 function structuralChanges(
   sheetA: SheetModel,
   sheetB: SheetModel,
   alignment: SheetAlignment,
-  counts: DiffCounts,
 ): StructuralChange[] {
   const structural: StructuralChange[] = [];
   const linesA = linesOf(sheetA);
   const linesB = linesOf(sheetB);
+  const labelled = (change: StructuralChange, label: string | undefined): StructuralChange =>
+    label === undefined ? change : { ...change, label };
   for (const pair of alignment.rows) {
-    if (pair.a === null && linesB.rows.has(pair.b + 1)) {
-      counts.rowsInserted++;
+    if (pair.a === null) {
       const index = pair.b + 1;
-      structural.push({ kind: 'row-inserted', index, label: rowLabel(sheetB, index) });
-    } else if (pair.b === null && linesA.rows.has(pair.a + 1)) {
-      counts.rowsDeleted++;
+      const label = linesB.rows.has(index) ? rowLabel(sheetB, index) : undefined;
+      structural.push(labelled({ kind: 'row-inserted', index }, label));
+    } else if (pair.b === null) {
       const index = pair.a + 1;
-      structural.push({ kind: 'row-deleted', index, label: rowLabel(sheetA, index) });
+      const label = linesA.rows.has(index) ? rowLabel(sheetA, index) : undefined;
+      structural.push(labelled({ kind: 'row-deleted', index }, label));
     }
   }
   for (const pair of alignment.cols) {
-    if (pair.a === null && linesB.cols.has(pair.b + 1)) {
-      counts.colsInserted++;
+    if (pair.a === null) {
       const index = pair.b + 1;
-      const label = colLabel(sheetB, index, sheetB.rowCount + 1);
-      structural.push({ kind: 'col-inserted', index, label });
-    } else if (pair.b === null && linesA.cols.has(pair.a + 1)) {
-      counts.colsDeleted++;
+      const label = linesB.cols.has(index)
+        ? colLabel(sheetB, index, sheetB.rowCount + 1)
+        : undefined;
+      structural.push(labelled({ kind: 'col-inserted', index }, label));
+    } else if (pair.b === null) {
       const index = pair.a + 1;
-      const label = colLabel(sheetA, index, sheetA.rowCount + 1);
-      structural.push({ kind: 'col-deleted', index, label });
+      const label = linesA.cols.has(index)
+        ? colLabel(sheetA, index, sheetA.rowCount + 1)
+        : undefined;
+      structural.push(labelled({ kind: 'col-deleted', index }, label));
     }
   }
   return structural;
+}
+
+/** A sheet's counts, from what its diff lists. */
+function sheetCountsOf(changes: CellChange[], structural: StructuralChange[]): DiffCounts {
+  const counts = emptyCounts();
+  for (const change of changes) {
+    counts[change.type]++;
+    if (change.hardcoded) counts.hardcoded++;
+  }
+  const field = {
+    'row-inserted': 'rowsInserted',
+    'row-deleted': 'rowsDeleted',
+    'col-inserted': 'colsInserted',
+    'col-deleted': 'colsDeleted',
+  } as const;
+  for (const line of structural) counts[field[line.kind]]++;
+  return counts;
 }
 
 function diffSheet(
@@ -345,9 +410,10 @@ function diffSheet(
   indexA: number,
   indexB: number,
   volatile: (formula: string) => boolean,
+  /** what differs at paired cells that no change says, one phrase each (also-different.ts) */
+  residue: Set<string>,
 ): SheetDiff {
-  const counts = emptyCounts();
-  const structural = structuralChanges(sheetA, sheetB, alignment, counts);
+  const structural = structuralChanges(sheetA, sheetB, alignment);
   const changes: CellChange[] = [];
   const rows = positionMaps(alignment.rows, sheetA.rowCount, sheetB.rowCount);
   const cols = positionMaps(alignment.cols, sheetA.colCount, sheetB.colCount);
@@ -355,9 +421,10 @@ function diffSheet(
     const before = getCell(sheetA, oldR, oldC);
     const after = getCell(sheetB, newR, newC);
     const classification = classify(before, after, sheetA.name, lookup, volatile);
-    if (!classification) return;
-    counts[classification.type]++;
-    if (classification.hardcoded) counts.hardcoded++;
+    if (!classification) {
+      residueAt(before, after, sheetB.name, volatile, residue);
+      return;
+    }
     const formatToo =
       classification.type !== 'format' &&
       before !== undefined &&
@@ -407,8 +474,31 @@ function diffSheet(
     changes,
     runs: groupRuns(changes, sheetB),
     structural,
-    counts,
+    counts: sheetCountsOf(changes, structural),
   };
+}
+
+/** What two paired cells the comparison calls the same still differ in, if anything. */
+function residueAt(
+  before: CellModel | undefined,
+  after: CellModel | undefined,
+  sheet: string,
+  volatile: (formula: string) => boolean,
+  residue: Set<string>,
+): void {
+  if (!before || !after) return;
+  if (
+    Boolean(before.array) !== Boolean(after.array) ||
+    (before.spill ?? '') !== (after.spill ?? '')
+  )
+    residue.add(`array formulas on ${sheet}`);
+  if (
+    before.formula &&
+    after.formula &&
+    volatile(after.formula) &&
+    !sameComputed(before.value, after.value)
+  )
+    residue.add(`values of formulas recalculated every time (NOW, RAND and the like) on ${sheet}`);
 }
 
 /** " (all replaced by typed numbers)" and the like, after the formula count. */
@@ -419,6 +509,18 @@ function hardcodedNote(counts: DiffCounts): string {
   else if (counts.hardcoded === 1) which = 'replaced';
   else which = 'all replaced';
   return ` (${which} by typed numbers)`;
+}
+
+/** The number of entries `diff` lists (WorkbookDiff.counts.changes). */
+function workbookEntries(diff: WorkbookDiff, items: WorkbookItemChanges): number {
+  let entries = diff.alsoDifferent?.length ?? 0;
+  for (const sheet of diff.sheets) {
+    if (sheet.status === 'added' || sheet.status === 'removed' || sheet.status === 'renamed')
+      entries++;
+    entries += sheet.changes.length + sheet.structural.length;
+  }
+  for (const list of Object.values(items)) entries += list.length;
+  return entries;
 }
 
 /** One line for a change list header, e.g. "3 cells changed on 1 sheet: 3 recalculated; 1 row inserted". */

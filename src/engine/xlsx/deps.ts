@@ -9,10 +9,16 @@
  * return nothing without looking, and `traceNotice(model)` says why.
  */
 import { MAX_COL, MAX_ROW, toA1 } from './a1';
-import { formulaAtKey, sheetsByName, traceNotice, tracesBeyondBudget, usedExtent } from './formula';
-import { FormulaReader } from './reads';
+import { sheetsByName, traceNotice, tracesBeyondBudget, usedExtent } from './formula';
+import { FedIndex, FormulaReader, reach, type Area } from './reads';
 import { rowLabel } from './labels';
-import { positionKey, type Pos, type SheetModel, type WorkbookModel } from './types';
+import {
+  positionKey,
+  type CellModel,
+  type Pos,
+  type SheetModel,
+  type WorkbookModel,
+} from './types';
 
 /**
  * Follows what a formula reads (reads.ts, the one reading of a formula): its
@@ -33,8 +39,10 @@ export function referencedKeys(
       const sheet = sheets.get(area.sheet);
       if (!sheet) continue;
       const extent = usedExtent(sheet);
-      const r2 = area.r2 === MAX_ROW ? Math.min(area.r2, extent.rowCount) : area.r2;
-      const c2 = area.c2 === MAX_COL ? Math.min(area.c2, extent.colCount) : area.c2;
+      // past the used size of its sheet a range holds no formula and nothing a side changed:
+      // cut there, a whole column or row and a range written out alike
+      const r2 = Math.min(area.r2, extent.rowCount, MAX_ROW);
+      const c2 = Math.min(area.c2, extent.colCount, MAX_COL);
       const prefix = `${area.sheet}|`;
       for (let r = area.r1; r <= r2; r++) {
         const row = `${prefix}${r}|`;
@@ -122,70 +130,99 @@ function describe(model: WorkbookModel, side: Side, pos: Pos): Interaction['from
   };
 }
 
+/** A workbook's formula cells, by `positionKey`, and an index to find those an area holds. */
+interface Formulas {
+  at: Map<string, { sheet: string; cell: CellModel & { formula: string } }>;
+  index: FedIndex;
+}
+
+function formulasOf(model: WorkbookModel): Formulas {
+  const at: Formulas['at'] = new Map();
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells))
+      if (cell.formula)
+        at.set(positionKey(sheet.name, cell.r, cell.c), {
+          sheet: sheet.name,
+          cell: { ...cell, formula: cell.formula },
+        });
+  return { at, index: new FedIndex(at.keys()) };
+}
+
 /**
- * The keys of every cell from which a formula path of one step or more
- * leads to one of `targets`: the cells upstream of them, the targets
- * themselves only when they feed one another. One pass, following each
- * formula’s references once.
+ * The areas read by the targets' formulas and by every formula in those
+ * areas, to a fixed point: a cell in one of them feeds a target through
+ * one formula or more. The formulas an area holds are found from an index
+ * of the formula cells; no area is expanded into its cells. A formula whose
+ * reads cannot be told is not followed.
  */
-function strictlyUpstream(model: WorkbookModel, targets: Pos[]): Set<string> {
-  const sheets = sheetsByName(model);
-  const references = referencedKeys(model, sheets);
-  const seen = new Set<string>();
-  const stack: string[] = [];
-  const visit = (key: string): void => {
-    if (seen.has(key)) return;
-    seen.add(key);
-    stack.push(key);
-  };
-  const expand = (key: string): void => {
-    const at = formulaAtKey(sheets, key);
-    if (at) references(at.formula, at.sheet, visit);
-  };
-  for (const target of targets) expand(posKey(target));
-  for (let current = stack.pop(); current !== undefined; current = stack.pop()) expand(current);
-  return seen;
+function upstreamAreas(reader: FormulaReader, formulas: Formulas, targets: Pos[]): Area[] {
+  const areas = new Map<string, Area>();
+  const seen = new Set(targets.map((target) => posKey(target)));
+  const stack = [...seen];
+  for (let key = stack.pop(); key !== undefined; key = stack.pop()) {
+    const at = formulas.at.get(key);
+    const reading = at ? reader.read(at.sheet, at.cell.formula, at.cell) : null;
+    for (const area of reading?.areas ?? []) {
+      const id = `${area.sheet}|${area.r1}|${area.c1}|${area.r2}|${area.c2}`;
+      if (areas.has(id)) continue;
+      areas.set(id, area);
+      formulas.index.each(area, (inner) => {
+        if (seen.has(inner)) return;
+        seen.add(inner);
+        stack.push(inner);
+      });
+    }
+  }
+  return [...areas.values()];
 }
 
 /**
  * Pairs (index into `starts`, index into `targets`) where the first feeds
  * the second, at most `limit`, ordered by start and then by target. One
  * pass backwards from all the targets finds the starts that feed any of
- * them; only those are followed forwards, each yielding a pair, so at most
- * `limit` are. The work is a few passes over the formulas’ references,
- * never one per changed cell.
+ * them, testing the starts against the areas read (no range is expanded
+ * into its cells: the ninth review found the cells of whole columns read by
+ * a few thousand formulas cost more than the formula budget); only those
+ * are followed forwards, each yielding a pair, so at most `limit` are.
  */
 function feedingPairs(
   model: WorkbookModel,
-  deps: Map<string, string[]>,
+  reader: FormulaReader,
+  formulas: Formulas,
   starts: Pos[],
   targets: Pos[],
   limit: number,
 ): Array<[number, number]> {
   const pairs: Array<[number, number]> = [];
   if (limit <= 0 || !starts.length || !targets.length) return pairs;
-  const feeding = strictlyUpstream(model, targets);
+  const startIndex = new FedIndex(starts.map((start) => posKey(start)));
+  const feeding = new Set<string>();
+  for (const area of upstreamAreas(reader, formulas, targets))
+    startIndex.each(area, (key) => feeding.add(key));
   for (let i = 0; i < starts.length && pairs.length < limit; i++) {
-    if (!feeding.has(posKey(starts[i]))) continue;
-    const reach = cone(deps, [starts[i]]);
-    for (let j = 0; j < targets.length && pairs.length < limit; j++)
-      if (reach.has(posKey(targets[j]))) pairs.push([i, j]);
+    const from = posKey(starts[i]);
+    if (!feeding.has(from)) continue;
+    const fed = reach(model, [starts[i]], undefined, reader);
+    for (let j = 0; j < targets.length && pairs.length < limit; j++) {
+      const to = posKey(targets[j]);
+      if (to !== from && fed.has(to)) pairs.push([i, j]);
+    }
   }
   return pairs;
 }
 
 /**
  * Changes on one side that feed, through formulas, a cell the other side
- * changed. Empty, without looking, when the workbook is beyond the formula
- * budget (`traceNotice(model)` then says so).
+ * changed. Found from the areas formulas read, without expanding them, so
+ * the formula budget does not stop it.
  */
 export function findInteractions(
   model: WorkbookModel,
   changed: { main: Pos[]; branch: Pos[] },
   limit = MAX_INTERACTIONS,
 ): Interaction[] {
-  if (tracesBeyondBudget(model)) return [];
-  const deps = dependents(model);
+  const reader = new FormulaReader(model);
+  const formulas = formulasOf(model);
   const out: Interaction[] = [];
   const directions: Array<[Side, Side]> = [
     ['main', 'branch'],
@@ -194,7 +231,7 @@ export function findInteractions(
   for (const [side, other] of directions) {
     const starts = changed[side];
     const targets = changed[other];
-    for (const [i, j] of feedingPairs(model, deps, starts, targets, limit - out.length))
+    for (const [i, j] of feedingPairs(model, reader, formulas, starts, targets, limit - out.length))
       out.push({ from: describe(model, side, starts[i]), to: describe(model, other, targets[j]) });
     if (out.length >= limit) return out;
   }

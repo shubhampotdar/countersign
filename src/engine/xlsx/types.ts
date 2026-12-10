@@ -114,6 +114,12 @@ export interface WorkbookModel {
    * file: what a formula naming a table's columns reads (recalc.ts)
    */
   tables?: TableRange[];
+  /**
+   * the cells the file writes, empty ones with only a format included, when
+   * more than the model holds: the merge budget counts them (mergeSize), as
+   * the reader holds each (review 9, item 10)
+   */
+  writtenCells?: number;
   /** with `faults`: the change the merge cannot carry yet, and what to do instead (common/written-faults.ts, cannotMergeYet); the self-check's first line */
   wayThrough?: string;
 }
@@ -212,6 +218,9 @@ export interface TableRange {
   c2: number;
   /** each column’s name, from the first column: what Sales[Amt] reads (reads.ts) */
   columns?: string[];
+  /** the table's id and each column's, in the order of `columns`: Excel keeps them through a rename (renames.ts) */
+  id?: string;
+  columnIds?: string[];
   /** rows of headers at the top (0 or 1) and of totals at the bottom (0 or 1) */
   headerRows?: number;
   totalsRows?: number;

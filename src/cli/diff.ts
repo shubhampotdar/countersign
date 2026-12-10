@@ -59,6 +59,9 @@ function isWorkbookDiff(diff: AnyDiff): diff is WorkbookDiff {
 
 /** Whether a diff found anything at all. */
 export function hasChanges(diff: AnyDiff): boolean {
+  // the engine's one count of what the comparison lists
+  if (diff.counts.changes !== undefined) return diff.counts.changes > 0;
+  // a diff built by hand
   const items = Object.entries(diff).some(
     ([key, value]) =>
       !['sheets', 'blocks', 'counts', 'summary', 'notices', 'notRecalculated'].includes(key) &&

@@ -23,7 +23,7 @@ import {
   type SheetDiff,
   type WorkbookDiff,
 } from './diff';
-import { canonicalFormula, transformFormula, type SheetTransform } from './formula';
+import { onlyMoved, type SheetTransform } from './formula';
 import { rowLabel } from './labels';
 import {
   cellKey,
@@ -38,6 +38,7 @@ import { formatValue, sameConstant } from './values';
 import { checkItems } from './items-check';
 import type { MergePlan } from './plan';
 import { planLayout } from './plan-layout';
+import { tableNaming } from './renames';
 
 /** What a message shows of a cell. */
 type Shown = Pick<CellModel, 'formula' | 'value' | 'text' | 'numFmt'>;
@@ -56,14 +57,14 @@ function sameContent(
   sideSheet: string,
   lookup: Lookup,
   mergedCell: CellModel | undefined,
+  names: (formula: string) => string = (formula) => formula,
 ): boolean {
   const sideEmpty = isEmptyCell(sideCell);
   const mergedEmpty = isEmptyCell(mergedCell);
   if (sideEmpty || mergedEmpty || !sideCell || !mergedCell) return sideEmpty && mergedEmpty;
   if (sideCell.formula || mergedCell.formula) {
     if (!sideCell.formula || !mergedCell.formula) return false;
-    const moved = transformFormula(sideCell.formula, sideSheet, lookup);
-    return canonicalFormula(moved) === canonicalFormula(mergedCell.formula);
+    return onlyMoved(names(sideCell.formula), sideSheet, lookup, mergedCell.formula);
   }
   // two constants: the same number only
   return sameConstant(sideCell.value, mergedCell.value);
@@ -214,6 +215,12 @@ export interface SideCheckInput {
   otherName: string;
   /** which side `side` is */
   sideKey: SideKey;
+  /** each side's table and column names as the merged workbook has them (renames.ts) */
+  names: {
+    side: (formula: string) => string;
+    other: (formula: string) => string;
+    base: (formula: string) => string;
+  };
 }
 
 /**
@@ -277,9 +284,11 @@ class SideCheck {
   private readonly baseToSide: WorkbookDiff;
   private readonly baseToOther: WorkbookDiff;
   private readonly otherToMerged: WorkbookDiff;
+  private readonly otherToMergedContext: DiffContext;
   private readonly sideToMerged: DiffContext;
   private readonly baseToMerged: DiffContext;
   private readonly baseToOtherContext: DiffContext;
+  private readonly baseToSideContext: DiffContext;
   /** each sheet's cells by row and column, built when first asked for */
   private readonly lines = new Map<SheetModel, SheetLines>();
   /** each sheet diff's rows by their old and new positions, built when first asked for */
@@ -298,8 +307,10 @@ class SideCheck {
     this.sideToMerged = diffs.context(side, merged);
     this.baseToMerged = diffs.context(base, merged);
     this.otherToMerged = diffs.diff(other, merged);
+    this.otherToMergedContext = diffs.context(other, merged);
     this.baseToOther = diffs.diff(base, other);
     this.baseToOtherContext = diffs.context(base, other);
+    this.baseToSideContext = diffs.context(base, side);
     for (const key of decisions.rowsKept) {
       const [sheet, row] = key.split('|');
       const transform = this.baseToMerged.transforms.get(sheet);
@@ -441,7 +452,10 @@ class SideCheck {
       this.expected.add(key);
       if (this.decisions.cells.has(key)) continue;
       const mergedCell = mergedSheet.cells[cellKey(mergedRow, mergedCol)];
-      if (!sameContent(sideCell, sideSheet.name, sideLookup, mergedCell)) {
+      if (
+        !sameContent(sideCell, sideSheet.name, sideLookup, mergedCell, this.input.names.side) &&
+        !this.renameGaveWay(sheetDiff, position, sideCell)
+      ) {
         const label = rowLabel(sideSheet, position.r, position.c);
         const labelText = label ? ` (${label})` : '';
         this.residue.push(
@@ -515,6 +529,7 @@ class SideCheck {
     for (const change of sheetDiff.changes) {
       if (change.type !== 'input' && change.type !== 'formula') continue;
       if (change.type === 'formula' && this.movedOnly(sheetDiff, change)) continue;
+      if (change.type === 'formula' && this.renamedOnly(sheetDiff, change)) continue;
       this.explain(
         mergedSheet.name,
         change.newR,
@@ -547,6 +562,63 @@ class SideCheck {
   }
 
   /**
+   * Whether the side's change to a formula is only its own table or column
+   * rename (Excel's, through every formula), at a cell the other side edited:
+   * the other side's formula is taken, the rename carried into it, and the
+   * other direction of the check finds that edit arrived.
+   */
+  private renameGaveWay(
+    sheetDiff: SheetDiff,
+    position: ChangedPosition,
+    sideCell: CellModel | undefined,
+  ): boolean {
+    const { baseRow, baseCol } = position;
+    const is = sideCell?.formula;
+    const baseSheet = sheetNamed(this.input.base, sheetDiff.oldName);
+    if (!is || !baseSheet || baseRow === undefined || baseCol === undefined) return false;
+    const was = baseSheet.cells[cellKey(baseRow, baseCol)]?.formula;
+    if (!was) return false;
+    const { names } = this.input;
+    if (names.base(was) === was && names.side(is) === is) return false;
+    const renamedOnly = onlyMoved(
+      names.base(was),
+      baseSheet.name,
+      lookupOf(this.baseToSideContext),
+      names.side(is),
+    );
+    if (!renamedOnly) return false;
+    const there = this.baseToOtherContext.transforms.get(baseSheet.name.toLowerCase());
+    const otherRow = there?.rows.get(baseRow);
+    const otherCol = there?.cols.get(baseCol);
+    const otherSheet = sheetNamed(this.input.other, there?.newName ?? undefined);
+    if (!otherSheet || !otherRow || !otherCol) return false;
+    const theirs = otherSheet.cells[cellKey(otherRow, otherCol)];
+    // the other side edited it: not its formula moved and renamed only
+    return !(
+      theirs?.formula &&
+      onlyMoved(
+        names.base(was),
+        baseSheet.name,
+        lookupOf(this.baseToOtherContext),
+        names.other(theirs.formula),
+      )
+    );
+  }
+
+  /**
+   * Whether a formula differs from the other side's only by a table or a
+   * column this side renamed, carried into it (renames.ts).
+   */
+  private renamedOnly(sheetDiff: SheetDiff, change: CellChange): boolean {
+    const before = change.before?.formula;
+    const after = change.after?.formula;
+    if (!before || !after || !sheetDiff.oldName) return false;
+    const renamed = this.input.names.other(before);
+    if (renamed === before) return false;
+    return onlyMoved(renamed, sheetDiff.oldName, lookupOf(this.otherToMergedContext), after);
+  }
+
+  /**
    * Whether a formula differs from the other side's only because the merge
    * kept a line that side deleted: the other side has the starting point's
    * formula moved by its own row and column changes, and the merged file has
@@ -567,11 +639,9 @@ class SideCheck {
     const theirs = otherSheet.cells[cellKey(change.oldR, change.oldC)]?.formula;
     const merged = mergedSheet.cells[cellKey(change.newR, change.newC)]?.formula;
     if (was === undefined || theirs === undefined || merged === undefined) return false;
-    const moved = (context: DiffContext): string =>
-      canonicalFormula(transformFormula(was, baseSheet.name, lookupOf(context)));
     return (
-      moved(this.baseToOtherContext) === canonicalFormula(theirs) &&
-      moved(this.baseToMerged) === canonicalFormula(merged)
+      onlyMoved(was, baseSheet.name, lookupOf(this.baseToOtherContext), theirs) &&
+      onlyMoved(was, baseSheet.name, lookupOf(this.baseToMerged), merged)
     );
   }
 
@@ -694,6 +764,11 @@ export function selfCheckXlsx(
       if (layout) layouts.push([from, merged, layout]);
     }
   const diffs = new CheckDiffs(seeded, layouts);
+  // a table or a column one side renamed is named so in the other side's formulas (renames.ts)
+  const naming = tableNaming(
+    { base: base.tables, main: main.tables, branch: draft.tables },
+    { main: diffs.context(base, main).transforms, branch: diffs.context(base, draft).transforms },
+  );
   const fromDraft = new SideCheck(
     {
       base,
@@ -703,6 +778,7 @@ export function selfCheckXlsx(
       sideName: 'The draft',
       otherName: 'Main',
       sideKey: 'branch',
+      names: { side: naming.rewrite.branch, other: naming.rewrite.main, base: naming.rewrite.base },
     },
     decisions,
     residue,
@@ -718,6 +794,7 @@ export function selfCheckXlsx(
       sideName: 'Main',
       otherName: 'the draft',
       sideKey: 'main',
+      names: { side: naming.rewrite.main, other: naming.rewrite.branch, base: naming.rewrite.base },
     },
     decisions,
     residue,

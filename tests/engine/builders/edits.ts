@@ -4,6 +4,7 @@
  * pointed elsewhere. For tests that generate them (recalc-oracle,
  * writers-accept).
  */
+import { parseRange, toA1 } from '../../../src/engine/xlsx/a1';
 import { AxisMap, transformFormula, type SheetTransform } from '../../../src/engine/xlsx/formula';
 import { axisMapFromOrigins, type Origin } from '../../../src/engine/xlsx/plan';
 import {
@@ -38,6 +39,40 @@ const identity = (name: string): SheetTransform => ({
   cols: AxisMap.identity(),
 });
 
+/**
+ * A sheet's column widths and merged ranges moved through `rows` and `cols`
+ * (old position to new): a width goes with its column, a merge keeps the
+ * lines of it that survive; one all of whose rows or columns are gone goes.
+ */
+function movedLayout(
+  sheet: Pick<SheetModel, 'colWidths' | 'merges'>,
+  rows: AxisMap,
+  cols: AxisMap,
+): Pick<SheetModel, 'colWidths' | 'merges'> {
+  const out: Pick<SheetModel, 'colWidths' | 'merges'> = {};
+  if (sheet.colWidths) {
+    const widths: Record<number, number> = {};
+    for (const [col, width] of Object.entries(sheet.colWidths)) {
+      const there = cols.get(Number(col));
+      if (there !== null) widths[there] = width;
+    }
+    out.colWidths = widths;
+  }
+  const merges: string[] = [];
+  for (const merge of sheet.merges ?? []) {
+    const { r1, c1, r2, c2 } = parseRange(merge);
+    const top = rows.rangeStart(r1, r2);
+    const bottom = rows.rangeEnd(r1, r2);
+    const left = cols.rangeStart(c1, c2);
+    const right = cols.rangeEnd(c1, c2);
+    if (top === null || bottom === null || left === null || right === null) continue;
+    if (top === bottom && left === right) continue;
+    merges.push(`${toA1(top, left)}:${toA1(bottom, right)}`);
+  }
+  if (merges.length) out.merges = merges;
+  return out;
+}
+
 /** `model` with every cell and formula moved as \`transforms\` says (absent: the sheet stays as it is). */
 function moved(model: WorkbookModel, transforms: Map<string, SheetTransform>): WorkbookModel {
   const lookup = (name: string) =>
@@ -58,18 +93,38 @@ function moved(model: WorkbookModel, transforms: Map<string, SheetTransform>): W
       if (!r || !c) continue;
       const out: CellModel = { ...cell, r, c };
       if (cell.formula) out.formula = transformFormula(cell.formula, sheet.name, lookup);
+      // an array formula's range moves with it, as Excel moves it
+      if (cell.spill) {
+        const { r1, c1, r2, c2 } = parseRange(cell.spill);
+        const [top, bottom] = [transform.rows.rangeStart(r1, r2), transform.rows.rangeEnd(r1, r2)];
+        const [left, right] = [transform.cols.rangeStart(c1, c2), transform.cols.rangeEnd(c1, c2)];
+        if (top !== null && bottom !== null && left !== null && right !== null)
+          out.spill = `${toA1(top, left)}:${toA1(bottom, right)}`;
+      }
       cells[cellKey(r, c)] = out;
       rowCount = Math.max(rowCount, r);
       colCount = Math.max(colCount, c);
     }
-    sheets.push({ ...sheet, cells, rowCount, colCount });
+    const layout = movedLayout(sheet, transform.rows, transform.cols);
+    // merges none of which survive are none, not the old ones
+    sheets.push({ ...sheet, cells, rowCount, colCount, ...layout, merges: layout.merges });
   }
   const first = model.sheets[0]?.name ?? '';
   const names = model.names?.map((name) => ({
     ...name,
     formula: transformFormula(name.formula, name.scope ?? first, lookup),
   }));
-  return names ? { ...model, sheets, names } : { ...model, sheets };
+  // tables move with their cells, as Excel moves them; one whose sheet or cells are all gone goes
+  const tables = model.tables?.flatMap((table) => {
+    const to = lookup(table.sheet);
+    if (!to?.newName) return [];
+    const [r1, r2] = [to.rows.rangeStart(table.r1, table.r2), to.rows.rangeEnd(table.r1, table.r2)];
+    const [c1, c2] = [to.cols.rangeStart(table.c1, table.c2), to.cols.rangeEnd(table.c1, table.c2)];
+    if (r1 === null || r2 === null || c1 === null || c2 === null) return [];
+    return [{ ...table, sheet: to.newName, r1, r2, c1, c2 }];
+  });
+  const out = names ? { ...model, sheets, names } : { ...model, sheets };
+  return tables ? { ...out, tables } : out;
 }
 
 /** Lines 1..length with one inserted before \`at\`, or \`at\` deleted. */

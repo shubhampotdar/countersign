@@ -1,7 +1,7 @@
 /**
  * The kinds of change beyond cells and paragraphs (seam 6): defined names,
  * cell notes, data validation, conditional formats, sheet order and
- * visibility in workbooks; headers, footers, footnotes and endnotes in
+ * visibility, and tables in workbooks; headers, footers, footnotes and endnotes in
  * documents. Each kind arrives as its own list on the workbook or document
  * diff, every item with at least `{ kind, label, before, after }`, `before`
  * and `after` as text a person can read.
@@ -14,7 +14,8 @@ export type WorkbookItemKind =
   | 'dataValidation'
   | 'conditionalFormat'
   | 'sheetOrder'
-  | 'sheetVisibility';
+  | 'sheetVisibility'
+  | 'table';
 
 /** Kinds of item change on a document diff. */
 export type DocumentItemKind = 'header' | 'footer' | 'footnote' | 'endnote';
@@ -55,6 +56,13 @@ export interface WorkbookItemChanges {
   sheetOrder: ItemChange<'sheetOrder'>[];
   /** "Visible", "Hidden" or "Very hidden" */
   sheetVisibility: ItemChange<'sheetVisibility'>[];
+  /**
+   * tables (Insert > Table): each added, removed, or changed in its range,
+   * columns, name, header or totals row beyond moving with its cells; before
+   * and after read "named Sales; covers A1:C12 on Data; columns Name and Amt;
+   * a header row and no totals row" (xlsx/tables-diff.ts)
+   */
+  tables: ItemChange<'table'>[];
 }
 
 /** The lists a document diff carries besides its blocks. */

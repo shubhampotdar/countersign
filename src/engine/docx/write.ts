@@ -43,6 +43,7 @@ import {
 import {
   childElements,
   wordElement,
+  contentBeyondText,
   firstRunProperties,
   rebuildChildren,
   serialize,
@@ -63,14 +64,42 @@ const ELEMENT_NODE = 1;
  * run. Its paragraph properties, and any node that is not an element, stay as
  * they were; every other element (runs, fields, bookmarks) is dropped.
  */
-function withText(doc: Document, paragraph: Element, text: string): Element {
+function withText(doc: Document, paragraph: Element, text: string, keep = true): Element {
   const runProperties = firstRunProperties(paragraph);
   const out = paragraph.cloneNode(false) as Element;
   for (let child = paragraph.firstChild; child; child = child.nextSibling)
     if (child.nodeType !== ELEMENT_NODE || child.nodeName === 'w:pPr')
       out.appendChild(child.cloneNode(true));
-  out.appendChild(textRun(doc, text, runProperties, false));
+  const { kept, old } = keep ? contentBeyondText(paragraph) : { kept: [], old: '' };
+  // each kept element where its neighbours in the text still are, else where the edit starts
+  const prefix = commonPrefix(old, text);
+  const suffix = commonSuffix(old.slice(prefix), text.slice(prefix));
+  const placedAt = (at: number): number =>
+    at <= prefix ? at : old.length - at <= suffix ? text.length - (old.length - at) : prefix;
+  let from = 0;
+  for (const { element, at } of kept) {
+    const to = placedAt(at);
+    if (to > from) out.appendChild(textRun(doc, text.slice(from, to), runProperties, false));
+    from = Math.max(from, to);
+    out.appendChild(element);
+  }
+  if (from < text.length || !kept.length)
+    out.appendChild(textRun(doc, text.slice(from), runProperties, false));
   return out;
+}
+
+/** How many characters `a` and `b` end with alike. */
+function commonSuffix(a: string, b: string): number {
+  let n = 0;
+  while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n++;
+  return n;
+}
+
+/** How many characters `a` and `b` start with alike. */
+function commonPrefix(a: string, b: string): number {
+  let n = 0;
+  while (n < a.length && n < b.length && a[n] === b[n]) n++;
+  return n;
 }
 
 async function save({ zip, verified, doc }: LoadedDocx): Promise<Buffer> {
@@ -95,7 +124,7 @@ export async function writeMergedDocx(
   // what blocks, headers and notes from the other versions point at, carried into Main's package
   const carrier = new PartCarrier(zip, mainPackage, limits);
   const packages: Partial<Record<DocOrigin['side'], Package>> = { main: mainPackage };
-  const notes = new NoteNumbers(items?.notes ?? []);
+  const notes = new NoteNumbers(items?.notes ?? [], firstNoteIds(mainPackage, limits));
   // The blocks taken from the draft and the starting point, as XML bytes, and
   // then Main: each version is read only when a merged block comes from it, and
   // its tree let go before the next is read, so one is held at a time.
@@ -285,17 +314,42 @@ function repairNotices(inputs: Package[], written: Buffer, limits: Limits): stri
 }
 
 /**
+ * The first id free for a note of each kind past Word's separators, which
+ * Main's notes part keeps with their own ids: -1 and 0 in a document Word
+ * saves today, 0 and 1 in an older one (the ninth review, not reached: a
+ * draft's new footnote was written as 1, beside a separator numbered 1).
+ */
+function firstNoteIds(main: Package, limits: Limits): Record<NoteKind, number> {
+  const paths = notePartPaths(documentRelationships(main, limits));
+  const first = { footnote: 1, endnote: 1 };
+  for (const kind of ['footnote', 'endnote'] as const) {
+    const path = paths[kind];
+    const root = path ? partRoot(main, path) : undefined;
+    for (const note of root ? childElements(root) : [])
+      if (SPECIAL_NOTE.test(note.getAttribute('w:type') ?? '')) {
+        const id = Number(note.getAttribute('w:id'));
+        if (Number.isInteger(id)) first[kind] = Math.max(first[kind], id + 1);
+      }
+  }
+  return first;
+}
+
+/**
  * New ids for the references to notes, as blocks are written, and the note
  * each must point at. Only once a merged note comes from another version
  * than Main's: otherwise Main's notes part and ids stand.
  */
 class NoteNumbers {
   readonly active: boolean;
-  private readonly next: Record<NoteKind, number> = { footnote: 1, endnote: 1 };
+  private readonly next: Record<NoteKind, number>;
   readonly entries: Array<{ kind: NoteKind; id: string; side: DocOrigin['side']; source: string }> =
     [];
 
-  constructor(private readonly plan: NoteChoice[][]) {
+  constructor(
+    private readonly plan: NoteChoice[][],
+    first: Record<NoteKind, number> = { footnote: 1, endnote: 1 },
+  ) {
+    this.next = { ...first };
     this.active = plan.some((notes) => notes.some((note) => note.side !== 'main'));
   }
 
@@ -522,7 +576,8 @@ export async function applyParagraphEdits(
       else if (edit.op === 'insertAfter') {
         // a later paragraph inserted after the same one goes nearer to it
         const list = after.get(edit.index) ?? [];
-        list.push(withText(docx.doc, element, edit.text));
+        // a new paragraph takes the format of the one before it, not its references
+        list.push(withText(docx.doc, element, edit.text, false));
         after.set(edit.index, list);
       } else current.set(edit.index, withText(docx.doc, element, edit.text));
     }

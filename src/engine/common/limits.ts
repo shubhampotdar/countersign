@@ -257,9 +257,12 @@ export const MERGE_TEXT_PER_CELL = 200;
 
 /** What `MERGE_CELLS` counts in one workbook. */
 export interface MergeSize {
+  /** the cells, empty ones with a format included */
   cells: number;
   formulas: number;
   characters: number;
+  /** of `cells`, the empty ones with only a format, when there are any */
+  formatted?: number;
 }
 
 /** A merge's size as `MERGE_CELLS` counts it. */
@@ -270,7 +273,7 @@ export const mergeCount = (size: MergeSize): number =>
 export class MergeBudgetError extends EngineLimitError {
   constructor(size: MergeSize, limit: number) {
     super('mergeCells', limit, mergeCount(size));
-    this.message = `The largest of the three workbooks is too large to merge: it has ${count(size.cells)} cells, ${count(size.formulas)} of them formulas, and ${count(size.characters)} characters of text, which a merge counts as ${count(mergeCount(size))} cells (each formula twice, every ${MERGE_TEXT_PER_CELL} characters as one more), more than the ${count(limit)} it handles. The three can still be compared and reviewed; to merge them, make the draft’s changes in Excel on top of Main.`;
+    this.message = `The largest of the three workbooks is too large to merge: it has ${count(size.cells)} cells${size.formatted ? ` (${count(size.formatted)} of them empty, with only a format)` : ''}, ${count(size.formulas)} of them formulas, and ${count(size.characters)} characters of text, which a merge counts as ${count(mergeCount(size))} cells (each formula twice, every ${MERGE_TEXT_PER_CELL} characters as one more), more than the ${count(limit)} it handles. The three can still be compared and reviewed; to merge them, make the draft’s changes in Excel on top of Main.`;
     this.name = 'MergeBudgetError';
   }
 }
@@ -278,6 +281,8 @@ export class MergeBudgetError extends EngineLimitError {
 /** One workbook's size as `MERGE_CELLS` counts it. */
 export function mergeSize(workbook: {
   sheets: Array<{ cells: Record<string, { formula?: string; value: unknown }> }>;
+  /** the cells the file writes, empty ones with a format included (WorkbookModel.writtenCells) */
+  writtenCells?: number;
 }): MergeSize {
   const size: MergeSize = { cells: 0, formulas: 0, characters: 0 };
   for (const sheet of workbook.sheets)
@@ -290,6 +295,11 @@ export function mergeSize(workbook: {
       }
       if (typeof cell.value === 'string') size.characters += cell.value.length;
     }
+  // empty cells with a format: out of the model, held by the reader, each a cell (review 9, item 10)
+  if (workbook.writtenCells !== undefined && workbook.writtenCells > size.cells) {
+    size.formatted = workbook.writtenCells - size.cells;
+    size.cells = workbook.writtenCells;
+  }
   return size;
 }
 

@@ -4,7 +4,7 @@
  * added, or typed over with a number), a recalculated value only (the effect
  * of a change elsewhere), or formatting only.
  */
-import { canonicalFormula, transformFormula, type SheetTransform } from './formula';
+import { onlyMoved, type SheetTransform } from './formula';
 import { callsVolatile, FormulaReader } from './reads';
 import { isEmptyCell, type CellModel, type CellValue, type WorkbookModel } from './types';
 import { formatValue, sameComputed, sameConstant } from './values';
@@ -94,8 +94,7 @@ export function classify(
   const afterEmpty = isEmptyCell(after);
   if (beforeEmpty && afterEmpty) return null;
   if (before?.formula && after?.formula) {
-    const expected = canonicalFormula(transformFormula(before.formula, oldSheet, lookup));
-    if (expected !== canonicalFormula(after.formula)) return { type: 'formula' };
+    if (!onlyMoved(before.formula, oldSheet, lookup, after.formula)) return { type: 'formula' };
     if (!sameComputed(before.value, after.value) && !volatile(after.formula))
       return { type: 'recalc' };
     return formatDiffers(before, after) ? { type: 'format' } : null;

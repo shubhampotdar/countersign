@@ -11,6 +11,7 @@ import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { refuseNewFaults } from '../../src/engine/common/written-faults';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import { cellKey } from '../../src/engine/xlsx/types';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { itemParts } from './builders/items';
 import { oneSheet } from './builders/packages';
@@ -20,17 +21,28 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PR = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const TABLE_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml';
 
-/** Table1 over A1:B3 (Name, `header`), and in D1 `formula` when given. */
-function book(header: string, formula: string | null): Buffer {
+/**
+ * Table1 over A1:B3 (Name, `header`), and in D1 `formula` when given;
+ * without the table when `table` is false; with its column B deleted (the
+ * sheet's and the table's) when `table` is 'narrowed'.
+ */
+function book(header: string, formula: string | null, table: boolean | 'narrowed' = true): Buffer {
+  const narrowed = table === 'narrowed';
   const parts = itemParts({
     sheets: [
       {
         name: 'S',
-        rows: [
-          ['Name', header, 'x'],
-          ['a', 1, 0],
-          ['b', 2, 0],
-        ],
+        rows: narrowed
+          ? [
+              ['Name', 'x'],
+              ['a', 0],
+              ['b', 0],
+            ]
+          : [
+              ['Name', header, 'x'],
+              ['a', 1, 0],
+              ['b', 2, 0],
+            ],
       },
     ],
   });
@@ -42,14 +54,17 @@ function book(header: string, formula: string | null): Buffer {
   edit('xl/worksheets/sheet1.xml', (text) =>
     text
       .replace(
-        '<c r="C1" t="inlineStr"><is><t>x</t></is></c>',
+        `<c r="${narrowed ? 'B1' : 'C1'}" t="inlineStr"><is><t>x</t></is></c>`,
         formula ? `<c r="D1"><f>${formula}</f><v>3</v></c>` : '',
       )
       .replace(
         '</worksheet>',
-        '<tableParts count="1"><tablePart r:id="rT"/></tableParts></worksheet>',
+        table
+          ? '<tableParts count="1"><tablePart r:id="rT"/></tableParts></worksheet>'
+          : '</worksheet>',
       ),
   );
+  if (!table) return buildZip(parts);
   edit(
     'xl/worksheets/_rels/sheet1.xml.rels',
     () =>
@@ -58,7 +73,7 @@ function book(header: string, formula: string | null): Buffer {
   edit(
     'xl/tables/table1.xml',
     () =>
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Table1" displayName="Table1" ref="A1:B3" totalsRowShown="0"><autoFilter ref="A1:B3"/><tableColumns count="2"><tableColumn id="1" name="Name"/><tableColumn id="2" name="${header}"/></tableColumns><tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Table1" displayName="Table1" ref="A1:${narrowed ? 'A' : 'B'}3" totalsRowShown="0"><autoFilter ref="A1:${narrowed ? 'A' : 'B'}3"/><tableColumns count="${narrowed ? 1 : 2}"><tableColumn id="1" name="Name"/>${narrowed ? '' : `<tableColumn id="2" name="${header}"/>`}</tableColumns><tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>`,
   );
   edit('[Content_Types].xml', (text) =>
     text.replace(
@@ -70,25 +85,55 @@ function book(header: string, formula: string | null): Buffer {
 }
 
 describe('a written file Excel would repair', () => {
-  it.each([
-    [
-      'Main adds =SUM(Table1[Amt]), the draft renames Amt',
-      book('Amt', 'SUM(Table1[Amt])'),
-      book('Amount', null),
-    ],
-    [
-      'Main renames Amt, the draft adds =SUM(Table1[Amt])',
-      book('Amount', null),
-      book('Amt', 'SUM(Table1[Amt])'),
-    ],
-  ])('%s: the merge’s self-check fails, naming it', async (_, main, draft) => {
+  it('Main deletes the table’s column Amt, the draft adds a formula naming it: a conflict naming both', async () => {
     const base = book('Amt', null);
+    const main = book('Amt', null, 'narrowed');
+    const draft = book('Amt', 'SUM(Table1[Amt])');
+    const [b, m, d] = await Promise.all([parseXlsx(base), parseXlsx(main), parseXlsx(draft)]);
+    const asked = xlsxEngine.merge(b, m, d, {});
+    const conflict = asked.conflicts.find((one) => one.id.startsWith('name|branch|'));
+    expect(conflict?.description).toContain('the table column “Table1[Amt]”');
+    // kept as merged: #REF! where the column was named, a file Excel opens as it is
+    const kept = xlsxEngine.merge(b, m, d, { [conflict?.id ?? '']: 'accept' });
+    const written = await kept.write({ base, main, branch: draft });
+    const merged = await parseXlsx(written.buffer);
+    const formula = Object.values(merged.sheets[0].cells).find((cell) => cell.formula)?.formula;
+    expect(formula).toBe('SUM(#REF!)');
+    expect(kept.selfCheck(merged).ok).toBe(true);
+  });
+
+  it('Main converts the table to a range, the draft adds a formula naming it: a conflict naming both', async () => {
+    const base = book('Amt', null);
+    const main = book('Amt', null, false);
+    const draft = book('Amt', 'SUM(Table1[Amt])');
+    const [b, m, d] = await Promise.all([parseXlsx(base), parseXlsx(main), parseXlsx(draft)]);
+    const asked = xlsxEngine.merge(b, m, d, {});
+    const conflict = asked.conflicts.find((one) => one.id.startsWith('name|branch|'));
+    expect(conflict?.description).toContain('the table “Table1”');
+    expect(conflict?.location).toBe('D1');
+    // kept as merged: #REF! where the table was named, a file Excel opens as it is
+    const kept = xlsxEngine.merge(b, m, d, { [conflict?.id ?? '']: 'accept' });
+    const written = await kept.write({ base, main, branch: draft });
+    const merged = await parseXlsx(written.buffer);
+    expect(merged.sheets[0].cells[cellKey(1, 4)]?.formula).toBe('SUM(#REF!)');
+    expect(kept.selfCheck(merged).ok).toBe(true);
+  });
+
+  // the ninth review, item 9: a column one side renamed is renamed in the other side's formula
+  it.each([
+    ['Main adds =SUM(Table1[Amt]), the draft renames Amt', 'main'],
+    ['Main renames Amt, the draft adds =SUM(Table1[Amt])', 'branch'],
+  ] as const)('%s: the rename is carried, and the file is right', async (_, adder) => {
+    const base = book('Amt', null);
+    const adding = book('Amt', 'SUM(Table1[Amt])');
+    const renaming = book('Amount', null);
+    const [main, draft] = adder === 'main' ? [adding, renaming] : [renaming, adding];
     const [b, m, d] = await Promise.all([parseXlsx(base), parseXlsx(main), parseXlsx(draft)]);
     const result = xlsxEngine.merge(b, m, d, {});
     const written = await result.write({ base, main, branch: draft });
-    const check = result.selfCheck(await parseXlsx(written.buffer));
-    expect(check.ok).toBe(false);
-    expect(check.residue.join('\n')).toMatch(/Excel would repair .*Table1\[Amt\]/);
+    const merged = await parseXlsx(written.buffer);
+    expect(merged.sheets[0].cells[cellKey(1, 4)]?.formula).toBe('SUM(Table1[Amount])');
+    expect(result.selfCheck(merged).ok).toBe(true);
   });
 
   it('an edit that would write one is refused', async () => {

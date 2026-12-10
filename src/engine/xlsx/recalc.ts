@@ -35,8 +35,22 @@ import {
 import { EXCEL_ERRORS } from '../common/excel-errors';
 import { must } from '../common/must';
 import { MAX_COL, MAX_ROW, parseA1, parseRange, quoteSheetName, toA1 } from './a1';
-import { FORMULA_WORK_BUDGET, REFERENCES_PER_UNIT, WorkTally, type FormulaWork } from './formula';
-import { FormulaReader, isVolatile, reach, type DependencyGraph, type Reading } from './reads';
+import {
+  FORMULA_WORK_BUDGET,
+  referenceRects,
+  REFERENCES_PER_UNIT,
+  WorkTally,
+  type FormulaWork,
+} from './formula';
+import {
+  FormulaReader,
+  isVolatile,
+  reach,
+  stretchedArea,
+  type Area,
+  type DependencyGraph,
+  type Reading,
+} from './reads';
 import {
   cellKey,
   positionKey,
@@ -50,6 +64,7 @@ import {
 } from './types';
 import { dateToSerial, formatValue, isError } from './values';
 import { asExcelText, excelDigits, installExcelRounding } from './excel-rounding';
+import { GRAPH_COMPLETE } from './graph-trust';
 
 /**
  * Below this share of filled cells a sheet is held sparsely. HyperFormula's
@@ -93,7 +108,11 @@ export interface RecalcResult {
   changed: number;
   /** formula cells a change may feed that the engine cannot compute: they keep Excel's value and are marked `stale` */
   stale?: Pos[];
-  /** RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED when nothing was recalculated: `model` is then the model given */
+  /**
+   * RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED when nothing was
+   * recalculated: `model` is then the model given, but with `changed` every
+   * formula a change reaches keeps Excel's value marked, and is in `stale`
+   */
   notice?: string;
 }
 
@@ -246,6 +265,286 @@ function literalEnd(formula: string, start: number): number {
   return formula.length;
 }
 
+// ---------------------------------------------------------------------------
+// Names HyperFormula cannot read (the ninth review, item 11)
+// ---------------------------------------------------------------------------
+
+/**
+ * The letters HyperFormula reads in a name and in a sheet's name written
+ * without quotes: Latin ones only (its parser-consts.ts). A defined name in
+ * Cyrillic or Chinese (Ставка, 売上), which Excel allows, it refuses, and
+ * every formula using one stayed uncomputed and marked; so did a formula
+ * naming such a sheet without quotes (Лист1!A1), as Excel writes it.
+ */
+const HF_NAME = /^[A-Za-z\u00C0-\u02AF_][A-Za-z\u00C0-\u02AF0-9_.]*$/;
+const HF_SHEET = /^[A-Za-z\u00C0-\u02AF0-9_]+$/;
+/** A name, a sheet's name or a function's as Excel allows it (reads.ts IDENTIFIER). */
+const EXCEL_WORD = /[\p{L}_\\][\p{L}\p{N}_.?\\]*/uy;
+const WORD_START = /[\p{L}_\\]/u;
+const WORD_PART = /[\p{L}\p{N}_.?\\$]/u;
+
+/** The defined names HyperFormula refuses (lower-cased), each to an alias it reads that the workbook does not use. */
+function nameAliases(model: WorkbookModel): Map<string, string> {
+  const out = new Map<string, string>();
+  const taken = new Set((model.names ?? []).map((name) => name.name.toLowerCase()));
+  let next = 0;
+  for (const { name } of model.names ?? []) {
+    const key = name.toLowerCase();
+    if (name.startsWith('_xlnm.') || HF_NAME.test(name) || out.has(key)) continue;
+    let alias: string;
+    do alias = `_xcs_${++next}`;
+    while (taken.has(alias));
+    out.set(key, alias);
+  }
+  return out;
+}
+
+/**
+ * The formula as HyperFormula can read it: each defined name in `aliases` by
+ * its alias, and a sheet's name it cannot read bare put in quotes. Text in
+ * quotes, functions and tables are left alone.
+ */
+export function withReadableNames(formula: string, aliases: ReadonlyMap<string, string>): string {
+  let out = '';
+  for (let i = 0; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") {
+      const end = literalEnd(formula, i);
+      out += formula.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    if (!WORD_START.test(ch) || WORD_PART.test(formula[i - 1] ?? '')) {
+      out += ch;
+      continue;
+    }
+    EXCEL_WORD.lastIndex = i;
+    const word = EXCEL_WORD.exec(formula)?.[0] ?? ch;
+    const next = formula[i + word.length] ?? '';
+    if (next === '!') out += HF_SHEET.test(word) ? word : `'${word}'`;
+    else if (next === '(' || next === '[') out += word;
+    else out += aliases.get(word.toLowerCase()) ?? word;
+    i += word.length - 1;
+  }
+  return out;
+}
+
+/**
+ * The model as HyperFormula is given it (`withReadableNames`): the same
+ * model when every name and sheet's name is one it reads, else a copy whose
+ * formulas and names read so. Positions and values are unchanged.
+ */
+function readableByHyperFormula(model: WorkbookModel): WorkbookModel {
+  const aliases = nameAliases(model);
+  if (!aliases.size && model.sheets.every((sheet) => HF_SHEET.test(sheet.name))) return model;
+  const sheets = model.sheets.map((sheet) => {
+    let cells: SheetModel['cells'] | undefined;
+    for (const [key, cell] of Object.entries(sheet.cells)) {
+      if (!cell.formula) continue;
+      const formula = withReadableNames(cell.formula, aliases);
+      if (formula === cell.formula) continue;
+      cells ??= { ...sheet.cells };
+      cells[key] = { ...cell, formula };
+    }
+    return cells ? { ...sheet, cells } : sheet;
+  });
+  const names = model.names?.map((name) => ({
+    ...name,
+    name: aliases.get(name.name.toLowerCase()) ?? name.name,
+    formula: withReadableNames(name.formula, aliases),
+  }));
+  return { ...model, sheets, names };
+}
+
+/** One cell written out (on another sheet too). */
+const WRITTEN_CELL = /^\s*((?:'(?:[^']|'')+'|[\w.]+)!)?(\$?[A-Z]{1,3}\$?\d+)\s*$/i;
+
+/** A range or a cell written out, as an area (its sheet left out), and its sheet's prefix. */
+function writtenArea(text: string): { area: Area; prefix: string } | undefined {
+  const range = WRITTEN_RANGE.exec(text);
+  const cell = range ? null : WRITTEN_CELL.exec(text);
+  const match = range ?? cell;
+  if (!match) return undefined;
+  const at = match[2].replaceAll('$', '');
+  const { r1, c1, r2, c2 } = range ? parseRange(at) : { ...parseA1(at), ...pair(parseA1(at)) };
+  return {
+    area: {
+      sheet: '',
+      r1: Math.min(r1, r2),
+      c1: Math.min(c1, c2),
+      r2: Math.max(r1, r2),
+      c2: Math.max(c1, c2),
+    },
+    prefix: match[1] ?? '',
+  };
+}
+
+const pair = (cell: { r: number; c: number }) => ({
+  r1: cell.r,
+  c1: cell.c,
+  r2: cell.r,
+  c2: cell.c,
+});
+
+/** For a function that stretches a range: the argument stretched, and the one whose shape it takes (reads.ts). */
+const STRETCHED_ARGUMENT: Record<string, { stretched: number; shape: number }> = {
+  SUMIF: { stretched: 2, shape: 0 },
+  AVERAGEIF: { stretched: 2, shape: 0 },
+  LOOKUP: { stretched: 2, shape: 1 },
+};
+
+/**
+ * The formula with each range a function stretches written out stretched
+ * (SUMIF(A1:A3,">0",B1) as SUMIF(A1:A3,">0",B1:B3)): HyperFormula refuses
+ * ranges of unequal size (#VALUE!), where Excel reads the range as far as the
+ * other's shape. A range not written out (a name, INDEX(…)) is left as it is:
+ * HyperFormula's #VALUE! then keeps Excel's value, marked.
+ */
+function withStretchedRanges(formula: string): string {
+  const calls: Array<{ name: string; open: number }> = [];
+  for (let i = 0; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") {
+      i = literalEnd(formula, i);
+      continue;
+    }
+    WORD.lastIndex = i;
+    const match =
+      /[A-Za-z_\\]/.test(ch) && !/[\w.$]/.test(formula[i - 1] ?? '') && WORD.exec(formula);
+    if (!match) continue;
+    const name = match[0].toUpperCase().replace(/^_XLFN\./, '');
+    i += match[0].length - 1;
+    if (STRETCHED_ARGUMENT[name] && formula[i + 1] === '(') calls.push({ name, open: i + 1 });
+  }
+  let out = formula;
+  // from the last, so each call's place in the text is still where it was found
+  for (const { name, open } of calls.toReversed()) {
+    const { texts } = argumentsOf(out, open);
+    const { stretched, shape } = STRETCHED_ARGUMENT[name];
+    if (texts.length <= stretched) continue;
+    const written = writtenArea(texts[stretched]);
+    const by = writtenArea(texts[shape]);
+    if (!written || !by) continue;
+    const area = stretchedArea(name, written.area, by.area);
+    if (
+      area.r1 === written.area.r1 &&
+      area.r2 === written.area.r2 &&
+      area.c1 === written.area.c1 &&
+      area.c2 === written.area.c2
+    )
+      continue;
+    const from = open + 1 + texts.slice(0, stretched).reduce((n, text) => n + text.length + 1, 0);
+    const to = from + texts[stretched].length;
+    out = `${out.slice(0, from)}${written.prefix}${toA1(area.r1, area.c1)}:${toA1(area.r2, area.c2)}${out.slice(to)}`;
+  }
+  return out;
+}
+
+/** How far a workbook's data reaches: its longest sheet's rows, its widest sheet's columns. */
+export interface Extent {
+  rows: number;
+  cols: number;
+}
+
+export function extentOf(model: WorkbookModel): Extent {
+  let rows = 1;
+  let cols = 1;
+  for (const sheet of model.sheets) {
+    rows = Math.max(rows, sheet.rowCount);
+    cols = Math.max(cols, sheet.colCount);
+  }
+  return { rows, cols };
+}
+
+/**
+ * Functions whose value over a range does not change when empty cells are
+ * added to or taken from the range's end: they skip empty cells (or count
+ * them as nothing added). Not COUNTBLANK, ROWS, INDEX, MATCH or a lookup,
+ * whose value hangs on where or how many the cells are (excel-functions.ts),
+ * nor AVERAGEIFS, which HyperFormula may average an empty cell into.
+ */
+const EMPTY_BLIND = new Set(
+  (
+    'SUM SUMIFS SUMSQ SUMPRODUCT PRODUCT COUNT COUNTA AVERAGE AVERAGEA MAX MIN MAXA MINA ' +
+    'MEDIAN LARGE SMALL MODE MODE.SNGL PERCENTILE PERCENTILE.INC QUARTILE QUARTILE.INC ' +
+    'STDEV STDEV.S STDEV.P STDEVA STDEVP STDEVPA VAR VAR.S VAR.P VARA VARP VARPA GEOMEAN HARMEAN ' +
+    'AND OR XOR'
+  ).split(' '),
+);
+
+const heightOf = (rect: { r1: number; r2: number }) => rect.r2 - rect.r1 + 1;
+const widthOf = (rect: { c1: number; c2: number }) => rect.c2 - rect.c1 + 1;
+
+/**
+ * The formula with each range written out past the workbook's data cut at
+ * its end (SUM(B1:B1048576) as SUM(B1:B2100)), as a whole column already is:
+ * HyperFormula makes a cell for every position of a range written out, 345 MB
+ * for one range to the bottom of a sheet, so one such formula stopped the
+ * whole workbook's recalculation (the ninth review). Cut only where the value
+ * cannot change: every range past the data is a whole argument of a function
+ * that skips empty cells (EMPTY_BLIND), and the ranges cut keep the shapes
+ * they had beside one another (all cut along rows span the same rows, and no
+ * range left as it is had their height; the same along columns).
+ */
+export function withRangesCut(formula: string, extent: Extent): string {
+  if (!/\d\s*:\s*'?[\w.$]/.test(formula)) return formula;
+  const rects = referenceRects(formula, '').filter((rect) => !rect.whole);
+  const pastRows = rects.filter((rect) => rect.r2 > extent.rows);
+  const pastCols = rects.filter((rect) => rect.c2 > extent.cols);
+  if (!pastRows.length && !pastCols.length) return formula;
+  const sameSpan = (list: typeof rects, of: (rect: (typeof rects)[number]) => string) =>
+    list.every((rect) => of(rect) === of(list[0]));
+  if (!sameSpan(pastRows, (rect) => `${rect.r1}:${rect.r2}`)) return formula;
+  if (!sameSpan(pastCols, (rect) => `${rect.c1}:${rect.c2}`)) return formula;
+  if (
+    pastRows.length &&
+    rects.some((rect) => !pastRows.includes(rect) && heightOf(rect) === heightOf(pastRows[0]))
+  )
+    return formula;
+  if (
+    pastCols.length &&
+    rects.some((rect) => !pastCols.includes(rect) && widthOf(rect) === widthOf(pastCols[0]))
+  )
+    return formula;
+  // the ranges past the data that are a whole argument of a function skipping empty cells
+  const cuts: Array<{ from: number; to: number; text: string }> = [];
+  for (let i = 0; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") {
+      i = literalEnd(formula, i);
+      continue;
+    }
+    WORD.lastIndex = i;
+    const match =
+      /[A-Za-z_\\]/.test(ch) && !/[\w.$]/.test(formula[i - 1] ?? '') && WORD.exec(formula);
+    if (!match) continue;
+    const name = match[0].toUpperCase().replace(/^_XLFN\./, '');
+    i += match[0].length - 1;
+    if (!EMPTY_BLIND.has(name) || formula[i + 1] !== '(') continue;
+    const { texts } = argumentsOf(formula, i + 1);
+    let from = i + 2;
+    for (const text of texts) {
+      const range = WRITTEN_RANGE.test(text) ? writtenArea(text) : undefined;
+      if (range && (range.area.r2 > extent.rows || range.area.c2 > extent.cols)) {
+        const { r1, c1 } = range.area;
+        const r2 = Math.max(r1, Math.min(range.area.r2, extent.rows));
+        const c2 = Math.max(c1, Math.min(range.area.c2, extent.cols));
+        cuts.push({
+          from,
+          to: from + text.length,
+          text: `${range.prefix}${toA1(r1, c1)}:${toA1(r2, c2)}`,
+        });
+      }
+      from += text.length + 1;
+    }
+  }
+  if (cuts.length !== new Set([...pastRows, ...pastCols]).size) return formula;
+  let out = formula;
+  for (const cut of cuts.toSorted((a, b) => b.from - a.from))
+    out = out.slice(0, cut.from) + cut.text + out.slice(cut.to);
+  return out;
+}
+
 /**
  * The formula as HyperFormula should read it. TRUE and FALSE written bare
  * are Excel's logical values, and HyperFormula takes them for names it does
@@ -261,10 +560,12 @@ function literalEnd(formula: string, start: number): number {
  * formula are not: an older Excel takes one cell of each range there, and
  * calibration marks them when the two differ. INDEX(range,0,n), a whole
  * column of a range, which HyperFormula refuses (#VALUE!), is read as that
- * column when the range is written out and n is a number (wholeLine).
+ * column when the range is written out and n is a number (wholeLine). A
+ * range a function stretches is written out stretched (withStretchedRanges).
  */
-export function forHyperFormula(formula: string): string {
-  if (!/SUMPRODUCT|CHOOSE|INDEX|TRUE|FALSE/i.test(formula)) return formula;
+export function forHyperFormula(written: string): string {
+  if (!/SUMPRODUCT|CHOOSE|INDEX|TRUE|FALSE|SUMIF|AVERAGEIF|LOOKUP/i.test(written)) return written;
+  const formula = /SUMIF|AVERAGEIF|LOOKUP/i.test(written) ? withStretchedRanges(written) : written;
   let out = '';
   // for each open bracket: the function it calls, and whether it was wrapped
   const calls: Array<{ name: string; wrapped: boolean }> = [];
@@ -326,8 +627,10 @@ function toHyperFormula(
   cell: { formula?: string; value: CellValue },
   quoted: Map<string, string>,
   date1904: boolean,
+  extent?: Extent,
 ): RawCellContent {
-  if (cell.formula) return '=' + forHyperFormula(cell.formula);
+  if (cell.formula)
+    return '=' + forHyperFormula(extent ? withRangesCut(cell.formula, extent) : cell.formula);
   const raw = calcValue(cell.value, date1904);
   // an error constant goes in as its text, which HyperFormula reads as that error
   if (typeof raw !== 'string' || isError(cell.value)) return raw;
@@ -364,6 +667,7 @@ export function sheetGrid(
   sheet: SheetModel,
   quoted: Map<string, string>,
   date1904: boolean,
+  extent?: Extent,
 ): RawCellContent[][] {
   const { ends, height } = rowEnds(sheet);
   const empty: RawCellContent[] = [];
@@ -371,7 +675,7 @@ export function sheetGrid(
   for (const [r, end] of ends)
     grid[r - 1] = Array.from({ length: end }, (): RawCellContent => null);
   for (const cell of Object.values(sheet.cells))
-    grid[cell.r - 1][cell.c - 1] = toHyperFormula(cell, quoted, date1904);
+    grid[cell.r - 1][cell.c - 1] = toHyperFormula(cell, quoted, date1904, extent);
   return grid;
 }
 
@@ -625,9 +929,10 @@ export function recalcWork(model: WorkbookModel): FormulaWork | null {
   return work;
 }
 
-function countRecalcWork(model: WorkbookModel): FormulaWork | null {
+function countRecalcWork(written: WorkbookModel): FormulaWork | null {
+  const model = readableByHyperFormula(written);
   const limit = FORMULA_WORK_BUDGET * REFERENCES_PER_UNIT;
-  const tally = new WorkTally();
+  const tally = new WorkTally(limit, true);
   const extents = model.sheets.map((sheet) => rowEnds(sheet));
   // HyperFormula reads every row of a sheet and every position of each row
   for (const { ends, height } of extents) {
@@ -646,7 +951,7 @@ function countRecalcWork(model: WorkbookModel): FormulaWork | null {
     return null;
   }
   try {
-    return countFormulas(model, hf, extents, tally, limit);
+    return countFormulas(model, hf, extents, tally);
   } catch {
     // a formula the parser cannot take: the calculation engine could not either
     return null;
@@ -661,7 +966,6 @@ function countFormulas(
   hf: HyperFormula,
   extents: Array<{ height: number; width: number }>,
   tally: WorkTally,
-  limit: number,
 ): FormulaWork {
   const internals = internalsOf(hf);
   const { parser, predictor } = internals;
@@ -674,12 +978,17 @@ function countFormulas(
     return id;
   });
   let parsed = 0;
+  const extent = extentOf(model);
   for (const [i, sheet] of model.sheets.entries()) {
     for (const cell of Object.values(sheet.cells)) {
       if (!cell.formula) continue;
       if (++parsed % PARSE_CACHE_FORMULAS === 0) parser.cache.cache.clear();
       const address: Address = { sheet: ids[i], row: cell.r - 1, col: cell.c - 1 };
-      const { ast, errors, dependencies } = parser.parse('=' + cell.formula, address);
+      // counted as the calculation engine is given it: ranges past the data cut where they may be
+      const { ast, errors, dependencies } = parser.parse(
+        '=' + withRangesCut(cell.formula, extent),
+        address,
+      );
       if (errors.length) continue;
       arrays.maxHeight = 1;
       arrays.maxWidth = 1;
@@ -691,7 +1000,7 @@ function countFormulas(
       const output = predictor.checkArraySize(ast, address);
       const area = output.width * output.height;
       if (!output.isRef && Number.isFinite(area) && area > 1) tally.addEmpty(area - 1);
-      if (tally.references > limit) return BEYOND;
+      if (tally.beyond()) return BEYOND;
     }
   }
   return tally.finish((sheetKey) => byId.get(Number(sheetKey))?.sheet);
@@ -817,22 +1126,18 @@ function countText(): void {
   textCounted = true;
 }
 
-/** HyperFormula's own function names, which its dependency graph follows. */
-let graphFunctions: ReadonlySet<string> | undefined;
-
 /**
  * HyperFormula's dependency graph, for the formulas it holds whole: those the
  * reader found simple (references, literals, operators, functions), calling
- * only functions it has, and parsed (a formula it could not read has no
- * edges). The reader follows every other formula (reads.ts `reach`).
+ * only functions for which a test showed the graph complete (graph-trust.ts),
+ * and parsed (a formula it could not read has no edges). The reader follows
+ * every other formula (reads.ts `reach`).
  */
 function graphOf(hf: HyperFormula): DependencyGraph {
-  graphFunctions ??= new Set(HyperFormula.getRegisteredFunctionNames('enGB'));
-  const known = graphFunctions;
   return {
     holds(pos, reading) {
       if (!reading.simple) return false;
-      for (const name of reading.functions) if (!known.has(name)) return false;
+      for (const name of reading.functions) if (!GRAPH_COMPLETE.has(name)) return false;
       const sheet = hf.getSheetId(pos.sheet);
       if (sheet === undefined) return false;
       const value = hf.getCellValue({ sheet, row: pos.r - 1, col: pos.c - 1 });
@@ -1177,15 +1482,33 @@ function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefin
 }
 
 /** HyperFormula holding the model, its names given; the text budget set for it. */
-function buildEngine(model: WorkbookModel): HyperFormula {
+function buildEngine(written: WorkbookModel): HyperFormula {
+  const model = readableByHyperFormula(written);
   countText();
   textLeft = { chars: TEXT_BUDGET - textHeld(model) };
   const sheets: Sheets = {};
   const quoted = new Map<string, string>();
-  for (const sheet of model.sheets) sheets[sheet.name] = sheetGrid(sheet, quoted, !!model.date1904);
+  const extent = extentOf(model);
+  for (const sheet of model.sheets)
+    sheets[sheet.name] = sheetGrid(sheet, quoted, !!model.date1904, extent);
   const hf = HyperFormula.buildFromSheets(sheets, config(!!model.date1904));
   addNames(hf, model);
   return hf;
+}
+
+/**
+ * What HyperFormula's dependency graph alone says `starts` feed in `model`,
+ * by `positionKey`: what the test deciding GRAPH_COMPLETE asks
+ * (graph-trust.test.ts).
+ */
+export function graphFeeds(model: WorkbookModel, starts: Pos[]): Set<string> {
+  const hf = buildEngine(model);
+  try {
+    return fedBy(hf, starts);
+  } finally {
+    textLeft = null;
+    hf.destroy();
+  }
 }
 
 /** The cells of `changed` and the formula cells they feed, directly or not, by `positionKey`. */
@@ -1222,16 +1545,56 @@ function fedBy(hf: HyperFormula, changed: Pos[]): Set<string> {
 }
 
 /**
+ * Nothing recalculated (beyond the budget, or the engine failed): every
+ * formula the changes reach, and every cell an array of them fills, keeps
+ * Excel's value, marked, so a value a change made out of date is never
+ * written as current (the ninth review: one large range stopped the whole
+ * workbook, and the edit's own C1 = A1*2 was written stale, unmarked). What
+ * the changes reach is found by the reader alone, testing each changed cell
+ * against the areas a formula reads: no range is expanded into its cells.
+ */
+function refused(model: Workbook, notice: string, given: Pos[] | undefined): RecalcResult {
+  if (!given?.length) return { model, changed: 0, notice };
+  const fed = reach(model, given);
+  const stale: Pos[] = [];
+  const out: Workbook = withSheets(model, []);
+  for (const sheet of model.sheets) {
+    const marked = new Set<string>();
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula || !fed.has(positionKey(sheet.name, cell.r, cell.c))) continue;
+      marked.add(cellKey(cell.r, cell.c));
+      if (!cell.spill) continue;
+      const range = parseRange(cell.spill);
+      for (let r = range.r1; r <= range.r2; r++)
+        for (let c = range.c1; c <= range.c2; c++) marked.add(cellKey(r, c));
+    }
+    if (!marked.size) {
+      out.sheets.push(sheet);
+      continue;
+    }
+    const cells = { ...sheet.cells };
+    for (const key of marked) {
+      const cell = cells[key];
+      if (!cell) continue;
+      cells[key] = { ...cell, stale: true };
+      stale.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    }
+    out.sheets.push({ ...sheet, cells });
+  }
+  return stale.length ? { model: out, changed: 0, notice, stale } : { model, changed: 0, notice };
+}
+
+/**
  * Returns a new model with formula values recomputed. If the engine cannot
  * evaluate a function (#NAME?) the previous cached value is kept, and with
  * `options.changed` so is the value of every formula no change feeds; files we write
  * are also flagged so Excel recalculates fully on open. Beyond the formula
- * budget, or when the calculation engine fails, the model is returned as it
- * was with a notice saying so.
+ * budget, or when the calculation engine fails, nothing is recalculated: a
+ * notice says so, and what the changes reach is marked (`refused`).
  */
 export function recalcModel(model: Workbook, options: RecalcOptions = {}): RecalcResult {
   const notice = recalcNotice(model);
-  if (notice) return { model, changed: 0, notice };
+  if (notice) return refused(model, notice, options.changed);
   let hf: HyperFormula | undefined;
   try {
     const given = options.changed;
@@ -1345,7 +1708,7 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
     return stale.length ? { model: out, changed, stale } : { model: out, changed };
   } catch (error) {
     const failed = error instanceof TooMuchText ? RECALC_TOO_MUCH_TEXT : RECALC_FAILED;
-    return { model, changed: 0, notice: failed };
+    return refused(model, failed, options.changed);
   } finally {
     textLeft = null;
     hf?.destroy();

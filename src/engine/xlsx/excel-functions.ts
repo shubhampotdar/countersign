@@ -1,10 +1,29 @@
 /**
- * Excel's worksheet functions, by the name a formula calls them (upper-cased,
- * without the _xlfn. or _xlws. prefix a file stores newer ones with). A
- * function in this list reads its arguments and nothing else, unless it is
- * named in REFERENCE_FUNCTIONS (which compute what they read, or read
- * something outside the workbook's cells).
+ * How each of Excel's worksheet functions reads, in one table: the one place
+ * the engine learns what a formula's value hangs on. A function is named as
+ * a formula calls it (upper-cased, without the _xlfn. or _xlws. prefix a file
+ * stores newer ones with). Its reading is one or more of these kinds:
+ *
+ * - values: the values of the cells its arguments name (every function here)
+ * - stretched: a range it reads further than written, to the shape of another
+ *   argument (SUMIF(A1:A3,">0",B1) sums B1:B3; LOOKUP's result vector)
+ * - kind: whether a cell it names holds a formula, or the formula's text
+ *   (ISFORMULA, FORMULATEXT), which change with no value changing
+ * - position: where a cell, a range or the formula itself sits, or the shape
+ *   of what it reads: its value changes when a line is inserted or deleted
+ *   inside or before what it reads, even an empty line (ROW, ROWS, MATCH,
+ *   INDEX, COUNTBLANK, …)
+ * - visibility: which rows show (SUBTOTAL, AGGREGATE)
+ *
+ * A function not in the table reads what cannot be told (`readsOf` is
+ * undefined): INDIRECT and OFFSET build a reference at run time, CELL may
+ * read the cell last changed, LAMBDA and LET name what they read as they go,
+ * and the rest read a pivot table, a data table, another program or the web.
+ * Nothing is plain by default: a function Excel adds is cannot-tell until it
+ * is entered here.
  */
+
+/** Every function whose reading can be told: each reads the values its arguments name. */
 const LIST = `
 ABS ACCRINT ACCRINTM ACOS ACOSH ACOT ACOTH ADDRESS AGGREGATE AMORDEGRC AMORLINC AND ARABIC AREAS
 ARRAYTOTEXT ASC ASIN ASINH ATAN ATAN2 ATANH AVEDEV AVERAGE AVERAGEA AVERAGEIF AVERAGEIFS BAHTTEXT
@@ -48,43 +67,44 @@ VLOOKUP VSTACK WEEKDAY WEEKNUM WEIBULL WEIBULL.DIST WORKDAY WORKDAY.INTL WRAPCOL
 XLOOKUP XMATCH XNPV XOR YEAR YEARFRAC YIELD YIELDDISC YIELDMAT Z.TEST ZTEST
 `;
 
-/** Every function a formula may call that reads only its arguments, or one in REFERENCE_FUNCTIONS. */
-export const EXCEL_FUNCTIONS: ReadonlySet<string> = new Set(LIST.split(/\s+/).filter(Boolean));
+/** The kinds of reading a function has beyond the values its arguments name. */
+const BEYOND_VALUES: Record<Exclude<ReadingKind, 'values'>, string> = {
+  stretched: 'SUMIF AVERAGEIF LOOKUP',
+  kind: 'ISFORMULA FORMULATEXT',
+  position: `
+    ROW COLUMN ROWS COLUMNS AREAS SHEET SHEETS MATCH XMATCH INDEX VLOOKUP HLOOKUP LOOKUP XLOOKUP
+    COUNTBLANK COUNTIF COUNTIFS MINIFS MAXIFS TEXTJOIN ARRAYTOTEXT TRANSPOSE TAKE DROP CHOOSEROWS
+    CHOOSECOLS WRAPROWS WRAPCOLS TOCOL TOROW EXPAND HSTACK VSTACK SORT SORTBY UNIQUE FILTER MMULT
+    MINVERSE MDETERM FREQUENCY LINEST LOGEST TREND GROWTH XNPV XIRR DAVERAGE DCOUNT DCOUNTA DGET
+    DMAX DMIN DPRODUCT DSTDEV DSTDEVP DSUM DVAR DVARP`,
+  visibility: 'SUBTOTAL AGGREGATE',
+};
 
-/**
- * Functions whose reads cannot be told from their arguments: a reference built
- * from text or an offset (INDIRECT, OFFSET), a data table (TABLE), a pivot
- * table, another program or the web, the cell last changed (CELL, INFO), a
- * spilled range (ANCHORARRAY), a function the formula defines (LAMBDA, LET
- * name what they read as they go). A formula calling one reads what cannot
- * be known.
- */
-export const REFERENCE_FUNCTIONS: ReadonlySet<string> = new Set([
-  'INDIRECT',
-  'OFFSET',
-  'TABLE',
-  'GETPIVOTDATA',
-  'RTD',
-  'CALL',
-  'REGISTER.ID',
-  'CELL',
-  'INFO',
-  'ANCHORARRAY',
-  'LAMBDA',
-  'LET',
-  'WEBSERVICE',
-  'FILTERXML',
-  'IMAGE',
-  'STOCKHISTORY',
-  'CUBEKPIMEMBER',
-  'CUBEMEMBER',
-  'CUBEMEMBERPROPERTY',
-  'CUBERANKEDMEMBER',
-  'CUBESET',
-  'CUBESETCOUNT',
-  'CUBEVALUE',
-  'EUROCONVERT',
-]);
+/** How a function reads. */
+export type ReadingKind = 'values' | 'stretched' | 'kind' | 'position' | 'visibility';
+
+const words = (text: string): string[] => text.split(/\s+/).filter(Boolean);
+
+const TABLE: ReadonlyMap<string, ReadonlySet<ReadingKind>> = (() => {
+  const table = new Map<string, Set<ReadingKind>>();
+  for (const name of words(LIST)) table.set(name, new Set(['values']));
+  for (const [kind, names] of Object.entries(BEYOND_VALUES))
+    for (const name of words(names)) {
+      const kinds = table.get(name);
+      if (!kinds)
+        throw new Error(`${name} has a reading beyond its values but is not in the table`);
+      kinds.add(kind as ReadingKind);
+    }
+  return table;
+})();
+
+/** How a function reads, by the name a formula calls it; undefined when that cannot be told. */
+export function readsOf(name: string): ReadonlySet<ReadingKind> | undefined {
+  return TABLE.get(name.toUpperCase());
+}
+
+/** Every function whose reading can be told. */
+export const TOLD_FUNCTIONS: ReadonlySet<string> = new Set(TABLE.keys());
 
 /** Functions whose value changes without any cell changing: a stored value is of another moment. */
 export const VOLATILE_FUNCTIONS: ReadonlySet<string> = new Set([
@@ -98,6 +118,3 @@ export const VOLATILE_FUNCTIONS: ReadonlySet<string> = new Set([
   'CELL',
   'INFO',
 ]);
-
-/** Functions whose value hangs on which rows show (hidden or filtered rows are left out). */
-export const VISIBILITY_FUNCTIONS: ReadonlySet<string> = new Set(['SUBTOTAL', 'AGGREGATE']);

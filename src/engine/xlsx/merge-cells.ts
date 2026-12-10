@@ -9,8 +9,16 @@
 import { typedText, type ConflictLog } from '../common/conflicts';
 import { must } from '../common/must';
 import { formatSignature } from './classify';
-import { cellConflict, danglingReferenceConflict } from './conflicts';
-import { AxisMap, canonicalFormula, transformFormula, type SheetTransform } from './formula';
+import { cellConflict, danglingReferenceConflict, deletedNameConflict } from './conflicts';
+import { FormulaReader } from './reads';
+import { namedIn, withTablesBroken, type TableNaming } from './renames';
+import {
+  AxisMap,
+  canonicalFormula,
+  onlyMoved,
+  transformFormula,
+  type SheetTransform,
+} from './formula';
 import { colLabel, joinLabels, rowLabel } from './labels';
 import {
   axisMapFromOrigins,
@@ -33,7 +41,8 @@ import {
 } from './types';
 import { formatValue, parseUserInput, sameConstant, typedFormat } from './values';
 import { InvalidEditError } from '../common/errors';
-import { toA1 } from './a1';
+import type { MergeConflict } from '../types';
+import { parseRange, toA1 } from './a1';
 
 /** How many cells came from each side; the merge adds its row counts to the same record. */
 export interface CellMergeCounts {
@@ -76,6 +85,8 @@ function typedChoice(typed: string, where: string): ReturnType<typeof parseUserI
 interface SideView {
   workbook: WorkbookModel;
   lookup: Lookup;
+  /** the side's table and column names as the merged workbook has them (renames.ts) */
+  names: (formula: string) => string;
 }
 
 /** Each sheet of `side` -> its place in the merged workbook (or nowhere). */
@@ -108,6 +119,40 @@ function transformsInto(
     });
   }
   return (name) => transforms.get(name.toLowerCase());
+}
+
+/**
+ * A sheet's column widths and merged ranges moved through `rows` and `cols`
+ * (old position to new): a width goes with its column, a merge keeps the
+ * lines of it that survive; one all of whose rows or columns are gone goes.
+ */
+function movedLayout(
+  sheet: Pick<SheetModel, 'colWidths' | 'merges'>,
+  rows: AxisMap,
+  cols: AxisMap,
+): Pick<SheetModel, 'colWidths' | 'merges'> {
+  const out: Pick<SheetModel, 'colWidths' | 'merges'> = {};
+  if (sheet.colWidths) {
+    const widths: Record<number, number> = {};
+    for (const [col, width] of Object.entries(sheet.colWidths)) {
+      const there = cols.get(Number(col));
+      if (there !== null) widths[there] = width;
+    }
+    out.colWidths = widths;
+  }
+  const merges: string[] = [];
+  for (const merge of sheet.merges ?? []) {
+    const { r1, c1, r2, c2 } = parseRange(merge);
+    const top = rows.rangeStart(r1, r2);
+    const bottom = rows.rangeEnd(r1, r2);
+    const left = cols.rangeStart(c1, c2);
+    const right = cols.rangeEnd(c1, c2);
+    if (top === null || bottom === null || left === null || right === null) continue;
+    if (top === bottom && left === right) continue;
+    merges.push(`${toA1(top, left)}:${toA1(bottom, right)}`);
+  }
+  if (merges.length) out.merges = merges;
+  return out;
 }
 
 /** A cell on one side, where it sits there. */
@@ -169,6 +214,13 @@ function brokenOnlyIn(one: SideCell, other: SideCell): boolean {
   );
 }
 
+const unchanged = (formula: string) => formula;
+
+/** A workbook's defined names, lower-cased. */
+function namesOf(workbook: WorkbookModel): Set<string> {
+  return new Set((workbook.names ?? []).map((name) => name.name.toLowerCase()));
+}
+
 /** Merges the cells of every planned sheet. Fills each plan sheet's `styleFrom` on the way. */
 class CellMerger {
   private readonly sides: Record<SourceSide, SideView>;
@@ -181,15 +233,125 @@ class CellMerger {
     private readonly changedBy: ChangedCells,
     /** each side's own row, column and sheet changes, from the starting point's sheet names */
     private readonly fromBase?: Record<Side, Map<string, SheetTransform>>,
+    private readonly naming?: TableNaming,
   ) {
+    const names = naming?.rewrite;
     this.sides = {
-      main: { workbook: sources.main, lookup: transformsInto(planSheets, 'main', sources.main) },
+      main: {
+        workbook: sources.main,
+        lookup: transformsInto(planSheets, 'main', sources.main),
+        names: names?.main ?? unchanged,
+      },
       branch: {
         workbook: sources.branch,
         lookup: transformsInto(planSheets, 'branch', sources.branch),
+        names: names?.branch ?? unchanged,
       },
-      base: { workbook: sources.base, lookup: transformsInto(planSheets, 'base', sources.base) },
+      base: {
+        workbook: sources.base,
+        lookup: transformsInto(planSheets, 'base', sources.base),
+        names: names?.base ?? unchanged,
+      },
     };
+  }
+
+  /** per side, lazily: what its formulas read, and the defined names the other side deleted */
+  private readonly readers = new Map<Side, FormulaReader>();
+  private deletedBy?: Record<Side, Set<string>>;
+
+  /** The defined names (lower-cased) each side deleted: the starting point's that side no longer has. */
+  private deleted(side: Side): Set<string> {
+    if (!this.deletedBy) {
+      const base = namesOf(this.sides.base.workbook);
+      const gone = (workbook: WorkbookModel) => {
+        const kept = namesOf(workbook);
+        return new Set([...base].filter((name) => !kept.has(name)));
+      };
+      this.deletedBy = {
+        main: gone(this.sides.main.workbook),
+        branch: gone(this.sides.branch.workbook),
+      };
+    }
+    return this.deletedBy[side];
+  }
+
+  /** The names a side's formula uses (through other names too), lower-cased. */
+  private namesUsed(side: Side, sheetName: string, cell: CellModel): ReadonlySet<string> {
+    let reader = this.readers.get(side);
+    if (!reader) {
+      reader = new FormulaReader(this.sides[side].workbook);
+      this.readers.set(side, reader);
+    }
+    return reader.read(sheetName, cell.formula ?? '', cell)?.names ?? new Set();
+  }
+
+  /**
+   * A formula a side added or edited that uses a defined name the other side
+   * deleted would break (#NAME?), and one naming a table Main removed (#REF!):
+   * a conflict naming the formula and the name, decided as a dangling
+   * reference is. A name the starting point's formula at the place used
+   * already is no new use.
+   */
+  private checkNames(
+    merged: CellModel | undefined,
+    source: SideCell,
+    side: Side,
+    planSheet: PlanSheet,
+    base?: SideCell,
+  ): CellModel | undefined {
+    const formula = source.cell?.formula;
+    if (!merged || !formula || !source.cell) return merged;
+    const deleted = this.deleted(side === 'main' ? 'branch' : 'main');
+    const removed = this.naming?.removedFor[side];
+    if (!deleted.size && !removed?.size) return merged;
+    const baseTables = base?.cell?.formula ? namedIn(base.cell.formula) : undefined;
+    const table = removed?.size
+      ? [...namedIn(formula)].find(([used]) => removed.has(used) && !baseTables?.has(used))?.[1]
+      : undefined;
+    const before =
+      base?.cell?.formula && this.sides.base.workbook.names?.length
+        ? new FormulaReader(this.sides.base.workbook).read(
+            base.sheet.name,
+            base.cell.formula,
+            base.cell,
+          )?.names
+        : undefined;
+    const name = deleted.size
+      ? [...this.namesUsed(side, source.sheet.name, source.cell)].find(
+          (used) => deleted.has(used) && !before?.has(used),
+        )
+      : undefined;
+    if (!name && !table) return merged;
+    const shown = name
+      ? (this.sides[side].workbook.names?.find((one) => one.name.toLowerCase() === name)?.name ??
+        name)
+      : (table ?? '');
+    // a reference to a table or a column that is gone is #REF! in the file, as Excel writes one: never a file it repairs
+    const broken =
+      table && merged.formula && removed
+        ? { ...merged, formula: withTablesBroken(merged.formula, removed) }
+        : merged;
+    return this.decideBroken(
+      deletedNameConflict({
+        side,
+        sheetName: planSheet.name,
+        r: merged.r,
+        c: merged.c,
+        source: source.cell,
+        sourceSheetName: source.sheet.name,
+        label: rowLabel(source.sheet, source.cell.r, source.cell.c),
+        name: shown,
+        table: !name,
+      }),
+      broken,
+      planSheet,
+    );
+  }
+
+  /** A side's formula in the merged workbook: its references moved, its tables named as merged. */
+  private into(formula: string, side: SourceSide, sheetName: string): string {
+    const view = this.sides[side];
+    return view.names(transformFormula(formula, sheetName, view.lookup));
   }
 
   sheets(): SheetModel[] {
@@ -204,8 +366,7 @@ class CellMerger {
   private contentOf(cell: CellModel | undefined, side: SourceSide, sheetName: string): Content {
     if (!cell || isEmptyCell(cell)) return { kind: 'empty' };
     if (!cell.formula) return { kind: 'value', value: cell.value };
-    const formula = transformFormula(cell.formula, sheetName, this.sides[side].lookup);
-    return { kind: 'formula', formula: canonicalFormula(formula) };
+    return { kind: 'formula', formula: canonicalFormula(this.into(cell.formula, side, sheetName)) };
   }
 
   /** The cell as it goes into the result at (r, c), its formula rewritten into merged coordinates. */
@@ -224,8 +385,7 @@ class CellMerger {
       numFmt: cell.numFmt,
       styleKey: cell.styleKey,
     };
-    if (cell.formula)
-      out.formula = transformFormula(cell.formula, sheetName, this.sides[side].lookup);
+    if (cell.formula) out.formula = this.into(cell.formula, side, sheetName);
     // an array formula stays one, over its range moved into the merged file's positions
     if (cell.array) {
       out.array = true;
@@ -259,6 +419,15 @@ class CellMerger {
       sourceSheetName: source.sheet.name,
       label: rowLabel(source.sheet, sourceCell.r, sourceCell.c),
     });
+    return this.decideBroken(conflict, merged, planSheet);
+  }
+
+  /** A formula that would break, decided: kept as merged, cleared, or a typed value in its place. */
+  private decideBroken(
+    conflict: MergeConflict,
+    merged: CellModel,
+    planSheet: PlanSheet,
+  ): CellModel | undefined {
     const choice = this.log.decide(conflict, 'accept');
     if (choice === 'clear') return undefined;
     const typed = typedText(choice);
@@ -291,8 +460,9 @@ class CellMerger {
       const at = { planSheet, cells, r, c };
       if (baseCell && mainCell && branchCell)
         this.mergeThreeWay(at, baseCell, mainCell, branchCell);
-      else if (baseCell && mainCell) this.takeSide(at, 'main', mainCell);
-      else if (baseCell && branchCell) this.takeSide(at, 'branch', branchCell);
+      else if (baseCell && mainCell) this.takeSide(at, 'main', mainCell, baseCell);
+      else if (baseCell && branchCell) this.takeSide(at, 'branch', branchCell, baseCell);
+      else if (mainCell && branchCell) this.mergeAdded(at, row, mainCell, branchCell);
       else if (mainCell) {
         if (mainCell.cell && row.base === undefined)
           this.changedBy.main.push({ sheet: planSheet.name, r, c });
@@ -310,16 +480,56 @@ class CellMerger {
       colCount = Math.max(colCount, cell.c);
     }
     const template = must(main ?? branch, 'every merged sheet comes from Main or the draft');
-    return { name: planSheet.name, hidden: template.hidden, rowCount, colCount, cells };
+    // the column widths and merged ranges the writer keeps: Main's (the draft's for its own sheet), moved
+    const from: SourceSide = main ? 'main' : 'branch';
+    const layout = movedLayout(
+      template,
+      axisMapFromOrigins(planSheet.rows, from, template.rowCount),
+      axisMapFromOrigins(planSheet.cols, from, template.colCount),
+    );
+    return { name: planSheet.name, hidden: template.hidden, rowCount, colCount, cells, ...layout };
+  }
+
+  /**
+   * A line both sides added (past the end, merge-axis.ts `appendedLines`):
+   * the union of their cells. A cell only one side wrote is that side's; one
+   * both wrote alike is taken once; one both wrote differently is a conflict.
+   */
+  private mergeAdded(at: CellTarget, row: Origin, main: SideCell, branch: SideCell): void {
+    const position: Pos = { sheet: at.planSheet.name, r: at.r, c: at.c };
+    const mainContent = this.contentOf(main.cell, 'main', main.sheet.name);
+    const branchContent = this.contentOf(branch.cell, 'branch', branch.sheet.name);
+    if (branchContent.kind === 'empty' || sameContent(mainContent, branchContent)) {
+      if (mainContent.kind !== 'empty' && row.base === undefined)
+        this.changedBy.main.push(position);
+      if (mainContent.kind !== 'empty' && branchContent.kind !== 'empty') this.counts.both++;
+      this.takeSide(at, 'main', main);
+      return;
+    }
+    if (mainContent.kind === 'empty') {
+      if (row.base === undefined) this.changedBy.branch.push(position);
+      this.takeSide(at, 'branch', branch);
+      return;
+    }
+    // no starting point's cell: the conflict's starting point is empty
+    const base: SideCell = { sheet: main.sheet, r: main.r, c: main.c, cell: undefined };
+    const decided = this.decideCell(at, base, main, branch);
+    if (decided !== 'done') this.takeSide(at, decided, decided === 'main' ? main : branch);
   }
 
   /** Take the cell from one side as it is, content and style. */
-  private takeSide(at: CellTarget, side: Side, source: SideCell): void {
-    const merged = this.checkDangling(
-      this.materialise(source.cell, side, source.sheet.name, at.r, at.c),
+  private takeSide(at: CellTarget, side: Side, source: SideCell, base?: SideCell): void {
+    const merged = this.checkNames(
+      this.checkDangling(
+        this.materialise(source.cell, side, source.sheet.name, at.r, at.c),
+        source,
+        side,
+        at.planSheet,
+      ),
       source,
       side,
       at.planSheet,
+      base,
     );
     const key = cellKey(at.r, at.c);
     if (merged) at.cells[key] = merged;
@@ -338,10 +548,7 @@ class CellMerger {
     const is = source.cell?.formula;
     if (was === undefined || is === undefined || !this.fromBase) return false;
     const transforms = this.fromBase[side];
-    const moved = transformFormula(was, base.sheet.name, (name) =>
-      transforms.get(name.toLowerCase()),
-    );
-    return canonicalFormula(moved) === canonicalFormula(is);
+    return onlyMoved(was, base.sheet.name, (name) => transforms.get(name.toLowerCase()), is);
   }
 
   /** All three sides have the cell: take the side that changed it, or ask. */
@@ -380,11 +587,17 @@ class CellMerger {
       formatSignature(main.cell) === baseFormat && formatSignature(branch.cell) !== baseFormat;
     const styleSide: Side = branchChangedFormat ? 'branch' : 'main';
     const source = take === 'main' ? main : branch;
-    const merged = this.checkDangling(
-      this.materialise(source.cell, take, source.sheet.name, at.r, at.c),
+    const merged = this.checkNames(
+      this.checkDangling(
+        this.materialise(source.cell, take, source.sheet.name, at.r, at.c),
+        source,
+        take,
+        at.planSheet,
+      ),
       source,
       take,
       at.planSheet,
+      base,
     );
     const styleCell = styleSide === 'main' ? main : branch;
     const key = cellKey(at.r, at.c);
@@ -476,6 +689,7 @@ export function mergeCells(
   counts: CellMergeCounts,
   changedBy: ChangedCells,
   fromBase?: Record<Side, Map<string, SheetTransform>>,
+  naming?: TableNaming,
 ): SheetModel[] {
-  return new CellMerger(planSheets, sources, log, counts, changedBy, fromBase).sheets();
+  return new CellMerger(planSheets, sources, log, counts, changedBy, fromBase, naming).sheets();
 }

@@ -29,6 +29,12 @@ export interface BlockDiff {
   /** word-level segments for modified blocks; whole text for inserted/deleted */
   segments: Segment[];
   styleChanged?: boolean;
+  /**
+   * the paragraph's formatting changed beyond its style (bold, alignment,
+   * numbering, spacing …: DocBlock.shape), with or without its wording; a
+   * paragraph only reformatted is modified, its segments all unchanged
+   */
+  formatChanged?: true;
   /** nearest heading above (for "Section 4 · Rent" style labels) */
   section?: string;
   /**
@@ -53,8 +59,25 @@ export interface DocDiff extends Partial<DocumentItemChanges> {
     moved: number;
     wordsAdded: number;
     wordsRemoved: number;
+    /**
+     * The number of entries the comparison lists, the one count of changes
+     * (review 9, item 12; the server takes it rather than adding up the others):
+     * 0 exactly when the comparison lists nothing and its summary is "No changes".
+     * Always set by the engine; optional only so that diffs built by hand still type.
+     *
+     * Counted: every paragraph or table modified, added or removed, one each; a move
+     * once; every header, footer and note item, one each; every phrase of
+     * alsoDifferent, one each
+     */
+    changes?: number;
   };
   summary: string;
+  /**
+   * What the later version holds otherwise than the earlier and no block or
+   * list above says, one phrase each (the tracked changes it arrived with);
+   * absent when there is nothing (review 9, item 12)
+   */
+  alsoDifferent?: string[];
   /**
    * What the diff simplified because the work it would take was over budget,
    * one plain sentence each; absent when nothing was.
@@ -455,7 +478,6 @@ function detectMoves(
   a: DocModel,
   b: DocModel,
   bags: WordBags,
-  counts: DocCounts,
   work: DocWork,
 ): void {
   const deleted = moveCandidates(blocks, 'deleted', a, bags.a);
@@ -475,13 +497,69 @@ function detectMoves(
     blocks[from.index].move = { to: to.index, edited };
     blocks[to.index].move = { from: from.index, edited };
     if (edited) blocks[to.index].segments = wordSegments(oldText, newText, work);
-    counts.moved++;
-    counts.inserted--;
-    counts.deleted--;
-    counts.wordsAdded -= countWords(newText);
-    counts.wordsRemoved -= countWords(oldText);
-    if (edited) addWordCounts(counts, blocks[to.index].segments);
   }
+}
+
+/**
+ * The counts, from the blocks the diff lists (review 9, item 12): every
+ * paragraph modified, added or removed, an empty one too, and each move once
+ * (its words only when it was reworded too).
+ */
+function countsOf(blocks: BlockDiff[]): DocCounts {
+  const counts: DocCounts = {
+    modified: 0,
+    inserted: 0,
+    deleted: 0,
+    moved: 0,
+    wordsAdded: 0,
+    wordsRemoved: 0,
+  };
+  for (const block of blocks) {
+    if (block.status === 'same') continue;
+    if (block.status === 'modified') counts.modified++;
+    else if (block.move?.from !== undefined) {
+      counts.moved++;
+      if (!block.move.edited) continue;
+    } else if (block.move?.to !== undefined) continue;
+    else if (block.status === 'inserted') counts.inserted++;
+    else counts.deleted++;
+    addWordCounts(counts, block.segments);
+  }
+  return counts;
+}
+
+/** The tracked changes a document arrived with, in words, with who made them. */
+function trackedText(model: DocModel): string {
+  if (!model.tracked) return 'no tracked changes';
+  const { insertions, deletions, authors } = model.tracked;
+  const by = authors.length ? ` by ${authors.map((author) => `“${author}”`).join(', ')}` : '';
+  return `${plural(insertions, 'insertion')} and ${plural(deletions, 'deletion')} tracked${by}`;
+}
+
+/**
+ * What two documents' models hold differently that no block or list says
+ * (review 9, item 12): the tracked changes a document arrived with; else the
+ * markup of paragraphs that read and look the same (a bookmark, the cuts
+ * between runs), which the merge carries (merge.ts keeps to DocBlock.shape)
+ * and a reader does not see. Tracked changes explain such markup, so with
+ * them the markup is not named again.
+ */
+function docAlsoDifferent(a: DocModel, b: DocModel, blocks: BlockDiff[]): string[] {
+  if (trackedText(a) !== trackedText(b)) return [`${trackedText(b)} (was ${trackedText(a)})`];
+  let markup = 0;
+  for (const block of blocks)
+    if (
+      block.status === 'same' &&
+      block.oldIndex !== null &&
+      block.newIndex !== null &&
+      a.blocks[block.oldIndex].shape !== b.blocks[block.newIndex].shape
+    )
+      markup++;
+  return markup
+    ? [
+        `the markup of ${plural(markup, 'paragraph')} that read${markup === 1 ? 's' : ''} and look${markup === 1 ? 's' : ''} the same (bookmarks, how the text is cut into runs)`,
+      ]
+    : [];
 }
 
 /** Align paragraphs with word bags already made, drawing on `budget`. */
@@ -684,21 +762,9 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
   const bags = wordBags(a, b);
   const sectionsA = sectionLabels(a);
   const sectionsB = sectionLabels(b);
-  const counts: DocCounts = {
-    modified: 0,
-    inserted: 0,
-    deleted: 0,
-    moved: 0,
-    wordsAdded: 0,
-    wordsRemoved: 0,
-  };
   const blocks = alignWithBags(a, b, bags, work.align).map((pair): BlockDiff => {
     if (pair.a === null) {
       const text = b.blocks[pair.b].text;
-      if (normText(text)) {
-        counts.inserted++;
-        counts.wordsAdded += countWords(text);
-      }
       return {
         status: 'inserted',
         oldIndex: null,
@@ -709,10 +775,6 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
     }
     if (pair.b === null) {
       const text = a.blocks[pair.a].text;
-      if (normText(text)) {
-        counts.deleted++;
-        counts.wordsRemoved += countWords(text);
-      }
       return {
         status: 'deleted',
         oldIndex: pair.a,
@@ -724,7 +786,10 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
     const before = a.blocks[pair.a];
     const after = b.blocks[pair.b];
     const styleChanged = (before.style ?? '') !== (after.style ?? '');
-    if (before.text === after.text && !styleChanged) {
+    // reformatted as a reader sees it (DocBlock.look; a model built by hand has its shape only)
+    const formatChanged =
+      before.kind !== after.kind || (before.look ?? before.shape) !== (after.look ?? after.shape);
+    if (before.text === after.text && !styleChanged && !formatChanged) {
       return {
         status: 'same',
         oldIndex: pair.a,
@@ -733,19 +798,19 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
         section: sectionsB[pair.b],
       };
     }
-    counts.modified++;
     const segments = wordSegments(before.text, after.text, work);
-    addWordCounts(counts, segments);
     return {
       status: 'modified',
       oldIndex: pair.a,
       newIndex: pair.b,
       segments,
       styleChanged: styleChanged || undefined,
+      ...(formatChanged ? { formatChanged: true as const } : {}),
       section: sectionsB[pair.b],
     };
   });
-  detectMoves(blocks, a, b, bags, counts, work);
+  detectMoves(blocks, a, b, bags, work);
+  const counts = countsOf(blocks);
   const diff: DocDiff = { blocks, counts, summary: summarizeDoc(counts) };
   if (a.headersFooters || b.headersFooters || a.notes || b.notes) {
     const map = new Map<number, number>();
@@ -760,6 +825,20 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
     const said = summarizeDocItems(items);
     if (said) diff.summary = diff.summary === NO_CHANGES ? said : `${diff.summary}; ${said}`;
   }
+  const others = docAlsoDifferent(a, b, blocks);
+  if (others.length) {
+    diff.alsoDifferent = others;
+    const said = `also different: ${others.join('; ')}`;
+    diff.summary = diff.summary === NO_CHANGES ? said : `${diff.summary}; ${said}`;
+  }
+  counts.changes =
+    counts.modified +
+    counts.inserted +
+    counts.deleted +
+    counts.moved +
+    (diff.headersFooters?.length ?? 0) +
+    (diff.notes?.length ?? 0) +
+    (diff.alsoDifferent?.length ?? 0);
   // what the reader could not represent in either version comes first
   const notices = [...new Set([...(a.notices ?? []), ...(b.notices ?? []), ...work.notices()])];
   if (notices.length) diff.notices = notices;

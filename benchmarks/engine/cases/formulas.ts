@@ -13,6 +13,12 @@
  * block of empty cells costs a little more memory and less time (see the
  * results). The checks cost per formula cell, so their cases fill the cell
  * and element limits instead, within the budget.
+ *
+ * A range many formulas read alike costs the calculation engine time only
+ * (one vertex for it), so its count is `repeated / REPEATS_PER_UNIT`: the
+ * shared-ranges cases are the ninth review's shape, a SUMIFS over two whole
+ * columns on every row, at as many rows as the recalculation count lets in.
+ * Tracing counts them in full, so a trace of it is beyond the budget.
  */
 import { xlsxChecks } from '../../../src/engine/checks/xlsx-checks';
 import { DEFAULT_LIMITS } from '../../../src/engine/common/limits';
@@ -70,6 +76,42 @@ function budgetFile(bump = 0, changedB2?: number): Buffer {
     rows.push(`<row r="${r}">${cells}</row>`);
   }
   return sheetFile(rows);
+}
+
+/** Rows of the shared-ranges cases: just inside the recalculation count (checked when built). */
+const SHARED_ROWS = 3_950;
+
+/**
+ * SHARED_ROWS rows of a key (one of 50) in A and a number in B, and in C a
+ * SUMIFS of B over the rows whose key is this row's, over whole columns;
+ * `changedB50` sets B50.
+ */
+function sharedRangesFile(changedB50?: number): Buffer {
+  const rows: string[] = [];
+  // each key's total, as Excel would have stored it
+  const totals = new Map<number, number>();
+  for (let r = 1; r <= SHARED_ROWS; r++)
+    totals.set(
+      r % 50,
+      (totals.get(r % 50) ?? 0) + (r === 50 && changedB50 !== undefined ? changedB50 : 1),
+    );
+  for (let r = 1; r <= SHARED_ROWS; r++) {
+    const b = r === 50 && changedB50 !== undefined ? changedB50 : 1;
+    rows.push(
+      `<row r="${r}"><c r="A${r}" t="inlineStr"><is><t>k${r % 50}</t></is></c><c r="B${r}"><v>${b}</v></c><c r="C${r}"><f>SUMIFS($B:$B,$A:$A,A${r})</f><v>${totals.get(r % 50)}</v></c></row>`,
+    );
+  }
+  return sheetFile(rows);
+}
+
+/** Throws unless recalculating a model spends nearly all the budget. */
+function atRecalcBudget(model: WorkbookModel): WorkbookModel {
+  const work = recalcWork(model)?.work ?? Infinity;
+  if (!(work <= FORMULA_WORK_BUDGET && work > 0.9 * FORMULA_WORK_BUDGET))
+    throw new Error(
+      `the case makes ${work} units of recalculation work, not just under the budget`,
+    );
+  return model;
 }
 
 /** Throws unless a model spends nearly all the budget, in the count recalculation uses and in tracing's. */
@@ -161,6 +203,36 @@ export const CASES: OperationCases = {
         .notices,
   }),
 
+  'applyEdits-shared-ranges': operationCase({
+    operation: 'applyEdits',
+    what: `one input typed into ${SHARED_ROWS.toLocaleString('en-US')} rows each with a SUMIFS over two whole columns (the review's shape), just inside the recalculation count`,
+    prepare: async () => {
+      const file = sharedRangesFile();
+      atRecalcBudget(await parseXlsx(file));
+      return file;
+    },
+    run: async (file) =>
+      (await applyEditsDetailed(file, [{ kind: 'set', sheet: 'S1', addr: 'B50', input: '2' }]))
+        .notices,
+  }),
+
+  'merge-recalc-shared-ranges': operationCase({
+    operation: 'three-way merge (recalculating)',
+    what: `the applyEdits-shared-ranges workbook, Main changing B50 and the draft B60, merged and recalculated`,
+    prepare: async () => {
+      const [base, main, branch] = await Promise.all(
+        [sharedRangesFile(), sharedRangesFile(2), sharedRangesFile()].map((file) =>
+          parseXlsx(file),
+        ),
+      );
+      atRecalcBudget(base);
+      const cell = branch.sheets[0].cells['60:2'];
+      if (cell) cell.value = 3;
+      return { base, main, branch };
+    },
+    run: ({ base, main, branch }) => mergeWorkbooks(base, main, branch).notices,
+  }),
+
   'merge-recalc': operationCase({
     operation: 'three-way merge (recalculating)',
     what: `the recalcXlsx case's workbook, Main changing every input in column A and the draft one input in column B, merged and recalculated`,
@@ -169,6 +241,29 @@ export const CASES: OperationCases = {
         [budgetFile(), budgetFile(1), budgetFile(0, 99)].map((file) => parseXlsx(file)),
       );
       atBudget(base);
+      return { base, main, branch };
+    },
+    run: ({ base, main, branch }) => mergeWorkbooks(base, main, branch).notices,
+  }),
+
+  'merge-beyond-recalc-budget': operationCase({
+    operation: 'three-way merge (not recalculating)',
+    what: 'a small model and one SUM over two columns of empty cells whose area alone is beyond the formula budget; Main changes A1, the draft A2',
+    prepare: async () => {
+      const far = Math.ceil(FORMULA_WORK_BUDGET / 2) + 1;
+      const file = (a1: number, a2: number): Buffer =>
+        zip(
+          workbookParts([
+            worksheet(
+              `<sheetData><row r="1"><c r="A1"><v>${a1}</v></c><c r="B1"><f>A1*10</f><v>0</v></c><c r="C1"><f>SUM(X1:Y${far})</f><v>0</v></c></row>` +
+                `<row r="2"><c r="A2"><v>${a2}</v></c><c r="B2"><f>B1+A2</f><v>0</v></c></row>` +
+                `<row r="${far}"><c r="Y${far}"><v>1</v></c></row></sheetData>`,
+            ),
+          ]),
+        );
+      const [base, main, branch] = await Promise.all(
+        [file(1, 2), file(5, 2), file(1, 7)].map((buffer) => parseXlsx(buffer)),
+      );
       return { base, main, branch };
     },
     run: ({ base, main, branch }) => mergeWorkbooks(base, main, branch).notices,

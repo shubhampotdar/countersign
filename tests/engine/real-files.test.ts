@@ -102,6 +102,7 @@ const NO_WORKBOOK_CHANGE = {
   sheetsRemoved: 0,
   sheetsRenamed: 0,
   sheetsChanged: 0,
+  changes: 0,
 };
 const NO_DOCUMENT_CHANGE = {
   modified: 0,
@@ -110,6 +111,7 @@ const NO_DOCUMENT_CHANGE = {
   moved: 0,
   wordsAdded: 0,
   wordsRemoved: 0,
+  changes: 0,
 };
 
 describe('the set itself', () => {
@@ -194,12 +196,14 @@ describe.each(workbooks.map((listed) => [listed.file]))('%s', (file) => {
     expect(newProblems(out.buffer, [bytes], out.notices)).toEqual([]);
     const after = await xlsxEngine.parse(out.buffer);
     const expected = target
-      ? { ...NO_WORKBOOK_CHANGE, input: 1, sheetsChanged: 1 }
+      ? { ...NO_WORKBOOK_CHANGE, input: 1, sheetsChanged: 1, changes: 1 }
       : {
           ...NO_WORKBOOK_CHANGE,
           rowsInserted: first.rowCount ? 0 : 1,
           colsInserted: 1,
           sheetsChanged: 1,
+          // the row and the column the cell is in, and the cell, if it is listed apart
+          changes: expect.any(Number),
         };
     expect(xlsxEngine.diff(model, after).counts).toEqual(expected);
     const sheet = after.sheets.find((candidate) => candidate.name === edit.sheet);
@@ -270,16 +274,18 @@ describe.each(documents.map((listed) => [listed.file]))('%s', (file) => {
       ...NO_DOCUMENT_CHANGE,
       modified: 1,
       wordsAdded: 1,
+      changes: 1,
     });
     expect(changedParts(bytes, edited)).toEqual(['word/document.xml']);
 
     const author = 'Countersign test';
     const redline = await redlineDocx(bytes, edited, author, new Date('2026-12-10T00:00:00Z'));
     expect(newProblems(redline, [bytes])).toEqual([]);
-    // read with its changes accepted, the redline is the edited document
-    expect(docxEngine.diff(after, await docxEngine.parse(redline)).counts).toEqual(
-      NO_DOCUMENT_CHANGE,
-    );
+    // read with its changes accepted, the redline is the edited document; it differs only in
+    // the tracked changes it carries, which the comparison names
+    const accepted = docxEngine.diff(after, await docxEngine.parse(redline));
+    expect(accepted.alsoDifferent).toEqual([expect.stringMatching(/tracked/)]);
+    expect(accepted.counts).toEqual({ ...NO_DOCUMENT_CHANGE, changes: 1 });
     expect(changedParts(bytes, redline)).toEqual(['word/document.xml']);
     expect(part(redline, 'word/document.xml')).toMatch(
       new RegExp(`<w:ins [^>]*w:author="${author}"`),

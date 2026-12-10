@@ -16,6 +16,7 @@ import {
   type MappedItems,
   type MappedRule,
 } from './items-map';
+import { diffTables } from './tables-diff';
 import type { WorkbookModel } from './types';
 
 function change<K extends ItemChange['kind']>(
@@ -63,7 +64,9 @@ function compareRules<K extends 'dataValidation' | 'conditionalFormat'>(
   for (const [key, rule] of before)
     if (!after.has(key)) {
       removed.push(rule);
-      goneBySig.set(rule.item.sig, [...(goneBySig.get(rule.item.sig) ?? []), rule]);
+      const same = goneBySig.get(rule.item.sig);
+      if (same) same.push(rule);
+      else goneBySig.set(rule.item.sig, [rule]);
     }
   const paired = new Set<MappedRule>();
   for (const [key, rule] of after) {
@@ -119,7 +122,7 @@ export function compareItems(
   after: MappedItems,
   beforeNames: string[],
   afterNames: string[],
-): WorkbookItemChanges {
+): Omit<WorkbookItemChanges, 'tables'> {
   const definedNames = compareKeyed(
     before.names,
     after.names,
@@ -177,12 +180,15 @@ export function compareItems(
 
 /** Item changes from `a` to `b`, `layout` moving `a`'s sheets, rows and columns into `b`'s. */
 export function diffItems(a: WorkbookModel, b: WorkbookModel, layout: Layout): WorkbookItemChanges {
-  return compareItems(
-    mapItems(a, layout),
-    mapItems(b, ownLayout(b)),
-    a.sheets.map((sheet) => sheet.name),
-    b.sheets.map((sheet) => sheet.name),
-  );
+  return {
+    ...compareItems(
+      mapItems(a, layout),
+      mapItems(b, ownLayout(b)),
+      a.sheets.map((sheet) => sheet.name),
+      b.sheets.map((sheet) => sheet.name),
+    ),
+    tables: diffTables(a, b, layout),
+  };
 }
 
 const ITEM_WORDS: Record<keyof WorkbookItemChanges, [string, string]> = {
@@ -192,6 +198,7 @@ const ITEM_WORDS: Record<keyof WorkbookItemChanges, [string, string]> = {
   conditionalFormats: ['conditional format', 'conditional formats'],
   sheetOrder: ['sheet order', 'sheet order'],
   sheetVisibility: ['sheet shown or hidden', 'sheets shown or hidden'],
+  tables: ['table', 'tables'],
 };
 
 /** "2 defined names, 1 note changed; sheet order changed", or undefined when nothing changed. */

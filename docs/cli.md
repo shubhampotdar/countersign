@@ -139,13 +139,21 @@ and for some conflicts `base`, `keep`, `delete`, or `custom:<text>` (a value of 
 the argument: ids hold `|`.
 
 A value of your own is read as a cell typed in Excel would be, by one grammar, the same in the web
-app: a number as 1234.5, 1,234.5, -1234.5, (1,234.5), $1,234.5, 1.5E+3 or 50%; a date as
-2024-03-04, 4 Mar 2024 or March 4, 2024; a time as 9:30, 9:30:15 or 9:30 PM; a date and a time as 2024-03-04 09:30; TRUE or FALSE; a formula after =. In detail:
+app: a number as 1234.5, 1,234.5, -1234.5, (1,234.5), $1,234.5, $-5, 1.5E+3, 50% or 1 1/2; a date as
+2024-03-04, 2024/03/04, 4 Mar 2024 or March 4, 2024; a time as 9:30, 9:30:15 or 9:30 PM; a date and a time as 2024-03-04 09:30; TRUE or FALSE; a formula after =. In detail:
 
 - a number has an optional sign and `$`, digits plain or in threes between commas, a fraction and an
   exponent; in parentheses it is negative, with `%` after it a percentage. Past 15 significant
   digits it keeps the first 15, as Excel does, and says so; past Excel's largest number it is refused.
-- a date is ISO (2024-03-04), a day with a month's name and a four-digit year (4 Mar 2024,
+  The sign may follow the `$` ($-5). A whole number, a space and a fraction (1 1/2, -2 3/4, 0 1/8) is
+  the number, as Excel stores it, and a cell with no format gets a fraction's (`# ?/?`, or `# ??/??`
+  for a denominator of two digits); a denominator of 0 keeps it as text.
+- spaces around a value are trimmed, ordinary ones only: a no-break space is kept, and what it holds
+  stays text, as in Excel.
+- a formula after = must be whole, judged by its shape, not by the functions it names: its brackets
+  and quotes closed, each operator with what it applies to, a group's brackets not empty. One that is
+  not (=SUM(, =+, ==1) is refused, saying what is wrong.
+- a date is ISO (2024-03-04) or the year first with slashes (2024/03/04), a day with a month's name and a four-digit year (4 Mar 2024,
   4-Mar-2024, March 4, 2024), or day and month in numbers with a four-digit year (31/12/2024) when only
   one reading is a day of the calendar. When both are (3/4/2024) it is refused, naming both. A date
   that is no day of the calendar (2024-02-30) stays text.
@@ -163,6 +171,8 @@ app: a number as 1234.5, 1,234.5, -1234.5, (1,234.5), $1,234.5, 1.5E+3 or 50%; a
   anything else written as a date or a time is (3/4/24, 1/2, 5 Jan), is refused, with the
   forms to use: reading it would be guessing (1,50 is 150 in one country and 1.5 in another).
 - anything else is text, exactly as typed, its spaces included.
+
+Every refusal ends by offering the apostrophe, which keeps what was typed as text.
 
 A merge has a budget, one of the limits but counted over the merge rather than one file: the largest
 of the three workbooks may hold 300,000 cells (the default; the command line uses the defaults), each formula counted twice and every 200 characters of text as one

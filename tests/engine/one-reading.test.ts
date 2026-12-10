@@ -163,16 +163,17 @@ describe('item 1: a formula whose reads the engine cannot compute is fed and mar
 });
 
 describe('item 2: a name in any script is a name', () => {
-  // the engine's calculator takes names in Latin letters, accents included: one in
-  // another script is read, so what reads it is fed, and kept marked (Excel recalculates)
+  // the engine's calculator takes names in Latin letters only; one in another script is
+  // given to it by an alias (the ninth review, item 11: names-any-script.test.ts), so
+  // what reads it is computed too
   it.each([
     ['Größe', 10],
     ['Umsätze', 10],
     ['Taux_TVA_é', 10],
     ['Rate', 10],
-    ['Ставка', 'marked'],
-    ['税率', 'marked'],
-  ])('%s = S1!$A$1: what reads it is computed or marked', async (name, expected) => {
+    ['Ставка', 10],
+    ['税率', 10],
+  ])('%s = S1!$A$1: what reads it is computed', async (name, expected) => {
     const buffer = book(
       [
         ['A1', 4],
@@ -183,7 +184,7 @@ describe('item 2: a name in any script is a name', () => {
     );
     const out = await set(buffer, 'A1', '5');
     expect(await written(out, 'B1')).toBe(expected);
-    expect(await written(out, 'C1')).toBe(expected === 'marked' ? 'marked' : 20);
+    expect(await written(out, 'C1')).toBe(20);
   });
 });
 

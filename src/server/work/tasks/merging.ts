@@ -12,6 +12,7 @@ import {
   type MergeConflict,
   posKey,
   type SelfCheckResult,
+  traceNotice,
   type WriteOutcome,
 } from '../../../engine';
 import type { Interactions, MergeTimeCheck } from '../../../shared/api/change-requests';
@@ -153,8 +154,11 @@ export async function mergeChecks(
 
 /**
  * For workbooks: changes that do not overlap but interact through formulas,
- * and key outputs that both sides' changes feed. When the merged workbook is
- * beyond the formula budget nothing is traced, and `notice` says so.
+ * and key outputs that both sides' changes feed. The pairs are found from the
+ * areas formulas read, which no budget stops; which key outputs both sides
+ * feed needs every link traced, so when the merged workbook is beyond the
+ * formula budget `sharedOutputs` is empty and `notice` says why (never an
+ * empty answer, or null, that hides it).
  */
 export async function interactions(
   ctx: WorkContext,
@@ -166,6 +170,8 @@ export async function interactions(
   if (skipped) return { pairs: [], sharedOutputs: [], notice: skipped };
   const pairs = result.interactions();
   const merged = asWorkbook(result.model);
+  const notice = args.outputs.length ? traceNotice(merged) : null;
+  if (notice) return { pairs, sharedOutputs: [], notice };
   const deps = dependents(merged);
   const fedByMain = cone(deps, result.changedBy.main);
   const fedByBranch = cone(deps, result.changedBy.branch);

@@ -440,7 +440,15 @@ export function offsetFormula(formula: string, dr: number, dc: number): string {
   });
 }
 
-/** Canonical text for comparing formulas: upper-case and no whitespace outside string literals. */
+/** An unquoted sheet's name before `!`, or two of them around `:` (a 3-D reference). */
+const UNQUOTED_SHEET = /[\p{L}_\\][\p{L}\p{N}_.\\]*(?::[\p{L}_\\][\p{L}\p{N}_.\\]*)?!/uy;
+
+/**
+ * Canonical text for comparing formulas, as Excel reads them: upper-case and
+ * no whitespace outside string literals, and every sheet's name quoted
+ * ('S1'!B5 and S1!B5 read alike, and a name that looks like a cell is quoted
+ * when written).
+ */
 export function canonicalFormula(formula: string): string {
   let out = '';
   let inString = false;
@@ -448,10 +456,51 @@ export function canonicalFormula(formula: string): string {
   for (let i = 0; i < formula.length; i++) {
     const ch = formula[i];
     if (ch === '"') inString = !inString;
-    if (inString) out += ch;
-    else if (!/\s/.test(ch)) out += ch.toUpperCase();
+    if (inString) {
+      out += ch;
+      continue;
+    }
+    if (ch === "'") {
+      const { name, close } = readQuotedName(formula, i);
+      out += `'${name.toUpperCase().replaceAll("'", "''")}'`;
+      i = close;
+      continue;
+    }
+    if (/\s/.test(ch)) continue;
+    UNQUOTED_SHEET.lastIndex = i;
+    const sheet = !/[\p{L}\p{N}_.\\#$]/u.test(formula[i - 1] ?? '') && UNQUOTED_SHEET.exec(formula);
+    if (sheet) {
+      out += `'${sheet[0].slice(0, -1).toUpperCase()}'!`;
+      i += sheet[0].length - 1;
+      continue;
+    }
+    out += ch.toUpperCase();
   }
   return out.startsWith('=') ? out.slice(1) : out;
+}
+
+/** Whether two formulas read alike: the same but for case, spacing and how sheets' names are quoted. */
+export function sameFormula(a: string, b: string): boolean {
+  return a === b || canonicalFormula(a) === canonicalFormula(b);
+}
+
+/**
+ * Whether `is` is the formula `was` (on `ownSheet`) moved through one
+ * side's own row, column and sheet changes, `lookup`: the one answer to
+ * "did this side change this formula". SUM(B2:B4) on a side that deleted row
+ * 2 is SUM(B2:B3) there, and a reference to another sheet shifted by that
+ * side's delete there is no edit; the same text where the side moved what it
+ * reads is one. The diff (classify), the merge's conflict finder, what a
+ * merge or an edit recalculates (changed.ts) and the merge's self-check all
+ * ask this.
+ */
+export function onlyMoved(
+  was: string,
+  ownSheet: string,
+  lookup: TransformLookup,
+  is: string,
+): boolean {
+  return sameFormula(transformFormula(was, ownSheet, lookup), is);
 }
 
 function sheetPrefix(ref: RefToken, sheetAlias?: (name: string) => string): string {
@@ -549,6 +598,18 @@ export function lineShapeSignature(formula: string): string {
 /** How many references of formulas cost as much as one empty cell referenced. */
 export const REFERENCES_PER_UNIT = 8;
 
+/**
+ * How many references to a range another formula already reads cost as much
+ * as one empty cell referenced, for the calculation engine. It keeps one
+ * vertex for a range however many formulas read it, so a range read again
+ * costs time only, no memory: measured on HyperFormula 3.5 at the ninth
+ * review's shape (a SUMIFS over two whole columns on each of N rows), about
+ * 0.16 microseconds per cell read again and 2 MB per thousand rows. 32 of
+ * them in a unit lets 32 million in: SUMIFS or lookups over whole columns on
+ * each of 4,000 rows, about 5 seconds to build.
+ */
+export const REPEATS_PER_UNIT = 32;
+
 /** The most work the formulas of a workbook may make before the engine stops recalculating and tracing them. */
 export const FORMULA_WORK_BUDGET = 1_000_000;
 
@@ -645,7 +706,7 @@ export function clipRect(
   rect: RefRect,
   sheet: SheetModel | undefined,
 ): { r1: number; c1: number; r2: number; c2: number } | null {
-  const extent = sheet && rect.whole ? usedExtent(sheet) : undefined;
+  const extent = sheet ? usedExtent(sheet) : undefined;
   if (rect.whole === 'cols') {
     const rows = extent?.rowCount ?? 0;
     return rows > 0 ? { r1: 1, c1: rect.c1, r2: rows, c2: rect.c2 } : null;
@@ -654,7 +715,10 @@ export function clipRect(
     const cols = extent?.colCount ?? 0;
     return cols > 0 ? { r1: rect.r1, c1: 1, r2: rect.r2, c2: cols } : null;
   }
-  return rect;
+  // a range written out past the data holds nothing to trace there either
+  const r2 = Math.min(rect.r2, Math.max(rect.r1, extent?.rowCount ?? rect.r2));
+  const c2 = Math.min(rect.c2, Math.max(rect.c1, extent?.colCount ?? rect.c2));
+  return { r1: rect.r1, c1: rect.c1, r2, c2 };
 }
 
 /** The work the formulas of a workbook make, as counted against the budget. */
@@ -754,12 +818,40 @@ export class WorkTally {
   private empty = 0;
   private readonly covers = new Map<string, Cover>();
 
-  constructor(private readonly cap = FORMULA_WORK_BUDGET * REFERENCES_PER_UNIT) {}
+  /** cells of ranges read again (`shareRepeats`): counted at REPEATS_PER_UNIT */
+  repeated = 0;
+  private readonly boxes = new Set<string>();
+
+  /**
+   * `shareRepeats`: a range read again costs time only (the calculation
+   * engine keeps one vertex for it); a trace follows it again, so a trace's
+   * count leaves this off.
+   */
+  constructor(
+    private readonly cap = FORMULA_WORK_BUDGET * REFERENCES_PER_UNIT,
+    private readonly shareRepeats = false,
+  ) {}
+
+  /** Whether the count is already beyond any budget, so counting can stop. */
+  beyond(): boolean {
+    return (
+      this.references > this.cap ||
+      this.repeated > (this.cap / REFERENCES_PER_UNIT) * REPEATS_PER_UNIT
+    );
+  }
 
   /** A referenced rectangle on a sheet (by a key the caller chooses for the sheet). */
   add(sheetKey: string, box: Box): void {
     const height = box.r2 - box.r1 + 1;
     const width = box.c2 - box.c1 + 1;
+    if (this.shareRepeats && height * width > 1) {
+      const id = `${sheetKey}|${box.r1}|${box.c1}|${box.r2}|${box.c2}`;
+      if (this.boxes.has(id)) {
+        this.repeated += height * width;
+        return;
+      }
+      this.boxes.add(id);
+    }
     this.references += height * width;
     if (this.references > this.cap) return;
     let cover = this.covers.get(sheetKey);
@@ -803,7 +895,7 @@ export class WorkTally {
     return {
       references: this.references,
       emptyCells,
-      work: emptyCells + this.references / REFERENCES_PER_UNIT,
+      work: emptyCells + this.references / REFERENCES_PER_UNIT + this.repeated / REPEATS_PER_UNIT,
     };
   }
 }

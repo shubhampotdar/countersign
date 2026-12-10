@@ -239,6 +239,8 @@ class Totals {
 
   styledRows = 0;
   text = 0;
+  /** the cells the sheets write (`<c>`), empty ones with a format included: each one ExcelJS holds */
+  written = 0;
 
   add(
     code: 'sheets' | 'cells' | 'rows' | 'styledRows' | 'columns' | 'mergedRanges' | 'text',
@@ -250,6 +252,7 @@ class Totals {
 
   /** One written cell: the common case, kept cheap. */
   addCell(): void {
+    this.written++;
     const limit = this.limits.cells;
     // a missing or non-numeric limit goes to the full check, which refuses it
     if (typeof limit !== 'number' || !(++this.cells <= limit))
@@ -463,8 +466,11 @@ function stylesCount(limits: Limits): XmlHandler {
   };
 }
 
-/** The scan profile that enforces the workbook limits. */
-export function workbookSizeCheck(limits: Limits): ScanProfile {
+/**
+ * The scan profile that enforces the workbook limits. `counted`, when given,
+ * is told the cells the sheets write once each sheet is scanned.
+ */
+export function workbookSizeCheck(limits: Limits, counted?: { writtenCells: number }): ScanProfile {
   const totals = new Totals(limits);
   let sheet: WorksheetCount | undefined;
   let scannedSheet: WorksheetCount | undefined;
@@ -486,6 +492,7 @@ export function workbookSizeCheck(limits: Limits): ScanProfile {
     },
     scanned() {
       sheet?.finish();
+      if (counted) counted.writtenCells = totals.written;
       scannedSheet = sheet;
       sheet = undefined;
     },

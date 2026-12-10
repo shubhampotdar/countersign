@@ -5,9 +5,11 @@
  * Lines inserted by either side go into the gap between the same two lines of
  * the starting point, Main's first; a line both sides inserted with the same
  * content appears once. A line one side deleted is dropped unless the other
- * side edited it, which is a conflict.
+ * side edited it, which is a conflict. Lines added past the starting point's
+ * last line are placed where each side put them (`appendedLines`).
  */
 import type { AlignPair } from '../common/align';
+import { colToLetters } from './a1';
 import type { ConflictLog } from '../common/conflicts';
 import {
   lineCutsSpanConflict,
@@ -40,6 +42,12 @@ export interface AxisMergeInput {
   /** lines of the starting point (1-based) whose content each side edited */
   editedByMain: Set<number>;
   editedByBranch: Set<number>;
+  /**
+   * For the columns: each side's last row holding a row of the starting
+   * point's. A cell below it is in a row that side appended, which the rows'
+   * merge places (a cell past the end both ways moves one way only).
+   */
+  endAcross?: { main: number; branch: number };
   /** each side's array formulas and data tables, as the starting point's lines they cover */
   spansOfMain?: Span[];
   spansOfBranch?: Span[];
@@ -68,6 +76,8 @@ export interface AxisMergeResult {
   origins: Origin[];
   inserted: number;
   deleted: number;
+  /** what the merge did with lines both sides added past the end, when it moved one side's */
+  notices?: string[];
 }
 
 /** One side's lines seen from the starting point. */
@@ -112,6 +122,89 @@ function lineText(sheet: SheetModel, axis: Axis, index: number): string {
     if (text) parts.push(`${axis === 'row' ? cell.c : cell.r}${POSITION_SEPARATOR}${text}`);
   }
   return parts.join(LINE_SEPARATOR);
+}
+
+/** A line's cells with content up to `end` along it, by their position: what each shows, to compare. */
+function lineCells(
+  sheet: SheetModel,
+  axis: Axis,
+  index: number,
+  end = Infinity,
+): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const cell of cellsOnLine(sheet, axis, index)) {
+    const at = axis === 'row' ? cell.c : cell.r;
+    const text = cell.formula ? '=' + canonicalFormula(cell.formula) : valueToString(cell.value);
+    if (text && at <= end) out.set(at, text);
+  }
+  return out;
+}
+
+/**
+ * The lines both sides added past the starting point's last line, placed
+ * where each side put them (the ninth review, item 4): a side's line is at
+ * the same distance past the end as on that side, so a cell typed below the
+ * data moves nothing the other side appended, and a line both added at the
+ * same place is one line holding both sides' cells. An empty line is never
+ * an appended line: it only keeps the distance. When both wrote the same
+ * cells of a line differently (two people each adding a record there), both
+ * are kept: Main's where Main put them, then the draft's lines from its
+ * first with content, after Main's last (a line Main added alike at the same
+ * place is that one line, and the draft's close up), and a notice says so.
+ */
+function appendedLines(
+  input: AxisMergeInput,
+  mainLines: number[],
+  branchLines: number[],
+  firstLine: number,
+  notices: string[],
+): Origin[] {
+  const cellsOf = (sheet: SheetModel, lines: number[], end?: number) =>
+    lines.map((line) => lineCells(sheet, input.axis, line, end));
+  const mainCells = cellsOf(input.main, mainLines, input.endAcross?.main);
+  const branchCells = cellsOf(input.branch, branchLines, input.endAcross?.branch);
+  const clashes = (k: number): boolean => {
+    const ours = mainCells[k];
+    const theirs = branchCells[k];
+    if (!ours?.size || !theirs?.size) return false;
+    for (const [at, text] of ours) if (theirs.has(at) && theirs.get(at) !== text) return true;
+    return false;
+  };
+  const length = Math.max(mainLines.length, branchLines.length);
+  const clash = Array.from({ length }, (_, k) => k).some(clashes);
+  if (!clash)
+    return Array.from({ length }, (_, k) => ({
+      ...(k < mainLines.length ? { main: mainLines[k] } : {}),
+      ...(k < branchLines.length ? { branch: branchLines[k] } : {}),
+    }));
+  // the draft's lines from its first with content, but for those Main added alike at the same
+  // place (one line, as (d)), closed up
+  const whole = cellsOf(input.branch, branchLines);
+  const twin = (k: number): boolean =>
+    k < branchLines.length &&
+    k < mainLines.length &&
+    whole[k].size > 0 &&
+    lineText(input.main, input.axis, mainLines[k]) ===
+      lineText(input.branch, input.axis, branchLines[k]);
+  const kept = branchLines.map((_, k) => k).filter((k) => !twin(k));
+  const first = kept.findIndex((k) => whole[k].size > 0);
+  const theirs = kept.slice(first).map((k) => ({ branch: branchLines[k] }));
+  const from = firstLine + mainLines.length;
+  const to = from + theirs.length - 1;
+  const word = input.axis === 'row' ? 'rows' : 'columns';
+  const name = (line: number) => (input.axis === 'row' ? String(line) : colToLetters(line));
+  const where =
+    from === to
+      ? `${input.axis === 'row' ? 'row' : 'column'} ${name(from)}`
+      : `${word} ${name(from)} to ${name(to)}`;
+  notices.push(
+    `Main and this draft both added ${word} past the end of ${input.sheetName}, writing the same cells differently: both are kept, Main’s where Main put them and the draft’s after them (${where}).`,
+  );
+  // a twin pairs with Main's line: one line, from both
+  const ours = mainLines.map((line, k) =>
+    twin(k) ? { main: line, branch: branchLines[k] } : { main: line },
+  );
+  return [...ours, ...theirs];
 }
 
 /** The lines both sides inserted into one gap, Main's first, with lines inserted twice paired up. */
@@ -235,6 +328,7 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
   const branch = sideLayout(input.branchPairs, baseLength);
   const cuts = cutLines(input, main, branch);
   const origins: Origin[] = [];
+  const notices: string[] = [];
   let inserted = 0;
   let deleted = 0;
   const insertedAt = (at: number, winner: Side): Origin[] => {
@@ -275,11 +369,13 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
       while (gap <= baseLength && !main.positionOf[gap] && !branch.positionOf[gap]) gap++;
       deleted += gap - start;
       const gaps = Array.from({ length: gap - start + 1 }, (_, i) => start + i);
-      const here = insertedLines(
-        input,
-        gaps.flatMap((at) => main.insertedBefore.get(at) ?? []),
-        gaps.flatMap((at) => branch.insertedBefore.get(at) ?? []),
-      );
+      const mainLines = gaps.flatMap((at) => main.insertedBefore.get(at) ?? []);
+      const branchLines = gaps.flatMap((at) => branch.insertedBefore.get(at) ?? []);
+      // past the starting point's last line: lines added below (or right of) the data
+      const here =
+        gap > baseLength
+          ? appendedLines(input, mainLines, branchLines, origins.length + 1, notices)
+          : insertedLines(input, mainLines, branchLines);
       origins.push(...here);
       inserted += here.length;
     }
@@ -297,5 +393,5 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
       branch: branchPosition || undefined,
     });
   }
-  return { origins, inserted, deleted };
+  return notices.length ? { origins, inserted, deleted, notices } : { origins, inserted, deleted };
 }

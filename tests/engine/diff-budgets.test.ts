@@ -6,6 +6,12 @@
  * comparison spends a work budget and then simplifies, and says so in a
  * notice. Each input here took the old code tens of seconds or more; they are
  * scaled down so that a regression shows as a slow failure, not a stuck run.
+ *
+ * Time is measured in the bar (benchmarks/engine), alone, and not here, where
+ * other test files share the machine: an input whose timed part takes a tenth
+ * of its limit alone or more keeps only what is decided (the result, and the
+ * notices saying the work stopped at its budget, or that it did not), and its
+ * time is the bar case named beside it.
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
@@ -28,25 +34,14 @@ import { buildZip } from './builders/zip';
 /**
  * Fast enough to mean "not the square of the paragraphs, rows, sheets or
  * cells", with room for a machine busy with other test files: each input
- * here takes well under half of it alone, and took the old code far longer.
+ * still timed here takes under a tenth of it alone (measured 11 December
+ * 2026), and took the old code far longer.
  */
 const QUICKLY_MS = 10_000;
-
-/**
- * The same for a redline, which reads two documents at the limits (about 1.5 s
- * each) before it starts: the old code took minutes on these.
- */
-const REDLINE_MS = 15_000;
 
 function timed<T>(run: () => T): { value: T; ms: number } {
   const started = performance.now();
   const value = run();
-  return { value, ms: performance.now() - started };
-}
-
-async function timedAsync<T>(run: () => Promise<T>): Promise<{ value: T; ms: number }> {
-  const started = performance.now();
-  const value = await run();
   return { value, ms: performance.now() - started };
 }
 
@@ -293,7 +288,8 @@ describe('merging documents', () => {
 });
 
 describe('redlining a document', () => {
-  it('redlines a document at the paragraph limit in time proportional to its paragraphs', async () => {
+  // time: the bar's redlineDocx-reworded (the same, near the text limit)
+  it('redlines a document at the paragraph limit', async () => {
     const count = DEFAULT_LIMITS.paragraphs;
     const body = (changed: boolean): string[] =>
       Array.from(
@@ -302,10 +298,7 @@ describe('redlining a document', () => {
       );
     const base = documentOf(body(false));
     const head = documentOf(body(true));
-    const { value: red, ms } = await timedAsync(() =>
-      redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z')),
-    );
-    expect(ms).toBeLessThan(REDLINE_MS);
+    const red = await redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z'));
     // read with the changes accepted: the draft
     const accepted = await readRedline(red);
     expect(accepted.blocks).toHaveLength(count);
@@ -316,7 +309,8 @@ describe('redlining a document', () => {
     ]);
   });
 
-  it('redlines a paragraph of as many runs as the limits allow, deleted or replaced, in time proportional to its runs', async () => {
+  // time: the bar's redlineDocx-deleted-runs and redlineDocx-replaced-runs
+  it('redlines a paragraph of as many runs as the limits allow, deleted or replaced', async () => {
     // as many runs as the node limit allows: each is two elements and a run of text
     const runs = Math.floor(DEFAULT_LIMITS.documentNodes / 3) - 100;
     const long = `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${'<w:r><w:t>x</w:t></w:r>'.repeat(runs)}</w:p>`;
@@ -325,10 +319,7 @@ describe('redlining a document', () => {
       [between(''), undefined],
       [between(long.replace('<w:t>x</w:t>', '<w:t>y</w:t>')), 'yx'],
     ] as const) {
-      const { value: red, ms } = await timedAsync(() =>
-        redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z')),
-      );
-      expect(ms).toBeLessThan(REDLINE_MS);
+      const red = await redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z'));
       const accepted = (await readRedline(red)).blocks.map((block) => block.text);
       if (middle === undefined) expect(accepted).toEqual(['first', 'last']);
       else {
@@ -356,6 +347,7 @@ describe('aligning rows and columns', () => {
     expect(diff.sheets[0].structural).toEqual([]);
   });
 
+  // time: the bar's diffWorkbooks-row-gaps (this input)
   it('pairs the rows of large gaps by position past its budget, and says so', () => {
     // ten cells a row, one of them changed in every row but every 500th: each gap
     // of 499 changed rows takes a table of 499 x 499 row comparisons to pair
@@ -370,8 +362,7 @@ describe('aligning rows and columns', () => {
         }
       return sheetOf('S', cells);
     };
-    const { value: diff, ms } = timed(() => diffWorkbooks(book(sheet(false)), book(sheet(true))));
-    expect(ms).toBeLessThan(QUICKLY_MS);
+    const diff = diffWorkbooks(book(sheet(false)), book(sheet(true)));
     expect(diff.notices).toEqual([
       'Some rows or columns of one sheet were matched by position rather than by content, because comparing them all would take too long, so a change listed there may compare two rows or columns that do not belong together.',
     ]);
@@ -380,6 +371,7 @@ describe('aligning rows and columns', () => {
     expect(diff.counts.input).toBe(rows - rows / 500);
   });
 
+  // time: the bar's diffWorkbooks-tall-sheets (as many cells as the limits allow)
   it('aligns many tall sheets within one budget for the whole workbook', () => {
     const sheets = 500;
     const rows = Math.floor(DEFAULT_LIMITS.rows / sheets);
@@ -394,8 +386,8 @@ describe('aligning rows and columns', () => {
           return sheetOf(`S${s + 1}`, cells);
         }),
       );
-    const { value: diff, ms } = timed(() => diffWorkbooks(workbook(0), workbook(10)));
-    expect(ms).toBeLessThan(QUICKLY_MS);
+    const diff = diffWorkbooks(workbook(0), workbook(10));
+    // within the budget: nothing was lined up by position
     expect(diff.notices).toBeUndefined();
     expect(diff.counts.input).toBe(2 * sheets);
     expect(diff.counts.rowsInserted + diff.counts.rowsDeleted).toBe(0);
@@ -437,6 +429,7 @@ describe('matching sheets', () => {
 });
 
 describe('labelling changes on a sheet reaching its far corner', () => {
+  // time: the bar's diffWorkbooks-last-column (this input)
   it('labels changes in the last column from the cells, not the positions', () => {
     // labels in column A, a bold header in row 1 of the last column, cells down to the last row
     const changed = 20_000;
@@ -456,8 +449,7 @@ describe('labelling changes on a sheet reaching its far corner', () => {
       add({ r: 1_048_576, c: 16_384, value: 'corner' });
       return s;
     };
-    const { value: diff, ms } = timed(() => diffWorkbooks(book(sheet(0)), book(sheet(1))));
-    expect(ms).toBeLessThan(QUICKLY_MS);
+    const diff = diffWorkbooks(book(sheet(0)), book(sheet(1)));
     expect(diff.counts.input).toBe(changed);
     expect(diff.sheets[0].changes[0]).toMatchObject({ newAddr: 'XFD2', label: 'Line 0 · Total' });
     expect(diff.sheets[0].changes.at(-1)?.label).toBe(`Line ${changed - 1} · Total`);

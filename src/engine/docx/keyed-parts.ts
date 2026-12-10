@@ -146,7 +146,11 @@ export function mergeKeyedPart(
       continue;
     }
     if (r) replaced.set(key, d.text);
-    else added.set(d.element, [...(added.get(d.element) ?? []), d.text]);
+    else {
+      const same = added.get(d.element);
+      if (same) same.push(d.text);
+      else added.set(d.element, [d.text]);
+    }
     carried.push(label);
   }
   if (!carried.length) return { carried, lost };
@@ -378,7 +382,9 @@ export function withUsedDefinitions(
     }
     items.set(key, { ...found, at: -1 });
     const list = added[part];
-    list.set(found.element, [...(list.get(found.element) ?? []), found.text]);
+    const same = list.get(found.element);
+    if (same) same.push(found.text);
+    else list.set(found.element, [found.text]);
     // a side that removed it while its own document still uses it: that removal is not held
     const unheld = removers.filter(
       (side) =>

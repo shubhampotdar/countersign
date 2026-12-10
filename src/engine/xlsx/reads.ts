@@ -12,14 +12,11 @@
  * not follow included, is unknown, and unknown is fed by any change, as
  * INDIRECT is. A range built at run time (B1:INDEX(B:B,n), INDEX():INDEX())
  * reads the bounding range of its pieces; an intersection or a union reads
- * all its operands.
+ * all its operands. A function reads as excel-functions.ts says, a range it
+ * stretches included (SUMIF(A1:A3,">0",B1) reads B1:B3).
  */
-import {
-  EXCEL_FUNCTIONS,
-  REFERENCE_FUNCTIONS,
-  VISIBILITY_FUNCTIONS,
-  VOLATILE_FUNCTIONS,
-} from './excel-functions';
+import { MAX_COL, MAX_ROW } from './a1';
+import { readsOf, VOLATILE_FUNCTIONS, type ReadingKind } from './excel-functions';
 import { parseRefAt, readQuotedName, skipBrackets, skipString, type ParsedRef } from './formula';
 import {
   positionKey,
@@ -63,6 +60,38 @@ const IDENTIFIER = /[\p{L}_\\][\p{L}\p{N}_.?\\]*/uy;
 const SHEET_PREFIX = /([\p{L}_\\][\p{L}\p{N}_.\\]*)(?::([\p{L}_\\][\p{L}\p{N}_.\\]*))?!/uy;
 const WHITESPACE = /[ \t\r\n]/;
 const PREFIX = /^(?:_(?:xlfn|xlws)\.)+/i;
+
+/** For a function that stretches a range: the argument stretched, and the one whose shape it takes. */
+const STRETCHES: Record<string, { stretched: number; shape: number }> = {
+  SUMIF: { stretched: 2, shape: 0 },
+  AVERAGEIF: { stretched: 2, shape: 0 },
+  LOOKUP: { stretched: 2, shape: 1 },
+};
+
+/**
+ * The range Excel reads for `written` when it takes the shape of `shape`:
+ * from its top-left cell, as tall and wide as `shape` (SUMIF's sum range);
+ * for LOOKUP's result vector, as long as the lookup vector along its own
+ * line (a single cell along the lookup vector's).
+ */
+export function stretchedArea(name: string, written: Area, shape: Area): Area {
+  const height = shape.r2 - shape.r1 + 1;
+  const width = shape.c2 - shape.c1 + 1;
+  let rows = height;
+  let cols = width;
+  if (name === 'LOOKUP') {
+    const length = Math.max(height, width);
+    const down = written.r2 > written.r1 || (written.c2 === written.c1 && height >= width);
+    [rows, cols] = down ? [length, 1] : [1, length];
+  }
+  return {
+    sheet: written.sheet,
+    r1: written.r1,
+    c1: written.c1,
+    r2: Math.min(MAX_ROW, written.r1 + rows - 1),
+    c2: Math.min(MAX_COL, written.c1 + cols - 1),
+  };
+}
 
 /** Whether a reference is absolute in every part: a name's relative one depends on the cell using it. */
 function absolute(ref: ParsedRef): boolean {
@@ -219,7 +248,9 @@ export class FormulaReader {
     for (const name of model.names ?? []) {
       if (name.name.startsWith('_xlnm.')) continue;
       const key = name.name.toLowerCase();
-      this.names.set(key, [...(this.names.get(key) ?? []), name]);
+      const same = this.names.get(key);
+      if (same) same.push(name);
+      else this.names.set(key, [name]);
     }
     for (const table of model.tables ?? []) this.tables.set(table.name.toLowerCase(), table);
     this.sheetOrder = model.sheets.map((sheet) => sheet.name.toLowerCase());
@@ -280,8 +311,11 @@ export class FormulaReader {
     const names = new Set<string>();
     let simple = true;
     let built = false;
-    /** for each open parenthesis: a function's arguments, or a group (where `,` is a union) */
-    const stack: Array<'call' | 'group'> = [];
+    /**
+     * for each open parenthesis: a function's arguments (its name, and where
+     * each argument's areas start), or a group (where `,` is a union)
+     */
+    const stack: Array<{ name: string; args: number[] } | 'group'> = [];
     let afterOperand = false;
     /** the single cell the last token was, for a spill (A1#) */
     let lastCell: { sheet: string; r: number; c: number } | undefined;
@@ -341,15 +375,26 @@ export class FormulaReader {
         continue;
       }
       if (ch === ')') {
-        if (!stack.length) return null;
-        stack.pop();
+        const closed = stack.pop();
+        if (!closed) return null;
+        // a range read further than written, to the shape of another argument
+        const stretch = closed !== 'group' && STRETCHES[closed.name];
+        if (stretch && closed.args.length > stretch.stretched) {
+          const of = (k: number) => areas.slice(closed.args[k], closed.args[k + 1] ?? areas.length);
+          const [written, shape] = [of(stretch.stretched), of(stretch.shape)];
+          if (written.length !== 1 || shape.length !== 1) return null;
+          areas.push(stretchedArea(closed.name, written[0], shape[0]));
+          simple = false;
+        }
         afterOperand = true;
         i++;
         continue;
       }
       if (ch === ',') {
         // between two references outside a function's arguments: the union operator
-        if (stack.at(-1) !== 'call') simple = false;
+        const call = stack.at(-1);
+        if (call === undefined || call === 'group') simple = false;
+        else call.args.push(areas.length);
         afterOperand = false;
         i++;
         continue;
@@ -476,10 +521,10 @@ export class FormulaReader {
           afterOperand = true;
           continue;
         }
-        if (REFERENCE_FUNCTIONS.has(name) || !EXCEL_FUNCTIONS.has(name)) return null;
+        if (!readsOf(name)) return null;
         functions.add(name);
         if (PREFIX.test(text)) simple = false;
-        stack.push('call');
+        stack.push({ name, args: [areas.length] });
         i = next + 1;
         afterOperand = false;
         continue;
@@ -555,13 +600,31 @@ export function isVolatile(reading: Reading | null): boolean {
   return !reading || [...reading.functions].some((name) => VOLATILE_FUNCTIONS.has(name));
 }
 
-/** Whether a formula's value hangs on which rows show: SUBTOTAL or AGGREGATE, or reads unknown. */
-export function seesVisibility(reading: Reading | null): boolean {
-  return !reading || [...reading.functions].some((name) => VISIBILITY_FUNCTIONS.has(name));
+/**
+ * Whether a formula reads in this way (excel-functions.ts), itself or through
+ * a name: by a function it calls that does, or one whose reading cannot be
+ * told (INDIRECT of a constant address), or reads unknown.
+ */
+export function readsAs(reading: Reading | null, kind: ReadingKind): boolean {
+  return (
+    !reading ||
+    [...reading.functions].some((name) => {
+      const kinds = readsOf(name);
+      return !kinds || kinds.has(kind);
+    })
+  );
 }
 
-/** Fed cells by sheet and column, each column's rows sorted: whether an area holds one. */
-class FedIndex {
+/** Whether a formula's value hangs on which rows show: SUBTOTAL or AGGREGATE, or reads unknown. */
+export function seesVisibility(reading: Reading | null): boolean {
+  return readsAs(reading, 'visibility');
+}
+
+/**
+ * Cells (by `positionKey`) by sheet and column, each column's rows sorted:
+ * whether an area holds one, and which, found without expanding the area.
+ */
+export class FedIndex {
   private readonly sheets = new Map<string, { cols: number[]; rows: Map<number, number[]> }>();
 
   constructor(fed: Iterable<string>) {
@@ -595,6 +658,19 @@ class FedIndex {
       if (at < rows.length && rows[at] <= area.r2) return true;
     }
     return false;
+  }
+
+  /** Each cell the area holds, by `positionKey`. */
+  each(area: Area, visit: (key: string) => void): void {
+    const sheet = this.sheets.get(area.sheet);
+    if (!sheet) return;
+    for (let k = lowerBound(sheet.cols, area.c1); k < sheet.cols.length; k++) {
+      const c = sheet.cols[k];
+      if (c > area.c2) break;
+      const rows = sheet.rows.get(c) ?? [];
+      for (let at = lowerBound(rows, area.r1); at < rows.length && rows[at] <= area.r2; at++)
+        visit(`${area.sheet}|${rows[at]}|${c}`);
+    }
   }
 }
 

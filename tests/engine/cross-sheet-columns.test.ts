@@ -1,0 +1,242 @@
+/**
+ * The cross-sheet merges of cross-sheet-merges.test.ts with the data laid
+ * across (the ninth review, not reached: the column variant). S1 holds a
+ * record in each column (labels in row 1 when generated so, 10·c in row 2,
+ * 100·c in row 3); S2 line i reads S1's column i+1, row 2, times 2 (labels
+ * in A when generated so); S3 is unrelated. One side (the mover) inserts or
+ * deletes a column or a row of S1, renames S1, adds a sheet or deletes S3.
+ * The other (the editor) does nothing, edits a reading cell (·3), re-points
+ * it at another column, or deletes another column of S1. Both directions.
+ * Each written S2 formula is the editor's (or the starting point's), moved
+ * through both sides' changes, worked out here by column arithmetic apart
+ * from the engine, and its value is Excel's or marked.
+ */
+import * as fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { colToLetters } from '../../src/engine/xlsx/a1';
+import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import { sameFormula } from '../../src/engine/xlsx/formula';
+import { recalcModel } from '../../src/engine/xlsx/recalc';
+import {
+  cellKey,
+  type CellModel,
+  type Workbook,
+  type WorkbookModel,
+} from '../../src/engine/xlsx/types';
+import { applyEdit } from './builders/edits';
+
+const COLS = 8;
+const READERS = 6;
+
+/** The starting point: S1's records across, S2's formulas reading them, S3 apart. */
+function baseOf(labels: { data: boolean; summary: boolean }): Workbook {
+  const s1: Record<string, CellModel> = {};
+  for (let c = 1; c <= COLS; c++) {
+    if (labels.data) s1[cellKey(1, c)] = { r: 1, c, value: `item ${c}` };
+    s1[cellKey(2, c)] = { r: 2, c, value: 10 * c };
+    s1[cellKey(3, c)] = { r: 3, c, value: 100 * c };
+  }
+  const s2: Record<string, CellModel> = {};
+  for (let i = 1; i <= READERS; i++) {
+    if (labels.summary) s2[cellKey(i, 1)] = { r: i, c: 1, value: `line ${i}` };
+    s2[cellKey(i, 2)] = {
+      r: i,
+      c: 2,
+      formula: `S1!${colToLetters(i + 1)}2*2`,
+      value: 20 * (i + 1),
+    };
+  }
+  return {
+    sheets: [
+      { name: 'S1', rowCount: 3, colCount: COLS, cells: s1 },
+      { name: 'S2', rowCount: READERS, colCount: 2, cells: s2 },
+      { name: 'S3', rowCount: 1, colCount: 1, cells: { '1:1': { r: 1, c: 1, value: 1 } } },
+    ],
+    date1904: false,
+    precisionAsDisplayed: false,
+    tables: [],
+  };
+}
+
+type Mover =
+  | { kind: 'insert' | 'delete'; axis: 'row' | 'col'; at: number }
+  | { kind: 'rename' }
+  | { kind: 'addSheet' }
+  | { kind: 'deleteSheet' };
+
+type Editor =
+  | { kind: 'nothing' }
+  | { kind: 'edit'; line: number }
+  | { kind: 'repoint'; line: number; to: number }
+  | { kind: 'deleteCol'; at: number };
+
+/** The version as Excel saves it: every formula's value computed. */
+const saved = (model: WorkbookModel): Workbook =>
+  recalcModel({ ...model, date1904: false, precisionAsDisplayed: false, tables: [] }, {}).model;
+
+function withFormula(model: WorkbookModel, line: number, formula: string): WorkbookModel {
+  return {
+    ...model,
+    sheets: model.sheets.map((sheet) =>
+      sheet.name === 'S2'
+        ? {
+            ...sheet,
+            cells: { ...sheet.cells, [cellKey(line, 2)]: { r: line, c: 2, formula, value: 0 } },
+          }
+        : sheet,
+    ),
+  };
+}
+
+function moved(base: Workbook, mover: Mover): Workbook {
+  switch (mover.kind) {
+    case 'rename':
+      return saved({
+        ...base,
+        sheets: base.sheets.map((sheet) => ({
+          ...sheet,
+          name: sheet.name === 'S1' ? 'Data' : sheet.name,
+          cells: Object.fromEntries(
+            Object.entries(sheet.cells).map(([key, cell]) => [
+              key,
+              cell.formula ? { ...cell, formula: cell.formula.replaceAll('S1!', 'Data!') } : cell,
+            ]),
+          ),
+        })),
+      });
+    case 'addSheet':
+      return saved(applyEdit(base, { kind: 'addSheet' }));
+    case 'deleteSheet':
+      return saved(applyEdit(base, { kind: 'deleteSheet', sheet: 2 }));
+    default:
+      return saved(applyEdit(base, { ...mover, sheet: 0 }));
+  }
+}
+
+function edited(base: Workbook, editor: Editor): Workbook {
+  switch (editor.kind) {
+    case 'nothing':
+      return base;
+    case 'edit':
+      return saved(withFormula(base, editor.line, `S1!${colToLetters(editor.line + 1)}2*3`));
+    case 'repoint':
+      return saved(withFormula(base, editor.line, `S1!${colToLetters(editor.to)}2*2`));
+    case 'deleteCol':
+      return saved(applyEdit(base, { kind: 'delete', axis: 'col', sheet: 0, at: editor.at }));
+  }
+}
+
+/** S2 line i's formula and value as Excel would hold them after both sides: by column arithmetic. */
+function expected(
+  i: number,
+  mover: Mover,
+  editor: Editor,
+): { formula: string; value: number | null } {
+  let col = i + 1;
+  let times = 2;
+  if (editor.kind === 'edit' && editor.line === i) times = 3;
+  if (editor.kind === 'repoint' && editor.line === i) col = editor.to;
+  const deleted = new Set<number>();
+  if (mover.kind === 'delete' && mover.axis === 'col') deleted.add(mover.at);
+  if (editor.kind === 'deleteCol') deleted.add(editor.at);
+  if (deleted.has(col)) return { formula: `#REF!*${times}`, value: null };
+  let now = col - [...deleted].filter((gone) => gone < col).length;
+  if (mover.kind === 'insert' && mover.axis === 'col' && mover.at <= col) now++;
+  let row = 2;
+  if (mover.kind === 'insert' && mover.axis === 'row' && mover.at <= 2) row = 3;
+  if (mover.kind === 'delete' && mover.axis === 'row') row = mover.at < 2 ? 1 : 2;
+  const sheet = mover.kind === 'rename' ? 'Data' : 'S1';
+  return { formula: `${sheet}!${colToLetters(now)}${row}*${times}`, value: 10 * col * times };
+}
+
+const movers = fc.oneof(
+  fc.record({
+    kind: fc.constantFrom('insert' as const, 'delete' as const),
+    axis: fc.constant('col' as const),
+    at: fc.integer({ min: 1, max: COLS }),
+  }),
+  fc.record({
+    kind: fc.constant('insert' as const),
+    axis: fc.constant('row' as const),
+    at: fc.integer({ min: 1, max: 3 }),
+  }),
+  // deleting row 2 leaves nothing to read: a question, not a move
+  fc.record({
+    kind: fc.constant('delete' as const),
+    axis: fc.constant('row' as const),
+    at: fc.constantFrom(1, 3),
+  }),
+  fc.constant({ kind: 'rename' as const }),
+  fc.constant({ kind: 'addSheet' as const }),
+  fc.constant({ kind: 'deleteSheet' as const }),
+);
+
+const editors = fc.oneof(
+  fc.constant({ kind: 'nothing' as const }),
+  fc.record({ kind: fc.constant('edit' as const), line: fc.integer({ min: 1, max: READERS }) }),
+  fc.record({
+    kind: fc.constant('repoint' as const),
+    line: fc.integer({ min: 1, max: READERS }),
+    to: fc.integer({ min: 1, max: COLS }),
+  }),
+  fc.record({ kind: fc.constant('deleteCol' as const), at: fc.integer({ min: 1, max: COLS }) }),
+);
+
+/**
+ * Whether a side's new formula reads a column the other deleted: that one
+ * asks (#REF!). The editor's, or the added sheet's SUM('S1'!A:A) when the
+ * editor deletes column A.
+ */
+function readsDeleted(mover: Mover, editor: Editor): boolean {
+  if (mover.kind === 'addSheet') return editor.kind === 'deleteCol' && editor.at === 1;
+  if (mover.kind !== 'delete' || mover.axis !== 'col') return false;
+  if (editor.kind === 'edit') return editor.line + 1 === mover.at;
+  if (editor.kind === 'repoint') return editor.to === mover.at;
+  return false;
+}
+
+describe('a merge where one side moves the columns another sheet reads and the other edits', () => {
+  it('asks only where both changed a cell, and writes the editor’s formula moved', () => {
+    fc.assert(
+      fc.property(
+        movers,
+        editors,
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (mover, editor, moverIsMain, data, summary) => {
+          const base = saved(baseOf({ data, summary }));
+          const byMover = moved(base, mover);
+          const byEditor = edited(base, editor);
+          const [main, draft] = moverIsMain ? [byMover, byEditor] : [byEditor, byMover];
+          const result = xlsxEngine.merge(base, main, draft, {});
+          const asks = result.conflicts.map((conflict) => conflict.id);
+          const said = JSON.stringify({ mover, editor, moverIsMain, data, summary });
+          if (readsDeleted(mover, editor)) {
+            // a side's new formula reads a column the other deleted: that formula is the question
+            expect(
+              asks.every((id) => id.startsWith('ref|')),
+              said,
+            ).toBe(true);
+            return;
+          }
+          expect(asks, said).toEqual([]);
+          const s2 = result.model.sheets.find((sheet) => sheet.name === 'S2');
+          for (let i = 1; i <= READERS; i++) {
+            const want = expected(i, mover, editor);
+            const cell = s2?.cells[cellKey(i, 2)];
+            expect(
+              sameFormula(cell?.formula ?? '', want.formula),
+              `S2!B${i}: ${cell?.formula}, Excel ${want.formula}; ${said}`,
+            ).toBe(true);
+            if (cell?.stale) continue;
+            if (want.value === null) expect(cell?.value, said).toEqual({ error: '#REF!' });
+            else expect(cell?.value, `S2!B${i}'s value; ${said}`).toBe(want.value);
+          }
+          expect(result.selfCheck(result.model).residue, said).toEqual([]);
+        },
+      ),
+      { numRuns: 400 },
+    );
+  }, 300_000);
+});

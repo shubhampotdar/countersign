@@ -165,6 +165,11 @@ export async function brokenFiles(): Promise<BrokenFile[]> {
       found: 'does not start at it',
     },
     {
+      fault: 'a formula of a type Excel does not know',
+      file: await sheet((x) => x.replace('<f>SUBTOTAL', '<f t="arrayQ" ref="B5">SUBTOTAL')),
+      found: 'its formula is of the type “arrayQ”, which Excel does not know',
+    },
+    {
       fault: '#REF! in a cell formula',
       file: await sheet((x) => x.replace('SUBTOTAL(109,Table1[Amt])', '#REF!+1')),
       found: '#REF! in its formula',

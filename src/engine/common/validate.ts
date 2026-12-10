@@ -13,7 +13,9 @@
  * - an array formula's range holds its cell, a shared formula's group has
  *   its first cell, and the cm and vm indexes of cells exist in the metadata;
  * - no #REF! in a rule formula or a defined name (`kind: 'ref'`, which a
- *   caller may expect when the cells named were deleted, and the write said so).
+ *   caller may expect when the cells named were deleted, and the write said so);
+ * - every cell's formula whole (formula-shape.ts: brackets and quotes closed,
+ *   operators with what they apply to), the check a typed formula passes too.
  *
  * The tests run it on every file the writers produce; the writers run the
  * package checks (`cells: false`) on what they write.
@@ -23,6 +25,7 @@ import { contentTypeOf } from './content-types';
 import { Package, readPackage } from './archive';
 import { DEFAULT_LIMITS } from './limits';
 import { EXCEL_ERRORS } from './excel-errors';
+import { formulaProblem } from './formula-shape';
 
 export interface PackageProblem {
   /** 'ref' for a #REF! left in a formula; 'package' for everything else */
@@ -207,6 +210,9 @@ function tableProblems(xml: string, where: string): string[] {
   return problems.map((message) => `${where}: ${message}`);
 }
 
+/** The formula types of the file format (ST_CellFormulaType); any other is a file Excel repairs. */
+const FORMULA_TYPES = new Set(['normal', 'array', 'dataTable', 'shared']);
+
 const CELL = /<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g;
 const FORMULA = /<(?:\w+:)?f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?f>)/;
 
@@ -230,6 +236,8 @@ function cellProblems(xml: string, sheet: string, metadata: { cm: number; vm: nu
     const formula = match[2] && FORMULA.exec(match[2]);
     if (!formula || !at) continue;
     const f = attributesOf(`<f${formula[1]}>`);
+    if (f.t !== undefined && !FORMULA_TYPES.has(f.t))
+      problems.push(`${address}: its formula is of the type “${f.t}”, which Excel does not know`);
     if (f.t === 'array' || f.t === 'dataTable') {
       const ref = rangeOf(f.ref ?? '');
       if (
@@ -244,7 +252,10 @@ function cellProblems(xml: string, sheet: string, metadata: { cm: number; vm: nu
         );
     } else if (f.t === 'shared' && f.si !== undefined) {
       if (f.ref !== undefined) masters.set(f.si, rangeOf(f.ref));
-      members.set(f.si, [...(members.get(f.si) ?? []), at]);
+      // appended in place: a group may hold every cell of a column
+      const group = members.get(f.si);
+      if (group) group.push(at);
+      else members.set(f.si, [at]);
     }
   }
   for (const [si, cells] of members) {
@@ -450,6 +461,8 @@ function cellValueProblems(xml: string, sheet: string, facts: BookFacts): Packag
           where: sheet,
           message: `${sheet}!${where}: #REF! in its formula`,
         });
+      const malformed = formulaProblem(formulaText);
+      if (malformed) problem(`${where}: its formula “${formulaText}” is not whole: ${malformed}`);
       const bare = formulaText.replace(/"[^"]*"/g, '');
       for (const match of bare.matchAll(STRUCTURED)) {
         const columns = facts.tables.get(match[1].toLowerCase());
@@ -817,8 +830,11 @@ export function validatePackage(
     }
   const tableNames = new Set<string>();
   const bySheet = new Map<string, TableFacts[]>();
-  for (const table of tables)
-    bySheet.set(table.sheet, [...(bySheet.get(table.sheet) ?? []), table]);
+  for (const table of tables) {
+    const same = bySheet.get(table.sheet);
+    if (same) same.push(table);
+    else bySheet.set(table.sheet, [table]);
+  }
   for (const table of tables) {
     const key = table.name.toLowerCase();
     if (tableNames.has(key)) packageProblem(table.sheet, `two tables are named “${table.name}”`);

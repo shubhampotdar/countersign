@@ -20,6 +20,8 @@ const READ: Array<[typed: string, value: unknown]> = [
   ['(1,234.5)', -1234.5],
   ['$1,234.5', 1234.5],
   ['-$5', -5],
+  // the sign after the dollar sign reads one way too (review 9)
+  ['$-5', -5],
   ['1.5E+3', 1500],
   ['1e5', 100_000],
   ['5.', 5],
@@ -49,7 +51,7 @@ const TEXT: string[] = [
   '2024-02-30',
 ];
 
-const REFUSED_NUMBERS = ['1,50', '1.234,50', '1,2,3', '100)', '(100', '--1', '1 000', '$-5'];
+const REFUSED_NUMBERS = ['1,50', '1.234,50', '1,2,3', '100)', '(100', '--1', '1 000'];
 const REFUSED_DATES = ['3/4/24', '31/12/24', '1/2', '1-2', '5 Jan', 'Jan 5', '5-Jan-24'];
 
 /** Times and a date with a time (the coordinator's decision on review 8): the value Excel stores, the format given. */

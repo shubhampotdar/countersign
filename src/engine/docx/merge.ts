@@ -236,7 +236,9 @@ function placed(pairs: AlignPair[], base: DocModel, side: DocModel): AlignPair[]
       }
       if (best < 0) waiting.push(pair);
       else {
-        after.set(best, [...(after.get(best) ?? []), ...waiting, pair]);
+        const atBest = after.get(best);
+        if (atBest) atBest.push(...waiting, pair);
+        else after.set(best, [...waiting, pair]);
         waiting = [];
         from = best;
       }

@@ -5,7 +5,8 @@
  * at Excel's old value and named as not recalculated. Never a wrong value
  * unmarked.
  *
- * The inputs are S1!A1:A5 (1 to 5) and S1!B1:B5 (10 to 50); each template is
+ * The inputs are S1!A1:A5 (1 to 5, A4 the formula =2*2) and S1!B1:B5 (10 to
+ * 50); each template is
  * a formula on sheet S2 reading them, so rows inserted or deleted on S1 move
  * what the formulas read and not the formulas. Through a merge, Main changes
  * B5 to 60 and the draft makes the operation.
@@ -25,6 +26,8 @@ type Value = number | string | boolean | null | { error: string };
 interface State {
   A: Map<number, Value>;
   B: Map<number, Value>;
+  /** the formulas of column A, by row (their text, without =) */
+  F: Map<number, string>;
   /** the rows the templates' ranges cover now */
   lo: number;
   hi: number;
@@ -35,6 +38,7 @@ interface State {
 const START: State = {
   A: new Map([1, 2, 3, 4, 5].map((r) => [r, r])),
   B: new Map([1, 2, 3, 4, 5].map((r) => [r, r * 10])),
+  F: new Map([[4, '2*2']]),
   lo: 1,
   hi: 5,
   at: (row) => row,
@@ -79,12 +83,24 @@ function oracleOf(state: State) {
     const now = state.at(row);
     return now ? (map.get(now) ?? null) : REF;
   };
-  return { A, B, ref, sum, binary, state };
+  /** what an original reference to column A says of the cell's kind: its formula, none, or #REF! */
+  const formulaAt = (row: number): string | null | { error: string } => {
+    const now = state.at(row);
+    return now ? (state.F.get(now) ?? null) : REF;
+  };
+  return { A, B, ref, sum, binary, state, formulaAt };
 }
 
 type Oracle = ReturnType<typeof oracleOf>;
 
-const TEMPLATES: Array<[formula: string, excel: (o: Oracle) => Value]> = [
+/** The B value beside the last number of A (LOOKUP of a value above them all), or #N/A. */
+const lastNumberBeside = (o: Oracle): Value => {
+  const i = o.A.findLastIndex((a) => typeof a === 'number');
+  return i < 0 ? { error: '#N/A' } : (o.B[i] ?? 0);
+};
+
+/** `excel` given the template's own row on S2, for ROW(). */
+const TEMPLATES: Array<[formula: string, excel: (o: Oracle, row: number) => Value]> = [
   ['SUM(S1!A1:A5)', (o) => o.sum(o.A)],
   [
     'S1!A1*S1!B1+S1!A2',
@@ -199,6 +215,64 @@ const TEMPLATES: Array<[formula: string, excel: (o: Oracle) => Value]> = [
       return a < 1 || a > o.B.length ? REF : o.sum(o.B.slice(0, a));
     },
   ],
+  // a range read further than written (excel-functions.ts: stretched)
+  [
+    'SUMIF(S1!A1:A5,">2",S1!B1)',
+    (o) =>
+      o.state.at(1)
+        ? o.A.reduce<number>(
+            (s, a, i) =>
+              s +
+              (typeof a === 'number' && a > 2 && typeof o.B[i] === 'number'
+                ? (o.B[i] as number)
+                : 0),
+            0,
+          )
+        : REF,
+  ],
+  ['LOOKUP(99,S1!A1:A5,S1!B1)', (o) => (o.state.at(1) ? lastNumberBeside(o) : REF)],
+  // the kind of a cell, or its formula's text
+  [
+    'ISFORMULA(S1!A4)',
+    (o) => {
+      const f = o.formulaAt(4);
+      return isError(f) ? f : f !== null;
+    },
+  ],
+  [
+    'FORMULATEXT(S1!A4)',
+    (o) => {
+      const f = o.formulaAt(4);
+      return isError(f) ? f : f === null ? { error: '#N/A' } : `=${f}`;
+    },
+  ],
+  [
+    'ISFORMULA(S1!A2)',
+    (o) => {
+      const f = o.formulaAt(2);
+      return isError(f) ? f : f !== null;
+    },
+  ],
+  // position and shape
+  ['ROW()', (_o, row) => row],
+  [
+    'ROW(S1!A3)',
+    (o) => {
+      const now = o.state.at(3);
+      return now || REF;
+    },
+  ],
+  ['ROWS(S1!A1:A5)', (o) => o.state.hi - o.state.lo + 1],
+  [
+    'MATCH(4,S1!A1:A5,0)',
+    (o) => {
+      const i = o.A.indexOf(4);
+      return i < 0 ? { error: '#N/A' } : i + 1;
+    },
+  ],
+  ['INDEX(S1!B1:B5,3)', (o) => o.B[2] ?? null],
+  ['COUNTBLANK(S1!A1:A5)', (o) => o.A.filter((a) => a === null || a === '').length],
+  ['CELL("contents",S1!A2)', (o) => o.ref(o.state.A, 2) ?? ''],
   [
     'OFFSET(S1!A1,2,0)',
     (o) => {
@@ -223,16 +297,19 @@ interface Operation {
 }
 
 const setTo =
-  (column: 'A' | 'B', row: number, value: Value) =>
+  (column: 'A' | 'B', row: number, value: Value, formula?: string) =>
   (s: State): State => {
     const map = new Map(s[column]);
     if (value === null) map.delete(row);
     else map.set(row, value);
-    return { ...s, [column]: map };
+    const F = new Map(s.F);
+    if (column === 'A' && formula) F.set(row, formula);
+    else if (column === 'A') F.delete(row);
+    return { ...s, [column]: map, F };
   };
 
-const shifted = (map: Map<number, Value>, move: (row: number) => number): Map<number, Value> => {
-  const out = new Map<number, Value>();
+const shifted = <T>(map: Map<number, T>, move: (row: number) => number): Map<number, T> => {
+  const out = new Map<number, T>();
   for (const [row, value] of map) {
     const to = move(row);
     if (to) out.set(to, value);
@@ -245,6 +322,7 @@ const inserted =
   (s: State): State => ({
     A: shifted(s.A, (r) => (r >= at ? r + 1 : r)),
     B: shifted(s.B, (r) => (r >= at ? r + 1 : r)),
+    F: shifted(s.F, (r) => (r >= at ? r + 1 : r)),
     lo: s.lo >= at ? s.lo + 1 : s.lo,
     hi: s.hi >= at ? s.hi + 1 : s.hi,
     at: (row) => {
@@ -258,6 +336,7 @@ const deleted =
   (s: State): State => ({
     A: shifted(s.A, (r) => (r === at ? 0 : r > at ? r - 1 : r)),
     B: shifted(s.B, (r) => (r === at ? 0 : r > at ? r - 1 : r)),
+    F: shifted(s.F, (r) => (r === at ? 0 : r > at ? r - 1 : r)),
     lo: s.lo > at ? s.lo - 1 : s.lo,
     hi: s.hi >= at ? s.hi - 1 : s.hi,
     at: (row) => {
@@ -274,6 +353,8 @@ const OPERATIONS: Operation[] = [
   { name: 'B4 typed 100', edit: set('B4', '100'), state: setTo('B', 4, 100) },
   { name: 'A3 typed as text', edit: set('A3', "'x"), state: setTo('A', 3, 'x') },
   { name: 'A2 cleared', edit: set('A2', ''), state: setTo('A', 2, null) },
+  { name: 'A2 becomes a formula', edit: set('A2', '=1+1'), state: setTo('A', 2, 2, '1+1') },
+  { name: 'A4 becomes a constant', edit: set('A4', '4'), state: setTo('A', 4, 4) },
   {
     name: 'a row inserted above',
     edit: { kind: 'insertRow', sheet: 'S1', row: 1 },
@@ -322,12 +403,12 @@ function bookOf(state: State): Buffer {
   const s1 = [1, 2, 3, 4, 5]
     .map(
       (r) =>
-        `<row r="${r}">${cellXml(`A${r}`, state.A.get(r) ?? null)}${cellXml(`B${r}`, state.B.get(r) ?? null)}</row>`,
+        `<row r="${r}">${cellXml(`A${r}`, state.A.get(r) ?? null, state.F.get(r))}${cellXml(`B${r}`, state.B.get(r) ?? null)}</row>`,
     )
     .join('');
   const f = TEMPLATES.map(
     ([formula, excel], i) =>
-      `<row r="${i + 1}">${cellXml(`A${i + 1}`, excel(oracle), formula)}</row>`,
+      `<row r="${i + 1}">${cellXml(`A${i + 1}`, excel(oracle, i + 1), formula)}</row>`,
   ).join('');
   return buildZip(
     workbookParts(
@@ -358,7 +439,7 @@ async function outcomes(
   return TEMPLATES.map(([formula, excel], i) => {
     if (marked.has(`S2!A${i + 1}`)) return `${formula}: marked`;
     const got = f?.cells[`${i + 1}:1`]?.value;
-    const want = excel(oracle);
+    const want = excel(oracle, i + 1);
     return same(got, want)
       ? `${formula}: right`
       : `${formula}: WRONG ${JSON.stringify(got)}, Excel ${JSON.stringify(want)}`;
@@ -444,6 +525,6 @@ describe('every template × every operation is right or marked', () => {
     const f = model.sheets.find((sheet) => sheet.name === 'S2');
     const oracle = oracleOf(START);
     for (const [i, [, excel]] of TEMPLATES.entries())
-      expect(same(f?.cells[`${i + 1}:1`]?.value, excel(oracle))).toBe(true);
+      expect(same(f?.cells[`${i + 1}:1`]?.value, excel(oracle, i + 1))).toBe(true);
   });
 });

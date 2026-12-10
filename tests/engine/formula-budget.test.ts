@@ -24,6 +24,7 @@ import {
 import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import {
+  notRecalculatedNotice,
   RECALC_SKIPPED,
   RECALC_TOO_MUCH_TEXT,
   recalcModel as recalcWorkbook,
@@ -75,9 +76,13 @@ const workbook = (...sheets: SheetModel[]): WorkbookModel => complete({ sheets }
 /** A copy of a model, so one side of a merge can change without touching the others. */
 const copy = (original: WorkbookModel): WorkbookModel => structuredClone(original);
 
-/** A range of empty cells whose area alone is beyond the budget: two columns, this many rows. */
+/**
+ * A range of empty cells whose area alone is beyond the budget: two columns,
+ * this many rows, and a number at its far corner, so the data reaches it (a
+ * range past the data is cut there, as a whole column is).
+ */
 const BEYOND_ROWS = Math.ceil(FORMULA_WORK_BUDGET / 2) + 1;
-const BEYOND = `=SUM(X1:Y${BEYOND_ROWS})`;
+const BEYOND: Cells = { C1: `=SUM(X1:Y${BEYOND_ROWS})`, [`Y${BEYOND_ROWS}`]: 1 };
 
 /** A small model with a key output fed by an input; `extra` cells are added to the sheet. */
 function model(extra: Cells = {}): WorkbookModel {
@@ -133,6 +138,7 @@ describe('counting the cells formulas reference', () => {
           B1: '=A1+A2',
           // 20 cells, twice: a cell two formulas reference counts for each
           C1: '=SUM(A1:B10)',
+          B10: 2,
           C2: '=SUM($A$1:$B$10)',
         }),
       ),
@@ -151,7 +157,9 @@ describe('counting the cells formulas reference', () => {
     // the range operator spans both ranges
     expect(rects('SUM(A1:B2:D4)')).toEqual([['S', 1, 1, 4, 4]]);
     // a reversed range as far as the sheet goes counts all of it
-    const far = formulaWork(workbook(sheetOf('S', { A1: `=SUM(XFD1:A1000)` })));
+    const far = formulaWork(
+      workbook(sheetOf('S', { A1: `=SUM(XFD1:A1000)`, [`${colToLetters(MAX_COL)}1000`]: 1 })),
+    );
     expect(far.references).toBe(1000 * MAX_COL);
   });
 
@@ -166,11 +174,20 @@ describe('counting the cells formulas reference', () => {
     expect(work.references).toBe(2 * 50 + 7 + 2 * 3);
   });
 
+  it('cuts a range written out past the data where the data ends, as a whole column', () => {
+    // past the used size of its sheet a range holds no formula and nothing an edit changed
+    const work = formulaWork(workbook(sheetOf('S', { A1: '=SUM(B1:B1048576)', B5: 1 })));
+    expect(work.references).toBe(5);
+    expect(tracesBeyondBudget(workbook(sheetOf('S', { A1: '=SUM(B1:B1048576)' })))).toBe(false);
+    // and recalculating it builds no more than the data: the sum is cut there too
+    expect(recalcNotice(workbook(sheetOf('S', { A1: '=SUM(B1:B1048576)', B5: 1 })))).toBeNull();
+  });
+
   it('counts the empty cells referenced once, at most the empty cells of the area references span', () => {
     const filled: Cells = {};
     for (let r = 1; r <= 10; r++) filled[`A${r}`] = r;
     const work = formulaWork(
-      workbook(sheetOf('S', { ...filled, B1: '=SUM(A1:A1000)', B2: '=SUM(A1:A1000)' })),
+      workbook(sheetOf('S', { ...filled, B1: '=SUM(A1:A1000)', B2: '=SUM(A1:A1000)', C1000: 1 })),
     );
     expect(work.references).toBe(2000);
     // the range holds 990 empty cells, whichever formula references them
@@ -184,7 +201,7 @@ describe('counting the cells formulas reference', () => {
     expect(tracesBeyondBudget(m, work)).toBe(false);
     expect(tracesBeyondBudget(m, work - 1)).toBe(true);
     expect(tracesBeyondBudget(model())).toBe(false);
-    expect(tracesBeyondBudget(model({ C1: BEYOND }))).toBe(true);
+    expect(tracesBeyondBudget(model(BEYOND))).toBe(true);
   });
 
   it('counts, for recalculation, what the calculation engine itself would build', () => {
@@ -214,25 +231,27 @@ describe('beyond the budget, tracing is skipped and says so', () => {
     expect(found.map((i) => [i.from.addr, i.to.addr])).toEqual([['A1', 'B2']]);
   });
 
-  it('skips dependents and interactions, and the merge says why it found none', () => {
-    const big = model({ C1: BEYOND });
+  it('skips dependents, but finds interactions from the areas formulas read', () => {
+    const big = model(BEYOND);
     expect(traceNotice(big)).toBe(TRACE_SKIPPED);
     expect(dependents(big).size).toBe(0);
     // never an empty map alone: the reason comes with it
     expect(dependentsTraced(big)).toEqual({ deps: new Map(), notice: TRACE_SKIPPED });
     expect(dependentsTraced(model({ C1: '=A1' })).notice).toBeUndefined();
+    // interactions test changed cells against the areas read, expanding none: no budget stops them
     expect(
       findInteractions(big, {
         main: [{ sheet: 'S', r: 1, c: 1 }],
         branch: [{ sheet: 'S', r: 2, c: 2 }],
-      }),
-    ).toEqual([]);
+      }).map((i) => [i.from.addr, i.to.addr]),
+    ).toEqual([['A1', 'B2']]);
     const main = copy(big);
     main.sheets[0].cells[cellKey(1, 1)].value = 5;
     const branch = copy(big);
     branch.sheets[0].cells[cellKey(2, 1)].value = 7;
     const merged = xlsxEngine.merge(big, main, branch, {});
-    expect(merged.interactionsSkipped).toBe(TRACE_SKIPPED);
+    expect(merged.interactionsSkipped).toBeUndefined();
+    // A1 and A2 each feed B2, but neither feeds the other
     expect(merged.interactions?.()).toEqual([]);
     // within the budget nothing is skipped, and "none found" is an empty list
     const small = model();
@@ -242,7 +261,7 @@ describe('beyond the budget, tracing is skipped and says so', () => {
   });
 
   it('skips the drivers of a cell and the outputs an edit feeds', () => {
-    const before = model({ C1: BEYOND });
+    const before = model(BEYOND);
     const after = copy(before);
     after.sheets[0].cells[cellKey(1, 1)].value = 5;
     const diff = diffWorkbooks(before, after);
@@ -277,7 +296,7 @@ describe('beyond the budget, recalculation is skipped and says so', () => {
   });
 
   it('keeps the cached values of a model beyond it, with a notice', async () => {
-    const big = model({ A1: 3, C1: BEYOND });
+    const big = model({ A1: 3, ...BEYOND });
     const { value: result, ms } = await timed(() => recalcModel(big));
     expect(ms).toBeLessThan(QUICKLY_MS);
     expect(result.notice).toBe(RECALC_SKIPPED);
@@ -286,21 +305,21 @@ describe('beyond the budget, recalculation is skipped and says so', () => {
     expect(valueOf(result.model, 'B2')).toBe(0);
   });
 
+  // time: the bar's merge-beyond-recalc-budget (this input): it took a quarter of QUICKLY_MS alone
   it('merges without recalculating, and the merge and its file say so', async () => {
-    const cells: Cells = { A1: 1, A2: 2, B1: '=A1*10', B2: '=B1+A2', C1: BEYOND };
+    const cells: Cells = { A1: 1, A2: 2, B1: '=A1*10', B2: '=B1+A2', ...BEYOND };
     const base = file(cells);
     const main = file({ ...cells, A1: 5 });
     const branch = file({ ...cells, A2: 7 });
     const [baseModel, mainModel, branchModel] = await Promise.all(
       [base, main, branch].map((buffer) => parseXlsx(buffer)),
     );
-    const { value: merged, ms } = await timed(() =>
-      mergeWorkbooks(baseModel, mainModel, branchModel),
-    );
-    expect(ms).toBeLessThan(QUICKLY_MS);
-    expect(merged.notices).toEqual([RECALC_SKIPPED]);
+    const merged = mergeWorkbooks(baseModel, mainModel, branchModel);
+    // and what the merge changed in Main's file (the draft's A2) reaches B2: kept, marked
+    const marked = notRecalculatedNotice([{ sheet: 'S1', r: 2, c: 2 }]);
+    expect(merged.notices).toEqual([RECALC_SKIPPED, marked]);
     const engineMerge = xlsxEngine.merge(baseModel, mainModel, branchModel, {});
-    expect(engineMerge.notices).toEqual([RECALC_SKIPPED]);
+    expect(engineMerge.notices).toEqual([RECALC_SKIPPED, marked]);
     const written = await engineMerge.write({ base, main, branch });
     expect(written.notices).toContain(RECALC_SKIPPED);
     // the merge is still checked, and checks out: it compares formulas, not their values
@@ -320,7 +339,7 @@ describe('beyond the budget, recalculation is skipped and says so', () => {
   });
 
   it('applies edits without recalculating, and says so', async () => {
-    const cells: Cells = { A1: 1, B1: '=A1*10', C1: BEYOND };
+    const cells: Cells = { A1: 1, B1: '=A1*10', ...BEYOND };
     const out = await applyEditsDetailed(file(cells), [
       { kind: 'set', sheet: 'S1', addr: 'A1', input: '4' },
     ]);
@@ -341,7 +360,7 @@ describe('beyond the budget, recalculation is skipped and says so', () => {
   });
 
   it('rewrites a file without recalculating it, and says so', async () => {
-    const cells: Cells = { A1: 1, B1: '=A1*10', C1: BEYOND };
+    const cells: Cells = { A1: 1, B1: '=A1*10', ...BEYOND };
     const { value: out, ms } = await timed(() => recalcXlsxDetailed(file(cells)));
     expect(ms).toBeLessThan(QUICKLY_MS);
     expect(out.recalculated).toBe(false);
@@ -381,7 +400,7 @@ function runCheck(key: string, base: WorkbookModel, head: WorkbookModel) {
 describe('checks that read recalculated values', () => {
   it('do not run on a workbook beyond the budget, and say why in one sentence', () => {
     const small = model({ A3: 'Balance check', B3: '=B1-B1' });
-    const big = model({ A3: 'Balance check', B3: '=B1-B1', C1: BEYOND });
+    const big = model({ A3: 'Balance check', B3: '=B1-B1', ...BEYOND });
     for (const key of ['xlsx.formula-errors', 'xlsx.balance']) {
       const outcome = runCheck(key, small, big);
       expect(outcome.status).toBe('not-run');
@@ -537,7 +556,9 @@ describe('tracing in time proportional to what it follows', () => {
 describe('a workbook file with a formula beyond the budget', () => {
   it('is still read', async () => {
     const parts = workbookParts([
-      worksheet(`<sheetData><row r="1"><c r="A1"><f>${BEYOND.slice(1)}</f></c></row></sheetData>`),
+      worksheet(
+        `<sheetData><row r="1"><c r="A1"><f>${String(BEYOND.C1).slice(1)}</f></c></row><row r="${BEYOND_ROWS}"><c r="Y${BEYOND_ROWS}"><v>1</v></c></row></sheetData>`,
+      ),
     ]);
     const parsed = await parseXlsx(buildZip(parts));
     expect(tracesBeyondBudget(parsed)).toBe(true);

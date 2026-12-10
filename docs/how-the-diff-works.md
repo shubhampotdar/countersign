@@ -112,6 +112,34 @@ Inputs and formulas are what someone did. Recalculated cells are the effects. A 
 request has a handful of the first and hundreds of the second: the Bayview rent growth request
 (`/cr/13`) is _120 formulas, 994 recalculated; 2 rows inserted_.
 
+### What a comparison counts
+
+The counts and the one-line summary are taken from what the comparison lists, never counted
+apart from it ([`diff.ts`](../src/engine/xlsx/diff.ts)). Every row or column inserted or deleted
+is a change, an empty one too: an empty column inserted moves every cell and table after it. A
+table (Insert > Table) that changed is an item of its own, saying what it is now, for example
+_named Sales; covers A1:C12 on Data; columns Name and Amt; a header row and no totals row_. A
+table that only moved with inserted or deleted rows and columns is not listed
+([`tables-diff.ts`](../src/engine/xlsx/tables-diff.ts)). What the model holds that no list has
+an item for (column widths, merged cells, the date system, precision as displayed, the parts
+beyond the cells) is named after the counts as _also different: …_
+([`also-different.ts`](../src/engine/xlsx/also-different.ts)). So _No changes_ is said only of
+two workbooks equal in everything the model holds. Two guards hold this over every pair of real
+files and every mutation the sweep makes
+([`comparison-complete.test.ts`](../tests/engine/comparison-complete.test.ts)). On the comparison
+before this rule they found 56 pairs of workbooks and 207 pairs of documents whose counts left out
+what the grid showed, and 1,102 pairs called equal that were not.
+
+One number says how many changes a comparison holds: `counts.changes`, the number of entries it
+lists. For a workbook that is one per sheet added, removed or renamed, one per cell change
+(recalculated values too, as the summary names them), one per row or column inserted or deleted,
+one per item of every item list, tables included, and one per _also different_ phrase. For a
+document it is one per paragraph or table changed, added or removed, one per move (counted once),
+one per header, footer or note item, and one per _also different_ phrase. It is 0 exactly when the
+summary is _No changes_, and the server shows it rather than adding up counts of its own. The
+parts beyond the cells leave out the custom document properties, where Countersign keeps its stamp
+([`stamp.ts`](../src/engine/stamp.ts)), so a file and the same file stamped are _No changes_.
+
 ### Runs
 
 Adjacent cells that changed the same way are one entry ([`runs.ts`](../src/engine/xlsx/runs.ts)).
@@ -176,6 +204,16 @@ which the writers follow.
 **Sheets.** A sheet added on one side is added. A sheet removed on one side is removed, unless the
 other side edited it, which is a conflict (_delete the sheet_ or _keep it with the edits_). Both sides
 renaming the same sheet differently is a conflict.
+
+**Renames carried.** Excel renames every reference in a workbook when a sheet, a table or a table
+column is renamed, so each side writes its own names; the merge does the same for the other side.
+A formula the draft added with `Table1[Amt]`, where Main renamed the table to Sales, arrives as
+`Sales[Amt]` ([`renames.ts`](../src/engine/xlsx/renames.ts)). A side's table is the starting point's
+by its id, which Excel keeps through a rename, and each column by its id the same way. When both
+sides renamed the same table or column, Main's name stands. A defined name one side deleted, or a
+table or table column Main removed, that the other side's new or edited formula uses is a conflict
+naming the formula and what it uses: _keep it as merged_ (as `#NAME?` or `#REF!`, which Excel
+opens as it is), _clear the cell_, or a typed value.
 
 **Rows and columns.** For each base row, each side either kept it (at some position) or deleted it,
 and each side may have inserted rows in each gap between base rows. The merged order is: for each
@@ -350,6 +388,19 @@ Inside a paragraph that changed, words are compared with the `diff` library's ar
 token is a whole whitespace-delimited word with its punctuation attached. A changed percentage such
 as _(3%)_ to _(3.5%)_ therefore reads as one replaced word, the way a lawyer marks it up, rather than
 an inserted _.5_. Deletions are shown before insertions.
+
+A paragraph whose wording is the same but whose formatting changed (bold, alignment, numbering,
+spacing) is a changed paragraph, its words all the same; an empty paragraph added or removed is
+counted like any other; and tracked changes a document arrived with that another version accepted
+are named as _also different_. Formatting is read as a reader sees it: with tracked changes
+accepted, without bookmarks and comment ranges, and without the cuts Word makes between runs of
+one format, so a redline read as accepted, or a paragraph Word saved in more pieces, is not
+reformatted ([`parse.ts`](../src/engine/docx/parse.ts) `shapeOf`).
+
+A paragraph whose text is replaced by an edit typed in Countersign keeps its note and comment
+references, pictures, bookmarks and comment ranges, each where its neighbouring words still are,
+else where the edit starts; a redline keeps them the same way among its revisions
+([`word-xml.ts`](../src/engine/docx/word-xml.ts) `contentBeyondText`). Before, both dropped them.
 
 ### Moved paragraphs
 

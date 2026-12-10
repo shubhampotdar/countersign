@@ -6,7 +6,6 @@ import type { FileEngine } from '../types';
 import { toA1 } from './a1';
 import { findInteractions } from './deps';
 import { buildDiffContext, diffWorkbooks } from './diff';
-import { traceNotice } from './formula';
 import { mergeWorkbooks } from './merge';
 import { parseXlsx } from './parse';
 import { oneAtATime } from '../common/one-at-a-time';
@@ -56,10 +55,8 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
           plan: result.plan,
         }),
       interactions: () => findInteractions(result.model, result.changedBy),
-      // counted when asked, like the interactions themselves
-      get interactionsSkipped() {
-        return traceNotice(result.model) ?? undefined;
-      },
+      // the interactions are found from the areas formulas read, which no budget stops
+      interactionsSkipped: undefined,
       changedBy: result.changedBy,
       ...(result.notices ? { notices: result.notices } : {}),
     };

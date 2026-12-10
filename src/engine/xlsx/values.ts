@@ -5,6 +5,7 @@
  * into a cell editor.
  */
 import SSF from 'ssf';
+import { formulaProblem } from '../common/formula-shape';
 import { excelDigits } from './excel-rounding';
 import type { CellValue } from './types';
 
@@ -107,8 +108,11 @@ export const TYPED_DATE_FORMAT = 'yyyy-mm-dd';
 
 /** The formats a typed time, or a date and a time, gets when the cell's own format does not show it. */
 const TIME_FORMATS = ['h:mm', 'h:mm:ss', 'h:mm:ss.000'];
+/** The formats a whole number and a fraction (1 1/2) gets, by its denominator's digits, as Excel gives them. */
+const FRACTION_FORMATS = ['# ?/?', '# ??/??', '# ???/???'];
 export const TYPED_FORMATS: ReadonlySet<string> = new Set([
   TYPED_DATE_FORMAT,
+  ...FRACTION_FORMATS,
   ...TIME_FORMATS.flatMap((time) => [time, `${time} AM/PM`]),
   ...TIME_FORMATS.map((time) => `${TYPED_DATE_FORMAT} ${time}`),
   ...TIME_FORMATS.map((time) => `${TYPED_DATE_FORMAT} ${time} AM/PM`),
@@ -132,6 +136,9 @@ export function typedFormat(
   numFmt: string | undefined,
   wanted?: string,
 ): string | undefined {
+  // a fraction shows in the cell's own format; one with none (General) gets the fraction's
+  if (wanted && FRACTION_FORMATS.includes(wanted))
+    return numFmt && numFmt !== 'General' ? numFmt : wanted;
   if (wanted) return numFmt && shows(numFmt, wanted) ? numFmt : wanted;
   const isDate = !!value && typeof value === 'object' && 'date' in value;
   if (!isDate || (numFmt && SSF.is_date(numFmt))) return numFmt;
@@ -143,7 +150,7 @@ const UNSIGNED = String.raw`\$?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d*)?(?:[eE][+-]?
 /** A typed number: signed, or in parentheses (negative), and a percentage with % after. */
 const TYPED_NUMBER = new RegExp(String.raw`^(?:([+-]?)(${UNSIGNED})|\((${UNSIGNED})\))(\s*%)?$`);
 /** Written only as numbers are (digits, signs, $, commas, dots, spaces, parentheses, %), but none of the forms read. */
-const NUMBER_LIKE = /^[+\-(]*\$?[+-]?[\d.,\s]*\d[\d.,\s]*(?:[eE][+-]?\d+)?\s*[)%]*$/;
+const NUMBER_LIKE = /^[+\-(]*\$?[+-]?[\d., ]*\d[\d., ]*(?:[eE][+-]?\d+)?[ ]*[)%]*$/;
 /** Written as a date or a time is, in a form not read: numbers between / . or -, a month without a year. */
 const DATE_LIKE = [
   /^\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?(?:[\sT]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?m\.?)?)?$/i,
@@ -153,9 +160,21 @@ const DATE_LIKE = [
 const NAMED_DAY =
   /^(?:\d{1,2}[\s-]*([A-Za-z]{3,9})\.?(?:[\s,-]+\d{1,2})?|([A-Za-z]{3,9})\.?[\s-]+\d{1,2}(?:,?\s+\d{1,2})?)$/;
 
+/** A whole number, a space and a fraction: 1 1/2, -2 3/4, 0 1/8 (the 0 makes 1/8 no date). */
+const MIXED_FRACTION = /^([+-]?)(\d{1,15}) (\d{1,15})\/(\d{1,3})$/;
+/** Ordinary spaces, tabs and line ends at either end: what Excel trims from a typed number (not a no-break space). */
+const ORDINARY_SPACE = /^[ \t\r\n]+|[ \t\r\n]+$/g;
+/** What every refusal of a typed value ends with: the way to keep what was typed. */
+export const KEEP_AS_TEXT = 'or put an apostrophe first to keep it as text';
+
+/** A refusal of a typed value: why, and what to type instead, then the apostrophe (KEEP_AS_TEXT). */
+function refusal(why: string): { value: null; refused: string } {
+  return { value: null, refused: `${why}; ${KEEP_AS_TEXT}` };
+}
+
 /** The forms a typed value is read in, said in each refusal and in docs/cli.md. */
 export const TYPED_FORMS =
-  'a number as 1234.5, 1,234.5, -1234.5, (1,234.5), $1,234.5, 1.5E+3 or 50%; a date as 2024-03-04, 4 Mar 2024 or March 4, 2024; a time as 9:30, 9:30:15 or 9:30 PM; a date and a time as 2024-03-04 09:30; TRUE or FALSE; a formula after =';
+  'a number as 1234.5, 1,234.5, -1234.5, (1,234.5), $1,234.5, $-5, 1.5E+3, 50% or 1 1/2; a date as 2024-03-04, 2024/03/04, 4 Mar 2024 or March 4, 2024; a time as 9:30, 9:30:15 or 9:30 PM; a date and a time as 2024-03-04 09:30; TRUE or FALSE; a formula after =';
 
 /** A clock time as typed: hours, minutes, seconds and their thousandths, AM or PM. */
 const CLOCK = String.raw`(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:\s*([ap])\.?m\.?)?`;
@@ -176,7 +195,9 @@ const SECONDS_PER_DAY = 86_400;
  * What a user typed in a cell editor, read by one strict grammar
  * (TYPED_FORMS; docs/cli.md):
  *
- * - `=` and more first: a formula; nothing: the cell is cleared;
+ * - `=` and more first: a formula, when it is whole (formulaProblem: its
+ *   brackets and quotes closed, its operators with what they apply to),
+ *   else refused saying what is wrong; nothing: the cell is cleared;
  * - an apostrophe first: the rest is text, as typed;
  * - TRUE or FALSE in any case: a logical value;
  * - a date: ISO, a day with a month's name and a four-digit year, or day and
@@ -187,13 +208,18 @@ const SECONDS_PER_DAY = 86_400;
  *   between commas, a fraction, an exponent; in parentheses, negative; with %
  *   after, a percentage. Past 15 significant digits it keeps the first 15, as
  *   Excel does, and says so in `cut`; past Excel's largest number it is refused;
+ *   $-5 as -$5; a whole number, a space and a fraction (1 1/2, 0 1/8) is the
+ *   number, with a fraction format for a cell that has none;
  * - anything else written only as numbers are (1,50; 1.234,50; 100); --1) or
  *   as a date or a time in another form (3/4/24, 1/2, 5 Jan, 9:30): refused,
  *   since reading it would be guessing (1,50 is 150 in one country and 1.5
  *   in another);
  * - anything else: text, exactly as typed, its spaces included.
  *
- * The caller refuses an edit whose input is `refused`.
+ * Ordinary spaces around a value are trimmed, as Excel trims them; a no-break
+ * space is not, and what it holds stays text, as in Excel. Every refusal says
+ * why, what to type, and that an apostrophe first keeps what was typed as
+ * text (`refusal`). The caller refuses an edit whose input is `refused`.
  */
 export function parseUserInput(input: string): {
   formula?: string;
@@ -205,38 +231,60 @@ export function parseUserInput(input: string): {
   cut?: string;
 } {
   if (input === '') return { value: null };
-  if (input.startsWith('=') && input.length > 1) return { formula: input.slice(1), value: null };
+  if (input.startsWith('=') && input.length > 1) {
+    // a formula is whole, or refused saying what is wrong: never written for Excel to refuse
+    const problem = formulaProblem(input.slice(1));
+    if (problem) return refusal(`“${input}” is not a whole formula: ${problem}; type it whole`);
+    return { formula: input.slice(1), value: null };
+  }
   // Excel's convention: a leading apostrophe makes the rest text
   if (input.startsWith("'")) return { value: input.slice(1) };
-  const trimmed = input.trim();
+  // ordinary spaces only: Excel keeps a no-break space, and what it holds stays text
+  const trimmed = input.replace(ORDINARY_SPACE, '');
   if (/^(true|false)$/i.test(trimmed)) return { value: trimmed.toUpperCase() === 'TRUE' };
   const date = typedDate(trimmed);
   if (date === 'text') return { value: input };
-  if (typeof date === 'string') return { value: null, refused: date };
+  if (typeof date === 'string') return refusal(date);
   if (date) return { value: date };
   const time = typedTime(trimmed);
   if (time === 'text') return { value: input };
-  if (typeof time === 'string') return { value: null, refused: time };
+  if (typeof time === 'string') return refusal(time);
   if (time) return time;
+  const fraction = mixedFraction(trimmed);
+  if (fraction) return fraction;
   const number = typedNumber(trimmed);
+  if (typeof number === 'string') return refusal(number);
   if (number) return number;
   const shown = `“${trimmed}”`;
-  const keep = 'or put an apostrophe first to keep it as text';
   if (NUMBER_LIKE.test(trimmed))
-    return {
-      value: null,
-      refused: `${shown} is written like a number but in none of the forms read, and a number is not guessed: type ${TYPED_FORMS.split(';')[0]}, ${keep}`,
-    };
+    return refusal(
+      `${shown} is written like a number but in none of the forms read, and a number is not guessed: type ${TYPED_FORMS.split(';')[0]}`,
+    );
   const named = NAMED_DAY.exec(trimmed);
   if (
     DATE_LIKE.some((pattern) => pattern.test(trimmed)) ||
     (named && monthNamed(named[1] ?? named[2]))
   )
-    return {
-      value: null,
-      refused: `${shown} is written like a date or a time but in none of the forms read, and a date is not guessed: type ${TYPED_FORMS.split('; ')[1]}, with a four-digit year; ${TYPED_FORMS.split('; ')[2]}; or ${TYPED_FORMS.split('; ')[3]}; ${keep}`,
-    };
+    return refusal(
+      `${shown} is written like a date or a time but in none of the forms read, and a date is not guessed: type ${TYPED_FORMS.split('; ')[1]}, with a four-digit year; ${TYPED_FORMS.split('; ')[2]}; or ${TYPED_FORMS.split('; ')[3]}`,
+    );
   return { value: input };
+}
+
+/**
+ * A whole number, a space and a fraction (1 1/2, -2 3/4, 0 1/8) as the number
+ * it is, as Excel stores it, with a fraction format for a cell that has none
+ * (`# ?/?`, or `# ??/??` for a denominator of two digits); undefined when it
+ * is not one, or its denominator is 0 (Excel keeps that as text).
+ */
+function mixedFraction(text: string): { value: number; format: string } | undefined {
+  const match = MIXED_FRACTION.exec(text);
+  if (!match) return undefined;
+  const [, sign, whole, numerator, denominator] = match;
+  if (Number(denominator) === 0) return undefined;
+  const magnitude = Number(whole) + Number(numerator) / Number(denominator);
+  const value = (sign === '-' ? -magnitude : magnitude) || 0;
+  return { value, format: FRACTION_FORMATS[String(Number(denominator)).length - 1] };
 }
 
 /**
@@ -251,7 +299,7 @@ function typedTime(
 ): { value: CellValue; format: string } | 'text' | string | undefined {
   const shown = `“${text}”`;
   if (/:|^\d.*Z$/i.test(text) && ZONED.test(text))
-    return `${shown} has a time zone or an offset, which a cell does not keep: type the time as the cell should show it, without the zone (as 9:30 or 2024-03-04 09:30), or put an apostrophe first to keep it as text`;
+    return `${shown} has a time zone or an offset, which a cell does not keep: type the time as the cell should show it, without the zone (as 9:30 or 2024-03-04 09:30)`;
   const alone = TIME.exec(text);
   if (alone) {
     const clock = clockOf(text, alone.slice(1));
@@ -291,11 +339,10 @@ function clockOf(
   return { seconds: h * 3600 + m * 60 + sec + Number(`0.${fraction ?? 0}`), format };
 }
 
-/** A typed number in the grammar's form (TYPED_NUMBER), or a refusal past Excel's largest. */
-function typedNumber(
-  text: string,
-): { value: number; cut?: string } | { value: null; refused: string } | undefined {
-  const match = TYPED_NUMBER.exec(text);
+/** A typed number in the grammar's form (TYPED_NUMBER), or why it is refused (past Excel's largest). */
+function typedNumber(text: string): { value: number; cut?: string } | string | undefined {
+  // $-5 is -$5: the sign after the dollar sign reads one way too
+  const match = TYPED_NUMBER.exec(text.replace(/^\$([+-])/, (_, sign: string) => `${sign}$`));
   if (!match) return undefined;
   const [, sign, signed, bracketed, percent] = match;
   const unsigned = (signed ?? bracketed).replace(/[$,]/g, '');
@@ -304,10 +351,7 @@ function typedNumber(
   const kept = fifteenDigits(unsigned);
   const magnitude = parseFloat(kept);
   if (!Number.isFinite(magnitude))
-    return {
-      value: null,
-      refused: `“${text}” is beyond the largest number Excel holds, 1.79769313486232E+308 either side of 0`,
-    };
+    return `“${text}” is beyond the largest number Excel holds, 1.79769313486232E+308 either side of 0`;
   const negative = sign === '-' || bracketed !== undefined;
   // -0 is 0, as Excel stores it
   const value = (negative ? -magnitude : magnitude) / (percent ? 100 : 1) || 0;
@@ -372,14 +416,15 @@ const isoOf = (date: { date: string }): string => date.date.slice(0, 10);
  * refuse when it is a day two ways (3/4/2024); undefined when it is not
  * written like a date at all.
  *
- * - ISO, 2024-12-31;
+ * - the year first: ISO, 2024-12-31, or 2024/12/31;
  * - with a month name: 31 Dec 2024, 31-Dec-2024, Dec 31 2024, December 31, 2024;
  * - numbers with / . or - between, the year last: a date only when exactly one
  *   reading, day first or month first, is a day of the calendar.
  */
 function typedDate(text: string): { date: string } | 'text' | string | undefined {
-  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
-  if (iso) return utcDate(+iso[1], +iso[2], +iso[3]) ?? 'text';
+  // the year first reads one way, with - or / between (2024-03-04, 2024/03/04)
+  const iso = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$/.exec(text);
+  if (iso) return utcDate(+iso[1], +iso[3], +iso[4]) ?? 'text';
   const dayFirst = /^(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?[\s,-]+(\d{4})$/.exec(text);
   const monthFirst = /^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(text);
   const named = dayFirst

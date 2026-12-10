@@ -59,13 +59,24 @@ function workbookEdits(diff: WorkbookDiff): string[] {
   }
   for (const [key, value] of Object.entries(diff))
     if (
-      !['sheets', 'counts', 'summary', 'notices', 'notRecalculated'].includes(key) &&
+      !['sheets', 'counts', 'summary', 'notices', 'notRecalculated', 'alsoDifferent'].includes(
+        key,
+      ) &&
       Array.isArray(value)
     )
       for (const item of value as Array<{ kind: string; label: string }>)
         out.push(`${item.kind} ${item.label}`);
+  for (const what of diff.alsoDifferent ?? []) out.push(`also different: ${what}`);
   return out;
 }
+
+/**
+ * The edits but column widths. An empty column inserted beside another empty one is placed
+ * by content alignment on either side of it, so the merge and a model edit may put a width
+ * on different empty columns; the files the writer makes keep Main's own (law 4 holds them).
+ */
+const inCells = (edits: string[]): string[] =>
+  edits.filter((edit) => !edit.startsWith('also different: column widths'));
 
 function documentEdits(diff: DocDiff): string[] {
   const out = diff.blocks
@@ -231,7 +242,7 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
         const draft = applyEdit(model, edit);
         const merged = xlsxEngine.merge(model, model, draft, {});
         expect(merged.conflicts).toEqual([]);
-        expect(workbookEdits(diffWorkbooks(draft, merged.model))).toEqual([]);
+        expect(inCells(workbookEdits(diffWorkbooks(draft, merged.model)))).toEqual([]);
       }),
       RUNS,
     );
@@ -246,7 +257,7 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
         const one = xlsxEngine.merge(model, main, draft, {});
         const other = xlsxEngine.merge(model, draft, main, {});
         fc.pre(!one.conflicts.length && !other.conflicts.length);
-        expect(workbookEdits(diffWorkbooks(one.model, other.model))).toEqual([]);
+        expect(inCells(workbookEdits(diffWorkbooks(one.model, other.model)))).toEqual([]);
       }),
       RUNS,
     );

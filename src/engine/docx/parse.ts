@@ -42,6 +42,13 @@ export interface DocBlock {
    * and not reworded is a change (merge.ts)
    */
   shape?: string;
+  /**
+   * how the block looks to a reader: its formatting as a hash like `shape`,
+   * read with tracked changes accepted and without bookmarks, comment ranges
+   * or the cuts between runs of one format (`lookOf`); what the comparison
+   * calls reformatted (diff.ts), where the merge keeps to `shape`
+   */
+  look?: string;
 }
 
 export interface DocModel {
@@ -386,6 +393,98 @@ function shapeOf(elements: Element[]): string {
   return hash.digest('base64');
 }
 
+/**
+ * Attributes that say nothing about how a block looks to a reader: revision ids,
+ * namespaces, spacing kept, and the numbers that tie it to the rest of the package
+ * (relationship ids, note and comment ids), which a merge renumbers when it carries the block
+ */
+const LOOK_NOISE = /^(xmlns(:.*)?|w:rsid\w*|w14:paraId|w14:textId|xml:space|r:\w+|w:id)$/;
+
+/**
+ * What a reader no longer sees once tracked changes are accepted: deleted
+ * content and the records of former formatting. Left out of a block's look,
+ * as they are of its text.
+ */
+const LOOK_REJECTED = new Set([
+  ...DELETED_ELEMENTS,
+  'w:rPrChange',
+  'w:pPrChange',
+  'w:sectPrChange',
+  'w:tblPrChange',
+  'w:tblPrExChange',
+  'w:trPrChange',
+  'w:tcPrChange',
+  'w:tblGridChange',
+  'w:numberingChange',
+  // markers of where a bookmark, a comment or a permission starts and ends: nothing a reader sees
+  'w:bookmarkStart',
+  'w:bookmarkEnd',
+  'w:commentRangeStart',
+  'w:commentRangeEnd',
+  'w:permStart',
+  'w:permEnd',
+  'w:moveFromRangeStart',
+  'w:moveFromRangeEnd',
+  'w:moveToRangeStart',
+  'w:moveToRangeEnd',
+  'w:customXmlInsRangeStart',
+  'w:customXmlInsRangeEnd',
+  'w:customXmlDelRangeStart',
+  'w:customXmlDelRangeEnd',
+]);
+/** Wrappers whose content stays once changes are accepted, and the wrapper goes. */
+const LOOK_UNWRAPPED = new Set(['w:ins', 'w:moveTo']);
+
+/** The element as a token: its name and its attributes that matter, sorted. */
+function lookToken(element: Element): string {
+  const attributes: string[] = [];
+  for (let i = 0; i < element.attributes.length; i++) {
+    const attribute = element.attributes[i];
+    if (!LOOK_NOISE.test(attribute.name)) attributes.push(`${attribute.name}=${attribute.value}`);
+  }
+  return `<${element.nodeName} ${attributes.toSorted().join(' ')}`;
+}
+
+/** The tokens of `element` and what it holds, as accepted, into `out`. */
+function lookTokens(element: Element, out: string[]): void {
+  if (LOOK_REJECTED.has(element.nodeName)) return;
+  if (LOOK_UNWRAPPED.has(element.nodeName)) {
+    for (const child of childElements(element)) lookTokens(child, out);
+    return;
+  }
+  if (element.nodeName === 'w:r') {
+    // a run is its format and its pieces: how the text is cut into runs is no difference
+    const format: string[] = [];
+    const properties = childNamed(element, 'w:rPr');
+    if (properties) lookTokens(properties, format);
+    const prefix = `r${format.join('')}|`;
+    for (const child of childElements(element)) {
+      if (child.nodeName === 'w:rPr') continue;
+      const piece: string[] = [];
+      lookTokens(child, piece);
+      if (!piece.length) continue;
+      const token = prefix + piece.join('');
+      // text cut in two (w:t, w:t) is one text
+      if (out.at(-1) !== token || child.nodeName !== 'w:t') out.push(token);
+    }
+    return;
+  }
+  out.push(lookToken(element));
+  for (const child of childElements(element)) lookTokens(child, out);
+  out.push('>');
+}
+
+/**
+ * A hash of the elements and attributes of `elements`, text left out, as
+ * read with tracked changes accepted and with the cuts between runs of one
+ * format ignored.
+ */
+function lookOf(elements: Element[]): string {
+  const tokens: string[] = [];
+  for (const element of elements) lookTokens(element, tokens);
+  return createHash('sha256').update(tokens.join('\n')).digest('base64');
+}
+
 function tableBlock(
   table: Element,
   index: number,
@@ -401,6 +500,7 @@ function tableBlock(
     text: rows.map((row) => row.join(' | ')).join('\n'),
     rows,
     shape: shapeOf([table]),
+    look: lookOf([table]),
   };
   text.add(block.text);
   return block;
@@ -441,7 +541,14 @@ function blockFromGroup(
   // the text, and the same text again in its runs
   count.add(text);
   count.add(text);
-  const block: DocBlock = { index, kind: 'p', text, runs, shape: shapeOf(group) };
+  const block: DocBlock = {
+    index,
+    kind: 'p',
+    text,
+    runs,
+    shape: shapeOf(group),
+    look: lookOf(group),
+  };
   if (style) block.style = style;
   const heading = style ? /^heading\s?(\d)$/i.exec(style) : null;
   if (heading) block.level = parseInt(heading[1], 10);

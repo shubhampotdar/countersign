@@ -8,13 +8,25 @@ import { typedText } from '../common/conflicts';
 import { faultResidue } from '../common/written-faults';
 import { must } from '../common/must';
 import type { MergeConflict, SelfCheckResult } from '../types';
-import { alignBlocks, diffDocs, normText } from './diff';
+import { alignBlocks, diffDocs, normText, type BlockDiff } from './diff';
 import { sideLayout, signature, type SideLayout } from './merge';
 import type { DocBlock, DocModel } from './parse';
 import { keyedNotes, noteLabel } from './items';
 
 /** Messages quote at most this many characters of a paragraph. */
 const QUOTE_LENGTH = 70;
+
+/**
+ * A paragraph the diff calls changed for its formatting alone (BlockDiff.formatChanged):
+ * the check here is of wording, and the writer renumbers what a paragraph points at (a
+ * list, a picture, a comment), so it reads as the paragraph unchanged, as it did before
+ * the diff counted formatting (review 9, item 12).
+ */
+const onlyReformatted = (block: BlockDiff): boolean =>
+  block.status === 'modified' &&
+  block.formatChanged === true &&
+  !block.styleChanged &&
+  block.segments.every((segment) => segment.op === 'eq');
 
 function quote(text: string): string {
   return text.length > QUOTE_LENGTH ? `${text.slice(0, QUOTE_LENGTH)}…` : text;
@@ -211,6 +223,7 @@ function checkSide(
   let confirmed = 0;
   for (const block of diffDocs(base, side).blocks) {
     if (block.status !== 'modified' && block.status !== 'inserted') continue;
+    if (onlyReformatted(block)) continue;
     const text = normText(
       side.blocks[must(block.newIndex, 'new index of a changed paragraph')].text,
     );
@@ -248,7 +261,7 @@ function checkSide(
     baseIndex !== undefined && (changes.deleted.has(baseIndex) || decisions.decided.has(baseIndex));
 
   for (const block of diffDocs(other, merged).blocks) {
-    if (block.status === 'same') continue;
+    if (block.status === 'same' || onlyReformatted(block)) continue;
     const otherIndex = block.oldIndex;
     const baseIndex = otherIndex === null ? undefined : otherToBase.get(otherIndex);
     if (block.status === 'deleted') {

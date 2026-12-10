@@ -9,7 +9,7 @@ import { InvalidFileError } from '../common/errors';
 import { DEFAULT_LIMITS, limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { TextCount } from '../common/text-count';
 import { WORKBOOK_PART } from './size-check';
-import { isWorkbookPackage, readWorkbook } from './workbook-package';
+import { isWorkbookPackage, readWorkbook, writtenCellsOf } from './workbook-package';
 import {
   cellKey,
   complete,
@@ -207,12 +207,19 @@ export async function modelOf(pkg: Package, limits: Limits): Promise<Workbook> {
       sheet,
       ...table.range,
       columns: table.columns,
+      ...(table.id ? { id: table.id } : {}),
+      ...(table.columnIds.every(Boolean) ? { columnIds: table.columnIds } : {}),
       headerRows: table.headerRow === null ? 0 : 1,
       totalsRows: table.totalsRow ? 1 : 0,
     })),
   );
   model.tables = tables;
   model.parts = inventory(pkg, limits);
+  // empty cells with a format stay out of the model, but ExcelJS holds them: the merge budget counts them
+  const written = writtenCellsOf(pkg) ?? 0;
+  let modelled = 0;
+  for (const sheet of model.sheets) for (const _ in sheet.cells) modelled++;
+  if (written > modelled) model.writtenCells = written;
   return model;
 }
 

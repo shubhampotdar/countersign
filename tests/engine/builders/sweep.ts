@@ -235,11 +235,14 @@ export function workbookEdits(diff: WorkbookDiff): string[] {
   }
   for (const [key, value] of Object.entries(diff))
     if (
-      !['sheets', 'counts', 'summary', 'notices', 'notRecalculated'].includes(key) &&
+      !['sheets', 'counts', 'summary', 'notices', 'notRecalculated', 'alsoDifferent'].includes(
+        key,
+      ) &&
       Array.isArray(value)
     )
       for (const item of value as Array<{ kind: string; label: string }>)
         out.push(`${item.kind} ${item.label}`);
+  for (const what of diff.alsoDifferent ?? []) out.push(`also different: ${what}`);
   return out;
 }
 

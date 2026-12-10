@@ -13,7 +13,7 @@ import { parseDocx, type DocModel } from '../../../src/engine/docx/parse';
 import { redlineDocx } from '../../../src/engine/docx/redline';
 import { diffWorkbooks } from '../../../src/engine/xlsx/diff';
 import { parseXlsx } from '../../../src/engine/xlsx/parse';
-import type { WorkbookModel } from '../../../src/engine/xlsx/types';
+import { cellKey, type SheetModel, type WorkbookModel } from '../../../src/engine/xlsx/types';
 import { documentParts, type Part, workbookParts, worksheet, zip } from '../files';
 import { operationCase, type OperationCases } from './types';
 
@@ -178,6 +178,50 @@ function alternatingColumn(offset: number): Buffer {
   return workbook([worksheet(columnRows(1, cells))]);
 }
 
+/** One sheet named S of these cells, as a model. */
+function sheetModel(
+  cells: Iterable<{ r: number; c: number; value: number | string; styleKey?: string }>,
+): SheetModel {
+  const sheet: SheetModel = { name: 'S', rowCount: 0, colCount: 0, cells: {} };
+  for (const cell of cells) {
+    sheet.cells[cellKey(cell.r, cell.c)] = cell;
+    sheet.rowCount = Math.max(sheet.rowCount, cell.r);
+    sheet.colCount = Math.max(sheet.colCount, cell.c);
+  }
+  return sheet;
+}
+
+/** 25,000 rows of ten numbers; `changed`, one cell of every row but every 500th differs. */
+function* rowGaps(changed: boolean): Generator<{ r: number; c: number; value: number }> {
+  for (let r = 1; r <= 25_000; r++)
+    for (let c = 1; c <= 10; c++)
+      yield {
+        r,
+        c,
+        value: r * 10 + c + (changed && r % 500 !== 0 && c === (r % 10) + 1 ? 0.5 : 0),
+      };
+}
+
+/** Labels in column A and 20,000 numbers in the last column, down to the far corner. */
+function* lastColumn(
+  offset: number,
+): Generator<{ r: number; c: number; value: number | string; styleKey?: string }> {
+  yield { r: 1, c: 16_384, value: 'Total', styleKey: 'b' };
+  for (let k = 0; k < 20_000; k++) {
+    yield { r: 2 + k * 52, c: 1, value: `Line ${k}` };
+    yield { r: 2 + k * 52, c: 16_384, value: k + offset };
+  }
+  yield { r: LAST_ROW, c: 16_384, value: 'corner' };
+}
+
+/** A paragraph of one run of `text`. */
+const oneRun = (text: string): string => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+
+/** A document of `middle` between a first and a last paragraph. */
+function betweenParagraphs(middle: string): Buffer {
+  return zip(documentParts(`${oneRun('first')}${middle}${oneRun('last')}<w:sectPr/>`));
+}
+
 export const CASES: OperationCases = {
   'diffDocs-moves': operationCase({
     operation: 'diffDocs',
@@ -260,6 +304,19 @@ export const CASES: OperationCases = {
     run: ({ base, head }) => redlineDocx(base, head, 'Benchmark', new Date('2026-12-10T00:00:00Z')),
   }),
 
+  'redlineDocx-deleted-runs': operationCase({
+    operation: 'redlineDocx',
+    what: `a paragraph of ${LONG_PARAGRAPH_RUNS.toLocaleString('en-US')} runs (as many as the node limit allows) deleted: every run marked deleted`,
+    prepare: () =>
+      Promise.resolve({
+        base: betweenParagraphs(
+          `<w:p>${'<w:r><w:t>x</w:t></w:r>'.repeat(LONG_PARAGRAPH_RUNS)}</w:p>`,
+        ),
+        head: betweenParagraphs(''),
+      }),
+    run: ({ base, head }) => redlineDocx(base, head, 'Benchmark', new Date('2026-12-10T00:00:00Z')),
+  }),
+
   'diffWorkbooks-sparse-rows': operationCase({
     operation: 'diffWorkbooks',
     what: `sheets reaching ${SPARSE_REACH.map((reach) => reach.toLocaleString('en-US')).join(' and ')} rows (the row limit) with a cell every 500 rows, the first and last cells changed (anchors with empty rows between)`,
@@ -295,6 +352,28 @@ export const CASES: OperationCases = {
     operation: 'diffWorkbooks',
     what: `${L.sheets} sheets sharing the row limit (${TALL_ROWS.toLocaleString('en-US')} rows each), the same cell every ${TALL_STEP} rows (as many as the element and cell limits allow), each sheet's first and last cell changed (row alignment tables)`,
     prepare: () => workbooks(tallSheets(0), tallSheets(10)),
+    run: ([a, b]) => diffWorkbooks(a, b),
+  }),
+
+  'diffWorkbooks-row-gaps': operationCase({
+    operation: 'diffWorkbooks',
+    what: '25,000 rows of ten cells, one cell changed in every row but every 500th: gaps of 499 changed rows, paired by position past the alignment budget',
+    prepare: () =>
+      Promise.resolve([
+        { sheets: [sheetModel(rowGaps(false))] },
+        { sheets: [sheetModel(rowGaps(true))] },
+      ] as [WorkbookModel, WorkbookModel]),
+    run: ([a, b]) => diffWorkbooks(a, b),
+  }),
+
+  'diffWorkbooks-last-column': operationCase({
+    operation: 'diffWorkbooks',
+    what: 'one sheet reaching its far corner, 20,000 changed numbers in the last column (XFD) labelled from column A and a header in row 1',
+    prepare: () =>
+      Promise.resolve([
+        { sheets: [sheetModel(lastColumn(0))] },
+        { sheets: [sheetModel(lastColumn(1))] },
+      ] as [WorkbookModel, WorkbookModel]),
     run: ([a, b]) => diffWorkbooks(a, b),
   }),
 

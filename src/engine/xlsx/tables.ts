@@ -13,6 +13,10 @@ import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './pack
 
 export interface TableHeaders {
   name: string;
+  /** the table's id in its workbook: Excel keeps it through a rename */
+  id?: string;
+  /** each column's id, in the order of `columns`: Excel keeps one through its column's rename */
+  columnIds: string[];
   /** the header row, or null for a table without one */
   headerRow: number | null;
   firstCol: number;
@@ -42,15 +46,18 @@ export function tablesOf(pkg: Package, limits: Limits): Map<string, TableHeaders
       const table = attributesOf(tag);
       if (!table.ref) continue;
       const range = parseRange(table.ref);
+      const columnTags = [...xml.matchAll(/<(?:\w+:)?tableColumn\b[^>]*>/g)].map((match) =>
+        attributesOf(match[0]),
+      );
       tables.push({
         name: unescapeXml(table.displayName ?? table.name ?? ''),
+        id: table.id,
+        columnIds: columnTags.map((column) => column.id ?? ''),
         headerRow: table.headerRowCount === '0' ? null : range.r1,
         firstCol: range.c1,
         totalsRow: !!table.totalsRowCount && table.totalsRowCount !== '0',
         range: { r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2 },
-        columns: [...xml.matchAll(/<(?:\w+:)?tableColumn\b[^>]*>/g)].map((match) =>
-          unescapeXml(attributesOf(match[0]).name ?? ''),
-        ),
+        columns: columnTags.map((column) => unescapeXml(column.name ?? '')),
       });
     }
     if (tables.length) out.set(sheet, tables);

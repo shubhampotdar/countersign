@@ -38,7 +38,13 @@ import {
   readDocument,
   visibleText,
 } from './parse';
-import { childElements, childNamed, childrenNamed, firstRunProperties } from './word-xml';
+import {
+  childElements,
+  childNamed,
+  childrenNamed,
+  contentBeyondText,
+  firstRunProperties,
+} from './word-xml';
 import {
   escapeAttribute,
   escapeText,
@@ -231,6 +237,9 @@ class Writer {
    * The paragraph rewritten as word-level revisions from `before` to `after`:
    * its properties (and any text between elements) stay, and its runs are
    * replaced by runs of the changed words, with its first run's properties.
+   * What the paragraph (of the later version) holds besides text, its note and
+   * comment references, pictures, bookmarks and comment ranges, stays where it
+   * is in its words (word-xml.ts contentBeyondText).
    */
   reworded(paragraph: Element, before: string, after: string, out: Sink): void {
     const inner: string[] = [];
@@ -240,11 +249,38 @@ class Writer {
     const written: string[] = [];
     if (runPropertiesElement) writeNode(runPropertiesElement, written);
     const runProperties = written.join('');
+    const { kept } = contentBeyondText(paragraph);
+    let next = 0;
+    /** The kept elements that stand at or before `at` in the later text. */
+    const keptUpTo = (at: number): void => {
+      for (; next < kept.length && kept[next].at <= at; next++)
+        writeNode(kept[next].element, inner);
+    };
+    const words = (text: string, op: 'eq' | Revision): void => {
+      if (!text) return;
+      const run = runXml(text, runProperties, op === 'del');
+      if (op === 'eq') inner.push(run);
+      else inner.push(`${this.revision(op)}>`, run, `</w:${op}>`);
+    };
+    let at = 0;
     for (const segment of wordSegments(before, after, this.work)) {
-      const run = runXml(segment.text, runProperties, segment.op === 'del');
-      if (segment.op === 'eq') inner.push(run);
-      else inner.push(`${this.revision(segment.op)}>`, run, `</w:${segment.op}>`);
+      if (segment.op === 'del') {
+        keptUpTo(at);
+        words(segment.text, 'del');
+        continue;
+      }
+      // the segment's words, cut where a kept element stands among them
+      let from = 0;
+      while (next < kept.length && kept[next].at < at + segment.text.length) {
+        const cut = Math.max(from, kept[next].at - at);
+        words(segment.text.slice(from, cut), segment.op);
+        from = cut;
+        keptUpTo(at + cut);
+      }
+      words(segment.text.slice(from), segment.op);
+      at += segment.text.length;
     }
+    keptUpTo(Number.POSITIVE_INFINITY);
     out.push(startTag(paragraph));
     if (!inner.length) out.push('/>');
     else out.push('>', inner.join(''), `</${paragraph.nodeName}>`);

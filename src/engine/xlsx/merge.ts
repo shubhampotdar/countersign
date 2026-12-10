@@ -14,6 +14,7 @@
  *
  * Cached values are recalculated afterwards (see recalc.ts).
  */
+import type { AlignPair } from '../common/align';
 import { ConflictLog, typedText } from '../common/conflicts';
 import { must } from '../common/must';
 import type { MergeConflict, Resolutions } from '../types';
@@ -39,6 +40,7 @@ import {
 } from './plan';
 import { calibrationFor, changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
+import { tableNaming } from './renames';
 import { notRecalculatedNotice, recalcModel } from './recalc';
 import {
   cellKey,
@@ -256,6 +258,14 @@ class SheetPlanner {
       order: previous ? previous.order + BETWEEN : -BETWEEN,
     });
   }
+}
+
+/** A side's last line (1-based) holding one of the starting point's; 0 when none. */
+function lastPaired(pairs: AlignPair[]): number {
+  let last = 0;
+  for (const pair of pairs)
+    if (pair.a !== null && pair.b !== null) last = Math.max(last, pair.b + 1);
+  return last;
 }
 
 /** Base rows (or columns) whose content a side edited, recalculation aside. */
@@ -483,6 +493,8 @@ export function mergeWorkbooks(
   const planSheets: PlanSheet[] = [];
   const stats = { fromMain: 0, fromBranch: 0, both: 0, rowsInserted: 0, rowsDeleted: 0 };
   const changedBy: ChangedCells = { main: [], branch: [] };
+  /** what the axis merges did with lines both sides added past the end */
+  const axisNotices: string[] = [];
 
   for (const sheet of pending) {
     if (sheet.kind !== 'three-way') {
@@ -536,6 +548,7 @@ export function mergeWorkbooks(
       },
       log,
     );
+    axisNotices.push(...(rows.notices ?? []));
     stats.rowsInserted += rows.inserted;
     stats.rowsDeleted += rows.deleted;
     const cols = mergeAxis(
@@ -543,6 +556,10 @@ export function mergeWorkbooks(
         ...sheets,
         axis: 'col',
         mainPairs: mainAlignment.cols,
+        endAcross: {
+          main: lastPaired(mainAlignment.rows),
+          branch: lastPaired(branchAlignment.rows),
+        },
         branchPairs: branchAlignment.cols,
         editedByMain: union(
           editedLines(mainSide, baseSheet.name, 'col'),
@@ -559,6 +576,7 @@ export function mergeWorkbooks(
       },
       log,
     );
+    axisNotices.push(...(cols.notices ?? []));
     planSheets.push({
       name: sheet.name,
       kind: 'three-way',
@@ -571,10 +589,20 @@ export function mergeWorkbooks(
     });
   }
 
-  const sheets = mergeCells(planSheets, { base, main, branch }, log, stats, changedBy, {
-    main: mainContext.transforms,
-    branch: branchContext.transforms,
-  });
+  // a table or a column one side renamed is named so in the other side's formulas too
+  const naming = tableNaming(
+    { base: base.tables, main: main.tables, branch: branch.tables },
+    { main: mainContext.transforms, branch: branchContext.transforms },
+  );
+  const sheets = mergeCells(
+    planSheets,
+    { base, main, branch },
+    log,
+    stats,
+    changedBy,
+    { main: mainContext.transforms, branch: branchContext.transforms },
+    naming,
+  );
   // the merged file is Main's with the draft's changes: its date system, precision and tables
   let model: Workbook = {
     sheets,
@@ -586,8 +614,7 @@ export function mergeWorkbooks(
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
   mergeItems({ base, main, branch }, plan, model, log);
   if (log.conflicts.length) plan.conflicted = true;
-  model.tables =
-    tablesThrough({ base: base.tables, main: main.tables, branch: branch.tables }, plan) ?? [];
+  model.tables = tablesThrough(naming.tables, plan) ?? [];
   let notice: string | undefined;
   let stale: Pos[] | undefined;
   // only what the merge changed in Main's file is recalculated: Excel's values stand for the rest
@@ -597,9 +624,12 @@ export function mergeWorkbooks(
       calibration: calibrationFor(plan, main),
     }));
   const staleNotice = stale ? notRecalculatedNotice(stale) : undefined;
-  const notices = [coarseMergeNotice(base, mainContext, branchContext), notice, staleNotice].filter(
-    (sentence): sentence is string => sentence !== undefined,
-  );
+  const notices = [
+    coarseMergeNotice(base, mainContext, branchContext),
+    ...axisNotices,
+    notice,
+    staleNotice,
+  ].filter((sentence): sentence is string => sentence !== undefined);
   return {
     ...(notices.length ? { notices } : {}),
     model,

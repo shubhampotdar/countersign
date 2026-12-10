@@ -16,9 +16,9 @@
  * references, _xlfn. functions) are fed by any change (recalc.ts).
  */
 import { MAX_COL, MAX_ROW } from './a1';
-import { AxisMap, transformFormula, type SheetTransform } from './formula';
+import { AxisMap, onlyMoved, transformFormula, type SheetTransform } from './formula';
 import { untraceablePositions, type Calibration } from './recalc';
-import { FormulaReader, type Reading } from './reads';
+import { FormulaReader, readsAs, type Reading } from './reads';
 import { axisMapFromOrigins, mergedIndex, type MergePlan, type Origin } from './plan';
 import { cellKey, type CellValue, type Pos, type SheetModel, type WorkbookModel } from './types';
 
@@ -114,12 +114,15 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
   // a structure change is a change: what the dependency graph cannot see
   // through (a 3-D reference, INDIRECT, a name) may read a moved line
   if (moves.size || restructured(plan, main)) changed.push(...untraceablePositions(model));
+  // a sheet added, removed, renamed or moved changes what counts sheets (SHEET, SHEETS)
+  if (restructured(plan, main)) changed.push(...positionalPositions(model));
   return changed;
 
   /** Whether Main's formula, its references moved as the plan moves them, is the one written. */
   function sameFormula(was: string | undefined, is: string | undefined, ownSheet: string): boolean {
     if (was === undefined || is === undefined) return was === is;
-    return was === is || (!dropped && transformFormula(was, ownSheet, lookup) === is);
+    // with one of Main's sheets dropped, what read it is #REF! moved: only the same text is no change
+    return dropped ? was === is : onlyMoved(was, ownSheet, lookup, is);
   }
 }
 
@@ -145,10 +148,7 @@ export function calibrationFor(plan: MergePlan, main: WorkbookModel): Calibratio
       if (formula !== undefined) {
         const was = mainSheet.cells[cellKey(mr, mc)]?.formula;
         if (was === undefined) return undefined;
-        if (
-          was !== formula &&
-          (dropped || transformFormula(was, mainSheet.name, lookup) !== formula)
-        )
+        if (dropped ? was !== formula : !onlyMoved(was, mainSheet.name, lookup, formula))
           return undefined;
       }
       return { sheet: mainSheet.name, r: mr, c: mc };
@@ -191,26 +191,13 @@ function droppedSheet(plan: MergePlan, main: WorkbookModel): boolean {
   );
 }
 
-/** Functions whose value depends on where a reference, or the formula itself, sits. */
-const POSITIONAL = new Set([
-  'ROW',
-  'ROWS',
-  'COLUMN',
-  'COLUMNS',
-  'OFFSET',
-  'INDIRECT',
-  'CELL',
-  'ADDRESS',
-  'SHEET',
-  'SHEETS',
-  'FORMULATEXT',
-  'INFO',
-  'AREAS',
-]);
-
-/** Whether a formula calls a position function, or reads what cannot be told. */
+/**
+ * Whether a formula reads by position or shape, or a formula's text (which
+ * moves with its references), as excel-functions.ts says, or reads what
+ * cannot be told: a move may change its value with no cell it reads changed.
+ */
 const positional = (reading: Reading | null): boolean =>
-  !reading || [...reading.functions].some((name) => POSITIONAL.has(name));
+  readsAs(reading, 'position') || readsAs(reading, 'kind');
 
 /** Lines a..b of a moved axis are no longer as many, or no longer there. */
 function resized(map: AxisMap, a: number, b: number): boolean {
@@ -344,6 +331,17 @@ function structurallyFed(
         out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
     }
   }
+  return out;
+}
+
+/** Every formula reading by position or shape, or reading what cannot be told. */
+function positionalPositions(model: WorkbookModel): Pos[] {
+  const reader = new FormulaReader(model);
+  const out: Pos[] = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells))
+      if (cell.formula && positional(reader.read(sheet.name, cell.formula, cell)))
+        out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
   return out;
 }
 

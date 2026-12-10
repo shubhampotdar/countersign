@@ -170,7 +170,10 @@ export function renderWorkbookDiff(
     ...itemLines('Conditional formats', diff.conditionalFormats, options),
     ...itemLines('Sheet order', diff.sheetOrder, options),
     ...itemLines('Sheet visibility', diff.sheetVisibility, options),
+    ...itemLines('Tables', diff.tables, options),
   );
+  if (diff.alsoDifferent?.length)
+    lines.push('', 'Also different:', ...diff.alsoDifferent.map((what) => `  ${what}`));
   if (diff.notRecalculated?.length) {
     const { shown, more } = capped(diff.notRecalculated, options);
     lines.push(
@@ -258,8 +261,10 @@ export function renderDocDiff(diff: DocDiff, options: RenderOptions = DEFAULT_RE
   lines.push(
     ...itemLines('Headers and footers', diff.headersFooters, options),
     ...itemLines('Footnotes and endnotes', diff.notes, options),
-    ...noticeLines(diff.notices),
   );
+  if (diff.alsoDifferent?.length)
+    lines.push('', 'Also different:', ...diff.alsoDifferent.map((what) => `  ${what}`));
+  lines.push(...noticeLines(diff.notices));
   return lines;
 }
 

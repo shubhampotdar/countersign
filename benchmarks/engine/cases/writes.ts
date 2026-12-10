@@ -5,9 +5,10 @@
  * names, text and file names that are not ASCII.
  */
 import { DEFAULT_LIMITS, MERGE_CELLS } from '../../../src/engine/common/limits';
+import { validatePackage } from '../../../src/engine/common/validate';
 import { docxEngine } from '../../../src/engine/docx/engine';
 import type { DocModel } from '../../../src/engine/docx/parse';
-import { applyParagraphEdits } from '../../../src/engine/docx/write';
+import { applyParagraphEdits, type ParagraphEdit } from '../../../src/engine/docx/write';
 import { readStamp, stampPackage } from '../../../src/engine/stamp';
 import { xlsxEngine } from '../../../src/engine/xlsx/engine';
 import type { WorkbookModel } from '../../../src/engine/xlsx/types';
@@ -348,6 +349,37 @@ export const CASES: OperationCases = {
           op: 'insertAfter' as const,
         })),
       ]),
+  }),
+  'applyParagraphEdits-every-fifth': operationCase({
+    operation: 'applyParagraphEdits',
+    what: `${L.paragraphs.toLocaleString('en-US')} paragraphs (the limit), an edit at every fifth: in turn reworded, a paragraph inserted after it, deleted`,
+    prepare: async () => document((i) => `p ${i}`, L.paragraphs),
+    run: (file) => {
+      const edits: ParagraphEdit[] = [];
+      for (let index = 0; index < L.paragraphs; index += 5) {
+        if (index % 3 === 0) edits.push({ index, text: `changed ${index}` });
+        else if (index % 3 === 1) edits.push({ index, text: `after ${index}`, op: 'insertAfter' });
+        else edits.push({ index, text: '', op: 'delete' });
+      }
+      return applyParagraphEdits(file, edits);
+    },
+  }),
+  'validate-shared-column': operationCase({
+    operation: 'validatePackage (cells), the written file’s check',
+    what: 'one shared formula group of 150,000 cells over a whole column',
+    prepare: async () => {
+      const rows = 150_000;
+      const cell = (r: number): string =>
+        r === 1
+          ? `<c r="C1"><f t="shared" ref="C1:C${rows}" si="0">B1*2</f><v>2</v></c>`
+          : `<c r="C${r}"><f t="shared" si="0"/><v>${r * 2}</v></c>`;
+      const data = Array.from(
+        { length: rows },
+        (_, i) => `<row r="${i + 1}"><c r="B${i + 1}"><v>${i + 1}</v></c>${cell(i + 1)}</row>`,
+      ).join('');
+      return zip(workbookParts([worksheet(`<sheetData>${data}</sheetData>`)]));
+    },
+    run: (file) => validatePackage(file, { cells: true }),
   }),
   stampPackage: operationCase({
     operation: 'stampPackage',

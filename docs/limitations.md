@@ -77,7 +77,10 @@ Excel's value when its function is `ISREF` or `ISLOGICAL`, or when the engine gi
 `#ERROR!`, `#VALUE!` or `#NUM!` and Excel stored something else. A formula HyperFormula cannot read
 (a reference into an Excel table such as `Prices[Amount]`, a function saved with Excel's `_xlfn.`
 prefix such as `XLOOKUP`) or does not implement keeps Excel's value even when it is fed. An error
-outside Excel's own set (`#CYCLE!`) is never written. Tests:
+outside Excel's own set (`#CYCLE!`) is never written. HyperFormula reads names in Latin letters only;
+a defined name or a sheet's name in another script (`Ставка`, `売上`, `Лист1!A1`) is given to it
+under an alias or in quotes, so formulas using one are computed like any other
+([`names-any-script.test.ts`](../tests/engine/names-any-script.test.ts)). Tests:
 [`calibration.test.ts`](../tests/engine/calibration.test.ts) plants a stored value the engine does
 not reproduce, in an edit and in a merge.
 
@@ -299,9 +302,10 @@ followed to a later version. The files and operations are in
 [`benchmarks/engine/`](../benchmarks/engine/), run by `npm run bench:bar`, with their numbers in
 [`RESULTS.md`](../benchmarks/engine/RESULTS.md).
 
-On the machine they were measured on (an Apple M3 Pro), all 43 cases are within the bar, but not
-by much. The slowest, a merge written by the rebuild writer, read back and checked, takes 22.1 s, so
-a machine about a third slower would reach 30 s on it. Memory growth varies by up to 200 MB from run to run of
+On the machine they were measured on (an Apple M3 Pro), all 63 cases are within the bar, but not
+by much. The slowest, a merge at the merge budget written by the rebuild writer, read back and
+checked, takes 19.9 s (11 December 2026), so a machine taking about 1.5 times as long would reach
+30 s on it. Memory growth varies by up to 200 MB from run to run of
 one case, so memory has a margin of its own: the worst of three runs of a case is at least 10% under
 the bar, 1,382 MB, and `npm run bench:bar` fails a case over it. To meet it, the size of a file
 unpacked was lowered from 128 MB to 80 MB and the text limit from 32,000,000 characters to
@@ -326,10 +330,46 @@ for one operation at a time, and the engine makes sure of that: its operations t
 file take turns in a process, so three versions read at once, or two requests, do not add up. The demo
 deployment gives a function 1,024 MB in all, less than the costliest files need.
 
+### How much formulas can read
+
+The file limits do not bound what formulas read: a 20 KB file can hold thousands of formulas that
+each read a million cells. So before it recalculates or traces, the engine counts the work, without
+expanding a range ([`formula.ts`](../src/engine/xlsx/formula.ts), "The formula budget"), and stops at
+one million units. A unit is one empty cell read (the calculation engine makes about 650 bytes for
+each), or 8 cells read by a range no other formula reads (its own edges), or 32 cells read by a range
+another formula already reads (the calculation engine keeps one copy of a range, so reading it again
+costs only time, about 0.16 microseconds a cell). A whole column or row counts at the used size of its
+sheet. A range written out past the data, such as `SUM(B1:B1048576)` from selecting to the bottom
+of the sheet, is cut where the data ends too, when nothing can change by it: it is a whole argument of
+a function that skips empty cells (`SUM`, `SUMIFS`, `SUMPRODUCT`, `COUNT`, `AVERAGE`, `MAX`, `MIN`,
+the statistics ones), and every range cut keeps its shape beside the others. `COUNTBLANK`, `ROWS`,
+`INDEX`, `MATCH`, the lookups and arithmetic on a range (`AVERAGE(B1:B1048576+0)`) are not cut,
+since the empty cells count there.
+
+Beyond the budget the file is still accepted and nothing is recalculated. Every formula a change
+reaches (found by testing the changed cells against the areas each formula reads) keeps Excel's
+value, marked not recalculated, and the file asks Excel to recalculate when it opens; nothing is
+written as if it were current. The merge still finds which change on one side feeds a cell the other
+changed. The diff view's "what feeds this" is not traced, and says so.
+
+The first ordinary shape the budget stops is a `SUMIFS` or a lookup over whole columns on every row
+of a table: `=SUMIFS($B:$B,$A:$A,A2)` filled down. Each row reads the whole of both columns, so the
+work grows with the rows squared. It is recalculated up to about 3,990 rows; past that, typing a
+number in the table marks every row's total instead. Measured at 3,950 rows (the bar's
+`applyEdits-shared-ranges` and `merge-recalc-shared-ranges`): typing one number takes 10.0 to 11.5 s with a
+peak of 429 MB, and a merge 9.8 to 10.2 s (the bar of 11 December: 10.0 s and 10.2 s), because the calculation engine evaluates every row's `SUMIFS`
+over 3,950 rows, twice ([item 2](#2-recalculated-values-are-hyperformulas-not-excels)). At 2,100 rows
+typing takes 2.9 s. The diff view counts each read in full, so it stops tracing that shape at about
+2,000 rows.
+
 ### How large a merge can be
 
-The largest of a merge's three workbooks may count 300,000 cells, each formula counted twice and
-every 200 characters of text as one more cell. Past it the merge is refused before any work, with a
+The largest of a merge's three workbooks may count 300,000 cells, each formula counted twice,
+every 200 characters of text as one more cell, and every empty cell that holds only a format (a
+`<c>` with a style and no value, which ExcelJS holds and writes like any cell) as a cell. An
+ordinary workbook can be past it: 60,000 rows of 5 columns, one of them a formula, counts 360,000
+(300,000 cells and 60,000 formulas counted again) and is refused; at 50,000 rows it counts 300,000
+and is merged. Past it the merge is refused before any work, with a
 message that says so and what to do: the three can still be compared and reviewed, and the draft's
 changes made in Excel on top of Main.
 
@@ -347,9 +387,29 @@ one sheet of 480,000 cells (160,000 formulas) ran out of memory after 58 s, and 
 rows it takes, indexes only what lies outside the cells to move ranges, and checks the inputs for
 faults only when the written file shows one), one sheet of 399,000 plain cells took 28.5 s and a
 1,334 MB peak and of 498,000 still ran out. At the budget the worst shapes found, in
-[`cases/merges.ts`](../benchmarks/engine/cases/merges.ts), take 14 to 18 s and grow memory by 500 to
-760 MB in the bar: plain cells, 200 characters of text a row, a third formulas, both sides changing
-every other row, and the whole workbook rebuilt.
+[`cases/merges.ts`](../benchmarks/engine/cases/merges.ts), take 11 to 20 s and grow memory by 500 to
+780 MB in the bar (11 December 2026): plain cells, 200 characters of text a row, a third formulas,
+both sides changing every other row, and the whole workbook rebuilt.
+
+The review of 10 December tried seven more shapes, each just under the budget, merged, written, read
+back and checked ([`cases/budget-shapes.ts`](../benchmarks/engine/cases/budget-shapes.ts)), measured
+in one run of the bar on 11 December 2026:
+
+| Shape at the budget                                                                   | Time   | Memory growth |
+| ------------------------------------------------------------------------------------- | ------ | ------------- |
+| `SUMIFS` over two whole columns on every row (3,900 rows, the recalc guard)           | 12.6 s | 91 MB         |
+| a rolling `SUM` of the last 100 numbers on every row                                  | 15.0 s | 633 MB        |
+| two empty cells with a format after every row of values                               | 7.5 s  | 389 MB        |
+| many sheets of 1,000 rows, both sides changing each                                   | 7.2 s  | 192 MB        |
+| 80 columns, Main inserting a column near the left                                     | 11.4 s | 477 MB        |
+| one shared formula down a whole column                                                | 13.8 s | 377 MB        |
+| the shared formula, both sides changing every other row, a row each added and removed | 16.9 s | 579 MB        |
+
+All are within 30 s and the 1,382 MB memory line. Two causes were found and removed on the way: the
+shared-formula shape took 24 to 26 s because the checks copied a shared formula group's list of
+cells each time they added one (now 13.8 s); and the review's
+shape of formatted empty cells grew memory by 1,351 MB because those cells were not counted: they
+are now, and its 487,855 cells are refused before any work.
 
 ## 9. Files the engine refuses
 
