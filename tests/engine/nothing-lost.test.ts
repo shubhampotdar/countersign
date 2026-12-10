@@ -12,8 +12,12 @@ import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { lostParts, partInventory } from '../../src/engine/xlsx/parts';
 import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
+import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
+import { writeMergedXlsx } from '../../src/engine/xlsx/rebuild';
 import { makeXlsx, must } from '../helpers';
 import { applyEdit } from './builders/edits';
+import { itemWorkbook } from './builders/items';
 
 const real = (name: string): Buffer => readFileSync(join(__dirname, '../fixtures/real/xlsx', name));
 
@@ -43,24 +47,16 @@ describe('counting what a package holds beyond its cells', () => {
   });
 });
 
-describe('a row edit the rebuild writer writes', () => {
+describe('a row edit', () => {
   const buf = real('simple-monthly-budget.xlsx');
 
-  it('names what it lost, and the check fails', async () => {
+  it('on a sheet with tables, a chart and extended rules is patched, and loses nothing', async () => {
     const base = await parseXlsx(buf);
     const sheet = base.sheets[0].name;
     const out = await applyEditsDetailed(buf, [{ kind: 'insertRow', sheet, row: 2 }]);
-    expect(out.writer).toBe('rebuild');
-    expect(out.reason).toMatch(/^rows moved on .*, which has Excel tables$/);
-    expect(out.lost).toEqual(['1 chart', '1 drawing', '2 Excel tables']);
-    expect(out.notices).toContainEqual(
-      expect.stringContaining(
-        'It does not have 1 chart, 1 drawing and 2 Excel tables that the file before this edit has',
-      ),
-    );
-    const outcome = checkOf(base, await parseXlsx(out.buffer));
-    expect(outcome.status).toBe('failed');
-    expect(outcome.summary).toContain('1 chart, 1 drawing and 2 Excel tables');
+    expect(out.writer).toBe('patch');
+    expect(out.lost).toBeUndefined();
+    expect(checkOf(base, await parseXlsx(out.buffer)).status).toBe('passed');
   });
 
   it('passes when the patch writer kept everything', async () => {
@@ -127,5 +123,50 @@ describe('a column the draft appended', () => {
     const written = await parseXlsx(out.buffer);
     expect(written.sheets[0].cells['2:3']).toMatchObject({ formula: 'B2*2', value: 24 });
     expect(merged.selfCheck(written).residue).toEqual([]);
+  });
+});
+
+/** The file as the rebuild writer writes it, with nothing changed. */
+async function rebuilt(name: string) {
+  const buf = real(name);
+  const model = await parseXlsx(buf);
+  const merged = mergeWorkbooks(model, model, model, {});
+  const sources = { base: buf, main: buf, branch: buf };
+  const written = await writeMergedXlsx(merged.model, merged.plan, sources, DEFAULT_LIMITS);
+  return { model, written: await parseXlsx(written) };
+}
+
+describe('what lives inside a sheet', () => {
+  it.each([
+    ['NewStyleConditionalFormattings.xlsx', ['2 extended conditional format rules on “CF”']],
+    ['FormulaEvalTestData_Copy.xlsx', ['1 hyperlink on “EverythingTests”']],
+    ['right-to-left.xlsx', ['2 comment parts']],
+  ])('%s: what the rebuild drops inside a sheet fails the check, by sheet', async (name, lost) => {
+    const { model, written } = await rebuilt(name);
+    expect(lostParts(must(model.parts, 'parts'), must(written.parts, 'parts'))).toEqual(
+      expect.arrayContaining(lost),
+    );
+    const outcome = checkOf(model, written);
+    expect(outcome.status).toBe('failed');
+    for (const what of lost) expect(outcome.summary).toContain(what);
+  });
+
+  it('counts a print header only when it has text', async () => {
+    // its sheets have <headerFooter> elements with nothing in them
+    const model = await parseXlsx(real('FormulaEvalTestData_Copy.xlsx'));
+    expect(
+      Object.keys(must(model.parts, 'parts')).filter((key) => key.startsWith('print')),
+    ).toEqual([]);
+  });
+
+  it('names a print header with text and a hyperlink the version after lacks', async () => {
+    const tail =
+      '<hyperlinks><hyperlink ref="A1" location="S!A1"/></hyperlinks><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><headerFooter><oddHeader>&amp;CBudget</oddHeader></headerFooter>';
+    const before = await parseXlsx(itemWorkbook({ sheets: [{ name: 'S', rows: [[1]], tail }] }));
+    const after = await parseXlsx(itemWorkbook({ sheets: [{ name: 'S', rows: [[1]] }] }));
+    expect(lostParts(must(before.parts, 'parts'), must(after.parts, 'parts'))).toEqual([
+      '1 hyperlink on “S”',
+      '1 print header or footer on “S”',
+    ]);
   });
 });

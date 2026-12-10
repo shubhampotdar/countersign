@@ -188,7 +188,7 @@ const nothingLost: XlsxCheck = {
   key: 'xlsx.nothing-lost',
   name: 'Nothing is lost in writing',
   description:
-    'Fails if this version has fewer charts, pivot tables, pictures, comments, tables, macros or embedded objects than the version before.',
+    'Fails if this version has fewer charts, pivot tables, pictures, comments, tables, macros or embedded objects than the version before, or, on a sheet, fewer hyperlinks, print headers and footers, form controls, protected ranges, sparklines or extended conditional formats and data validation.',
   kinds: ['xlsx'],
   run({ base, head }) {
     if (!base.parts || !head.parts)

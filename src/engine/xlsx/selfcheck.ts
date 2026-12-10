@@ -34,6 +34,7 @@ import {
   type WorkbookModel,
 } from './types';
 import { formatValue, valuesEqual } from './values';
+import { checkItems } from './items-check';
 
 /** What a message shows of a cell. */
 type Shown = Pick<CellModel, 'formula' | 'value' | 'text' | 'numFmt'>;
@@ -663,9 +664,27 @@ export function selfCheckXlsx(
     notes,
     diffs,
   ).run();
+  // names, notes, rules and hidden sheets, each held to the three-way rule
+  const layoutOf = (from: WorkbookModel) => {
+    const { transforms } = diffs.context(from, merged);
+    return (name: string) => transforms.get(name.toLowerCase());
+  };
+  const items = checkItems({
+    base,
+    main,
+    draft,
+    merged,
+    layouts: { base: layoutOf(base), main: layoutOf(main), draft: layoutOf(draft) },
+  });
+  residue.push(...items.residue);
+  notes.push(...items.notes);
   return {
     ok: residue.length === 0,
-    confirmed: { fromMain, fromDraft, decisions: decisions.count },
+    confirmed: {
+      fromMain: fromMain + items.fromMain,
+      fromDraft: fromDraft + items.fromDraft,
+      decisions: decisions.count,
+    },
     residue: [...new Set(residue)],
     notes: notes.length ? [...new Set(notes)] : undefined,
   };

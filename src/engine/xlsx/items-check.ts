@@ -1,0 +1,98 @@
+/**
+ * The self-check of what a workbook holds besides its cells. Each version's
+ * items are moved into the written file's layout, then every item is held to
+ * the three-way rule on its own, without the merge's code: the written value
+ * is the one both versions agree on, or the only side's change, or (where
+ * both changed it) one of the three values a person could have chosen.
+ *
+ * Extended (x14) validation and conditional formats are kept as the writer
+ * left them, which the writer says in a notice: a difference there is a note,
+ * not residue.
+ */
+import {
+  mapItems,
+  ownLayout,
+  cellLabel,
+  rangeLabel,
+  type Layout,
+  type MappedItems,
+} from './items-map';
+import type { WorkbookModel } from './types';
+
+interface Entry {
+  label: string;
+  value: string;
+  extended?: boolean;
+}
+
+/** Every item of a mapped version, by a key naming its kind. */
+function entries(items: MappedItems): Map<string, Entry> {
+  const out = new Map<string, Entry>();
+  for (const [key, name] of items.names)
+    out.set(`name|${key}`, { label: `the defined name ${name.label}`, value: name.text });
+  for (const [key, note] of items.notes)
+    out.set(`note|${key}`, {
+      label: `the note on ${cellLabel(note.sheet, note.r, note.c)}`,
+      value: note.text,
+    });
+  for (const [kind, rules, word] of [
+    ['validation', items.validations, 'the data validation on'],
+    ['format', items.conditionalFormats, 'the conditional format on'],
+  ] as const)
+    for (const [key, rule] of rules)
+      out.set(`${kind}|${key}`, {
+        label: `${word} ${rangeLabel(rule.sheet, rule.ref)}`,
+        value: rule.item.sig,
+        extended: /^<x14[\w-]*:/.test(rule.item.xml),
+      });
+  for (const [sheet, state] of items.states)
+    out.set(`state|${sheet.toLowerCase()}`, { label: `whether “${sheet}” is shown`, value: state });
+  return out;
+}
+
+export interface ItemCheckInput {
+  base: WorkbookModel;
+  main: WorkbookModel;
+  draft: WorkbookModel;
+  merged: WorkbookModel;
+  /** each version's sheets, rows and columns in the merged file's layout */
+  layouts: { base: Layout; main: Layout; draft: Layout };
+}
+
+export interface ItemCheckResult {
+  residue: string[];
+  notes: string[];
+  fromMain: number;
+  fromDraft: number;
+}
+
+const upper = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function checkItems(input: ItemCheckInput): ItemCheckResult {
+  const base = entries(mapItems(input.base, input.layouts.base));
+  const main = entries(mapItems(input.main, input.layouts.main));
+  const draft = entries(mapItems(input.draft, input.layouts.draft));
+  const written = entries(mapItems(input.merged, ownLayout(input.merged)));
+  const result: ItemCheckResult = { residue: [], notes: [], fromMain: 0, fromDraft: 0 };
+  const keys = new Set([...base.keys(), ...main.keys(), ...draft.keys(), ...written.keys()]);
+  for (const key of keys) {
+    const [b, m, d, w] = [base, main, draft, written].map((list) => list.get(key)?.value);
+    const entry = written.get(key) ?? draft.get(key) ?? main.get(key) ?? base.get(key);
+    if (!entry) continue;
+    let problem: string | undefined;
+    if (m === d) {
+      if (w !== m) problem = `${upper(entry.label)} in the merged file differs from both versions.`;
+    } else if (m === b) {
+      if (w === d) result.fromDraft++;
+      else problem = `The draft’s change to ${entry.label} did not arrive in the merged file.`;
+    } else if (d === b) {
+      if (w === m) result.fromMain++;
+      else problem = `Main’s change to ${entry.label} did not arrive in the merged file.`;
+    } else if (w !== m && w !== d && w !== b)
+      problem = `${upper(entry.label)} in the merged file is neither version’s nor the starting point’s.`;
+    if (!problem) continue;
+    const extended = [base, main, draft, written].some((list) => list.get(key)?.extended);
+    (extended ? result.notes : result.residue).push(problem);
+  }
+  return result;
+}

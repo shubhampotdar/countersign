@@ -7,6 +7,11 @@
  * fail for it.
  */
 
+import type { Package } from '../common/archive';
+import type { Limits } from '../common/limits';
+import { XmlText } from '../common/xml-edit';
+import { sheetTail, workbookParts } from './items-read';
+
 /** A kind of part, as a person would name it (singular, plural), and the part names that are one. */
 const KINDS: Array<[singular: string, plural: string, test: RegExp]> = [
   ['chart', 'charts', /^xl\/charts\/chart[^/]*\.xml$/i],
@@ -37,18 +42,89 @@ export function partInventory(names: Iterable<string>): Record<string, number> {
   return counts;
 }
 
+/**
+ * What lives inside a sheet that a writer can drop while keeping every part:
+ * the element (by local name), whether it is in the sheet's extension list,
+ * and whether only one with text counts.
+ */
+const SHEET_KINDS: Array<
+  [singular: string, plural: string, local: string[], extended: boolean, text?: true]
+> = [
+  ['extended conditional format rule', 'extended conditional format rules', ['cfRule'], true],
+  ['extended data validation rule', 'extended data validation rules', ['dataValidation'], true],
+  ['sparkline', 'sparklines', ['sparkline'], true],
+  ['hyperlink', 'hyperlinks', ['hyperlink'], false],
+  [
+    'print header or footer',
+    'print headers and footers',
+    ['oddHeader', 'oddFooter', 'evenHeader', 'evenFooter', 'firstHeader', 'firstFooter'],
+    false,
+    true,
+  ],
+  ['form control', 'form controls', ['control'], false],
+  ['protected range', 'protected ranges', ['protectedRange'], false],
+];
+
+const SHEET_NAMES = [
+  'tail',
+  '*:extLst',
+  ...SHEET_KINDS.flatMap(([, , locals]) => locals.map((local) => `*:${local}`)),
+];
+
+/** Keys of in-sheet counts: the kind's plural, then the sheet. */
+const SHEET_KEY = '\u0000';
+
+/**
+ * How many of each kind a package holds: its parts (as `partInventory`) and,
+ * sheet by sheet, what lives inside each sheet (`SHEET_KINDS`).
+ */
+export function inventory(pkg: Package, limits: Limits): Record<string, number> {
+  const counts = partInventory(pkg.names);
+  const parts = workbookParts(pkg, limits);
+  for (const [sheet, path] of parts?.sheets ?? []) {
+    const bytes = pkg.content(path);
+    const tail = bytes && sheetTail(bytes);
+    if (!tail) continue;
+    const text = new XmlText(tail, SHEET_NAMES, limits.depth);
+    for (const element of text.elements) {
+      const local = element.name.replace(/^.*:/, '');
+      const kind = SHEET_KINDS.find(([, , locals]) => locals.includes(local));
+      if (!kind) continue;
+      let extended = false;
+      for (let parent = element.parent; parent; parent = parent.parent)
+        if (/(^|:)extLst$/.test(parent.name)) extended = true;
+      if (extended !== kind[3]) continue;
+      if (kind[4] && !text.textOf(element)?.trim()) continue;
+      const key = `${kind[1]}${SHEET_KEY}${sheet}`;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
 /** "2 charts", "1 pivot table". */
 function countText(plural: string, count: number): string {
-  const kind = KINDS.find(([, other]) => other === plural);
+  const kind = [...KINDS, ...SHEET_KINDS].find(([, other]) => other === plural);
   return `${count} ${count === 1 && kind ? kind[0] : plural}`;
 }
 
-/** What `before` holds that `after` has fewer of, as "2 charts", "1 pivot table"; empty when nothing. */
+/**
+ * What `before` holds that `after` has fewer of, as "2 charts", "1 pivot
+ * table", "3 hyperlinks on “Data”"; empty when nothing.
+ */
 export function lostParts(before: Record<string, number>, after: Record<string, number>): string[] {
-  return KINDS.flatMap(([, plural]) => {
+  const lost = KINDS.flatMap(([, plural]) => {
     const missing = (before[plural] ?? 0) - (after[plural] ?? 0);
     return missing > 0 ? [countText(plural, missing)] : [];
   });
+  for (const [, plural] of SHEET_KINDS)
+    for (const [key, count] of Object.entries(before)) {
+      const [kind, sheet] = key.split(SHEET_KEY);
+      if (kind !== plural || sheet === undefined) continue;
+      const missing = count - (after[key] ?? 0);
+      if (missing > 0) lost.push(`${countText(plural, missing)} on “${sheet}”`);
+    }
+  return lost;
 }
 
 /** "a, b and c". */

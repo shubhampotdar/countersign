@@ -26,9 +26,13 @@ export const DOCUMENT_PART = 'word/document.xml';
  * custom XML...) is carried as verified bytes and never given to a parser. A
  * reader added for another part must add it here.
  */
+export const isItemPart = (name: string): boolean =>
+  /^word\/(header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(name);
+
 export function documentReads(name: string): boolean {
   return (
     name === DOCUMENT_PART ||
+    isItemPart(name) ||
     name === '[Content_Types].xml' ||
     name === 'docProps/custom.xml' ||
     /[.]rels$/i.test(name)
@@ -47,7 +51,11 @@ class DocumentCount implements XmlHandler {
   private paragraphs = 0;
   private text = 0;
 
-  constructor(private readonly limits: Limits) {}
+  constructor(
+    private readonly limits: Limits,
+    /** whether paragraphs count against the paragraph limit: the body's do, headers' and notes' do not */
+    private readonly paragraphsCount = true,
+  ) {}
 
   private add(n: number): void {
     const limit = this.limits.documentNodes;
@@ -59,7 +67,8 @@ class DocumentCount implements XmlHandler {
 
   open(local: string, attributes: XmlAttributes): undefined {
     this.add(1 + attributes.count());
-    if (local === 'p') checkLimit(this.limits, 'paragraphs', ++this.paragraphs);
+    if (local === 'p' && this.paragraphsCount)
+      checkLimit(this.limits, 'paragraphs', ++this.paragraphs);
     return undefined;
   }
 
@@ -73,8 +82,15 @@ class DocumentCount implements XmlHandler {
 
 /** The scan profile that enforces the document limits. */
 export function documentSizeCheck(limits: Limits): ScanProfile {
+  // headers, footers and notes, counted together against the same limits as the body
+  let items: DocumentCount | undefined;
   return {
     reads: documentReads,
-    handlerFor: (name) => (name === DOCUMENT_PART ? new DocumentCount(limits) : undefined),
+    handlerFor: (name) =>
+      name === DOCUMENT_PART
+        ? new DocumentCount(limits)
+        : isItemPart(name)
+          ? (items ??= new DocumentCount(limits, false))
+          : undefined,
   };
 }

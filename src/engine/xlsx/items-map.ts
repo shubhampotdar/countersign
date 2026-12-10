@@ -5,7 +5,10 @@
  * a key that is the same in every version mapped into the same layout, so
  * comparing versions is comparing keys.
  */
+import { escapeXml } from '../common/xml';
+import { XmlText } from '../common/xml-edit';
 import { colToLetters, parseRange, quoteSheetName, toA1 } from './a1';
+import { ruleSig } from './items-read';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
 import {
   axisMapFromOrigins,
@@ -135,18 +138,41 @@ function ruleKeys(kind: string, sheet: string, refs: string[]): string[] {
   });
 }
 
+const FORMULA_ELEMENTS = ['*:formula', '*:formula1', '*:formula2', '*:f'];
+
+/**
+ * A rule with its range and formulas moved into the target layout, as Excel
+ * moves them with their rows: its text says the moved formulas too.
+ */
+function movedRule(item: RangeItem, fromSheet: string, ref: string, layout: Layout): RangeItem {
+  const part = new XmlText(item.xml, FORMULA_ELEMENTS);
+  let text = item.text;
+  const splices = FORMULA_ELEMENTS.flatMap((name) => part.named(name)).flatMap((element) => {
+    const formula = part.textOf(element);
+    if (formula === null) return [];
+    const moved = transformFormula(formula, fromSheet, layout);
+    if (moved === formula) return [];
+    text = text.replace(formula, moved);
+    return [{ from: element.openEnd, to: element.closeStart, text: escapeXml(moved) }];
+  });
+  if (!splices.length) return { ...item, ref };
+  const xml = part.spliced(splices);
+  return { ...item, ref, xml, text, sig: ruleSig(xml, item.dxfs) };
+}
+
 function mapRules(
   kind: string,
   sheet: SheetModel,
   target: string,
   transform: SheetTransform,
+  layout: Layout,
   items: RangeItem[] | undefined,
   into: Map<string, MappedRule>,
 ): void {
   if (!items) return;
   const mapped = items.flatMap((item) => {
     const ref = mapRef(item.ref, transform);
-    return ref === null ? [] : [{ item, ref }];
+    return ref === null ? [] : [{ item: movedRule(item, sheet.name, ref, layout), ref }];
   });
   const keys = ruleKeys(
     kind,
@@ -209,8 +235,16 @@ export function mapItems(model: WorkbookModel, layout: Layout): MappedItems {
         from: { sheet: sheet.name, r, c },
       });
     }
-    mapRules('validation', sheet, target, transform, sheet.validations, out.validations);
-    mapRules('format', sheet, target, transform, sheet.conditionalFormats, out.conditionalFormats);
+    mapRules('validation', sheet, target, transform, layout, sheet.validations, out.validations);
+    mapRules(
+      'format',
+      sheet,
+      target,
+      transform,
+      layout,
+      sheet.conditionalFormats,
+      out.conditionalFormats,
+    );
   }
   return out;
 }

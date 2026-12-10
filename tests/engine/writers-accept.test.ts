@@ -156,3 +156,150 @@ describe.each(FILES)('%s', (name) => {
     );
   }, 240_000);
 });
+
+/** Row numbers of a range such as "A3:D10" after a row edit, as Excel moves them. */
+function movedRows(ref: string, edit: { kind: 'insertRow' | 'deleteRow'; row: number }) {
+  const [top, bottom] = [...ref.matchAll(/\d+/g)].map((m) => Number(m[0]));
+  const end = bottom ?? top;
+  const move = (n: number, last: boolean): number => {
+    if (edit.kind === 'insertRow') return n >= edit.row ? n + 1 : n;
+    return n > edit.row || (last && n === edit.row) ? n - 1 : n;
+  };
+  return [move(top, false), move(end, true)];
+}
+
+/** Relationship ids and their targets. */
+const targets = (rels: string): Map<string, string> =>
+  new Map(
+    [...rels.matchAll(/<Relationship\b[^>]*>/g)].map((m) => [
+      /Id="([^"]+)"/.exec(m[0])?.[1] ?? '',
+      /Target="([^"]+)"/.exec(m[0])?.[1] ?? '',
+    ]),
+  );
+
+/** The sheet each table part belongs to, by the workbook's and sheets' relationships. */
+async function tableSheets(zip: JSZip): Promise<Map<string, string>> {
+  const text = async (path: string) => (await zip.file(path)?.async('string')) ?? '';
+  const workbookRels = targets(await text('xl/_rels/workbook.xml.rels'));
+  const out = new Map<string, string>();
+  for (const m of (await text('xl/workbook.xml')).matchAll(/<sheet\b[^>]*>/g)) {
+    const sheetName = /name="([^"]+)"/.exec(m[0])?.[1] ?? '';
+    const target = workbookRels.get(/r:id="([^"]+)"/.exec(m[0])?.[1] ?? '') ?? '';
+    const file =
+      target
+        .replace(/^\/?(xl\/)?/, '')
+        .split('/')
+        .at(-1) ?? '';
+    for (const tableTarget of targets(await text(`xl/worksheets/_rels/${file}.rels`)).values())
+      if (/tables\//.test(tableTarget))
+        out.set(`xl/tables/${tableTarget.split('/').at(-1)}`, sheetName.replace(/&amp;/g, '&'));
+  }
+  return out;
+}
+
+/** Each sheet part's notes by cell, and the cells their boxes in the legacy drawing show. */
+async function notesAndBoxes(buffer: Buffer): Promise<Array<[string[], string[]]>> {
+  const zip = await JSZip.loadAsync(buffer);
+  const out: Array<[string[], string[]]> = [];
+  for (const rels of zip.file(/^xl\/worksheets\/_rels\/[^/]+\.rels$/)) {
+    const text = await rels.async('string');
+    const target = (type: RegExp) =>
+      [...text.matchAll(/<Relationship\b[^>]*>/g)]
+        .map((m) => m[0])
+        .find((rel) => type.test(rel))
+        ?.match(/Target="(?:\.\.\/)?([^"]+)"/)?.[1]
+        ?.replace(/^\/?(xl\/)?/, 'xl/');
+    const comments = target(/\/comments"/);
+    const vml = target(/\/vmlDrawing"/);
+    if (!comments || !vml) continue;
+    const refs = [
+      ...(await must(zip.file(comments), comments).async('string')).matchAll(
+        /<comment ref="([A-Z]+)(\d+)"/g,
+      ),
+    ].map((m) => `${m[2]}:${m[1]}`);
+    const boxes = [
+      ...(await must(zip.file(vml), vml).async('string')).matchAll(
+        /<v:shape\b[\s\S]*?<\/v:shape>/g,
+      ),
+    ]
+      .map((m) => m[0])
+      .filter((shape) => /ObjectType="Note"/.test(shape))
+      .map((shape) => {
+        const row = Number(/<x:Row>(\d+)/.exec(shape)?.[1]) + 1;
+        const col = Number(/<x:Column>(\d+)/.exec(shape)?.[1]);
+        let letters = '';
+        for (let n = col + 1; n > 0; n = Math.floor((n - 1) / 26))
+          letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters;
+        return `${row}:${letters}`;
+      });
+    out.push([refs.toSorted(), boxes.toSorted()]);
+  }
+  return out;
+}
+
+describe.each(FILES)('%s: a row edit keeps its parts, pointing at the right rows', (name) => {
+  const buf = readFileSync(join(DIR, name));
+
+  it.each([
+    ['insertRow', 2],
+    ['deleteRow', 2],
+    ['insertRow', 5],
+    ['deleteRow', 6],
+  ] as const)(
+    '%s at row %i, on every sheet',
+    async (kind, row) => {
+      const before = await parseXlsx(buf);
+      const tablesBefore = new Map<string, string>();
+      const zipBefore = await JSZip.loadAsync(buf);
+      for (const file of zipBefore.file(/^xl\/tables\/[^/]+\.xml$/))
+        tablesBefore.set(
+          file.name,
+          must(/<table\b[^>]*\bref="([^"]+)"/.exec(await file.async('string')), 'ref')[1],
+        );
+      const owners = await tableSheets(zipBefore);
+      for (const sheet of before.sheets) {
+        if (row > sheet.rowCount) continue;
+        const edit = { kind, sheet: sheet.name, row };
+        const out = await applyEditsDetailed(buf, [edit]);
+        if (out.writer === 'rebuild') {
+          // only what Excel itself would not do, or a table's header row cut
+          expect(out.reason).toMatch(/header row of the table|inside a pivot table|every row/);
+          continue;
+        }
+        const after = await parseXlsx(out.buffer);
+        // the items only moved with their rows: inserting changes none; deleting removes what was on the row
+        const diff = xlsxEngine.diff(before, after);
+        for (const list of [
+          'definedNames',
+          'cellNotes',
+          'dataValidations',
+          'conditionalFormats',
+        ] as const)
+          for (const change of diff[list] ?? [])
+            if (kind === 'insertRow') expect.fail(`${list}: ${JSON.stringify(change)}`);
+            else
+              expect(
+                change.change === 'removed' || `${change.after}`.includes('#REF!'),
+                JSON.stringify(change),
+              ).toBe(true);
+        // tables of the edited sheet follow their rows; the others stay
+        const zipAfter = await JSZip.loadAsync(out.buffer);
+        for (const [path, ref] of tablesBefore) {
+          const now = must(
+            /<table\b[^>]*\bref="([^"]+)"/.exec(
+              await must(zipAfter.file(path), path).async('string'),
+            ),
+            'ref',
+          )[1];
+          const onSheet = owners.get(path) === sheet.name;
+          const rows = [...now.matchAll(/\d+/g)].map((m) => Number(m[0]));
+          expect(rows).toEqual(
+            onSheet ? movedRows(ref, edit) : [...ref.matchAll(/\d+/g)].map((m) => Number(m[0])),
+          );
+        }
+        for (const [notes, boxes] of await notesAndBoxes(out.buffer)) expect(boxes).toEqual(notes);
+      }
+    },
+    120_000,
+  );
+});

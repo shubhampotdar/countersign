@@ -9,10 +9,40 @@ import { InvalidEditError } from '../common/errors';
 import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { must } from '../common/must';
 import { plural } from '../common/text';
-import type { DocOrigin } from './merge';
-import { bodyBlocks, loadDocx, type LoadedDocx } from './parse';
-import { missingDeclarations, namespacesInScope, withBody, writeNode, XmlOut } from './xml-out';
-import { childElements, firstRunProperties, rebuildChildren, serialize, textRun } from './word-xml';
+import { DOMParser } from '@xmldom/xmldom';
+import type JSZip from 'jszip';
+import type { Package } from '../common/archive';
+import { PartCarrier, relativeTarget } from './carry';
+import {
+  documentRelationships,
+  noteReferences,
+  notePartPaths,
+  notesById,
+  partRoot,
+  RELATIONSHIPS,
+  SPECIAL_NOTE,
+  type NoteChoice,
+  type NoteKind,
+} from './items';
+import type { DocItemPlan, DocOrigin } from './merge';
+import { DOCUMENT_PART } from './size-check';
+import { bodyBlocks, loadDocx, readDocument, type LoadedDocx } from './parse';
+import {
+  escapeAttribute,
+  missingDeclarations,
+  namespacesInScope,
+  withBody,
+  writeNode,
+  XmlOut,
+} from './xml-out';
+import {
+  childElements,
+  wordElement,
+  firstRunProperties,
+  rebuildChildren,
+  serialize,
+  textRun,
+} from './word-xml';
 import { oneAtATime } from '../common/one-at-a-time';
 
 /*
@@ -47,7 +77,14 @@ export async function writeMergedDocx(
   origins: DocOrigin[],
   sources: { main: Buffer; branch: Buffer; base: Buffer },
   limits: Limits,
+  items?: DocItemPlan,
 ): Promise<Buffer> {
+  const mainPackage = readDocument(sources.main, limits);
+  const zip = mainPackage.jszip();
+  // what blocks, headers and notes from the other versions point at, carried into Main's package
+  const carrier = new PartCarrier(zip, mainPackage, limits);
+  const packages: Partial<Record<DocOrigin['side'], Package>> = { main: mainPackage };
+  const notes = new NoteNumbers(items?.notes ?? []);
   // The blocks taken from the draft and the starting point, as XML bytes, and
   // then Main: each version is read only when a merged block comes from it, and
   // its tree let go before the next is read, so one is held at a time.
@@ -56,11 +93,14 @@ export async function writeMergedDocx(
   for (const side of ['branch', 'base'] as const) {
     if (!origins.some((origin) => origin.side === side)) continue;
     const version = await loadDocx(sources[side], limits);
+    packages[side] = version.verified;
     const elements = bodyBlocks(version.body);
     scopes.set(side, namespacesInScope(version.body));
     for (const [i, origin] of origins.entries()) {
       if (origin.side !== side) continue;
       const element = placed(version.doc, origin, elements);
+      carrier.carryElement(version.verified, DOCUMENT_PART, element, DOCUMENT_PART);
+      notes.renumber(i, side, element);
       const xml = new XmlOut();
       writeNode(element, xml);
       const bytes = Buffer.concat(xml.take());
@@ -69,7 +109,7 @@ export async function writeMergedDocx(
       taken.set(i, { side, head: bytes.subarray(0, name), rest: bytes.subarray(name) });
     }
   }
-  const out = await loadDocx(sources.main, limits);
+  const out = await loadDocx(mainPackage, limits);
   const mainScope = namespacesInScope(out.body);
   const declarations = new Map(
     [...scopes].map(([side, scope]) => [side, Buffer.from(missingDeclarations(scope, mainScope))]),
@@ -85,7 +125,11 @@ export async function writeMergedDocx(
           must(declarations.get(block.side), 'its scope'),
           block.rest,
         ]);
-      else writeNode(placed(out.doc, origin, mainElements), content);
+      else {
+        const element = placed(out.doc, origin, mainElements);
+        notes.renumber(i, 'main', element);
+        writeNode(element, content);
+      }
     }
   };
   // Main's blocks give way to the merged ones, which go before the section properties
@@ -97,8 +141,172 @@ export async function writeMergedDocx(
     writeNode(child, content);
   }
   if (!sectionProperties) writeBlocks();
-  out.zip.file('word/document.xml', withBody(out.doc, out.body, content.take()));
-  return out.verified.write(out.zip);
+  let document = withBody(out.doc, out.body, content.take());
+  if (items) {
+    const versionOf = (side: DocOrigin['side']): Package =>
+      (packages[side] ??= readDocument(sources[side], limits));
+    if (items.headersFootersChanged)
+      document = Buffer.from(
+        withHeadersFooters(document.toString('utf8'), items.headersFooters, carrier, versionOf),
+      );
+    if (notes.active) writeNoteParts(zip, notes.entries, carrier, versionOf, limits);
+  }
+  carrier.flush();
+  zip.file(DOCUMENT_PART, document);
+  return mainPackage.write(zip);
+}
+
+/**
+ * New ids for the references to notes, as blocks are written, and the note
+ * each must point at. Only once a merged note comes from another version
+ * than Main's: otherwise Main's notes part and ids stand.
+ */
+class NoteNumbers {
+  readonly active: boolean;
+  private readonly next: Record<NoteKind, number> = { footnote: 1, endnote: 1 };
+  readonly entries: Array<{ kind: NoteKind; id: string; side: DocOrigin['side']; source: string }> =
+    [];
+
+  constructor(private readonly plan: NoteChoice[][]) {
+    this.active = plan.some((notes) => notes.some((note) => note.side !== 'main'));
+  }
+
+  renumber(block: number, side: DocOrigin['side'], element: Element): void {
+    if (!this.active) return;
+    const choices = this.plan[block] ?? [];
+    let live = 0;
+    for (const reference of noteReferences(element)) {
+      const own = reference.element.getAttribute('w:id') ?? '';
+      const choice = reference.live ? choices[live++] : undefined;
+      const source =
+        choice && choice.kind === reference.kind ? choice : { side, kind: reference.kind, id: own };
+      const id = String(this.next[reference.kind]++);
+      reference.element.setAttribute('w:id', id);
+      this.entries.push({ kind: reference.kind, id, side: source.side, source: source.id });
+    }
+  }
+}
+
+const NOTE_ROOT: Record<NoteKind, string> = { footnote: 'w:footnotes', endnote: 'w:endnotes' };
+const NOTE_ELEMENT: Record<NoteKind, string> = { footnote: 'w:footnote', endnote: 'w:endnote' };
+const NOTE_TYPES: Record<NoteKind, [string, string]> = {
+  footnote: [
+    `${RELATIONSHIPS}/footnotes`,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml',
+  ],
+  endnote: [
+    `${RELATIONSHIPS}/endnotes`,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml',
+  ],
+};
+const WORD_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+/** Main's notes parts, holding Word's separators and the notes the written references point at. */
+function writeNoteParts(
+  zip: JSZip,
+  entries: NoteNumbers['entries'],
+  carrier: PartCarrier,
+  versionOf: (side: DocOrigin['side']) => Package,
+  limits: Limits,
+): void {
+  const main = versionOf('main');
+  const mainPaths = notePartPaths(documentRelationships(main, limits));
+  const sources = new Map<string, { path?: string; root?: Element; notes: Map<string, Element> }>();
+  const sourceOf = (side: DocOrigin['side'], kind: NoteKind) => {
+    const key = `${side}:${kind}`;
+    let found = sources.get(key);
+    if (!found) {
+      const pkg = versionOf(side);
+      const path = notePartPaths(documentRelationships(pkg, limits))[kind];
+      const root = path ? partRoot(pkg, path) : undefined;
+      found = { path, root, notes: notesById(root) };
+      sources.set(key, found);
+    }
+    return found;
+  };
+  for (const kind of ['footnote', 'endnote'] as const) {
+    const wanted = entries.filter((entry) => entry.kind === kind);
+    if (!wanted.length) continue;
+    const path = mainPaths[kind] ?? `word/${kind}s.xml`;
+    const root =
+      (mainPaths[kind] ? partRoot(main, path) : undefined) ??
+      new DOMParser().parseFromString(
+        `<${NOTE_ROOT[kind]} xmlns:w="${WORD_NAMESPACE}" xmlns:r="${RELATIONSHIPS}"/>`,
+        'text/xml',
+      ).documentElement;
+    if (!root) continue;
+    const doc = must(root.ownerDocument, 'a root is in its document');
+    // Word's separators stay; the notes are the ones the references now point at
+    for (const child of childElements(root))
+      if (!SPECIAL_NOTE.test(child.getAttribute('w:type') ?? '')) root.removeChild(child);
+    const scope = namespacesInScope(root);
+    for (const entry of wanted) {
+      const source = sourceOf(entry.side, kind);
+      const note = source.notes.get(entry.source);
+      let copy: Element;
+      if (note && source.path) {
+        copy = doc.importNode(note, true) as Element;
+        if (source.root)
+          for (const [name, value] of namespacesInScope(source.root))
+            if (scope.get(name) !== value) copy.setAttribute(name, value);
+        carrier.carryElement(versionOf(entry.side), source.path, copy, path);
+      } else {
+        copy = doc.createElement(NOTE_ELEMENT[kind]);
+        copy.appendChild(wordElement(doc, 'p'));
+      }
+      copy.setAttribute('w:id', entry.id);
+      root.appendChild(copy);
+    }
+    zip.file(path, serialize(doc));
+    if (!mainPaths[kind]) {
+      const [type, content] = NOTE_TYPES[kind];
+      carrier.addRelationship(DOCUMENT_PART, type, relativeTarget('word', path), false);
+      carrier.addContentType(undefined, path, path, content);
+    }
+  }
+}
+
+const SECTION = /<w:sectPr\b[^>]*?(?:\/>|>[\s\S]*?<\/w:sectPr>)/g;
+const PART_REFERENCE = /<w:(?:header|footer)Reference\b[^>]*\/>/g;
+
+/**
+ * The document with each section's header and footer references as merged:
+ * the section's own references give way to the merged ones, each naming
+ * the version's part (carried into Main's package when it is not Main's).
+ */
+function withHeadersFooters(
+  xml: string,
+  plan: DocItemPlan['headersFooters'],
+  carrier: PartCarrier,
+  versionOf: (side: DocOrigin['side']) => Package,
+): string {
+  const sections = new Set(plan.map((item) => item.section));
+  let n = 0;
+  return xml.replace(SECTION, (properties) => {
+    n++;
+    if (!sections.has(n) && !plan.length) return properties;
+    const references = plan
+      .filter((item) => item.section === n)
+      .flatMap((item) => {
+        const id =
+          item.side === 'main'
+            ? item.rel
+            : carrier.carry(versionOf(item.side), DOCUMENT_PART, item.rel, DOCUMENT_PART);
+        if (id === undefined) return [];
+        const element = item.kind === 'header' ? 'w:headerReference' : 'w:footerReference';
+        return [
+          `<${element} w:type="${escapeAttribute(item.type)}" r:id="${escapeAttribute(id)}"/>`,
+        ];
+      })
+      .join('');
+    const open = /^<w:sectPr\b[^>]*?(\/?)>/.exec(properties);
+    if (!open) return properties;
+    const rest = open[1]
+      ? '</w:sectPr>'
+      : properties.slice(open[0].length).replace(PART_REFERENCE, '');
+    const start = open[1] ? `${open[0].slice(0, -2)}>` : open[0];
+    return `${start}${references}${rest}`;
+  });
 }
 
 type OtherSide = 'branch' | 'base';

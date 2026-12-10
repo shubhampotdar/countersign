@@ -10,6 +10,7 @@ import type { MergeConflict, SelfCheckResult } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
 import { sideLayout, signature, type SideLayout } from './merge';
 import type { DocModel } from './parse';
+import { keyedNotes, noteLabel } from './items';
 
 /** Messages quote at most this many characters of a paragraph. */
 const QUOTE_LENGTH = 70;
@@ -267,9 +268,77 @@ export function selfCheckDocx(
     mergedTexts,
     residue,
   );
+  const items = checkDocItems(base, main, draft, merged);
+  residue.push(...items.residue);
   return {
     ok: residue.length === 0,
-    confirmed: { fromMain, fromDraft, decisions: decisions.count },
+    confirmed: {
+      fromMain: fromMain + items.fromMain,
+      fromDraft: fromDraft + items.fromDraft,
+      decisions: decisions.count,
+    },
     residue: [...new Set(residue)],
   };
+}
+
+/** Each version's headers, footers and notes, by key, the notes keyed by the written paragraph holding them. */
+function docItemTexts(
+  version: DocModel,
+  written: DocModel,
+): Map<string, { label: string; text: string }> {
+  const out = new Map<string, { label: string; text: string }>();
+  for (const item of version.headersFooters ?? [])
+    out.set(item.key, {
+      label: `the ${item.label.charAt(0).toLowerCase()}${item.label.slice(1)}`,
+      text: item.text,
+    });
+  if (!version.notes?.length) return out;
+  const map = new Map<number, number>();
+  if (version !== written)
+    for (const pair of alignBlocks(version, written))
+      if (pair.a !== null && pair.b !== null) map.set(pair.a, pair.b);
+  const notes = keyedNotes(
+    version.notes,
+    (block) => (version === written ? block : map.get(block)),
+    'gone',
+  );
+  for (const [key, note] of notes) {
+    // a note whose paragraph is not in the written file goes with the paragraph, which the check above holds
+    if (!note.mapped) continue;
+    const ordinal = Number(key.split(':').at(-1));
+    out.set(key, {
+      label: `the ${noteLabel(note.kind, note.at, ordinal).toLowerCase()}`,
+      text: note.text,
+    });
+  }
+  return out;
+}
+
+/** Headers, footers and notes, each held to the three-way rule on its own. */
+function checkDocItems(base: DocModel, main: DocModel, draft: DocModel, written: DocModel) {
+  const [b, m, d, w] = [base, main, draft, written].map((version) =>
+    docItemTexts(version, written),
+  );
+  const result = { residue: [] as string[], fromMain: 0, fromDraft: 0 };
+  const keys = new Set([...b.keys(), ...m.keys(), ...d.keys(), ...w.keys()]);
+  for (const key of keys) {
+    const [was, ours, theirs, is] = [b, m, d, w].map((list) => list.get(key)?.text);
+    const label = (w.get(key) ?? d.get(key) ?? m.get(key) ?? b.get(key))?.label ?? key;
+    if (ours === theirs) {
+      if (is !== ours)
+        result.residue.push(
+          `${label.charAt(0).toUpperCase()}${label.slice(1)} in the merged file differs from both versions.`,
+        );
+    } else if (ours === was) {
+      if (is === theirs) result.fromDraft++;
+      else result.residue.push(`The draft’s change to ${label} did not arrive in the merged file.`);
+    } else if (theirs === was) {
+      if (is === ours) result.fromMain++;
+      else result.residue.push(`Main’s change to ${label} did not arrive in the merged file.`);
+    } else if (is !== ours && is !== theirs && is !== was)
+      result.residue.push(
+        `${label.charAt(0).toUpperCase()}${label.slice(1)} in the merged file is neither version’s nor the starting point’s.`,
+      );
+  }
+  return result;
 }

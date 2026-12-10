@@ -14,6 +14,8 @@ import { AlignBudget, alignSequences, sortedBagSimilarity, type AlignPair } from
 import { must } from '../common/must';
 import { plural } from '../common/text';
 import type { DocBlock, DocModel } from './parse';
+import type { DocumentItemChanges } from '../items';
+import { diffDocItems, summarizeDocItems } from './items';
 
 export interface Segment {
   op: 'eq' | 'ins' | 'del';
@@ -40,7 +42,9 @@ export interface BlockDiff {
   move?: { to?: number; from?: number; edited: boolean };
 }
 
-export interface DocDiff {
+const NO_CHANGES = 'No changes';
+
+export interface DocDiff extends Partial<DocumentItemChanges> {
   blocks: BlockDiff[];
   counts: {
     modified: number;
@@ -743,6 +747,19 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
   });
   detectMoves(blocks, a, b, bags, counts, work);
   const diff: DocDiff = { blocks, counts, summary: summarizeDoc(counts) };
+  if (a.headersFooters || b.headersFooters || a.notes || b.notes) {
+    const map = new Map<number, number>();
+    for (const block of blocks) {
+      if (block.oldIndex === null) continue;
+      const to = block.newIndex ?? block.move?.to;
+      if (to !== undefined && to !== null) map.set(block.oldIndex, to);
+    }
+    const items = diffDocItems(a, b, (block) => map.get(block));
+    diff.headersFooters = items.headersFooters;
+    diff.notes = items.notes;
+    const said = summarizeDocItems(items);
+    if (said) diff.summary = diff.summary === NO_CHANGES ? said : `${diff.summary}; ${said}`;
+  }
   // what the reader could not represent in either version comes first
   const notices = [...new Set([...(a.notices ?? []), ...(b.notices ?? []), ...work.notices()])];
   if (notices.length) diff.notices = notices;
@@ -756,6 +773,6 @@ function summarizeDoc(counts: DocCounts): string {
   if (counts.inserted) parts.push(`${counts.inserted} added`);
   if (counts.deleted) parts.push(`${counts.deleted} removed`);
   if (counts.moved) parts.push(`${counts.moved} moved`);
-  if (!parts.length) return 'No changes';
+  if (!parts.length) return NO_CHANGES;
   return `${parts.join(', ')} (+${counts.wordsAdded} / −${counts.wordsRemoved} words)`;
 }

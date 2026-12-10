@@ -224,16 +224,28 @@ There are three ways the merged workbook becomes bytes, tried in this order:
    data is regenerated with each cell keeping its original style, and every other address in the
    sheet (merged ranges, conditional formats, data validation, hyperlinks, the autofilter, drawing
    anchors), chart series that point at it, and defined names are shifted the way Excel would shift
-   them. Formatting that the draft changed is carried by copying the draft's cell styles into Main's
+   them. So are the parts the sheet owns ([`shift-parts.ts`](../src/engine/xlsx/shift-parts.ts)):
+   its Excel tables and their filters, notes and threaded comments with the VML boxes that show
+   notes, extended (x14) conditional formats, data validation and sparklines, the anchors of embedded
+   objects and form controls, the pivot tables placed on it, and the source range of every pivot
+   cache it feeds, which is also marked to refresh when Excel opens the file. A rule, note or
+   sparkline whose cells were all deleted goes with them, and the lists that held it keep true counts. Formatting that the draft changed is carried by copying the draft's cell styles into Main's
    style table ([`styles.ts`](../src/engine/xlsx/styles.ts)). The calculation chain is dropped and
    the workbook is marked to recalculate fully when Excel opens it.
 3. **Rebuild** ([`rebuild.ts`](../src/engine/xlsx/rebuild.ts)). When the patch writer declines (sheets
-   added, removed, renamed or reordered; columns inserted or deleted; rows moved on a sheet with Excel
-   tables, comments, sparklines, embedded objects, form controls, extended conditional formats or
-   data validation, or one that feeds a pivot table), the workbook is rebuilt with ExcelJS on top of
+   added, removed, renamed or reordered; columns inserted or deleted; a row edit that deletes an Excel
+   table's header row or every row of a table or of a pivot table's source, or that falls inside a
+   pivot table's output), the workbook is rebuilt with ExcelJS on top of
    Main's file. This keeps cells, formulas, styles, widths and heights, but can lose charts, pivot
    tables and other parts ExcelJS does not round-trip. The change request page says so before
    anyone merges.
+
+After either writer, one pass ([`items-write.ts`](../src/engine/xlsx/items-write.ts)) reads the
+written file's defined names, notes, data validation, conditional formats and hidden sheets back and
+rewrites only those that differ from the merge: the patch writer's output keeps Main's bytes wherever
+Main's items stand (the pass is skipped when Main's items, moved into the merged layout, are the
+merge's), and the rebuild writer's is put right. A note added to a sheet without notes gets a comments
+part, its drawing and their relationships.
 
 To see the patch writer, merge `/cr/3` on _120 Harbor Way_ (approve as Elena and as Sarah, then
 merge): Main has changed the interest rate and removed a tenant since the draft inserted a row, so
@@ -249,7 +261,12 @@ Before Main moves, the merged bytes are parsed again and compared with both side
   Main and the merged file must be one of the draft's changes;
 - the same the other way round for Main's changes;
 - cells, rows and sheets decided by a person in a conflict are exempt, and are listed as decisions;
-- formatting is checked the same way: each side's formatting changes must arrive.
+- formatting is checked the same way: each side's formatting changes must arrive;
+- every defined name, note, data validation rule, conditional format and sheet's visibility, moved
+  into the merged file's layout, and in documents every header, footer and note, is held to the
+  three-way rule on its own: the merged file has the value both versions agree on, or the one side's
+  change, or (where both changed it) one of the three values
+  ([`items-check.ts`](../src/engine/xlsx/items-check.ts)).
 
 Anything left over is _residue_: something the merge or the writer lost or invented. A merge with
 residue is refused, Main does not move, and the attempt is kept in the merge record with the residue
@@ -272,7 +289,18 @@ blocks: paragraphs and tables, each with its visible text, its style, whether it
 at what level) or numbered, and simple run formatting. Word splits a paragraph into runs
 unpredictably on every save, so the diff never compares XML or runs, only the text. Text inside
 tracked deletions is skipped, so a document with pending tracked changes is read as if they were
-accepted.
+accepted; the model counts them (`DocModel.tracked`: insertions, deletions, authors) and says so in a
+notice.
+
+Headers and footers are read through each section's references (`w:headerReference`,
+`w:footerReference`) and keyed by section and type, for example `header:2:first`. Footnotes and
+endnotes are read through the references in each paragraph, so each note belongs to the paragraph
+that holds it ([`docx/items.ts`](../src/engine/docx/items.ts)). A diff lists their changes apart
+from the paragraphs (`headersFooters`, `notes`), a note keyed by its paragraph as the paragraphs
+were aligned and its place among that paragraph's notes. A merge takes each one from the version the
+three-way rule gives; the writer points each section at the chosen header and footer parts, rebuilds
+Main's notes parts from the chosen notes, and carries every relationship (pictures, links, headers)
+of XML taken from another version into Main's package ([`docx/carry.ts`](../src/engine/docx/carry.ts)).
 
 ### Aligning paragraphs
 
@@ -338,8 +366,9 @@ after accepting and after rejecting all revisions; it has not been opened in Wor
 - **Thresholds are tuned on the demo data.** They work for the seeded models and the unit tests,
   which cover each kind of change, not for a corpus of real models.
 - **Recalculated values are HyperFormula's.** See [limitations](limitations.md).
-- **What is not compared:** charts, pivot tables, defined names, data validation, conditional formats
-  and cell comments in workbooks; headers, footers, footnotes, comments and images in documents.
+- **What is not compared:** charts, pivot tables and threaded comments in workbooks; comments, text
+  boxes and images in documents. Extended (x14) validation and conditional formats are compared but
+  not written when they change.
 - **Merges are cell by cell and paragraph by paragraph.** Interacting edits in different cells merge
   silently (with a notice); edits to different words of one paragraph conflict.
 - **Tracing stops** at `INDIRECT`, `OFFSET`, whole-column references, external links and defined

@@ -43,22 +43,44 @@ built on it, means complying with the GPL or buying that licence.
 ## What is compared
 
 Workbooks: cell values, formulas, number formats, a fingerprint of each cell's visual style (font,
-fill, border, alignment), rows, columns and sheets. Charts, pivot tables, defined names, data
-validation, conditional formats and cell comments are not compared. Charts and other parts are kept
+fill, border, alignment), rows, columns and sheets; and, each as its own kind, defined names, cell
+notes, data validation, conditional formats, sheet order and which sheets are hidden. Each of these is
+merged three ways on its own (both sides changing one differently is a conflict on it), written by
+either writer, and held to the three-way rule by the self-check. Extended (x14) data validation and
+conditional formats, which Excel keeps in a sheet's extension list, are compared but kept as the
+writer leaves them: a change to one is named in a notice, not written. A note is its text: who wrote
+it, its formatting and the size of its box are not compared, and a note added by a merge gets a box of
+Excel's default size. Threaded comments are not compared. Charts and pivot tables are not compared.
+Charts and other parts are kept
 when a merge is written by patching Main's file; they can be lost when the patch writer cannot be used
 and the file is rebuilt with ExcelJS: when sheets are added, removed, renamed or reordered, when
-columns are inserted or deleted, or when rows move on a sheet that has Excel tables, cell comments,
-sparklines, embedded objects, form controls, extended conditional formats or data validation, or that
-feeds a pivot table (`UNSHIFTED_FEATURES` in `src/engine/xlsx/patch.ts`). The change request
-page warns before merging when a rebuild will be used.
+columns are inserted or deleted, or when a row edit does what Excel itself would not: deletes the
+header row of an Excel table or every row it or a pivot table's source has, or inserts or deletes
+rows inside a pivot table's output. Rows inserted or deleted elsewhere are patched, and a sheet's
+parts move with them: Excel tables and their filters, notes and threaded comments and the boxes that
+show them, extended conditional formats and data validation, sparklines, the anchors of embedded
+objects and form controls, and the source range of a pivot cache fed by the sheet (marked to refresh
+when Excel opens the file). All 19 real workbooks in the tests take a row insert and a row delete on
+the patch writer.
+
+Column inserts and deletes stay on the rebuild writer in 1.0, whatever the sheet holds: the patch
+writer shifts rows only. On a workbook with charts, tables, threaded comments or extended rules, a
+merge that moves columns can lose them, and the change request page says which before anyone merges.
 
 Documents: the visible text of each paragraph and table in the body, paragraph styles and simple run
-formatting (bold, italic, underline). The engine does not represent, so neither compares nor merges:
-the text of footnotes, endnotes, comments, headers and footers; text boxes and shapes; images,
-charts and embedded files; field codes (a field's last displayed result is read as text, and is not
-updated); numbering as displayed (a list item's number); section and page properties. A merge or a
-redline keeps all of these as Main has them. Tracked changes already in an uploaded document are read
-as if accepted, and who made them is not shown; a redline keeps them, with their authors.
+formatting (bold, italic, underline); and, each as its own kind, the text of headers, footers,
+footnotes and endnotes. A header or footer is keyed by its section, counted in order, and its type
+(default, first page, even pages): inserting a section before others makes the later ones read as
+changed. A note goes with the paragraph holding its reference, and is merged three ways with it; a
+merge takes a whole header, footer or note from one version, never words from two. Pictures and links
+in a paragraph, header or note taken from the draft are carried into Main's file with the parts they
+point at. The engine does not represent, so neither compares nor merges: comments; text boxes and
+shapes; images, charts and embedded files as such; field codes (a field's last displayed result is read
+as text, and is not updated); numbering as displayed (a list item's number); section and page
+properties other than headers and footers. A merge or a redline keeps all of these as Main has them.
+Tracked changes already in an uploaded document are read as if accepted; how many there are and who
+made them is said in a notice on the version, and a paragraph written unchanged keeps them as tracked
+changes. A redline keeps them, with their authors.
 
 Only `.xlsx`, `.xlsm` and `.docx` are accepted. Macros in an `.xlsm` are not compared; every writer keeps them byte for
 byte ([`tests/engine/macros.test.ts`](../tests/engine/macros.test.ts)). Old binary files (`.xls`, `.doc`), binary workbooks (`.xlsb`)

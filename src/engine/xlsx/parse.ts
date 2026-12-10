@@ -19,7 +19,7 @@ import {
 import { addItems } from './items-read';
 import { formatValue } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
-import { partInventory } from './parts';
+import { inventory } from './parts';
 
 /** Packages read with the workbook profile, the only ones ExcelJS may be given. */
 const workbookPackages = new WeakSet<Package>();
@@ -177,7 +177,7 @@ export async function modelOf(pkg: Package, limits: Limits): Promise<WorkbookMod
   const text = new TextCount(limits);
   const model = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits, text);
   addItems(model, pkg, limits, text);
-  model.parts = partInventory(pkg.names);
+  model.parts = inventory(pkg, limits);
   return model;
 }
 

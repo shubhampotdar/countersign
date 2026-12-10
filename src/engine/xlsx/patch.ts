@@ -21,7 +21,7 @@ import type JSZip from 'jszip';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
-import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
+import { XmlText, type Splice } from '../common/xml-edit';
 import { toA1 } from './a1';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
 import {
@@ -70,6 +70,15 @@ import {
   type WorkbookModel,
 } from './types';
 import { valuesEqual } from './values';
+import {
+  extensionSplices,
+  objectAnchorSplices,
+  shiftComments,
+  shiftLegacyDrawing,
+  shiftPivotCache,
+  shiftPivotTable,
+  shiftTable,
+} from './shift-parts';
 
 export interface PatchResult {
   ok: true;
@@ -96,28 +105,6 @@ export interface PatchInput {
   plan: MergePlan;
   limits: Limits;
 }
-
-/**
- * Worksheet features whose stored addresses this writer does not shift: a
- * sheet whose rows moved and that has one of them is left to the rebuild.
- */
-const UNSHIFTED_FEATURES: Array<[element: string, what: string]> = [
-  ['*:tableParts', 'Excel tables'],
-  ['*:legacyDrawing', 'cell comments'],
-  ['*:sparklineGroups', 'sparklines'],
-  ['*:oleObjects', 'embedded objects'],
-  ['*:controls', 'form controls'],
-];
-
-/**
- * Elements this writer shifts only in the main namespace, unprefixed: in an
- * extension (`x14:conditionalFormatting`...) their addresses are elsewhere.
- */
-const EXTENDED_FEATURES: Array<[element: string, what: string]> = [
-  ['*:conditionalFormatting', 'extended conditional formats'],
-  ['*:dataValidations', 'extended data validation'],
-  ['*:dataValidation', 'extended data validation'],
-];
 
 const PIVOT_CACHE_PART = /pivotCacheDefinition\d*\.xml$/;
 const CHART_PART = /^xl\/charts\/chart\d*\.xml$/;
@@ -522,11 +509,13 @@ async function dropCalcChain(pkg: XlsxPackage, maxDepth: number): Promise<string
 function rowTransforms(plan: MergePlan, mainModel: WorkbookModel): Map<string, SheetTransform> {
   const transforms = new Map<string, SheetTransform>();
   for (const planSheet of plan.sheets) {
-    if (isIdentityAxis(planSheet.rows, 'main')) continue;
     const mainSheet = must(
       mainModel.sheets.find((sheet) => sheet.name === planSheet.mainName),
       `Main's model has the sheet “${planSheet.mainName}”`,
     );
+    // rows deleted at the end move nothing, but what pointed at them must shrink or go
+    if (isIdentityAxis(planSheet.rows, 'main') && planSheet.rows.length >= mainSheet.rowCount)
+      continue;
     const lastMainRow = planSheet.rows.reduce(
       (last, origin) => Math.max(last, origin.main ?? 0),
       0,
@@ -541,31 +530,48 @@ function rowTransforms(plan: MergePlan, mainModel: WorkbookModel): Map<string, S
   return transforms;
 }
 
-/** The first reason a sheet whose rows moved cannot be patched, if there is one. */
-async function restructureRefusal(
-  pkg: XlsxPackage,
-  planSheet: PlanSheet,
+const TABLE = /\/table$/;
+const COMMENTS = /\/(comments|threadedComment)$/;
+const LEGACY_DRAWING = /\/vmlDrawing$/;
+const PIVOT_TABLE = /\/pivotTable$/;
+
+/**
+ * Move what a restructured sheet's own parts store about its rows: its
+ * tables, notes and threaded comments, the legacy drawing that shows notes
+ * and controls, and the pivot tables placed on it. Returns the parts
+ * touched, or why one cannot be moved.
+ */
+async function shiftSheetParts(
+  zip: JSZip,
   sheetPath: string,
+  sheet: string,
+  rows: AxisMap,
+  shiftRefs: ShiftRefs,
   maxDepth: number,
-): Promise<PatchRefusal | null> {
-  const names = [...UNSHIFTED_FEATURES, ...EXTENDED_FEATURES].map(([name]) => name);
-  const sheet = new XmlText(await partText(pkg.zip, sheetPath), names, maxDepth);
-  for (const [name, what] of UNSHIFTED_FEATURES)
-    if (sheet.named(name).length)
-      return refuse(`rows moved on “${planSheet.name}”, which has ${what}`);
-  for (const [name, what] of EXTENDED_FEATURES)
-    if (sheet.named(name).some((element: XmlElement) => element.name.includes(':')))
-      return refuse(`rows moved on “${planSheet.name}”, which has ${what}`);
-  const sheetName = planSheet.name.toLowerCase();
-  for (const path of Object.keys(pkg.zip.files)) {
-    if (!PIVOT_CACHE_PART.test(path)) continue;
-    const pivotCache = new XmlText(await partText(pkg.zip, path), ['*:worksheetSource'], maxDepth);
-    const fedBySheet = pivotCache
-      .named('*:worksheetSource')
-      .some((source) => pivotCache.attribute(source, 'sheet')?.toLowerCase() === sheetName);
-    if (fedBySheet) return refuse(`rows moved on “${planSheet.name}”, which feeds a pivot table`);
+): Promise<{ touched: string[] } | { refusal: string }> {
+  const touched: string[] = [];
+  for (const rel of await readRels(zip, sheetPath, maxDepth)) {
+    if (rel.mode === 'External' || !rel.type) continue;
+    const path = resolveTarget(folderOf(sheetPath), rel.target);
+    const text = await zip.file(path)?.async('string');
+    if (text === undefined) continue;
+    let shifted: string;
+    if (TABLE.test(rel.type)) {
+      const table = shiftTable(text, sheet, rows, shiftRefs, maxDepth);
+      if ('refusal' in table) return table;
+      shifted = table.xml;
+    } else if (PIVOT_TABLE.test(rel.type)) {
+      const pivot = shiftPivotTable(text, sheet, rows, shiftRefs, maxDepth);
+      if ('refusal' in pivot) return pivot;
+      shifted = pivot.xml;
+    } else if (COMMENTS.test(rel.type)) shifted = shiftComments(text, sheet, shiftRefs, maxDepth);
+    else if (LEGACY_DRAWING.test(rel.type)) shifted = shiftLegacyDrawing(text, rows);
+    else continue;
+    if (shifted === text) continue;
+    zip.file(path, shifted);
+    touched.push(path);
   }
-  return null;
+  return { touched };
 }
 
 /** Shift the anchors in the drawings of a restructured sheet; returns the parts touched. */
@@ -613,21 +619,10 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       `Main's package has the sheet “${planSheet.mainName}”`,
     );
 
-  // refuse structural patches on sheets with features we do not shift
-  for (const planSheet of plan.sheets) {
-    if (!transforms.has(planSheet.name.toLowerCase())) continue;
-    const sheetRefusal = await restructureRefusal(
-      pkg,
-      planSheet,
-      sheetPathOf(planSheet),
-      input.limits.depth,
-    );
-    if (sheetRefusal) return sheetRefusal;
-  }
-
   for (const planSheet of plan.sheets) {
     const path = sheetPathOf(planSheet);
-    const worksheet = new WorksheetText(await partText(zip, path), input.limits.depth);
+    const sheetXml = await partText(zip, path);
+    const worksheet = new WorksheetText(sheetXml, input.limits.depth);
     if (!worksheet.child('sheetData'))
       return refuse(`could not read the cells of “${planSheet.name}”`);
     const rows = worksheet.rows();
@@ -670,12 +665,20 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       const shifted = sheetRangeSplices(worksheet, planSheet.name, shiftRefs);
       if (!shifted) return refuse(`a formula on “${planSheet.name}” is stored in an unusual form`);
       splices.push(...shifted);
+      // extended conditional formats and data validation, sparklines; embedded objects and controls
+      const extended = extensionSplices(sheetXml, planSheet.name, shiftRefs, input.limits.depth);
+      if (!extended)
+        return refuse(`an extended rule on “${planSheet.name}” is stored in an unusual form`);
+      splices.push(
+        ...extended,
+        ...objectAnchorSplices(sheetXml, transform.rows, input.limits.depth),
+      );
     }
     const dimension = worksheet.dimensionSplice(sheet.result);
     if (dimension) splices.push(dimension);
     zip.file(path, worksheet.part.spliced(splices));
     touched.push(path);
-    if (transform)
+    if (transform) {
       touched.push(
         ...(await shiftDrawings(
           zip,
@@ -685,6 +688,30 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
           input.limits.depth,
         )),
       );
+      const parts = await shiftSheetParts(
+        zip,
+        path,
+        planSheet.name,
+        transform.rows,
+        shiftRefs,
+        input.limits.depth,
+      );
+      if ('refusal' in parts) return refuse(parts.refusal);
+      touched.push(...parts.touched);
+    }
+  }
+
+  // the pivot caches the moved sheets feed
+  for (const path of Object.keys(zip.files)) {
+    if (!PIVOT_CACHE_PART.test(path)) continue;
+    for (const name of restructured) {
+      const cacheXml = await partText(zip, path);
+      const shifted = shiftPivotCache(cacheXml, name, shiftRefs, input.limits.depth);
+      if ('refusal' in shifted) return refuse(shifted.refusal);
+      if (shifted.xml === cacheXml) continue;
+      zip.file(path, shifted.xml);
+      touched.push(path);
+    }
   }
 
   if (draftStyles.importer?.changed) {

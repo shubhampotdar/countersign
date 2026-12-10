@@ -16,6 +16,7 @@ import { ConflictLog, typedText } from '../common/conflicts';
 import type { ConflictVersion, MergeConflict, Resolutions } from '../types';
 import { alignBlocks, DocWork, normText, sectionLabels, wordSegments } from './diff';
 import type { DocBlock, DocModel } from './parse';
+import { mergeHeadersFooters, mergeNotes, type DocPartItem, type NoteChoice } from './items';
 
 export interface DocOrigin {
   side: 'main' | 'branch' | 'base';
@@ -26,6 +27,8 @@ export interface DocOrigin {
 
 export interface DocMergeResult {
   origins: DocOrigin[];
+  /** where the merged headers, footers and notes come from, for the writer */
+  items: DocItemPlan;
   model: DocModel;
   conflicts: MergeConflict[];
   unresolved: MergeConflict[];
@@ -38,6 +41,91 @@ export interface DocMergeResult {
 }
 
 type Side = 'main' | 'branch';
+
+/** Where each merged header, footer and note comes from. */
+export interface DocItemPlan {
+  headersFooters: Array<DocPartItem & { side: 'main' | 'branch' | 'base' }>;
+  /** whether the merged headers and footers are not Main's own */
+  headersFootersChanged: boolean;
+  /** for each merged block, the notes its references a reader sees point at, in order */
+  notes: NoteChoice[][];
+}
+
+/** How many notes each block of a version holds. */
+function counts(model: DocModel): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const note of model.notes ?? []) out.set(note.block, (out.get(note.block) ?? 0) + 1);
+  return out;
+}
+
+interface MergedBlock {
+  side: DocOrigin['side'];
+  index: number;
+  none: boolean;
+  counterparts: { base?: number; main?: number; branch?: number };
+}
+
+/** Headers, footers and notes merged three ways, each merged block's notes with it. */
+function mergeItems(
+  base: DocModel,
+  main: DocModel,
+  branch: DocModel,
+  origins: DocOrigin[],
+  layouts: { main: SideLayout; branch: SideLayout },
+  log: ConflictLog,
+) {
+  const headersFooters = mergeHeadersFooters(
+    { base: base.headersFooters, main: main.headersFooters, branch: branch.headersFooters },
+    log,
+  );
+  if (!base.notes && !main.notes && !branch.notes)
+    return { headersFooters, notes: { notes: [], items: [] } };
+  // each side's paragraph -> the starting point's
+  const toBase = { main: new Map<number, number>(), branch: new Map<number, number>() };
+  for (const side of ['main', 'branch'] as const)
+    layouts[side].indexOf.forEach((index, at) => {
+      if (index >= 0) toBase[side].set(index, at);
+    });
+  const merged = origins.map((origin): MergedBlock => {
+    const at = origin.side === 'base' ? origin.index : toBase[origin.side].get(origin.index);
+    const counterpart = (side: 'main' | 'branch'): number | undefined => {
+      if (origin.side === side) return origin.index;
+      const index = at === undefined ? -1 : layouts[side].indexOf[at];
+      return index >= 0 ? index : undefined;
+    };
+    return {
+      side: origin.side,
+      index: origin.index,
+      // a paragraph with typed wording has no notes
+      none: origin.customText !== undefined,
+      counterparts: { base: at, main: counterpart('main'), branch: counterpart('branch') },
+    };
+  });
+  // a paragraph whose wording both sides kept, and whose notes only one side added or removed: that side's
+  const sources = { base, main, branch };
+  const noteCounts = { base: counts(base), main: counts(main), branch: counts(branch) };
+  merged.forEach((block, i) => {
+    if (block.none || block.side === 'base' || block.counterparts.base === undefined) return;
+    const other = block.side === 'main' ? 'branch' : 'main';
+    const there = block.counterparts[other];
+    if (there === undefined) return;
+    const was = noteCounts.base.get(block.counterparts.base) ?? 0;
+    const own = noteCounts[block.side].get(block.index) ?? 0;
+    const theirs = noteCounts[other].get(there) ?? 0;
+    if (own !== was || theirs === was) return;
+    if (
+      signature(sources[other].blocks[there]) !== signature(sources[block.side].blocks[block.index])
+    )
+      return;
+    origins[i] = { side: other, index: there };
+    block.side = other;
+    block.index = there;
+  });
+  return {
+    headersFooters,
+    notes: mergeNotes({ base: base.notes, main: main.notes, branch: branch.notes }, merged, log),
+  };
+}
 
 /** What makes two paragraphs the same: kind, style and wording (whitespace aside). */
 export function signature(block: DocBlock | undefined): string {
@@ -397,9 +485,28 @@ export function mergeDocs(
       runs: origin.customText !== undefined ? [{ text: origin.customText }] : source.runs,
     };
   };
+  const items = mergeItems(
+    base,
+    main,
+    branch,
+    origins,
+    { main: mainLayout, branch: branchLayout },
+    log,
+  );
+  const model: DocModel = { blocks: origins.map(blockAt) };
+  if (items.headersFooters.length)
+    model.headersFooters = items.headersFooters.map(({ side: _, ...item }) => item);
+  if (items.notes.items.length) model.notes = items.notes.items;
   const result: DocMergeResult = {
     origins,
-    model: { blocks: origins.map(blockAt) },
+    model,
+    items: {
+      headersFooters: items.headersFooters,
+      headersFootersChanged:
+        items.headersFooters.some((item) => item.side !== 'main') ||
+        items.headersFooters.length !== (main.headersFooters?.length ?? 0),
+      notes: items.notes.notes,
+    },
     conflicts: log.conflicts,
     unresolved: log.unresolved(),
     stats,

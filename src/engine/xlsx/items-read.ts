@@ -124,7 +124,7 @@ const UTF8 = new TextDecoder();
  * read it: everything between </sheetData> (or <sheetData/>) and the closing
  * tag of the worksheet.
  */
-function sheetTail(bytes: Buffer): string | undefined {
+export function sheetTail(bytes: Buffer): string | undefined {
   const close = bytes.lastIndexOf('sheetData>');
   const empty = bytes.lastIndexOf('sheetData/>');
   const after = Math.max(

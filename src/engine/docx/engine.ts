@@ -46,7 +46,12 @@ export const docxEngine: FileEngine<'docx'> = {
       stats: result.stats,
       write: (sources, options) =>
         oneAtATime(async () => ({
-          buffer: await writeMergedDocx(result.origins, sources, writableLimits(result, options)),
+          buffer: await writeMergedDocx(
+            result.origins,
+            sources,
+            writableLimits(result, options),
+            result.items,
+          ),
           writer: 'patch',
           // the merge's own simplifications, as the contract asks
           notices: result.notices ?? [],

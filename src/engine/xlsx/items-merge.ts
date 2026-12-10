@@ -6,11 +6,7 @@
  * resolution says otherwise.
  */
 import { ConflictLog } from '../common/conflicts';
-import { escapeXml } from '../common/xml';
-import { XmlText } from '../common/xml-edit';
 import type { MergeConflict } from '../types';
-import { transformFormula } from './formula';
-import { ruleSig } from './items-read';
 import {
   cellLabel,
   mapItems,
@@ -136,25 +132,9 @@ function mergeKeyed<T>(
   return out;
 }
 
-const FORMULA_ELEMENTS = ['*:formula', '*:formula1', '*:formula2', '*:f'];
-
-/** A rule whose formulas are moved into the merged layout, with its range there. */
-function placedRule(rule: MappedRule, layout: Layout): RangeItem {
-  const part = new XmlText(rule.item.xml, FORMULA_ELEMENTS);
-  const splices = part
-    .named('*:formula')
-    .concat(part.named('*:formula1'), part.named('*:formula2'), part.named('*:f'))
-    .flatMap((element) => {
-      const formula = part.textOf(element);
-      if (formula === null) return [];
-      const moved = transformFormula(formula, rule.fromSheet, layout);
-      return moved === formula
-        ? []
-        : [{ from: element.openEnd, to: element.closeStart, text: escapeXml(moved) }];
-    });
-  if (!splices.length) return { ...rule.item, ref: rule.ref };
-  const xml = part.spliced(splices);
-  return { ...rule.item, ref: rule.ref, xml, sig: ruleSig(xml, rule.item.dxfs) };
+/** A rule in the merged layout: `mapItems` moved its range and formulas there. */
+function placedRule(rule: MappedRule, _layout: Layout): RangeItem {
+  return { ...rule.item, ref: rule.ref };
 }
 
 /**

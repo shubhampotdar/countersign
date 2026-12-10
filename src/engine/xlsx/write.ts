@@ -15,8 +15,9 @@ import { MAX_ROW, quoteSheetName, toA1 } from './a1';
 import { checkCellEdit, noSuchSheet, sheetFull, type CellEdit } from './edits';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
 import { placeItems } from './items-merge';
+import { patchKeepsItems, writeItems } from './items-write';
 import { modelOf, readWorkbook } from './parse';
-import { listText, lostParts, partInventory } from './parts';
+import { inventory, listText, lostParts } from './parts';
 import { patchXlsx } from './patch';
 import {
   axisMapFromOrigins,
@@ -56,10 +57,11 @@ export async function writeXlsxTiered(
   );
   // each file is read and checked once, here, and its package handed to both writers
   const read = readSources(sources, limits);
+  const main = mainModel ?? (await modelOf(read.main, limits));
   const patched = await patchXlsx({
     main: read.main,
     branch: read.branch,
-    mainModel: mainModel ?? (await modelOf(read.main, limits)),
+    mainModel: main,
     model,
     plan,
     limits,
@@ -70,20 +72,26 @@ export async function writeXlsxTiered(
   );
   const notRecalculated = stale.length ? { notRecalculated: stale } : {};
   if (patched.ok) {
+    // names, notes, rules and hidden sheets: Main's stand unless the model's differ
+    const items = patchKeepsItems(model, plan, main)
+      ? { buffer: patched.buffer, notices: [] }
+      : await writeItems(patched.buffer, model, limits);
     return {
-      buffer: patched.buffer,
+      buffer: items.buffer,
       writer: 'patch',
-      notices: patched.notices,
+      notices: [...patched.notices, ...items.notices],
       restructured: patched.restructured,
       touched: patched.touched,
       ...notRecalculated,
     };
   }
-  const buffer = await writeMergedXlsx(model, plan, read, limits);
+  // the rebuild writes items its own way: put them right
+  const items = await writeItems(await writeMergedXlsx(model, plan, read, limits), model, limits);
+  const { buffer } = items;
   // the rebuild keeps only what ExcelJS models: name every part it dropped
   const lost = lostParts(
-    partInventory(read.main.names),
-    partInventory(readWorkbook(buffer, limits).names),
+    inventory(read.main, limits),
+    inventory(readWorkbook(buffer, limits), limits),
   );
   const lostNotice = lost.length
     ? `It does not have ${listText(lost)} that ${source} has: they are lost if this file is used.`
@@ -92,7 +100,10 @@ export async function writeXlsxTiered(
     buffer,
     writer: 'rebuild',
     reason: patched.reason,
-    notices: [`The file was rebuilt because ${patched.reason}. ${lostNotice} ${REBUILD_WARNING}`],
+    notices: [
+      `The file was rebuilt because ${patched.reason}. ${lostNotice} ${REBUILD_WARNING}`,
+      ...items.notices,
+    ],
     ...(lost.length ? { lost } : {}),
     ...notRecalculated,
   };

@@ -12,6 +12,9 @@ import { TextCount } from '../common/text-count';
 import { DOCUMENT_PART, documentSizeCheck } from './size-check';
 import { childElements, childNamed, childrenNamed } from './word-xml';
 import { oneAtATime } from '../common/one-at-a-time';
+import { plural } from '../common/text';
+import type { TrackedChanges } from '../items';
+import { readDocItems, type DocNoteItem, type DocPartItem } from './items';
 
 export interface DocRun {
   text: string;
@@ -35,6 +38,12 @@ export interface DocBlock {
 
 export interface DocModel {
   blocks: DocBlock[];
+  /** tracked changes the document arrived with, which the model holds as if accepted; absent when none */
+  tracked?: TrackedChanges;
+  /** headers and footers, by section; absent when there are none */
+  headersFooters?: DocPartItem[];
+  /** footnotes and endnotes, in the order of their references; absent when there are none */
+  notes?: DocNoteItem[];
   /** what the reader could not represent, for every diff and merge of the document to show */
   notices?: string[];
 }
@@ -311,15 +320,79 @@ function blockFromElement(
 }
 
 /** The model of a loaded document's body; throws `EngineLimitError` once its text passes `limits.text`. */
-export function modelFromBody(body: Element, limits: Limits = DEFAULT_LIMITS): DocModel {
+export function modelFromBody(
+  body: Element,
+  limits: Limits = DEFAULT_LIMITS,
+  pkg?: Package,
+): DocModel {
   const text = new TextCount(limits);
   const tally: Tally = { chars: 0 };
+  const elements = bodyBlocks(body);
   const model: DocModel = {
-    blocks: bodyBlocks(body).map((element, i) => blockFromElement(element, i, text, tally)),
+    blocks: elements.map((element, i) => blockFromElement(element, i, text, tally)),
   };
-  const notice = unreadTextNotice(body, tally.chars);
-  if (notice) model.notices = [notice];
+  if (pkg) {
+    const items = readDocItems(pkg, body, elements, limits, text, (element) =>
+      cellText(element, undefined, MAX_TABLE_NESTING),
+    );
+    if (items.headersFooters.length) model.headersFooters = items.headersFooters;
+    if (items.notes.length) model.notes = items.notes;
+  }
+  const tracked = trackedChanges(body);
+  if (tracked) model.tracked = tracked;
+  const notices = [unreadTextNotice(body, tally.chars), trackedChangesNotice(model)].filter(
+    (notice): notice is string => !!notice,
+  );
+  if (notices.length) model.notices = notices;
   return model;
+}
+
+const INSERTIONS = ['w:ins', 'w:moveTo'];
+const DELETIONS = ['w:del', 'w:moveFrom'];
+const MAX_AUTHORS = 20;
+
+/** The tracked insertions and deletions in a body, and who made them; undefined when there are none. */
+export function trackedChanges(body: Element): TrackedChanges | undefined {
+  let insertions = 0;
+  let deletions = 0;
+  const authors: string[] = [];
+  // in document order, as a person meets them
+  const pending: Element[] = [];
+  pushLastFirst(pending, childElements(body));
+  for (let element = pending.pop(); element; element = pending.pop()) {
+    const name = element.nodeName;
+    const inserted = INSERTIONS.includes(name);
+    if (inserted || DELETIONS.includes(name)) {
+      if (inserted) insertions++;
+      else deletions++;
+      const author = attr(element, 'w:author')?.trim();
+      if (author && authors.length < MAX_AUTHORS && !authors.includes(author)) authors.push(author);
+    }
+    const children = childElements(element);
+    for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+  }
+  return insertions || deletions ? { insertions, deletions, authors } : undefined;
+}
+
+/** One sentence on the tracked changes a document arrived with, or undefined when it has none. */
+export function trackedChangesNotice(model: DocModel): string | undefined {
+  const tracked = model.tracked;
+  if (!tracked) return undefined;
+  const counts = [
+    tracked.insertions ? plural(tracked.insertions, 'insertion', 'insertions') : '',
+    tracked.deletions ? plural(tracked.deletions, 'deletion', 'deletions') : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  const by = tracked.authors.length
+    ? `, by ${tracked.authors.length > 3 ? `${tracked.authors.slice(0, 3).join(', ')} and others` : listOf(tracked.authors)}`
+    : '';
+  return `This document has tracked changes (${counts}${by}). They are compared and merged as if accepted; paragraphs written unchanged keep them as tracked changes.`;
+}
+
+/** "A", "A and B", "A, B and C" */
+function listOf(items: string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
 /** Tables nested deeper than this in table cells are refused: Word itself stops well before. */
@@ -388,7 +461,7 @@ export async function parseDocx(
 ): Promise<DocModel> {
   return oneAtATime(async () => {
     const limits = limitsOf(options);
-    const { body } = await loadDocx(buf, limits);
-    return modelFromBody(body, limits);
+    const { body, verified } = await loadDocx(buf, limits);
+    return modelFromBody(body, limits, verified);
   });
 }

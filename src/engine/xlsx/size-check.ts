@@ -270,7 +270,18 @@ interface ColSpan {
 
 /** One worksheet part: its cells, merged ranges, validations and inline strings, and how far it reaches. */
 class WorksheetCount implements XmlHandler {
-  readonly names = new Set(['row', 'c', 'col', 'mergeCell', 'dataValidation', 'is', 'f']);
+  readonly names = new Set([
+    'worksheet',
+    'row',
+    'c',
+    'col',
+    'mergeCell',
+    'dataValidation',
+    'is',
+    'f',
+  ]);
+  /** the prefix of the worksheet's own elements: an anchor's <xdr:row> or <xdr:col> is not a row or column */
+  private prefix: string | undefined;
   private lastRow = 0;
   private lastColumn = 0;
   /** the <col> elements, where they are in the part, for the copy ExcelJS is given */
@@ -284,6 +295,13 @@ class WorksheetCount implements XmlHandler {
   }
 
   open(local: string, attributes: XmlAttributes): 'count' | 'ignore' | undefined {
+    const name = attributes.qualifiedName();
+    const prefix = name.length > local.length ? name.slice(0, -local.length - 1) : '';
+    if (local === 'worksheet' && this.prefix === undefined) {
+      this.prefix = prefix;
+      return undefined;
+    }
+    if (prefix !== (this.prefix ?? '')) return undefined;
     switch (local) {
       case 'row': {
         const row = wholeNumber(attributes.raw('r') ?? '');

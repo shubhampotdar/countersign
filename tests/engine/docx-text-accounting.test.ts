@@ -72,16 +72,23 @@ describe('text the model does not hold', () => {
     expect(docxEngine.merge(model, model, model, {}).notices).toEqual(model.notices);
   });
 
-  it('is none when tracked deletions are the only text left out', async () => {
+  it('is none when tracked deletions are the only text left out: the tracked changes have their own', async () => {
     const tracked = `<w:p><w:r><w:t>Kept</w:t></w:r><w:del w:id="1" w:author="A"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>`;
-    expect((await parseDocx(docOf(tracked))).notices).toBeUndefined();
+    const model = await parseDocx(docOf(tracked));
+    expect(model.tracked).toEqual({ insertions: 0, deletions: 1, authors: ['A'] });
+    expect(model.notices).toEqual([
+      'This document has tracked changes (1 deletion, by A). They are compared and merged as if accepted; paragraphs written unchanged keep them as tracked changes.',
+    ]);
   });
 });
 
 describe('every real document', () => {
   const dir = join(__dirname, '../fixtures/real/docx');
   /** Real files with text the model does not hold, and where it is. */
-  const KNOWN: Record<string, RegExp> = { 'WordWithAttachments.docx': /^Some text in text boxes/ };
+  const KNOWN: Record<string, RegExp> = {
+    'WordWithAttachments.docx': /^Some text in text boxes/,
+    'delins.docx': /^This document has tracked changes \(32 insertions and 4 deletions, by pavel\)/,
+  };
 
   it.each(readdirSync(dir).filter((name) => name.endsWith('.docx')))(
     '%s: the model holds all its body text, or says what it does not',

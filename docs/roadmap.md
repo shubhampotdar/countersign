@@ -26,6 +26,8 @@ Nothing in the code is a placeholder for these. When one is built, it is built w
 
 ## Comparing more
 
+**Columns moved on the patch writer.** A merge that inserts or deletes rows is written by patching Main's file, and every part of the sheet moves with its rows. Columns are not: in 1.0 a merge that inserts or deletes columns is written by the rebuild writer, which can lose charts, tables, threaded comments and extended rules (the change request page says which before the merge). The patch writer's row shifting is built on one axis map per sheet, so columns are the same work again on the other axis, plus the column widths and every part's column corners.
+
 **Charts and pivot tables.** 1.0 keeps them when it writes a merged file and does not compare them. Comparing a chart usefully means comparing what it shows (its series, ranges and titles), not its XML.
 
 **PowerPoint.** Slides are a third kind of file with their own notion of what changed: a slide moved, a text box edited, a picture replaced. The engine's alignment and three-way merge would carry over; the reader, the writer and the screen would be new.
