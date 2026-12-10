@@ -13,8 +13,9 @@ import {
   type ReactNode,
 } from 'react';
 import type { User, UsersById } from '../shared/api/records';
-import type { Bootstrap } from '../shared/api/workspaces';
-import { type ApiError, onMaybeChanged, request, toApiError } from './api/client';
+import { getBootstrap, type Bootstrap } from '../shared/api/workspaces';
+import { call } from './api/call';
+import { type ApiError, onMaybeChanged, toApiError } from './api/client';
 
 interface Session {
   boot: Bootstrap | null;
@@ -53,7 +54,7 @@ export function SessionProvider({
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<ApiError | null>(null);
   const refreshBoot = useCallback(() => {
-    request<Bootstrap>('/bootstrap')
+    call(getBootstrap)
       .then((loaded) => {
         setBoot(loaded);
         setBootError(null);

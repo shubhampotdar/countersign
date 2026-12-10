@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { Download, Eye, GitCompare, GitMerge, History, Lock } from 'lucide-react';
 import type { FileHistoryVersion, FilePageData } from '../../../shared/api/files';
 import type { VersionView } from '../../../shared/api/records';
-import { downloadUrl } from '../../api/client';
+import { downloadUrl } from '../../api/call';
 import { KindChips } from '../../components/Kinds';
 import { Person, Time } from '../../components/ui';
 import { VersionTag } from './VersionTag';
@@ -14,7 +14,8 @@ export function HistoryTab({
   onLock,
 }: {
   data: FilePageData;
-  onLock: (version: VersionView) => void;
+  /** absent when this person may not lock versions */
+  onLock?: (version: VersionView) => void;
 }): ReactElement {
   return (
     <div className="card">
@@ -46,7 +47,8 @@ function HistoryRow({
   version: FileHistoryVersion;
   previous: FileHistoryVersion | undefined;
   isCurrent: boolean;
-  onLock: (version: VersionView) => void;
+  /** absent when this person may not lock versions */
+  onLock?: (version: VersionView) => void;
 }): ReactElement {
   const merged = version.source === 'merge';
   const counts = version.changes?.counts;
@@ -112,9 +114,11 @@ function LockAction({
   fileId: number;
   version: VersionView;
   isCurrent: boolean;
-  onLock: (version: VersionView) => void;
+  /** absent when this person may not lock versions */
+  onLock?: (version: VersionView) => void;
 }): ReactElement | null {
   if (!version.locked) {
+    if (!onLock) return null;
     return (
       <button
         type="button"

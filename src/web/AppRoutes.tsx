@@ -4,6 +4,7 @@
  */
 import { lazy, type ReactElement } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
+import { INVITATION_PATH } from '../shared/api/links';
 import { useCrumbs } from './crumbs';
 
 const HomePage = lazy(() => import('./pages/Home').then((m) => ({ default: m.HomePage })));
@@ -35,6 +36,12 @@ const EvidencePage = lazy(() =>
 const InvitationPage = lazy(() =>
   import('./pages/identity/InvitationPage').then((m) => ({ default: m.InvitationPage })),
 );
+const SettingsPage = lazy(() =>
+  import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const AdminPage = lazy(() =>
+  import('./pages/admin/AdminPage').then((m) => ({ default: m.AdminPage })),
+);
 const VersionPage = lazy(() => import('./pages/Version').then((m) => ({ default: m.VersionPage })));
 
 function NotFound(): ReactElement {
@@ -64,7 +71,11 @@ export function AppRoutes(): ReactElement {
       <Route path="/cr/:id/merge" element={<MergePage />} />
       <Route path="/cr/:id/evidence" element={<EvidencePage />} />
       <Route path="/v/:id" element={<VersionPage />} />
-      <Route path="/invite" element={<InvitationPage />} />
+      <Route path={INVITATION_PATH} element={<InvitationPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/settings/:section" element={<SettingsPage />} />
+      <Route path="/admin" element={<AdminPage />} />
+      <Route path="/admin/:section" element={<AdminPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { BlockDiff, DocDiff, DocModel } from '../../../engine/browser';
 import type { CommentThread } from '../../../shared/api/change-requests';
+import { Notices } from '../Notices';
 import { OtherChanges } from '../other-changes/OtherChanges';
 import { KNOWN_DIFF_PARTS, otherChanges } from '../other-changes/other-changes';
 import { scrollWithin } from '../sheet-grid/scroll';
@@ -88,6 +89,7 @@ export function DocDiffView({
 
   return (
     <div className="col" style={{ gap: 10 }}>
+      <Notices notices={diff.notices} />
       <DocToolbar
         counts={diff.counts}
         position={position}

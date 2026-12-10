@@ -1,4 +1,8 @@
 {
+  "access": {
+    "role": "editor",
+    "actions": ["read", "comment", "review", "contribute", "merge"]
+  },
   "workspace": {
     "id": 1,
     "name": "120 Harbor Way Acquisition",
@@ -8,7 +12,8 @@
     "dismissStaleApprovals": true,
     "impactBps": 50,
     "impactApprover": "sarah",
-    "createdAt": "2026-11-12T17:05:00.000Z"
+    "createdAt": "2026-11-12T17:05:00.000Z",
+    "onlyOwnersMerge": false
   },
   "files": [
     {
@@ -30,13 +35,13 @@
         "changeRequestId": 8,
         "source": "merge",
         "tag": null,
-        "size": 16272,
+        "size": 15162,
         "originalName": null,
         "writeMode": "copy",
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "41a016933d7c88641cc53e0db4b276ebb693781588a90bba318f540fc16df83b"
+        "sha256": "55fcc3e2cc74435bc8c78388130739212798c59b6705ed7447923bb29af30281"
       },
       "openRequests": 2,
       "activeDrafts": 2
@@ -60,18 +65,19 @@
         "changeRequestId": 9,
         "source": "merge",
         "tag": null,
-        "size": 11503,
+        "size": 11383,
         "originalName": null,
         "writeMode": "copy",
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "2fc9e6a733cb1eafa89c77bb058e2b26727cbbc5c6a6578cc7c2e607b15e7f0b"
+        "sha256": "48f80c1395cd062dc5186e93aa3c2423a7b74c4e50affb29724f7a8ac34f4027"
       },
       "openRequests": 2,
       "activeDrafts": 2
     }
   ],
+  "filesNextCursor": null,
   "requests": [
     {
       "id": 9,
@@ -98,7 +104,11 @@
       "required": 1,
       "ready": false,
       "comments": 0,
-      "checks": { "total": 2, "failed": 0 },
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["elena"],
       "diff": {
         "kind": "docx",
@@ -128,13 +138,21 @@
       "mergedAt": "2026-11-20T23:25:00.000Z",
       "mergedBy": "elena",
       "mergeVersionId": 14,
-      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
       "draftName": "Coastal Title termination",
       "approvals": 1,
       "required": 1,
       "ready": false,
       "comments": 1,
-      "checks": { "total": 3, "failed": 0 },
+      "checks": {
+        "total": 3,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["elena", "priya"],
       "diff": {
         "kind": "xlsx",
@@ -171,13 +189,21 @@
       "mergedAt": "2026-11-19T18:10:00.000Z",
       "mergedBy": "elena",
       "mergeVersionId": 12,
-      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
       "draftName": "Lender term sheet",
       "approvals": 1,
       "required": 1,
       "ready": false,
       "comments": 0,
-      "checks": { "total": 3, "failed": 0 },
+      "checks": {
+        "total": 3,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["elena"],
       "diff": {
         "kind": "xlsx",
@@ -224,7 +250,11 @@
       "required": 1,
       "ready": false,
       "comments": 1,
-      "checks": { "total": 2, "failed": 0 },
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["david"],
       "diff": {
         "kind": "docx",
@@ -264,7 +294,11 @@
       "required": 1,
       "ready": true,
       "comments": 0,
-      "checks": { "total": 2, "failed": 0 },
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["david"],
       "diff": {
         "kind": "docx",
@@ -294,13 +328,21 @@
       "mergedAt": null,
       "mergedBy": null,
       "mergeVersionId": null,
-      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
       "draftName": "Refinance case",
       "approvals": 1,
       "required": 1,
       "ready": true,
       "comments": 0,
-      "checks": { "total": 3, "failed": 0 },
+      "checks": {
+        "total": 3,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["elena"],
       "diff": {
         "kind": "xlsx",
@@ -337,13 +379,21 @@
       "mergedAt": null,
       "mergedBy": null,
       "mergeVersionId": null,
-      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
       "draftName": "Brightline Dental lease",
       "approvals": 0,
       "required": 1,
       "ready": false,
       "comments": 2,
-      "checks": { "total": 3, "failed": 0 },
+      "checks": {
+        "total": 3,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["elena"],
       "diff": {
         "kind": "xlsx",
@@ -390,7 +440,11 @@
       "required": 1,
       "ready": false,
       "comments": 1,
-      "checks": { "total": 2, "failed": 0 },
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["elena"],
       "diff": {
         "kind": "docx",
@@ -420,13 +474,21 @@
       "mergedAt": "2026-11-12T22:20:00.000Z",
       "mergedBy": "elena",
       "mergeVersionId": 4,
-      "file": { "id": 1, "name": "Harbor Way Acquisition Model.xlsx", "kind": "xlsx" },
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
       "draftName": "Meridian renewal",
       "approvals": 1,
       "required": 1,
       "ready": false,
       "comments": 2,
-      "checks": { "total": 3, "failed": 0 },
+      "checks": {
+        "total": 3,
+        "failed": 0,
+        "notRun": 0
+      },
       "reviewers": ["elena"],
       "diff": {
         "kind": "xlsx",
@@ -449,6 +511,7 @@
       }
     }
   ],
+  "requestsNextCursor": null,
   "activity": [
     {
       "id": 62,
@@ -487,7 +550,11 @@
       "type": "cr.merge_verified",
       "actorId": null,
       "data": {
-        "confirmed": { "fromMain": 0, "fromDraft": 2, "decisions": 0 },
+        "confirmed": {
+          "fromMain": 0,
+          "fromDraft": 2,
+          "decisions": 0
+        },
         "writer": "copy",
         "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
         "notices": []
@@ -501,7 +568,10 @@
       "crId": 9,
       "type": "cr.approved",
       "actorId": "elena",
-      "data": { "body": "", "versionId": 15 },
+      "data": {
+        "body": "",
+        "versionId": 15
+      },
       "createdAt": "2026-11-21T19:00:00.000Z"
     },
     {
@@ -511,7 +581,13 @@
       "crId": 9,
       "type": "cr.checks",
       "actorId": null,
-      "data": { "versionId": 15, "passed": 2, "failed": 0, "total": 2 },
+      "data": {
+        "versionId": 15,
+        "passed": 2,
+        "failed": 0,
+        "notRun": 0,
+        "total": 2
+      },
       "createdAt": "2026-11-21T18:15:00.000Z"
     },
     {
@@ -534,7 +610,10 @@
       "crId": null,
       "type": "draft.started",
       "actorId": "david",
-      "data": { "draftId": 9, "name": "Commencement mechanics" },
+      "data": {
+        "draftId": 9,
+        "name": "Commencement mechanics"
+      },
       "createdAt": "2026-11-21T17:30:00.000Z"
     },
     {
@@ -562,7 +641,11 @@
       "type": "cr.merge_verified",
       "actorId": null,
       "data": {
-        "confirmed": { "fromMain": 0, "fromDraft": 1, "decisions": 0 },
+        "confirmed": {
+          "fromMain": 0,
+          "fromDraft": 1,
+          "decisions": 0
+        },
         "writer": "copy",
         "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
         "notices": []
@@ -604,7 +687,13 @@
       "crId": 8,
       "type": "cr.checks",
       "actorId": null,
-      "data": { "versionId": 13, "passed": 3, "failed": 0, "total": 3 },
+      "data": {
+        "versionId": 13,
+        "passed": 3,
+        "failed": 0,
+        "notRun": 0,
+        "total": 3
+      },
       "createdAt": "2026-11-20T22:35:00.000Z"
     },
     {
@@ -627,7 +716,10 @@
       "crId": null,
       "type": "draft.started",
       "actorId": "marcus",
-      "data": { "draftId": 8, "name": "Coastal Title termination" },
+      "data": {
+        "draftId": 8,
+        "name": "Coastal Title termination"
+      },
       "createdAt": "2026-11-20T22:00:00.000Z"
     },
     {
@@ -655,7 +747,11 @@
       "type": "cr.merge_verified",
       "actorId": null,
       "data": {
-        "confirmed": { "fromMain": 0, "fromDraft": 2, "decisions": 0 },
+        "confirmed": {
+          "fromMain": 0,
+          "fromDraft": 2,
+          "decisions": 0
+        },
         "writer": "copy",
         "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
         "notices": []
@@ -669,7 +765,10 @@
       "crId": 7,
       "type": "cr.approved",
       "actorId": "elena",
-      "data": { "body": "", "versionId": 11 },
+      "data": {
+        "body": "",
+        "versionId": 11
+      },
       "createdAt": "2026-11-19T18:05:00.000Z"
     },
     {
@@ -679,7 +778,13 @@
       "crId": 7,
       "type": "cr.checks",
       "actorId": null,
-      "data": { "versionId": 11, "passed": 3, "failed": 0, "total": 3 },
+      "data": {
+        "versionId": 11,
+        "passed": 3,
+        "failed": 0,
+        "notRun": 0,
+        "total": 3
+      },
       "createdAt": "2026-11-19T17:25:00.000Z"
     },
     {
@@ -689,7 +794,10 @@
       "crId": 7,
       "type": "cr.opened",
       "actorId": "marcus",
-      "data": { "title": "Lender term sheet: 6.10% fixed", "reviewers": ["elena"] },
+      "data": {
+        "title": "Lender term sheet: 6.10% fixed",
+        "reviewers": ["elena"]
+      },
       "createdAt": "2026-11-19T17:25:00.000Z"
     },
     {
@@ -699,7 +807,10 @@
       "crId": null,
       "type": "draft.started",
       "actorId": "marcus",
-      "data": { "draftId": 7, "name": "Lender term sheet" },
+      "data": {
+        "draftId": 7,
+        "name": "Lender term sheet"
+      },
       "createdAt": "2026-11-19T17:00:00.000Z"
     },
     {
@@ -727,7 +838,13 @@
       "crId": 6,
       "type": "cr.checks",
       "actorId": null,
-      "data": { "versionId": 10, "passed": 2, "failed": 0, "total": 2 },
+      "data": {
+        "versionId": 10,
+        "passed": 2,
+        "failed": 0,
+        "notRun": 0,
+        "total": 2
+      },
       "createdAt": "2026-11-18T21:45:00.000Z"
     },
     {
@@ -750,7 +867,10 @@
       "crId": null,
       "type": "draft.started",
       "actorId": "marcus",
-      "data": { "draftId": 6, "name": "Tenant redline: assignment" },
+      "data": {
+        "draftId": 6,
+        "name": "Tenant redline: assignment"
+      },
       "createdAt": "2026-11-18T21:00:00.000Z"
     },
     {
@@ -760,7 +880,10 @@
       "crId": 5,
       "type": "cr.approved",
       "actorId": "david",
-      "data": { "body": "Fine from a legal standpoint.", "versionId": 9 },
+      "data": {
+        "body": "Fine from a legal standpoint.",
+        "versionId": 9
+      },
       "createdAt": "2026-11-18T18:00:00.000Z"
     },
     {
@@ -770,7 +893,13 @@
       "crId": 5,
       "type": "cr.checks",
       "actorId": null,
-      "data": { "versionId": 9, "passed": 2, "failed": 0, "total": 2 },
+      "data": {
+        "versionId": 9,
+        "passed": 2,
+        "failed": 0,
+        "notRun": 0,
+        "total": 2
+      },
       "createdAt": "2026-11-17T19:35:00.000Z"
     },
     {
@@ -780,7 +909,10 @@
       "crId": 5,
       "type": "cr.opened",
       "actorId": "elena",
-      "data": { "title": "Extend initial term to ten years", "reviewers": ["david"] },
+      "data": {
+        "title": "Extend initial term to ten years",
+        "reviewers": ["david"]
+      },
       "createdAt": "2026-11-17T19:35:00.000Z"
     },
     {
@@ -790,7 +922,10 @@
       "crId": null,
       "type": "draft.started",
       "actorId": "elena",
-      "data": { "draftId": 5, "name": "Ten-year term" },
+      "data": {
+        "draftId": 5,
+        "name": "Ten-year term"
+      },
       "createdAt": "2026-11-17T19:00:00.000Z"
     },
     {
@@ -800,7 +935,10 @@
       "crId": 4,
       "type": "cr.approved",
       "actorId": "elena",
-      "data": { "body": "Approved. Merge once the lender term sheet lands.", "versionId": 8 },
+      "data": {
+        "body": "Approved. Merge once the lender term sheet lands.",
+        "versionId": 8
+      },
       "createdAt": "2026-11-18T17:00:00.000Z"
     },
     {
@@ -810,7 +948,13 @@
       "crId": 4,
       "type": "cr.checks",
       "actorId": null,
-      "data": { "versionId": 8, "passed": 3, "failed": 0, "total": 3 },
+      "data": {
+        "versionId": 8,
+        "passed": 3,
+        "failed": 0,
+        "notRun": 0,
+        "total": 3
+      },
       "createdAt": "2026-11-17T18:20:00.000Z"
     },
     {
@@ -820,7 +964,10 @@
       "crId": 4,
       "type": "cr.opened",
       "actorId": "priya",
-      "data": { "title": "Refinance case: 6.25% rate at 65% LTV", "reviewers": ["elena"] },
+      "data": {
+        "title": "Refinance case: 6.25% rate at 65% LTV",
+        "reviewers": ["elena"]
+      },
       "createdAt": "2026-11-17T18:20:00.000Z"
     },
     {
@@ -830,7 +977,10 @@
       "crId": null,
       "type": "draft.started",
       "actorId": "priya",
-      "data": { "draftId": 4, "name": "Refinance case" },
+      "data": {
+        "draftId": 4,
+        "name": "Refinance case"
+      },
       "createdAt": "2026-11-17T17:30:00.000Z"
     },
     {
@@ -859,7 +1009,12 @@
         "commentId": 4,
         "parentId": null,
         "excerpt": "5.5% feels aggressive for a medical building with two roll-overs in year 2. Can we see 6.0%?",
-        "anchor": { "sheet": "Assumptions", "addr": "B19", "r": 19, "c": 2 }
+        "anchor": {
+          "sheet": "Assumptions",
+          "addr": "B19",
+          "r": 19,
+          "c": 2
+        }
       },
       "createdAt": "2026-11-16T23:10:00.000Z"
     },
@@ -870,7 +1025,13 @@
       "crId": 3,
       "type": "cr.checks",
       "actorId": null,
-      "data": { "versionId": 7, "passed": 3, "failed": 0, "total": 3 },
+      "data": {
+        "versionId": 7,
+        "passed": 3,
+        "failed": 0,
+        "notRun": 0,
+        "total": 3
+      },
       "createdAt": "2026-11-16T18:50:00.000Z"
     },
     {
@@ -893,7 +1054,10 @@
       "crId": null,
       "type": "draft.started",
       "actorId": "marcus",
-      "data": { "draftId": 3, "name": "Brightline Dental lease" },
+      "data": {
+        "draftId": 3,
+        "name": "Brightline Dental lease"
+      },
       "createdAt": "2026-11-16T18:00:00.000Z"
     },
     {
@@ -903,7 +1067,11 @@
       "crId": null,
       "type": "version.locked",
       "actorId": "david",
-      "data": { "versionId": 6, "number": 2, "tag": "Sent to tenant" },
+      "data": {
+        "versionId": 6,
+        "number": 2,
+        "tag": "Sent to tenant"
+      },
       "createdAt": "2026-11-13T22:00:00.000Z"
     },
     {
@@ -931,7 +1099,11 @@
       "type": "cr.merge_verified",
       "actorId": null,
       "data": {
-        "confirmed": { "fromMain": 0, "fromDraft": 3, "decisions": 0 },
+        "confirmed": {
+          "fromMain": 0,
+          "fromDraft": 3,
+          "decisions": 0
+        },
         "writer": "copy",
         "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
         "notices": []

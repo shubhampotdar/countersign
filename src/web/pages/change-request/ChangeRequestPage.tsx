@@ -15,8 +15,16 @@ import {
   MessageSquare,
   XCircle,
 } from 'lucide-react';
-import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api/change-requests';
+import {
+  downloadRedline,
+  getChangeRequest,
+  type ChangeRequestPageData,
+  type ReviewerState,
+} from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
+import { can } from '../../access';
+import { hrefOf } from '../../api/call';
+import { RoleNote } from '../../components/RoleNote';
 import { useApi } from '../../api/hooks';
 import { KindChips } from '../../components/Kinds';
 import { FileIcon, Person, StatusPill } from '../../components/ui';
@@ -31,7 +39,7 @@ import { ReviewModal, type ReviewState } from './ReviewModal';
 
 export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }): ReactElement {
   const { id } = useParams();
-  const { data, error, reload } = useApi<ChangeRequestPageData>(`/change-requests/${id}`);
+  const { data, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
   const { userId } = useSession();
   const [reviewing, setReviewing] = useState<ReviewState | null>(null);
   useCrumbs(
@@ -63,7 +71,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
           {data.file.kind === 'docx' ? (
             <a
               className="btn"
-              href={`/api/change-requests/${cr.id}/redline`}
+              href={hrefOf(downloadRedline, { params: { id: cr.id } })}
               data-testid="redline-button"
               title="Word document with these changes as tracked changes"
             >
@@ -74,10 +82,13 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
             <FileCheck2 size={15} /> Evidence pack
           </Link>
         </div>
-        {cr.status === 'open' && !isAuthor ? (
+        {cr.status === 'open' && !isAuthor && can(data.access, 'review') ? (
           <ReviewActions myApproval={myApproval} onReview={setReviewing} />
         ) : null}
       </div>
+      {cr.status === 'open' ? (
+        <RoleNote access={data.access} relevant={['comment', 'review', 'contribute', 'merge']} />
+      ) : null}
       <nav className="tabs" aria-label="Change request views">
         <Link
           to={`/cr/${cr.id}`}

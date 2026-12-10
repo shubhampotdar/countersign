@@ -5,7 +5,9 @@ import { useState, type ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { FormFailure, TextField } from '../../src/web/identity/fields';
-import { post, useCheckedForm } from '../../src/web/identity/form';
+import { acceptInvitation } from '../../src/shared/api/invitations';
+import { call } from '../../src/web/api/call';
+import { useCheckedForm } from '../../src/web/identity/form';
 import { failing, fakeApi } from './fake-api';
 
 const Body = z.strictObject({ name: z.string().min(1), token: z.string() });
@@ -14,7 +16,7 @@ const Body = z.strictObject({ name: z.string().min(1), token: z.string() });
 function NameForm({ label }: { label: string }): ReactElement {
   const [name, setName] = useState('');
   const form = useCheckedForm(Body, { name, token: 'tok' }, async (body) => {
-    await post('/invitations/accept', body);
+    await call(acceptInvitation, { body });
   });
   return (
     <form onSubmit={form.onSubmit} noValidate aria-label={label}>

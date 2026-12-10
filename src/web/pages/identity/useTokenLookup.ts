@@ -8,7 +8,11 @@
  */
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { type ApiError, request, toApiError } from '../../api/client';
+import type { ResponseBody } from '../../../shared/api';
+import { lookUpPasswordReset } from '../../../shared/api/identity';
+import { lookUpInvitation } from '../../../shared/api/invitations';
+import { call } from '../../api/call';
+import { type ApiError, toApiError } from '../../api/client';
 import { tokenFrom } from '../../identity/next';
 
 export type Lookup<T> =
@@ -18,7 +22,7 @@ export type Lookup<T> =
   | { status: 'failed'; error: ApiError }
   | { status: 'found'; found: T };
 
-/** The token each kind of link brought, by its lookup path; in memory only, for this tab. */
+/** The token each kind of link brought, by its lookup endpoint's path; in memory only, for this tab. */
 const held = new Map<string, string>();
 
 /** What one token turned out to stand for. */
@@ -27,7 +31,21 @@ interface Answer<T> {
   lookup: Lookup<T>;
 }
 
-export function useTokenLookup<T>(path: string): { token: string; lookup: Lookup<T> } {
+/** The endpoints that look a link's token up: each takes `{ token }` and says what it stands for. */
+type LookupEndpoint = typeof lookUpInvitation | typeof lookUpPasswordReset;
+
+function lookUp(endpoint: LookupEndpoint, token: string, signal: AbortSignal) {
+  const input = { body: { token }, signal };
+  return endpoint === lookUpInvitation
+    ? call(lookUpInvitation, input)
+    : call(lookUpPasswordReset, input);
+}
+
+export function useTokenLookup<E extends LookupEndpoint>(
+  endpoint: E,
+): { token: string; lookup: Lookup<ResponseBody<E>> } {
+  type T = ResponseBody<E>;
+  const { path } = endpoint;
   const { hash, pathname, search } = useLocation();
   const navigate = useNavigate();
   const fromLink = tokenFrom(hash);
@@ -44,8 +62,9 @@ export function useTokenLookup<T>(path: string): { token: string; lookup: Lookup
   useEffect(() => {
     if (!token) return;
     const controller = new AbortController();
-    request<T>(path, { method: 'POST', body: { token }, signal: controller.signal })
-      .then((found) => setAnswer({ token, lookup: { status: 'found', found } }))
+    lookUp(endpoint, token, controller.signal)
+      // the answer of the endpoint asked, which is E
+      .then((found) => setAnswer({ token, lookup: { status: 'found', found: found as T } }))
       .catch((e: unknown) => {
         const error = toApiError(e);
         if (error.reason === 'cancelled') return;
@@ -55,7 +74,7 @@ export function useTokenLookup<T>(path: string): { token: string; lookup: Lookup
         });
       });
     return () => controller.abort();
-  }, [path, token]);
+  }, [endpoint, token]);
 
   // a link without a token (cut short in an email) stands for nothing
   if (!token) return { token, lookup: { status: 'gone' } };

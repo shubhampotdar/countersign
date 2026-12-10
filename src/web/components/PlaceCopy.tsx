@@ -6,10 +6,9 @@ import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileInput, Fingerprint, GitBranch, Search, Upload } from 'lucide-react';
 import type { FileKind } from '../../engine/browser';
-import type { PlacedCopy } from '../../shared/api/files';
-import type { DraftRecord, VersionView } from '../../shared/api/records';
+import { draftFromCopy, placeCopy, type PlacedCopy } from '../../shared/api/files';
+import { call } from '../api/call';
 import { T } from '../../shared/glossary';
-import { request } from '../api/client';
 import { useAction } from '../api/hooks';
 import { absTime } from '../format';
 import { useToast } from '../toast';
@@ -53,7 +52,7 @@ export function PlaceCopyModal({
     const form = new FormData();
     form.append('file', file);
     const read = await run(async () => {
-      const placed = await request<PlacedCopy>(`/files/${fileId}/place`, { form });
+      const placed = await call(placeCopy, { params: { id: fileId }, form });
       setExamined({ file, placed });
       setName(`Returned copy: ${file.name.replace(/\.(xlsx|docx)$/i, '')}`);
     });
@@ -63,18 +62,16 @@ export function PlaceCopyModal({
   const openAsDraft = async (): Promise<void> => {
     if (!examined) return;
     await run(async () => {
-      const opened = await request<{ draft: DraftRecord; version: VersionView }>(
-        `/files/${fileId}/place/draft`,
-        {
-          body: {
-            token: examined.placed.token,
-            versionId: examined.placed.version.id,
-            name,
-            message,
-            originalName: examined.file.name,
-          },
+      const opened = await call(draftFromCopy, {
+        params: { id: fileId },
+        body: {
+          token: examined.placed.token,
+          versionId: examined.placed.version.id,
+          name,
+          message,
+          originalName: examined.file.name,
         },
-      );
+      });
       toast('ok', `Opened as draft “${opened.draft.name}”`);
       navigate(`/d/${opened.draft.id}`);
     });

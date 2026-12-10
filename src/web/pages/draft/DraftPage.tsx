@@ -5,9 +5,12 @@
 import { useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Download, GitBranch, GitPullRequest, Info, PencilLine, Trash2 } from 'lucide-react';
-import type { DraftPageData } from '../../../shared/api/drafts';
+import { closeDraft, getDraft } from '../../../shared/api/drafts';
 import { T } from '../../../shared/glossary';
-import { downloadUrl, request } from '../../api/client';
+import { can } from '../../access';
+import { call } from '../../api/call';
+import { RoleNote } from '../../components/RoleNote';
+import { downloadUrl } from '../../api/call';
 import { useAction, useApi } from '../../api/hooks';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ImpactPanel, changeLink } from '../../components/Impact';
@@ -22,7 +25,7 @@ import { VersionsCard } from './VersionsCard';
 
 export function DraftPage(): ReactElement {
   const { id } = useParams();
-  const { data, error, reload } = useApi<DraftPageData>(`/drafts/${id}`);
+  const { data, error, reload } = useApi(getDraft, id ? { params: { id } } : null);
   const [asking, setAsking] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const toast = useToast();
@@ -40,11 +43,13 @@ export function DraftPage(): ReactElement {
   if (!data) return <PageState error={error} onRetry={reload} />;
   const { draft, file } = data;
   const active = draft.status === 'active';
+  // the server says whether this draft is yours to change, or you may manage others'
+  const changeable = active && can(data.access, 'contribute');
   const hasChanges = draft.headVersionId !== draft.baseVersionId;
   const openCr = data.cr?.status === 'open' ? data.cr : null;
   const discard = async (): Promise<void> => {
     await discardAction.run(async () => {
-      await request(`/drafts/${draft.id}/close`, { method: 'POST' });
+      await call(closeDraft, { params: { id: draft.id } });
       toast('ok', 'Draft discarded');
       navigate(`/f/${file.id}`);
     });
@@ -77,12 +82,12 @@ export function DraftPage(): ReactElement {
           <a className="btn" href={downloadUrl(data.head.id)} data-testid="download-latest">
             <Download size={15} /> Download latest
           </a>
-          {active ? (
+          {changeable ? (
             <Link className="btn" to={`/d/${draft.id}/edit`} data-testid="edit-in-browser">
               <PencilLine size={15} /> Edit in browser
             </Link>
           ) : null}
-          {active && !openCr ? (
+          {changeable && !openCr ? (
             <button
               type="button"
               className="btn primary"
@@ -102,6 +107,7 @@ export function DraftPage(): ReactElement {
         </div>
       </div>
 
+      {active ? <RoleNote access={data.access} relevant={['contribute']} /> : null}
       {data.cr && data.cr.status !== 'open' ? <ClosedRequestBanner cr={data.cr} /> : null}
       {active && data.mainMoved ? (
         <div className="banner warn mb">
@@ -121,11 +127,11 @@ export function DraftPage(): ReactElement {
             linkFor={data.cr ? changeLink(data.cr.id) : undefined}
           />
           <ChangesCard data={data} hasChanges={hasChanges} />
-          {active ? <UploadCard draftId={draft.id} kind={file.kind} onDone={reload} /> : null}
+          {changeable ? <UploadCard draftId={draft.id} kind={file.kind} onDone={reload} /> : null}
         </div>
         <div className="col">
           <VersionsCard versions={data.versions} base={data.base} />
-          {active && !openCr ? (
+          {changeable && !openCr ? (
             <button type="button" className="btn danger sm" onClick={() => setDiscarding(true)}>
               <Trash2 size={13} /> Discard draft
             </button>

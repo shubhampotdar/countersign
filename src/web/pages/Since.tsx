@@ -4,8 +4,8 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, GitMerge, Lock } from 'lucide-react';
 import type { DriverRef, OutputImpact, OutputReading, Pos } from '../../engine/browser';
 import type { KeyOutputPlacement } from '../../shared/api/change-requests';
-import type { FilePageData } from '../../shared/api/files';
-import type { MergedSince, SinceData } from '../../shared/api/versions';
+import { getFile } from '../../shared/api/files';
+import { changesSince, type MergedSince } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
 import { ComparisonView } from '../components/ComparisonView';
@@ -36,8 +36,8 @@ function placements(rows: OutputImpact[]): KeyOutputPlacement[] {
 
 export function SincePage(): ReactElement {
   const { id, vid } = useParams();
-  const { data: file } = useApi<FilePageData>(`/files/${id}`);
-  const { data, error, reload } = useApi<SinceData>(`/files/${id}/since/${vid}`);
+  const { data: file } = useApi(getFile, id ? { params: { id } } : null);
+  const { data, error, reload } = useApi(changesSince, id && vid ? { params: { id, vid } } : null);
   const [focus, setFocus] = useState<Place | null>(null);
   const name = data ? (data.from.tag ?? `version ${data.from.number}`) : '';
   useCrumbs(

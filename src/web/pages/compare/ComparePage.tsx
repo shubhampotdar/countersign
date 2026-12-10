@@ -5,8 +5,10 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { ArrowLeftRight, Lock, RotateCcw, Wand2 } from 'lucide-react';
 import type { FileKind } from '../../../engine/browser';
-import type { CompareResult } from '../../../shared/api/workspaces';
-import { errorMessage, request, requestFile } from '../../api/client';
+import { downloadDemoFile } from '../../../shared/api/demo';
+import { compareFiles, type CompareResult } from '../../../shared/api/workspaces';
+import { call } from '../../api/call';
+import { errorMessage } from '../../api/client';
 import { ErrorState, Loading } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { ResultView } from './ResultView';
@@ -58,7 +60,7 @@ export function ComparePage(): ReactElement {
     const form = new FormData();
     form.append('a', first);
     form.append('b', second);
-    request<CompareResult>('/compare', { form, signal: controller.signal })
+    call(compareFiles, { form, signal: controller.signal })
       .then((compared) => {
         if (!controller.signal.aborted) setResult(compared);
       })
@@ -79,7 +81,7 @@ export function ComparePage(): ReactElement {
     try {
       const [first, second] = await Promise.all(
         SAMPLE_FILES[kind].map((name) =>
-          requestFile(`/demo-files/${encodeURIComponent(name)}`, name),
+          call(downloadDemoFile, { params: { name } }).then((blob) => new File([blob], name)),
         ),
       );
       showFiles(first, second);

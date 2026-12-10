@@ -1,4 +1,8 @@
 {
+  "access": {
+    "role": "editor",
+    "actions": ["read", "comment", "review", "merge"]
+  },
   "cr": {
     "id": 5,
     "number": 5,
@@ -33,7 +37,8 @@
     "dismissStaleApprovals": true,
     "impactBps": 50,
     "impactApprover": "sarah",
-    "createdAt": "2026-11-12T17:05:00.000Z"
+    "createdAt": "2026-11-12T17:05:00.000Z",
+    "onlyOwnersMerge": false
   },
   "draft": {
     "id": 5,
@@ -56,13 +61,13 @@
     "changeRequestId": 2,
     "source": "merge",
     "tag": "Sent to tenant",
-    "size": 11549,
+    "size": 11426,
     "originalName": null,
     "writeMode": "copy",
     "locked": true,
     "lockedBy": "david",
     "lockedAt": "2026-11-13T22:00:00.000Z",
-    "sha256": "4a90493da2a9618611d98b1b47f14d48801a7427d9f6fe0b811b15cb132b41ea"
+    "sha256": "4ff1824c577ddef880c69df6cfd3d79a472b32893874b3dbdd63cd249ff590dc"
   },
   "head": {
     "id": 9,
@@ -75,13 +80,13 @@
     "changeRequestId": null,
     "source": "upload",
     "tag": null,
-    "size": 11559,
+    "size": 11437,
     "originalName": "Office Lease - Suite 410 (Brightline Dental).docx",
     "writeMode": "upload",
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
-    "sha256": "1b5843ea9b153e6ad3f369a3baefcf02051e7a3bb0e56a453ef45a976a8f9118"
+    "sha256": "eb8b2bc274ac4e4139179001dbac445cc1b399f6eea97d7428ed2c8fa3f48c93"
   },
   "main": {
     "id": 16,
@@ -94,13 +99,13 @@
     "changeRequestId": 9,
     "source": "merge",
     "tag": null,
-    "size": 11503,
+    "size": 11383,
     "originalName": null,
     "writeMode": "copy",
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
-    "sha256": "2fc9e6a733cb1eafa89c77bb058e2b26727cbbc5c6a6578cc7c2e607b15e7f0b"
+    "sha256": "48f80c1395cd062dc5186e93aa3c2423a7b74c4e50affb29724f7a8ac34f4027"
   },
   "mergedVersion": null,
   "writerPlan": null,
@@ -114,7 +119,7 @@
       "body": "Fine from a legal standpoint.",
       "requiredByRule": false,
       "versionNumber": 1,
-      "versionSha": "1b5843ea9b153e6ad3f369a3baefcf02051e7a3bb0e56a453ef45a976a8f9118",
+      "versionSha": "eb8b2bc274ac4e4139179001dbac445cc1b399f6eea97d7428ed2c8fa3f48c93",
       "stale": false,
       "dismissedReason": null
     }
@@ -134,8 +139,6 @@
   "checks": [
     {
       "id": 12,
-      "crId": 5,
-      "versionId": 9,
       "checkKey": "docx.placeholders",
       "name": "No unfilled placeholders",
       "status": "passed",
@@ -147,8 +150,6 @@
     },
     {
       "id": 13,
-      "crId": 5,
-      "versionId": 9,
       "checkKey": "docx.cross-references",
       "name": "Section references are valid",
       "status": "passed",
@@ -168,7 +169,10 @@
       "crId": 5,
       "type": "cr.opened",
       "actorId": "elena",
-      "data": { "title": "Extend initial term to ten years", "reviewers": ["david"] },
+      "data": {
+        "title": "Extend initial term to ten years",
+        "reviewers": ["david"]
+      },
       "createdAt": "2026-11-17T19:35:00.000Z"
     },
     {
@@ -178,7 +182,13 @@
       "crId": 5,
       "type": "cr.checks",
       "actorId": null,
-      "data": { "versionId": 9, "passed": 2, "failed": 0, "total": 2 },
+      "data": {
+        "versionId": 9,
+        "passed": 2,
+        "failed": 0,
+        "notRun": 0,
+        "total": 2
+      },
       "createdAt": "2026-11-17T19:35:00.000Z"
     },
     {
@@ -188,10 +198,14 @@
       "crId": 5,
       "type": "cr.approved",
       "actorId": "david",
-      "data": { "body": "Fine from a legal standpoint.", "versionId": 9 },
+      "data": {
+        "body": "Fine from a legal standpoint.",
+        "versionId": 9
+      },
       "createdAt": "2026-11-18T18:00:00.000Z"
     }
   ],
+  "timelineNextCursor": null,
   "versions": [
     {
       "id": 9,
@@ -204,13 +218,13 @@
       "changeRequestId": null,
       "source": "upload",
       "tag": null,
-      "size": 11559,
+      "size": 11437,
       "originalName": "Office Lease - Suite 410 (Brightline Dental).docx",
       "writeMode": "upload",
       "locked": false,
       "lockedBy": null,
       "lockedAt": null,
-      "sha256": "1b5843ea9b153e6ad3f369a3baefcf02051e7a3bb0e56a453ef45a976a8f9118"
+      "sha256": "eb8b2bc274ac4e4139179001dbac445cc1b399f6eea97d7428ed2c8fa3f48c93"
     }
   ],
   "summary": "3 paragraphs changed (+8 / −7 words)",
@@ -222,7 +236,11 @@
     "wordsAdded": 8,
     "wordsRemoved": 7
   },
-  "merge": { "mainMoved": true, "conflicts": 2, "mainVersionsSince": 1 },
+  "merge": {
+    "mainMoved": true,
+    "conflicts": 2,
+    "mainVersionsSince": 1
+  },
   "threads": [],
   "users": {
     "priya": {

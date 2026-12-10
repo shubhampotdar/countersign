@@ -1,6 +1,6 @@
 {
   "format": "countersign.evidence/1",
-  "generatedAt": "2026-12-09T20:07:49.265Z",
+  "generatedAt": "2026-12-10T01:59:14.146Z",
   "generatedBy": {
     "id": "priya",
     "name": "Priya Raman",
@@ -229,6 +229,7 @@
         "versionId": 32,
         "passed": 2,
         "failed": 0,
+        "notRun": 0,
         "total": 2
       }
     },

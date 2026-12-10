@@ -107,7 +107,7 @@ export class Ui {
   }
 
   /** The id at the end of the current address, after `prefix` ('/d/' or '/cr/'). */
-  idInUrl(prefix: '/d/' | '/cr/'): number {
+  idInUrl(prefix: '/d/' | '/cr/' | '/f/'): number {
     return Number(this.page.url().split(prefix)[1]);
   }
 

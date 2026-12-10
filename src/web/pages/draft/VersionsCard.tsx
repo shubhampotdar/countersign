@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { Download, GitBranch } from 'lucide-react';
 import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
-import { downloadUrl } from '../../api/client';
+import { downloadUrl } from '../../api/call';
 import { Empty } from '../../components/states';
 import { Avatar, Time } from '../../components/ui';
 import { fmtBytes } from '../../format';

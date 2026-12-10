@@ -7,11 +7,12 @@
  */
 import { useState, type ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { type Me, SignInBody } from '../../shared/api/identity';
+import { type Me, SignInBody, signIn } from '../../shared/api/identity';
+import { call } from '../api/call';
 import { Modal } from '../components/Modal';
 import { useToast } from '../toast';
 import { FormFailure, PasswordField, TextField } from './fields';
-import { post, useCheckedForm } from './form';
+import { useCheckedForm } from './form';
 import { useIdentity } from './IdentityProvider';
 import { signInFor } from './next';
 
@@ -23,7 +24,7 @@ export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
   const [email, setEmail] = useState(me.email ?? '');
   const [password, setPassword] = useState('');
   const form = useCheckedForm(SignInBody, { email, password }, async (body) => {
-    const again = await post<Me>('/auth/sign-in', body);
+    const again = await call(signIn, { body });
     signedIn(again);
     if (again.id === me.id) {
       toast('ok', 'Signed in again. Repeat your last step if it did not go through.');

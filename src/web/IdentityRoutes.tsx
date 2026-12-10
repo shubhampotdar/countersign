@@ -5,6 +5,7 @@
  */
 import { lazy, type ReactElement } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { INVITATION_PATH, PASSWORD_RESET_PATH } from '../shared/api/links';
 import { nextPath, signInFor } from './identity/next';
 
 const SetupPage = lazy(() =>
@@ -47,8 +48,8 @@ export function SignedOutRoutes(): ReactElement {
     <Routes>
       <Route path="/sign-in" element={<SignInPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
-      <Route path="/invite" element={<InvitationPage />} />
+      <Route path={PASSWORD_RESET_PATH} element={<ResetPasswordPage />} />
+      <Route path={INVITATION_PATH} element={<InvitationPage />} />
       <Route path="*" element={<ToSignIn />} />
     </Routes>
   );
@@ -62,7 +63,7 @@ export function SignedInRoutes({ demo, app }: { demo: boolean; app: ReactElement
       <Route path="/setup" element={<OnToNext />} />
       <Route path="/forgot-password" element={<OnToNext />} />
       {/* a reset link opened while signed in sets that account's password and signs in as it */}
-      <Route path="/reset-password" element={demo ? <OnToNext /> : <ResetPasswordPage />} />
+      <Route path={PASSWORD_RESET_PATH} element={demo ? <OnToNext /> : <ResetPasswordPage />} />
       {/* every other page, the invitation page included, has the app's top bar and its menus */}
       <Route path="*" element={app} />
     </Routes>

@@ -2,7 +2,8 @@
 import { useState, type ReactElement } from 'react';
 import { Upload } from 'lucide-react';
 import { T } from '../../../shared/glossary';
-import { request } from '../../api/client';
+import { addFile } from '../../../shared/api/workspaces';
+import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { FileDrop } from '../../components/FileDrop';
 import { Modal } from '../../components/Modal';
@@ -27,7 +28,7 @@ export function AddFileModal({
       const form = new FormData();
       form.append('file', chosen);
       form.append('message', 'First version');
-      await request(`/workspaces/${workspaceId}/files`, { form });
+      await call(addFile, { params: { id: workspaceId }, form });
       toast('ok', `${chosen.name} added to ${T.main}`);
       refreshBoot();
       onDone();
@@ -47,6 +48,7 @@ export function AddFileModal({
             type="button"
             className="btn primary"
             disabled={!file || busy}
+            data-testid="add-file-submit"
             onClick={() => {
               if (file) void submit(file);
             }}
@@ -59,6 +61,7 @@ export function AddFileModal({
       <FileDrop
         accept=".xlsx,.docx"
         acceptsDrop={false}
+        inputTestId="add-file-input"
         onFiles={(files) => setFile(files[0] ?? null)}
       >
         <Upload size={20} />

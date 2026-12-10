@@ -234,13 +234,9 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   return read.json as T;
 }
 
-/** Fetch a file the server serves (a sample file, a download) as a `File` named `name`. */
-export async function requestFile(path: string, name: string): Promise<File> {
-  const res = await send(path, {});
+/** Fetch a file the server serves (a sample file, a download). */
+export async function requestBlob(path: string, opts: RequestOptions = {}): Promise<Blob> {
+  const res = await send(path, opts);
   if (!res.ok) throw await failure(res);
-  return new File([await res.blob()], name);
-}
-
-export function downloadUrl(versionId: number): string {
-  return `/api/versions/${versionId}/download`;
+  return res.blob();
 }

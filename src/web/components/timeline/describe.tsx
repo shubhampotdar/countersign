@@ -27,6 +27,21 @@ function PeopleList({ ids }: { ids: string[] }): ReactElement {
   );
 }
 
+/** "all 3 passed", or what kept them from all passing: "1 failed, 2 did not run". */
+function ChecksOutcome({ data }: { data: EventData }): ReactElement {
+  const failed = data.failed ?? 0;
+  const notRun = data.notRun ?? 0;
+  if (!failed && !notRun) {
+    return <b style={{ color: 'var(--ok)' }}>all {data.total} passed</b>;
+  }
+  const parts = [failed ? `${failed} failed` : '', notRun ? `${notRun} did not run` : ''];
+  return (
+    <b style={{ color: failed ? 'var(--bad)' : 'var(--warn)' }}>
+      {parts.filter(Boolean).join(', ')}
+    </b>
+  );
+}
+
 function mergedDetail(data: EventData): ReactNode {
   if (data.conflictsResolved) {
     return <>, deciding {plural(data.conflictsResolved, 'conflict')}</>;
@@ -133,10 +148,7 @@ export function describe(event: ActivityEvent): ReactNode {
     case 'cr.checks':
       return (
         <>
-          Checks ran on the latest version:{' '}
-          <b style={{ color: data.failed ? 'var(--bad)' : 'var(--ok)' }}>
-            {data.failed ? `${data.failed} failed` : `all ${data.total} passed`}
-          </b>
+          Checks ran on the latest version: <ChecksOutcome data={data} />
         </>
       );
     case 'cr.merged':

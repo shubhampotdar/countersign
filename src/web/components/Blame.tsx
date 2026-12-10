@@ -1,7 +1,7 @@
 /** "Last changed by": who last changed a cell or paragraph on Main, and in which change request. */
 import type { ReactElement } from 'react';
 import { History } from 'lucide-react';
-import type { Blame as BlameResult } from '../../shared/api/files';
+import { blame as blameEndpoint } from '../../shared/api/files';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
 import { Person, Time } from './ui';
@@ -9,9 +9,9 @@ import { Person, Time } from './ui';
 /** A cell of a workbook, or a paragraph (0-based block index) of a document. */
 export type BlameTarget = { sheet: string; r: number; c: number } | { block: number };
 
-function blameQuery(target: BlameTarget): string {
-  if ('block' in target) return `block=${target.block}`;
-  return `sheet=${encodeURIComponent(target.sheet)}&r=${target.r}&c=${target.c}`;
+function blameQuery(target: BlameTarget): Record<string, string> {
+  if ('block' in target) return { block: String(target.block) };
+  return { sheet: target.sheet, r: String(target.r), c: String(target.c) };
 }
 
 export function Blame({
@@ -25,7 +25,7 @@ export function Blame({
     data: blame,
     error,
     loading,
-  } = useApi<BlameResult | null>(`/files/${fileId}/blame?${blameQuery(target)}`);
+  } = useApi(blameEndpoint, { params: { id: fileId }, query: blameQuery(target) });
   if (loading) return <div className="small muted">Looking up history…</div>;
   // no history (or none that could be read) is simply not shown
   if (error || !blame) return null;

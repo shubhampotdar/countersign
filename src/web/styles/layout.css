@@ -87,3 +87,26 @@
   text-align: center;
   padding: 24px;
 }
+
+/* a settings page: its sections on the left, the chosen one beside them */
+.settings-layout {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 180px;
+  flex: none;
+}
+.settings-nav a {
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  color: var(--text);
+}
+.settings-nav a.active {
+  background: var(--surface-2);
+  font-weight: 600;
+}

@@ -4,6 +4,8 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { request, WRITE_TIME_LIMIT_MS } from '../../src/web/api/client';
+import { getDraft } from '../../src/shared/api/drafts';
+import { getFile } from '../../src/shared/api/files';
 import { useAction, useApi } from '../../src/web/api/hooks';
 import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi, notYet } from './fake-api';
@@ -19,12 +21,12 @@ describe('useApi', () => {
       '/files/1': { name: 'one' },
       '/files/2': () => new Promise((resolve) => (answerB = resolve)).then((b) => Response.json(b)),
     });
-    const { result, rerender } = renderHook(({ path }) => useApi<{ name: string }>(path), {
-      initialProps: { path: '/files/1' },
+    const { result, rerender } = renderHook(({ id }) => useApi(getFile, { params: { id } }), {
+      initialProps: { id: 1 },
       wrapper,
     });
     await waitFor(() => expect(result.current.data).toEqual({ name: 'one' }));
-    rerender({ path: '/files/2' });
+    rerender({ id: 2 });
     expect(result.current.loading).toBe(true);
     expect(result.current.data).toBeNull();
     await act(async () => answerB({ name: 'two' }));
@@ -39,7 +41,7 @@ describe('useApi', () => {
         return calls === 1 ? failing(503, 'Busy.')() : { name: 'one' };
       },
     });
-    const { result } = renderHook(() => useApi<{ name: string }>('/files/1'), { wrapper });
+    const { result } = renderHook(() => useApi(getFile, { params: { id: 1 } }), { wrapper });
     await waitFor(() => expect(result.current.error?.message).toBe('Busy.'));
     act(() => result.current.reload());
     expect(result.current.loading).toBe(true);
@@ -74,9 +76,12 @@ describe('useAction', () => {
       '/drafts/1/close': () => new Promise<object>(() => undefined),
     });
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { result } = renderHook(() => ({ page: useApi('/drafts/1'), action: useAction() }), {
-      wrapper,
-    });
+    const { result } = renderHook(
+      () => ({ page: useApi(getDraft, { params: { id: 1 } }), action: useAction() }),
+      {
+        wrapper,
+      },
+    );
     await waitFor(() => expect(result.current.page.data).not.toBeNull());
     let done: Promise<boolean> = Promise.resolve(true);
     act(() => {

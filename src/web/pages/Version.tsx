@@ -2,13 +2,12 @@
 import type { ReactElement } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download } from 'lucide-react';
-import type { DocDiff, WorkbookDiff } from '../../engine/browser';
-import type { FilePageData } from '../../shared/api/files';
+import { getFile } from '../../shared/api/files';
 import type { VersionView } from '../../shared/api/records';
-import type { VersionModel } from '../../shared/api/versions';
+import { compareVersions, viewVersion } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
-import { downloadUrl } from '../api/client';
+import { downloadUrl } from '../api/call';
 import { ComparisonView } from '../components/ComparisonView';
 import { Person, Time } from '../components/ui';
 import { Loading, PageState, ReloadFailed } from '../components/states';
@@ -23,12 +22,13 @@ export function VersionPage(): ReactElement {
   const { id } = useParams();
   const [params] = useSearchParams();
   const compare = params.get('compare');
-  const { data: view, error, reload } = useApi<VersionModel>(`/versions/${id}/view`);
-  const { data: file } = useApi<FilePageData>(view ? `/files/${view.version.fileId}` : null);
-  const { data: diff } = useApi<WorkbookDiff | DocDiff>(
-    compare ? `/versions/${compare}/compare/${id}` : null,
+  const { data: view, error, reload } = useApi(viewVersion, id ? { params: { id } } : null);
+  const { data: file } = useApi(getFile, view ? { params: { id: view.version.fileId } } : null);
+  const { data: diff } = useApi(
+    compareVersions,
+    compare && id ? { params: { a: compare, b: id } } : null,
   );
-  const { data: before } = useApi<VersionModel>(compare ? `/versions/${compare}/view` : null);
+  const { data: before } = useApi(viewVersion, compare ? { params: { id: compare } } : null);
   useCrumbs(
     file && view
       ? [

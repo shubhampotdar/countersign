@@ -26,6 +26,7 @@ export function ErrorState({
   error,
   onRetry,
   starting = false,
+  mayBeHidden = false,
 }: {
   error: ApiError | string;
   /**
@@ -38,8 +39,13 @@ export function ErrorState({
    * (a server mid-deploy can answer anything), and there is nowhere else to go
    */
   starting?: boolean;
+  /**
+   * what failed to load is in a workspace, whose server answers 404 for what you may not see as
+   * for what is not there, and cannot say which
+   */
+  mayBeHidden?: boolean;
 }): ReactElement {
-  const message = typeof error === 'string' ? error : error.message;
+  const said = typeof error === 'string' ? error : error.message;
   const retryable =
     starting ||
     (error instanceof ApiError &&
@@ -49,6 +55,10 @@ export function ErrorState({
   // someone signed out has no workspaces to go to
   const hasSession = useHasSession();
   const missing = hasSession && !starting && error instanceof ApiError && error.status === 404;
+  const message =
+    missing && mayBeHidden
+      ? `${said.replace(/[.!]+$/, '')}, or you do not have access to it.`
+      : said;
   const requestId = error instanceof ApiError ? error.requestId : null;
   return (
     <div className="banner bad" role="alert">
@@ -102,7 +112,12 @@ export function PageState({
 }): ReactElement {
   return (
     <div className="page">
-      {error ? <ErrorState error={error} onRetry={onRetry} /> : <Loading label={label} />}
+      {error ? (
+        // every page loaded this way shows something in a workspace (or the list of them)
+        <ErrorState error={error} onRetry={onRetry} mayBeHidden />
+      ) : (
+        <Loading label={label} />
+      )}
     </div>
   );
 }

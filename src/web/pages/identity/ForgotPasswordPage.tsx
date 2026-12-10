@@ -4,9 +4,10 @@
  */
 import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
-import { RequestPasswordResetBody } from '../../../shared/api/identity';
+import { RequestPasswordResetBody, requestPasswordReset } from '../../../shared/api/identity';
+import { call } from '../../api/call';
 import { FormFailure, TextField } from '../../identity/fields';
-import { post, useCheckedForm } from '../../identity/form';
+import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
 
@@ -21,7 +22,7 @@ export function ForgotPasswordPage(): ReactElement {
   const [email, setEmail] = useState('');
   const [sentTo, setSentTo] = useState<string | null>(null);
   const form = useCheckedForm(RequestPasswordResetBody, { email }, async (body) => {
-    await post('/auth/password-reset', body);
+    await call(requestPasswordReset, { body });
     setSentTo(body.email);
   });
   const emailEnabled = 'instance' in state && state.instance.emailEnabled;

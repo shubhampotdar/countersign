@@ -29,7 +29,7 @@ export async function outputsAndHistory(ui: Ui): Promise<void> {
   );
   await ui.shot('26-key-outputs');
   await ui.go('/w/1');
-  await ui.clickText('.tab', 'Rules');
+  await ui.clickText('.tab', 'Settings');
   await page.waitForSelector('[data-testid="rule-bps"]');
   await ui.shot('27-rules-impact-sign-off');
 

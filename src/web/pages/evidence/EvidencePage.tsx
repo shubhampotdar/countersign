@@ -2,7 +2,8 @@
 import type { ReactElement } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, Printer } from 'lucide-react';
-import type { EvidencePack } from '../../../shared/api/evidence';
+import { getEvidence, type EvidencePack } from '../../../shared/api/evidence';
+import { hrefOf } from '../../api/call';
 import { useApi } from '../../api/hooks';
 import { PageState } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
@@ -56,7 +57,8 @@ function sections(pack: EvidencePack): { title: string; body: ReactElement }[] {
 
 export function EvidencePage(): ReactElement {
   const { id } = useParams();
-  const { data: pack, error, reload } = useApi<EvidencePack>(`/change-requests/${id}/evidence`);
+  const asked = id ? { params: { id } } : null;
+  const { data: pack, error, reload } = useApi(getEvidence, asked);
   useCrumbs(
     pack
       ? [
@@ -69,7 +71,9 @@ export function EvidencePage(): ReactElement {
         ]
       : null,
   );
-  if (!pack) return <PageState error={error} onRetry={reload} label="Assembling the record…" />;
+  if (!pack || !asked) {
+    return <PageState error={error} onRetry={reload} label="Assembling the record…" />;
+  }
   return (
     <div className="page" style={{ maxWidth: 1000 }}>
       <div className="row no-print mb">
@@ -79,7 +83,10 @@ export function EvidencePage(): ReactElement {
         <span className="grow" />
         <a
           className="btn sm"
-          href={`/api/change-requests/${id}/evidence?download=1`}
+          href={hrefOf(getEvidence, {
+            ...asked,
+            query: { download: '1' },
+          })}
           data-testid="evidence-json"
         >
           <Download size={13} /> Download JSON

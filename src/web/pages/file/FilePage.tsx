@@ -5,10 +5,13 @@
 import { useState, type ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
 import { Activity, Download, FileInput, FileSearch, Gauge, GitBranch, History } from 'lucide-react';
-import type { FilePageData } from '../../../shared/api/files';
+import { addKeyOutput, getFile, removeKeyOutput } from '../../../shared/api/files';
 import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
-import { downloadUrl, request } from '../../api/client';
+import { can } from '../../access';
+import { call } from '../../api/call';
+import { RoleNote } from '../../components/RoleNote';
+import { downloadUrl } from '../../api/call';
 import { useAction, useApi } from '../../api/hooks';
 import { PlaceCopyModal } from '../../components/PlaceCopy';
 import { PageState, ReloadFailed } from '../../components/states';
@@ -30,7 +33,7 @@ type FileTab = 'preview' | 'history' | 'drafts' | 'activity' | 'outputs';
 
 export function FilePage(): ReactElement {
   const { id } = useParams();
-  const { data, error, reload } = useApi<FilePageData>(`/files/${id}`);
+  const { data, error, reload } = useApi(getFile, id ? { params: { id } } : null);
   const [tab, setTab] = useState<FileTab>('preview');
   const [starting, setStarting] = useState(false);
   const [locking, setLocking] = useState<VersionView | null>(null);
@@ -42,19 +45,21 @@ export function FilePage(): ReactElement {
       ? [{ label: data.workspace.name, to: `/w/${data.workspace.id}` }, { label: data.file.name }]
       : null,
   );
+  if (!data) return <PageState error={error} onRetry={reload} />;
+  const { file, main } = data;
+  const contributes = can(data.access, 'contribute');
+  const manages = can(data.access, 'manage');
   const makeOutput = (output: NewKeyOutput): Promise<boolean> =>
     run(async () => {
-      await request(`/files/${id}/key-outputs`, { body: output });
+      await call(addKeyOutput, { params: { id: file.id }, body: output });
       toast('ok', `“${output.label}” is now a key output`);
       reload();
     });
   const removeOutput = (outputId: number): Promise<boolean> =>
     run(async () => {
-      await request(`/key-outputs/${outputId}`, { method: 'DELETE' });
+      await call(removeKeyOutput, { params: { id: outputId } });
       reload();
     });
-  if (!data) return <PageState error={error} onRetry={reload} />;
-  const { file, main } = data;
   const activeDrafts = data.drafts.filter((d) => d.status === 'active');
   return (
     <div className="page">
@@ -78,22 +83,26 @@ export function FilePage(): ReactElement {
           <a className="btn" href={downloadUrl(main.id)}>
             <Download size={15} /> Download
           </a>
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setPlacing(true)}
-            data-testid="place-copy"
-          >
-            <FileInput size={15} /> Upload a returned copy
-          </button>
-          <button
-            type="button"
-            className="btn primary"
-            onClick={() => setStarting(true)}
-            data-testid="start-draft"
-          >
-            <GitBranch size={15} /> {T.startDraft}
-          </button>
+          {contributes ? (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setPlacing(true)}
+                data-testid="place-copy"
+              >
+                <FileInput size={15} /> Upload a returned copy
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                onClick={() => setStarting(true)}
+                data-testid="start-draft"
+              >
+                <GitBranch size={15} /> {T.startDraft}
+              </button>
+            </>
+          ) : null}
         </div>
       </div>
       <div className="banner info small mb">
@@ -103,6 +112,7 @@ export function FilePage(): ReactElement {
           edits, and ask for review. Approved changes are merged into {T.main}.
         </div>
       </div>
+      <RoleNote access={data.access} relevant={['contribute', 'manage']} />
       <LockedVersions data={data} />
       <TabList label="File views">
         <TabButton tab="preview" current={tab} onSelect={setTab}>
@@ -129,14 +139,20 @@ export function FilePage(): ReactElement {
           versionId={main.id}
           fileId={file.id}
           blame
-          onMakeOutput={file.kind === 'xlsx' ? makeOutput : undefined}
+          onMakeOutput={file.kind === 'xlsx' && manages ? makeOutput : undefined}
           outputs={data.keyOutputs}
         />
       ) : null}
       {tab === 'outputs' ? (
-        <OutputsTab mainNumber={main.number} outputs={data.keyOutputs} onRemove={removeOutput} />
+        <OutputsTab
+          mainNumber={main.number}
+          outputs={data.keyOutputs}
+          onRemove={manages ? removeOutput : undefined}
+        />
       ) : null}
-      {tab === 'history' ? <HistoryTab data={data} onLock={setLocking} /> : null}
+      {tab === 'history' ? (
+        <HistoryTab data={data} onLock={manages ? setLocking : undefined} />
+      ) : null}
       {tab === 'drafts' ? <DraftsTab drafts={data.drafts} /> : null}
       {tab === 'activity' ? (
         <div className="card">

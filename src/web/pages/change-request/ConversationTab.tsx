@@ -6,6 +6,7 @@
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ChangeRequestPageData, CommentThread } from '../../../shared/api/change-requests';
+import { can } from '../../access';
 import { NewComment } from '../../components/Comments';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { Conversation } from '../../components/timeline/Timeline';
@@ -76,10 +77,10 @@ export function ConversationTab({
           threads={data.threads}
           onChanged={reload}
           onJump={jump}
-          canWrite
+          canWrite={can(data.access, 'comment')}
         />
         <MergeBox data={data} reload={reload} />
-        {cr.status === 'open' ? (
+        {cr.status === 'open' && can(data.access, 'comment') ? (
           <div className="tl-item">
             <Avatar user={me} size="lg" />
             <div className="card grow">

@@ -4,7 +4,9 @@
  * shape, so pages only decide what to show.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { EndpointSpec, ResponseBody } from '../../shared/api';
 import { useToast } from '../toast';
+import { urlOf, type CallInput } from './call';
 import {
   type ApiError,
   isCancelled,
@@ -33,11 +35,19 @@ interface Answer<T> {
 }
 
 /**
- * Load a GET endpoint and keep its response. A new `path` loads again (null loads nothing); a
+ * Load a GET endpoint and keep its response. A new input loads again (null loads nothing); a
  * request that a newer one replaced is aborted, so a slow response never overwrites a newer one,
- * and nothing loaded for an earlier path is ever returned for this one.
+ * and nothing loaded for an earlier input is ever returned for this one.
  */
-export function useApi<T>(path: string | null): ApiState<T> {
+export function useApi<E extends EndpointSpec>(
+  endpoint: E,
+  input: CallInput<E> | null,
+): ApiState<ResponseBody<E>> {
+  return usePath<ResponseBody<E>>(input === null ? null : urlOf(endpoint, input));
+}
+
+/** useApi by the request's path, which tells one input from another. */
+function usePath<T>(path: string | null): ApiState<T> {
   const [answer, setAnswer] = useState<Answer<T> | null>(null);
   /** bumped by reload, so the same path is requested again */
   const [generation, setGeneration] = useState(0);

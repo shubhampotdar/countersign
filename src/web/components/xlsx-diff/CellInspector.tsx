@@ -19,9 +19,9 @@ import { T } from '../../../shared/glossary';
 import { XLSX_KINDS } from '../../../shared/kinds';
 import { capitalize, plural } from '../../format';
 import { NewComment, ThreadCard } from '../Comments';
-import { DriverChip, driverKey } from '../Impact';
 import { a1, cellKey, type Selection } from '../sheet-grid/addresses';
 import type { CellTrace } from './trace';
+import { TraceDetails } from './TraceDetails';
 
 const TYPE_LABEL: Record<CellChange['type'], string> = {
   input: T.input,
@@ -117,53 +117,6 @@ function CellValue({
       <div className="v">{cell?.text || '(empty)'}</div>
       {cell?.formula ? <div className="f">={cell.formula}</div> : null}
     </div>
-  );
-}
-
-function TraceDetails({
-  trace,
-  onDriver,
-}: {
-  trace: CellTrace | null;
-  onDriver: (driver: DriverRef) => void;
-}): ReactElement {
-  let movedBy: ReactElement | null = null;
-  if (trace?.movedBy?.length) {
-    movedBy = (
-      <div className="trace-box" data-testid="cell-drivers">
-        <div className="tiny muted bold">MOVED BY</div>
-        {trace.movedBy.map((driver) => (
-          <DriverChip key={driverKey(driver)} d={driver} onPick={onDriver} testId="cell-driver" />
-        ))}
-      </div>
-    );
-  } else if (trace?.movedBy) {
-    movedBy = (
-      <div className="small muted" data-testid="cell-drivers-none">
-        No edit here feeds this cell through formulas the app can follow.
-      </div>
-    );
-  }
-  let feeds: ReactElement | null = null;
-  if (trace?.feeds?.length) {
-    feeds = (
-      <div className="trace-box" data-testid="cell-feeds">
-        <div className="tiny muted bold">FEEDS KEY OUTPUTS</div>
-        <div className="small">{trace.feeds.join(' · ')}</div>
-      </div>
-    );
-  } else if (trace?.feeds) {
-    feeds = (
-      <div className="small muted" data-testid="cell-feeds-none">
-        Feeds none of the key outputs.
-      </div>
-    );
-  }
-  return (
-    <>
-      {movedBy}
-      {feeds}
-    </>
   );
 }
 

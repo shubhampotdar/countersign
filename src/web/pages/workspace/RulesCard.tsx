@@ -1,8 +1,12 @@
-/** The rules for merging into Main: approvals, checks, stale approvals and sign-off by impact. */
+/**
+ * The rules for merging into Main: approvals, checks, stale approvals, who may merge and sign-off
+ * by impact. Owners change them; everyone else sees them with the controls disabled.
+ */
 import { useState, type ReactElement } from 'react';
 import type { WorkspaceRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
-import { request } from '../../api/client';
+import { updateWorkspaceSettings } from '../../../shared/api/workspaces';
+import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { useSession } from '../../session';
 import { useToast } from '../../toast';
@@ -18,6 +22,7 @@ interface RulesForm {
   impactBps: string;
   /** a user id; empty turns the impact rule off */
   impactApprover: string;
+  onlyOwnersMerge: boolean;
 }
 
 function rulesForm(workspace: WorkspaceRecord): RulesForm {
@@ -27,14 +32,18 @@ function rulesForm(workspace: WorkspaceRecord): RulesForm {
     dismissStaleApprovals: Boolean(workspace.dismissStaleApprovals),
     impactBps: workspace.impactBps === null ? '' : String(workspace.impactBps),
     impactApprover: workspace.impactApprover ?? '',
+    onlyOwnersMerge: workspace.onlyOwnersMerge,
   };
 }
 
 export function RulesCard({
   workspace,
+  editable = true,
   onSaved,
 }: {
   workspace: WorkspaceRecord;
+  /** false: shown for reading, with every control disabled */
+  editable?: boolean;
   onSaved: () => void;
 }): ReactElement {
   const toast = useToast();
@@ -45,8 +54,8 @@ export function RulesCard({
     setForm((current) => ({ ...current, ...change }));
   const save = (): Promise<boolean> =>
     run(async () => {
-      await request(`/workspaces/${workspace.id}/settings`, {
-        method: 'PATCH',
+      await call(updateWorkspaceSettings, {
+        params: { id: workspace.id },
         body: {
           ...form,
           impactBps: form.impactBps === '' ? null : Number(form.impactBps),
@@ -61,7 +70,11 @@ export function RulesCard({
       <div className="card-h">
         <h3>Rules for merging into {T.main}</h3>
       </div>
-      <div className="card-b col" style={{ gap: 16, maxWidth: 560 }}>
+      <fieldset
+        className="card-b col plain-fieldset"
+        style={{ gap: 16, maxWidth: 560 }}
+        disabled={!editable}
+      >
         <div className="banner info small">
           {T.main} is protected: it can only change through an approved{' '}
           {T.changeRequest.toLowerCase()}. The author can never approve their own request.
@@ -95,6 +108,14 @@ export function RulesCard({
             onChange={(e) => update({ dismissStaleApprovals: e.target.checked })}
           />{' '}
           Dismiss approvals when a new version is added
+        </label>
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={form.onlyOwnersMerge}
+            onChange={(e) => update({ onlyOwnersMerge: e.target.checked })}
+          />{' '}
+          Only owners can merge (editors cannot)
         </label>
         <div className="hr" />
         <div className="bold">Sign-off by impact</div>
@@ -133,12 +154,19 @@ export function RulesCard({
             ))}
           </select>
         </div>
-        <div>
-          <button type="button" className="btn primary" disabled={busy} onClick={() => void save()}>
-            Save rules
-          </button>
-        </div>
-      </div>
+        {editable ? (
+          <div>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={busy}
+              onClick={() => void save()}
+            >
+              Save rules
+            </button>
+          </div>
+        ) : null}
+      </fieldset>
     </div>
   );
 }

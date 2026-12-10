@@ -6,8 +6,12 @@
  */
 import type { ReactElement } from 'react';
 import { RotateCcw, XCircle } from 'lucide-react';
-import type { ChangeRequestPageData } from '../../../../shared/api/change-requests';
-import { request } from '../../../api/client';
+import {
+  reopenChangeRequest,
+  type ChangeRequestPageData,
+} from '../../../../shared/api/change-requests';
+import { can } from '../../../access';
+import { call } from '../../../api/call';
 import { useAction } from '../../../api/hooks';
 import { MergedBox } from './MergedBox';
 import { OpenMergeBox } from './OpenMergeBox';
@@ -20,15 +24,27 @@ export function MergeBox({
   reload: () => void;
 }): ReactElement {
   if (data.cr.status === 'merged') return <MergedBox data={data} />;
-  if (data.cr.status === 'closed') return <ClosedBox crId={data.cr.id} reload={reload} />;
+  if (data.cr.status === 'closed') {
+    return (
+      <ClosedBox crId={data.cr.id} canReopen={can(data.access, 'contribute')} reload={reload} />
+    );
+  }
   return <OpenMergeBox data={data} reload={reload} />;
 }
 
-function ClosedBox({ crId, reload }: { crId: number; reload: () => void }): ReactElement {
+function ClosedBox({
+  crId,
+  canReopen,
+  reload,
+}: {
+  crId: number;
+  canReopen: boolean;
+  reload: () => void;
+}): ReactElement {
   const { busy, run } = useAction();
   const reopen = (): Promise<boolean> =>
     run(async () => {
-      await request(`/change-requests/${crId}/reopen`, { method: 'POST' });
+      await call(reopenChangeRequest, { params: { id: crId } });
       reload();
     });
   return (
@@ -40,9 +56,11 @@ function ClosedBox({ crId, reload }: { crId: number; reload: () => void }): Reac
         <div className="grow">
           <b>Closed without merging</b>
         </div>
-        <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
-          <RotateCcw size={13} /> Reopen
-        </button>
+        {canReopen ? (
+          <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
+            <RotateCcw size={13} /> Reopen
+          </button>
+        ) : null}
       </div>
     </div>
   );

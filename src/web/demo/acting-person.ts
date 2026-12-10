@@ -3,15 +3,16 @@
  * sample person until the visitor picks another from the top bar, which signs this browser in as
  * them (`POST /demo/sign-in`). This module is loaded only when the server says it runs the demo.
  */
-import type { Me } from '../../shared/api/identity';
-import { request } from '../api/client';
+import { demoSignIn } from '../../shared/api/demo';
+import { getMe } from '../../shared/api/identity';
+import { call } from '../api/call';
 
 /** The sample person the demo acts as for this browser now; returns their id. */
 export async function startActing(): Promise<string> {
-  return (await request<Me>('/me')).id;
+  return (await call(getMe)).id;
 }
 
 /** Act as sample person `id` from now on. */
 export async function actAs(id: string): Promise<void> {
-  await request<Me>('/demo/sign-in', { method: 'POST', body: { userId: id } });
+  await call(demoSignIn, { body: { userId: id } });
 }

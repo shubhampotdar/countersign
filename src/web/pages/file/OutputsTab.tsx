@@ -11,7 +11,8 @@ export function OutputsTab({
 }: {
   mainNumber: number;
   outputs: KeyOutputValue[];
-  onRemove: (outputId: number) => Promise<boolean>;
+  /** absent when this person may not choose key outputs */
+  onRemove?: (outputId: number) => Promise<boolean>;
 }): ReactElement {
   return (
     <div className="card" data-testid="outputs-card">
@@ -57,15 +58,17 @@ export function OutputsTab({
               </td>
               <td className="num bold">{output.reading?.text ?? '—'}</td>
               <td className="num">
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  title="Remove"
-                  aria-label={`Remove ${output.label}`}
-                  onClick={() => void onRemove(output.id)}
-                >
-                  <Trash2 size={13} />
-                </button>
+                {onRemove ? (
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    title="Remove"
+                    aria-label={`Remove ${output.label}`}
+                    onClick={() => void onRemove(output.id)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                ) : null}
               </td>
             </tr>
           ))}

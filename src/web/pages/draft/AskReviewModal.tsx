@@ -1,15 +1,24 @@
-/** Opening a change request for a draft: a title, why, and who should review it. */
+/**
+ * Opening a change request for a draft: a title, why, and who should review it. Reviewers are
+ * chosen from the workspace's members whose role lets them review.
+ */
 import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GitPullRequest } from 'lucide-react';
 import type { FileKind } from '../../../engine/browser';
-import type { ChangeRequestRecord, DraftRecord, FileRecord } from '../../../shared/api/records';
+import { openChangeRequest } from '../../../shared/api/drafts';
+import { listMembers } from '../../../shared/api/members';
+import type { DraftRecord, FileRecord } from '../../../shared/api/records';
+import { call } from '../../api/call';
 import { T } from '../../../shared/glossary';
-import { request } from '../../api/client';
 import { useAction } from '../../api/hooks';
+import { usePages } from '../../api/usePages';
 import { Modal } from '../../components/Modal';
+import { ErrorState } from '../../components/states';
 import { Avatar } from '../../components/ui';
 import { useSession } from '../../session';
+import { MoreButton } from '../workspace/settings/MoreButton';
+import { REVIEWING_ROLES } from '../workspace/settings/roles';
 import { useToast } from '../../toast';
 
 /** Who the demo suggests as reviewer: General Counsel for documents, the VP for workbooks. */
@@ -24,23 +33,26 @@ export function AskReviewModal({
   file: FileRecord;
   onClose: () => void;
 }): ReactElement {
-  const { boot, userId } = useSession();
+  const { userId } = useSession();
   const navigate = useNavigate();
   const toast = useToast();
   const [title, setTitle] = useState(draft.name);
   const [description, setDescription] = useState('');
-  const others = (boot?.users ?? []).filter((u) => u.id !== userId);
-  const [reviewers, setReviewers] = useState<string[]>(() =>
-    others.filter((u) => u.id === SUGGESTED_REVIEWER[file.kind]).map((u) => u.id),
-  );
+  const members = usePages(listMembers, { params: { id: file.workspaceId } });
+  const others = (members.items ?? [])
+    .filter((m) => REVIEWING_ROLES.has(m.role) && m.user.id !== userId)
+    .map((m) => m.user);
+  // until the person picks, the suggestion stands, once the members it may name have loaded
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const reviewers =
+    picked ?? others.filter((u) => u.id === SUGGESTED_REVIEWER[file.kind]).map((u) => u.id);
   const toggleReviewer = (reviewerId: string, on: boolean): void =>
-    setReviewers((current) =>
-      on ? [...current, reviewerId] : current.filter((r) => r !== reviewerId),
-    );
+    setPicked(on ? [...reviewers, reviewerId] : reviewers.filter((r) => r !== reviewerId));
   const { busy, failure, run } = useAction({ inDialog: true });
   const submit = (): Promise<boolean> =>
     run(async () => {
-      const cr = await request<ChangeRequestRecord>(`/drafts/${draft.id}/change-request`, {
+      const cr = await call(openChangeRequest, {
+        params: { id: draft.id },
         body: { title, description, reviewers },
       });
       toast('ok', `${T.changeRequest} #${cr.number} opened`);
@@ -104,6 +116,8 @@ export function AskReviewModal({
               <Avatar user={u} size="sm" /> {u.name} <span className="muted">· {u.title}</span>
             </label>
           ))}
+          {members.error ? <ErrorState error={members.error} onRetry={members.reload} /> : null}
+          <MoreButton more={members.more} busy={members.loadingMore} />
         </div>
       </fieldset>
       <div className="small muted">

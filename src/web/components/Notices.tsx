@@ -1,0 +1,36 @@
+/**
+ * What the engine had to simplify for a diff or a merge (rows lined up by position on a sheet too
+ * large to match, a workbook not recalculated), shown before the result it qualifies, so nobody
+ * reads the result without knowing it.
+ */
+import type { ReactElement } from 'react';
+import { AlertTriangle } from 'lucide-react';
+
+export function Notices({
+  notices,
+  className = '',
+}: {
+  notices?: readonly string[];
+  className?: string;
+}): ReactElement | null {
+  if (!notices?.length) return null;
+  return (
+    <div
+      className={`banner warn ${className}`}
+      role="note"
+      aria-label="Read this first"
+      data-testid="notices"
+    >
+      <AlertTriangle size={16} />
+      {notices.length === 1 ? (
+        <div>{notices[0]}</div>
+      ) : (
+        <ul className="notice-list">
+          {notices.map((notice) => (
+            <li key={notice}>{notice}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

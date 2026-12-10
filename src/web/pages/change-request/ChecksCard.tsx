@@ -10,10 +10,16 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import type { ChangeRequestPageData, CheckRun } from '../../../shared/api/change-requests';
+import {
+  rerunChecks,
+  type ChangeRequestPageData,
+  type CheckRun,
+} from '../../../shared/api/change-requests';
+import { can } from '../../access';
+import { call } from '../../api/call';
 import type { CheckFinding } from '../../../shared/api/engine';
 import { T } from '../../../shared/glossary';
-import { errorMessage, request } from '../../api/client';
+import { errorMessage } from '../../api/client';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { statusWords, tallyChecks, verdictOf } from './check-status';
@@ -110,7 +116,7 @@ export function ChecksCard({
   const tally = tallyChecks(checks);
   const rerun = async (): Promise<void> => {
     try {
-      await request(`/change-requests/${cr.id}/rerun-checks`, { method: 'POST' });
+      await call(rerunChecks, { params: { id: cr.id } });
       reload();
       toast('ok', 'Checks re-run');
     } catch (e) {
@@ -134,7 +140,7 @@ export function ChecksCard({
           </span>
         </h3>
         {verdict}
-        {cr.status === 'open' ? (
+        {cr.status === 'open' && can(data.access, 'contribute') ? (
           <button type="button" className="btn sm ghost" onClick={rerun} title="Run again">
             <RefreshCw size={13} />
           </button>

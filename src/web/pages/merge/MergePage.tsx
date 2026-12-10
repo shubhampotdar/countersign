@@ -7,13 +7,15 @@
 import { useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Info } from 'lucide-react';
-import type { ChangeRequestPageData } from '../../../shared/api/change-requests';
-import type { VersionView } from '../../../shared/api/records';
+import { getChangeRequest, merge as mergeEndpoint } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
-import { LONG_TIME_LIMIT_MS, request } from '../../api/client';
+import { mergeRefusal } from '../../access';
+import { call } from '../../api/call';
+import { LONG_TIME_LIMIT_MS } from '../../api/client';
 import { useAction, useApi } from '../../api/hooks';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { InteractionNotice } from '../../components/Interactions';
+import { Notices } from '../../components/Notices';
 import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { CUSTOM_CHOICE_PREFIX } from '../../format';
@@ -28,7 +30,7 @@ export function MergePage(): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
   const { busy, run } = useAction();
-  const { data: page, error, reload } = useApi<ChangeRequestPageData>(`/change-requests/${id}`);
+  const { data: page, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
   const [resolutions, setResolutions] = useState<Resolutions>({});
   const [customText, setCustomText] = useState<Readonly<Record<string, string>>>({});
   const { preview, error: previewError } = useMergePreview(id, resolutions);
@@ -64,7 +66,8 @@ export function MergePage(): ReactElement {
   };
   const merge = (): Promise<boolean> =>
     run(async () => {
-      const version = await request<VersionView>(`/change-requests/${id}/merge`, {
+      const version = await call(mergeEndpoint, {
+        params: { id: page.cr.id },
         body: { resolutions },
         // a merge rebuilds a workbook, which can take a while on a large one
         timeLimitMs: LONG_TIME_LIMIT_MS,
@@ -83,8 +86,10 @@ export function MergePage(): ReactElement {
       </div>
     );
   }
+  const refused = mergeRefusal(page.access, page.workspace);
   let footerNote = '';
-  if (otherBlockers.length) footerNote = otherBlockers.join(' ');
+  if (refused) footerNote = refused;
+  else if (otherBlockers.length) footerNote = otherBlockers.join(' ');
   else if (allDecided)
     footerNote = `Merging creates a new version of ${T.main} and closes the request.`;
   return (
@@ -100,6 +105,7 @@ export function MergePage(): ReactElement {
           </div>
         </div>
       </div>
+      <Notices notices={preview.notices} className="mb" />
       <div className="banner info mb">
         <Info size={16} />
         <div>
@@ -159,7 +165,7 @@ export function MergePage(): ReactElement {
         total={conflicts.length}
         note={footerNote}
         // a preview that failed to update may not reflect the latest decisions
-        canMerge={allDecided && otherBlockers.length === 0 && !previewError}
+        canMerge={allDecided && otherBlockers.length === 0 && !previewError && !refused}
         busy={busy}
         onMerge={() => void merge()}
       />

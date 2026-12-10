@@ -1,8 +1,8 @@
 /**
  * How the app reads a check's status. Statuses can be added on the server before this build knows
- * them (the engine is adding "not-run" for work too large to do), so the status is read as text:
- * only "passed" is a pass, and anything unknown is said in its own words and counts against the
- * merge like a check that did not pass.
+ * them, as "not-run" (work too large to do) was, so the status is read as text: only "passed" is a
+ * pass, and "not-run" or anything unknown is said in its own words and counts against the merge
+ * like a check that did not pass.
  */
 import type { CheckRun } from '../../../shared/api/change-requests';
 

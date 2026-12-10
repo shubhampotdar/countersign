@@ -4,8 +4,8 @@
  * column), the key outputs it feeds.
  */
 import {
-  driversOf,
-  outputsFed,
+  driversOfDetailed,
+  outputsFedDetailed,
   type Driver,
   type CellChange,
   type DriverRef,
@@ -24,6 +24,8 @@ export interface CellTrace {
   movedBy?: DriverRef[];
   /** an edited cell: the labels of the key outputs downstream of it */
   feeds?: string[];
+  /** why the trace was cut short, in the engine's words; what it found so far is still listed */
+  notice?: string;
 }
 
 const STRUCTURAL_EDITS: ReadonlySet<Edit['kind']> = new Set([
@@ -69,7 +71,11 @@ export function traceCell({
       : null;
   if (change?.type === 'recalc') {
     const was = sheet.oldName ? { sheet: sheet.oldName, r: change.oldR, c: change.oldC } : null;
-    return { movedBy: driversOf(before, after, edits, { after: here, before: was }) };
+    const { drivers, notice } = driversOfDetailed(before, after, edits, {
+      after: here,
+      before: was,
+    });
+    return notice ? { movedBy: drivers, notice } : { movedBy: drivers };
   }
   if (!outputs?.length) return null;
   let cells: { after?: Pos[]; before?: Pos[] } | null = null;
@@ -81,5 +87,6 @@ export function traceCell({
     if (edit) cells = { after: edit.after, before: edit.before };
   }
   if (!cells) return null;
-  return { feeds: outputsFed(before, after, cells, outputs) };
+  const { labels, notice } = outputsFedDetailed(before, after, cells, outputs);
+  return notice ? { feeds: labels, notice } : { feeds: labels };
 }

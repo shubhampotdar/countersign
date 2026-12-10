@@ -82,7 +82,7 @@ export interface SinceJson {
 
 export interface WorkspaceJson {
   requests: Array<{ id: number; title: string }>;
-  files: Array<{ id: number; kind: string }>;
+  files: Array<{ id: number; kind: string; name: string }>;
 }
 
 interface BootstrapJson {

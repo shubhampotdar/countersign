@@ -9,6 +9,7 @@ import { PageState } from '../components/states';
 import { useCrumbs } from '../crumbs';
 import { capitalize } from '../format';
 import { useSession } from '../session';
+import { NewWorkspaceButton } from './NewWorkspace';
 
 export function HomePage(): ReactElement {
   useCrumbs([]);
@@ -20,6 +21,9 @@ export function HomePage(): ReactElement {
         <div>
           <h1>{T.workspaces}</h1>
           <div className="sub">{APP_TAGLINE}.</div>
+        </div>
+        <div className="actions">
+          <NewWorkspaceButton />
         </div>
       </div>
       <Link to="/compare" className="card home-compare mb" data-testid="home-compare">

@@ -6,7 +6,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { z } from 'zod';
 import { fieldIssues } from '../../shared/api/issues';
-import { type ApiError, request, toApiError } from '../api/client';
+import { type ApiError, toApiError } from '../api/client';
 
 /** What is wrong with each field, by its name, as a sentence. */
 export type FieldErrors = Partial<Record<string, string>>;
@@ -115,9 +115,4 @@ export function useCheckedForm<S extends z.ZodType>(
       void check(e.currentTarget);
     },
   };
-}
-
-/** Send a checked body to `path` with POST and return the JSON answer. */
-export function post<T>(path: string, body: unknown): Promise<T> {
-  return request<T>(path, { method: 'POST', body });
 }

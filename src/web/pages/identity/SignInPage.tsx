@@ -1,9 +1,10 @@
 /** Signing in with an email address and password. */
 import { useState, type ReactElement } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { type Me, SignInBody } from '../../../shared/api/identity';
+import { SignInBody, signIn } from '../../../shared/api/identity';
+import { call } from '../../api/call';
 import { FormFailure, PasswordField, TextField } from '../../identity/fields';
-import { post, useCheckedForm } from '../../identity/form';
+import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { nextPath } from '../../identity/next';
 import { AuthFrame } from '../../shell/AuthFrame';
@@ -15,7 +16,7 @@ export function SignInPage(): ReactElement {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const form = useCheckedForm(SignInBody, { email, password }, async (body) => {
-    const me = await post<Me>('/auth/sign-in', body);
+    const me = await call(signIn, { body });
     navigate(nextPath(search), { replace: true });
     signedIn(me);
   });

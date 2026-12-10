@@ -1,10 +1,12 @@
-/** A workspace: its files, change requests, activity and the rules for merging into Main. */
+/** A workspace: its files, change requests, activity, and its settings (merge rules and members). */
 import { useState, type ReactElement } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { Activity, FileStack, GitPullRequest, Settings, Upload } from 'lucide-react';
-import type { WorkspacePageData } from '../../../shared/api/workspaces';
+import { getWorkspace } from '../../../shared/api/workspaces';
 import { T } from '../../../shared/glossary';
+import { can } from '../../access';
 import { useApi } from '../../api/hooks';
+import { RoleNote } from '../../components/RoleNote';
 import { PageState, ReloadFailed } from '../../components/states';
 import { EventLine } from '../../components/timeline/Timeline';
 import { TabButton, TabList } from '../../components/ui';
@@ -12,13 +14,13 @@ import { useCrumbs } from '../../crumbs';
 import { AddFileModal } from './AddFileModal';
 import { FilesTab } from './FilesTab';
 import { RequestsTab } from './RequestsTab';
-import { RulesCard } from './RulesCard';
+import { SettingsTab } from './settings/SettingsTab';
 
 type WorkspaceTab = 'files' | 'requests' | 'activity' | 'settings';
 
 export function WorkspacePage(): ReactElement {
   const { id } = useParams();
-  const { data, error, reload } = useApi<WorkspacePageData>(`/workspaces/${id}`);
+  const { data, error, reload } = useApi(getWorkspace, id ? { params: { id } } : null);
   // a link to a filtered list of requests (`?status=merged`) opens on the requests
   const [params] = useSearchParams();
   const [tab, setTab] = useState<WorkspaceTab>(params.has('status') ? 'requests' : 'files');
@@ -35,12 +37,22 @@ export function WorkspacePage(): ReactElement {
           <h1>{workspace.name}</h1>
           <div className="sub">{workspace.description}</div>
         </div>
-        <div className="actions">
-          <button type="button" className="btn" onClick={() => setAdding(true)}>
-            <Upload size={15} /> Add a file
-          </button>
-        </div>
+        {can(data.access, 'contribute') ? (
+          <div className="actions">
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setAdding(true)}
+              data-testid="add-file"
+            >
+              <Upload size={15} /> Add a file
+            </button>
+          </div>
+        ) : null}
       </div>
+      {tab === 'settings' ? null : (
+        <RoleNote access={data.access} relevant={['comment', 'review', 'contribute']} />
+      )}
       <TabList label="Workspace views">
         <TabButton tab="files" current={tab} onSelect={setTab}>
           <FileStack size={15} /> Files <span className="count">{data.files.length}</span>
@@ -53,7 +65,7 @@ export function WorkspacePage(): ReactElement {
           <Activity size={15} /> Activity
         </TabButton>
         <TabButton tab="settings" current={tab} onSelect={setTab}>
-          <Settings size={15} /> Rules
+          <Settings size={15} /> Settings
         </TabButton>
       </TabList>
       {tab === 'files' ? <FilesTab files={data.files} /> : null}
@@ -67,7 +79,9 @@ export function WorkspacePage(): ReactElement {
           </div>
         </div>
       ) : null}
-      {tab === 'settings' ? <RulesCard workspace={workspace} onSaved={reload} /> : null}
+      {tab === 'settings' ? (
+        <SettingsTab workspace={workspace} access={data.access} onSaved={reload} />
+      ) : null}
       {adding ? (
         <AddFileModal
           workspaceId={workspace.id}

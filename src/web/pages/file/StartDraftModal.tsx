@@ -1,9 +1,9 @@
 /** Starting a draft of a file: a name for the work, then the draft's page. */
 import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { DraftRecord } from '../../../shared/api/records';
+import { startDraft } from '../../../shared/api/files';
 import { T } from '../../../shared/glossary';
-import { request } from '../../api/client';
+import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { Modal } from '../../components/Modal';
 
@@ -21,7 +21,7 @@ export function StartDraftModal({
   const [name, setName] = useState('');
   const start = (): Promise<boolean> =>
     run(async () => {
-      const draft = await request<DraftRecord>(`/files/${fileId}/drafts`, { body: { name } });
+      const draft = await call(startDraft, { params: { id: fileId }, body: { name } });
       navigate(`/d/${draft.id}`);
     });
   return (

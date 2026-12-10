@@ -6,11 +6,12 @@
 import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MIN_PASSWORD_LENGTH } from '../../../shared/api/common';
-import { type Me, SetupBody } from '../../../shared/api/identity';
+import { type Me, SetupBody, setup } from '../../../shared/api/identity';
+import { call } from '../../api/call';
 import { toApiError } from '../../api/client';
 import { APP_NAME } from '../../../shared/glossary';
 import { FormFailure, PasswordField, TextField } from '../../identity/fields';
-import { post, useCheckedForm } from '../../identity/form';
+import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
 import { useToast } from '../../toast';
@@ -25,7 +26,7 @@ export function SetupPage(): ReactElement {
   const form = useCheckedForm(SetupBody, { name, email, password }, async (body) => {
     let me: Me;
     try {
-      me = await post<Me>('/auth/setup', body);
+      me = await call(setup, { body });
     } catch (e) {
       const error = toApiError(e);
       if (error.status !== 409) throw error;

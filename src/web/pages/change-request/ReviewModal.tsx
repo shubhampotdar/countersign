@@ -2,7 +2,8 @@
 import { useState, type ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import { T } from '../../../shared/glossary';
-import { request } from '../../api/client';
+import { review } from '../../../shared/api/change-requests';
+import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
@@ -27,7 +28,7 @@ export function ReviewModal({
   const approving = state === 'approved';
   const submit = (): Promise<boolean> =>
     run(async () => {
-      await request(`/change-requests/${crId}/reviews`, { body: { state, body } });
+      await call(review, { params: { id: crId }, body: { state, body } });
       toast('ok', approving ? 'Approved' : 'Changes requested');
       onDone();
     });

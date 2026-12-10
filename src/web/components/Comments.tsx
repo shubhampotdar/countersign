@@ -2,8 +2,10 @@
 import { useState, type ReactElement } from 'react';
 import { CheckCircle2, Grid3x3, MessageSquare, Pilcrow, RotateCcw } from 'lucide-react';
 import type { Anchor } from '../../engine/browser';
-import type { CommentThread } from '../../shared/api/change-requests';
-import { errorMessage, request } from '../api/client';
+import type { CommentAnchor } from '../../shared/api/engine';
+import { addComment, resolveComment, type CommentThread } from '../../shared/api/change-requests';
+import { call } from '../api/call';
+import { errorMessage } from '../api/client';
 import { useSession } from '../session';
 import { useToast } from '../toast';
 import { Avatar, Time } from './ui';
@@ -32,7 +34,8 @@ function ReplyBox({
     if (!reply.trim()) return;
     setBusy(true);
     try {
-      await request(`/change-requests/${thread.crId}/comments`, {
+      await call(addComment, {
+        params: { id: thread.crId },
         body: { body: reply, parentId: thread.id },
       });
       setReply('');
@@ -45,7 +48,7 @@ function ReplyBox({
   };
   const setResolved = async (resolved: boolean): Promise<void> => {
     try {
-      await request(`/comments/${thread.id}/resolve`, { body: { resolved } });
+      await call(resolveComment, { params: { id: thread.id }, body: { resolved } });
       onChanged();
     } catch (e) {
       toast('error', errorMessage(e));
@@ -166,7 +169,8 @@ export function NewComment({
   placeholder = 'Leave a comment…',
 }: {
   crId: number;
-  anchor: Anchor | null;
+  /** a cell or a paragraph; null for a general comment */
+  anchor: CommentAnchor | null;
   onPosted: () => void;
   placeholder?: string;
 }): ReactElement {
@@ -176,7 +180,7 @@ export function NewComment({
   const post = async (): Promise<void> => {
     setBusy(true);
     try {
-      await request(`/change-requests/${crId}/comments`, { body: { body, anchor } });
+      await call(addComment, { params: { id: crId }, body: { body, anchor } });
       setBody('');
       onPosted();
       toast('ok', 'Comment added');

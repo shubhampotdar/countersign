@@ -7,14 +7,16 @@
 import { useState, type ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MIN_PASSWORD_LENGTH } from '../../../shared/api/common';
-import { type Me, SignInBody } from '../../../shared/api/identity';
+import { SignInBody, signIn } from '../../../shared/api/identity';
+import { call } from '../../api/call';
 import {
   AcceptInvitationBody,
+  acceptInvitation,
   type InvitationAccepted,
   type InvitationLookup,
 } from '../../../shared/api/invitations';
 import { FormFailure, PasswordField, TextField } from '../../identity/fields';
-import { post, useCheckedForm } from '../../identity/form';
+import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 
 /** What the invitation page is told after signing in: accept the invitation straight away. */
@@ -41,7 +43,7 @@ function NewAccountForm({ token, email }: { token: string; email: string }): Rea
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const form = useCheckedForm(NewAccountBody, { token, name, password }, async (body) => {
-    accepted(await post<InvitationAccepted>('/invitations/accept', body));
+    accepted(await call(acceptInvitation, { body }));
   });
   return (
     <form className="stack" onSubmit={form.onSubmit} noValidate>
@@ -85,7 +87,7 @@ function ExistingAccountForm({ email }: { email: string }): ReactElement {
   const { pathname } = useLocation();
   const [password, setPassword] = useState('');
   const form = useCheckedForm(SignInBody, { email, password }, async (body) => {
-    const me = await post<Me>('/auth/sign-in', body);
+    const me = await call(signIn, { body });
     navigate(pathname, { replace: true, state: JOIN_ON_ARRIVAL });
     signedIn(me);
   });

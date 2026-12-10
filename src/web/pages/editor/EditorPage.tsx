@@ -5,8 +5,8 @@
  */
 import type { ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
-import type { DraftPageData } from '../../../shared/api/drafts';
-import type { VersionModel } from '../../../shared/api/versions';
+import { getDraft } from '../../../shared/api/drafts';
+import { viewVersion } from '../../../shared/api/versions';
 import { T } from '../../../shared/glossary';
 import { useApi } from '../../api/hooks';
 import { ErrorState, PageState, ReloadFailed } from '../../components/states';
@@ -16,12 +16,12 @@ import { SheetEditor } from './SheetEditor';
 
 export function EditorPage(): ReactElement {
   const { id } = useParams();
-  const { data: draft, error, reload } = useApi<DraftPageData>(`/drafts/${id}`);
+  const { data: draft, error, reload } = useApi(getDraft, id ? { params: { id } } : null);
   const {
     data: view,
     error: viewError,
     reload: reloadView,
-  } = useApi<VersionModel>(draft ? `/versions/${draft.head.id}/view` : null);
+  } = useApi(viewVersion, draft ? { params: { id: draft.head.id } } : null);
   useCrumbs(
     draft
       ? [

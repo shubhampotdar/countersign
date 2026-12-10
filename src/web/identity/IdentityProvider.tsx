@@ -15,9 +15,10 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import type { Me } from '../../shared/api/identity';
-import type { InstanceInfo } from '../../shared/api/instance';
-import { type ApiError, announceSignedIn, onSignedOut, request, toApiError } from '../api/client';
+import { getMe, signOut as signOutEndpoint, type Me } from '../../shared/api/identity';
+import { getInstance, type InstanceInfo } from '../../shared/api/instance';
+import { call } from '../api/call';
+import { type ApiError, announceSignedIn, onSignedOut, toApiError } from '../api/client';
 import type * as ActingPerson from '../demo/acting-person';
 
 type DemoModule = typeof ActingPerson;
@@ -54,7 +55,7 @@ export function useIdentity(): Identity {
 
 /** What the app is and who is signed in, from the server. */
 async function startingState(): Promise<{ state: IdentityState; demo: DemoModule | null }> {
-  const instance = await request<InstanceInfo>('/instance');
+  const instance = await call(getInstance);
   if (instance.setupRequired) return { state: { status: 'setup', instance }, demo: null };
   if (instance.demo) {
     // the demo's code is loaded only when the server runs the demo (D9)
@@ -63,7 +64,7 @@ async function startingState(): Promise<{ state: IdentityState; demo: DemoModule
     return { state: { status: 'demo', instance, actingAs }, demo };
   }
   try {
-    const me = await request<Me>('/me');
+    const me = await call(getMe);
     return { state: { status: 'signed-in', instance, me, sessionEnded: false }, demo: null };
   } catch (e) {
     const error = toApiError(e);
@@ -123,7 +124,7 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
 
   const signOut = useCallback(async () => {
     // the session ends on the server even if this browser cannot hear back; show sign-in anyway
-    await request('/auth/sign-out', { method: 'POST' }).catch(() => undefined);
+    await call(signOutEndpoint).catch(() => undefined);
     setState((was) =>
       was.status === 'signed-in' ? { status: 'signed-out', instance: was.instance } : was,
     );

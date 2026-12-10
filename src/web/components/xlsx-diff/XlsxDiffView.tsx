@@ -19,6 +19,7 @@ import { a1, cellKey, type CellRange, type Selection } from '../sheet-grid/addre
 import { Grid } from '../sheet-grid/Grid';
 import { CellInspector } from './CellInspector';
 import { ChangeGroup } from './ChangeList';
+import { Notices } from '../Notices';
 import { OtherChanges } from '../other-changes/OtherChanges';
 import { KNOWN_DIFF_PARTS, otherChanges } from '../other-changes/other-changes';
 import { DiffToolbar } from './DiffToolbar';
@@ -118,7 +119,14 @@ export function XlsxDiffView({
     return traceCell({ selected, sheet, change: selectedChange, edits, before, after, outputs });
   }, [selected, sheet, selectedChange, edits, before, after, outputs]);
 
-  if (!sheet) return <div className="empty">This workbook has no sheets.</div>;
+  if (!sheet) {
+    return (
+      <div className="col" style={{ gap: 10 }}>
+        <Notices notices={diff.notices} />
+        <div className="empty">This workbook has no sheets.</div>
+      </div>
+    );
+  }
 
   const toggleKind = (kind: KindKey): void => {
     const next = new Set(active);
@@ -136,6 +144,7 @@ export function XlsxDiffView({
 
   return (
     <div className="col" style={{ gap: 10 }}>
+      <Notices notices={diff.notices} />
       <DiffToolbar
         counts={diff.counts}
         active={active}

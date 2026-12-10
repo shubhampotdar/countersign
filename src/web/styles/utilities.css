@@ -99,3 +99,10 @@ fieldset.plain > legend {
   flex-direction: column;
   gap: 14px;
 }
+
+/* a fieldset that only groups (to disable its controls at once), with no frame of its own */
+.plain-fieldset {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}

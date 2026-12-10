@@ -1,6 +1,6 @@
 /** Read-only view of one version (a workbook or a document), with "last changed by" for versions on Main. */
 import type { ReactElement } from 'react';
-import type { VersionModel } from '../../../shared/api/versions';
+import { viewVersion } from '../../../shared/api/versions';
 import { useApi } from '../../api/hooks';
 import { ErrorState, Loading } from '../states';
 import type { OutputMarker } from './CellDetails';
@@ -22,7 +22,7 @@ export function VersionPreview({
   onMakeOutput?: (output: NewKeyOutput) => Promise<boolean>;
   outputs?: OutputMarker[];
 }): ReactElement {
-  const { data, error, reload } = useApi<VersionModel>(`/versions/${versionId}/view`);
+  const { data, error, reload } = useApi(viewVersion, { params: { id: versionId } });
   if (error) return <ErrorState error={error} onRetry={reload} />;
   if (!data) return <Loading />;
   if (data.kind === 'docx') {

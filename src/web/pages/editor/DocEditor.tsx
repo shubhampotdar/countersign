@@ -4,7 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { Save, Undo2 } from 'lucide-react';
 import type { DocModel } from '../../../engine/browser';
 import type { DraftPageData } from '../../../shared/api/drafts';
-import { request } from '../../api/client';
+import { editDocumentDraft } from '../../../shared/api/drafts';
+import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { DocView } from '../../components/doc-diff/DocView';
 import { plural } from '../../format';
@@ -41,7 +42,8 @@ export function DocEditor({
   const { busy, run } = useAction();
   const save = (): Promise<boolean> =>
     run(async () => {
-      await request(`/drafts/${draft.draft.id}/doc-edits`, {
+      await call(editDocumentDraft, {
+        params: { id: draft.draft.id },
         body: { blocks: [...edits.entries()].map(([index, text]) => ({ index, text })), message },
       });
       toast('ok', 'Saved as a new draft version');

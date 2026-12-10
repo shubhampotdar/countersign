@@ -24,7 +24,7 @@ const summary = (id: number, status: ChangeRequestSummary['status']): ChangeRequ
     createdAt: '2026-12-01T10:00:00.000Z',
     file: { id: 1, name: 'Model.xlsx', kind: 'xlsx' },
     diff: { counts: null },
-    checks: { total: 0, failed: 0 },
+    checks: { total: 0, failed: 0, notRun: 0 },
     approvals: 0,
     required: 1,
     comments: 0,
@@ -89,6 +89,8 @@ describe('the merge box', () => {
     const data = {
       ...crFixture,
       merge: { ...crFixture.merge, conflicts: 0 },
+      // the author's own request, which they may close
+      access: { role: 'editor', actions: ['read', 'comment', 'review', 'contribute', 'merge'] },
     } as unknown as ChangeRequestPageData;
     render(
       <MemoryRouter>

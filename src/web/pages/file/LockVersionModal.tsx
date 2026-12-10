@@ -2,7 +2,8 @@
 import { useState, type ReactElement } from 'react';
 import { Lock } from 'lucide-react';
 import type { VersionView } from '../../../shared/api/records';
-import { request } from '../../api/client';
+import { lockVersion } from '../../../shared/api/versions';
+import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
@@ -21,7 +22,7 @@ export function LockVersionModal({
   const [name, setName] = useState('');
   const save = (): Promise<boolean> =>
     run(async () => {
-      await request(`/versions/${version.id}/lock`, { body: { name } });
+      await call(lockVersion, { params: { id: version.id }, body: { name } });
       toast('ok', `Version ${version.number} locked as “${name}”`);
       onDone();
     });

@@ -8,14 +8,16 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import type { Me } from '../../../shared/api/identity';
 import {
   AcceptInvitationBody,
-  type InvitationAccepted,
+  acceptInvitation,
+  lookUpInvitation,
   type InvitationLookup,
 } from '../../../shared/api/invitations';
+import { call } from '../../api/call';
 import { WORKSPACE_ROLE } from '../../../shared/glossary';
 import { ErrorState, Loading } from '../../components/states';
 import { Time } from '../../components/ui';
 import { FormFailure } from '../../identity/fields';
-import { post, useCheckedForm } from '../../identity/form';
+import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { useSession } from '../../session';
 import { AuthCard, AuthFrame } from '../../shell/AuthFrame';
@@ -50,7 +52,7 @@ function JoinAsSignedIn({
   const navigate = useNavigate();
   const { pathname, state: arrival } = useLocation();
   const form = useCheckedForm(AcceptInvitationBody, { token }, async (body) => {
-    const accepted = await post<InvitationAccepted>('/invitations/accept', body);
+    const accepted = await call(acceptInvitation, { body });
     // the workspace just joined is not in the list the app loaded at sign-in
     refreshBoot();
     navigate(`/w/${accepted.workspaceId}`, { replace: true });
@@ -91,7 +93,7 @@ function JoinAsSignedIn({
 /** The invitation a link stands for, looked up by its token. */
 function Invitation({ frame: Frame }: { frame: typeof AuthFrame }): ReactElement {
   const { state } = useIdentity();
-  const { token, lookup } = useTokenLookup<InvitationLookup>('/invitations/lookup');
+  const { token, lookup } = useTokenLookup(lookUpInvitation);
   if (lookup.status === 'loading') {
     return (
       <Frame title="Invitation">

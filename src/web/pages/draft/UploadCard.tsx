@@ -3,7 +3,9 @@ import { useState, type ReactElement } from 'react';
 import { Upload, Wand2 } from 'lucide-react';
 import type { FileKind } from '../../../engine/browser';
 import { T } from '../../../shared/glossary';
-import { request } from '../../api/client';
+import { sampleEdit } from '../../../shared/api/demo';
+import { uploadDraftVersion } from '../../../shared/api/drafts';
+import { call, hrefOf } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { FileDrop } from '../../components/FileDrop';
 import { useToast } from '../../toast';
@@ -26,7 +28,7 @@ export function UploadCard({
       const form = new FormData();
       form.append('file', chosen);
       form.append('message', message);
-      await request(`/drafts/${draftId}/versions`, { form });
+      await call(uploadDraftVersion, { params: { id: draftId }, form });
       toast('ok', 'New version added to the draft');
       setFile(null);
       setMessage('');
@@ -74,7 +76,7 @@ export function UploadCard({
           <a
             className="small row"
             style={{ gap: 5 }}
-            href={`/api/drafts/${draftId}/sample-edit`}
+            href={hrefOf(sampleEdit, { params: { id: draftId } })}
             title="Demo helper: a copy of the latest version with a few realistic edits, as if edited in Office"
           >
             <Wand2 size={13} /> Demo: download a sample edited copy

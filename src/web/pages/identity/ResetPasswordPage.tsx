@@ -4,12 +4,13 @@ import { Link, useNavigate } from 'react-router-dom';
 import { MIN_PASSWORD_LENGTH } from '../../../shared/api/common';
 import {
   CompletePasswordResetBody,
-  type Me,
-  type PasswordResetLookup,
+  completePasswordReset,
+  lookUpPasswordReset,
 } from '../../../shared/api/identity';
+import { call } from '../../api/call';
 import { ErrorState, Loading } from '../../components/states';
 import { FormFailure, PasswordField, TextField } from '../../identity/fields';
-import { post, useCheckedForm } from '../../identity/form';
+import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
 import { useTokenLookup } from './useTokenLookup';
@@ -19,7 +20,7 @@ function NewPasswordForm({ token, email }: { token: string; email: string }): Re
   const navigate = useNavigate();
   const [password, setPassword] = useState('');
   const form = useCheckedForm(CompletePasswordResetBody, { token, password }, async (body) => {
-    const me = await post<Me>('/auth/password-reset/complete', body);
+    const me = await call(completePasswordReset, { body });
     navigate('/', { replace: true });
     signedIn(me);
   });
@@ -58,7 +59,7 @@ function NewPasswordForm({ token, email }: { token: string; email: string }): Re
 }
 
 export function ResetPasswordPage(): ReactElement {
-  const { token, lookup } = useTokenLookup<PasswordResetLookup>('/auth/password-reset/lookup');
+  const { token, lookup } = useTokenLookup(lookUpPasswordReset);
   if (lookup.status === 'loading')
     return (
       <AuthFrame title="Choose a new password">

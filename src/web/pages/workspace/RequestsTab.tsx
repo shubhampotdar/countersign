@@ -1,13 +1,13 @@
 /** The change requests of a workspace, open, merged or closed, with their state at a glance. */
 import type { ReactElement } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, MessageSquare, XCircle } from 'lucide-react';
+import { CheckCircle2, CircleSlash, MessageSquare, XCircle } from 'lucide-react';
 import type { RequestStatus } from '../../../shared/api/records';
 import type { ChangeRequestSummary } from '../../../shared/api/workspaces';
 import { KindChips } from '../../components/Kinds';
 import { Empty } from '../../components/states';
 import { FileIcon, Person, StatusPill, Time } from '../../components/ui';
-import { approvalCount } from '../../format';
+import { approvalCount, plural } from '../../format';
 
 const REQUEST_FILTERS: readonly RequestStatus[] = ['open', 'merged', 'closed'];
 const FILTER_LABEL: Record<RequestStatus, string> = {
@@ -71,6 +71,14 @@ function ChecksIcon({ checks }: { checks: ChangeRequestSummary['checks'] }): Rea
     return (
       <span title="Checks failing">
         <XCircle size={15} color="var(--bad)" />
+      </span>
+    );
+  }
+  // a check that could not run has not passed, and blocks the merge like a failure
+  if (checks.notRun) {
+    return (
+      <span title={`${plural(checks.notRun, 'check')} did not run`}>
+        <CircleSlash size={15} color="var(--warn)" />
       </span>
     );
   }

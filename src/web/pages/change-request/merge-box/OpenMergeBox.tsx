@@ -2,10 +2,15 @@
 import type { ReactElement } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Check, GitMerge } from 'lucide-react';
-import type { ChangeRequestPageData } from '../../../../shared/api/change-requests';
-import type { VersionView } from '../../../../shared/api/records';
+import {
+  closeChangeRequest,
+  merge as mergeEndpoint,
+  type ChangeRequestPageData,
+} from '../../../../shared/api/change-requests';
+import { can, mergeRefusal } from '../../../access';
+import { call } from '../../../api/call';
 import { T } from '../../../../shared/glossary';
-import { LONG_TIME_LIMIT_MS, request, type ApiError } from '../../../api/client';
+import { LONG_TIME_LIMIT_MS, type ApiError } from '../../../api/client';
 import { useAction } from '../../../api/hooks';
 import { InteractionNotice } from '../../../components/Interactions';
 import { useToast } from '../../../toast';
@@ -38,12 +43,14 @@ export function OpenMergeBox({
   const busy = merging.busy || closing.busy;
   const { cr, rule, merge: mergeState } = data;
   const conflicts = mergeState.conflicts;
+  const refused = mergeRefusal(data.access, data.workspace);
   const otherBlockers = data.blockers.length > 0;
   const status = mainStatus(mergeState);
   const merge = (): Promise<boolean> =>
     merging.run(
       async () => {
-        const version = await request<VersionView>(`/change-requests/${cr.id}/merge`, {
+        const version = await call(mergeEndpoint, {
+          params: { id: cr.id },
           body: { resolutions: {} },
           // a merge rebuilds a workbook, which can take a while on a large one
           timeLimitMs: LONG_TIME_LIMIT_MS,
@@ -60,7 +67,7 @@ export function OpenMergeBox({
     );
   const close = (): Promise<boolean> =>
     closing.run(async () => {
-      await request(`/change-requests/${cr.id}/close`, { method: 'POST' });
+      await call(closeChangeRequest, { params: { id: cr.id } });
       reload();
     });
   return (
@@ -92,7 +99,7 @@ export function OpenMergeBox({
         detail={status.detail}
       />
       <div className="mb-row" style={{ background: 'var(--surface-2)' }}>
-        {conflicts ? (
+        {conflicts && !refused ? (
           <Link className="btn merge" to={`/cr/${cr.id}/merge`} data-testid="resolve-conflicts">
             <GitMerge size={15} /> Resolve conflicts{otherBlockers ? '' : ' and merge'}
           </Link>
@@ -100,7 +107,8 @@ export function OpenMergeBox({
           <button
             type="button"
             className="btn merge"
-            disabled={otherBlockers || busy}
+            disabled={otherBlockers || busy || refused !== null}
+            aria-describedby={refused ? 'merge-refused' : undefined}
             onClick={() => void merge()}
             data-testid="merge-button"
           >
@@ -108,11 +116,23 @@ export function OpenMergeBox({
           </button>
         )}
         <span className="grow small muted" style={{ alignSelf: 'center' }}>
+          {refused ? (
+            <span id="merge-refused" data-testid="merge-refused">
+              {refused}{' '}
+            </span>
+          ) : null}
           {otherBlockers ? data.blockers.join(' ') : ''}
         </span>
-        <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void close()}>
-          {closing.busy ? 'Closing…' : 'Close request'}
-        </button>
+        {can(data.access, 'contribute') ? (
+          <button
+            type="button"
+            className="btn sm ghost"
+            disabled={busy}
+            onClick={() => void close()}
+          >
+            {closing.busy ? 'Closing…' : 'Close request'}
+          </button>
+        ) : null}
       </div>
     </div>
   );

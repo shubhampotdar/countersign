@@ -28,3 +28,18 @@
   border-color: #f3c3be;
   color: #8a241c;
 }
+
+/* several notices in one banner, one to a line */
+.notice-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+/* what the person's role does not allow on this page */
+.role-note {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--muted);
+  margin: 0 0 12px;
+}

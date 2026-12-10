@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { CheckCircle2, CircleDashed, Download, GitBranch, XCircle } from 'lucide-react';
 import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
-import { downloadUrl } from '../../api/client';
+import { downloadUrl } from '../../api/call';
 import { Person } from '../../components/ui';
 import { approvalCount, plural } from '../../format';
 

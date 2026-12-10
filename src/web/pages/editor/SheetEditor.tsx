@@ -4,7 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { Info, Save, Undo2 } from 'lucide-react';
 import type { SheetModel, WorkbookModel } from '../../../engine/browser';
 import type { DraftPageData } from '../../../shared/api/drafts';
-import { request } from '../../api/client';
+import { editWorkbookDraft } from '../../../shared/api/drafts';
+import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { cellKey, plainAxis, type Selection } from '../../components/sheet-grid/addresses';
 import { Grid } from '../../components/sheet-grid/Grid';
@@ -94,7 +95,8 @@ export function SheetEditor({
   };
   const save = (): Promise<boolean> =>
     run(async () => {
-      await request(`/drafts/${draft.draft.id}/edits`, {
+      await call(editWorkbookDraft, {
+        params: { id: draft.draft.id },
         body: { edits: cellEdits(typed, rowEdits), message },
       });
       toast('ok', 'Saved as a new draft version');

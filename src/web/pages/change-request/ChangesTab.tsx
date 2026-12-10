@@ -5,7 +5,11 @@
  */
 import { useMemo, type ReactElement } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { ChangeRequestDiff, ChangeRequestPageData } from '../../../shared/api/change-requests';
+import {
+  getChangeRequestDiff,
+  type ChangeRequestPageData,
+} from '../../../shared/api/change-requests';
+import { can } from '../../access';
 import { useApi } from '../../api/hooks';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { ImpactPanel, changeLink } from '../../components/Impact';
@@ -41,7 +45,7 @@ export function ChangesTab({
     data: diff,
     error,
     reload: reloadDiff,
-  } = useApi<ChangeRequestDiff>(`/change-requests/${crId}/diff`);
+  } = useApi(getChangeRequestDiff, { params: { id: crId } });
   const focus = useMemo(() => focusFromParams(params), [params]);
   if (error) return <ErrorState error={error} />;
   if (!diff) return <Loading label="Comparing versions…" />;
@@ -50,7 +54,7 @@ export function ChangesTab({
     reloadDiff();
     reload();
   };
-  const canComment = data.cr.status === 'open';
+  const canComment = data.cr.status === 'open' && can(data.access, 'comment');
   if (diff.kind === 'docx') {
     const block = params.get('block');
     return (
