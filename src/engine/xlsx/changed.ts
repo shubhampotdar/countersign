@@ -15,8 +15,10 @@
  * dependency graph cannot see (defined names, INDIRECT, OFFSET, 3D and table
  * references, _xlfn. functions) are fed by any change (recalc.ts).
  */
-import { AxisMap, scanRefs, transformFormula, type SheetTransform } from './formula';
-import { untraceable, untraceablePositions, type Calibration } from './recalc';
+import { MAX_COL, MAX_ROW } from './a1';
+import { AxisMap, transformFormula, type SheetTransform } from './formula';
+import { untraceablePositions, type Calibration } from './recalc';
+import { FormulaReader, type Reading } from './reads';
 import { axisMapFromOrigins, mergedIndex, type MergePlan, type Origin } from './plan';
 import { cellKey, type CellValue, type Pos, type SheetModel, type WorkbookModel } from './types';
 
@@ -74,6 +76,7 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
   const transforms = mainTransforms(plan, main);
   const lookup = (name: string): SheetTransform | undefined => transforms.get(name.toLowerCase());
   const dropped = droppedSheet(plan, main);
+  const mainReader = new FormulaReader(main);
   const changed: Pos[] = [];
   for (const planSheet of plan.sheets) {
     const sheet = model.sheets.find((candidate) => candidate.name === planSheet.name);
@@ -98,10 +101,14 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
     changed.push(...emptied(sheet, mainSheet, planSheet.rows, planSheet.cols));
   }
   const moves = movedSheets(plan, main);
-  changed.push(...structurallyFed(model, plan, main, transforms, moves));
+  changed.push(...structurallyFed(model, plan, main, mainReader, transforms, moves));
   changed.push(
     ...namesFed(model, main, lookup, (name) =>
-      readsResized(name.formula, name.scope ?? main.sheets[0]?.name ?? '', transforms, moves),
+      readsResized(
+        mainReader.read(name.scope ?? main.sheets[0]?.name ?? '', name.formula),
+        transforms,
+        moves,
+      ),
     ),
   );
   // a structure change is a change: what the dependency graph cannot see
@@ -185,8 +192,25 @@ function droppedSheet(plan: MergePlan, main: WorkbookModel): boolean {
 }
 
 /** Functions whose value depends on where a reference, or the formula itself, sits. */
-const POSITIONAL =
-  /(?<![\w.])(?:ROW|ROWS|COLUMN|COLUMNS|OFFSET|INDIRECT|CELL|ADDRESS|SHEET|SHEETS|FORMULATEXT|INFO|AREAS)\s*\(/i;
+const POSITIONAL = new Set([
+  'ROW',
+  'ROWS',
+  'COLUMN',
+  'COLUMNS',
+  'OFFSET',
+  'INDIRECT',
+  'CELL',
+  'ADDRESS',
+  'SHEET',
+  'SHEETS',
+  'FORMULATEXT',
+  'INFO',
+  'AREAS',
+]);
+
+/** Whether a formula calls a position function, or reads what cannot be told. */
+const positional = (reading: Reading | null): boolean =>
+  !reading || [...reading.functions].some((name) => POSITIONAL.has(name));
 
 /** Lines a..b of a moved axis are no longer as many, or no longer there. */
 function resized(map: AxisMap, a: number, b: number): boolean {
@@ -201,30 +225,26 @@ function resized(map: AxisMap, a: number, b: number): boolean {
  * row along the moved lines (what is at each position in it moved).
  */
 function readsResized(
-  formula: string,
-  ownSheet: string,
+  reading: Reading | null,
   transforms: Map<string, SheetTransform>,
   moves: Map<string, { rows: boolean; cols: boolean }>,
 ): boolean {
-  for (const ref of scanRefs(formula)) {
-    const name = (ref.sheet ?? ownSheet).toLowerCase();
-    const move = moves.get(name);
-    const transform = transforms.get(name);
-    if (!move || !transform || ref.kind === 'cell') continue;
-    if (
-      ref.kind === 'cols' &&
-      (move.rows || (move.cols && resized(transform.cols, ref.c1, ref.c2)))
-    )
+  if (!reading) return true;
+  for (const area of reading.areas) {
+    const move = moves.get(area.sheet);
+    const transform = transforms.get(area.sheet);
+    if (!move || !transform || (area.r1 === area.r2 && area.c1 === area.c2)) continue;
+    const wholeColumns = area.r1 === 1 && area.r2 === MAX_ROW;
+    const wholeRows = area.c1 === 1 && area.c2 === MAX_COL;
+    if (wholeColumns && (move.rows || (move.cols && resized(transform.cols, area.c1, area.c2))))
+      return true;
+    if (wholeRows && (move.cols || (move.rows && resized(transform.rows, area.r1, area.r2))))
       return true;
     if (
-      ref.kind === 'rows' &&
-      (move.cols || (move.rows && resized(transform.rows, ref.r1, ref.r2)))
-    )
-      return true;
-    if (
-      ref.kind === 'range' &&
-      ((move.rows && resized(transform.rows, ref.r1, ref.r2)) ||
-        (move.cols && resized(transform.cols, ref.c1, ref.c2)))
+      !wholeColumns &&
+      !wholeRows &&
+      ((move.rows && resized(transform.rows, area.r1, area.r2)) ||
+        (move.cols && resized(transform.cols, area.c1, area.c2)))
     )
       return true;
   }
@@ -259,12 +279,9 @@ function moved(origins: Origin[], count: number): boolean {
   return next <= count;
 }
 
-/** Whether a formula names one of \`sheets\` (lower-cased) in a reference. */
-function namesSheet(formula: string, sheets: string[]): boolean {
-  const lower = formula.toLowerCase();
-  return sheets.some(
-    (name) => lower.includes(`${name}!`) || lower.includes(`'${name.replace(/'/g, "''")}'!`),
-  );
+/** Whether a formula reads one of `sheets` (lower-cased), or what cannot be told. */
+function namesSheet(reading: Reading | null, sheets: string[]): boolean {
+  return !reading || reading.areas.some((area) => sheets.includes(area.sheet));
 }
 
 /**
@@ -283,9 +300,11 @@ function structurallyFed(
   model: WorkbookModel,
   plan: MergePlan,
   main: WorkbookModel,
+  mainReader: FormulaReader,
   transforms: Map<string, SheetTransform>,
   moves: Map<string, { rows: boolean; cols: boolean }>,
 ): Pos[] {
+  const reader = new FormulaReader(model);
   const shifted = new Set<string>();
   const names: string[] = [];
   for (const planSheet of plan.sheets) {
@@ -306,14 +325,21 @@ function structurallyFed(
       const c = planSheet.cols[cell.c - 1]?.main;
       const was =
         r === undefined || c === undefined ? undefined : mainSheet.cells[cellKey(r, c)]?.formula;
-      // Main's text too: a reference to a deleted line no longer names its sheet
-      if (!(own || namesSheet(cell.formula, names) || (was && namesSheet(was, names)))) continue;
+      const wasReading =
+        was === undefined ? null : mainReader.read(mainSheet.name, was, { r: r ?? 0, c: c ?? 0 });
+      // Main's too: a reference to a deleted line no longer names its sheet
+      if (!(
+        own ||
+        namesSheet(reader.read(sheet.name, cell.formula, cell), names) ||
+        (was && namesSheet(wasReading, names))
+      ))
+        continue;
       if (
         was === undefined ||
         // a reference to a deleted line, now #REF!
         (cell.formula.toUpperCase().includes('#REF!') && !was.toUpperCase().includes('#REF!')) ||
-        POSITIONAL.test(was) ||
-        readsResized(was, mainSheet.name, transforms, moves)
+        positional(wasReading) ||
+        readsResized(wasReading, transforms, moves)
       )
         out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
     }
@@ -355,10 +381,15 @@ function namesFed(
     if (before.get(key) !== formula) differ.add(key.split('|')[1]);
   for (const key of before.keys()) if (!after.has(key)) differ.add(key.split('|')[1]);
   if (!differ.size) return [];
+  const reader = new FormulaReader(model);
   const out: Pos[] = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells))
-      if (cell.formula && untraceable(cell.formula, differ))
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula) continue;
+      // a formula using a name defined otherwise, directly or through another name
+      const reading = reader.read(sheet.name, cell.formula, cell);
+      if (!reading || [...reading.names].some((name) => differ.has(name)))
         out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    }
   return out;
 }

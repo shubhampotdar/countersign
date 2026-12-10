@@ -12,9 +12,11 @@ import { WORKBOOK_PART } from './size-check';
 import { isWorkbookPackage, readWorkbook } from './workbook-package';
 import {
   cellKey,
+  complete,
   type CellModel,
   type CellValue,
   type SheetModel,
+  type Workbook,
   type WorkbookModel,
 } from './types';
 import { addItems } from './items-read';
@@ -194,15 +196,22 @@ export function modelFromWorkbook(
 }
 
 /** The model of a workbook's verified package: its cells, and its names, notes, rules and sheet states. */
-export async function modelOf(pkg: Package, limits: Limits): Promise<WorkbookModel> {
+export async function modelOf(pkg: Package, limits: Limits): Promise<Workbook> {
   const text = new TextCount(limits);
-  const model = modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits, text);
+  const model = complete(modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits, text));
   addDataTables(model, pkg, limits);
   addItems(model, pkg, limits, text);
   const tables = [...tablesOf(pkg, limits)].flatMap(([sheet, list]) =>
-    list.map((table) => ({ name: table.name, sheet, ...table.range })),
+    list.map((table) => ({
+      name: table.name,
+      sheet,
+      ...table.range,
+      columns: table.columns,
+      headerRows: table.headerRow === null ? 0 : 1,
+      totalsRows: table.totalsRow ? 1 : 0,
+    })),
   );
-  if (tables.length) model.tables = tables;
+  model.tables = tables;
   model.parts = inventory(pkg, limits);
   return model;
 }
@@ -210,7 +219,7 @@ export async function modelOf(pkg: Package, limits: Limits): Promise<WorkbookMod
 export async function parseXlsx(
   buf: Buffer | Uint8Array,
   options?: ReadOptions,
-): Promise<WorkbookModel> {
+): Promise<Workbook> {
   return oneAtATime(async () => {
     const limits = limitsOf(options);
     const model = await modelOf(readWorkbook(buf, limits), limits);

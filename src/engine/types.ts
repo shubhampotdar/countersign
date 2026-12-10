@@ -170,11 +170,13 @@ export interface FileEngine<K extends FileKind> {
   mime: string;
   parse(buf: Buffer, options?: ReadOptions): Promise<ModelOf<K>>;
   diff(a: ModelOf<K>, b: ModelOf<K>): DiffOf<K>;
+  /** `options.limits.mergeCells` bounds a merge of workbooks (the defaults when not given) */
   merge(
     base: ModelOf<K>,
     main: ModelOf<K>,
     branch: ModelOf<K>,
     resolutions: Resolutions,
+    options?: ReadOptions,
   ): EngineMergeResult<ModelOf<K>>;
   checks: CheckDefinition<ModelOf<K>, DiffOf<K>>[];
   /** Follow an anchor from one version to a later one; null if what it pointed at was deleted. */

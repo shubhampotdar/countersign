@@ -10,6 +10,7 @@ import { parseArgs, type ParseArgsConfig } from 'node:util';
 import {
   DEFAULT_LIMITS,
   EngineLimitError,
+  InvalidEditError,
   InvalidFileError,
   kindFromName,
   type FileKind,
@@ -184,6 +185,12 @@ export async function guarded(io: Output, body: () => Promise<number>): Promise<
     if (error instanceof InvalidFileError || error instanceof EngineLimitError) {
       io.err(error.message);
       return EXIT.FILE;
+    }
+    // a value given on the command line that the engine refuses (custom:3/4/2024): the
+    // message says what to type instead
+    if (error instanceof InvalidEditError) {
+      io.err(error.message);
+      return EXIT.USAGE;
     }
     throw error;
   }

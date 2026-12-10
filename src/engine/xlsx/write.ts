@@ -31,7 +31,7 @@ import {
 } from './edits';
 import { cutByRowEdit } from './spans';
 import { headerAt, tablesOf } from './tables';
-import { AxisMap, scanRefs, transformFormula, type SheetTransform } from './formula';
+import { AxisMap, transformFormula, type SheetTransform } from './formula';
 import { openPackage, partText } from './package';
 import { rowSettings } from './row-attributes';
 import { placeItems } from './items-merge';
@@ -50,7 +50,16 @@ import {
 import { readSources, writeMergedXlsx, type ReadSources, type WriteSources } from './rebuild';
 import { recalcModel, notRecalculatedNotice, staleCells } from './recalc';
 import { calibrationFor, changedFromMain } from './changed';
-import { cellKey, type CellModel, type Pos, type WorkbookModel } from './types';
+import {
+  cellKey,
+  positionKey,
+  withSheets,
+  type CellModel,
+  type Pos,
+  type Workbook,
+  type WorkbookModel,
+} from './types';
+import { FormulaReader, reach, seesVisibility, type Reading } from './reads';
 import { parseUserInput, typedFormat } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 import type { Package } from '../common/archive';
@@ -96,13 +105,13 @@ function writtenProblems(
       faults: [],
     };
   }
-  // the cell checks too: they read each sheet once, in about the time parsing it takes
+  // the cell checks too: they read each sheet once, in about the time parsing it takes; the
+  // inputs only when the written file shows a problem, to leave out the ones it already had
+  const shown = validatePackage(writtenPackage, { cells: true });
   const before = new Set(
-    inputs.flatMap((input) => validatePackage(input, { cells: true }).map(key)),
+    shown.length ? inputs.flatMap((input) => validatePackage(input, { cells: true }).map(key)) : [],
   );
-  const found = validatePackage(writtenPackage, { cells: true }).filter(
-    (problem) => !before.has(key(problem)),
-  );
+  const found = shown.filter((problem) => !before.has(key(problem)));
   const notices: string[] = [];
   const names = found.filter((problem) => problem.kind === 'ref' && problem.name !== undefined);
   if (names.length)
@@ -199,9 +208,6 @@ async function unmodelled(
   };
 }
 
-/** SUBTOTAL and AGGREGATE can count only the rows that show: the engine does not compute that. */
-const VISIBILITY_FUNCTION = /\b(?:SUBTOTAL|AGGREGATE)\s*\(/i;
-
 /** The rows a sheet part hides. */
 function hiddenRows(xml: string): Set<number> {
   const out = new Set<number>();
@@ -214,8 +220,10 @@ function hiddenRows(xml: string): Set<number> {
 /**
  * The formulas whose value hangs on rows the merge hid or showed (a row's
  * `hidden` in the written file is not Main's): SUBTOTAL and AGGREGATE over
- * them, which the engine computes as if every row showed. In the written
- * file's coordinates, as `notRecalculated` names cells.
+ * them, which the engine computes as if every row showed, a formula whose
+ * reads are unknown, and every formula reading one of those, to a fixed point
+ * (reads.ts `reach`). In the written file's coordinates, as
+ * `notRecalculated` names cells.
  */
 async function visibilityFed(
   model: WorkbookModel,
@@ -224,12 +232,16 @@ async function visibilityFed(
   written: Buffer,
   limits: Limits,
 ): Promise<string[]> {
-  const uses = model.sheets.some((sheet) =>
-    Object.values(sheet.cells).some(
-      (cell) => cell.formula && VISIBILITY_FUNCTION.test(cell.formula),
-    ),
-  );
-  if (!uses) return [];
+  const reader = new FormulaReader(model);
+  const seeing: Array<{ pos: Pos; reading: Reading | null }> = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula) continue;
+      const reading = reader.read(sheet.name, cell.formula, cell);
+      if (seesVisibility(reading))
+        seeing.push({ pos: { sheet: sheet.name, r: cell.r, c: cell.c }, reading });
+    }
+  if (!seeing.length) return [];
   const [was, now] = await Promise.all([openPackage(main, limits), openPackage(written, limits)]);
   if (!was || !now) return [];
   const changed = new Map<string, Set<number>>();
@@ -251,16 +263,23 @@ async function visibilityFed(
     if (rows.size) changed.set(planSheet.name.toLowerCase(), rows);
   }
   if (!changed.size) return [];
+  const starts = seeing
+    .filter(
+      ({ reading }) =>
+        !reading ||
+        reading.areas.some((area) => {
+          const rows = changed.get(area.sheet);
+          return !!rows && [...rows].some((r) => r >= area.r1 && r <= area.r2);
+        }),
+    )
+    .map(({ pos }) => pos);
+  if (!starts.length) return [];
+  const reached = reach(model, starts, undefined, reader);
   const out: string[] = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells)) {
-      if (!cell.formula || !VISIBILITY_FUNCTION.test(cell.formula)) continue;
-      const covers = scanRefs(cell.formula).some((ref) => {
-        const rows = changed.get((ref.sheet ?? sheet.name).toLowerCase());
-        return !!rows && [...rows].some((r) => r >= ref.r1 && r <= ref.r2);
-      });
-      if (covers) out.push(`${quoteSheetName(sheet.name)}!${toA1(cell.r, cell.c)}`);
-    }
+    for (const cell of Object.values(sheet.cells))
+      if (cell.formula && reached.has(positionKey(sheet.name, cell.r, cell.c)))
+        out.push(`${quoteSheetName(sheet.name)}!${toA1(cell.r, cell.c)}`);
   return out;
 }
 
@@ -471,12 +490,12 @@ export async function applyEditsDetailed(
     const editedSheets = new Set(
       edits.flatMap((edit) => (edit.kind === 'set' ? [edit.sheet] : [])),
     );
-    let model: WorkbookModel = {
-      ...before,
-      sheets: before.sheets.map((sheet) =>
+    let model: Workbook = withSheets(
+      before,
+      before.sheets.map((sheet) =>
         editedSheets.has(sheet.name) ? { ...sheet, cells: { ...sheet.cells } } : sheet,
       ),
-    };
+    );
     const typed: Pos[] = [];
     const tables = tablesOf(pkg, limits);
     for (const edit of edits) {
@@ -511,6 +530,7 @@ export async function applyEditsDetailed(
         numFmt: typedFormat(
           parsed.value,
           previous ? previous.numFmt : sheet.cells[cellKey(r - 1, c)]?.numFmt,
+          parsed.format,
         ),
         styleKey: previous?.styleKey,
       };
@@ -595,7 +615,8 @@ async function applyRowEdit(
     };
   };
   const plan: MergePlan = { sheets: [] };
-  const out: WorkbookModel = { sheets: [] };
+  // the edited workbook is this one: its date system, precision and tables stand
+  const out: Workbook = withSheets(model, []);
   for (const sheet of model.sheets) {
     const cells: Record<string, CellModel> = {};
     for (const cell of Object.values(sheet.cells)) {
@@ -614,6 +635,10 @@ async function applyRowEdit(
       cols: sequentialOrigins(sheet.colCount, 'main'),
       styleFrom: {},
     };
+    // a row deleted below the data still moves what lies past it (a rule, a merged range, a
+    // name): the writer counts Main's rows to it, which the rows themselves cannot say
+    if (sheet === target && edit.kind === 'deleteRow' && length > sheet.rowCount)
+      planSheet.mainLength = length;
     if (sheet === target && edit.kind === 'insertRow') {
       // the new row takes the style of the row above it (like Excel)
       const above = edit.row > 1 ? edit.row - 1 : edit.row;

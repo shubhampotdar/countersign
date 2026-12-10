@@ -275,6 +275,36 @@ async function keepTables(
   }
 }
 
+/** The calculation settings that decide a formula's value, which ExcelJS does not write. */
+const VALUE_SETTINGS = ['fullPrecision', 'iterate', 'iterateCount', 'iterateDelta'];
+const CALC_PR = /<((?:\w+:)?calcPr)\b([^>]*?)(\/?)>/;
+
+/**
+ * Main's calculation settings that decide values (precision as displayed,
+ * iteration), put back on the <calcPr> ExcelJS wrote, which has only its own
+ * (a full recalculation on opening).
+ */
+async function keepCalculation(out: Written, main: Package, workbook: string): Promise<void> {
+  const mainTag = CALC_PR.exec(main.text(workbook) ?? '');
+  if (!mainTag) return;
+  const theirs = attributesOf(mainTag[0]);
+  const kept = VALUE_SETTINGS.filter((name) => theirs[name] !== undefined);
+  if (!kept.length) return;
+  const xml = must(await out.text(WRITTEN_WORKBOOK), 'ExcelJS writes the workbook');
+  // the rebuild always asks for a full recalculation on opening, so ExcelJS always writes one
+  const tag = must(CALC_PR.exec(xml), 'the rebuild writes <calcPr>');
+  // the values as Main's file has them, still escaped
+  const attributes = kept.reduce(
+    (text, name) =>
+      `${text.replace(new RegExp(`\\s${name}="[^"]*"`), '')} ${name}="${theirs[name]}"`,
+    tag[2],
+  );
+  out.put(
+    WRITTEN_WORKBOOK,
+    xml.replace(tag[0], () => `<${tag[1]}${attributes}${tag[3]}>`),
+  );
+}
+
 /**
  * `written`, a workbook ExcelJS wrote from Main, with what it does not model
  * put back from Main. `inPlace` maps each sheet the rebuild kept in place
@@ -295,6 +325,7 @@ export async function carryFromMain(
     must(await zip.file('[Content_Types].xml')?.async('string'), 'ExcelJS writes content types'),
   );
   await keepWorkbookParts(out, main, workbook);
+  await keepCalculation(out, main, workbook);
   await keepPartRelationships(out, main);
   await keepTables(out, main, workbook, inPlace, model);
   await out.dropDangling();

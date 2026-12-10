@@ -36,7 +36,10 @@ import type { Limits } from '../common/limits';
 import { COMMENT_PARTS, mergeComments } from './comments-merge';
 import { SECTION } from './page-setup';
 import { readDocument } from './parse';
-import { mergeKeyedPart } from './keyed-parts';
+import { LIST_USERS, mergeKeyedPart, withUsedDefinitions } from './keyed-parts';
+
+const STYLES_PART = 'word/styles.xml';
+const NUMBERING_PART = 'word/numbering.xml';
 
 /** Parts the writer writes from the model, or that are written afresh. */
 const WRITTEN =
@@ -419,6 +422,50 @@ export async function mergeDocxParts(input: {
     zip.file(name, text);
     changed = true;
   }
+  // use beats deletion: what the written document uses is defined in it (keyed-parts.ts)
+  const partText = async (name: string): Promise<string | undefined> =>
+    zip.file(name)?.async('string');
+  const usedBy = (
+    await Promise.all(
+      Object.keys(zip.files)
+        .filter((name) => LIST_USERS.test(name) && !KEYED.test(name))
+        .map((name) => partText(name)),
+    )
+  ).filter((text): text is string => text !== undefined);
+  const sideText = (pkg: Package, name: string) =>
+    pkg.has(name) ? UTF8.decode(pkg.content(name) ?? new Uint8Array()) : undefined;
+  const used = withUsedDefinitions(
+    {
+      uses: usedBy,
+      styles: await partText(STYLES_PART),
+      numbering: await partText(NUMBERING_PART),
+    },
+    [draft, base, main].map((pkg) => ({
+      styles: sideText(pkg, STYLES_PART),
+      numbering: sideText(pkg, NUMBERING_PART),
+    })),
+    {
+      base: { styles: sideText(base, STYLES_PART), numbering: sideText(base, NUMBERING_PART) },
+      removers: (
+        [
+          ['The draft', draft],
+          ['Main', main],
+        ] as const
+      ).map(([name, pkg]) => ({
+        name,
+        uses: pkg.names
+          .filter((part) => LIST_USERS.test(part) && !KEYED.test(part))
+          .map((part) => sideText(pkg, part) ?? ''),
+        styles: sideText(pkg, STYLES_PART),
+        numbering: sideText(pkg, NUMBERING_PART),
+      })),
+    },
+  );
+  lost.push(...used.lost);
+  carried.push(...used.carried);
+  if (used.styles !== undefined) zip.file(STYLES_PART, used.styles);
+  if (used.numbering !== undefined) zip.file(NUMBERING_PART, used.numbering);
+  if (used.styles !== undefined || used.numbering !== undefined) changed = true;
   if (comments.rels !== undefined) rels = comments.rels;
   if (comments.contentTypes !== undefined) zip.file('[Content_Types].xml', comments.contentTypes);
   if (rels !== undefined) {

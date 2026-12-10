@@ -57,6 +57,65 @@ describe('guard O: typed numbers', () => {
   });
 });
 
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+describe('guard O: typed times', () => {
+  it('a real time, on the 24-hour clock or with AM or PM, alone or after a date: that moment, its format given', () => {
+    const wrong: string[] = [];
+    for (let i = 0; i < 1500; i++) {
+      const [h, m, sec, ms] = [next(24), next(60), next(60), next(1000)];
+      const seconds = h * 3600 + m * 60;
+      const half = h < 12 ? 'AM' : 'PM';
+      const twelve = h % 12 === 0 ? 12 : h % 12;
+      const forms: Array<[typed: string, seconds: number, format: string]> = [
+        [`${h}:${pad(m)}`, seconds, 'h:mm'],
+        [`${pad(h)}:${pad(m)}:${pad(sec)}`, seconds + sec, 'h:mm:ss'],
+        [
+          `${h}:${pad(m)}:${pad(sec)}.${String(ms).padStart(3, '0')}`,
+          seconds + sec + ms / 1000,
+          'h:mm:ss.000',
+        ],
+        [`${twelve}:${pad(m)} ${next(2) ? half : half.toLowerCase()}`, seconds, 'h:mm AM/PM'],
+        [`${twelve}:${pad(m)}${half}`, seconds, 'h:mm AM/PM'],
+      ];
+      for (const [typed, want, format] of forms) {
+        const parsed = parseUserInput(typed);
+        if (Math.abs((parsed.value as number) * 86_400 - want) > 1e-6 || parsed.format !== format)
+          wrong.push(`${typed} -> ${JSON.stringify(parsed)}`);
+        const y = 1901 + next(198);
+        const iso = `${y}-03-04`;
+        const dated = parseUserInput(`${iso}${next(2) ? 'T' : ' '}${typed}`);
+        const at = new Date(Date.UTC(y, 2, 4) + Math.round(want * 1000)).toISOString();
+        if (dateOf(dated.value) !== at || dated.format !== `yyyy-mm-dd ${format}`)
+          wrong.push(`${iso} ${typed} -> ${JSON.stringify(dated)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('no time of the clock, a zone, or more than thousandths: refused, never another time', () => {
+    const wrong: string[] = [];
+    for (let i = 0; i < 500; i++) {
+      const [h, m] = [24 + next(76), next(60)];
+      const wrongTimes = [
+        `${h}:${pad(m)}`,
+        `${next(24)}:${60 + next(40)}`,
+        `${next(24)}:${pad(next(60))}:${60 + next(40)}`,
+        `${13 + next(87)}:${pad(m)} pm`,
+        `${next(24)}:${pad(m)}Z`,
+        `${next(24)}:${pad(m)}+${pad(next(13))}:00`,
+        `${next(24)}:${pad(m)}:00.${1000 + next(9000)}`,
+      ];
+      for (const typed of wrongTimes) {
+        const parsed = parseUserInput(typed);
+        if (!parsed.refused || parsed.value !== null)
+          wrong.push(`${typed} -> ${JSON.stringify(parsed)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+});
+
 describe('guard O: typed dates', () => {
   it('a real day, typed as ISO, with a month name, or in the one numeric reading: that day', () => {
     const wrong: string[] = [];

@@ -66,6 +66,15 @@ export interface Limits {
   documentNodes: number;
   /** Paragraphs in a document, those in tables included. */
   paragraphs: number;
+  /**
+   * The size of a three-way merge of workbooks, in its largest workbook: its
+   * cells, each formula counted twice and every `MERGE_TEXT_PER_CELL`
+   * characters of text as one more (`mergeCount`). Checked by the merge
+   * before any work (`MergeBudgetError`). The default, `MERGE_CELLS`, was
+   * measured for the default worker memory: raised without more memory, a
+   * merge runs out of memory instead of being refused.
+   */
+  mergeCells: number;
 }
 
 export type LimitCode = keyof Limits;
@@ -96,6 +105,7 @@ export const DEFAULT_LIMITS: Readonly<Limits> = Object.freeze({
   formatLength: 255,
   documentNodes: 600_000,
   paragraphs: 100_000,
+  mergeCells: 300_000,
 });
 
 /** The limits an options object asks for, or the defaults. */
@@ -146,6 +156,37 @@ const DESCRIBE: Record<LimitCode, (actual: string, limit: string) => string> = {
     `The document's text part has ${actual} XML nodes (elements, attributes and runs of text), more than the limit of ${limit}.`,
   paragraphs: (actual, limit) =>
     `The document has ${actual} paragraphs, more than the limit of ${limit}.`,
+  mergeCells: (actual, limit) =>
+    `The largest of the three workbooks counts ${actual} cells for a merge (each formula twice, every ${MERGE_TEXT_PER_CELL} characters of text as one more), more than the limit of ${limit}.`,
+};
+
+const RAISE = 'whoever runs Countersign can raise the limit in its settings.';
+const SMALLER_FILE = `Open it in Excel or Word and save it again, which drops what it does not need, or remove what it does not need (pictures, unused sheets and styles), then try again; ${RAISE}`;
+const SMALLER_BOOK = `Split the workbook, or delete the sheets, rows and columns it does not need, then try again; ${RAISE}`;
+const SMALLER_DOCUMENT = `Split the document, then try again; ${RAISE}`;
+const EXCEL_MAXIMUM =
+  'Excel does not allow this itself, so the file was not saved by Excel: open it in Excel, save it, and try again.';
+
+/** What to do about each limit, said after it (review 8, item 14). */
+const WHAT_TO_DO: Record<LimitCode, string> = {
+  zipEntries: SMALLER_FILE,
+  uncompressedBytes: SMALLER_FILE,
+  partBytes: SMALLER_FILE,
+  themeBytes: SMALLER_FILE,
+  elements: SMALLER_FILE,
+  depth: SMALLER_FILE,
+  text: SMALLER_BOOK,
+  sheets: SMALLER_BOOK,
+  cells: SMALLER_BOOK,
+  rows: SMALLER_BOOK,
+  styledRows: `Clear the formatting of whole rows the workbook does not need, then try again; ${RAISE}`,
+  columns: SMALLER_BOOK,
+  mergedRanges: `Unmerge the cells the workbook does not need merged, then try again; ${RAISE}`,
+  stringLength: EXCEL_MAXIMUM,
+  formatLength: EXCEL_MAXIMUM,
+  documentNodes: SMALLER_DOCUMENT,
+  paragraphs: SMALLER_DOCUMENT,
+  mergeCells: `Compare and review the three as they are, or make the draft’s changes in Excel on top of Main and propose that file, then try again; ${RAISE}`,
 };
 
 const IN_BYTES: ReadonlySet<LimitCode> = new Set(['uncompressedBytes', 'partBytes', 'themeBytes']);
@@ -173,7 +214,7 @@ export class EngineLimitError extends Error {
     if (!Number.isFinite(actual)) shownActual = `more than ${shownLimit}`;
     super(
       typeof limit === 'number' && !Number.isNaN(limit)
-        ? DESCRIBE[code](shownActual, shownLimit)
+        ? `${DESCRIBE[code](shownActual, shownLimit)} ${WHAT_TO_DO[code]}`
         : `The engine was given no number for its limit "${code}", so it refuses the file rather than read it unchecked.`,
     );
     this.name = 'EngineLimitError';
@@ -190,4 +231,82 @@ export function checkLimit(limits: Limits, code: LimitCode, actual: number): voi
   // only numbers compare: a limit given as text would otherwise be compared as one
   if (typeof limit !== 'number' || typeof actual !== 'number' || !(actual <= limit))
     throw new EngineLimitError(code, limit, actual);
+}
+
+/**
+ * The default of `Limits.mergeCells`: what a merge handles, in the largest
+ * of its three workbooks (review 8, item 7): its cells, each formula counted twice and each
+ * `MERGE_TEXT_PER_CELL` characters of text as one more. A merge holds the
+ * three models, two diffs, the plan, the merged model and its calculation,
+ * then writes the file and reads it back, and on the bar's machine a formula
+ * costs about what a second cell does, in time and in memory, and text about
+ * 12 bytes a character. Measured on the 1,280 MB heap, one sheet (one sheet
+ * costs more than the same cells over several), both sides changing rows and
+ * inserting and deleting them:
+ *  - 299,100 cells, no formulas, short text: 21 s, a peak of 1,054 MB;
+ *  - the same with 20 million characters of text: 23 s, 1,287 MB;
+ *  - 224,400 cells, a third formulas, every row changed on both sides
+ *    (so the rebuild writer): 22 s, 1,151 MB;
+ *  - 399,000 cells, no formulas: 28.5 s, 1,334 MB; 498,000: out of memory.
+ * A larger merge is refused before any of it is done; the files can still
+ * be compared and reviewed. benchmarks/engine/RESULTS.md has the runs.
+ */
+export const MERGE_CELLS = DEFAULT_LIMITS.mergeCells;
+/** Characters of text counted as one cell in `MERGE_CELLS`. */
+export const MERGE_TEXT_PER_CELL = 200;
+
+/** What `MERGE_CELLS` counts in one workbook. */
+export interface MergeSize {
+  cells: number;
+  formulas: number;
+  characters: number;
+}
+
+/** A merge's size as `MERGE_CELLS` counts it. */
+export const mergeCount = (size: MergeSize): number =>
+  size.cells + size.formulas + Math.ceil(size.characters / MERGE_TEXT_PER_CELL);
+
+/** A merge over `Limits.mergeCells`: refused before any work, with what to do instead. */
+export class MergeBudgetError extends EngineLimitError {
+  constructor(size: MergeSize, limit: number) {
+    super('mergeCells', limit, mergeCount(size));
+    this.message = `The largest of the three workbooks is too large to merge: it has ${count(size.cells)} cells, ${count(size.formulas)} of them formulas, and ${count(size.characters)} characters of text, which a merge counts as ${count(mergeCount(size))} cells (each formula twice, every ${MERGE_TEXT_PER_CELL} characters as one more), more than the ${count(limit)} it handles. The three can still be compared and reviewed; to merge them, make the draft’s changes in Excel on top of Main.`;
+    this.name = 'MergeBudgetError';
+  }
+}
+
+/** One workbook's size as `MERGE_CELLS` counts it. */
+export function mergeSize(workbook: {
+  sheets: Array<{ cells: Record<string, { formula?: string; value: unknown }> }>;
+}): MergeSize {
+  const size: MergeSize = { cells: 0, formulas: 0, characters: 0 };
+  for (const sheet of workbook.sheets)
+    for (const key in sheet.cells) {
+      const cell = sheet.cells[key];
+      size.cells++;
+      if (cell.formula) {
+        size.formulas++;
+        size.characters += cell.formula.length;
+      }
+      if (typeof cell.value === 'string') size.characters += cell.value.length;
+    }
+  return size;
+}
+
+/**
+ * Throws `MergeBudgetError` when a merge's largest workbook is over the
+ * budget, `limits.mergeCells`. It reads the three models and starts nothing:
+ * a caller may ask it before planning a merge. The budget may be given as
+ * the number itself, as callers wrote it before it was a limit.
+ */
+export function checkMergeBudget(
+  workbooks: Array<Parameters<typeof mergeSize>[0]>,
+  limits: Pick<Limits, 'mergeCells'> | number,
+): void {
+  const limit = typeof limits === 'number' ? limits : limits.mergeCells;
+  const sizes = workbooks.map(mergeSize);
+  const largest = sizes.reduce((worst, size) =>
+    mergeCount(size) > mergeCount(worst) ? size : worst,
+  );
+  if (mergeCount(largest) > limit) throw new MergeBudgetError(largest, limit);
 }

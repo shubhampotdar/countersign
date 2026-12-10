@@ -1,7 +1,7 @@
 /** The workbook engine: Excel files (.xlsx) behind the common FileEngine contract. */
 import { xlsxChecks } from '../checks/xlsx-checks';
 import { lastPair } from '../common/last-pair';
-import { limitsOf } from '../common/limits';
+import { checkMergeBudget, limitsOf } from '../common/limits';
 import type { FileEngine } from '../types';
 import { toA1 } from './a1';
 import { findInteractions } from './deps';
@@ -25,7 +25,9 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
   mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   parse: parseXlsx,
   diff: (a, b) => diffWorkbooks(a, b),
-  merge(base, main, branch, resolutions) {
+  merge(base, main, branch, resolutions, mergeOptions) {
+    // a merge too large to finish within the bar is refused before any work
+    checkMergeBudget([base, main, branch], limitsOf(mergeOptions));
     const result = mergeWorkbooks(base, main, branch, resolutions);
     return {
       model: result.model,

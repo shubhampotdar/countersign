@@ -180,15 +180,27 @@ describe.each(workbooks.map((listed) => [listed.file]))('%s', (file) => {
   it('takes one typed cell through the patch writer, and changes that cell alone', async () => {
     const model = await xlsxEngine.parse(bytes);
     const target = cellToType(model, bytes);
-    // WithDrawing.xlsx holds no cells: typing one adds a row and a column
-    const edit = target ?? { sheet: model.sheets[0].name, addr: 'A1', input: 'typed' };
+    // WithDrawing.xlsx holds no cells, and every cell of StructuredReferences.xlsx is read by a
+    // formula: there, a cell is typed into the column after the first sheet's last, which adds it
+    // (and the first row, on a sheet with none)
+    const first = model.sheets[0];
+    const edit = target ?? {
+      sheet: first.name,
+      addr: toA1(1, first.colCount + 1),
+      input: 'typed',
+    };
     const out = await applyEditsDetailed(bytes, [{ kind: 'set', ...edit }]);
     expect(out.writer).toBe('patch');
     expect(newProblems(out.buffer, [bytes], out.notices)).toEqual([]);
     const after = await xlsxEngine.parse(out.buffer);
     const expected = target
       ? { ...NO_WORKBOOK_CHANGE, input: 1, sheetsChanged: 1 }
-      : { ...NO_WORKBOOK_CHANGE, rowsInserted: 1, colsInserted: 1, sheetsChanged: 1 };
+      : {
+          ...NO_WORKBOOK_CHANGE,
+          rowsInserted: first.rowCount ? 0 : 1,
+          colsInserted: 1,
+          sheetsChanged: 1,
+        };
     expect(xlsxEngine.diff(model, after).counts).toEqual(expected);
     const sheet = after.sheets.find((candidate) => candidate.name === edit.sheet);
     expect(

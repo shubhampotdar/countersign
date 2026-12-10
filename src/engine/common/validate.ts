@@ -582,6 +582,54 @@ function wordProblems(pkg: Package, documentPart: string): PackageProblem[] {
       seen.add(key);
     }
   }
+  // a style or list the body uses is defined (review 8, item 6): Word shows such a paragraph
+  // plain, and a merge that dropped the definition changed how it looks
+  const stylesPart = partOf('styles');
+  if (stylesPart) {
+    const defined = new Set(
+      [...text(pkg, stylesPart).matchAll(/<w:style\b[^>]*\bw:styleId="([^"]*)"/g)].map(
+        (match) => match[1],
+      ),
+    );
+    const used = new Set(
+      [...xml.matchAll(/<w:(?:pStyle|rStyle|tblStyle)\b[^>]*\bw:val="([^"]*)"/g)].map(
+        (match) => match[1],
+      ),
+    );
+    for (const id of used)
+      if (!defined.has(id))
+        problems.push({
+          kind: 'package',
+          where: documentPart,
+          message: `the style “${id}” it uses is not defined`,
+        });
+  }
+  const numberingPart = partOf('numbering');
+  const lists = numberingPart ? text(pkg, numberingPart) : '';
+  const listsDefined = new Set(
+    [...lists.matchAll(/<w:num\b[^>]*\bw:numId="(\d+)"/g)].map((match) => match[1]),
+  );
+  const formatsDefined = new Set(
+    [...lists.matchAll(/<w:abstractNum\b[^>]*\bw:abstractNumId="(\d+)"/g)].map((match) => match[1]),
+  );
+  for (const id of new Set(
+    [...xml.matchAll(/<w:numId\b[^>]*\bw:val="(\d+)"/g)].map((match) => match[1]),
+  ))
+    if (id !== '0' && !listsDefined.has(id))
+      problems.push({
+        kind: 'package',
+        where: documentPart,
+        message: `the list numbered ${id} it uses is not defined`,
+      });
+  for (const match of lists.matchAll(/<w:num\b[^>]*\bw:numId="(\d+)"[^>]*>([\s\S]*?)<\/w:num>/g)) {
+    const format = /<w:abstractNumId\b[^>]*\bw:val="(\d+)"/.exec(match[2])?.[1];
+    if (format !== undefined && !formatsDefined.has(format))
+      problems.push({
+        kind: 'package',
+        where: numberingPart ?? documentPart,
+        message: `the list numbered ${match[1]} uses the list format ${format}, which is not defined`,
+      });
+  }
   for (const match of xml.matchAll(/<w:(header|footer)Reference\b[^>]*\br:id="([^"]*)"/g)) {
     const rel = rels.find((candidate) => candidate.id === match[2]);
     if (rel && !rel.type.endsWith(`/${match[1]}`))

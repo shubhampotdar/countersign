@@ -38,12 +38,17 @@ to a deleted row (`#REF!`); then it, and what reads it, is recalculated. A formu
 rounded and compared as Excel does, to 15 significant digits; a number typed or stored as a constant
 is compared exactly, so a cent on 12,345,678.90 is a change.
 
-**Typed numbers and dates.** A number typed with more than 15 significant digits is stored as Excel
+**Typed numbers, dates and times.** A number typed with more than 15 significant digits is stored as Excel
 stores it, the first 15 digits with zeros for the rest (1234567890123456789 is 1234567890123450000),
 and the edit says so. A date is stored as a date when it can mean one day only: 2024-03-04, 4 March
 2024, March 4, 2024, or 25/3/2024 (no month 25). "3/4/2024" could be either of two days, so it is
 refused, with both written out to type instead; a day that does not exist (30 February) stays text,
-never another day.
+never another day. A time (9:30, 9:30:15, 9:30 PM) is stored as a fraction of a day, and a date with a
+time (2024-03-04 09:30) as the day's serial plus that fraction, in the workbook's date system; a cell
+with no format showing it gets one. Not read, and refused with what to type: Excel's elapsed hours
+past 23 (25:30, which only an [h]:mm format shows, so its typing cannot be checked here), a time zone
+or offset (a cell keeps none), and more than three digits after the seconds (a format shows at most
+thousandths, so more could not be seen to be kept).
 
 **What changes values without changing a cell.**
 
@@ -82,10 +87,19 @@ catches a difference on the inputs Excel saw, not on new ones. On new inputs the
 the engine knowing, all from POI's formula test workbook, which collects edge cases on purpose:
 `AND` and `OR` of no logical value (Excel `#VALUE!`, the engine `FALSE`), `PRODUCT` of no number
 (Excel 0, the engine 1), `REPLACE`, `SUBSTITUTE` and `SUMPRODUCT` given fractions or text, an error
-as `COUNTIF`'s criterion, and `DAY`, `MONTH` and `YEAR` of day 0. `SUBTOTAL` and `AGGREGATE` with a
+as `COUNTIF`'s criterion, an approximate `VLOOKUP`, `HLOOKUP` or `MATCH` over data not in order
+(Excel's search and the engine's stop at different cells), and `DAY`, `MONTH` and `YEAR` of day 0. `SUBTOTAL` and `AGGREGATE` with a
 function number that skips hidden rows (`SUBTOTAL(109, …)`) are computed as if no row were hidden:
 the engine does not read which rows are hidden. Calibration catches that only when a row was already
-hidden; a merge that hides or shows a row one covers marks it not recalculated (the table below).
+hidden; a merge that hides or shows a row one covers marks it not recalculated (the table below). A
+filter leaves its rows out of every `SUBTOTAL`, `SUBTOTAL(9, …)` too, which calibration catches the
+same way; a collapsed group only out of 101 to 111. `TRUE` and `FALSE` written bare
+(`VLOOKUP(…, FALSE)`, `IF(…, TRUE, FALSE)`) are Excel's logical values and are computed as such.
+Tests: [`guard-right-or-marked.test.ts`](../tests/engine/guard-right-or-marked.test.ts) runs 23
+formula templates through ten edits, each as an edit and through a merge, and holds every value to a
+model of Excel's: none is wrong, and the three it cannot compute (`OFFSET`, `INDIRECT`, a range ended
+by `INDEX` of a cell) are marked; [`guard-extra-cases.test.ts`](../tests/engine/guard-extra-cases.test.ts)
+does the same for groups, filters and the two date systems.
 
 **The financial functions are computed.** `FV` follows Excel's order of evaluation, and takes a
 whole number of periods as a power by repeated squaring, which reproduces every `FV` Excel stored in
@@ -95,7 +109,7 @@ Excel to 15 digits on every formula in the real files, and `RATE`, found by iter
 unit of the fifteenth digit ([`financial.test.ts`](../tests/engine/financial.test.ts)). `IPMT`,
 `PPMT`, `XNPV` and `XIRR` appear in none of the real files, so are not held to Excel's values.
 
-**A mark lasts until Excel has recalculated.** A formula the app could not recalculate stays marked, and keeps value checks from running, until the file comes back recalculated: its formula or value changed, or it no longer asks to be recalculated on opening. This rests on Excel dropping that request when it saves, which was not checked in Excel on the machine this was built on. A file saved by other software is trusted for the values it stores.
+**A mark lasts until Excel has recalculated.** A formula the app could not recalculate stays marked, and keeps value checks from running, until the file comes back recalculated: its formula or value changed, or it no longer asks to be recalculated on opening. This rests on Excel dropping that request when it saves, which was not checked in Excel on the machine this was built on. A file saved by other software is trusted for the values it stores, and a file edited by hand to drop the request is taken at its word (see “What a mark does not protect against” in security.md).
 
 HyperFormula is licensed under GPLv3 (or a commercial licence). Distributing this app, or a product
 built on it, means complying with the GPL or buying that licence.
@@ -143,13 +157,6 @@ wrote it, its formatting and the size of its box are not compared, and a note ad
 box of Excel's default size. Extended (x14) data validation and conditional formats are compared, but
 a change to one is named, not written.
 
-**Below the data.** A cell typed below a sheet's last used row reads as rows added there, and a rule
-on an empty row past the old end (a data validation, a conditional format) is taken to have moved down
-by as many rows. So when Main types below the data and the draft inserts a row near the end, the merge
-asks about a rule neither side changed ("Both sides changed the data validation rule Sheet1!B40
-differently", in POI's DataValidations-49244 workbook). Keep Main's: the rule stays where it was.
-The draft's choice and the starting point's put it five or six rows lower, on rows that had none.
-
 Not compared, but merged three ways as a whole ([`unmodelled.ts`](../src/engine/xlsx/unmodelled.ts)):
 everything else in the file, such as a table's definition, a chart, a pivot table, threaded comments,
 a sheet's filter and sort, page setup, frozen panes, the workbook's protection, slicers and links to
@@ -180,7 +187,10 @@ paragraph, header or note taken from the draft are carried with the parts they p
 Comments are merged comment by comment but not shown in a diff: one the draft added, reworded or
 deleted arrives with its replies, done marks and authors; one both sides reworded keeps Main's words
 and is named. A bookmark the draft added, renamed or removed in a paragraph it did not otherwise
-change is named, Main's kept (Word's own `_GoBack`, where the cursor was, is no change).
+change is named, Main's kept (Word's own `_GoBack`, where the cursor was, is no change). A style or list a side's
+removal leaves still used is kept defined: when the other side's new paragraph uses it, that is
+said; when the side's own document still uses it, its removal is named, as a change the merged
+document cannot hold.
 
 Not represented, so neither compared nor merged, and kept as Main has them: text boxes and shapes;
 images, charts and embedded files as such; field codes (a field's last displayed result is read as
@@ -280,9 +290,9 @@ built by hand), and how Excel and Word display what the engine writes.
 
 ## 8. How big a file can be
 
-The cell limit, 500,000, is set by the three-way merge, not the read: a workbook of 750,000 cells
-reads in under 2 seconds, but merging three of them, writing the result, reading it back and checking
-it is what takes time. The defaults are set so that, on the costliest files they accept, no operation
+The cell limit, 500,000, is set by what is done to one workbook, not the read: a workbook of
+750,000 cells reads in under 2 seconds. A three-way merge, which holds three workbooks and writes,
+reads back and checks a fourth, has a smaller budget of its own ([below](#how-large-a-merge-can-be)). The defaults are set so that, on the costliest files they accept, no operation
 of the engine takes more than 30 seconds or grows memory by more than 1.5 GB: a read, a diff, a merge
 written, read back and checked, a typed cell, a recalculation, a redline, a stamp, a page of comments
 followed to a later version. The files and operations are in
@@ -315,6 +325,31 @@ garbage pile up, and typing one cell into the costliest workbook grew the proces
 for one operation at a time, and the engine makes sure of that: its operations that read or write a
 file take turns in a process, so three versions read at once, or two requests, do not add up. The demo
 deployment gives a function 1,024 MB in all, less than the costliest files need.
+
+### How large a merge can be
+
+The largest of a merge's three workbooks may count 300,000 cells, each formula counted twice and
+every 200 characters of text as one more cell. Past it the merge is refused before any work, with a
+message that says so and what to do: the three can still be compared and reviewed, and the draft's
+changes made in Excel on top of Main.
+
+It is one of the limits, `mergeCells` (`COUNTERSIGN_LIMIT_MERGE_CELLS` on a server, see
+[configuration](configuration.md#limits-on-a-file)), so a smaller server can lower it. The default
+was measured for the default worker memory, as below: raised without giving the workers more
+memory, a merge that would have been refused runs out of memory instead.
+
+The budget comes from trying shapes on the 1.25 GB heap. A merge holds the three models, two diffs,
+the plan, the merged model and its calculation, then writes the file and reads it back; a formula
+costs about what a second cell does, text about 12 bytes a character, and one sheet more than the
+same cells over several, as the patch writer holds a sheet at a time. Before the budget, a merge of
+one sheet of 480,000 cells (160,000 formulas) ran out of memory after 58 s, and at 300,000 cells took
+26.8 s and 1.69 GB; on the same machine, after the memory was cut (the writer reads only the draft's
+rows it takes, indexes only what lies outside the cells to move ranges, and checks the inputs for
+faults only when the written file shows one), one sheet of 399,000 plain cells took 28.5 s and a
+1,334 MB peak and of 498,000 still ran out. At the budget the worst shapes found, in
+[`cases/merges.ts`](../benchmarks/engine/cases/merges.ts), take 14 to 18 s and grow memory by 500 to
+760 MB in the bar: plain cells, 200 characters of text a row, a third formulas, both sides changing
+every other row, and the whole workbook rebuilt.
 
 ## 9. Files the engine refuses
 

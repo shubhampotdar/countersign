@@ -18,6 +18,10 @@ Nothing in the code is a placeholder for these. When one is built, it is built w
 
 **Trusted timestamps on evidence.** An evidence pack is signed with the instance's own key, which proves it has not been altered since it was written, to anyone who trusts the instance. A timestamp from a third-party authority (RFC 3161) would prove when it was written to someone who does not.
 
+## Workspaces
+
+**Who changed a workspace's rules.** When a workspace's rules change, the banner on the workspace says what changed; the audit log records who changed them and when. Keeping that on the workspace itself (`settingsChangedBy`, `settingsChangedAt`) would let the banner say who, too, without reading the audit log.
+
 ## Working in the files
 
 **Office add-ins and desktop sync.** 1.0 works on files that are uploaded and downloaded, with a stamp inside each download so a returned copy finds its place. An add-in would let someone open a draft, see its review comments and send a change for review without leaving Excel or Word. It is the largest piece of work on this page. It is also not a certain win: the research in [why this does not exist yet](research/04-why-this-does-not-exist-yet.md) found that the firms with the strongest need for review are the ones least likely to allow an add-in to be installed.

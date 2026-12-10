@@ -20,6 +20,8 @@ export interface TableHeaders {
   columns: string[];
   /** the cells the table covers */
   range: { r1: number; c1: number; r2: number; c2: number };
+  /** whether its last row is a totals row */
+  totalsRow: boolean;
 }
 
 /** Each sheet's tables, by sheet name. */
@@ -44,6 +46,7 @@ export function tablesOf(pkg: Package, limits: Limits): Map<string, TableHeaders
         name: unescapeXml(table.displayName ?? table.name ?? ''),
         headerRow: table.headerRowCount === '0' ? null : range.r1,
         firstCol: range.c1,
+        totalsRow: !!table.totalsRowCount && table.totalsRowCount !== '0',
         range: { r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2 },
         columns: [...xml.matchAll(/<(?:\w+:)?tableColumn\b[^>]*>/g)].map((match) =>
           unescapeXml(attributesOf(match[0]).name ?? ''),

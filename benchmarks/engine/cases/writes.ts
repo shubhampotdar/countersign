@@ -4,7 +4,7 @@
  * Each is made of files the guard accepts at the default limits, with sheet
  * names, text and file names that are not ASCII.
  */
-import { DEFAULT_LIMITS } from '../../../src/engine/common/limits';
+import { DEFAULT_LIMITS, MERGE_CELLS } from '../../../src/engine/common/limits';
 import { docxEngine } from '../../../src/engine/docx/engine';
 import type { DocModel } from '../../../src/engine/docx/parse';
 import { applyParagraphEdits } from '../../../src/engine/docx/write';
@@ -59,13 +59,17 @@ function workbook(sheets: Array<Iterable<[number, number, number]>>, extra: Part
   return zip([...parts, ...extra]);
 }
 
-/** Cells of the cell limit over four sheets, ten to a row; `value` decides each, `shift` moves rows down. */
+/**
+ * `total` cells (the cell limit unless given) over four sheets, ten to a row;
+ * `value` decides each, `shift` moves rows down.
+ */
 function* grid(
   sheet: number,
   value: (sheet: number, i: number) => number,
   shift = 0,
+  total = L.cells,
 ): Generator<[number, number, number]> {
-  const perSheet = Math.floor((L.cells - 100) / 4);
+  const perSheet = Math.floor((total - 100) / 4);
   for (let i = 0; i < perSheet; i++)
     yield [1 + shift + Math.floor(i / 10), 1 + (i % 10), value(sheet, i)];
 }
@@ -78,24 +82,34 @@ export const plain = (_sheet: number, i: number): number => i;
  * rebuilt.
  */
 const evenRow = (i: number): boolean => i % 20 < 10;
-const gridSheets = (value = plain): Array<Iterable<[number, number, number]>> =>
-  [0, 1, 2, 3].map((s) => grid(s, value));
-export const fourSheets = (value = plain, shift: (sheet: number) => number = () => 0): Buffer =>
-  workbook([0, 1, 2, 3].map((s) => grid(s, value, shift(s))));
+const gridSheets = (value = plain, total = L.cells): Array<Iterable<[number, number, number]>> =>
+  [0, 1, 2, 3].map((s) => grid(s, value, 0, total));
+export const fourSheets = (
+  value = plain,
+  shift: (sheet: number) => number = () => 0,
+  total = L.cells,
+): Buffer => workbook([0, 1, 2, 3].map((s) => grid(s, value, shift(s), total)));
+/**
+ * The merge budget (`MERGE_CELLS`) over four sheets, numbers only, so each
+ * cell counts once: a larger merge is refused before any work.
+ */
+const mergeSheets = (value = plain, shift: (sheet: number) => number = () => 0): Buffer =>
+  fourSheets(value, shift, MERGE_CELLS);
+const BUDGET_TEXT = `the merge budget (${MERGE_CELLS.toLocaleString('en-US')} cells) over four sheets`;
 
-interface MergeInput {
+export interface MergeInput {
   base: Buffer;
   main: Buffer;
   branch: Buffer;
 }
 
 /** The three files and their models, parsed as the server holds them before a merge. */
-interface Loaded<M> {
+export interface Loaded<M> {
   files: MergeInput;
   models: [M, M, M];
 }
 
-async function loadWorkbooks(files: MergeInput): Promise<Loaded<WorkbookModel>> {
+export async function loadWorkbooks(files: MergeInput): Promise<Loaded<WorkbookModel>> {
   const models = await Promise.all(
     [files.base, files.main, files.branch].map((file) => xlsxEngine.parse(file)),
   );
@@ -119,7 +133,7 @@ async function mergeDocuments(input: Loaded<DocModel>): Promise<unknown> {
 }
 
 /** Merge, write, read the written file back and check it against both sides, as the server does. */
-async function mergeWorkbooks(
+export async function mergeWorkbooks(
   input: Loaded<WorkbookModel>,
   writer: 'patch' | 'rebuild',
 ): Promise<unknown> {
@@ -214,23 +228,25 @@ function manyParts(): Buffer {
 export const CASES: OperationCases = {
   'merge-patch': operationCase({
     operation: 'three-way merge: patch writer, read back, self-check',
-    what: `the cell limit over four sheets; Main changes every other row of one sheet, the draft every other row of another`,
+    what: `${BUDGET_TEXT}; Main changes every other row of one sheet, the draft every other row of another`,
     prepare: async (): Promise<MergeInput> => ({
-      base: fourSheets(),
-      main: fourSheets((s, i) => (s === 0 && evenRow(i) ? -i - 1 : i)),
-      branch: fourSheets((s, i) => (s === 1 && evenRow(i) ? i + 0.5 : i)),
+      base: mergeSheets(),
+      main: mergeSheets((s, i) => (s === 0 && evenRow(i) ? -i - 1 : i)),
+      branch: mergeSheets((s, i) => (s === 1 && evenRow(i) ? i + 0.5 : i)),
     }),
     load: loadWorkbooks,
     run: (input: Loaded<WorkbookModel>) => mergeWorkbooks(input, 'patch'),
   }),
   'merge-rebuild': operationCase({
     operation: 'three-way merge: rebuild writer, read back, self-check',
-    what: `the cell limit over four sheets; Main changes every other row of one sheet, the draft adds a sheet (so the whole workbook is written again)`,
+    what: `${BUDGET_TEXT}; Main changes every other row of one sheet, the draft adds a sheet (so the whole workbook is written again)`,
     prepare: async (): Promise<MergeInput> => {
+      // a cell short of the budget, for the draft's new sheet
+      const total = MERGE_CELLS - 1;
       return {
-        base: workbook(gridSheets()),
-        main: workbook(gridSheets((s, i) => (s === 0 && evenRow(i) ? -i - 1 : i))),
-        branch: workbook([...gridSheets(), [[1, 1, 42]]]),
+        base: workbook(gridSheets(plain, total)),
+        main: workbook(gridSheets((s, i) => (s === 0 && evenRow(i) ? -i - 1 : i), total)),
+        branch: workbook([...gridSheets(plain, total), [[1, 1, 42]]]),
       };
     },
     load: loadWorkbooks,
@@ -238,11 +254,11 @@ export const CASES: OperationCases = {
   }),
   'merge-rows-inserted': operationCase({
     operation: 'three-way merge: rows inserted on every sheet, read back, self-check',
-    what: `the cell limit over four sheets; Main inserts a row above every sheet's cells (each row regenerated), the draft changes every other row of one sheet`,
+    what: `${BUDGET_TEXT}; Main inserts a row above every sheet's cells (each row regenerated), the draft changes every other row of one sheet`,
     prepare: async (): Promise<MergeInput> => ({
-      base: fourSheets(),
-      main: fourSheets(plain, () => 1),
-      branch: fourSheets((s, i) => (s === 2 && evenRow(i) ? i + 0.5 : i)),
+      base: mergeSheets(),
+      main: mergeSheets(plain, () => 1),
+      branch: mergeSheets((s, i) => (s === 2 && evenRow(i) ? i + 0.5 : i)),
     }),
     load: loadWorkbooks,
     run: (input: Loaded<WorkbookModel>) => mergeWorkbooks(input, 'patch'),
@@ -251,9 +267,9 @@ export const CASES: OperationCases = {
     operation: 'self-check of a merged workbook read back',
     what: `the merge of merge-rows-inserted, written and read back beforehand: the check alone, which once aligned every sheet of each side with the file again`,
     prepare: async (): Promise<MergeInput> => ({
-      base: fourSheets(),
-      main: fourSheets(plain, () => 1),
-      branch: fourSheets((s, i) => (s === 2 && evenRow(i) ? i + 0.5 : i)),
+      base: mergeSheets(),
+      main: mergeSheets(plain, () => 1),
+      branch: mergeSheets((s, i) => (s === 2 && evenRow(i) ? i + 0.5 : i)),
     }),
     load: async (files: MergeInput) => writtenMerge(await loadWorkbooks(files)),
     run: selfCheck,

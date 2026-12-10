@@ -5,6 +5,7 @@
  * where the engine's agrees with it at those 15 digits.
  */
 import { describe, expect, it } from 'vitest';
+import { exponentOf } from '../../src/engine/xlsx/excel-rounding';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { applyEditsDetailed, type CellEdit } from '../../src/engine/xlsx/write';
 import { oneSheet } from './builders/packages';
@@ -208,5 +209,27 @@ describe('recalculation agrees with Excel', () => {
     // an edit that changes it replaces it
     const changed = await afterEdit(file, [['A1', '0.2']]);
     expect(changed.value).toBeCloseTo(0.4, 15);
+  });
+});
+
+describe('fifteen nines stay fifteen nines (review 8, item 12)', () => {
+  it.each([
+    '999999999999999',
+    '9999999999.99999',
+    '99999999999999.9',
+    '999999.999999999',
+    '-999999999999999',
+  ])('A1*1 of %s is that number, not the next power of ten', async (typed) => {
+    const { value, stale } = await afterEdit(sheet(1, 0, 0, 'A1*1', '1'), [['A1', typed]]);
+    expect(stale).toEqual([]);
+    expect(value).toBe(Number(typed));
+  });
+
+  it('finds the power of ten at or below a number exactly', () => {
+    expect(exponentOf(999_999_999_999_999)).toBe(14);
+    expect(exponentOf(1e15)).toBe(15);
+    expect(exponentOf(0.000999999999999999)).toBe(-4);
+    expect(exponentOf(1e-4)).toBe(-4);
+    expect(exponentOf(7)).toBe(0);
   });
 });

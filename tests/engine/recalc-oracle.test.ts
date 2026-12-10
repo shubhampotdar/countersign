@@ -16,8 +16,15 @@ import { changedFromMain } from '../../src/engine/xlsx/changed';
 import { applyEdit, type Edit } from './builders/edits';
 import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
-import { recalcModel } from '../../src/engine/xlsx/recalc';
+import { recalcModel as recalcWorkbook } from '../../src/engine/xlsx/recalc';
 import { cellKey, type SheetModel, type WorkbookModel } from '../../src/engine/xlsx/types';
+import { complete } from '../../src/engine/xlsx/types';
+
+/** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
+const recalcModel = (
+  given: Parameters<typeof complete>[0],
+  options?: Parameters<typeof recalcWorkbook>[1],
+) => recalcWorkbook(complete(given), options);
 
 /** Excel's values as the engine computes them, with no cell marked: a version as Excel would have saved it. */
 function settled(model: WorkbookModel): WorkbookModel | undefined {

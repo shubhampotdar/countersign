@@ -7,8 +7,15 @@
 import { describe, expect, it } from 'vitest';
 import { changedFromMain } from '../../src/engine/xlsx/changed';
 import type { MergePlan, Origin } from '../../src/engine/xlsx/plan';
-import { recalcModel } from '../../src/engine/xlsx/recalc';
+import { recalcModel as recalcWorkbook } from '../../src/engine/xlsx/recalc';
 import type { CellModel, WorkbookModel } from '../../src/engine/xlsx/types';
+import { complete } from '../../src/engine/xlsx/types';
+
+/** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
+const recalcModel = (
+  given: Parameters<typeof complete>[0],
+  options?: Parameters<typeof recalcWorkbook>[1],
+) => recalcWorkbook(complete(given), options);
 
 type Cell = Pick<CellModel, 'value' | 'formula'>;
 

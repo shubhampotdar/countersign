@@ -82,13 +82,13 @@ export interface WorkbookModel {
   /** defined names in the order the workbook lists them, Excel's own (_xlnm.*) included */
   names?: DefinedNameModel[];
   /** dates are counted from 1904 (workbookPr date1904), as Excel for the Mac once saved them */
-  date1904?: true;
+  date1904?: boolean;
   /**
    * Excel computes with the numbers as their cells show them (calcPr
    * fullPrecision="0", precision as displayed), which the engine does not:
    * the formulas a change reaches keep Excel's values, marked
    */
-  precisionAsDisplayed?: true;
+  precisionAsDisplayed?: boolean;
   /**
    * the file asks to be recalculated when it is opened (calcPr
    * fullCalcOnLoad): every file the engine writes does, and Excel drops the
@@ -171,6 +171,38 @@ export function cellsOnLine(sheet: SheetModel, axis: 'row' | 'col', index: numbe
 }
 
 /** A table and the cells it covers, its header and total rows included. */
+/**
+ * A workbook as the engine computes with it: every field that decides a value
+ * is there, so a model built by hand from parts (`{ sheets: [] }`) is not one.
+ * Models read from a file are; a model derived from another goes through
+ * `withSheets`, and one from elsewhere through `complete`.
+ */
+export interface Workbook extends WorkbookModel {
+  date1904: boolean;
+  precisionAsDisplayed: boolean;
+  tables: TableRange[];
+}
+
+/** Whether a model has every field that decides a value. */
+export const isComplete = (model: WorkbookModel): model is Workbook =>
+  model.date1904 !== undefined && model.precisionAsDisplayed !== undefined && !!model.tables;
+
+/** A model given from elsewhere (another track, a test), its deciding fields filled in as absent means. */
+export function complete(model: WorkbookModel): Workbook {
+  if (isComplete(model)) return model;
+  return {
+    ...model,
+    date1904: model.date1904 ?? false,
+    precisionAsDisplayed: model.precisionAsDisplayed ?? false,
+    tables: model.tables ?? [],
+  };
+}
+
+/** A model derived from `from`: its sheets replaced, everything else carried. */
+export function withSheets(from: Workbook, sheets: SheetModel[]): Workbook {
+  return { ...from, sheets };
+}
+
 export interface TableRange {
   name: string;
   sheet: string;
@@ -178,6 +210,11 @@ export interface TableRange {
   c1: number;
   r2: number;
   c2: number;
+  /** each column’s name, from the first column: what Sales[Amt] reads (reads.ts) */
+  columns?: string[];
+  /** rows of headers at the top (0 or 1) and of totals at the bottom (0 or 1) */
+  headerRows?: number;
+  totalsRows?: number;
 }
 
 /** A cell somewhere in a workbook. */

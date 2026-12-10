@@ -58,6 +58,19 @@ Rows and columns depend on each other: to compare two rows you need to know whic
 [`alignSheets`](../src/engine/xlsx/align.ts) aligns columns over all rows, then rows over the paired
 columns, then columns again over the paired rows, then rows again.
 
+Past the end of the data, nothing is inserted. A sheet's size is counted from its cells, so a cell
+typed below the last used row adds rows to the count, but they are rows typed into, not rows put in
+above what lies beyond. A data validation, a conditional format, a merged range or a name past the
+old end moves only as far as the last paired row did, less the rows deleted after it. On a sheet
+that had no cells, it does not move at all. For the same reason, a last column (or row) that lost
+all its cells to a deleted row (or column) is not taken as deleted: it is paired with the position
+it keeps past the new end. A row edit that deletes a row below the data moves what lies past it up,
+as inserting one there moves it down. `tests/engine/typing-against-rows.test.ts` checks this over
+every real workbook. One side types at three distances below the data, on up to three sheets, and
+the other inserts or deletes a row inside the data or below it. The merge must have no conflict,
+every such address must land where the row change alone puts it, and every typed cell must move
+with its row only when the row change moved cells.
+
 The thresholds (`ROW_THRESHOLD`, `COLUMN_THRESHOLD` and their equal-gap variants in `align.ts`) were
 set against the seeded change requests, which cover each kind of structural change. The unit tests in
 `tests/engine/xlsx-engine.test.ts` (small workbooks) and `tests/engine/kinds-at-size.test.ts` (the seeded

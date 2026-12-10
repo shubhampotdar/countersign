@@ -96,7 +96,7 @@ describe('zip bombs', () => {
       () => parseXlsx(several, limits({ uncompressedBytes: 3 * MB })),
       'uncompressedBytes',
     );
-    expect(error.message).toBe('The file unpacks to 4 MB, more than the limit of 3 MB.');
+    expect(error.message).toMatch(/^The file unpacks to 4 MB, more than the limit of 3 MB\. /);
   });
 });
 

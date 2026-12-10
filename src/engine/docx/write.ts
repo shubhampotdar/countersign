@@ -15,6 +15,7 @@ import type { Package } from '../common/archive';
 import { validatePackage, type PackageProblem } from '../common/validate';
 import { rememberFaults } from '../common/written-faults';
 import { mergeDocxParts } from './unmodelled';
+import { LIST_USERS, listRenumbering, renumbered } from './keyed-parts';
 import { PartCarrier, relativeTarget } from './carry';
 import {
   documentRelationships,
@@ -87,6 +88,8 @@ export async function writeMergedDocx(
   /** the draft's changes the document does not hold (docx/unmodelled.ts), added to as it writes */
   lost: string[] = [],
 ): Promise<Buffer> {
+  // the draft's new lists under numbers Main used for new lists of its own: renumbered first
+  sources = { ...sources, branch: await withDraftListsRenumbered(sources, limits) };
   const mainPackage = readDocument(sources.main, limits);
   const zip = mainPackage.jszip();
   // what blocks, headers and notes from the other versions point at, carried into Main's package
@@ -222,6 +225,39 @@ export async function writeMergedDocx(
     ),
   );
   return written;
+}
+
+const NUMBERING_PART = 'word/numbering.xml';
+
+const text = (pkg: Package, name: string): string | undefined =>
+  pkg.content(name)?.toString('utf8');
+
+/**
+ * The draft with its new lists renumbered where Main added another list or
+ * list format under the same number, and every reference to them: both
+ * sides' lists are then in the merged document (keyed-parts.ts). The draft
+ * as given when there are none.
+ */
+async function withDraftListsRenumbered(
+  sources: { main: Buffer; branch: Buffer; base: Buffer },
+  limits: Limits,
+): Promise<Buffer> {
+  const [base, main, draft] = [sources.base, sources.main, sources.branch].map((bytes) =>
+    readDocument(bytes, limits),
+  );
+  const change = listRenumbering({
+    base: text(base, NUMBERING_PART),
+    main: text(main, NUMBERING_PART),
+    draft: text(draft, NUMBERING_PART),
+  });
+  if (!change) return sources.branch;
+  const zip = draft.jszip();
+  for (const name of draft.names) {
+    if (!LIST_USERS.test(name)) continue;
+    const xml = text(draft, name);
+    if (xml !== undefined) zip.file(name, renumbered(name, xml, change));
+  }
+  return draft.write(zip);
 }
 
 const problemKey = (problem: PackageProblem): string => `${problem.where}\u0000${problem.message}`;

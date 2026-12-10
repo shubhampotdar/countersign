@@ -242,6 +242,22 @@ describe('merge', () => {
     ).toBe(7);
   });
 
+  it('refuses a custom value the typed-value grammar does not take, saying what to type: exit 2', async () => {
+    const run = await cli([
+      'merge',
+      'base.xlsx',
+      'main.xlsx',
+      'draft2.xlsx',
+      '-o',
+      'custom.xlsx',
+      '--resolve',
+      'cell|Sheet1|6|2=custom:3/4/2024',
+    ]);
+    expect(run.code).toBe(2);
+    expect(run.err).toContain('could be 2024-03-04 or 2024-04-03, and a date is not guessed');
+    expect(() => readFileSync(`${folder}/custom.xlsx`)).toThrow();
+  });
+
   it('refuses a decision for a conflict the merge does not have, or a choice it does not offer: exit 2', async () => {
     const unknown = await cli([
       'merge',
@@ -268,6 +284,33 @@ describe('merge', () => {
     expect(choice.code).toBe(2);
     expect(choice.err).toContain('offers main, draft');
     expect((await cli(['merge', 'base.xlsx', 'main.xlsx', 'draft2.xlsx'])).err).toContain('--out');
+  });
+
+  it('refuses a merge over the merge budget before any work, saying what to do: exit 3', async () => {
+    // 150,001 formulas: each counts as two cells, 300,002, over the 300,000 a merge handles
+    const rows = Array.from(
+      { length: 150_001 },
+      (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><f>1</f><v>1</v></c></row>`,
+    ).join('');
+    const zip = await JSZip.loadAsync(base);
+    const path = 'xl/worksheets/sheet1.xml';
+    const sheet = (await zip.file(path)?.async('string')) ?? '';
+    zip.file(
+      path,
+      sheet.replace(
+        /<sheetData>[\s\S]*<\/sheetData>|<sheetData\/>/,
+        `<sheetData>${rows}</sheetData>`,
+      ),
+    );
+    const big = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    put(folder, 'big.xlsx', big);
+    const run = await cli(['merge', 'big.xlsx', 'big.xlsx', 'big.xlsx', '-o', 'big-merged.xlsx']);
+    expect(run.code).toBe(3);
+    expect(run.err).toContain('too large to merge');
+    expect(run.err).toContain(
+      'The three can still be compared and reviewed; to merge them, make the draft’s changes in Excel on top of Main.',
+    );
+    expect(() => readFileSync(`${folder}/big-merged.xlsx`)).toThrow();
   });
 
   it('writes nothing when a patched merge cannot carry a draft’s change, and names it: exit 1', async () => {

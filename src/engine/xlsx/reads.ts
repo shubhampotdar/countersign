@@ -1,0 +1,702 @@
+/**
+ * What a formula reads: the one answer every part of the engine asks for
+ * (what a change feeds, what a visibility change feeds, what a mark spreads
+ * to, whether a formula is volatile, what calibration may judge).
+ *
+ * The answer is total. It is the full set of cells the formula can read, or
+ * null, "unknown", and it is a set only when every token of the formula was
+ * recognised and accounted for: a reference (plain, absolute, whole rows or
+ * columns, on another sheet, 3-D across sheets), a defined name that resolves
+ * (in turn), a structured reference resolved to its table's columns, a
+ * function Excel has, an operator, a literal. Anything else, text this does
+ * not follow included, is unknown, and unknown is fed by any change, as
+ * INDIRECT is. A range built at run time (B1:INDEX(B:B,n), INDEX():INDEX())
+ * reads the bounding range of its pieces; an intersection or a union reads
+ * all its operands.
+ */
+import {
+  EXCEL_FUNCTIONS,
+  REFERENCE_FUNCTIONS,
+  VISIBILITY_FUNCTIONS,
+  VOLATILE_FUNCTIONS,
+} from './excel-functions';
+import { parseRefAt, readQuotedName, skipBrackets, skipString, type ParsedRef } from './formula';
+import {
+  positionKey,
+  type DefinedNameModel,
+  type Pos,
+  type TableRange,
+  type WorkbookModel,
+} from './types';
+
+/** Cells a formula reads, on one sheet (lower-cased). */
+export interface Area {
+  sheet: string;
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+}
+
+/** What a formula reads, when that can be told. */
+export interface Reading {
+  areas: Area[];
+  /** the functions it calls, itself and through the names it uses: upper-cased, without a prefix */
+  functions: ReadonlySet<string>;
+  /** the defined names it uses, itself and through other names: lower-cased */
+  names: ReadonlySet<string>;
+  /**
+   * only references, literals, operators and functions: no name, table, range
+   * built at run time, intersection, union, 3-D reference or spill. A
+   * dependency graph that parsed the formula and knows its functions sees all
+   * of what it reads.
+   */
+  simple: boolean;
+}
+
+const ERROR_LITERAL =
+  /#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA|SPILL!|CALC!|FIELD!|BLOCKED!|CONNECT!|BUSY!|UNKNOWN!)/iy;
+const NUMBER = /\d*\.?\d+(?:[eE][+-]?\d+)?/y;
+/** A name as Excel allows it: letters of any script, digits, _ . ? and \ (not first: a digit, . or ?). */
+const IDENTIFIER = /[\p{L}_\\][\p{L}\p{N}_.?\\]*/uy;
+/** An unquoted sheet name before `!`, or two of them around `:` (a 3-D reference). */
+const SHEET_PREFIX = /([\p{L}_\\][\p{L}\p{N}_.\\]*)(?::([\p{L}_\\][\p{L}\p{N}_.\\]*))?!/uy;
+const WHITESPACE = /[ \t\r\n]/;
+const PREFIX = /^(?:_(?:xlfn|xlws)\.)+/i;
+
+/** Whether a reference is absolute in every part: a name's relative one depends on the cell using it. */
+function absolute(ref: ParsedRef): boolean {
+  switch (ref.kind) {
+    case 'cell':
+      return ref.absR1 && ref.absC1;
+    case 'range':
+      return ref.absR1 && ref.absC1 && ref.absR2 && ref.absC2;
+    case 'cols':
+      return ref.absC1 && ref.absC2;
+    case 'rows':
+      return ref.absR1 && ref.absR2;
+  }
+}
+
+function sticky(re: RegExp, text: string, at: number): RegExpExecArray | null {
+  re.lastIndex = at;
+  return re.exec(text);
+}
+
+const isNameChar = (ch: string | undefined): boolean => !!ch && /[\p{L}\p{N}_.?\\$]/u.test(ch);
+
+/** Whether a token starting with `ch` is an operand (for telling an intersection's space from spacing). */
+const startsOperand = (ch: string | undefined): boolean =>
+  !!ch && (/[\p{L}\p{N}_\\$'"([{#.]/u.test(ch) || ch === '@');
+
+/** The table's rows and columns a structured reference's brackets name, or null when they cannot be read. */
+function tableAreas(
+  table: TableRange,
+  spec: string,
+  at: { r: number; c: number } | undefined,
+): Area | null {
+  const header = table.headerRows ?? 1;
+  const totals = table.totalsRows ?? 0;
+  const dataR1 = table.r1 + header;
+  const dataR2 = table.r2 - totals;
+  const rows: Array<[number, number]> = [];
+  const cols: number[] = [];
+  const column = (raw: string): boolean => {
+    const name = raw.replace(/'(.)/g, '$1').trim().toLowerCase();
+    if (!table.columns) return true;
+    const index = table.columns.findIndex((candidate) => candidate.toLowerCase() === name);
+    if (index < 0) return false;
+    cols.push(table.c1 + index);
+    return true;
+  };
+  const special = (item: string): boolean => {
+    switch (item.trim().toLowerCase()) {
+      case '#all':
+        rows.push([table.r1, table.r2]);
+        return true;
+      case '#data':
+        rows.push([dataR1, dataR2]);
+        return true;
+      case '#headers':
+        if (header) rows.push([table.r1, table.r1]);
+        return true;
+      case '#totals':
+        if (totals) rows.push([table.r2, table.r2]);
+        return true;
+      case '#this row':
+      case '@':
+        rows.push(at && at.r >= dataR1 && at.r <= dataR2 ? [at.r, at.r] : [dataR1, dataR2]);
+        return true;
+      default:
+        return false;
+    }
+  };
+  let inner = spec.slice(1, -1);
+  if (inner.startsWith('@')) {
+    special('@');
+    inner = inner.slice(1).trim();
+    if (inner && !inner.startsWith('[') && !column(inner)) return null;
+    if (!inner.startsWith('[')) inner = '';
+  }
+  if (inner && !inner.startsWith('[')) {
+    if (inner.startsWith('#')) {
+      if (!special(inner)) return null;
+    } else if (!column(inner)) return null;
+    inner = '';
+  }
+  // a list of bracketed items, `,` between them, `:` between two columns
+  let i = 0;
+  let rangeFrom: number | undefined;
+  while (i < inner.length) {
+    const ch = inner[i];
+    if (WHITESPACE.test(ch) || ch === ',') {
+      i++;
+      continue;
+    }
+    if (ch === ':') {
+      rangeFrom = cols.at(-1);
+      i++;
+      continue;
+    }
+    if (ch !== '[') return null;
+    const end = skipBrackets(inner, i);
+    const item = inner.slice(i + 1, end - 1);
+    i = end;
+    if (item.startsWith('#') || item === '@') {
+      if (!special(item)) return null;
+      continue;
+    }
+    if (!column(item)) return null;
+    if (rangeFrom !== undefined) {
+      const to = cols.pop() ?? rangeFrom;
+      for (let c = Math.min(rangeFrom, to); c <= Math.max(rangeFrom, to); c++) cols.push(c);
+      rangeFrom = undefined;
+    }
+  }
+  if (!rows.length) rows.push([dataR1, dataR2]);
+  const r1 = Math.min(...rows.map(([from]) => from));
+  const r2 = Math.max(...rows.map(([, to]) => to));
+  const c1 = cols.length ? Math.min(...cols) : table.c1;
+  const c2 = cols.length ? Math.max(...cols) : table.c2;
+  if (r2 < r1) return { sheet: table.sheet.toLowerCase(), r1: table.r1, c1, r2: table.r1, c2 };
+  return { sheet: table.sheet.toLowerCase(), r1, c1, r2, c2 };
+}
+
+/** The bounding range of the areas on each sheet. */
+function bounding(areas: Area[]): Area[] {
+  const out = new Map<string, Area>();
+  for (const area of areas) {
+    const was = out.get(area.sheet);
+    out.set(
+      area.sheet,
+      was
+        ? {
+            sheet: area.sheet,
+            r1: Math.min(was.r1, area.r1),
+            c1: Math.min(was.c1, area.c1),
+            r2: Math.max(was.r2, area.r2),
+            c2: Math.max(was.c2, area.c2),
+          }
+        : area,
+    );
+  }
+  return [...out.values()];
+}
+
+/**
+ * Reads the formulas of one workbook. Names and tables are looked up in the
+ * model given; what each name reads is worked out once.
+ */
+export class FormulaReader {
+  private readonly names = new Map<string, DefinedNameModel[]>();
+  private readonly tables = new Map<string, TableRange>();
+  private readonly sheetOrder: string[];
+  private readonly sheetsKnown: Set<string>;
+  private readonly spills = new Map<string, Area>();
+  private readonly nameReadings = new Map<string, Reading | null>();
+
+  constructor(model: WorkbookModel) {
+    for (const name of model.names ?? []) {
+      if (name.name.startsWith('_xlnm.')) continue;
+      const key = name.name.toLowerCase();
+      this.names.set(key, [...(this.names.get(key) ?? []), name]);
+    }
+    for (const table of model.tables ?? []) this.tables.set(table.name.toLowerCase(), table);
+    this.sheetOrder = model.sheets.map((sheet) => sheet.name.toLowerCase());
+    this.sheetsKnown = new Set(this.sheetOrder);
+    for (const sheet of model.sheets)
+      for (const cell of Object.values(sheet.cells)) {
+        if (!cell.spill) continue;
+        const text = cell.spill.replace(/\$/g, '');
+        const ref = parseRefAt(text, 0);
+        if (ref && ref.end === text.length)
+          this.spills.set(positionKey(sheet.name, cell.r, cell.c), {
+            sheet: sheet.name.toLowerCase(),
+            r1: ref.r1,
+            c1: ref.c1,
+            r2: ref.r2,
+            c2: ref.c2,
+          });
+      }
+  }
+
+  /** What the formula in `sheet` (at `at`, for a table's own row) reads, or null when that cannot be told. */
+  read(sheet: string, formula: string, at?: { r: number; c: number }): Reading | null {
+    return this.readWith(sheet, formula, at, new Set());
+  }
+
+  /** What a defined name reads, seen from `sheet` (a name of that sheet's own first). */
+  private name(word: string, sheet: string, using: ReadonlySet<string>): Reading | null {
+    const key = word.toLowerCase();
+    const definitions = this.names.get(key);
+    if (!definitions) return null;
+    const own = definitions.find((definition) => definition.scope?.toLowerCase() === sheet);
+    const definition = own ?? definitions.find((candidate) => candidate.scope === undefined);
+    if (!definition) return null;
+    const scopeKey = `${definition.scope?.toLowerCase() ?? ''}|${key}`;
+    if (this.nameReadings.has(scopeKey)) return this.nameReadings.get(scopeKey) ?? null;
+    // a name that uses itself reads what cannot be told
+    if (using.has(scopeKey)) return null;
+    const home = definition.scope?.toLowerCase() ?? this.sheetOrder[0] ?? sheet;
+    const reading = this.readWith(
+      home,
+      definition.formula,
+      undefined,
+      new Set([...using, scopeKey]),
+    );
+    this.nameReadings.set(scopeKey, reading);
+    return reading;
+  }
+
+  private readWith(
+    ownSheet: string,
+    formula: string,
+    at: { r: number; c: number } | undefined,
+    using: ReadonlySet<string>,
+  ): Reading | null {
+    const sheet = ownSheet.toLowerCase();
+    const areas: Area[] = [];
+    const functions = new Set<string>();
+    const names = new Set<string>();
+    let simple = true;
+    let built = false;
+    /** for each open parenthesis: a function's arguments, or a group (where `,` is a union) */
+    const stack: Array<'call' | 'group'> = [];
+    let afterOperand = false;
+    /** the single cell the last token was, for a spill (A1#) */
+    let lastCell: { sheet: string; r: number; c: number } | undefined;
+    const add = (reading: Reading): void => {
+      areas.push(...reading.areas);
+      for (const name of reading.functions) functions.add(name);
+      for (const name of reading.names) names.add(name);
+    };
+    const n = formula.length;
+    let i = formula.startsWith('=') ? 1 : 0;
+    while (i < n) {
+      const ch = formula[i];
+      const wasCell = lastCell;
+      lastCell = undefined;
+      if (WHITESPACE.test(ch)) {
+        let j = i;
+        while (j < n && WHITESPACE.test(formula[j])) j++;
+        // a space between two operands is the intersection operator: it reads both
+        if (afterOperand && startsOperand(formula[j])) simple = false;
+        i = j;
+        continue;
+      }
+      if (ch === '"') {
+        i = skipString(formula, i);
+        afterOperand = true;
+        continue;
+      }
+      if (ch === '{') {
+        // an array of constants
+        let j = i + 1;
+        while (j < n && formula[j] !== '}') j = formula[j] === '"' ? skipString(formula, j) : j + 1;
+        if (j >= n) return null;
+        i = j + 1;
+        afterOperand = true;
+        continue;
+      }
+      if (ch === '#') {
+        const error = sticky(ERROR_LITERAL, formula, i);
+        if (error) {
+          i += error[0].length;
+          afterOperand = true;
+          continue;
+        }
+        // A1#: the range A1's array spills into
+        const spill = wasCell && this.spills.get(positionKey(wasCell.sheet, wasCell.r, wasCell.c));
+        if (!spill) return null;
+        areas.push(spill);
+        simple = false;
+        i++;
+        afterOperand = true;
+        continue;
+      }
+      if (ch === '(') {
+        stack.push('group');
+        afterOperand = false;
+        i++;
+        continue;
+      }
+      if (ch === ')') {
+        if (!stack.length) return null;
+        stack.pop();
+        afterOperand = true;
+        i++;
+        continue;
+      }
+      if (ch === ',') {
+        // between two references outside a function's arguments: the union operator
+        if (stack.at(-1) !== 'call') simple = false;
+        afterOperand = false;
+        i++;
+        continue;
+      }
+      if (ch === ':') {
+        // a range whose ends are computed (B1:INDEX(B:B,n)): it reads the bounding range of its pieces
+        built = true;
+        simple = false;
+        afterOperand = false;
+        i++;
+        continue;
+      }
+      if ('+-*/^&=<>@'.includes(ch)) {
+        afterOperand = false;
+        i++;
+        continue;
+      }
+      if (ch === '%') {
+        afterOperand = true;
+        i++;
+        continue;
+      }
+      if (ch === '[') {
+        // [1]Sheet1!A1: another workbook's cell; [Amt] or [@Amt]: a column of the table the formula is in
+        if (/^\[\d+\]/.test(formula.slice(i, i + 12))) return null;
+        const end = skipBrackets(formula, i);
+        const own =
+          at &&
+          [...this.tables.values()].find(
+            (table) =>
+              table.sheet.toLowerCase() === sheet &&
+              at.r >= table.r1 &&
+              at.r <= table.r2 &&
+              at.c >= table.c1 &&
+              at.c <= table.c2,
+          );
+        const area = own && tableAreas(own, formula.slice(i, end), at);
+        if (!area) return null;
+        areas.push(area);
+        simple = false;
+        i = end;
+        afterOperand = true;
+        continue;
+      }
+      // a sheet's name before `!`, quoted or not; two of them for a 3-D reference
+      let sheets: string[] | null | undefined;
+      const atBoundary = !isNameChar(formula[i - 1]) && formula[i - 1] !== "'";
+      if (ch === "'") {
+        const { name, close } = readQuotedName(formula, i);
+        if (formula[close] !== "'" || formula[close + 1] !== '!') return null;
+        if (name.includes('[') || name.includes(']')) return null;
+        sheets = this.sheetsBetween(name);
+        if (!sheets) return null;
+        i = close + 2;
+      } else if (atBoundary) {
+        const prefix = sticky(SHEET_PREFIX, formula, i);
+        // a cell such as A1 is never a sheet's name here: A1!B2 is not a formula Excel writes
+        if (prefix) {
+          sheets = this.sheetsBetween(prefix[2] ? `${prefix[1]}:${prefix[2]}` : prefix[1]);
+          if (!sheets) return null;
+          i += prefix[0].length;
+        }
+      }
+      if (sheets) {
+        if (sheets.length > 1) simple = false;
+        const ref = parseRefAt(formula, i);
+        if (ref && using.size && !absolute(ref)) return null;
+        if (ref) {
+          for (const name of sheets)
+            areas.push({ sheet: name, r1: ref.r1, c1: ref.c1, r2: ref.r2, c2: ref.c2 });
+          if (ref.kind === 'cell' && sheets.length === 1)
+            lastCell = { sheet: sheets[0], r: ref.r1, c: ref.c1 };
+          i = ref.end;
+          afterOperand = true;
+          continue;
+        }
+        // Sheet1!Rate: a name of that sheet's own (or the workbook's)
+        const word = sticky(IDENTIFIER, formula, i);
+        if (!word || sheets.length > 1 || formula[i + word[0].length] === '(') return null;
+        const reading = this.name(word[0], sheets[0], using);
+        if (!reading) return null;
+        add(reading);
+        names.add(word[0].toLowerCase());
+        simple = false;
+        i += word[0].length;
+        afterOperand = true;
+        continue;
+      }
+      if (!atBoundary) return null;
+      const ref = parseRefAt(formula, i);
+      if (ref && using.size && !absolute(ref)) return null;
+      if (ref) {
+        areas.push({ sheet, r1: ref.r1, c1: ref.c1, r2: ref.r2, c2: ref.c2 });
+        if (ref.kind === 'cell') lastCell = { sheet, r: ref.r1, c: ref.c1 };
+        i = ref.end;
+        afterOperand = true;
+        continue;
+      }
+      if (/[\d.]/.test(ch)) {
+        const number = sticky(NUMBER, formula, i);
+        if (!number) return null;
+        i += number[0].length;
+        afterOperand = true;
+        continue;
+      }
+      const word = sticky(IDENTIFIER, formula, i);
+      if (!word) return null;
+      const text = word[0];
+      const next = i + text.length;
+      if (formula[next] === '(') {
+        // a function: Excel's own, with or without the prefix a file stores newer ones with
+        const name = text.replace(PREFIX, '').toUpperCase();
+        if (/^_xludf\./i.test(text)) return null;
+        if (name === 'INDIRECT') {
+          // INDIRECT of a constant address reads that address
+          const constant = /\(\s*"((?:[^"]|"")*)"\s*\)/y;
+          const match = sticky(constant, formula, next);
+          const inner = match && this.readWith(sheet, match[1].replace(/""/g, '"'), at, using);
+          if (!match || !inner || inner.functions.size) return null;
+          add(inner);
+          functions.add(name);
+          simple = false;
+          i = next + match[0].length;
+          afterOperand = true;
+          continue;
+        }
+        if (REFERENCE_FUNCTIONS.has(name) || !EXCEL_FUNCTIONS.has(name)) return null;
+        functions.add(name);
+        if (PREFIX.test(text)) simple = false;
+        stack.push('call');
+        i = next + 1;
+        afterOperand = false;
+        continue;
+      }
+      if (formula[next] === '[') {
+        // Sales[Amt]: a table's columns
+        const table = this.tables.get(text.toLowerCase());
+        if (!table) return null;
+        const end = skipBrackets(formula, next);
+        const area = tableAreas(table, formula.slice(next, end), at);
+        if (!area) return null;
+        areas.push(area);
+        simple = false;
+        i = end;
+        afterOperand = true;
+        continue;
+      }
+      if (/^(?:TRUE|FALSE)$/i.test(text)) {
+        i = next;
+        afterOperand = true;
+        continue;
+      }
+      // a defined name
+      const reading = this.name(text, sheet, using);
+      if (!reading) return null;
+      add(reading);
+      names.add(text.toLowerCase());
+      simple = false;
+      i = next;
+      afterOperand = true;
+    }
+    if (stack.length) return null;
+    return { areas: built ? [...areas, ...bounding(areas)] : areas, functions, names, simple };
+  }
+
+  /** The sheets a prefix names (one, or each from the first to the last of a 3-D reference), lower-cased; null when one is unknown. */
+  private sheetsBetween(prefix: string): string[] | null {
+    const colon = prefix.indexOf(':');
+    if (colon < 0) {
+      const name = prefix.toLowerCase();
+      return this.sheetsKnown.has(name) ? [name] : null;
+    }
+    const from = this.sheetOrder.indexOf(prefix.slice(0, colon).toLowerCase());
+    const to = this.sheetOrder.indexOf(prefix.slice(colon + 1).toLowerCase());
+    if (from < 0 || to < 0) return null;
+    return this.sheetOrder.slice(Math.min(from, to), Math.max(from, to) + 1);
+  }
+}
+
+/**
+ * The functions a formula calls by name, outside its strings, upper-cased and
+ * without a prefix: what can still be told of one whose reads are unknown.
+ */
+export function calledFunctions(formula: string): Set<string> {
+  const out = new Set<string>();
+  const text = formula.replace(/"(?:[^"]|"")*"/g, '""');
+  for (const match of text.matchAll(/([\p{L}_\\][\p{L}\p{N}_.?\\]*)\s*\(/gu))
+    out.add(match[1].replace(PREFIX, '').toUpperCase());
+  return out;
+}
+
+/**
+ * Whether a formula calls a volatile function, itself or through a name: by
+ * its reading, or, when its reads are unknown, by the functions it names.
+ */
+export function callsVolatile(reading: Reading | null, formula: string): boolean {
+  const calls = reading ? reading.functions : calledFunctions(formula);
+  return [...calls].some((name) => VOLATILE_FUNCTIONS.has(name));
+}
+
+/** Whether a formula's value can change with nothing changed: a volatile function, or reads unknown. */
+export function isVolatile(reading: Reading | null): boolean {
+  return !reading || [...reading.functions].some((name) => VOLATILE_FUNCTIONS.has(name));
+}
+
+/** Whether a formula's value hangs on which rows show: SUBTOTAL or AGGREGATE, or reads unknown. */
+export function seesVisibility(reading: Reading | null): boolean {
+  return !reading || [...reading.functions].some((name) => VISIBILITY_FUNCTIONS.has(name));
+}
+
+/** Fed cells by sheet and column, each column's rows sorted: whether an area holds one. */
+class FedIndex {
+  private readonly sheets = new Map<string, { cols: number[]; rows: Map<number, number[]> }>();
+
+  constructor(fed: Iterable<string>) {
+    const raw = new Map<string, Map<number, number[]>>();
+    for (const key of fed) {
+      const last = key.lastIndexOf('|');
+      const middle = key.lastIndexOf('|', last - 1);
+      const sheet = key.slice(0, middle);
+      const r = Number(key.slice(middle + 1, last));
+      const c = Number(key.slice(last + 1));
+      let cols = raw.get(sheet);
+      if (!cols) raw.set(sheet, (cols = new Map()));
+      const rows = cols.get(c);
+      if (rows) rows.push(r);
+      else cols.set(c, [r]);
+    }
+    for (const [sheet, cols] of raw) {
+      for (const rows of cols.values()) rows.sort((a, b) => a - b);
+      this.sheets.set(sheet, { cols: [...cols.keys()].toSorted((a, b) => a - b), rows: cols });
+    }
+  }
+
+  holdsOne(area: Area): boolean {
+    const sheet = this.sheets.get(area.sheet);
+    if (!sheet) return false;
+    for (let k = lowerBound(sheet.cols, area.c1); k < sheet.cols.length; k++) {
+      const c = sheet.cols[k];
+      if (c > area.c2) break;
+      const rows = sheet.rows.get(c) ?? [];
+      const at = lowerBound(rows, area.r1);
+      if (at < rows.length && rows[at] <= area.r2) return true;
+    }
+    return false;
+  }
+}
+
+function lowerBound(sorted: number[], value: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] < value) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * A dependency graph that sees some formulas whole (HyperFormula's): it
+ * says which, and what a set of cells feeds through them.
+ */
+export interface DependencyGraph {
+  /** whether the graph holds all of what the formula at `pos` reads, given what the reader found */
+  holds(pos: Pos, reading: Reading): boolean;
+  /** the cells given and every formula cell they feed through the graph, by `positionKey` */
+  dependents(starts: Pos[]): Set<string>;
+}
+
+/**
+ * Every cell reached from `starts`, by `positionKey`: the cells themselves,
+ * every formula that reads one of them, and every formula that reads one of
+ * those, to a fixed point. A formula whose reads are unknown is reached by
+ * any start. With a graph, the formulas it holds whole are followed through
+ * it, and the reader follows the rest; without one, the reader follows all.
+ * The one way a change, a mark or a hidden row spreads.
+ */
+export function reach(
+  model: WorkbookModel,
+  starts: Pos[],
+  graph?: DependencyGraph,
+  reader = new FormulaReader(model),
+): Set<string> {
+  const fed = new Set(starts.map((pos) => positionKey(pos.sheet, pos.r, pos.c)));
+  if (!starts.length) return fed;
+  const always: Pos[] = [];
+  /** formulas the reader follows: each reads a single cell (by key) or areas */
+  const byCell = new Map<string, Pos[]>();
+  let byArea: Array<{ pos: Pos; key: string; areas: Area[] }> = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula) continue;
+      const pos = { sheet: sheet.name, r: cell.r, c: cell.c };
+      const reading = reader.read(sheet.name, cell.formula, cell);
+      if (!reading) {
+        always.push(pos);
+        continue;
+      }
+      // an array formula fills cells the graph does not tie to it: the reader follows it
+      if (graph && !cell.array && !cell.spill && graph.holds(pos, reading)) continue;
+      const key = positionKey(sheet.name, cell.r, cell.c);
+      const ranges = reading.areas.filter((area) => area.r1 !== area.r2 || area.c1 !== area.c2);
+      for (const area of reading.areas) {
+        if (area.r1 !== area.r2 || area.c1 !== area.c2) continue;
+        const from = positionKey(area.sheet, area.r1, area.c1);
+        const list = byCell.get(from);
+        if (list) list.push(pos);
+        else byCell.set(from, [pos]);
+      }
+      if (ranges.length) byArea.push({ pos, key, areas: ranges });
+    }
+  const queue: string[] = [];
+  const feed = (keys: Iterable<string>): void => {
+    for (const key of keys)
+      if (!fed.has(key)) {
+        fed.add(key);
+        queue.push(key);
+      }
+  };
+  const spreadThrough = (pos: Pos): void => {
+    const key = positionKey(pos.sheet, pos.r, pos.c);
+    if (fed.has(key)) return;
+    if (graph) feed(graph.dependents([pos]));
+    else feed([key]);
+  };
+  queue.push(...fed);
+  for (const pos of always) spreadThrough(pos);
+  if (graph) feed(graph.dependents(starts));
+  for (;;) {
+    for (let key = queue.pop(); key !== undefined; key = queue.pop())
+      for (const pos of byCell.get(key) ?? []) spreadThrough(pos);
+    // the formulas reading ranges, once nothing more is reached cell by cell
+    const index = new FedIndex(fed);
+    const still: typeof byArea = [];
+    let grew = false;
+    for (const item of byArea) {
+      if (fed.has(item.key)) continue;
+      if (!item.areas.some((area) => index.holdsOne(area))) {
+        still.push(item);
+        continue;
+      }
+      spreadThrough(item.pos);
+      grew = true;
+    }
+    byArea = still;
+    if (!grew && !queue.length) break;
+  }
+  return fed;
+}

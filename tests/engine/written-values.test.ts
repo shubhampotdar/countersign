@@ -16,13 +16,20 @@ import { describe, expect, it } from 'vitest';
 import { EXCEL_ERRORS } from '../../src/engine/common/excel-errors';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
-import { markNotRecalculated, recalcModel } from '../../src/engine/xlsx/recalc';
+import { markNotRecalculated, recalcModel as recalcWorkbook } from '../../src/engine/xlsx/recalc';
 import { cellKey, type CellValue, type WorkbookModel } from '../../src/engine/xlsx/types';
 import { applyEditsDetailed, type CellEdit } from '../../src/engine/xlsx/write';
 import { applyEdit } from './builders/edits';
 import { workbookParts, worksheet } from './builders/packages';
 import { writtenOrRefused } from './builders/valid';
 import { buildZip } from './builders/zip';
+import { complete } from '../../src/engine/xlsx/types';
+
+/** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
+const recalcModel = (
+  given: Parameters<typeof complete>[0],
+  options?: Parameters<typeof recalcWorkbook>[1],
+) => recalcWorkbook(complete(given), options);
 
 const ROWS = 6;
 

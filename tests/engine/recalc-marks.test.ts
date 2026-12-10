@@ -9,8 +9,15 @@ import { xlsxChecks } from '../../src/engine/checks/xlsx-checks';
 import { diffWorkbooks } from '../../src/engine/xlsx/diff';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { makeXlsx } from '../helpers';
-import { recalcModel } from '../../src/engine/xlsx/recalc';
+import { recalcModel as recalcWorkbook } from '../../src/engine/xlsx/recalc';
 import type { CellModel, WorkbookModel } from '../../src/engine/xlsx/types';
+import { complete } from '../../src/engine/xlsx/types';
+
+/** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
+const recalcModel = (
+  given: Parameters<typeof complete>[0],
+  options?: Parameters<typeof recalcWorkbook>[1],
+) => recalcWorkbook(complete(given), options);
 
 function book(cells: CellModel[], names?: WorkbookModel['names']): WorkbookModel {
   const sheet = { name: 'S', rowCount: 3, colCount: 3, cells: {} as Record<string, CellModel> };

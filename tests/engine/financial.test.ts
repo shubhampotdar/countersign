@@ -13,8 +13,15 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { excelDigits } from '../../src/engine/xlsx/excel-rounding';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
-import { recalcModel } from '../../src/engine/xlsx/recalc';
+import { recalcModel as recalcWorkbook } from '../../src/engine/xlsx/recalc';
 import type { WorkbookModel } from '../../src/engine/xlsx/types';
+import { complete } from '../../src/engine/xlsx/types';
+
+/** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
+const recalcModel = (
+  given: Parameters<typeof complete>[0],
+  options?: Parameters<typeof recalcWorkbook>[1],
+) => recalcWorkbook(complete(given), options);
 
 const POI = join(__dirname, '../fixtures/real/xlsx/FormulaEvalTestData_Copy.xlsx');
 
@@ -46,12 +53,13 @@ describe('the financial functions against the values Excel stored', async () => 
     }
   });
 
-  // numbers given as text or TRUE, which Excel reads and the engine refuses (#VALUE!): those
-  // keep Excel's value, marked, by the error rule
+  // numbers given as text, which Excel reads and the engine refuses (#VALUE!): those keep
+  // Excel's value, marked, by the error rule; TRUE given for a number is computed as Excel does
+  // since TRUE is read as the logical value (it was #NAME?, so marked)
   it.each([
     ['PV', 0, 5],
-    ['PMT', 1, 5],
-    ['NPER', 2, 7],
+    ['PMT', 0, 5],
+    ['NPER', 0, 7],
     ['NPV', 0, 6],
     ['IRR', 0, 3],
   ])(

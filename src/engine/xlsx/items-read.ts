@@ -472,9 +472,9 @@ export function addItems(
     text,
   );
   if (names.length) model.names = names;
-  if (date1904) model.date1904 = true;
+  model.date1904 = date1904;
   if (recalcOnOpen) model.recalcOnOpen = true;
-  if (precisionAsDisplayed) model.precisionAsDisplayed = true;
+  model.precisionAsDisplayed = precisionAsDisplayed;
   const formats = readFormats(pkg, parts.styles, limits);
   for (const sheet of model.sheets) addSheetItems(sheet, pkg, parts, states, formats, limits, text);
 }

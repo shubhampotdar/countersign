@@ -29,7 +29,14 @@ import { parseRange } from './a1';
 import { spanRanges } from './spans';
 import { mergeAxis } from './merge-axis';
 import { mergeCells, type ChangedCells } from './merge-cells';
-import { sequentialOrigins, type MergePlan, type PlanSheet, type Side } from './plan';
+import {
+  sequentialOrigins,
+  type MergePlan,
+  type Origin,
+  type PlanSheet,
+  type Side,
+  type SourceSide,
+} from './plan';
 import { calibrationFor, changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
 import { notRecalculatedNotice, recalcModel } from './recalc';
@@ -39,6 +46,7 @@ import {
   type Pos,
   type SheetModel,
   type TableRange,
+  type Workbook,
   type WorkbookModel,
 } from './types';
 import type { AxisMap } from './formula';
@@ -373,45 +381,79 @@ function spansOf(
   return out;
 }
 
-/** The first and last merged lines whose Main line is in [from, to]. */
-function mainSpan(
-  origins: readonly { main?: number }[],
+/** The first and last merged line (1-based) whose `side` origin is within from..to. */
+function sideSpan(
+  origins: readonly Origin[],
+  side: SourceSide,
   from: number,
   to: number,
 ): { first: number; last: number } | undefined {
   let first = 0;
   let last = 0;
   origins.forEach((origin, i) => {
-    if (origin.main === undefined || origin.main < from || origin.main > to) return;
+    const at = origin[side];
+    if (at === undefined || at < from || at > to) return;
     first ||= i + 1;
     last = i + 1;
   });
   return first ? { first, last } : undefined;
 }
 
-/** Main's tables where they are in the merged workbook: the rows and columns of each that the plan keeps. */
+/** One side's table where it is in the merged workbook, or undefined when the plan does not say. */
+function tableThrough(
+  table: TableRange,
+  side: SourceSide,
+  plan: MergePlan,
+): TableRange | undefined {
+  const named = (planned: MergePlan['sheets'][number]) =>
+    side === 'main' ? planned.mainName : side === 'branch' ? planned.branchName : planned.baseName;
+  const sheet = plan.sheets.find(
+    (planned) => named(planned)?.toLowerCase() === table.sheet.toLowerCase(),
+  );
+  const rows = sheet && sideSpan(sheet.rows, side, table.r1, table.r2);
+  const cols = sheet && sideSpan(sheet.cols, side, table.c1, table.c2);
+  if (!sheet || !rows || !cols) return undefined;
+  return {
+    ...table,
+    sheet: sheet.name,
+    r1: rows.first,
+    r2: rows.last,
+    c1: cols.first,
+    c2: cols.last,
+  };
+}
+
+const sameTable = (a: TableRange | undefined, b: TableRange | undefined): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The tables where they are in the merged workbook, merged three ways as the
+ * table parts are (unmodelled.ts): each side's table through its own rows and
+ * columns, the draft's where Main's is Base's (a table the draft grew or
+ * added), Main's otherwise. Undefined when the plan cannot place one.
+ */
 function tablesThrough(
-  tables: readonly TableRange[] | undefined,
+  sides: Record<SourceSide, readonly TableRange[] | undefined>,
   plan: MergePlan,
 ): TableRange[] | undefined {
-  if (!tables) return undefined;
+  const byName = (side: SourceSide) =>
+    new Map((sides[side] ?? []).map((table) => [table.name.toLowerCase(), table]));
+  const base = byName('base');
+  const main = byName('main');
+  const branch = byName('branch');
   const out: TableRange[] = [];
-  for (const table of tables) {
-    const sheet = plan.sheets.find(
-      (planned) => planned.mainName?.toLowerCase() === table.sheet.toLowerCase(),
-    );
-    const rows = sheet && mainSpan(sheet.rows, table.r1, table.r2);
-    const cols = sheet && mainSpan(sheet.cols, table.c1, table.c2);
-    // a table whose rows the plan does not say: the merge cannot trace it
-    if (!sheet || !rows || !cols) return undefined;
-    out.push({
-      name: table.name,
-      sheet: sheet.name,
-      r1: rows.first,
-      r2: rows.last,
-      c1: cols.first,
-      c2: cols.last,
-    });
+  for (const key of new Set([...main.keys(), ...branch.keys()])) {
+    const at = (side: SourceSide, table: TableRange | undefined) =>
+      table && tableThrough(table, side, plan);
+    const was = at('base', base.get(key));
+    const ours = at('main', main.get(key));
+    const theirs = at('branch', branch.get(key));
+    if (main.has(key) && !ours) return undefined;
+    if (branch.has(key) && !theirs) return undefined;
+    // Main's stands unless only the draft changed the table (a table Main removed stays removed)
+    const mainUnchanged = base.has(key) ? sameTable(ours, was) : !main.has(key);
+    const chosen = mainUnchanged && !(base.has(key) && !main.has(key)) ? theirs : ours;
+    if (chosen) out.push(chosen);
   }
   return out;
 }
@@ -533,16 +575,19 @@ export function mergeWorkbooks(
     main: mainContext.transforms,
     branch: branchContext.transforms,
   });
-  let model: WorkbookModel = { sheets };
+  // the merged file is Main's with the draft's changes: its date system, precision and tables
+  let model: Workbook = {
+    sheets,
+    date1904: !!main.date1904,
+    precisionAsDisplayed: !!main.precisionAsDisplayed,
+    tables: [],
+  };
   const plan: MergePlan = { sheets: planSheets };
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
   mergeItems({ base, main, branch }, plan, model, log);
   if (log.conflicts.length) plan.conflicted = true;
-  // the merged file is Main's with the draft's changes: its date system, precision and tables
-  if (main.date1904) model.date1904 = true;
-  if (main.precisionAsDisplayed) model.precisionAsDisplayed = true;
-  const tables = tablesThrough(main.tables, plan);
-  if (tables) model.tables = tables;
+  model.tables =
+    tablesThrough({ base: base.tables, main: main.tables, branch: branch.tables }, plan) ?? [];
   let notice: string | undefined;
   let stale: Pos[] | undefined;
   // only what the merge changed in Main's file is recalculated: Excel's values stand for the rest

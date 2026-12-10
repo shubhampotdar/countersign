@@ -19,7 +19,7 @@ import {
   sortedBagSimilarity,
   type AlignPair,
 } from '../common/align';
-import { AxisMap, relativeSignature, shapeSignature } from './formula';
+import { AxisMap, lineShapeSignature, relativeSignature, shapeSignature } from './formula';
 import { isTextCell } from './labels';
 import { isEmptyCell, type CellModel, type SheetModel, type WorkbookModel } from './types';
 import { valueToString } from './values';
@@ -102,13 +102,20 @@ const SIGNATURE_SEPARATOR = '\u0001';
 /** Maps a referenced sheet name to the name it is compared under (for renamed sheets). */
 type SheetAlias = ((name: string) => string) | undefined;
 
-function strongSignature(cell: CellModel, alias?: SheetAlias): string {
-  if (cell.formula) return 'F' + relativeSignature(cell.formula, cell.r, cell.c, alias);
+/** A cell's signature for exact matching; references to other sheets by their shape (relativeSignature). */
+function strongSignature(cell: CellModel, ownSheet: string, alias?: SheetAlias): string {
+  if (cell.formula) return 'F' + relativeSignature(cell.formula, cell.r, cell.c, alias, ownSheet);
   return 'V' + valueToString(cell.value);
 }
 
-function looseSignature(cell: CellModel, alias?: SheetAlias): string {
-  if (cell.formula) return 'F' + shapeSignature(cell.formula, alias);
+function looseSignature(cell: CellModel): string {
+  if (cell.formula) return 'F' + shapeSignature(cell.formula);
+  return 'V' + valueToString(cell.value);
+}
+
+/** A cell's signature for pairing rows and columns by similarity (lineShapeSignature). */
+function pairingSignature(cell: CellModel): string {
+  if (cell.formula) return 'F' + lineShapeSignature(cell.formula);
   return 'V' + valueToString(cell.value);
 }
 
@@ -177,8 +184,8 @@ function indexSheet(sheet: SheetModel, ids: Interner, alias?: SheetAlias): Sheet
   const cells = Object.values(sheet.cells);
   cells.sort((x, y) => x.r - y.r || x.c - y.c);
   for (const cell of cells) {
-    index.strong.set(cell, ids.id(strongSignature(cell, alias)));
-    index.loose.set(cell, ids.id(looseSignature(cell, alias)));
+    index.strong.set(cell, ids.id(strongSignature(cell, sheet.name, alias)));
+    index.loose.set(cell, ids.id(pairingSignature(cell)));
     pushTo(index.byRow, cell.r, cell);
     pushTo(index.byCol, cell.c, cell);
     const text = isTextCell(cell) ? String(cell.value).trim() : '';
@@ -574,14 +581,79 @@ export function alignSheets(
   let rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget));
   cols = tracked('cols', () => alignColumns(indexA, indexB, pairedRows(rows), budget));
   rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget));
+  const lineOf = { rows: (cell: CellModel) => cell.r - 1, cols: (cell: CellModel) => cell.c - 1 };
+  const keptRows = emptiedAtEnd(rows, cols, sheetA, lineOf.rows, lineOf.cols);
+  const keptCols = emptiedAtEnd(cols, rows, sheetA, lineOf.cols, lineOf.rows);
+  rows = keptRows;
+  cols = keptCols;
   return coarse.rows || coarse.cols ? { rows, cols, coarse } : { rows, cols };
 }
 
-/** An AxisMap (old position -> new position) from an alignment. */
+/**
+ * The old sheet's last lines that the new one lacks only because the other
+ * axis's deletions took every cell they had (a row deleted that held the only
+ * cell of the last column), paired with the positions they keep past the new
+ * sheet's end. A sheet's size is counted from its cells, so such a line looks
+ * deleted, but nothing deleted it: a cell typed into it on another version
+ * is not an edit of a deleted line, and what lies past it does not move.
+ */
+function emptiedAtEnd(
+  pairs: AlignPair[],
+  across: AlignPair[],
+  sheetA: SheetModel,
+  along: (cell: CellModel) => number,
+  acrossOf: (cell: CellModel) => number,
+): AlignPair[] {
+  let lastA = -1;
+  let lastB = -1;
+  for (const pair of pairs) {
+    if (pair.b !== null && pair.b > lastB) {
+      // a line of the new sheet past the last paired one: it has lines of its own there
+      if (pair.a === null) return pairs;
+      lastB = pair.b;
+    }
+    if (pair.a !== null && pair.b !== null && pair.a > lastA) lastA = pair.a;
+  }
+  const tail = pairs.filter((pair) => pair.a !== null && pair.a > lastA && pair.b === null);
+  if (!tail.length) return pairs;
+  // only deletions with a kept line after them: one at the end may be cells cleared there,
+  // and a row and a column that vanished together at the end are not taken as emptying each other
+  let lastKept = -1;
+  for (const pair of across)
+    if (pair.a !== null && pair.b !== null) lastKept = Math.max(lastKept, pair.a);
+  const deleted = new Set<number>();
+  for (const pair of across)
+    if (pair.a !== null && pair.b === null && pair.a < lastKept) deleted.add(pair.a);
+  if (!deleted.size) return pairs;
+  const tailLines = new Set(tail.map((pair) => pair.a));
+  for (const cell of Object.values(sheetA.cells))
+    if (tailLines.has(along(cell)) && !isEmptyCell(cell) && !deleted.has(acrossOf(cell)))
+      return pairs;
+  return pairs.map((pair) =>
+    pair.a !== null && tailLines.has(pair.a)
+      ? { a: pair.a, b: lastB + (pair.a - lastA), kind: 'similar' as const }
+      : pair,
+  );
+}
+
+/**
+ * An AxisMap (old position -> new position) from an alignment. A position
+ * past the old last line moves as that line did, less the old lines deleted
+ * after it: lines the new version has past the old end were typed into empty
+ * lines, not inserted above the ones beyond (a cell typed below the data
+ * does not move a rule on an empty row further down).
+ */
 export function axisMapFrom(pairs: AlignPair[], oldLength: number, newLength: number): AxisMap {
   const map = Array.from({ length: oldLength + 1 }, () => 0);
-  for (const pair of pairs) if (pair.a !== null && pair.b !== null) map[pair.a + 1] = pair.b + 1;
-  return new AxisMap(map, newLength - oldLength);
+  let last: { a: number; b: number } | undefined;
+  for (const pair of pairs)
+    if (pair.a !== null && pair.b !== null) {
+      map[pair.a + 1] = pair.b + 1;
+      if (!last || pair.a > last.a) last = { a: pair.a, b: pair.b };
+    }
+  // an empty old sheet has nothing to move: cells typed into it move nothing past them
+  if (!last) return new AxisMap(map, oldLength ? newLength - oldLength : 0);
+  return new AxisMap(map, last.b - last.a - (oldLength - 1 - last.a));
 }
 
 /** How alike two sheets are, from 0 to 1: shared cells by formula shape or value. */

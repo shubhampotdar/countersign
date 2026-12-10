@@ -88,10 +88,16 @@ export function planLayout(
     if (!rows || !cols) return undefined;
     pairs.push({ a, b });
     alignments.set(a, { rows, cols });
+    // where references move: by every planned line, those the file does not reach included.
+    // A planned line left empty at the end (the draft deleted the one row that reached a
+    // column) is still there, not deleted: a reference to it, or past it, does not move.
+    const rowMoves = axisPairs(planned.rows, side, sheet.rowCount, planned.rows.length);
+    const colMoves = axisPairs(planned.cols, side, sheet.colCount, planned.cols.length);
+    if (!rowMoves || !colMoves) return undefined;
     transforms.set(sheet.name.toLowerCase(), {
       newName: mergedSheet.name,
-      rows: axisMapFrom(rows, sheet.rowCount, mergedSheet.rowCount),
-      cols: axisMapFrom(cols, sheet.colCount, mergedSheet.colCount),
+      rows: axisMapFrom(rowMoves, sheet.rowCount, planned.rows.length),
+      cols: axisMapFrom(colMoves, sheet.colCount, planned.cols.length),
     });
   }
   // the side's sheets the merged file does not have

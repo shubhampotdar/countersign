@@ -138,6 +138,38 @@ file of id to choice given with `--resolutions`. A choice is one of those listed
 and for some conflicts `base`, `keep`, `delete`, or `custom:<text>` (a value of your own). Quote
 the argument: ids hold `|`.
 
+A value of your own is read as a cell typed in Excel would be, by one grammar, the same in the web
+app: a number as 1234.5, 1,234.5, -1234.5, (1,234.5), $1,234.5, 1.5E+3 or 50%; a date as
+2024-03-04, 4 Mar 2024 or March 4, 2024; a time as 9:30, 9:30:15 or 9:30 PM; a date and a time as 2024-03-04 09:30; TRUE or FALSE; a formula after =. In detail:
+
+- a number has an optional sign and `$`, digits plain or in threes between commas, a fraction and an
+  exponent; in parentheses it is negative, with `%` after it a percentage. Past 15 significant
+  digits it keeps the first 15, as Excel does, and says so; past Excel's largest number it is refused.
+- a date is ISO (2024-03-04), a day with a month's name and a four-digit year (4 Mar 2024,
+  4-Mar-2024, March 4, 2024), or day and month in numbers with a four-digit year (31/12/2024) when only
+  one reading is a day of the calendar. When both are (3/4/2024) it is refused, naming both. A date
+  that is no day of the calendar (2024-02-30) stays text.
+- a time is hours and minutes, with seconds and up to three digits of their fraction if wanted, on
+  the 24-hour clock (0:00 to 23:59:59) or from 1 to 12 with AM or PM in any case (9:30 pm, 9:30PM).
+  It is stored as Excel stores it, a fraction of a day. After a date, with a space or (after an ISO
+  date) a T, it is that day and time (2024-03-04 09:30, 2024-03-04T09:30:15), counted in the
+  workbook's date system as a date is. A cell with no format showing a time gets one (h:mm, h:mm:ss,
+  h:mm AM/PM, yyyy-mm-dd h:mm). Refused, saying what to type: an hour past 23 (Excel's elapsed hours,
+  as 25:30, are not read), minutes or seconds past 59, a time zone or an offset (09:30Z, +05:30: a
+  cell does not keep one), more than three digits after the seconds, and a time after a date that
+  reads two ways (3/4/2024 9:30, refused as the date alone is).
+- an apostrophe first keeps the rest as text, as in Excel: `custom:'1,50`.
+- anything else written only as numbers are, in none of those forms (1,50, 1.234,50, 100), --1), and
+  anything else written as a date or a time is (3/4/24, 1/2, 5 Jan), is refused, with the
+  forms to use: reading it would be guessing (1,50 is 150 in one country and 1.5 in another).
+- anything else is text, exactly as typed, its spaces included.
+
+A merge has a budget, one of the limits but counted over the merge rather than one file: the largest
+of the three workbooks may hold 300,000 cells (the default; the command line uses the defaults), each formula counted twice and every 200 characters of text as one
+more cell. Past it the merge is refused before any work, exit 3, and the message says so; the
+three can still be compared with `diff`, and the draft's changes made in Excel on top of Main.
+See [limitations](limitations.md#how-large-a-merge-can-be).
+
 The merged file is written by patching Main's file where the merge allows it, so everything the
 engine does not compare (charts, pivot tables, images, macros, styles) is kept byte for byte. Some
 merges (sheets added, removed, renamed or reordered, columns inserted or deleted) rebuild the file

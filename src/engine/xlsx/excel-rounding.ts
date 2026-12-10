@@ -205,7 +205,48 @@ class ExcelRounding extends FunctionPlugin {
 let registered = false;
 
 /** HyperFormula's evaluator, a private member: its name, read through an index. */
+const EXPORTER = '_exporter';
 const EVALUATOR = '_evaluator';
+
+/** The power of ten at or below `magnitude` (> 0), exactly: Math.log10 rounds 15 nines up to 15. */
+export function exponentOf(magnitude: number): number {
+  let exponent = Math.floor(Math.log10(magnitude));
+  if (10 ** exponent > magnitude) exponent--;
+  else if (10 ** (exponent + 1) <= magnitude) exponent++;
+  return exponent;
+}
+
+/**
+ * HyperFormula rounds each value it gives out to `precisionRounding` places
+ * past its first digit (15 significant digits, as Excel keeps), finding the
+ * first digit with Math.log10, which rounds 999,999,999,999,999 (and
+ * 9,999,999,999.99999) up to the next power of ten: the value was given out
+ * as 1,000,000,000,000,000 (review 8, item 12). The exporter's method is
+ * replaced on its prototype, reached through a workbook built for the
+ * purpose, with the exponent found exactly.
+ */
+function fifteenDigitsAtAnyMagnitude(): void {
+  const probe = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
+  try {
+    const exporter = (probe as unknown as Record<string, object | undefined>)[EXPORTER];
+    if (!exporter) throw new Error('HyperFormula changed: no exporter');
+    const proto = Object.getPrototypeOf(exporter) as Record<string, unknown>;
+    if (typeof proto.cellValueRounding !== 'function')
+      throw new Error('HyperFormula changed: no cellValueRounding');
+    proto.cellValueRounding = function (
+      this: { config: { precisionRounding: number } },
+      value: number,
+    ): number {
+      if (value === 0 || !Number.isFinite(value)) return value;
+      const places = 10 ** (this.config.precisionRounding - exponentOf(Math.abs(value)));
+      return value < 0
+        ? -Math.round(-value * places) / places
+        : Math.round(value * places) / places;
+    };
+  } finally {
+    probe.destroy();
+  }
+}
 
 /**
  * In Excel, empty text is not a number: `=""+1`, ABS("") and a sum of cells
@@ -313,5 +354,6 @@ export function installExcelRounding(): void {
   HyperFormula.registerFunctionPlugin(ExcelRounding);
   emptyTextIsNoNumber();
   numbersAsExcelText();
+  fifteenDigitsAtAnyMagnitude();
   registered = true;
 }

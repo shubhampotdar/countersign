@@ -264,7 +264,7 @@ class CellMerger {
     const typed = typedText(choice);
     if (typed === undefined) return merged;
     const parsed = typedChoice(typed, `${planSheet.name}!${toA1(merged.r, merged.c)}`);
-    const numFmt = typedFormat(parsed.value, merged.numFmt);
+    const numFmt = typedFormat(parsed.value, merged.numFmt, parsed.format);
     return {
       ...merged,
       formula: parsed.formula,
@@ -433,7 +433,11 @@ class CellMerger {
     if (typed === undefined) return 'main';
     const parsed = typedChoice(typed, `${at.planSheet.name}!${toA1(at.r, at.c)}`);
     if (parsed.formula || (parsed.value !== null && parsed.value !== '')) {
-      const numFmt = typedFormat(parsed.value, main.cell?.numFmt ?? branch.cell?.numFmt);
+      const numFmt = typedFormat(
+        parsed.value,
+        main.cell?.numFmt ?? branch.cell?.numFmt,
+        parsed.format,
+      );
       at.cells[key] = {
         r: at.r,
         c: at.c,

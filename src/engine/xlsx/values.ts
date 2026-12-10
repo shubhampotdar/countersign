@@ -19,7 +19,7 @@ const UNFORMATTED_PRECISION = 1e6;
 export const DAYS_1900_TO_1904 = 1462;
 
 /** A date's serial number, in the 1904 system when `date1904` (a workbook saved that way). */
-export function dateToSerial(d: Date, date1904 = false): number {
+export function dateToSerial(d: Date, date1904: boolean): number {
   return (d.getTime() - EXCEL_EPOCH) / MS_PER_DAY - (date1904 ? DAYS_1900_TO_1904 : 0);
 }
 
@@ -27,10 +27,15 @@ export function serialToDate(n: number): Date {
   return new Date(EXCEL_EPOCH + Math.round(n * MS_PER_DAY));
 }
 
-/** Numeric view of a value (dates become serial numbers). */
+/**
+ * Numeric view of a value, to compare, subtract or show (dates become serial
+ * numbers). A date value is a day, whatever the workbook's date system, so it
+ * is read in the 1900 system the formatter (SSF) counts in; it is never what
+ * is written to a cell: the writers call `dateToSerial` with the workbook's.
+ */
 export function numericValue(v: CellValue): number | null {
   if (typeof v === 'number') return v;
-  if (v && typeof v === 'object' && 'date' in v) return dateToSerial(new Date(v.date));
+  if (v && typeof v === 'object' && 'date' in v) return dateToSerial(new Date(v.date), false);
   return null;
 }
 
@@ -100,51 +105,213 @@ export function formatValue(v: CellValue, numFmt?: string): string {
 /** The format a date typed into a cell gets when the cell's own format is no date's. */
 export const TYPED_DATE_FORMAT = 'yyyy-mm-dd';
 
-/** A typed value's number format: a date keeps a date format, and gets one where the cell had none. */
-export function typedFormat(value: CellValue, numFmt: string | undefined): string | undefined {
+/** The formats a typed time, or a date and a time, gets when the cell's own format does not show it. */
+const TIME_FORMATS = ['h:mm', 'h:mm:ss', 'h:mm:ss.000'];
+export const TYPED_FORMATS: ReadonlySet<string> = new Set([
+  TYPED_DATE_FORMAT,
+  ...TIME_FORMATS.flatMap((time) => [time, `${time} AM/PM`]),
+  ...TIME_FORMATS.map((time) => `${TYPED_DATE_FORMAT} ${time}`),
+  ...TIME_FORMATS.map((time) => `${TYPED_DATE_FORMAT} ${time} AM/PM`),
+]);
+
+/** Whether a cell's format shows what `wanted` (a typed format) does: a date's day, a time's hours. */
+function shows(numFmt: string, wanted: string): boolean {
+  if (!SSF.is_date(numFmt)) return false;
+  const code = numFmt.replaceAll(/"[^"]*"|\\./g, '');
+  return (!/h/i.test(wanted) || /h/i.test(code)) && (!/y/i.test(wanted) || /[yd]/i.test(code));
+}
+
+/**
+ * A typed value's number format: a date keeps a date format, and gets one
+ * where the cell had none; a time, or a date and a time, keeps a format that
+ * shows its hours (and its day), and gets `wanted`, the one its typing reads
+ * as, where the cell had none that does.
+ */
+export function typedFormat(
+  value: CellValue,
+  numFmt: string | undefined,
+  wanted?: string,
+): string | undefined {
+  if (wanted) return numFmt && shows(numFmt, wanted) ? numFmt : wanted;
   const isDate = !!value && typeof value === 'object' && 'date' in value;
   if (!isDate || (numFmt && SSF.is_date(numFmt))) return numFmt;
   return TYPED_DATE_FORMAT;
 }
 
+/** A number without its sign: an optional $, digits (in threes between commas, or not), a fraction, an exponent. */
+const UNSIGNED = String.raw`\$?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d*)?(?:[eE][+-]?\d+)?`;
+/** A typed number: signed, or in parentheses (negative), and a percentage with % after. */
+const TYPED_NUMBER = new RegExp(String.raw`^(?:([+-]?)(${UNSIGNED})|\((${UNSIGNED})\))(\s*%)?$`);
+/** Written only as numbers are (digits, signs, $, commas, dots, spaces, parentheses, %), but none of the forms read. */
+const NUMBER_LIKE = /^[+\-(]*\$?[+-]?[\d.,\s]*\d[\d.,\s]*(?:[eE][+-]?\d+)?\s*[)%]*$/;
+/** Written as a date or a time is, in a form not read: numbers between / . or -, a month without a year. */
+const DATE_LIKE = [
+  /^\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{1,4})?(?:[\sT]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?m\.?)?)?$/i,
+  /^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[ap]\.?m\.?)?$/i,
+];
+/** A day and a month name with no year or a short one (5 Jan, Jan 5, 5-Jan-24). */
+const NAMED_DAY =
+  /^(?:\d{1,2}[\s-]*([A-Za-z]{3,9})\.?(?:[\s,-]+\d{1,2})?|([A-Za-z]{3,9})\.?[\s-]+\d{1,2}(?:,?\s+\d{1,2})?)$/;
+
+/** The forms a typed value is read in, said in each refusal and in docs/cli.md. */
+export const TYPED_FORMS =
+  'a number as 1234.5, 1,234.5, -1234.5, (1,234.5), $1,234.5, 1.5E+3 or 50%; a date as 2024-03-04, 4 Mar 2024 or March 4, 2024; a time as 9:30, 9:30:15 or 9:30 PM; a date and a time as 2024-03-04 09:30; TRUE or FALSE; a formula after =';
+
+/** A clock time as typed: hours, minutes, seconds and their thousandths, AM or PM. */
+const CLOCK = String.raw`(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:\s*([ap])\.?m\.?)?`;
+const TIME = new RegExp(`^${CLOCK}$`, 'i');
+/** A date (any form a typed date is read in), then a time after a space; an ISO date, a T, a time. */
+const DATE_AND_TIME = new RegExp(`^(.*\\S)\\s+(${CLOCK})$`, 'i');
+const ISO_DATE_T_TIME = new RegExp(`^(\\d{4}-\\d{1,2}-\\d{1,2})T(${CLOCK})$`, 'i');
+/** A time, alone or after an ISO date, with a zone or an offset: Z, +05:30, -0800. */
+const ZONED = new RegExp(
+  `^(?:\\d{4}-\\d{1,2}-\\d{1,2}[\\sT])?(?:${CLOCK})?\\s*(?:Z|[+-]\\d{2}:?\\d{2})$`,
+  'i',
+);
+/** The thousandths of a second: what a cell's format shows at most (ss.000), so what is kept. */
+const MOST_SECOND_DIGITS = 3;
+const SECONDS_PER_DAY = 86_400;
+
 /**
- * What a user typed in a cell editor -> formula or typed constant. A date is
- * never guessed: when a typed date could be read two ways, `refused` says why
- * and gives the ISO form of each, and the caller refuses the edit.
+ * What a user typed in a cell editor, read by one strict grammar
+ * (TYPED_FORMS; docs/cli.md):
+ *
+ * - `=` and more first: a formula; nothing: the cell is cleared;
+ * - an apostrophe first: the rest is text, as typed;
+ * - TRUE or FALSE in any case: a logical value;
+ * - a date: ISO, a day with a month's name and a four-digit year, or day and
+ *   month in numbers with a four-digit year when only one reading is a day of
+ *   the calendar; never guessed: read two ways, `refused` gives both ISO
+ *   forms, and a form that is no day of the calendar (2024-02-30) stays text;
+ * - a number: an optional sign, an optional $, digits plain or in threes
+ *   between commas, a fraction, an exponent; in parentheses, negative; with %
+ *   after, a percentage. Past 15 significant digits it keeps the first 15, as
+ *   Excel does, and says so in `cut`; past Excel's largest number it is refused;
+ * - anything else written only as numbers are (1,50; 1.234,50; 100); --1) or
+ *   as a date or a time in another form (3/4/24, 1/2, 5 Jan, 9:30): refused,
+ *   since reading it would be guessing (1,50 is 150 in one country and 1.5
+ *   in another);
+ * - anything else: text, exactly as typed, its spaces included.
+ *
+ * The caller refuses an edit whose input is `refused`.
  */
 export function parseUserInput(input: string): {
   formula?: string;
   value: CellValue;
+  /** the number format a typed time, or a date and a time, reads as (`typedFormat`) */
+  format?: string;
   refused?: string;
   /** the number stored, when it kept only the first 15 of the significant digits typed, as Excel does */
   cut?: string;
 } {
-  const trimmed = input.trim();
-  if (trimmed.startsWith('=') && trimmed.length > 1)
-    return { formula: trimmed.slice(1), value: null };
-  if (trimmed === '') return { value: null };
+  if (input === '') return { value: null };
+  if (input.startsWith('=') && input.length > 1) return { formula: input.slice(1), value: null };
   // Excel's convention: a leading apostrophe makes the rest text
   if (input.startsWith("'")) return { value: input.slice(1) };
+  const trimmed = input.trim();
   if (/^(true|false)$/i.test(trimmed)) return { value: trimmed.toUpperCase() === 'TRUE' };
   const date = typedDate(trimmed);
-  if (date === 'text') return { value: trimmed };
+  if (date === 'text') return { value: input };
   if (typeof date === 'string') return { value: null, refused: date };
   if (date) return { value: date };
-  const percent = /^(-?[\d,]*\.?\d+)\s*%$/.exec(trimmed);
-  if (percent) return { value: parseFloat(percent[1].replace(/,/g, '')) / 100 };
-  const amount = /^\(?-?\$?\s*[\d,]*\.?\d+(?:[eE][+-]?\d+)?\)?$/.exec(trimmed);
-  if (amount) {
-    let digits = trimmed.replace(/[$,\s]/g, '');
-    // accounting style: (1,200) is -1200
-    const negative = digits.startsWith('(') && digits.endsWith(')');
-    if (negative) digits = digits.slice(1, -1);
-    const kept = fifteenDigits(digits);
-    const n = parseFloat(kept);
-    if (Number.isNaN(n)) return { value: trimmed };
-    const value = negative ? -n : n;
-    return kept === digits ? { value } : { value, cut: String(value) };
+  const time = typedTime(trimmed);
+  if (time === 'text') return { value: input };
+  if (typeof time === 'string') return { value: null, refused: time };
+  if (time) return time;
+  const number = typedNumber(trimmed);
+  if (number) return number;
+  const shown = `“${trimmed}”`;
+  const keep = 'or put an apostrophe first to keep it as text';
+  if (NUMBER_LIKE.test(trimmed))
+    return {
+      value: null,
+      refused: `${shown} is written like a number but in none of the forms read, and a number is not guessed: type ${TYPED_FORMS.split(';')[0]}, ${keep}`,
+    };
+  const named = NAMED_DAY.exec(trimmed);
+  if (
+    DATE_LIKE.some((pattern) => pattern.test(trimmed)) ||
+    (named && monthNamed(named[1] ?? named[2]))
+  )
+    return {
+      value: null,
+      refused: `${shown} is written like a date or a time but in none of the forms read, and a date is not guessed: type ${TYPED_FORMS.split('; ')[1]}, with a four-digit year; ${TYPED_FORMS.split('; ')[2]}; or ${TYPED_FORMS.split('; ')[3]}; ${keep}`,
+    };
+  return { value: input };
+}
+
+/**
+ * A typed time, alone (a fraction of a day, as Excel stores it, the same in
+ * either date system) or after a date (the day and the time, a date value,
+ * which the writer counts in the workbook's date system), with the format it
+ * reads as; or a refusal saying what to type; 'text' for a date-and-time whose
+ * day is no day of the calendar, as a date alone; undefined when it is no time.
+ */
+function typedTime(
+  text: string,
+): { value: CellValue; format: string } | 'text' | string | undefined {
+  const shown = `“${text}”`;
+  if (/:|^\d.*Z$/i.test(text) && ZONED.test(text))
+    return `${shown} has a time zone or an offset, which a cell does not keep: type the time as the cell should show it, without the zone (as 9:30 or 2024-03-04 09:30), or put an apostrophe first to keep it as text`;
+  const alone = TIME.exec(text);
+  if (alone) {
+    const clock = clockOf(text, alone.slice(1));
+    return typeof clock === 'string'
+      ? clock
+      : { value: clock.seconds / SECONDS_PER_DAY, format: clock.format };
   }
-  return { value: trimmed };
+  const dated = ISO_DATE_T_TIME.exec(text) ?? DATE_AND_TIME.exec(text);
+  if (!dated) return undefined;
+  const day = typedDate(dated[1].trim());
+  if (day === undefined) return undefined;
+  if (day === 'text' || typeof day === 'string') return day;
+  const clock = clockOf(text, dated.slice(3));
+  if (typeof clock === 'string') return clock;
+  const at = new Date(Date.parse(day.date) + Math.round(clock.seconds * 1000));
+  return { value: { date: at.toISOString() }, format: `${TYPED_DATE_FORMAT} ${clock.format}` };
+}
+
+/** A clock's seconds from midnight and the format it reads as, or why it is no time. */
+function clockOf(
+  text: string,
+  [hours, minutes, seconds, fraction, half]: Array<string | undefined>,
+): { seconds: number; format: string } | string {
+  const shown = `“${text}”`;
+  if (fraction !== undefined && fraction.length > MOST_SECOND_DIGITS)
+    return `${shown} has more than three digits after the seconds, and a cell keeps a time to the thousandth of a second: type at most three (9:30:15.250)`;
+  let h = Number(hours);
+  const [m, sec] = [Number(minutes), Number(seconds ?? 0)];
+  const pm = half?.toLowerCase() === 'p';
+  const hoursOk = half ? h >= 1 && h <= 12 : h <= 23;
+  if (!hoursOk || m > 59 || sec > 59)
+    return `${shown} is not a time: hours run from 0 to 23 (from 1 to 12 with AM or PM), minutes and seconds from 0 to 59; type ${TYPED_FORMS.split('; ')[2]}`;
+  if (half) h = (h % 12) + (pm ? 12 : 0);
+  const format =
+    (fraction !== undefined ? 'h:mm:ss.000' : seconds !== undefined ? 'h:mm:ss' : 'h:mm') +
+    (half ? ' AM/PM' : '');
+  return { seconds: h * 3600 + m * 60 + sec + Number(`0.${fraction ?? 0}`), format };
+}
+
+/** A typed number in the grammar's form (TYPED_NUMBER), or a refusal past Excel's largest. */
+function typedNumber(
+  text: string,
+): { value: number; cut?: string } | { value: null; refused: string } | undefined {
+  const match = TYPED_NUMBER.exec(text);
+  if (!match) return undefined;
+  const [, sign, signed, bracketed, percent] = match;
+  const unsigned = (signed ?? bracketed).replace(/[$,]/g, '');
+  // digits before any exponent: "$", "." and "e5" are no numbers
+  if (!/\d/.test(unsigned.split(/[eE]/)[0])) return undefined;
+  const kept = fifteenDigits(unsigned);
+  const magnitude = parseFloat(kept);
+  if (!Number.isFinite(magnitude))
+    return {
+      value: null,
+      refused: `“${text}” is beyond the largest number Excel holds, 1.79769313486232E+308 either side of 0`,
+    };
+  const negative = sign === '-' || bracketed !== undefined;
+  // -0 is 0, as Excel stores it
+  const value = (negative ? -magnitude : magnitude) / (percent ? 100 : 1) || 0;
+  return kept === unsigned ? { value } : { value, cut: String(value) };
 }
 
 /**

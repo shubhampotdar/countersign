@@ -8,65 +8,40 @@
  * allows (formula.ts) is not traced: `dependents` and `findInteractions`
  * return nothing without looking, and `traceNotice(model)` says why.
  */
-import { toA1 } from './a1';
-import {
-  forEachReferencedKey,
-  formulaAtKey,
-  sheetsByName,
-  traceNotice,
-  tracesBeyondBudget,
-} from './formula';
+import { MAX_COL, MAX_ROW, toA1 } from './a1';
+import { formulaAtKey, sheetsByName, traceNotice, tracesBeyondBudget, usedExtent } from './formula';
+import { FormulaReader } from './reads';
 import { rowLabel } from './labels';
-import {
-  positionKey,
-  type DefinedNameModel,
-  type Pos,
-  type SheetModel,
-  type WorkbookModel,
-} from './types';
-
-/** Text in double quotes, and a name as a formula writes it, possibly after its sheet. */
-const QUOTED = /"(?:[^"]|"")*"/g;
-const NAME_USE = /(?:(?:'((?:[^']|'')+)'|([A-Za-z_][\w.]*))!)?([A-Za-z_\\][\w.\\?]*)(?![\w.(!])/g;
+import { positionKey, type Pos, type SheetModel, type WorkbookModel } from './types';
 
 /**
- * Follows a formula's references and, through each defined name it uses (the
- * sheet's own name first, then the workbook's), the references of the name's
- * formula too, names within names included. Without this a change feeding a
- * formula only through a name would not be seen to feed it.
+ * Follows what a formula reads (reads.ts, the one reading of a formula): its
+ * references, what each defined name it uses reads (names within names
+ * included), a table's columns, a 3-D reference's sheets; whole columns and
+ * rows within the used size of their sheet. A formula whose reads cannot be
+ * told (INDIRECT of a computed address, OFFSET) is not followed.
  */
 export function referencedKeys(
   model: WorkbookModel,
   sheets: Map<string, SheetModel>,
 ): (formula: string, ownSheet: string, visit: (key: string) => void) => void {
-  const names = new Map<string, DefinedNameModel[]>();
-  for (const name of model.names ?? []) {
-    if (name.name.startsWith('_xlnm.')) continue;
-    const key = name.name.toLowerCase();
-    names.set(key, [...(names.get(key) ?? []), name]);
-  }
-  const follow = (
-    formula: string,
-    ownSheet: string,
-    visit: (key: string) => void,
-    seen: Set<DefinedNameModel>,
-  ): void => {
-    forEachReferencedKey(formula, ownSheet, sheets, visit);
-    if (!names.size) return;
-    for (const match of formula.replace(QUOTED, '""').matchAll(NAME_USE)) {
-      const candidates = names.get(match[3].toLowerCase());
-      if (!candidates) continue;
-      const scope = (match[1]?.replace(/''/g, "'") ?? match[2] ?? ownSheet).toLowerCase();
-      const qualified = match[1] !== undefined || match[2] !== undefined;
-      const name =
-        candidates.find((one) => one.scope?.toLowerCase() === scope) ??
-        (qualified ? undefined : candidates.find((one) => one.scope === undefined));
-      if (!name || seen.has(name)) continue;
-      seen.add(name);
-      follow(name.formula, name.scope ?? ownSheet, visit, seen);
+  const reader = new FormulaReader(model);
+  return (formula, ownSheet, visit) => {
+    const reading = reader.read(ownSheet, formula);
+    if (!reading) return;
+    for (const area of reading.areas) {
+      const sheet = sheets.get(area.sheet);
+      if (!sheet) continue;
+      const extent = usedExtent(sheet);
+      const r2 = area.r2 === MAX_ROW ? Math.min(area.r2, extent.rowCount) : area.r2;
+      const c2 = area.c2 === MAX_COL ? Math.min(area.c2, extent.colCount) : area.c2;
+      const prefix = `${area.sheet}|`;
+      for (let r = area.r1; r <= r2; r++) {
+        const row = `${prefix}${r}|`;
+        for (let c = area.c1; c <= c2; c++) visit(row + c);
+      }
     }
   };
-  return (formula, ownSheet, visit) => follow(formula, ownSheet, visit, new Set());
 }
 
 /** At most this many interactions are reported: a long list would bury the first ones. */

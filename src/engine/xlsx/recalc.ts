@@ -35,21 +35,17 @@ import {
 import { EXCEL_ERRORS } from '../common/excel-errors';
 import { must } from '../common/must';
 import { MAX_COL, MAX_ROW, parseA1, parseRange, quoteSheetName, toA1 } from './a1';
-import {
-  FORMULA_WORK_BUDGET,
-  REFERENCES_PER_UNIT,
-  scanRefs,
-  WorkTally,
-  type FormulaWork,
-} from './formula';
+import { FORMULA_WORK_BUDGET, REFERENCES_PER_UNIT, WorkTally, type FormulaWork } from './formula';
+import { FormulaReader, isVolatile, reach, type DependencyGraph, type Reading } from './reads';
 import {
   cellKey,
   positionKey,
   type CellModel,
   type CellValue,
-  type DefinedNameModel,
   type Pos,
   type SheetModel,
+  withSheets,
+  type Workbook,
   type WorkbookModel,
 } from './types';
 import { dateToSerial, formatValue, isError } from './values';
@@ -92,7 +88,7 @@ export const RECALC_FAILED =
   'The engine could not recalculate the workbook’s formulas, so their results were not recalculated.';
 
 export interface RecalcResult {
-  model: WorkbookModel;
+  model: Workbook;
   /** Number of formula cells whose value changed. */
   changed: number;
   /** formula cells a change may feed that the engine cannot compute: they keep Excel's value and are marked `stale` */
@@ -101,7 +97,40 @@ export interface RecalcResult {
   notice?: string;
 }
 
-const config = (date1904 = false): Partial<ConfigParams> => {
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
+/**
+ * Text Excel would read as a date by the computer's settings: day and month
+ * in numbers (10/03/2024, 3/10, 10.03.24, 10-03), or a month's name (3 Oct 2024,
+ * Oct 3, 2024, 3-Oct). Not the ISO form, which every locale reads alike.
+ */
+const LOCALE_DATE = new RegExp(
+  `^\\s*(?:\\d{1,2}(?:[/\\-]\\d{1,2}(?:[/.\\-]\\d{1,4})?|\\.\\d{1,2}\\.\\d{1,4})|\\d{1,2}[\\s\\-/]*${MONTH}(?:[\\s\\-/,]+\\d{1,4})?|${MONTH}[\\s\\-/]+\\d{1,2}(?:[\\s,\\-/]+\\d{1,4})?)(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s*[ap]m)?)?\\s*$`,
+  'i',
+);
+/** A string literal in a formula ("" is a quote inside it). */
+const STRING_LITERAL = /"((?:[^"]|"")*)"/g;
+
+/**
+ * The cells holding text a locale would read as a date: text constants, and
+ * formulas with such a string literal (DATEVALUE("10/03/2024")).
+ */
+export function localeDateText(model: WorkbookModel): Pos[] {
+  const found: Pos[] = [];
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells)) {
+      const holds = cell.formula
+        ? cell.formula.includes('"') &&
+          [...cell.formula.matchAll(STRING_LITERAL)].some((match) =>
+            LOCALE_DATE.test(match[1].replaceAll('""', '"')),
+          )
+        : typeof cell.value === 'string' && LOCALE_DATE.test(cell.value);
+      if (holds) found.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    }
+  return found;
+}
+
+/** HyperFormula's settings for a workbook in the 1904 date system or not: always said, never assumed. */
+const config = (date1904: boolean): Partial<ConfigParams> => {
   installExcelRounding();
   return {
     licenseKey: 'gpl-v3',
@@ -111,6 +140,11 @@ const config = (date1904 = false): Partial<ConfigParams> => {
       ? { nullDate: { year: 1904, month: 1, day: 1 } }
       : { nullDate: { year: 1899, month: 12, day: 31 }, leapYear1900: true }),
     useColumnIndex: false,
+    // text is read as a date only in the one form every locale reads alike (2024-03-10): Excel
+    // reads 10/03/2024 by the computer's settings, which the file does not record, and
+    // HyperFormula's default guesses day first. A formula reading other date-like text is marked
+    // (localeDateText)
+    dateFormats: ['YYYY-MM-DD'],
     // comparisons and sums as Excel makes them (10.1+20.2=30.3 is TRUE, 0.1+0.2-0.3 is 0), and
     // values to the 15 significant digits Excel keeps (14 places past the first digit)
     smartRounding: true,
@@ -138,12 +172,162 @@ function calcValue(value: CellValue, date1904: boolean): number | string | boole
   return value;
 }
 
+/** Aggregates whose arguments Excel takes as references: a CHOOSE in one may return a range. */
+const AGGREGATES = new Set([
+  'SUM',
+  'SUMPRODUCT',
+  'AVERAGE',
+  'MIN',
+  'MAX',
+  'COUNT',
+  'COUNTA',
+  'PRODUCT',
+]);
+/** A number, or one cell (on another sheet too): the index of a CHOOSE no array can change. */
+const ONE_VALUE = /^\s*(?:\d+(?:\.\d+)?|(?:(?:'(?:[^']|'')+'|[\w.]+)!)?\$?[A-Z]{1,3}\$?\d+)\s*$/i;
+const WORD = /[A-Za-z_\\][\w.]*/y;
+
+/** The arguments' texts of the call opened at `open`, and the index of its closing bracket. */
+function argumentsOf(formula: string, open: number): { texts: string[]; close: number } {
+  const texts: string[] = [];
+  let depth = 0;
+  let from = open + 1;
+  for (let i = open + 1; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") i = literalEnd(formula, i);
+    else if (ch === '(' || ch === '{') depth++;
+    else if ((ch === ')' || ch === '}') && depth > 0) depth--;
+    else if (ch === ')') {
+      texts.push(formula.slice(from, i));
+      return { texts, close: i };
+    } else if (ch === ',' && depth === 0) {
+      texts.push(formula.slice(from, i));
+      from = i + 1;
+    }
+  }
+  return { texts, close: formula.length };
+}
+
+/** A range written out (on another sheet too), which INDEX(…,0,n) can be read through. */
+const WRITTEN_RANGE =
+  /^\s*((?:'(?:[^']|'')+'|[\w.]+)!)?(\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+)\s*$/i;
+
+/**
+ * INDEX(range,0,n) and INDEX(range,n,0), a whole column or row of a range
+ * written out, with n a number: that column or row, written out, as
+ * HyperFormula refuses a 0 there; #REF! past the range's edge, as Excel
+ * gives. undefined for any other INDEX (n computed, a name), which stays
+ * refused, so its formula keeps Excel's value, marked.
+ */
+function wholeLine(texts: string[]): string | undefined {
+  const written = texts.length === 3 ? WRITTEN_RANGE.exec(texts[0]) : null;
+  if (!written) return undefined;
+  const [row, column] = [texts[1].trim(), texts[2].trim()];
+  const whole = row === '0' ? column : column === '0' ? row : undefined;
+  if (whole === undefined || !/^\d+$/.test(whole) || whole === '0') return undefined;
+  const { r1, c1, r2, c2 } = parseRange(written[2].replaceAll('$', ''));
+  const n = Number(whole);
+  const prefix = written[1] ?? '';
+  if (row === '0')
+    return c1 + n - 1 > c2 ? '#REF!' : `${prefix}${toA1(r1, c1 + n - 1)}:${toA1(r2, c1 + n - 1)}`;
+  return r1 + n - 1 > r2 ? '#REF!' : `${prefix}${toA1(r1 + n - 1, c1)}:${toA1(r1 + n - 1, c2)}`;
+}
+
+/** The index of the quote closing the string or quoted sheet name opened at `start` ("" or '' inside it). */
+function literalEnd(formula: string, start: number): number {
+  const quote = formula[start];
+  let i = start + 1;
+  while (i < formula.length) {
+    if (formula[i] === quote) {
+      if (formula[i + 1] !== quote) return i;
+      i += 2;
+    } else i++;
+  }
+  return formula.length;
+}
+
+/**
+ * The formula as HyperFormula should read it. TRUE and FALSE written bare
+ * are Excel's logical values, and HyperFormula takes them for names it does
+ * not know (#NAME?), so VLOOKUP(…,FALSE) and IF(…,TRUE,FALSE) were never
+ * recalculated: they are written TRUE() and FALSE(), which it reads (found
+ * by the right-or-marked guard). And what Excel takes as arrays is taken so
+ * (review 8, item 11): HyperFormula evaluates SUMPRODUCT's arguments
+ * one value at a time ((A1:A3>1)*B1:B3 is 0), and Excel always as arrays, so
+ * each SUMPRODUCT goes inside HyperFormula's ARRAYFORMULA. So does a CHOOSE
+ * an aggregate sums (SUM(CHOOSE(2,A1:A3,B1:B3))), which Excel reads as the
+ * range chosen, when its index is a number or one cell, so no array can
+ * change what it chooses. SUM(IF(…)) and SUM(A1:A3*B1:B3) outside an array
+ * formula are not: an older Excel takes one cell of each range there, and
+ * calibration marks them when the two differ. INDEX(range,0,n), a whole
+ * column of a range, which HyperFormula refuses (#VALUE!), is read as that
+ * column when the range is written out and n is a number (wholeLine).
+ */
+export function forHyperFormula(formula: string): string {
+  if (!/SUMPRODUCT|CHOOSE|INDEX|TRUE|FALSE/i.test(formula)) return formula;
+  let out = '';
+  // for each open bracket: the function it calls, and whether it was wrapped
+  const calls: Array<{ name: string; wrapped: boolean }> = [];
+  let word = '';
+  for (let i = 0; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") {
+      const end = literalEnd(formula, i);
+      out += formula.slice(i, end + 1);
+      i = end;
+      word = '';
+      continue;
+    }
+    WORD.lastIndex = i;
+    const match =
+      /[A-Za-z_\\]/.test(ch) && !/[\w.$]/.test(formula[i - 1] ?? '') && WORD.exec(formula);
+    if (match) {
+      word = match[0];
+      out += word;
+      i += word.length - 1;
+      // a logical value, not a function, a sheet's name or a name's part
+      const next = formula[i + 1] ?? '';
+      if (
+        /^(?:TRUE|FALSE)$/i.test(word) &&
+        next !== '(' &&
+        next !== '!' &&
+        formula[i - word.length] !== '['
+      )
+        out += '()';
+      continue;
+    }
+    if (ch === '(') {
+      const name = word.toUpperCase().replace(/^_XLFN\./, '');
+      const parent = calls.at(-1)?.name ?? '';
+      const args = name === 'INDEX' || name === 'CHOOSE' ? argumentsOf(formula, i) : undefined;
+      const line =
+        name === 'INDEX' && args ? wholeLine(args.texts.map(forHyperFormula)) : undefined;
+      if (line !== undefined && args) {
+        out = out.slice(0, out.length - word.length) + line;
+        i = args.close;
+        word = '';
+        continue;
+      }
+      const wrapped =
+        name === 'SUMPRODUCT' ||
+        (name === 'CHOOSE' && AGGREGATES.has(parent) && ONE_VALUE.test(args?.texts[0] ?? ''));
+      if (wrapped) out = `${out.slice(0, out.length - word.length)}ARRAYFORMULA(${word}`;
+      calls.push({ name, wrapped });
+      out += ch;
+    } else if (ch === ')') {
+      out += calls.pop()?.wrapped ? '))' : ')';
+    } else out += ch;
+    word = '';
+  }
+  return out;
+}
+
 function toHyperFormula(
   cell: { formula?: string; value: CellValue },
   quoted: Map<string, string>,
   date1904: boolean,
 ): RawCellContent {
-  if (cell.formula) return '=' + cell.formula;
+  if (cell.formula) return '=' + forHyperFormula(cell.formula);
   const raw = calcValue(cell.value, date1904);
   // an error constant goes in as its text, which HyperFormula reads as that error
   if (typeof raw !== 'string' || isError(cell.value)) return raw;
@@ -178,8 +362,8 @@ function rowEnds(sheet: SheetModel): { ends: Map<number, number>; height: number
  */
 export function sheetGrid(
   sheet: SheetModel,
-  quoted = new Map<string, string>(),
-  date1904 = false,
+  quoted: Map<string, string>,
+  date1904: boolean,
 ): RawCellContent[][] {
   const { ends, height } = rowEnds(sheet);
   const empty: RawCellContent[] = [];
@@ -456,7 +640,7 @@ function countRecalcWork(model: WorkbookModel): FormulaWork | null {
   try {
     hf = HyperFormula.buildFromSheets(
       Object.fromEntries(model.sheets.map((sheet) => [sheet.name, []])),
-      config(),
+      config(!!model.date1904),
     );
   } catch {
     return null;
@@ -601,7 +785,8 @@ function countText(): void {
   if (textCounted) return;
   const plugin = FunctionPlugin.prototype as unknown as Record<string, Method>;
   const single = plugin['calculateSingleCellOfResultArray'];
-  const hf = HyperFormula.buildEmpty(config());
+  // an empty engine, only to reach its classes: no workbook, so no date system of one
+  const hf = HyperFormula.buildEmpty(config(false));
   const fields = hf as unknown as Record<string, Record<string, object>>;
   const interpreter = Object.getPrototypeOf(fields['_evaluator']['interpreter']) as Record<
     string,
@@ -632,215 +817,48 @@ function countText(): void {
   textCounted = true;
 }
 
-/**
- * Formulas whose references are computed or span sheets: INDIRECT, OFFSET, a
- * data table (TABLE), a 3D reference (Sheet1:Sheet3!A1). Any change may feed them.
- */
-const COMPUTED_REFERENCE =
-  /\b(?:INDIRECT|OFFSET|TABLE)\s*\(|'[^']*:[^']*'!|[^\s'!:(),=+\-*/&^<>{};[\]]+:[^\s'!:(),=+\-*/&^<>{};[\]]+!/i;
+/** HyperFormula's own function names, which its dependency graph follows. */
+let graphFunctions: ReadonlySet<string> | undefined;
 
 /**
- * Formulas the engine's dependency graph does not see through, though what
- * they read is written in them: a table's columns (Table1[Amount]) and
- * functions saved with Excel's _xlfn. or _xlws. prefix. A change feeds them
- * when it reaches a cell they name, or a cell of a table they name.
+ * HyperFormula's dependency graph, for the formulas it holds whole: those the
+ * reader found simple (references, literals, operators, functions), calling
+ * only functions it has, and parsed (a formula it could not read has no
+ * edges). The reader follows every other formula (reads.ts `reach`).
  */
-const WRITTEN_REFERENCE = /_xl(?:fn|ws)\.|\[/i;
-
-/** Formulas whose inputs the engine's dependency graph cannot see: both kinds above. */
-const UNTRACEABLE = new RegExp(`${COMPUTED_REFERENCE.source}|${WRITTEN_REFERENCE.source}`, 'i');
-
-/** Text in double quotes, left out when looking for names in a formula. */
-const QUOTED = /"(?:[^"]|"")*"/g;
-const IDENTIFIER = /[A-Za-z_\\][\w.\\?]*/g;
-
-/** The workbook's defined names, lower-cased, Excel's own (_xlnm.) aside. */
-function definedNames(model: WorkbookModel): Set<string> {
-  return new Set(
-    (model.names ?? [])
-      .filter((name) => !name.name.startsWith('_xlnm.'))
-      .map((name) => name.name.toLowerCase()),
-  );
-}
-
-/** Whether a formula is one whose inputs the dependency graph cannot see (UNTRACEABLE), or one that uses a defined name. */
-export function untraceable(formula: string, names: ReadonlySet<string>): boolean {
-  return UNTRACEABLE.test(formula) || usesName(formula, names);
-}
-
-/** Whether a formula uses one of the workbook's defined names. */
-function usesName(formula: string, names: ReadonlySet<string>): boolean {
-  if (!names.size) return false;
-  for (const match of formula.replace(QUOTED, '').matchAll(IDENTIFIER))
-    if (names.has(match[0].toLowerCase())) return true;
-  return false;
-}
-
-/** Cells a formula reads, on one sheet. */
-interface Area {
-  sheet: string;
-  r1: number;
-  c1: number;
-  r2: number;
-  c2: number;
-}
-
-/** The workbook's defined names by lower-cased name (a name may be defined for several sheets). */
-type NameIndex = Map<string, DefinedNameModel[]>;
-
-function nameIndex(model: WorkbookModel): NameIndex {
-  const index: NameIndex = new Map();
-  for (const name of model.names ?? []) {
-    if (name.name.startsWith('_xlnm.')) continue;
-    const key = name.name.toLowerCase();
-    index.set(key, [...(index.get(key) ?? []), name]);
-  }
-  return index;
-}
-
-/**
- * What a formula reads, for one the graph does not see through: the cells it
- * names; every cell of each table it names, or stands in when `at` is
- * given; and what each defined name it uses reads, in turn. Null when that
- * cannot be told: a computed reference, a name that uses itself, a table's
- * columns in a workbook whose tables are not known, an external workbook's
- * cell.
- */
-function formulaReads(
-  model: WorkbookModel,
-  sheet: string,
-  formula: string,
-  at: { r: number; c: number } | undefined,
-  names: NameIndex,
-  using: ReadonlySet<string> = new Set(),
-): Area[] | null {
-  // INDIRECT of a constant address reads that address
-  const resolved = formula.replace(
-    /\bINDIRECT\s*\(\s*"((?:[^"]|"")*)"\s*\)/gi,
-    (whole, inner: string) => {
-      const refs = scanRefs(inner);
-      return refs.length === 1 && refs[0].start === 0 && refs[0].end === inner.length
-        ? inner
-        : whole;
+function graphOf(hf: HyperFormula): DependencyGraph {
+  graphFunctions ??= new Set(HyperFormula.getRegisteredFunctionNames('enGB'));
+  const known = graphFunctions;
+  return {
+    holds(pos, reading) {
+      if (!reading.simple) return false;
+      for (const name of reading.functions) if (!known.has(name)) return false;
+      const sheet = hf.getSheetId(pos.sheet);
+      if (sheet === undefined) return false;
+      const value = hf.getCellValue({ sheet, row: pos.r - 1, col: pos.c - 1 });
+      return !(value instanceof DetailedCellError && value.type === ErrorType.ERROR);
     },
-  );
-  // what is in a string is not a reference: ADDRESS(2,3,3,TRUE,"[Book1]Sheet1") reads nothing
-  const bare = resolved.replace(QUOTED, '""');
-  if (COMPUTED_REFERENCE.test(bare)) return null;
-  const areas: Area[] = scanRefs(resolved).map((ref) => ({
-    sheet: (ref.sheet ?? sheet).toLowerCase(),
-    r1: ref.r1,
-    c1: ref.c1,
-    r2: ref.r2,
-    c2: ref.c2,
-  }));
-  const text = formula.replace(QUOTED, '').toLowerCase();
-  if (bare.includes('[')) {
-    if (!model.tables) return null;
-    let named = false;
-    for (const table of model.tables) {
-      const inside =
-        !!at &&
-        table.sheet.toLowerCase() === sheet.toLowerCase() &&
-        at.r >= table.r1 &&
-        at.r <= table.r2 &&
-        at.c >= table.c1 &&
-        at.c <= table.c2;
-      if (!inside && !text.includes(`${table.name.toLowerCase()}[`)) continue;
-      named = true;
-      areas.push({ ...table, sheet: table.sheet.toLowerCase() });
-    }
-    if (!named) return null;
-  }
-  if (!names.size) return areas;
-  for (const match of text.matchAll(IDENTIFIER)) {
-    const definitions = names.get(match[0]);
-    if (!definitions) continue;
-    if (using.has(match[0])) return null;
-    const inner = new Set([...using, match[0]]);
-    for (const definition of definitions) {
-      const scope = definition.scope ?? model.sheets[0]?.name ?? sheet;
-      const reads = formulaReads(model, scope, definition.formula, undefined, names, inner);
-      if (!reads) return null;
-      areas.push(...reads);
-    }
-  }
-  return areas;
+    dependents: (starts) => fedBy(hf, starts),
+  };
 }
-
-/** The fed cells by sheet (lower-cased), as row and column. */
-function bySheet(fed: ReadonlySet<string>): Map<string, Array<[number, number]>> {
-  const out = new Map<string, Array<[number, number]>>();
-  for (const key of fed) {
-    const last = key.lastIndexOf('|');
-    const middle = key.lastIndexOf('|', last - 1);
-    const sheet = key.slice(0, middle);
-    let cells = out.get(sheet);
-    if (!cells) out.set(sheet, (cells = []));
-    cells.push([Number(key.slice(middle + 1, last)), Number(key.slice(last + 1))]);
-  }
-  return out;
-}
-
-const reaches = (area: Area, fed: Map<string, Array<[number, number]>>): boolean =>
-  (fed.get(area.sheet) ?? []).some(
-    ([r, c]) => r >= area.r1 && r <= area.r2 && c >= area.c1 && c <= area.c2,
-  );
 
 /**
- * What the changed cells feed: through the engine's dependency graph; every
- * formula with a computed reference (any change may feed it); and each formula
- * the graph does not see through (a table's columns, an _xlfn. function, a
- * defined name, an array) once a cell it reads is changed or fed, with what
- * it feeds in turn, until nothing more is reached.
+ * The formulas a dependency graph cannot be trusted to see whole: those whose
+ * reads are unknown or more than plain references (a name, a table, a 3-D
+ * reference, a range built at run time), and the array formulas. A change of
+ * structure (a moved line, a resized name) may reach any of them.
  */
-function fedReaching(hf: HyperFormula, model: WorkbookModel, changed: Pos[]): Set<string> {
-  const names = nameIndex(model);
-  const nameSet = new Set(names.keys());
-  const always: Pos[] = [];
-  let waiting: Array<{ pos: Pos; reads: Area[] }> = [];
-  for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells)) {
-      const formula = cell.formula;
-      if (!formula) continue;
-      const blind =
-        cell.array ||
-        COMPUTED_REFERENCE.test(formula) ||
-        WRITTEN_REFERENCE.test(formula) ||
-        usesName(formula, nameSet);
-      if (!blind) continue;
-      const pos = { sheet: sheet.name, r: cell.r, c: cell.c };
-      const reads = formulaReads(model, sheet.name, formula, cell, names);
-      if (reads) waiting.push({ pos, reads });
-      else always.push(pos);
-    }
-  const fed = fedBy(hf, [...changed, ...always]);
-  for (let grew = true; grew && waiting.length;) {
-    grew = false;
-    const fedCells = bySheet(fed);
-    const still: typeof waiting = [];
-    for (const item of waiting) {
-      if (fed.has(positionKey(item.pos.sheet, item.pos.r, item.pos.c))) continue;
-      if (!item.reads.some((area) => reaches(area, fedCells))) {
-        still.push(item);
-        continue;
-      }
-      for (const key of fedBy(hf, [item.pos])) fed.add(key);
-      grew = true;
-    }
-    waiting = still;
-  }
-  return fed;
-}
-
-/** The formula cells `untraceable` finds, and the array formulas. */
-export function untraceablePositions(model: WorkbookModel): Pos[] {
-  const names = definedNames(model);
+export function untraceablePositions(
+  model: WorkbookModel,
+  reader = new FormulaReader(model),
+): Pos[] {
   const out: Pos[] = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells))
-      if (cell.formula && (cell.array || untraceable(cell.formula, names)))
-        out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    for (const cell of Object.values(sheet.cells)) {
+      if (!cell.formula) continue;
+      const reading = cell.array ? null : reader.read(sheet.name, cell.formula, cell);
+      if (!reading || !reading.simple) out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    }
   return out;
 }
 
@@ -858,7 +876,7 @@ function addNames(hf: HyperFormula, model: WorkbookModel): void {
     for (const name of names) {
       const scope = name.scope === undefined ? undefined : hf.getSheetId(name.scope);
       if (name.scope !== undefined && scope === undefined) continue;
-      const expression = '=' + name.formula;
+      const expression = '=' + forHyperFormula(name.formula);
       try {
         if (hf.isItPossibleToAddNamedExpression(name.name, expression, scope))
           hf.addNamedExpression(name.name, expression, scope);
@@ -882,10 +900,18 @@ function addNames(hf: HyperFormula, model: WorkbookModel): void {
  * read). The oracle against Excel's stored values (recalc-excel.test.ts) holds
  * the classes.
  */
-function cannotCompute(computed: unknown, cell: CellModel, calibrated = false): boolean {
+function cannotCompute(
+  computed: unknown,
+  cell: CellModel,
+  reading: Reading | null,
+  calibrated = false,
+): boolean {
   if (cell.array) return true;
   if (cell.formula && INPUT_DEPENDENT.test(cell.formula)) return true;
-  if (!calibrated && cell.formula && SEEN_BY_CALIBRATION.test(cell.formula)) return true;
+  // the same functions reached through a defined name
+  const calls = reading?.functions ?? new Set<string>();
+  if ([...calls].some((name) => INPUT_DEPENDENT_FUNCTIONS.has(name))) return true;
+  if (!calibrated && [...calls].some((name) => SEEN_BY_CALIBRATION.has(name))) return true;
   if (!(computed instanceof DetailedCellError)) return false;
   if (computed.message === TOO_LONG) return false;
   // an error Excel does not have (#CYCLE!: a circular reference, which Excel may iterate)
@@ -926,10 +952,10 @@ const INPUT_DEPENDENT =
  * FALSE in the engine) and ISLOGICAL of a constant. They count only where a
  * formula cannot be calibrated.
  */
-const SEEN_BY_CALIBRATION = /(?<![\w.])(?:ISREF|ISLOGICAL)\(/i;
+const SEEN_BY_CALIBRATION = new Set(['ISREF', 'ISLOGICAL']);
 
-/** Functions whose value Excel stored at another moment: a formula using one, or fed by one, cannot be calibrated. */
-const VOLATILE = /(?<![\w.])(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY)\(/i;
+/** The functions of INPUT_DEPENDENT, as a formula's reading names them (through a name, a range may be given). */
+const INPUT_DEPENDENT_FUNCTIONS = new Set(['SUMX2MY2', 'SUMX2PY2', 'SUMXMY2', 'DEVSQ', 'AVEDEV']);
 
 const STALE_SHOWN = 10;
 
@@ -1101,34 +1127,6 @@ function asStored(computed: unknown): CellValue {
  * verdict, and today's rules. The instance is destroyed before the changed
  * model is built, so the two are never held at once.
  */
-/** Whether a formula calls a volatile function, itself or through the defined names it uses. */
-function volatileThroughNames(model: WorkbookModel): (formula: string) => boolean {
-  const names = nameIndex(model);
-  const volatileNames = new Set<string>();
-  if (names.size) {
-    // a name is volatile when its definition is, directly or through other names: to a fixed point
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const [key, definitions] of names) {
-        if (volatileNames.has(key)) continue;
-        if (definitions.some((definition) => callsVolatile(definition.formula))) {
-          volatileNames.add(key);
-          grew = true;
-        }
-      }
-    }
-  }
-  function callsVolatile(formula: string): boolean {
-    if (VOLATILE.test(formula)) return true;
-    if (!volatileNames.size) return false;
-    const text = formula.replace(QUOTED, '').toLowerCase();
-    for (const match of text.matchAll(IDENTIFIER)) if (volatileNames.has(match[0])) return true;
-    return false;
-  }
-  return callsVolatile;
-}
-
 function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefined {
   const original = calibration.model;
   if (!original.sheets.some((sheet) => Object.values(sheet.cells).some((cell) => cell.formula)))
@@ -1141,14 +1139,17 @@ function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefin
   if (!starts.length) return undefined;
   const hf = buildEngine(original);
   try {
-    const cone = fedReaching(hf, original, starts);
+    const reader = new FormulaReader(original);
+    const graph = graphOf(hf);
+    const cone = reach(original, starts, graph, reader);
+    // a volatile formula's stored value is of another moment, and so is what reads it; so may be
+    // that of a formula whose reads are unknown
     const volatile: Pos[] = [];
-    const isVolatile = volatileThroughNames(original);
     for (const sheet of original.sheets)
       for (const cell of Object.values(sheet.cells))
-        if (cell.formula && isVolatile(cell.formula))
+        if (cell.formula && isVolatile(reader.read(sheet.name, cell.formula, cell)))
           volatile.push({ sheet: sheet.name, r: cell.r, c: cell.c });
-    const tainted = volatile.length ? fedBy(hf, volatile) : new Set<string>();
+    const tainted = volatile.length ? reach(original, volatile, graph, reader) : new Set<string>();
     const verdicts: Verdicts = { reproduced: new Set(), failed: new Set() };
     for (const sheet of original.sheets) {
       const id = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
@@ -1204,7 +1205,7 @@ function fedBy(hf: HyperFormula, changed: Pos[]): Set<string> {
         if (ranges.has(key)) continue;
         ranges.add(key);
       } else {
-        // a defined name's own vertex: what uses the name is fed through what the name reads (fedReaching)
+        // a defined name's own vertex: what uses the name is fed through what the name reads (reads.ts)
         if (dependent.sheet < 0) continue;
         const key = positionKey(
           hf.getSheetName(dependent.sheet) ?? '',
@@ -1228,7 +1229,7 @@ function fedBy(hf: HyperFormula, changed: Pos[]): Set<string> {
  * budget, or when the calculation engine fails, the model is returned as it
  * was with a notice saying so.
  */
-export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): RecalcResult {
+export function recalcModel(model: Workbook, options: RecalcOptions = {}): RecalcResult {
   const notice = recalcNotice(model);
   if (notice) return { model, changed: 0, notice };
   let hf: HyperFormula | undefined;
@@ -1253,14 +1254,16 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
       return verdicts.reproduced.has(key) ? 'reproduced' : undefined;
     };
     // worked out only when needed: what the changes feed, and every formula the dependency graph cannot see through
+    const engine = must(hf, 'the calculation engine');
+    const reader = new FormulaReader(model);
+    const graph = graphOf(engine);
     let fed: Set<string> | undefined;
     const isFed = (sheet: string, cell: CellModel): boolean => {
       if (!given) return true;
       if (!given.length) return false;
-      fed ??= fedReaching(must(hf, 'the calculation engine'), model, given);
+      fed ??= reach(model, given, graph, reader);
       return fed.has(positionKey(sheet, cell.r, cell.c));
     };
-    const engine = must(hf, 'the calculation engine');
     const valueOf = (sheet: SheetModel, cell: CellModel): unknown =>
       engine.getCellValue({
         sheet: must(engine.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`),
@@ -1278,7 +1281,14 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
         if (
           verdict !== 'failed' &&
           !model.precisionAsDisplayed &&
-          !cannotCompute(valueOf(sheet, cell), cell, verdict === 'reproduced')
+          // each formula's reading is made here, once, and not kept: one per formula held to
+          // the end cost 140 MB at the cell limit (bar case recalcXlsx-worst-workbook-cells)
+          !cannotCompute(
+            valueOf(sheet, cell),
+            cell,
+            reader.read(sheet.name, cell.formula, cell),
+            verdict === 'reproduced',
+          )
         )
           continue;
         blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
@@ -1288,9 +1298,25 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
           for (let c = range.c1; c <= range.c2; c++)
             if (r !== cell.r || c !== cell.c) blockedFrom.push({ sheet: sheet.name, r, c });
       }
+    // text a locale would read as a date, and what reads it a change feeds: the engine does not
+    // guess the day and month order, so these keep Excel's value, marked
+    const dateText = localeDateText(model);
+    if (dateText.length) {
+      const readers = reach(model, dateText, graph, reader);
+      for (const sheet of model.sheets)
+        for (const cell of Object.values(sheet.cells))
+          if (
+            cell.formula &&
+            readers.has(positionKey(sheet.name, cell.r, cell.c)) &&
+            isFed(sheet.name, cell)
+          )
+            blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    }
     // what those feed is computed from values that may be out of date: it keeps Excel's, marked, too
-    const blocked = blockedFrom.length ? fedBy(engine, blockedFrom) : new Set<string>();
-    const out: WorkbookModel = { ...model, sheets: [] };
+    const blocked = blockedFrom.length
+      ? reach(model, blockedFrom, graph, reader)
+      : new Set<string>();
+    const out: Workbook = withSheets(model, []);
     for (const sheet of model.sheets) {
       const cells = { ...sheet.cells };
       for (const [key, cell] of Object.entries(sheet.cells)) {
@@ -1302,9 +1328,9 @@ export function recalcModel(model: WorkbookModel, options: RecalcOptions = {}): 
         }
         // a formula no change feeds keeps the value Excel stored
         if (!cell.formula || !isFed(sheet.name, cell)) continue;
-        const computed = valueOf(sheet, cell);
-        if (cannotCompute(computed, cell, verdictOf(sheet.name, cell) === 'reproduced')) continue;
-        const value = modelValue(computed, cell);
+        // a fed formula the engine cannot compute is blocked above (reach keeps the cells it
+        // starts from), so every one left here is computed
+        const value = modelValue(valueOf(sheet, cell), cell);
         // a date is the serial number the engine computes
         const stored =
           cell.value !== null && typeof cell.value === 'object' && 'date' in cell.value

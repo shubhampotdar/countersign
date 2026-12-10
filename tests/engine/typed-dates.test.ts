@@ -87,3 +87,31 @@ describe('a date typed to resolve a conflict', () => {
     expect(() => resolve('3/4/2024')).toThrow(/S!A1.*2024-03-04/);
   });
 });
+
+describe('a time typed to resolve a conflict', () => {
+  it('is that time, a fraction of a day, with a time format', async () => {
+    const merged = (await conflicted())('9:30 pm').model.sheets[0].cells['1:1'];
+    expect(merged?.value).toBeCloseTo(21.5 / 24, 12);
+    expect(merged?.numFmt).toBe('h:mm AM/PM');
+  });
+
+  it('one with a zone is refused, naming the cell', async () => {
+    const resolve = await conflicted();
+    expect(() => resolve('09:30Z')).toThrow(/S!A1.*time zone/);
+  });
+});
+
+// The web finds the refused cell from these two openings (src/web/typed-refusal.ts): change them
+// only together with the web track.
+describe('the openings the web reads a refused cell from', () => {
+  it('an edit: “Cannot set <sheet>!<cell>: ”', async () => {
+    await expect(
+      applyEditsDetailed(book(), [{ kind: 'set', sheet: 'S', addr: 'A1', input: '3/4/2024' }]),
+    ).rejects.toThrow(/^Cannot set S!A1: “3\/4\/2024” could be /);
+  });
+
+  it('a value typed to resolve a conflict: “The value typed for <sheet>!<cell>: ”', async () => {
+    const resolve = await conflicted();
+    expect(() => resolve('3/4/2024')).toThrow(/^The value typed for S!A1: “3\/4\/2024” could be /);
+  });
+});

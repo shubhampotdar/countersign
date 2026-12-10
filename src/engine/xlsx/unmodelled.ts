@@ -1405,8 +1405,9 @@ class Moves {
     const whole = { xml, exact: () => true };
     if (this.none) return whole;
     const transform = this.transforms.get(name.toLowerCase());
-    // another sheet's rows moved: what refers to it moves; positions of this sheet stay
-    const worksheet = new WorksheetText(xml, this.maxDepth);
+    // another sheet's rows moved: what refers to it moves; positions of this sheet stay.
+    // Nothing here reads a cell: the rows and cells are left out of the index
+    const worksheet = new WorksheetText(xml, this.maxDepth, false);
     const splices = sheetRangeSplices(worksheet, name, this.shift);
     const extended = extensionSplices(xml, name, this.shift, this.maxDepth);
     const ok = splices !== null && extended !== null;

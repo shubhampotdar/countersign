@@ -186,14 +186,21 @@ const WORKSHEET_ELEMENTS = [
   'dataRef',
 ];
 
+/** The elements of a worksheet outside its rows and cells. */
+const OUTSIDE_CELLS = WORKSHEET_ELEMENTS.filter((name) => !['row', 'c', 'f', 'v'].includes(name));
+
 /** A worksheet part read once by the scanner. */
 export class WorksheetText {
   readonly part: XmlText;
   /** the root, when it is <worksheet> */
   readonly root: XmlElement | undefined;
 
-  constructor(xml: string | Buffer, maxDepth: number) {
-    this.part = new XmlText(xml, WORKSHEET_ELEMENTS, maxDepth);
+  /**
+   * `cells` false leaves the rows and cells out of the index: what lies
+   * outside <sheetData> costs a fraction of a sheet's cells (review 8, item 7).
+   */
+  constructor(xml: string | Buffer, maxDepth: number, cells = true) {
+    this.part = new XmlText(xml, cells ? WORKSHEET_ELEMENTS : OUTSIDE_CELLS, maxDepth);
     const root = this.part.root();
     this.root = root?.name === 'worksheet' ? root : undefined;
   }
@@ -379,7 +386,7 @@ export function cellXml(
   address: string,
   cell: CellModel | undefined,
   keepAttrs: string,
-  date1904 = false,
+  date1904: boolean,
 ): string {
   const kept = setAttribute(setAttribute(keepAttrs, 'r', null), 't', null).trim();
   const attrs = ` r="${address}"${kept ? ' ' + kept : ''}`;

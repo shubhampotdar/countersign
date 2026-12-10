@@ -5,6 +5,7 @@
  * of a change elsewhere), or formatting only.
  */
 import { canonicalFormula, transformFormula, type SheetTransform } from './formula';
+import { callsVolatile, FormulaReader } from './reads';
 import { isEmptyCell, type CellModel, type CellValue, type WorkbookModel } from './types';
 import { formatValue, sameComputed, sameConstant } from './values';
 
@@ -49,43 +50,17 @@ export interface Classification {
   hardcoded?: boolean;
 }
 
-/** Functions whose value changes on every recalculation: value drift is not a change. */
-const VOLATILE_FUNCTION =
-  /\b(NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY|OFFSET|INDIRECT|CELL|INFO)\s*\(/i;
-
-/** Whether a formula uses a volatile function, itself (`VOLATILE_FUNCTION`). */
-export const usesVolatile = (formula: string): boolean => VOLATILE_FUNCTION.test(formula);
-
-/** The words of a formula outside its strings, lower-cased: where its names are. */
-const wordsOf = (formula: string): string[] =>
-  formula
-    .replace(/"(?:[^"]|"")*"/g, '')
-    .toLowerCase()
-    .match(/[a-z_\\][\w.\\?]*/g) ?? [];
+/** Whether a formula calls a volatile function itself (with no workbook to resolve its names in). */
+export const usesVolatile = (formula: string): boolean => callsVolatile(null, formula);
 
 /**
  * Whether a formula uses a volatile function, itself or through the
- * workbook's defined names (a name whose definition does, directly or
- * through other names).
+ * workbook's defined names (reads.ts, the one reading of a formula).
  */
 export function volatileIn(model: WorkbookModel): (formula: string) => boolean {
-  const names = (model.names ?? []).filter((name) => !name.name.startsWith('_xlnm.'));
-  if (!names.length) return usesVolatile;
-  const volatile = new Set<string>();
-  const reaches = (formula: string): boolean =>
-    usesVolatile(formula) ||
-    (volatile.size > 0 && wordsOf(formula).some((word) => volatile.has(word)));
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const name of names) {
-      const key = name.name.toLowerCase();
-      if (!volatile.has(key) && reaches(name.formula)) {
-        volatile.add(key);
-        grew = true;
-      }
-    }
-  }
-  return volatile.size ? reaches : usesVolatile;
+  const reader = new FormulaReader(model);
+  const sheet = model.sheets[0]?.name ?? '';
+  return (formula) => callsVolatile(reader.read(sheet, formula), formula);
 }
 
 /** Whether the number format or the visual style differs. */

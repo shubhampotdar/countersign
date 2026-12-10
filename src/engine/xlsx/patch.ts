@@ -72,7 +72,7 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
-import { sameComputed, sameConstant, TYPED_DATE_FORMAT } from './values';
+import { sameComputed, sameConstant, TYPED_FORMATS } from './values';
 import { escapeXml } from '../common/xml';
 import { unshiftedNotice, unshiftedReferences } from './ref-scan';
 import {
@@ -201,14 +201,23 @@ class DraftStyles {
     return changed ? changed.xml() : null;
   }
 
-  /** The draft's cells of one sheet by key, when their styles can be copied at all. */
-  async cellsOf(sheetName: string | undefined): Promise<Map<string, XmlCell>> {
+  /**
+   * The draft's cells of one sheet by key, in the draft's rows given, when
+   * their styles can be copied at all. Only the rows a patch reads are kept:
+   * a sheet's every cell is several times the size of its text (review 8, item 7).
+   */
+  async cellsOf(
+    sheetName: string | undefined,
+    rows: ReadonlySet<number>,
+  ): Promise<Map<string, XmlCell>> {
     const cells = new Map<string, XmlCell>();
     const path = this.pkg && sheetName ? this.pkg.sheetPaths.get(sheetName) : undefined;
-    if (!this.pkg || !path || !(this.sameTable || this.importer)) return cells;
+    if (!this.pkg || !path || !rows.size || !(this.sameTable || this.importer)) return cells;
     const sheet = new WorksheetText(await partText(this.pkg.zip, path), this.maxDepth);
-    for (const row of sheet.rows() ?? [])
+    for (const row of sheet.rows() ?? []) {
+      if (!rows.has(row.r)) continue;
       for (const cell of row.cells) cells.set(cellKey(cell.r, cell.c), cell);
+    }
     return cells;
   }
 
@@ -268,15 +277,17 @@ interface WantedCell {
   numFmt?: string;
 }
 
-/** The number format a rewritten cell needs that its style does not give it: a typed date's. */
+/** The number format a rewritten cell needs that its style does not give it: a typed date's or time's. */
 function typedDateFormat(
   before: CellModel | undefined,
   after: CellModel | undefined,
 ): string | undefined {
-  if (after?.formula || after?.numFmt !== TYPED_DATE_FORMAT) return undefined;
-  if (before?.numFmt === TYPED_DATE_FORMAT) return undefined;
+  if (after?.formula || !after?.numFmt || !TYPED_FORMATS.has(after.numFmt)) return undefined;
+  if (before?.numFmt === after.numFmt) return undefined;
   const value = after.value;
-  return value && typeof value === 'object' && 'date' in value ? TYPED_DATE_FORMAT : undefined;
+  const dated =
+    typeof value === 'number' || (!!value && typeof value === 'object' && 'date' in value);
+  return dated ? after.numFmt : undefined;
 }
 
 type WantedCells = Map<number, Map<number, WantedCell>>;
@@ -475,6 +486,19 @@ function styledColumnsByRow(planSheet: PlanSheet): Map<number, number[]> {
     else columns.set(r, [c]);
   }
   return columns;
+}
+
+/**
+ * The draft's rows a patch reads cells of: those a cell takes its style from,
+ * and those the draft inserted (their empty cells keep the draft's styles).
+ */
+function draftRowsRead(planSheet: PlanSheet): Set<number> {
+  const rows = new Set<number>();
+  for (const source of Object.values(planSheet.styleFrom))
+    if (source.side === 'branch') rows.add(source.r);
+  for (const origin of planSheet.rows)
+    if (origin.main === undefined && origin.branch !== undefined) rows.add(origin.branch);
+  return rows;
 }
 
 /** The draft's cells by row, for styling the empty cells of rows the draft inserted. */
@@ -870,12 +894,13 @@ function rowTransforms(plan: MergePlan, mainModel: WorkbookModel): Map<string, S
     // is, as in the draft's own file); rows deleted at the end move nothing either, but what
     // pointed at them must shrink or go, so those keep their transform
     const mainRows = planSheet.rows.filter((origin) => origin.main !== undefined).length;
-    if (keepsPositions(planSheet.rows, 'main') && mainRows >= mainSheet.rowCount) continue;
+    const counted = Math.max(mainSheet.rowCount, planSheet.mainLength ?? 0);
+    if (keepsPositions(planSheet.rows, 'main') && mainRows >= counted) continue;
     const lastMainRow = planSheet.rows.reduce(
       (last, origin) => Math.max(last, origin.main ?? 0),
       0,
     );
-    const mainLength = Math.max(mainSheet.rowCount, lastMainRow);
+    const mainLength = Math.max(counted, lastMainRow);
     transforms.set(planSheet.name.toLowerCase(), {
       newName: planSheet.name,
       rows: axisMapFromOrigins(planSheet.rows, 'main', mainLength),
@@ -962,6 +987,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
   const refusal = planRefusal(plan, pkg);
   if (refusal) return refusal;
   const draftStyles = await DraftStyles.open(zip, input.branch, input.limits);
+
   const notices: string[] = [];
   const touched: string[] = [];
   const restructured: string[] = [];
@@ -995,7 +1021,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         input.model.sheets.find((candidate) => candidate.name === planSheet.name),
         `the result has the sheet “${planSheet.name}”`,
       ),
-      draftCells: await draftStyles.cellsOf(planSheet.branchName),
+      draftCells: await draftStyles.cellsOf(planSheet.branchName, draftRowsRead(planSheet)),
       draftStyles,
       skippedStyles: 0,
     };

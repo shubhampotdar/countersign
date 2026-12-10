@@ -3,10 +3,17 @@
  * its id, a list by its number (review 7, S7). Before, the draft's whole
  * part was dropped when Main had changed any of it, and a style the draft
  * added and used was left undefined.
+ *
+ * Review 8, items 6 and 10: a list the draft added under a number Main also
+ * used for a new list is renumbered, with the draft's paragraphs in it, never
+ * refused; a style or list the merged document uses is defined in it, though
+ * a side removed it (use beats deletion), and one used and not defined, new
+ * to the written file, is a fault.
  */
 import { readFileSync } from 'node:fs';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { docxEngine } from '../../src/engine/docx/engine';
 
 const fixture = (name: string): Buffer => readFileSync(`tests/fixtures/real/docx/${name}`);
@@ -107,6 +114,19 @@ const restart = (id: number) => (xml: string) =>
 const addNum = (id: number, abstract: number) => (xml: string) =>
   xml.replace('</w:numbering>', `${num(id, abstract)}</w:numbering>`);
 
+/** A list format `id` of one level numbered in `kind`, put before the first list. */
+const format = (id: number, kind: string) => (xml: string) =>
+  xml.replace(
+    '<w:num ',
+    `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="${kind}"/><w:lvlText w:val="%1)"/></w:lvl></w:abstractNum><w:num `,
+  );
+
+/** Both changes that add list 90 of format 60, numbered in `kind`, used by a paragraph `word`. */
+const adds = (kind: string, word: string) => ({
+  'word/numbering.xml': (xml: string) => addNum(90, 60)(format(60, kind)(xml)),
+  'word/document.xml': inList(90, word),
+});
+
 describe('lists changed on both sides', () => {
   const base = fixture('ComplexNumberedLists.docx');
   it('a list each changed: both changes are in the merged document', async () => {
@@ -120,22 +140,172 @@ describe('lists changed on both sides', () => {
     expect(out.numbering).toMatch(/<w:num w:numId="2">((?!<\/w:num>)[\s\S])*startOverride/);
   });
 
-  it('a list each added under one number: Main’s, and the draft’s named', async () => {
+  it('a list each added under one number, each used: the draft’s renumbered with its paragraphs', async () => {
     const out = await merged(
       base,
-      await change(base, { 'word/numbering.xml': addNum(90, 0) }),
-      await change(base, { 'word/numbering.xml': addNum(90, 1) }),
+      await change(base, {
+        'word/numbering.xml': addNum(90, 0),
+        'word/document.xml': inList(90, 'MAIN'),
+      }),
+      await change(base, {
+        'word/numbering.xml': addNum(90, 1),
+        'word/document.xml': inList(90, 'DRAFT'),
+      }),
     );
+    expect(out.lost).toEqual([]);
     expect(out.numbering).toContain(num(90, 0));
-    expect(out.numbering).not.toContain(num(90, 1));
-    expect(out.lost).toEqual([
-      'The draft added the list numbered 90, and Main added another under that number: Main’s is kept, and the draft’s paragraphs in it show Main’s (word/numbering.xml).',
-    ]);
+    expect(out.numbering).toContain(num(91, 1));
+    expect(listOf(out.body, 'MAIN')).toBe('90');
+    expect(listOf(out.body, 'DRAFT')).toBe('91');
+  });
+
+  it('a list and its format each added under one number: both renumbered in the draft', async () => {
+    const out = await merged(
+      base,
+      await change(base, adds('lowerLetter', 'MAIN')),
+      await change(base, adds('upperRoman', 'DRAFT')),
+    );
+    expect(out.lost).toEqual([]);
+    expect(out.numbering).toMatch(/w:abstractNumId="60">((?!<\/w:abstractNum>)[\s\S])*lowerLetter/);
+    expect(out.numbering).toMatch(/w:abstractNumId="61">((?!<\/w:abstractNum>)[\s\S])*upperRoman/);
+    expect(out.numbering).toContain(num(91, 61));
+    // every list format comes before the first list, as the schema orders them
+    expect(out.numbering.lastIndexOf('<w:abstractNum ')).toBeLessThan(
+      out.numbering.indexOf('<w:num '),
+    );
+    expect(listOf(out.body, 'DRAFT')).toBe('91');
   });
 });
 
 const one = (i: number, extra = ''): string =>
   `<w:style w:type="paragraph" w:customStyle="1" w:styleId="S${i}"><w:name w:val="Style ${i}"/><w:rPr>${extra}<w:sz w:val="22"/></w:rPr></w:style>`;
+
+/** The body with a paragraph in list `id` saying "<word> item" added at its end. */
+const inList = (id: number, word: string) => (xml: string) =>
+  xml.replace(
+    '<w:sectPr',
+    `<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="${id}"/></w:numPr></w:pPr><w:r><w:t>${word} item</w:t></w:r></w:p><w:sectPr`,
+  );
+/** The list number of the paragraph saying "<word> item". */
+const listOf = (body: string, word: string): string | undefined =>
+  new RegExp(`<w:numId w:val="(\\d+)"/>(?:(?!</w:p>)[\\s\\S])*?<w:t>${word} item</w:t>`).exec(
+    body,
+  )?.[1];
+
+describe('use beats deletion', () => {
+  const base = fixture('ComplexNumberedLists.docx');
+
+  it('Main removes a style and its uses; the draft adds a paragraph in it: it stays defined', async () => {
+    const out = await merged(
+      base,
+      await change(base, {
+        'word/styles.xml': (xml) =>
+          xml.replace(/<w:style [^>]*w:styleId="ListParagraph">[\s\S]*?<\/w:style>/, ''),
+        'word/document.xml': (xml) => xml.replace(/<w:pStyle w:val="ListParagraph"\/>/g, ''),
+      }),
+      await change(base, {
+        'word/document.xml': (xml) =>
+          xml.replace(
+            '<w:sectPr',
+            '<w:p><w:pPr><w:pStyle w:val="ListParagraph"/></w:pPr><w:r><w:t>DRAFT item</w:t></w:r></w:p><w:sectPr',
+          ),
+      }),
+    );
+    expect(out.lost).toEqual([]);
+    expect(style(out.styles, 'ListParagraph')).not.toBe('');
+    expect(out.body).toContain('<w:pStyle w:val="ListParagraph"/>');
+  });
+
+  it('Main removes a list; the draft adds a paragraph in it: it stays defined, with its format', async () => {
+    const out = await merged(
+      base,
+      await change(base, {
+        'word/numbering.xml': (xml) => xml.replace(/<w:num w:numId="6">[\s\S]*?<\/w:num>/, ''),
+        'word/document.xml': (xml) => xml.replace(/<w:numId w:val="6"\/>/g, '<w:numId w:val="1"/>'),
+      }),
+      await change(base, { 'word/document.xml': inList(6, 'DRAFT') }),
+    );
+    expect(out.lost).toEqual([]);
+    expect(out.numbering).toMatch(/<w:num w:numId="6">/);
+    expect(listOf(out.body, 'DRAFT')).toBe('6');
+  });
+
+  it.each([
+    ['The draft', false],
+    ['Main', true],
+  ] as const)(
+    '%s removes a style its own document still uses: it stays defined, and the removal is named',
+    async (who, byMain) => {
+      const removed = await change(base, {
+        'word/styles.xml': (xml) =>
+          xml.replace(/<w:style [^>]*w:styleId="ListParagraph">[\s\S]*?<\/w:style>/, ''),
+      });
+      const out = byMain ? await merged(base, removed, base) : await merged(base, base, removed);
+      expect(style(out.styles, 'ListParagraph')).not.toBe('');
+      expect(out.lost).toEqual([
+        `${who}’s removal of the style “ListParagraph” is not in the merged document: its own document still uses it, so it stays defined.`,
+      ]);
+    },
+  );
+
+  // a fault counts only when none of the three had it: a document that came in with a paragraph
+  // in a style or a list it does not define merges, and the reference is carried as it was
+  it('a document that arrives with a dangling style and list merges, the references kept', async () => {
+    const dangling = await change(base, {
+      'word/document.xml': (xml) =>
+        xml.replace(
+          '<w:sectPr',
+          '<w:p><w:pPr><w:pStyle w:val="NoSuchStyle"/></w:pPr><w:r><w:t>DANGLING style</w:t></w:r></w:p>' +
+            '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="99"/></w:numPr></w:pPr><w:r><w:t>DANGLING item</w:t></w:r></w:p><w:sectPr',
+        ),
+    });
+    const { validatePackage } = await import('../../src/engine/common/validate');
+    const { readDocument } = await import('../../src/engine/docx/parse');
+    expect(
+      validatePackage(readDocument(dangling, DEFAULT_LIMITS)).map((problem) => problem.message),
+    ).toEqual(
+      expect.arrayContaining([
+        'the style “NoSuchStyle” it uses is not defined',
+        'the list numbered 99 it uses is not defined',
+      ]),
+    );
+    const out = await merged(
+      dangling,
+      // Main inserts a paragraph at the top, so every paragraph after it moves
+      await change(dangling, {
+        'word/document.xml': (xml) =>
+          xml.replace(/(<w:body>)/, '$1<w:p><w:r><w:t>MAIN first</w:t></w:r></w:p>'),
+      }),
+      await change(dangling, { 'word/document.xml': inList(6, 'DRAFT') }),
+    );
+    expect(out.lost).toEqual([]);
+    expect(out.body).toContain('MAIN first');
+    expect(listOf(out.body, 'DRAFT')).toBe('6');
+    expect(out.body).toContain('<w:pStyle w:val="NoSuchStyle"/>');
+    expect(listOf(out.body, 'DANGLING')).toBe('99');
+    expect(style(out.styles, 'NoSuchStyle')).toBe('');
+    expect(out.numbering).not.toMatch(/<w:num w:numId="99">/);
+  });
+
+  it('a style used and not defined, new to the written file, is a fault', async () => {
+    const { validatePackage } = await import('../../src/engine/common/validate');
+    const { readDocument } = await import('../../src/engine/docx/parse');
+    const without = await change(base, {
+      'word/styles.xml': (xml) =>
+        xml.replace(/<w:style [^>]*w:styleId="ListParagraph">[\s\S]*?<\/w:style>/, ''),
+      'word/numbering.xml': (xml) => xml.replace(/<w:num w:numId="6">[\s\S]*?<\/w:num>/, ''),
+    });
+    const messages = (bytes: Buffer) =>
+      validatePackage(readDocument(bytes, DEFAULT_LIMITS)).map((problem) => problem.message);
+    expect(messages(base)).toEqual([]);
+    expect(messages(without)).toEqual(
+      expect.arrayContaining([
+        'the style “ListParagraph” it uses is not defined',
+        'the list numbered 6 it uses is not defined',
+      ]),
+    );
+  });
+});
 
 describe('the merge item by item, at size', () => {
   it('50,000 styles, thousands changed on each side: in one pass, not one per style', async () => {

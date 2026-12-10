@@ -37,6 +37,11 @@ export interface PlanSheet {
    * the sides' own files
    */
   styleFrom: Record<string, StyleSource>;
+  /**
+   * How many rows Main's sheet counts, when more than its cells reach: an edit deleting a row
+   * below the data, which moves what lies past it though no cell's row says so
+   */
+  mainLength?: number;
 }
 
 export interface MergePlan {
@@ -91,18 +96,29 @@ export function isIdentityAxis(origins: Origin[], side: SourceSide): boolean {
   return origins.every((origin, i) => origin[side] === i + 1);
 }
 
-/** Positions on `side` (1..sourceLength) -> positions in the result, as formulas need them rewritten. */
+/**
+ * Positions on `side` (1..sourceLength) -> positions in the result, as
+ * formulas need them rewritten. A position past the side's last line moves as
+ * that line did, less the side's lines deleted after it: lines the result has
+ * past it came from the other side's cells typed below the data, not from
+ * rows inserted above the empty rows beyond (align.ts `axisMapFrom`).
+ */
 export function axisMapFromOrigins(
   origins: Origin[],
   side: SourceSide,
   sourceLength: number,
 ): AxisMap {
   const map = Array.from({ length: sourceLength + 1 }, () => 0);
+  let last: { from: number; to: number } | undefined;
   origins.forEach((origin, i) => {
     const position = origin[side];
-    if (position !== undefined && position <= sourceLength) map[position] = i + 1;
+    if (position === undefined || position > sourceLength) return;
+    map[position] = i + 1;
+    if (!last || position > last.from) last = { from: position, to: i + 1 };
   });
-  return new AxisMap(map, origins.length - sourceLength);
+  if (last) return new AxisMap(map, last.to - sourceLength);
+  // an empty sheet on this side: the result's lines are the other side's typing, and move nothing
+  return new AxisMap(map, sourceLength ? origins.length - sourceLength : 0);
 }
 
 /** Position on `side` -> 1-based position in the merged axis; 0 where the result does not have it. */

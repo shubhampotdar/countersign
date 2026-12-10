@@ -704,14 +704,14 @@ describe('12. no compression-ratio rule: absolute sizes stop a bomb', () => {
       { name: 'xl/media/a.bin', content: 'x', declaredSize: DEFAULT_LIMITS.partBytes + 1 },
     ]);
     const error = await expectLimit(() => parseXlsx(bomb), 'partBytes');
-    expect(error.message).toBe(
-      'One part of the file unpacks to 64.1 MB, more than the limit of 64 MB.',
+    expect(error.message).toMatch(
+      /^One part of the file unpacks to 64\.1 MB, more than the limit of 64 MB\. Open it in Excel or Word and save it again/,
     );
   });
 
   it('rounds sizes away from the limit, so a refusal never names two equal sizes', () => {
-    expect(new EngineLimitError('uncompressedBytes', 3 * MB, 3 * MB + 1).message).toBe(
-      'The file unpacks to 3.1 MB, more than the limit of 3 MB.',
+    expect(new EngineLimitError('uncompressedBytes', 3 * MB, 3 * MB + 1).message).toMatch(
+      /^The file unpacks to 3\.1 MB, more than the limit of 3 MB\. /,
     );
   });
 });

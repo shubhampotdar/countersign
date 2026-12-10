@@ -28,7 +28,7 @@ export interface RefToken {
   absC2: boolean;
 }
 
-type ParsedRef = Omit<RefToken, 'start' | 'sheet'>;
+export type ParsedRef = Omit<RefToken, 'start' | 'sheet'>;
 
 const RE_SHEET_UNQUOTED = /([A-Za-z_À-￿][\w.À-￿]*)!/y;
 const RE_CELL = /(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/y;
@@ -148,12 +148,12 @@ function parseColsAt(formula: string, pos: number): ParsedRef | null {
 }
 
 /** Try to parse a reference (without sheet prefix) at position pos. */
-function parseRefAt(formula: string, pos: number): ParsedRef | null {
+export function parseRefAt(formula: string, pos: number): ParsedRef | null {
   return parseRowsAt(formula, pos) ?? parseCellOrRangeAt(formula, pos) ?? parseColsAt(formula, pos);
 }
 
 /** The position just after a string literal that opens at `pos` ("" is an escaped quote). */
-function skipString(formula: string, pos: number): number {
+export function skipString(formula: string, pos: number): number {
   let i = pos + 1;
   while (i < formula.length) {
     if (formula[i] === '"') {
@@ -167,7 +167,7 @@ function skipString(formula: string, pos: number): number {
 }
 
 /** A quoted sheet name opening at `pos`: the name ('' is an escaped quote) and where the closing quote is. */
-function readQuotedName(formula: string, pos: number): { name: string; close: number } {
+export function readQuotedName(formula: string, pos: number): { name: string; close: number } {
   let i = pos + 1;
   let name = '';
   while (i < formula.length) {
@@ -188,7 +188,7 @@ function readQuotedName(formula: string, pos: number): { name: string; close: nu
  * column names (Sales[FY24], Sales[[#This Row],[FY24]], with ' escaping the
  * next character) or an external workbook's number ([1]Sheet1!A5).
  */
-function skipBrackets(formula: string, pos: number): number {
+export function skipBrackets(formula: string, pos: number): number {
   let depth = 0;
   for (let i = pos; i < formula.length; i++) {
     const ch = formula[i];
@@ -404,6 +404,16 @@ export function transformFormula(
     if (transform.newName === null) return '#REF!';
     const moved = transformRef(ref, transform);
     if (!moved) return '#REF!';
+    // a reference nothing moved or renamed keeps its text as written (quotes and all): a
+    // formula the change did not touch is written as it was, so what is known of it, a
+    // "not recalculated" mark for one, still finds it the same
+    const unmoved =
+      moved.r1 === ref.r1 &&
+      moved.r2 === ref.r2 &&
+      moved.c1 === ref.c1 &&
+      moved.c2 === ref.c2 &&
+      (ref.sheet === undefined || transform.newName === ref.sheet);
+    if (unmoved) return null;
     return refText(moved, ref.sheet !== undefined ? transform.newName : undefined);
   });
 }
@@ -456,19 +466,28 @@ function sheetPrefix(ref: RefToken, sheetAlias?: (name: string) => string): stri
  * formula that only moved because rows were inserted above it is unchanged.
  * `sheetAlias` maps a referenced sheet name to the name it should be compared
  * under (used when that sheet was renamed between versions).
+ *
+ * Given `ownSheet` (the formula's own sheet), a reference to another sheet
+ * counts by its sheet and its shape only, not by the row and column it points
+ * at: where it points depends on that sheet's rows, not on this one's, so a row
+ * inserted or deleted there does not make this sheet's rows look changed.
  */
 export function relativeSignature(
   formula: string,
   r: number,
   c: number,
   sheetAlias?: (name: string) => string,
+  ownSheet?: string,
 ): string {
+  const own = ownSheet?.toUpperCase();
   const row = (value: number, absolute: boolean): string =>
     `R${absolute ? value : `[${value - r}]`}`;
   const col = (value: number, absolute: boolean): string =>
     `C${absolute ? value : `[${value - c}]`}`;
   return rewriteRefs(canonicalFormula(formula), (ref) => {
     const prefix = sheetPrefix(ref, sheetAlias);
+    if (own !== undefined && ref.sheet && ref.sheet.toUpperCase() !== own)
+      return `${prefix}¤${ref.kind}`;
     const from = row(ref.r1, ref.absR1) + col(ref.c1, ref.absC1);
     switch (ref.kind) {
       case 'cell':
@@ -486,6 +505,17 @@ export function relativeSignature(
 /** Formula with every reference replaced by a placeholder (for fuzzy alignment). */
 export function shapeSignature(formula: string, sheetAlias?: (name: string) => string): string {
   return rewriteRefs(canonicalFormula(formula), (ref) => `${sheetPrefix(ref, sheetAlias)}¤`);
+}
+
+/**
+ * Formula with every reference, to whichever sheet, and every #REF! replaced
+ * by one placeholder: what pairs a sheet's rows and columns where nothing
+ * matches exactly. A reference to another sheet whose row was deleted is
+ * written #REF! without its sheet (as Excel writes it), so its formula still
+ * pairs with the one it was; the change to it is shown, not a deleted row.
+ */
+export function lineShapeSignature(formula: string): string {
+  return rewriteRefs(canonicalFormula(formula), () => '¤').replaceAll('#REF!', '¤');
 }
 
 // ---------------------------------------------------------------------------
@@ -545,6 +575,10 @@ const RANGE_JOIN = /^\s*:\s*$/;
  * The rectangles a formula references. A reversed range (B9:A1) is put in
  * order, and references joined by the range operator (A1:B2:C3, A1 : B9,
  * S!A1:S!B9) are one rectangle spanning both, as Excel reads them.
+ *
+ * This counts work (the budget of a recalculation); it is not a reading of
+ * what the formula reads: OFFSET, INDIRECT, INDEX and names are not followed.
+ * What a formula reads is reads.ts's; build on that, not on this.
  */
 export function referenceRects(formula: string, ownSheet: string): RefRect[] {
   const out: RefRect[] = [];
@@ -835,27 +869,4 @@ export function formulaAtKey(
   const formula =
     sheet?.cells[`${key.slice(rowBar + 1, lastBar)}:${key.slice(lastBar + 1)}`]?.formula;
   return sheet && formula ? { formula, sheet: sheet.name } : null;
-}
-
-/**
- * Calls `visit` with the key (`sheet|r|c`, sheet lower-cased) of every cell
- * a formula references, whole columns and rows within the used size of their
- * sheet. Callers check the budget first.
- */
-export function forEachReferencedKey(
-  formula: string,
-  ownSheet: string,
-  sheets: Map<string, SheetModel>,
-  visit: (key: string) => void,
-): void {
-  for (const rect of referenceRects(formula, ownSheet)) {
-    const sheetKey = rect.sheet.toLowerCase();
-    const box = clipRect(rect, sheets.get(sheetKey));
-    if (!box) continue;
-    const prefix = `${sheetKey}|`;
-    for (let r = box.r1; r <= box.r2; r++) {
-      const row = `${prefix}${r}|`;
-      for (let c = box.c1; c <= box.c2; c++) visit(row + c);
-    }
-  }
 }

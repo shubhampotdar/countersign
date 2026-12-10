@@ -26,7 +26,7 @@ import { parseXlsx } from '../../src/engine/xlsx/parse';
 import {
   RECALC_SKIPPED,
   RECALC_TOO_MUCH_TEXT,
-  recalcModel,
+  recalcModel as recalcWorkbook,
   recalcNotice,
   recalcWork,
   sheetGrid,
@@ -41,6 +41,13 @@ import {
 import { applyEditsDetailed, recalcXlsx, recalcXlsxDetailed } from '../../src/engine/xlsx/write';
 import { oneSheet, workbookParts, worksheet } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { complete } from '../../src/engine/xlsx/types';
+
+/** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
+const recalcModel = (
+  given: Parameters<typeof complete>[0],
+  options?: Parameters<typeof recalcWorkbook>[1],
+) => recalcWorkbook(complete(given), options);
 
 /** Fast enough to mean "did not do the work"; doing it takes minutes or runs out of memory. */
 const QUICKLY_MS = 3000;
@@ -63,7 +70,7 @@ function sheetOf(name: string, cells: Cells): SheetModel {
   return out;
 }
 
-const workbook = (...sheets: SheetModel[]): WorkbookModel => ({ sheets });
+const workbook = (...sheets: SheetModel[]): WorkbookModel => complete({ sheets });
 
 /** A copy of a model, so one side of a merge can change without touching the others. */
 const copy = (original: WorkbookModel): WorkbookModel => structuredClone(original);
@@ -455,7 +462,7 @@ describe('text, which the count of references does not see', () => {
 describe('the grid the calculation engine reads', () => {
   it('shares one empty row for every row without cells', () => {
     const sheet = sheetOf('S', { A1: '=A1048576+1', A1048576: 1 });
-    const grid = sheetGrid(sheet);
+    const grid = sheetGrid(sheet, new Map(), false);
     expect(grid.length).toBe(MAX_ROW);
     // the first and last rows, and one array for all the others
     expect(new Set(grid).size).toBe(3);

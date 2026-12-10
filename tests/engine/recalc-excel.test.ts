@@ -43,6 +43,9 @@ const EDGE_INPUTS: Record<string, string> = {
   'FormulaEvalTestData_Copy.xlsx EverythingTests!J1328': 'SUMPRODUCT of text',
   // an error as COUNTIF's criterion: Excel counts the cells holding it, the engine gives the error
   'FormulaEvalTestData_Copy.xlsx EverythingTests!E296': 'COUNTIF(range, 1/0)',
+  // an approximate HLOOKUP over a row not in order: Excel's binary search and the engine's stop
+  // at different cells (it was #NAME? before TRUE was read as the logical value)
+  'FormulaEvalTestData_Copy.xlsx EverythingTests!G716': 'HLOOKUP(…, TRUE) over unsorted data',
   // day 0 of the 1900 system, which Excel shows as 0 January 1900
   'FormulaEvalTestData_Copy.xlsx EverythingTests!F340': 'DAY(0)',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!F940': 'MONTH(0)',
