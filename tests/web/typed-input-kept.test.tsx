@@ -26,11 +26,12 @@ import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
 import { browserLikeFocus } from './focus';
 import { INSTANCE, PRIYA } from './instances';
+import { freshTab } from './storage-modes';
 
 browserLikeFocus();
 // what is typed is kept for the person signed in: Priya, as the App would set it
 beforeEach(() => {
-  sessionStorage.clear();
+  freshTab();
   keepFor('priya');
 });
 afterEach(() => vi.useRealTimers());

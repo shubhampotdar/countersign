@@ -20,6 +20,7 @@ import { absTime, clockTime } from '../format';
 import { useToast } from '../toast';
 import { FileDrop } from './FileDrop';
 import { holdUntil, readHeld, stillHeld, writeHeld } from './held-copy';
+import { NotKeptNote } from './NotKeptNote';
 import { Modal } from './Modal';
 
 /** The file that was examined, what the server made of it, and until when the server holds it. */
@@ -322,6 +323,7 @@ function PlacedResult({
       ) : null}
       {asksForName ? (
         <>
+          <NotKeptNote />
           <label className="field">
             Draft name
             <input

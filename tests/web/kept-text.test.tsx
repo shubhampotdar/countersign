@@ -15,10 +15,11 @@ import { ReviewModal } from '../../src/web/pages/change-request/ReviewModal';
 import { keepFor } from '../../src/web/kept';
 import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi } from './fake-api';
+import { freshTab } from './storage-modes';
 
 // what is typed is kept for the person signed in: Priya, as the App would set it
 beforeEach(() => {
-  sessionStorage.clear();
+  freshTab();
   keepFor('priya');
 });
 

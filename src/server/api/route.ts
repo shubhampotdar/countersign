@@ -21,7 +21,7 @@ import express, {
 import multer, { MulterError } from 'multer';
 import type { BlobStore } from '../blobs/blob-store';
 import type { z } from 'zod';
-import type { Ok } from '../../shared/api/common';
+import { ACTING_AS_HEADER, type Ok, USER_HEADER } from '../../shared/api/common';
 import type { Body, EndpointSpec, Params, Query } from '../../shared/api/endpoint';
 import { fieldIssues, issueSummary } from '../../shared/api/issues';
 import { audit, type AuditEntry } from '../auth/audit';
@@ -34,7 +34,7 @@ import { HttpError } from '../errors';
 import { safeFileName } from '../text';
 import { actorOf, findAll, type Found, type Permission, resourceOf } from './access';
 import { discardUploads, stagingStorage, type UploadedFile, uploadsOf } from './uploads';
-import { claimKey, keyOf, requestHash } from './idempotency';
+import { claimKey, keepAnswer, type KeyClaim, keyOf, requestHash } from './idempotency';
 
 export type { UploadedFile } from './uploads';
 
@@ -282,6 +282,47 @@ function authorize(permission: Permission, auth: Auth | null, params: unknown, d
   return things;
 }
 
+/** Name on the answer who it is for (`USER_HEADER`), or nobody. */
+function answerFor(res: Response, userId: string | null): void {
+  if (userId !== null) res.setHeader(USER_HEADER, userId);
+  else res.removeHeader(USER_HEADER);
+}
+
+/**
+ * A client that shows one person says so (`ACTING_AS_HEADER`): a tab still
+ * showing someone who signed out in another tab, and whose browser is now
+ * signed in as someone else, must not act as them. Checked before anything
+ * else, on every route, so nothing is read, written or audited; an API token
+ * is held to its owner the same way. Signed in as nobody, nothing can be done
+ * as anyone: the request is answered as any signed-out one is (401 where a
+ * sign-in is needed), so a tab whose session ended can sign in again.
+ */
+function actingAs(req: Request, auth: Auth | null): void {
+  const shown = req.header(ACTING_AS_HEADER);
+  if (shown === undefined || !auth || shown === auth.user.id) return;
+  throw new HttpError(
+    'signed_in_as_another',
+    'This page was opened by someone who has since signed out here, and someone else signed in. Nothing was done. Reload to continue as the person signed in now.',
+  );
+}
+
+/**
+ * The session or token a request came with, still there: ended meanwhile (signed out, a
+ * password reset, a token revoked), the write that relied on it is refused.
+ */
+function stillSignedIn(auth: Auth | null, db: Db): void {
+  if (auth?.via === 'session' && !db.sessions.held(auth.sessionId, auth.user.id))
+    throw new HttpError(
+      'unauthenticated',
+      'You were signed out while this was being done, so it was not saved. Sign in, then try again.',
+    );
+  if (auth?.via === 'token' && db.apiTokens.get(auth.tokenId)?.userId !== auth.user.id)
+    throw new HttpError(
+      'unauthenticated',
+      'The API token was revoked while this was being done, so it was not saved.',
+    );
+}
+
 /**
  * Settle who is asking and refuse what the endpoint's access or the route's
  * permission does not allow, before reading the query or the body.
@@ -292,6 +333,9 @@ function guard(r: Route, gate: Gate, db: Db): RequestHandler {
     res.locals.route = `${endpoint.method} /api${endpoint.path}`;
     const auth = gate.authenticate(req, res);
     if (auth) res.locals.userId = auth.user.id;
+    // the answer names who it is for, and a tab that shows someone else is refused first
+    answerFor(res, auth?.user.id ?? null);
+    actingAs(req, auth);
     // only what a token authenticated is exempt (D6), whatever the headers say
     if (auth?.via !== 'token') checkSameOrigin(req, gate.origin(req));
     admit(endpoint, auth);
@@ -311,7 +355,11 @@ function guard(r: Route, gate: Gate, db: Db): RequestHandler {
     }
     // the same check, for a write that comes after the engine's work (stillAllowed)
     const request = currentRequest();
-    if (request) request.recheck = () => void authorize(r.permission, auth, params, db);
+    if (request)
+      request.recheck = () => {
+        stillSignedIn(auth, db);
+        void authorize(r.permission, auth, params, db);
+      };
     guarded.set(res, { auth, params, found });
     next();
   };
@@ -344,8 +392,14 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
       audit: (entry) => audit(db, auth?.user.id ?? null, client, entry),
       client,
       origin: gate.origin(req),
-      signIn: (userId) => gate.signIn(req, res, userId, auth),
-      signOut: () => gate.signOut(req, res, auth),
+      signIn: (userId) => {
+        gate.signIn(req, res, userId, auth);
+        answerFor(res, userId);
+      },
+      signOut: () => {
+        gate.signOut(req, res, auth);
+        answerFor(res, null);
+      },
       attachment: (name) => res.setHeader('Content-Disposition', attachmentHeader(name)),
       onCommit: (answer) => {
         toAnswer = answer as (written: unknown) => unknown;
@@ -365,6 +419,7 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
         });
     // asked again with a key: the first answer, or the first request still running
     const key = endpoint.idempotent ? keyOf(req) : undefined;
+    let claim: KeyClaim | undefined;
     if (key !== undefined) {
       const hash = requestHash(
         `${endpoint.method} ${endpoint.path}`,
@@ -372,7 +427,8 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
         context.body,
         context.files,
       );
-      if (claimKey(db, res, { userId: actor(), key, hash, now: Date.now() })) {
+      claim = { userId: actor(), key, hash, now: Date.now() };
+      if (claimKey(db, res, claim)) {
         if (endpoint.files?.length) await discardUploads(options.blobs, req).catch(() => undefined);
         return;
       }
@@ -385,7 +441,9 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
         const body = jsonBody(toAnswer(written));
         // a reply the schema refuses is refused before the write commits, not after
         if (options.checkResponses) checkResponse(endpoint, JSON.parse(body.toString('utf8')));
-        if (key !== undefined) db.idempotency.finish(actor(), key, 200, body.toString('utf8'));
+        // the workspace it was written in: the kept body is given only to who may still open it
+        if (claim)
+          keepAnswer(db, claim, found[0]?.workspace.id ?? null, 200, body.toString('utf8'));
         answered = body;
       };
     let result;

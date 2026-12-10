@@ -62,6 +62,11 @@ It does not defend against:
   once, before the link exists; `countersign user sign-out <email>`, and an administrator's "end
   access", end them without a reset.
 - A reset link and an invitation link each work once, even when used twice at the same moment.
+- A browser tab cannot act as someone who signed out in another tab. Every answer names who it was
+  for (`Countersign-User`), the web app sends who it shows with every change
+  (`Countersign-Acting-As`), and a mismatch is refused before anything else is checked or written
+  (409 `signed_in_as_another`, [API](api.md#who-a-tab-acts-as)). A test sends a mismatch to every
+  route, in a real instance and in the demo.
 
 ## Sessions
 

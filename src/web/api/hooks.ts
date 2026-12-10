@@ -26,6 +26,8 @@ export interface ApiState<T> {
   loading: boolean;
   /** load the same path again */
   reload: () => void;
+  /** load it again, asking the server to try work that stopped now rather than say it stopped */
+  askAgain: () => void;
 }
 
 /** What one request answered, and which request it was. */
@@ -57,11 +59,15 @@ function usePath<E extends EndpointSpec>(
   const [answer, setAnswer] = useState<Answer<T> | null>(null);
   /** bumped by reload, so the same path is requested again */
   const [generation, setGeneration] = useState(0);
+  /** the next load was asked for again by the person: the server is to try now */
+  const freshNext = useRef(false);
 
   useEffect(() => {
     if (path === null) return;
     const controller = new AbortController();
-    request<unknown>(path, { signal: controller.signal })
+    const fresh = freshNext.current;
+    freshNext.current = false;
+    request<unknown>(path, { signal: controller.signal, fresh })
       .then((value) => {
         if (controller.signal.aborted) return;
         setAnswer({ path, generation, data: checkedResponse(endpoint, value), error: null });
@@ -80,6 +86,10 @@ function usePath<E extends EndpointSpec>(
   }, [path, generation, endpoint]);
 
   const reload = useCallback(() => setGeneration((n) => n + 1), []);
+  const askAgain = useCallback(() => {
+    freshNext.current = true;
+    setGeneration((n) => n + 1);
+  }, []);
   const forPath = answer?.path === path ? answer : null;
   // refused because the session had ended: load again once the person is signed back in
   const waitingForSignIn = forPath?.error?.reason === 'signed-out';
@@ -93,6 +103,7 @@ function usePath<E extends EndpointSpec>(
     error: loading ? null : (forPath?.error ?? null),
     loading,
     reload,
+    askAgain,
   };
 }
 

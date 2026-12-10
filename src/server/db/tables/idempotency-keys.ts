@@ -80,15 +80,19 @@ export class IdempotencyKeys {
     userId: string,
     key: string,
     now: number,
-  ): { state: 'none' } | { state: 'running' } | { state: 'done'; status: number; body: string } {
+  ):
+    | { state: 'none' }
+    | { state: 'running' }
+    | { state: 'done'; status: number; body: string; workspaceId: number | null } {
     const row = this.sql.get<{
       status: string;
       claimedBy: string;
       responseStatus: number | null;
       responseBody: string | null;
+      workspaceId: number | null;
     }>(
       `SELECT status, claimed_by AS claimedBy, response_status AS responseStatus,
-              response_body AS responseBody
+              response_body AS responseBody, workspace_id AS workspaceId
        FROM idempotency_keys WHERE user_id = ? AND key = ? AND expires_at > ?`,
       userId,
       key,
@@ -96,19 +100,52 @@ export class IdempotencyKeys {
     );
     if (!row) return { state: 'none' };
     if (row.status === 'done' && row.responseStatus !== null && row.responseBody !== null)
-      return { state: 'done', status: row.responseStatus, body: row.responseBody };
+      return {
+        state: 'done',
+        status: row.responseStatus,
+        body: row.responseBody,
+        workspaceId: row.workspaceId,
+      };
     return row.claimedBy === this.start ? { state: 'running' } : { state: 'none' };
   }
 
-  /** Keep the answer the request got: in the transaction that writes it (route.ts). */
-  finish(userId: string, key: string, status: number, body: string): void {
+  /**
+   * Keep the answer the request got: in the transaction that writes it
+   * (route.ts). Kept whether or not its claim is still there, so a write that
+   * commits always has its answer.
+   */
+  finish(
+    claim: {
+      userId: string;
+      key: string;
+      hash: string;
+      now: number;
+      expiresAt: number;
+      /** the workspace the write was made in, if any */
+      workspaceId: number | null;
+    },
+    status: number,
+    body: string,
+  ): void {
+    const { userId, key, hash, now, expiresAt, workspaceId } = claim;
     this.sql.run(
-      `UPDATE idempotency_keys SET status = 'done', response_status = ?, response_body = ?
-       WHERE user_id = ? AND key = ?`,
-      status,
-      body,
+      `INSERT INTO idempotency_keys
+         (user_id, key, request_hash, status, created_at, expires_at, claimed_by,
+          response_status, response_body, workspace_id)
+       VALUES (?, ?, ?, 'done', ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (user_id, key) DO UPDATE SET
+         request_hash = excluded.request_hash, status = 'done',
+         response_status = excluded.response_status, response_body = excluded.response_body,
+         workspace_id = excluded.workspace_id`,
       userId,
       key,
+      hash,
+      now,
+      expiresAt,
+      this.start,
+      status,
+      body,
+      workspaceId,
     );
   }
 

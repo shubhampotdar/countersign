@@ -23,8 +23,16 @@ export interface OtherChange {
 
 /** The parts of each diff the app reads itself, which are never shown generically. */
 export const KNOWN_DIFF_PARTS: Readonly<Record<'xlsx' | 'docx', readonly string[]>> = {
-  xlsx: ['sheets', 'counts', 'summary', 'notices', 'notRecalculated', ...WORKBOOK_ITEM_LISTS],
-  docx: ['blocks', 'counts', 'summary', 'notices', ...DOC_ITEM_LISTS],
+  xlsx: [
+    'sheets',
+    'counts',
+    'summary',
+    'notices',
+    'notRecalculated',
+    'alsoDifferent',
+    ...WORKBOOK_ITEM_LISTS,
+  ],
+  docx: ['blocks', 'counts', 'summary', 'notices', 'alsoDifferent', ...DOC_ITEM_LISTS],
 };
 
 function isTextOrNone(value: unknown): value is string | null | undefined {

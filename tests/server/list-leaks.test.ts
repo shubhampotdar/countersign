@@ -69,8 +69,14 @@ async function seed(owner: string, name: string): Promise<Record<string, number>
   const now = Date.now();
   services.db.idempotency.begin(owner, `${owner}-kept-answer-key`, 'h', now, now + 3.6e6);
   services.db.idempotency.finish(
-    owner,
-    `${owner}-kept-answer-key`,
+    {
+      userId: owner,
+      key: `${owner}-kept-answer-key`,
+      hash: 'h',
+      now,
+      expiresAt: now + 3.6e6,
+      workspaceId: ws.id,
+    },
     200,
     JSON.stringify({ name: `${name} answer` }),
   );

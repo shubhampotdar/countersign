@@ -15,6 +15,7 @@ import { DraftMoved, useDraftHead } from './DraftMoved';
 import { useSaveAttempt } from './save-attempt';
 import { useSession } from '../../session';
 import { EditorHeader } from './EditorHeader';
+import { anySince, docEditsSince, type DocEditsNow } from './edits-since';
 import { keepEdits, readKeptEdits } from './kept-edits';
 
 /** What is kept of a document's edits: each changed paragraph's wording, by its index. */
@@ -22,15 +23,32 @@ interface DocEdits {
   blocks: [number, string][];
 }
 
+/** What a save of the document sent, as kept with its attempt; null if it does not read as one. */
+function docSent(sent: unknown): DocEditsNow | null {
+  if (typeof sent !== 'object' || sent === null) return null;
+  const { blocks, message } = sent as Partial<DocEditsNow>;
+  if (!Array.isArray(blocks)) return null;
+  return { blocks, message: typeof message === 'string' ? message : '' };
+}
+
 export function DocEditor({
   draft,
   version,
   model,
+  onSavedWithMore,
+  onNotMade,
 }: {
   draft: DraftPageData;
   /** the version shown, which the edits are made on */
   version: VersionView;
   model: DocModel;
+  /** a save went through while more was typed: what is left is kept on `made`, to open there */
+  onSavedWithMore: (made: VersionView) => void;
+  /**
+   * the server has nothing under the last save's key: the draft is read again, since a key it has
+   * let go (after a day) is answered so too, and a version the save made would then be newer
+   */
+  onNotMade: () => void;
 }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
@@ -76,13 +94,49 @@ export function DocEditor({
   const { busy, run, stillWorking, onStillWorking } = useAction();
   const head = useDraftHead(draft, kept?.savingOn ?? version.id);
   const { userId } = useSession();
-  const saved = (): void => {
+  // the edits as they are now, for a save that finishes after more was typed
+  const latest = useRef({ edits, message });
+  useEffect(() => {
+    latest.current = { edits, message };
+  });
+  /**
+   * A save went through. Its own edits (`sent`) are done with, and nothing else: what was typed
+   * since stays, put on the version it made, and the editor opens there saying so. With nothing
+   * typed since, the editor leaves for the draft.
+   */
+  const saved = (sent: unknown, made: VersionView | null): void => {
+    const now = latest.current;
+    const before = docSent(sent);
+    const left = before
+      ? docEditsSince(
+          before,
+          { blocks: [...now.edits.entries()], message: now.message },
+          (index) => model.blocks[index]?.text ?? '',
+        )
+      : null;
+    if (left && anySince(left)) {
+      // the version it made, or (if the answer did not say) the one shown, with the newer offered
+      const on = made?.id ?? version.id;
+      keepEdits(draft.draft.id, {
+        kind: 'docx',
+        openedOn: on,
+        savingOn: on,
+        edits: { blocks: left.blocks.map(([index, text]) => [index, text]) },
+        message: left.message,
+      });
+      if (made) onSavedWithMore(made);
+      return;
+    }
     keepEdits(draft.draft.id, null);
     toast('ok', 'Saved as a new draft version');
     navigate(`/d/${draft.draft.id}`);
   };
   // a save whose answer was lost is asked about, here or after a reload, never guessed
   const attempt = useSaveAttempt(draft.draft.id, saved);
+  const notMade = attempt.outcome.state === 'not-made';
+  useEffect(() => {
+    if (notMade) onNotMade();
+  }, [notMade, onNotMade]);
   const savingOn = head.headVersionId;
   // every edit is kept at once, so nothing but the person (saving or undoing) loses it
   useEffect(() => {
@@ -100,10 +154,11 @@ export function DocEditor({
     );
   }, [draft.draft.id, version.id, savingOn, edits, message]);
   const save = (): Promise<boolean> => {
-    const key = attempt.begin(head.headVersionId);
+    const sending: DocEditsNow = { blocks: [...edits.entries()], message };
+    const key = attempt.begin(head.headVersionId, sending);
     return run(
       async () => {
-        await call(editDocumentDraft, {
+        const made = await call(editDocumentDraft, {
           params: { id: draft.draft.id },
           onStillWorking,
           idempotencyKey: key,
@@ -115,7 +170,7 @@ export function DocEditor({
           },
         });
         attempt.end();
-        saved();
+        saved(sending, made);
       },
       (error) => attempt.failed(error) || head.moved(error),
     );

@@ -114,14 +114,24 @@ export const EvidencePack = z.object({
   }),
   whatChanged: z.object({
     summary: z.string(),
+    /**
+     * how many changes the comparison lists, as every page and list counts
+     * them (the engine's count); absent from packs made before it was given
+     */
+    changes: z.number().int().min(0).optional(),
     recalculatedCells: z.number().int().optional(),
     /** workbooks */
     cells: z.array(EvidenceCellChange).optional(),
     structural: z.array(EvidenceStructuralChange).optional(),
     /** documents */
     paragraphs: z.array(EvidenceParagraphChange).optional(),
-    /** defined names, notes, rules, sheet order and visibility; headers, footers and notes */
+    /** defined names, notes, rules, sheet order and visibility, tables; headers, footers and notes */
     items: z.array(EvidenceItemChange),
+    /**
+     * what else differs that no list above has an entry for, one phrase each
+     * ("column widths on Sales"); absent from packs made before it was given
+     */
+    alsoDifferent: z.array(z.string()).optional(),
     /**
      * what the comparison did not cover, one sentence each: what was reviewed
      * is no more than this pack says

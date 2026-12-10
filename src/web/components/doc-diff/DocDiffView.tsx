@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { BlockDiff, DocDiff, DocModel } from '../../../engine/browser';
 import type { CommentThread } from '../../../shared/api/change-requests';
 import { Notices } from '../Notices';
+import { AlsoDifferent, listsMore } from '../item-changes/AlsoDifferent';
 import { ItemSections } from '../item-changes/ItemSections';
 import { docItemSections, type ItemChange } from '../item-changes/item-kinds';
 import { OtherChanges } from '../other-changes/OtherChanges';
@@ -105,6 +106,7 @@ export function DocDiffView({
         counts={diff.counts}
         position={position}
         stepCount={changed.length}
+        listsMore={listsMore(itemSections, others, diff.alsoDifferent)}
         onStep={step}
         onlyChanges={onlyChanges}
         onOnlyChanges={setOnlyChanges}
@@ -203,6 +205,7 @@ export function DocDiffView({
         </div>
       </div>
       <ItemSections sections={itemSections} onPlace={showItem} />
+      <AlsoDifferent items={diff.alsoDifferent} />
     </div>
   );
 }

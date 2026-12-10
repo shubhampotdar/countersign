@@ -54,7 +54,7 @@ describe('changeCount', () => {
       items: 2,
       changes: 3,
     };
-    expect(changeCount(counts)).toBe(3);
+    expect(changeCount(counts, 'changed')).toBe(3);
   });
 
   it('counts what someone changed in a workbook, leaving out recalculated cells', () => {
@@ -74,7 +74,7 @@ describe('changeCount', () => {
       sheetsChanged: 2,
     };
     // typed-over formulas are already among the formula changes, and changed sheets are counted by what changed in them
-    expect(changeCount(counts)).toBe(7);
+    expect(changeCount(counts, 'changed')).toBe(7);
   });
 
   it('counts changed, added, removed and moved paragraphs in a document', () => {
@@ -86,7 +86,7 @@ describe('changeCount', () => {
       wordsAdded: 30,
       wordsRemoved: 12,
     };
-    expect(changeCount(counts)).toBe(7);
+    expect(changeCount(counts, 'changed')).toBe(7);
   });
 });
 

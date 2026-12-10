@@ -29,6 +29,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import { WORKSPACE_1 } from './fixtures/typed';
 import { INSTANCE } from './instances';
 import { browserLikeFocus, expectFocusOn } from './focus';
+import { freshTab } from './storage-modes';
 
 browserLikeFocus();
 
@@ -133,7 +134,7 @@ describe('focus after an action', () => {
     type(screen.getByTestId('new-comment'), 'Rent looks high');
     press(screen.getByTestId('post-comment'));
     await expectFocusOn('combobox', 'Comment');
-    sessionStorage.clear();
+    freshTab();
   });
 
   it('posting a reply: back in the emptied reply box', async () => {

@@ -16,6 +16,7 @@ import type { CommentThread, KeyOutputPlacement } from '../../../shared/api/chan
 import type { KindKey } from '../../../shared/kinds';
 import { plural } from '../../format';
 import { a1, cellKey, parseA1, type CellRange, type Selection } from '../sheet-grid/addresses';
+import { AlsoDifferent, listsMore } from '../item-changes/AlsoDifferent';
 import { ItemSections } from '../item-changes/ItemSections';
 import { NotRecalculated } from './NotRecalculated';
 import { workbookItemSections, type ItemChange } from '../item-changes/item-kinds';
@@ -130,6 +131,7 @@ export function XlsxDiffView({
         <div className="empty">This workbook has no sheets.</div>
         <NotRecalculated cells={diff.notRecalculated} />
         <ItemSections sections={itemSections} />
+        <AlsoDifferent items={diff.alsoDifferent} />
       </div>
     );
   }
@@ -165,6 +167,7 @@ export function XlsxDiffView({
         }}
         position={nav.position}
         stepCount={nav.steps.length}
+        listsMore={listsMore(itemSections, others, diff.alsoDifferent)}
         onStep={nav.step}
         showRecalc={showRecalc}
         onShowRecalc={setShowRecalc}
@@ -253,6 +256,7 @@ export function XlsxDiffView({
       </div>
       <NotRecalculated cells={diff.notRecalculated} onShow={nav.goTo} />
       <ItemSections sections={itemSections} onPlace={showItem} />
+      <AlsoDifferent items={diff.alsoDifferent} />
     </div>
   );
 }

@@ -72,9 +72,12 @@ const ON_CLOSE_CONFLICT: ConflictPlan<'load-again'> = {
 export function OpenMergeBox({
   data,
   reload,
+  askAgain = reload,
 }: {
   data: ChangeRequestPageData;
   reload: () => void;
+  /** load again, asking the server to try work that stopped now; a plain reload when absent */
+  askAgain?: () => void;
 }): ReactElement {
   const toast = useToast();
   const navigate = useNavigate();
@@ -176,7 +179,7 @@ export function OpenMergeBox({
         />
       ) : null}
       {cannot ? (
-        <MergeCannot refusal={cannot} onAskAgain={reload} />
+        <MergeCannot refusal={cannot} onAskAgain={askAgain} />
       ) : (
         <Condition
           tone={conflicts ? 'warn' : 'ok'}

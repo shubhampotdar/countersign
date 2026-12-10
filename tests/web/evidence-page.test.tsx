@@ -87,6 +87,31 @@ describe('the evidence page', () => {
     expect(screen.getByTestId('evidence-not-recalculated').textContent).toContain("'Rent Roll'!C4");
   });
 
+  it('lists what is also different, and a table among the items', async () => {
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        changes: 2,
+        items: [
+          {
+            kind: 'table',
+            label: 'Sales',
+            change: 'added',
+            before: null,
+            after: 'named Sales; covers A1:C12 on Data',
+            sheet: 'Data',
+          },
+        ],
+        alsoDifferent: ['column widths on Sales'],
+      },
+    });
+    expect((await screen.findByTestId('evidence-items')).textContent).toContain('Table');
+    expect(screen.getByTestId('evidence-also-different').textContent).toContain(
+      'column widths on Sales',
+    );
+  });
+
   it('names each conflict’s kind, and an item by its label rather than its key', async () => {
     const decidedBy = { id: 'priya', name: 'Priya Shah', title: 'Analyst' };
     openEvidence(DEMO_INSTANCE, {

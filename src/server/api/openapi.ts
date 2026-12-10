@@ -180,6 +180,25 @@ const IDEMPOTENCY_PARAMETER: Json = {
   },
 };
 
+/** On every request, optionally: who the client shows (docs/api.md, "Who a tab acts as"). */
+const ACTING_AS_PARAMETER: Json = {
+  name: contract.ACTING_AS_HEADER,
+  in: 'header',
+  required: false,
+  description: `The id of the person the client shows, as a browser tab sends it. When someone else is signed in (another tab signed out and someone else in), the request is refused before anything else with 409 \`signed_in_as_another\`, and nothing is done. Signed in as nobody, it changes nothing: the answer is the signed-out one. An API token is held to its owner the same way. Leave it out to act as whoever is signed in.`,
+  schema: { type: 'string' },
+};
+
+/** On every answer to a signed-in request: who it was for. */
+const USER_RESPONSE_HEADER: Json = {
+  description:
+    'The id of the person this answer was for; absent when nobody is signed in. A sign-in answer names the new person, a sign-out answer nobody.',
+  schema: { type: 'string' },
+};
+const headers = {
+  [contract.USER_HEADER]: { $ref: `#/components/headers/${contract.USER_HEADER}` },
+};
+
 export function openApiDocument(version: string): OpenApiDocument {
   const paths: Record<string, Record<string, unknown>> = {};
   for (const { name, endpoint } of contractEndpoints()) {
@@ -194,11 +213,13 @@ export function openApiDocument(version: string): OpenApiDocument {
         ...parameters(endpoint.params, 'path'),
         ...parameters(endpoint.query, 'query'),
         ...(endpoint.idempotent ? [IDEMPOTENCY_PARAMETER] : []),
+        { $ref: `#/components/parameters/${contract.ACTING_AS_HEADER}` },
       ],
       ...(body ? { requestBody: body } : {}),
       responses: {
         200: {
           description: 'Done',
+          headers,
           content:
             endpoint.response === 'file'
               ? { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } }
@@ -206,6 +227,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         },
         default: {
           description: 'Refused, with the reason in plain words and a code',
+          headers,
           content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorBody' } } },
         },
       },
@@ -228,6 +250,8 @@ export function openApiDocument(version: string): OpenApiDocument {
         session: { type: 'apiKey', in: 'cookie', name: sessionCookieName(false) },
         token: { type: 'http', scheme: 'bearer' },
       },
+      parameters: { [contract.ACTING_AS_HEADER]: ACTING_AS_PARAMETER },
+      headers: { [contract.USER_HEADER]: USER_RESPONSE_HEADER },
       schemas: {
         ErrorBody: jsonSchema(contract.ErrorBody, 'output'),
         ...Object.fromEntries(Object.entries(shared).toSorted(([a], [b]) => a.localeCompare(b))),

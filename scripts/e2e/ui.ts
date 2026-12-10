@@ -171,11 +171,15 @@ export class Ui {
     );
   }
 
-  /** Scrolls so the kind filter is at the top of a screenshot, with a little room above it. */
+  /**
+   * Scrolls so the kind filter is at the top of a screenshot, just below the sticky top bar (which
+   * would otherwise cover it, and take the clicks meant for it), with a little room above it.
+   */
   async scrollToFilter(): Promise<void> {
     await this.page.evaluate(() => {
       document.querySelector('[data-testid="kind-filter"]')?.scrollIntoView({ block: 'start' });
-      window.scrollBy(0, -12);
+      const bar = document.querySelector('.topbar')?.getBoundingClientRect().height ?? 0;
+      window.scrollBy(0, -(bar + 12));
     });
   }
 }

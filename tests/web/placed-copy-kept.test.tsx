@@ -18,6 +18,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import filePage from './fixtures/files-1.json';
 import { ADA, INSTANCE, PRIYA } from './instances';
 import { PLACED } from './placed';
+import { freshTab } from './storage-modes';
 
 const FILE = filePage.file.id;
 const NOTE = 'Lender’s comments, received 9 Dec';
@@ -25,7 +26,7 @@ const COPY = 'Model - lender.xlsx';
 const MINUTE_MS = 60_000;
 
 beforeEach(() => {
-  sessionStorage.clear();
+  freshTab();
   keepFor(PRIYA.id);
 });
 afterEach(() => {

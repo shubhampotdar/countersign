@@ -1,0 +1,304 @@
+/**
+ * The number of changes the API gives is the engine's, the number of entries
+ * its comparison lists (review 9, item 6). The web reviewer saw "Changes 0 /
+ * No changes" beside a grid showing an inserted column: the server counted
+ * changes itself, from fields of its own choosing, and missed tables, sheets
+ * added or renamed, and what the comparison names as "also different".
+ *
+ * Guard: for real pairs (a table grown, a sheet renamed or added, an empty
+ * column inserted, a width changed, a document only reformatted), the count
+ * on the draft, the change request, the list of requests, the file's versions
+ * and the evidence pack equals what the whole comparison lists, counted here
+ * apart from the engine; and it is 0 only when the comparison lists nothing.
+ */
+import { readFileSync } from 'node:fs';
+import JSZip from 'jszip';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { DocDiff, WorkbookDiff } from '../../src/engine';
+import { makeXlsx, must } from '../helpers';
+import {
+  addPeople,
+  ApiClient,
+  openTestServices,
+  startTestServer,
+  type TestServer,
+  type TestServices,
+} from './harness';
+
+let services: TestServices;
+let server: TestServer;
+let ana: ApiClient;
+let workspaceId: number;
+
+beforeAll(async () => {
+  services = openTestServices();
+  server = await startTestServer(services);
+  services.db.users.insertAccount({
+    id: 'ana',
+    name: 'Ana Owner',
+    title: '',
+    team: '',
+    initials: 'A',
+    color: '#000',
+    email: 'ana@example.com',
+    role: 'member',
+    passwordHash: await services.identity.passwords.hash('a long password'),
+  });
+  addPeople(services, [['vp', 'Vera', 'VP']]);
+  ana = new ApiClient(server);
+  await ana.call('POST', '/auth/sign-in', {
+    json: { email: 'ana@example.com', password: 'a long password' },
+  });
+  workspaceId = services.wf.createWorkspace('Counted', '', {
+    members: { ana: 'owner', vp: 'owner' },
+  }).id;
+});
+
+afterAll(async () => {
+  await server.close();
+  await services.close();
+});
+
+/** A package with parts rewritten, each edit required to change its part. */
+async function edited(
+  file: Buffer,
+  edits: Record<string, (xml: string) => string>,
+): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(file);
+  for (const [part, edit] of Object.entries(edits)) {
+    const xml = await zip.file(part)?.async('string');
+    if (xml === undefined) throw new Error(`no ${part}`);
+    const changed = edit(xml);
+    if (changed === xml) throw new Error(`the edit to ${part} changed nothing`);
+    zip.file(part, changed);
+  }
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+/** The same package, its parts written again: other bytes, the same content. */
+async function rezipped(file: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(file);
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
+const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+/** A document whose body holds `body`. */
+function doc(body: string): Promise<Buffer> {
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+  );
+  zip.file(
+    '_rels/.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+  );
+  zip.file(
+    'word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="${WORD}"><w:body>${body}</w:body></w:document>`,
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+const para = (text: string, runProps = ''): string =>
+  `<w:p><w:r>${runProps ? `<w:rPr>${runProps}</w:rPr>` : ''}<w:t>${text}</w:t></w:r></w:p>`;
+
+/** Lists the engine's lists hold besides sheets and blocks: every array but these. */
+const NOT_ITEMS = new Set(['sheets', 'blocks', 'notices', 'notRecalculated', 'alsoDifferent']);
+
+/** Every entry a comparison lists, counted here from the lists alone. */
+function listed(diff: WorkbookDiff | DocDiff): number {
+  let n = diff.alsoDifferent?.length ?? 0;
+  for (const [key, value] of Object.entries(diff))
+    if (!NOT_ITEMS.has(key) && Array.isArray(value)) n += value.length;
+  if ('sheets' in diff) {
+    for (const sheet of diff.sheets) {
+      if (sheet.status === 'added' || sheet.status === 'removed' || sheet.status === 'renamed') n++;
+      // recalculated values too: the summary names them ("3 recalculated")
+      n += sheet.changes.length;
+      n += sheet.structural.length;
+    }
+    return n;
+  }
+  // a move is one change, listed at its new place
+  return (
+    n + diff.blocks.filter((b) => b.status !== 'same' && !(b.move && b.status === 'deleted')).length
+  );
+}
+
+interface Pair {
+  name: string;
+  kind: 'xlsx' | 'docx';
+  base: () => Promise<Buffer>;
+  head: (base: Buffer) => Promise<Buffer>;
+  /** what the comparison must at least list, so the pair is the case it names */
+  expect: (diff: WorkbookDiff & DocDiff) => void;
+}
+
+const FIXTURES = 'tests/web/fixtures/self-check-fails';
+
+const PAIRS: Pair[] = [
+  {
+    name: 'an empty column inserted before a table (the review’s case)',
+    kind: 'xlsx',
+    base: async () => readFileSync(`${FIXTURES}/1-starting-point.xlsx`),
+    head: async () => readFileSync(`${FIXTURES}/3-draft-column-inserted.xlsx`),
+    expect: (d) => expect(d.counts.colsInserted).toBe(1),
+  },
+  {
+    name: 'a table grown by a column',
+    kind: 'xlsx',
+    base: async () => readFileSync(`${FIXTURES}/1-starting-point.xlsx`),
+    head: (base) =>
+      edited(base, {
+        'xl/tables/table1.xml': (xml) =>
+          xml
+            .replace('ref="A1:B5"', 'ref="A1:C5"')
+            .replace('<autoFilter ref="A1:B4"/>', '<autoFilter ref="A1:C4"/>')
+            .replace('<tableColumns count="2">', '<tableColumns count="3">')
+            .replace('</tableColumns>', '<tableColumn id="3" name="Tax"/></tableColumns>'),
+        'xl/worksheets/sheet1.xml': (xml) =>
+          xml.replace('<c r="E1"', '<c r="C1" t="inlineStr"><is><t>Tax</t></is></c><c r="E1"'),
+      }),
+    expect: (d) => expect(d.tables?.length).toBe(1),
+  },
+  {
+    name: 'a sheet renamed',
+    kind: 'xlsx',
+    base: () => makeXlsx({ Data: [[1, 2]] }),
+    head: (base) =>
+      edited(base, { 'xl/workbook.xml': (xml) => xml.replace('name="Data"', 'name="Figures"') }),
+    expect: (d) => expect(d.counts.sheetsRenamed).toBe(1),
+  },
+  {
+    name: 'a sheet added',
+    kind: 'xlsx',
+    base: () => makeXlsx({ Data: [[1, 2]] }),
+    head: () => makeXlsx({ Data: [[1, 2]], More: [[3]] }),
+    expect: (d) => expect(d.counts.sheetsAdded).toBe(1),
+  },
+  {
+    name: 'a column width changed',
+    kind: 'xlsx',
+    base: () => makeXlsx({ Data: [[1, 2]] }),
+    head: (base) =>
+      edited(base, {
+        'xl/worksheets/sheet1.xml': (xml) =>
+          xml.replace(
+            '<sheetData',
+            '<cols><col min="1" max="1" width="30" customWidth="1"/></cols><sheetData',
+          ),
+      }),
+    expect: (d) => expect(d.alsoDifferent?.length).toBeGreaterThan(0),
+  },
+  {
+    name: 'a value typed',
+    kind: 'xlsx',
+    base: () => makeXlsx({ Data: [[1, 2]] }),
+    head: () => makeXlsx({ Data: [[1, 3]] }),
+    expect: (d) => expect(d.counts.input).toBe(1),
+  },
+  {
+    name: 'a value typed that formulas follow (recalculated values count)',
+    kind: 'xlsx',
+    base: () => makeXlsx({ Data: [[1, '=A1*2', '=B1+1']] }),
+    head: () => makeXlsx({ Data: [[5, '=A1*2', '=B1+1']] }),
+    expect: (d) => expect(d.counts.recalc).toBe(2),
+  },
+  {
+    name: 'a workbook written again, nothing changed',
+    kind: 'xlsx',
+    base: () => makeXlsx({ Data: [[1, 2]] }),
+    head: (base) => rezipped(base),
+    expect: (d) => expect(d.summary).toBe('No changes'),
+  },
+  {
+    name: 'a document with only formatting changed',
+    kind: 'docx',
+    base: () => doc(para('Hello') + para('World')),
+    head: () => doc(para('Hello', '<w:b/>') + para('World')),
+    expect: (d) =>
+      expect(d.blocks.some((b) => b.status !== 'same') || !!d.alsoDifferent).toBe(true),
+  },
+  {
+    name: 'an empty paragraph added',
+    kind: 'docx',
+    base: () => doc(para('Hello') + para('World')),
+    head: () => doc(`${para('Hello')}<w:p/>${para('World')}`),
+    expect: (d) => expect(d.counts.inserted).toBe(1),
+  },
+  {
+    name: 'a document written again, nothing changed',
+    kind: 'docx',
+    base: () => doc(para('Hello') + para('World')),
+    head: (base) => rezipped(base),
+    expect: (d) => expect(d.summary).toBe('No changes'),
+  },
+];
+
+/** The `changes` of counts an answer gives. */
+function changesOf(counts: unknown, where: string): number {
+  const n = (counts as { changes?: unknown } | null)?.changes;
+  if (typeof n !== 'number')
+    throw new Error(`${where}: no number of changes in ${JSON.stringify(counts)}`);
+  return n;
+}
+
+/** What these answers hold that is looked at here. */
+interface Answer {
+  counts?: unknown;
+  items?: Array<{ id?: number; diff?: { counts: unknown }; changes?: { counts: unknown } | null }>;
+  whatChanged?: { changes?: number; alsoDifferent?: string[]; items: unknown[] };
+}
+
+async function get(url: string): Promise<Answer> {
+  const reply = await ana.call('GET', url);
+  expect(reply.status, `${url}: ${JSON.stringify(reply.json)}`).toBe(200);
+  return reply.json as Answer;
+}
+
+describe('the number of changes is what the comparison lists', () => {
+  it.each(PAIRS)('$name', async (pair) => {
+    const { wf } = services;
+    const base = await pair.base();
+    const file = await wf.addFile(workspaceId, `${pair.name}.${pair.kind}`, base, 'ana');
+    const draft = wf.startDraft(file.id, pair.name, 'ana');
+    await wf.addDraftVersion(draft.id, await pair.head(base), 'head', 'ana', 'upload');
+    const { baseVersionId, headVersionId } = wf.draft(draft.id);
+
+    // the whole comparison, as the API gives it
+    const diff = (await get(
+      `/versions/${baseVersionId}/compare/${headVersionId}`,
+    )) as WorkbookDiff & DocDiff;
+    pair.expect(diff);
+    const want = listed(diff);
+    expect(want === 0, `“${diff.summary}”`).toBe(diff.summary === 'No changes');
+
+    // the draft, then the change request's page
+    expect(changesOf((await get(`/drafts/${draft.id}`)).counts, 'draft')).toBe(want);
+    const cr = await wf.openChangeRequest(draft.id, pair.name, '', ['vp'], 'ana');
+    expect(changesOf((await get(`/change-requests/${cr.id}`)).counts, 'page')).toBe(want);
+
+    // the list of requests (stored after the first comparison; a list never waits)
+    const list = await get(`/workspaces/${workspaceId}/change-requests?limit=100`);
+    const row = list.items?.find((r) => r.id === cr.id);
+    expect(changesOf(row?.diff?.counts, 'list')).toBe(want);
+
+    // merged (Main had not moved: the merged file is the draft's, byte for byte)
+    wf.review(cr.id, 'approved', '', 'vp', headVersionId);
+    await wf.merge(cr.id, {}, 'vp');
+    // Main's versions, each against the one before
+    const versions = await get(`/files/${file.id}/versions`);
+    const newest = versions.items?.[0];
+    expect(changesOf(newest?.changes?.counts, 'versions')).toBe(want);
+
+    // the evidence pack: what it says changed, counted the same, and listed whole
+    const pack = must((await get(`/change-requests/${cr.id}/evidence`)).whatChanged, 'pack');
+    expect(pack.changes, 'evidence').toBe(want);
+    expect(pack.alsoDifferent ?? [], 'evidence: also different').toEqual(diff.alsoDifferent ?? []);
+    const items = Object.entries(diff)
+      .filter(([key, value]) => !NOT_ITEMS.has(key) && Array.isArray(value))
+      .reduce((n, [, value]) => n + (value as unknown[]).length, 0);
+    expect(pack.items.length, 'evidence items').toBe(items);
+  });
+});

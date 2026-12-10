@@ -5,8 +5,10 @@
  * someone else typed; signing out forgets that person's things; a session that ended (not a
  * sign-out) keeps them, for that same person only, when they sign in again.
  *
- * Kept in this tab's session storage, which goes when the tab closes; in a page's memory when the
- * browser has storage turned off.
+ * One store: this page's memory, always written and always read first, and a copy in this tab's
+ * session storage, which survives a reload and goes when the tab closes. When the browser refuses
+ * storage (full, turned off, throwing on any access), the app works as before inside the page, and
+ * the places where people type say once that a reload will lose their text (`useKeptFailing`).
  */
 
 /** Every kind of thing kept, and how its key is made: the one list of what the app keeps. */
@@ -34,11 +36,18 @@ export type KeptKind = keyof typeof KEPT;
 
 const PREFIX = 'kept:';
 
-/** Where things are kept when the browser has session storage turned off: this page only. */
-const fallback = new Map<string, string>();
+/**
+ * This page's copy of everything kept: the store read first. '' marks something forgotten, so a
+ * copy storage could not remove is not read back.
+ */
+const memory = new Map<string, string>();
 
 /** The person things are kept for now; nobody before anyone is known. */
 let owner: string | null = null;
+
+/** Storage refused a write: what is typed now lives in this page only. */
+let failing = false;
+const listeners = new Set<() => void>();
 
 /** Called as a person's pages start: what is read and written from now on is theirs. */
 export function keepFor(person: string | null): void {
@@ -47,39 +56,83 @@ export function keepFor(person: string | null): void {
 
 const stored = (person: string, key: string): string => `${PREFIX}${person}:${key}`;
 
+function storageFailed(): void {
+  if (failing) return;
+  failing = true;
+  for (const listener of listeners) listener();
+}
+
+/** The copy that survives a reload, or null when the browser will not give it. */
+function fromStorage(at: string): string | null {
+  try {
+    return sessionStorage.getItem(at);
+  } catch {
+    return null;
+  }
+}
+
+function toStorage(at: string, text: string): void {
+  try {
+    if (text) sessionStorage.setItem(at, text);
+    else sessionStorage.removeItem(at);
+  } catch {
+    storageFailed();
+  }
+}
+
 /** What is kept under `key` for the person using the app now; '' when nothing (or nobody). */
 export function readKept(key: string): string {
   if (owner === null) return '';
   const at = stored(owner, key);
-  try {
-    return sessionStorage.getItem(at) ?? '';
-  } catch {
-    return fallback.get(at) ?? '';
-  }
+  const held = memory.get(at);
+  if (held !== undefined) return held;
+  // first read since the page loaded: the copy that survived the reload, if any
+  const survived = fromStorage(at) ?? '';
+  memory.set(at, survived);
+  return survived;
 }
 
 /** Keeps `text` under `key` for the person using the app now; '' forgets it. */
 export function writeKept(key: string, text: string): void {
   if (owner === null) return;
   const at = stored(owner, key);
-  try {
-    if (text) sessionStorage.setItem(at, text);
-    else sessionStorage.removeItem(at);
-  } catch {
-    if (text) fallback.set(at, text);
-    else fallback.delete(at);
-  }
+  memory.set(at, text);
+  toStorage(at, text);
 }
 
 /** Forgets everything kept for `person`: they signed out. */
 export function forgetKept(person: string): void {
   const mine = `${PREFIX}${person}:`;
-  // a Map may lose entries while it is walked: each is visited once
-  for (const at of fallback.keys()) if (at.startsWith(mine)) fallback.delete(at);
+  for (const at of memory.keys()) if (at.startsWith(mine)) memory.set(at, '');
   try {
     const keys = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i));
-    for (const at of keys) if (at?.startsWith(mine)) sessionStorage.removeItem(at);
+    for (const at of keys) {
+      if (!at?.startsWith(mine)) continue;
+      // forgotten here even if storage will not let it go
+      memory.set(at, '');
+      sessionStorage.removeItem(at);
+    }
   } catch {
-    // storage turned off: the page's memory above was all there was
+    storageFailed();
   }
+}
+
+/** Whether storage has refused what was typed: a reload would lose it. */
+export function keptFailing(): boolean {
+  return failing;
+}
+
+/** Tells `listener` once storage refuses; the returned function stops telling it. */
+export function onKeptFailing(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/**
+ * The page loaded again, for tests that reload without a browser: this page's memory goes, and
+ * what storage kept is what is read from now on.
+ */
+export function pageLoadedAgain(): void {
+  memory.clear();
+  failing = false;
 }

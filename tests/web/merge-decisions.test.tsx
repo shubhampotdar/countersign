@@ -96,7 +96,7 @@ describe('deciding conflicts on the merge page', () => {
   it('shows a refused decision on its own conflict, until another is chosen', async () => {
     openMerge(
       failing(400, 'That decision is not one of the choices.', {
-        code: 'invalid',
+        code: 'invalid_request',
         fields: [{ path: `resolutions.${ROWS.id}`, message: 'Pick Main’s rows or the draft’s.' }],
       }),
     );

@@ -12,6 +12,8 @@ import { webhookTurns } from './009-webhook-turns';
 import { oneOpenRequest } from './010-one-open-request';
 import { whatWasShown } from './011-what-was-shown';
 import { claimsNameTheirStart } from './012-claims-name-their-start';
+import { oneServer } from './013-one-server';
+import { answersNameTheirWorkspace } from './014-answers-name-their-workspace';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -26,4 +28,6 @@ export const MIGRATIONS: readonly Migration[] = [
   oneOpenRequest,
   whatWasShown,
   claimsNameTheirStart,
+  oneServer,
+  answersNameTheirWorkspace,
 ];

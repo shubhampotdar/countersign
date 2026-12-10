@@ -245,7 +245,7 @@ export type Refusal = z.infer<typeof Refusal>;
  * What changed between two versions, as stored for lists (counts are null
  * when nothing did, or when `refusal` says they could not be compared). `counts.items` is how many other items changed: defined
  * names, notes, validation and formatting rules, sheet order and visibility,
- * headers, footers and notes; `counts.changes` is every change, items included.
+ * headers, footers and notes; `counts.changes` is the engine's count of every entry its comparison lists.
  */
 export const DiffSummary = z.object({
   kind: FileKind,

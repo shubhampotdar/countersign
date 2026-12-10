@@ -284,7 +284,18 @@ it('lets go of every claim the last run left, when the server starts', () => {
   const now = Date.now();
   earlier.begin('ana', 'left-running-by-the-last-run', 'h', now, now + 3.6e6);
   earlier.begin('ana', 'kept-answer-of-the-last-run', 'h', now, now + 3.6e6);
-  earlier.finish('ana', 'kept-answer-of-the-last-run', 200, '{}');
+  earlier.finish(
+    {
+      userId: 'ana',
+      key: 'kept-answer-of-the-last-run',
+      hash: 'h',
+      now,
+      expiresAt: now + 3.6e6,
+      workspaceId,
+    },
+    200,
+    '{}',
+  );
   expect(s.db.idempotency.releaseAbandoned()).toBe(1);
   // a kept answer went with its write: it stays
   expect(s.db.idempotency.begin('ana', 'kept-answer-of-the-last-run', 'h', now, now + 1)).toEqual({
@@ -323,7 +334,39 @@ describe('asking what became of a key', () => {
     const { draftId } = await draft();
     const k = key();
     const saved = await save('ana', draftId, k);
-    expect(await outcome('ana', k)).toEqual({ state: 'done', status: 200, body: saved.json });
+    expect(await outcome('ana', k)).toEqual({
+      state: 'done',
+      status: 200,
+      body: saved.json,
+      canOpen: true,
+    });
+  });
+
+  it('gives the kept answer only while the asker may still open what it names', async () => {
+    const { draftId } = await draft();
+    const k = key();
+    const saved = await save('ana', draftId, k);
+    expect(saved.status).toBe(200);
+    s.db.members.remove(workspaceId, 'ana');
+    try {
+      // the write happened, and that is all that is said: not none, which would invite a resend
+      expect(await outcome('ana', k)).toEqual({
+        state: 'done',
+        status: 200,
+        body: null,
+        canOpen: false,
+      });
+      // asked again with the key, the route refuses as it does anyone outside the workspace
+      expect((await save('ana', draftId, k)).status).toBe(404);
+    } finally {
+      s.db.members.put(workspaceId, 'ana', 'owner');
+    }
+    expect(await outcome('ana', k)).toEqual({
+      state: 'done',
+      status: 200,
+      body: saved.json,
+      canOpen: true,
+    });
   });
 
   it('says running while the first request is being worked on', async () => {
@@ -345,6 +388,40 @@ describe('asking what became of a key', () => {
     release();
     expect((await first).status).toBe(200);
     expect((await outcome('ana', k)).state).toBe('done');
+  });
+
+  it('keeps the answer of a write whose claim was let go while it ran', async () => {
+    const { draftId } = await draft();
+    const k = key();
+    const at = head(draftId);
+    const run = s.engine.run.bind(s.engine);
+    const { held, release } = new Gate();
+    let started = false;
+    vi.spyOn(s.engine, 'run').mockImplementation((async (name: string, args: unknown) => {
+      if (name === 'editCells') {
+        started = true;
+        await held;
+      }
+      return run(name as never, args as never);
+    }) as typeof s.engine.run);
+    const first = save('ana', draftId, k, '5', at);
+    await vi.waitFor(() => expect(started).toBe(true));
+    // what a second server on the same folder did at its start (now refused: serve.ts)
+    asAnotherStart().releaseAbandoned();
+    release();
+    const saved = await first;
+    expect(saved.status).toBe(200);
+    expect(await outcome('ana', k)).toEqual({
+      state: 'done',
+      status: 200,
+      body: saved.json,
+      canOpen: true,
+    });
+    const again = await save('ana', draftId, k, '5', at);
+    expect(again.status).toBe(200);
+    expect(again.headers.get('Idempotent-Replay')).toBe('true');
+    expect(again.json).toEqual(saved.json);
+    expect(versions(draftId)).toBe(1);
   });
 
   it('says none after a refusal and after a failure: nothing was written', async () => {

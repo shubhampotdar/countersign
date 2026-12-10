@@ -11,7 +11,7 @@ import { HttpError } from '../errors';
 import type { DiffSummary } from '../../shared/api/records';
 import type { KindExample } from '../../shared/api/workspaces';
 import type { DiffCountsWithItems } from '../work/tasks/comparing';
-import { attempt, CHANGES_NOT_CHECKED } from './read-refusals';
+import { attempt, CHANGES_NOT_CHECKED, NOT_COMPARED_YET, readRefusal } from './read-refusals';
 import type { WorkflowCore } from './core';
 
 /**
@@ -19,7 +19,8 @@ import type { WorkflowCore } from './core';
  * counting differently, so summaries stored by the old engine are ignored.
  */
 // diff-4: counts carry `items` and `changes`
-const DIFF_SUMMARY_VERSION = 'diff-4';
+// diff-5: `changes` is the engine's count of what its comparison lists (tables, sheets, also different)
+const DIFF_SUMMARY_VERSION = 'diff-5';
 
 /** When picking an example change request for a kind of change: open ones first... */
 const OPEN_EXAMPLE_BONUS = 100;
@@ -62,12 +63,15 @@ export async function compareVersions(
 /**
  * Counts and summary of what changed between two versions; read from the
  * database when known. Lists and pages read it, so a comparison the engine
- * cannot make is said (`refusal`), never thrown.
+ * cannot make is said (`refusal`), never thrown. A list does not wait
+ * (`wait: false`): it says what is stored or already known, and that the
+ * rest is not compared yet.
  */
 export async function diffSummary(
   core: WorkflowCore,
   fromId: number,
   toId: number,
+  options: { wait?: boolean } = {},
 ): Promise<DiffSummary> {
   const { db, records } = core;
   const a = records.version(fromId);
@@ -77,7 +81,19 @@ export async function diffSummary(
   const stored = db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION);
   if (stored)
     return { kind, counts: JSON.parse(stored.counts), summary: stored.summary, refusal: null };
-  const found = await attempt(core.log, 'Comparing for a list', CHANGES_NOT_CHECKED, () =>
+  if (options.wait === false) {
+    const known = core.results.known('diff', { kind, a: modelRef(a), b: modelRef(b) });
+    if (known?.ok)
+      return {
+        kind,
+        counts: { ...known.value.counts },
+        summary: known.value.summary,
+        refusal: null,
+      };
+    const refusal = (known && readRefusal(known.error, CHANGES_NOT_CHECKED)) ?? NOT_COMPARED_YET;
+    return { kind, counts: null, summary: refusal.message, refusal };
+  }
+  const found = await attempt(core.log, 'Comparing the versions', CHANGES_NOT_CHECKED, () =>
     compareVersions(core, fromId, toId),
   );
   if (!found.ok)

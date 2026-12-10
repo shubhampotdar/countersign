@@ -54,6 +54,7 @@ export function changeTitle(block: BlockDiff): string {
   if (block.move) return block.move.edited ? 'Paragraph moved and edited' : 'Paragraph moved';
   if (block.status === 'inserted') return 'Paragraph added';
   if (block.status === 'deleted') return 'Paragraph removed';
+  if (block.formatChanged && !wordingChanged(block)) return 'Formatting changed';
   return 'Wording changed';
 }
 
@@ -61,6 +62,8 @@ export function typeBadge(block: BlockDiff): { tone: string; label: string } {
   if (block.move) return { tone: 'move', label: 'Moved' };
   if (block.status === 'inserted') return { tone: 'ins', label: 'Added' };
   if (block.status === 'deleted') return { tone: 'del', label: 'Removed' };
+  if (block.formatChanged && !wordingChanged(block))
+    return { tone: 'input', label: 'Formatting changed' };
   if (block.status === 'modified') return { tone: 'input', label: 'Wording changed' };
   return { tone: 'none', label: 'Unchanged' };
 }
@@ -70,8 +73,15 @@ export function paragraphTitle(block: BlockDiff): string {
   return `Removed paragraph (was ${(block.oldIndex ?? 0) + 1})`;
 }
 
+/** Whether any of a paragraph's words changed (a paragraph only reformatted has none). */
+function wordingChanged(block: BlockDiff): boolean {
+  return block.segments.some((s) => s.op !== 'eq');
+}
+
 /** The changed words of a paragraph, joined, for a one-line preview. */
 export function changedWords(block: BlockDiff): string {
+  if (block.formatChanged && !wordingChanged(block))
+    return 'Formatting only: the wording is the same';
   return block.segments
     .filter((s) => s.op !== 'eq')
     .map((s) => s.text.trim())
@@ -79,9 +89,12 @@ export function changedWords(block: BlockDiff): string {
     .slice(0, PREVIEW_CHARS);
 }
 
-/** "3 of 12", "12 changes", "no changes". */
-export function navPosText(position: number, total: number): string {
-  if (!total) return 'no changes';
+/**
+ * "3 of 12", "12 changes", "no changes". With nothing to step through but something else listed
+ * (items, what is also different), it is not "no changes".
+ */
+export function navPosText(position: number, total: number, listsMore: boolean): string {
+  if (!total) return listsMore ? 'nothing to step through' : 'no changes';
   if (position < 0) return `${total} changes`;
   return `${position + 1} of ${total}`;
 }

@@ -148,9 +148,12 @@ export function stepIndex(position: number, direction: 1 | -1, total: number): n
   return direction === 1 ? 0 : total - 1;
 }
 
-/** "3 of 12", "12 changes", "no changes". */
-export function navPosText(position: number, total: number): string {
-  if (!total) return 'no changes';
+/**
+ * "3 of 12", "12 changes", "no changes". With nothing to step through but something else listed
+ * (items, what is also different), it is not "no changes".
+ */
+export function navPosText(position: number, total: number, listsMore: boolean): string {
+  if (!total) return listsMore ? 'nothing to step through' : 'no changes';
   if (position < 0) return `${total} changes`;
   return `${position + 1} of ${total}`;
 }

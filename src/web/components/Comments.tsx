@@ -25,6 +25,7 @@ import { KEPT } from '../kept';
 import { focusIfLost } from './focus-landing';
 import { useRefusedHere } from './useRefusedHere';
 import { Avatar, Time } from './ui';
+import { NotKeptNote } from './NotKeptNote';
 
 /** "Cash Flow!F12" or "Paragraph 14" (blocks are counted from 1 for people). */
 function anchorLabel(anchor: Anchor | null): string | null {
@@ -132,6 +133,7 @@ export function ReplyBox({
   return (
     <div className="reply" style={{ flexDirection: 'column', gap: 8 }} ref={box}>
       {refusedHere.banner}
+      {reply ? <NotKeptNote /> : null}
       {multiline ? (
         <MentionBox
           minHeight={56}
@@ -299,6 +301,7 @@ export function NewComment({
   return (
     <div className="col" style={{ gap: 8 }} ref={box}>
       {refusedHere.banner}
+      {body ? <NotKeptNote /> : null}
       <MentionBox
         placeholder={placeholder}
         label="Comment"

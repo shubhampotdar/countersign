@@ -5,6 +5,7 @@
  * every query on it; `Db` gathers them.
  */
 import { IdempotencyKeys } from './tables/idempotency-keys';
+import { ServerLock } from './tables/server-lock';
 import { Connection } from './connection';
 import { migrate } from './migrate';
 import { MIGRATIONS } from './migrations';
@@ -65,6 +66,7 @@ export class Db {
   readonly defaultReviewers: DefaultReviewers;
   readonly placedCopies: PlacedCopies;
   readonly idempotency: IdempotencyKeys;
+  readonly serverLock: ServerLock;
   readonly notifications: Notifications;
   readonly emailOutbox: EmailOutbox;
   readonly webhooks: Webhooks;
@@ -83,6 +85,7 @@ export class Db {
     this.defaultReviewers = new DefaultReviewers(sql);
     this.placedCopies = new PlacedCopies(sql);
     this.idempotency = new IdempotencyKeys(sql);
+    this.serverLock = new ServerLock(sql);
     this.notifications = new Notifications(sql);
     this.emailOutbox = new EmailOutbox(sql);
     this.webhooks = new Webhooks(sql);

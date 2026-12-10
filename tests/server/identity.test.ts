@@ -238,10 +238,15 @@ describe('sessions', () => {
     expect((await browser.call('GET', '/me')).status).toBe(401);
   });
 
-  it('other than this one end when the password changes', async () => {
+  it('other than this one end when the password changes; API tokens are kept', async () => {
     const id = await account('Pat Change', 'pat@example.com', 'first password');
     const phone = await signedIn('pat@example.com', 'first password');
     const laptop = await signedIn('pat@example.com', 'first password');
+    const made = (await ok(laptop, 'POST', '/me/tokens', {
+      name: 'Nightly export',
+      scope: 'read',
+      expiresAt: null,
+    })) as { secret: string };
     const wrong = await laptop.call('POST', '/me/password', {
       json: { currentPassword: 'not it at all', newPassword: 'second password' },
     });
@@ -255,6 +260,9 @@ describe('sessions', () => {
     expect((await phone.call('GET', '/me')).status).toBe(401);
     await ok(laptop, 'GET', '/me');
     expect(services.db.sessions.ofUser(id)).toHaveLength(1);
+    // the tokens were made by the person, and are seen and revoked on the same page
+    const script = new ApiClient(server, { authorization: `Bearer ${made.secret}` });
+    expect((await script.call('GET', '/me')).status).toBe(200);
     await signedIn('pat@example.com', 'second password');
   });
 

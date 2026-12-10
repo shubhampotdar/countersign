@@ -1,5 +1,5 @@
 /** Editing a workbook in the browser: typing into cells, inserting and deleting rows, then saving. */
-import { useEffect, useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Info, Save, Undo2 } from 'lucide-react';
 import type { SheetModel, WorkbookModel } from '../../../engine/browser';
@@ -20,6 +20,7 @@ import { useSaveAttempt } from './save-attempt';
 import { useSession } from '../../session';
 import { EditorHeader } from './EditorHeader';
 import { FormulaBar } from './FormulaBar';
+import { anySince, sheetEditsSince, type SheetEditsNow } from './edits-since';
 import { keepEdits, readKeptEdits } from './kept-edits';
 import {
   cellEdits,
@@ -42,15 +43,32 @@ interface SheetEdits {
   rowEdits: RowEdit[];
 }
 
+/** What a save of the workbook sent, as kept with its attempt; null if it does not read as one. */
+function sheetSent(sent: unknown): SheetEditsNow | null {
+  if (typeof sent !== 'object' || sent === null) return null;
+  const { typed, rowEdits, message } = sent as Partial<SheetEditsNow>;
+  if (typeof typed !== 'object' || typed === null || !Array.isArray(rowEdits)) return null;
+  return { typed, rowEdits, message: typeof message === 'string' ? message : '' };
+}
+
 export function SheetEditor({
   draft,
   version,
   model,
+  onSavedWithMore,
+  onNotMade,
 }: {
   draft: DraftPageData;
   /** the version shown, which the edits are made on */
   version: VersionView;
   model: WorkbookModel;
+  /** a save went through while more was typed: what is left is kept on `made`, to open there */
+  onSavedWithMore: (made: VersionView) => void;
+  /**
+   * the server has nothing under the last save's key: the draft is read again, since a key it has
+   * let go (after a day) is answered so too, and a version the save made would then be newer
+   */
+  onNotMade: () => void;
 }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
@@ -62,13 +80,6 @@ export function SheetEditor({
   });
   const head = useDraftHead(draft, kept?.savingOn ?? version.id);
   const { userId } = useSession();
-  const saved = (): void => {
-    keepEdits(draft.draft.id, null);
-    toast('ok', 'Saved as a new draft version');
-    navigate(`/d/${draft.draft.id}`);
-  };
-  // a save whose answer was lost is asked about, here or after a reload, never guessed
-  const attempt = useSaveAttempt(draft.draft.id, saved);
   const [sheets, setSheets] = useState<SheetModel[]>(() =>
     replayRows(copySheets(model), kept?.edits.rowEdits ?? []),
   );
@@ -103,6 +114,47 @@ export function SheetEditor({
   const editCount =
     Object.values(typed).reduce((n, cells) => n + Object.keys(cells).length, 0) + rowEdits.length;
   const savingOn = head.headVersionId;
+  // the edits as they are now, for a save that finishes after more was typed
+  const latest = useRef({ typed, rowEdits, message, sheets });
+  useEffect(() => {
+    latest.current = { typed, rowEdits, message, sheets };
+  });
+  /**
+   * A save went through. Its own edits (`sent`) are done with, and nothing else: what was typed
+   * since stays, put on the version it made, and the editor opens there saying so. With nothing
+   * typed since, the editor leaves for the draft.
+   */
+  const saved = (sent: unknown, made: VersionView | null): void => {
+    const now = latest.current;
+    const before = sheetSent(sent);
+    const left = before
+      ? sheetEditsSince(before, now, (name, key) =>
+          rawInput(now.sheets.find((s) => s.name === name)?.cells[key]),
+        )
+      : null;
+    if (left && anySince(left)) {
+      // the version it made, or (if the answer did not say) the one shown, with the newer offered
+      const on = made?.id ?? version.id;
+      keepEdits(draft.draft.id, {
+        kind: 'xlsx',
+        openedOn: on,
+        savingOn: on,
+        edits: { typed: left.typed, rowEdits: [...left.rowEdits] },
+        message: left.message,
+      });
+      if (made) onSavedWithMore(made);
+      return;
+    }
+    keepEdits(draft.draft.id, null);
+    toast('ok', 'Saved as a new draft version');
+    navigate(`/d/${draft.draft.id}`);
+  };
+  // a save whose answer was lost is asked about, here or after a reload, never guessed
+  const attempt = useSaveAttempt(draft.draft.id, saved);
+  const notMade = attempt.outcome.state === 'not-made';
+  useEffect(() => {
+    if (notMade) onNotMade();
+  }, [notMade, onNotMade]);
   // every edit is kept at once, so nothing but the person (saving or discarding) loses it
   useEffect(() => {
     keepEdits(
@@ -169,10 +221,11 @@ export function SheetEditor({
     return true;
   };
   const save = (): Promise<boolean> => {
-    const key = attempt.begin(head.headVersionId);
+    const sending: SheetEditsNow = { typed, rowEdits, message };
+    const key = attempt.begin(head.headVersionId, sending);
     return run(
       async () => {
-        await call(editWorkbookDraft, {
+        const made = await call(editWorkbookDraft, {
           params: { id: draft.draft.id },
           onStillWorking,
           idempotencyKey: key,
@@ -184,7 +237,7 @@ export function SheetEditor({
           },
         });
         attempt.end();
-        saved();
+        saved(sending, made);
       },
       (error) => attempt.failed(error) || head.moved(error) || refusedTyping(error),
     );

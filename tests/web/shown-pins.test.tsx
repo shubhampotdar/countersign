@@ -85,6 +85,40 @@ describe('the merge rules', () => {
       dismissStaleApprovals: !SHOWN.dismissStaleApprovals,
     });
   });
+
+  /**
+   * Both changed the same rule, differently: the clash is shown with both values, nothing is
+   * saved until the person chooses, and what is saved is their choice on the newest revision.
+   */
+  it.each([
+    ['yours', 3],
+    ['theirs', 2],
+  ] as const)('a clash on the same rule: keeping %s saves exactly that', async (keep, saved) => {
+    let n = 0;
+    const api = fakeApi({
+      '/bootstrap': bootstrap,
+      [`/people?workspace=${SHOWN.id}&can=review`]: { items: [], nextCursor: null },
+      [SETTINGS]: () => (++n === 1 ? CHANGED() : NEWER),
+    });
+    render(
+      <Shell>
+        <Rules />
+      </Shell>,
+    );
+    fireEvent.change(screen.getByRole('combobox', { name: /Required approvals/ }), {
+      target: { value: '3' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save rules' }));
+    const clash = await screen.findByTestId('rules-clash');
+    expect(clash.textContent).toContain('Required approvals');
+    expect(screen.getByRole('button', { name: 'Save rules' })).toHaveProperty('disabled', true);
+    fireEvent.click(within(clash).getByRole('button', { name: new RegExp(`Keep ${keep}`) }));
+    expect(screen.queryByTestId('rules-clash')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save rules' }));
+    await waitFor(() => expect(n).toBe(2));
+    const second = api.calls.filter((c) => c.path === SETTINGS)[1].body;
+    expect(second).toMatchObject({ settingsRevision: 2, requiredApprovals: saved });
+  });
 });
 
 /** The card as the file page holds it: "changed" loads the list as it is now. */

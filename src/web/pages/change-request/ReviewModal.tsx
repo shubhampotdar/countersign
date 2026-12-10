@@ -13,6 +13,7 @@ import { KEPT } from '../../kept';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
 import { takeLostFocus } from '../../components/focus-landing';
+import { NotKeptNote } from '../../components/NotKeptNote';
 
 export type ReviewState = 'approved' | 'changes_requested';
 
@@ -141,6 +142,7 @@ export function ReviewModal({
           <b>{T.requestChanges}</b> <span className="muted">Blocks merging until addressed.</span>
         </label>
       </div>
+      <NotKeptNote />
       <textarea
         className="textarea"
         placeholder={approving ? 'Optional note' : 'What needs to change?'}

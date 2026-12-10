@@ -24,6 +24,8 @@ import { identity } from './e2e/flows/identity';
 import { itemsAndConflicts } from './e2e/flows/items-and-conflicts';
 import { lostSave } from './e2e/flows/lost-save';
 import { overBudget } from './e2e/flows/over-budget';
+import { twoTabs } from './e2e/flows/two-tabs';
+import { keyboardEditors } from './e2e/flows/keyboard-editors';
 import { selfCheckReal } from './e2e/flows/self-check-real';
 import { stalePages } from './e2e/flows/stale-pages';
 import { kindsOfChange } from './e2e/flows/kinds-of-change';
@@ -67,6 +69,8 @@ const FLOWS = [
   lostSave,
   selfCheckReal,
   overBudget,
+  twoTabs,
+  keyboardEditors,
   tablet,
   reviewRules,
   identity,

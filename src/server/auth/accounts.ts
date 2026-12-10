@@ -158,10 +158,12 @@ export async function signIn(
   const rehashed = passwords.isOutdated(stored) ? await passwords.hash(body.password) : null;
   // one write: the sign-in on the record, the session and its answer (identity.ts)
   return db.immediate(() => {
+    // the password was checked against what was stored then: changed since (a reset, a change
+    // elsewhere), the old one lets nobody in
+    if (db.users.passwordHash(account.id) !== stored)
+      throw new HttpError('unauthenticated', 'The email address or the password is not right.');
     audit(db, account.id, client, { action: 'sign-in', target: accountTarget(db, account.id) });
-    // a password changed while this one was hashed again stays as it was changed
-    if (rehashed && db.users.passwordHash(account.id) === stored)
-      db.users.setPasswordHash(account.id, rehashed);
+    if (rehashed) db.users.setPasswordHash(account.id, rehashed);
     settle(account.id);
     return account.id;
   });
@@ -193,13 +195,20 @@ export async function changePassword(
   notInDemo(core, 'Passwords');
   const { db, passwords, limits } = core;
   limits.password.take(userId);
-  if (!(await passwords.verify(body.currentPassword, db.users.passwordHash(userId))))
+  const stored = db.users.passwordHash(userId);
+  if (!(await passwords.verify(body.currentPassword, stored)))
     throw new HttpError('invalid_request', 'Your current password is not right.', {
       fields: [{ path: 'currentPassword', message: 'is not right' }],
     });
   limits.password.clear(userId);
   const hash = await passwords.hash(body.newPassword);
   db.immediate(() => {
+    // the current password was checked against what was stored then
+    if (db.users.passwordHash(userId) !== stored)
+      throw new HttpError(
+        'conflict',
+        'Your password was changed while this one was being set, so this was not saved. Sign in again with the new password.',
+      );
     db.users.setPasswordHash(userId, hash);
     db.sessions.deleteAllOf(userId, keepSession);
     audit(db, userId, client, { action: 'password-changed', target: accountTarget(db, userId) });

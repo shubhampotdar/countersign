@@ -137,8 +137,8 @@ export async function crSummary(wf: Workflow, cr: ChangeRequestRow): Promise<Cha
       notRun: checks.filter((c) => c.status === 'not-run').length,
     },
     reviewers: db.reviewers.of(cr.id),
-    // what kinds of change it contains (stored after the first diff, so this rarely parses a file)
-    diff: await wf.diffSummary(draft.baseVersionId, draft.headVersionId),
+    // what kinds of change it contains: stored after the first diff; a list never waits for one
+    diff: await wf.diffSummary(draft.baseVersionId, draft.headVersionId, { wait: false }),
   };
 }
 

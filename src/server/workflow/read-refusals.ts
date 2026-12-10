@@ -21,6 +21,15 @@ export const CHANGES_NOT_CHECKED =
 export const OUTPUTS_NOT_CHECKED =
   'The key outputs could not be read. Ask again to read them again.';
 
+/**
+ * Said by a list for a comparison nobody has made yet: a list never waits on
+ * the engine. Opening the request (or the version) compares them.
+ */
+export const NOT_COMPARED_YET: Refusal = {
+  kind: 'not_checked',
+  message: 'Not compared yet. Open it to compare the changes.',
+};
+
 /** Refusals that are the server's, not the asker's: said on a read, never failing it. */
 const SERVER_SIDE = new Set(['too_large', 'unavailable', 'rate_limited']);
 

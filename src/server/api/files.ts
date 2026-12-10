@@ -33,8 +33,8 @@ export function fileRoutes(wf: Workflow): Route[] {
         return {
           ...versionView(v),
           cr: cr && { id: cr.id, number: cr.number, title: cr.title, authorId: cr.authorId },
-          // what this version changed compared with the one before it
-          changes: previous ? await wf.diffSummary(previous.id, v.id) : null,
+          // what this version changed compared with the one before it; a list never waits for it
+          changes: previous ? await wf.diffSummary(previous.id, v.id, { wait: false }) : null,
         };
       },
     );

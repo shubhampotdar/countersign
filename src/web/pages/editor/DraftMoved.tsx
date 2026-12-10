@@ -118,6 +118,20 @@ function OutcomeNotice({
       </div>
     );
   }
+  if (outcome.state === 'out-of-reach') {
+    // known, and nothing more to do here: no link, since the draft can no longer be opened
+    return (
+      <div
+        className="banner info mb"
+        role="alert"
+        data-testid="save-out-of-reach"
+        tabIndex={-1}
+        ref={takeLostFocus}
+      >
+        {outcome.words}
+      </div>
+    );
+  }
   if (outcome.state === 'unknown') {
     return (
       <div
@@ -172,8 +186,11 @@ export function DraftMoved({
   // while the server is asked about the last save, its answer settles what to say
   if (!newer || outcome.state === 'checking') return notice;
   const mine = newer.authorId === me;
-  // their own newer version, and their last save's outcome not known: it may hold these edits
-  const compareFirst = mine && outcome.state === 'unknown';
+  // their own newer version, and their last save's outcome not known, or "nothing under its key"
+  // (as the server also says of a key it has let go): it may hold these edits
+  const compareFirst = mine && (outcome.state === 'unknown' || outcome.state === 'not-made');
+  // "nothing was saved" is not said beside a version of theirs that may hold the save
+  const said = compareFirst && outcome.state === 'not-made' ? null : notice;
   const see = (
     <a
       className={`btn sm${compareFirst ? ' primary' : ''}`}
@@ -197,7 +214,7 @@ export function DraftMoved({
   );
   return (
     <>
-      {notice}
+      {said}
       <div
         className="banner warn mb"
         role="alert"

@@ -33,6 +33,7 @@ export function DocToolbar({
   counts,
   position,
   stepCount,
+  listsMore,
   onStep,
   onlyChanges,
   onOnlyChanges,
@@ -42,6 +43,8 @@ export function DocToolbar({
   counts: DocDiff['counts'];
   position: number;
   stepCount: number;
+  /** whether the diff lists anything not stepped through: then none to step is not "no changes" */
+  listsMore: boolean;
   onStep: (direction: 1 | -1) => void;
   onlyChanges: boolean;
   onOnlyChanges: (only: boolean) => void;
@@ -64,7 +67,7 @@ export function DocToolbar({
           <ChevronLeft size={14} /> Previous
         </button>
         <span className="small muted nav-pos" data-testid="doc-nav-pos">
-          {navPosText(position, stepCount)}
+          {navPosText(position, stepCount, listsMore)}
         </span>
         <button
           type="button"

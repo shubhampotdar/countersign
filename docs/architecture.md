@@ -247,8 +247,15 @@ decided there:
   transaction as the write. The workflow's last write calls `settle` with what it wrote
   ([`request-context.ts`](../src/server/work/request-context.ts)), and the route's `onCommit` turns
   that into the answer, its success on the audit log and, under an `Idempotency-Key`, the answer
-  kept for a retry. So there is never a write without its audit entry or its kept answer, and never
-  a kept answer without its write.
+  kept for a retry, written whether or not the key's claim is still there. So there is never a write
+  without its audit entry or its kept answer, and never a kept answer without its write.
+- A route that waits (a password hashed, the engine working, a file stored) and then writes checks
+  again, inside that write, whatever it read before the wait and relies on: `settle` checks the
+  session or token it came with and the person's role, and each workflow checks its own (the
+  password a sign-in was checked against, a reset link or invitation, a draft's newest version, a
+  webhook as shown, the request's state). What changed refuses the write, and nothing of it is
+  kept. [`waits.test.ts`](../tests/server/waits.test.ts) holds each such route at its last wait
+  while each of those things changes; a route that waits with no row there fails it.
 - Nothing after the commit can change the answer. What follows (the checks of a new version, key
   outputs moved to a merged version, an upload's staging file let go) runs through `afterCommit`:
   outside the request, so it is not cancelled with it, and logged rather than thrown when it fails.

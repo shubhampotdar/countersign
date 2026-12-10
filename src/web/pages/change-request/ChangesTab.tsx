@@ -46,6 +46,7 @@ export function ChangesTab({
     data: diff,
     error,
     reload: reloadDiff,
+    askAgain,
   } = useApi(getChangeRequestDiff, { params: { id: crId } });
   const focus = useMemo(() => focusFromParams(params), [params]);
   const threads = useRest(
@@ -75,7 +76,23 @@ export function ChangesTab({
     // the two versions could not be compared: what stopped it, in place of the comparison
     return (
       <output className="banner warn" data-testid="changes-refused">
-        <div>{diff.refusal.message} Comments on the request are on its Conversation tab.</div>
+        <div>
+          {diff.refusal.message} Comments on the request are on its Conversation tab.
+          {/* work that stopped may finish if asked again; the others would be refused the same */}
+          {diff.refusal.kind === 'not_checked' ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="btn sm"
+                onClick={askAgain}
+                data-testid="changes-ask-again"
+              >
+                Ask again
+              </button>
+            </>
+          ) : null}
+        </div>
       </output>
     );
   }

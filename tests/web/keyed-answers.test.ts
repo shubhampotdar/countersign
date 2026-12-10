@@ -1,0 +1,212 @@
+/**
+ * For a write sent with an idempotency key, the only answers are the server's own: a success
+ * with a readable body, or a refusal (4xx) in the API's error shape. Anything else (no answer, no
+ * answer in time, any 5xx, a body that is not the API's, a body cut off) cannot tell whether the
+ * write was made, so the server is asked what became of the key, and the write is never sent
+ * again. Every keyed write of the contract, each such answer, with the write made and not made.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as changeRequests from '../../src/shared/api/change-requests';
+import * as drafts from '../../src/shared/api/drafts';
+import * as files from '../../src/shared/api/files';
+import * as workspaces from '../../src/shared/api/workspaces';
+import type { EndpointSpec } from '../../src/shared/api';
+import {
+  type ApiError,
+  REFUSED_OUT_OF_REACH,
+  request,
+  SAVED_OUT_OF_REACH,
+  WRITE_TIME_LIMIT_MS,
+} from '../../src/web/api/client';
+
+const KEY = 'attempt-0001-of-the-test';
+const MADE = { id: 77, saved: true };
+
+/** Every endpoint of the contract that is sent with a key. */
+const KEYED = Object.entries({ ...changeRequests, ...drafts, ...files, ...workspaces })
+  .filter(([, value]) => (value as Partial<EndpointSpec>)?.idempotent === true)
+  .map(([name, value]) => ({ name, path: (value as EndpointSpec).path.replace(/:id/g, '5') }));
+
+const apiShaped = (status: number): Response =>
+  Response.json({ error: 'Something broke.', code: 'internal', requestId: 'req-1' }, { status });
+const cutOff = (): Response =>
+  new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"id": 7'));
+        controller.error(new TypeError('network error'));
+      },
+    }),
+    { status: 201, headers: { 'content-type': 'application/json' } },
+  );
+
+/** The answers that cannot tell, as the browser would get them; null for none in time. */
+const CANNOT_TELL: Record<string, () => Promise<Response> | null> = {
+  'no answer': () => Promise.reject(new TypeError('Failed to fetch')),
+  'no answer in time': () => null,
+  '500 in the API shape': () => Promise.resolve(apiShaped(500)),
+  '502 from a proxy': () =>
+    Promise.resolve(new Response('<html>Bad gateway</html>', { status: 502 })),
+  '503 with no body': () => Promise.resolve(new Response('', { status: 503 })),
+  '4xx that is not the API shape': () =>
+    Promise.resolve(new Response('<html>Too large</html>', { status: 413 })),
+  'a success whose body is not JSON': () =>
+    Promise.resolve(new Response('<html>ok</html>', { status: 201 })),
+  'a success whose body is cut off': () => Promise.resolve(cutOff()),
+};
+
+interface Seen {
+  writes: number;
+  asks: number;
+}
+
+function serve(path: string, answer: () => Promise<Response> | null, made: boolean): Seen {
+  const seen: Seen = { writes: 0, asks: 0 };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: string, init?: RequestInit) => {
+      const at = input.replace(/^\/api/, '');
+      if (at === `/idempotency/${KEY}`) {
+        seen.asks += 1;
+        return Promise.resolve(
+          Response.json(
+            made ? { state: 'done', status: 201, body: MADE, canOpen: true } : { state: 'none' },
+          ),
+        );
+      }
+      if (at === path && init?.method === 'POST') {
+        seen.writes += 1;
+        // no answer in time: one that never comes, until the request gives up on it
+        return (
+          answer() ??
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () =>
+              reject(new DOMException('', 'AbortError')),
+            );
+          })
+        );
+      }
+      return Promise.resolve(apiShaped(404));
+    }),
+  );
+  return seen;
+}
+
+async function settle<T>(pending: Promise<T>): Promise<{ value?: T; error?: ApiError }> {
+  const outcome = pending.then(
+    (value) => ({ value }),
+    (error: ApiError) => ({ error }),
+  );
+  await vi.advanceTimersByTimeAsync(4 * WRITE_TIME_LIMIT_MS);
+  return outcome;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('covers every keyed write the contract has', () => {
+  expect(KEYED.map((k) => k.name).toSorted()).toEqual([
+    'addFile',
+    'draftFromCopy',
+    'editDocumentDraft',
+    'editWorkbookDraft',
+    'merge',
+    'uploadDraftVersion',
+  ]);
+});
+
+describe.each(KEYED)('$name', ({ path }) => {
+  const send = (): Promise<unknown> =>
+    request(path, { method: 'POST', body: {}, idempotencyKey: KEY });
+
+  describe.each(Object.entries(CANNOT_TELL))('answered with %s', (_name, answer) => {
+    it('asks the server; made, its answer is the write’s, sent once', async () => {
+      const seen = serve(path, answer, true);
+      const { value, error } = await settle(send());
+      expect(error).toBeUndefined();
+      expect(value).toEqual(MADE);
+      expect(seen.writes).toBe(1);
+      expect(seen.asks).toBeGreaterThan(0);
+    });
+
+    it('asks the server; not made, it says so, sent once', async () => {
+      const seen = serve(path, answer, false);
+      const { error } = await settle(send());
+      expect(error?.reason).toBe('not-made');
+      expect(seen.writes).toBe(1);
+    });
+  });
+
+  it('takes a success with a readable body as the answer, without asking', async () => {
+    const seen = serve(path, () => Promise.resolve(Response.json(MADE, { status: 201 })), true);
+    expect((await settle(send())).value).toEqual(MADE);
+    expect(seen.asks).toBe(0);
+  });
+
+  it('takes a refusal in the API shape as the answer, without asking', async () => {
+    const refusal = Response.json(
+      {
+        error: 'This draft is closed.',
+        code: 'conflict',
+        reason: 'draft_not_active',
+        requestId: 'r',
+      },
+      { status: 409 },
+    );
+    const seen = serve(path, () => Promise.resolve(refusal), true);
+    const { error } = await settle(send());
+    expect(error?.reason).toBe('refused');
+    expect(error?.message).toBe('This draft is closed.');
+    expect(seen.asks).toBe(0);
+  });
+});
+
+/**
+ * Made, but the asker can no longer open what it was made in (removed from the workspace, or it
+ * was deleted): the server keeps only that it was made. The caller gets plain words, never a
+ * null body as if it were the answer, and nothing is sent again.
+ */
+describe.each(KEYED)('$name, made where the asker can no longer open it', ({ path }) => {
+  function serveGone(status: number): Seen {
+    const seen: Seen = { writes: 0, asks: 0 };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string, init?: RequestInit) => {
+        const at = input.replace(/^\/api/, '');
+        if (at === `/idempotency/${KEY}`) {
+          seen.asks += 1;
+          return Promise.resolve(
+            Response.json({ state: 'done', status, body: null, canOpen: false }),
+          );
+        }
+        if (at === path && init?.method === 'POST') seen.writes += 1;
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }),
+    );
+    return seen;
+  }
+  const send = (): Promise<unknown> =>
+    request(path, { method: 'POST', body: {}, idempotencyKey: KEY });
+
+  it('says it was saved and can no longer be opened, sent once', async () => {
+    const seen = serveGone(201);
+    const { value, error } = await settle(send());
+    expect(value).toBeUndefined();
+    expect(error?.reason).toBe('out-of-reach');
+    expect(error?.message).toBe(SAVED_OUT_OF_REACH);
+    expect(seen.writes).toBe(1);
+  });
+
+  it('says it did not go through and what it was for can no longer be opened', async () => {
+    serveGone(409);
+    const { value, error } = await settle(send());
+    expect(value).toBeUndefined();
+    expect(error?.reason).toBe('out-of-reach');
+    expect(error?.message).toBe(REFUSED_OUT_OF_REACH);
+  });
+});

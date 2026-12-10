@@ -104,11 +104,13 @@ describe('saving from the editor', () => {
     let asked = 0;
     const calls = openEditor(() => {
       asked += 1;
-      return asked === 1 ? failing(500, 'Something went wrong on our side.')() : draft.head;
+      return asked === 1
+        ? failing(429, 'Too many saves just now. Try again in a minute.')()
+        : draft.head;
     });
     await edit();
     fireEvent.click(screen.getByTestId('save-doc-edits'));
-    expect(await screen.findByText(/Something went wrong on our side/)).toBeTruthy();
+    expect(await screen.findByText(/Too many saves just now/)).toBeTruthy();
     expect((screen.getByTestId('para-editor') as HTMLTextAreaElement).value).toBe(
       'The rent is 120.',
     );
@@ -147,10 +149,12 @@ describe('uploading a version', () => {
   });
 
   it('keeps the chosen file when the upload fails, to send again', async () => {
-    fakeApi({ '/drafts/5/versions': failing(500, 'Something went wrong on our side.') });
+    fakeApi({
+      '/drafts/5/versions': failing(429, 'Too many uploads just now. Try again in a minute.'),
+    });
     card();
     fireEvent.click(screen.getByTestId('upload-submit'));
-    expect(await screen.findByText(/Something went wrong on our side/)).toBeTruthy();
+    expect(await screen.findByText(/Too many uploads just now/)).toBeTruthy();
     expect(screen.getByText(/Lease\.docx/)).toBeTruthy();
     expect((screen.getByTestId('upload-submit') as HTMLButtonElement).disabled).toBe(false);
   });

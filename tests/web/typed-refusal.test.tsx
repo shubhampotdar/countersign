@@ -19,6 +19,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
+import { freshTab } from './storage-modes';
 
 const MAY_EDIT = {
   role: 'owner',
@@ -63,7 +64,7 @@ const REFUSALS = [
 
 layOutGrids({ viewPx: 400, rows: 15 });
 beforeEach(() => {
-  sessionStorage.clear();
+  freshTab();
   keepFor(PRIYA.id);
 });
 afterEach(() => vi.restoreAllMocks());

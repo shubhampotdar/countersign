@@ -19,6 +19,7 @@ import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
 import { fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
+import { freshTab } from './storage-modes';
 
 const PAVEL = {
   id: 'pavel',
@@ -202,6 +203,6 @@ describe('a comment refused for coming too fast, after the page loads again', ()
     );
     expect(screen.getByText(/You can comment again at/)).toBeTruthy();
     expect((screen.getByTestId('post-comment') as HTMLButtonElement).disabled).toBe(true);
-    sessionStorage.clear();
+    freshTab();
   });
 });

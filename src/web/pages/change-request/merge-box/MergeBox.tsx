@@ -23,9 +23,12 @@ import { OpenMergeBox } from './OpenMergeBox';
 export function MergeBox({
   data,
   reload,
+  askAgain,
 }: {
   data: ChangeRequestPageData;
   reload: () => void;
+  /** load again, asking the server to try work that stopped now; a plain reload when absent */
+  askAgain?: () => void;
 }): ReactElement {
   if (data.cr.status === 'merged') return <MergedBox data={data} />;
   if (data.cr.status === 'closed') {
@@ -39,7 +42,7 @@ export function MergeBox({
       />
     );
   }
-  return <OpenMergeBox data={data} reload={reload} />;
+  return <OpenMergeBox data={data} reload={reload} askAgain={askAgain} />;
 }
 
 /** Any refusal of a reopen (another request open on the draft, the draft gone): loaded again. */

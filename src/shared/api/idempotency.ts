@@ -18,13 +18,19 @@ export const KeyParam = z.object({
 });
 
 export const KeyOutcome = z.discriminatedUnion('state', [
-  /** the write was made: its answer, as asking again with the key would give it */
+  /**
+   * the write was made: its answer, as asking again with the key would give
+   * it, while the asker may still open the workspace it was made in; after
+   * that (removed from it, or it was deleted) only that it was made
+   */
   z.object({
     state: z.literal('done'),
     /** the HTTP status of the kept answer */
     status: z.number().int(),
-    /** the kept answer's JSON: the route's own response */
+    /** the kept answer's JSON, the route's own response; null when `canOpen` is false */
     body: z.unknown(),
+    /** whether the asker may still open what the write made */
+    canOpen: z.boolean(),
   }),
   /** the first request with this key is still being worked on: ask again in a moment */
   z.object({ state: z.literal('running') }),

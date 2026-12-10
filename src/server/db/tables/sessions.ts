@@ -19,6 +19,13 @@ export class Sessions {
     return this.sql.get<SessionRow>('SELECT * FROM sessions WHERE token_hash = ?', hash);
   }
 
+  /** Whether this session of this person still exists. */
+  held(id: number, userId: string): boolean {
+    return (
+      this.sql.get('SELECT 1 FROM sessions WHERE id = ? AND user_id = ?', id, userId) !== undefined
+    );
+  }
+
   /** Most recently used first. */
   ofUser(userId: string): SessionRow[] {
     return this.sql.all<SessionRow>(

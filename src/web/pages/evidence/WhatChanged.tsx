@@ -142,6 +142,12 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
         </table>
       ) : null}
       <ItemTable items={changed.items} />
+      {changed.alsoDifferent?.length ? (
+        <p className="ev-p" data-testid="evidence-also-different">
+          <b>Also different.</b> What the comparison found different but lists no item for:{' '}
+          {changed.alsoDifferent.join('; ')}.
+        </p>
+      ) : null}
       {changed.notRecalculated.length ? (
         <p className="ev-p" data-testid="evidence-not-recalculated">
           <b>Not recalculated.</b> The app could not compute these formulas, so their values are the

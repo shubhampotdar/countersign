@@ -107,7 +107,10 @@ export type MergeTimeCheck = z.infer<typeof MergeTimeCheck>;
 export const Interactions = z.object({
   pairs: z.array(Interaction),
   sharedOutputs: z.array(z.string()),
-  /** set when the workbook was too large to trace: why nothing is listed, in one sentence */
+  /**
+   * set when the workbook was too large to trace which key outputs both sides
+   * feed: `sharedOutputs` is then empty, and this says why in one sentence
+   */
   notice: z.string().optional(),
 });
 export type Interactions = z.infer<typeof Interactions>;

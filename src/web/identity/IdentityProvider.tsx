@@ -2,7 +2,10 @@
  * Who is using the app. On start it asks the server what it is (a fresh install that needs its
  * first administrator, the demo, or a normal instance) and, outside the demo, who is signed in.
  * A 401 from any request while someone is signed in means their session ended mid-work: the
- * page stays as it is and `sessionEnded` asks them to sign in again.
+ * page stays as it is and `sessionEnded` asks them to sign in again. The tab is pinned to the
+ * person it shows (client.ts): an answer for someone else (another tab signed out and in) stops
+ * it, and the page is replaced by a notice saying so. Coming back to the tab, one cheap read
+ * finds that out before anything is done.
  */
 import {
   createContext,
@@ -19,7 +22,17 @@ import { getMe, signOut as signOutEndpoint, type Me } from '../../shared/api/ide
 import { getInstance, type InstanceInfo } from '../../shared/api/instance';
 import { call } from '../api/call';
 import { forgetKept, keepFor } from '../kept';
-import { type ApiError, announceSignedIn, onSignedOut, toApiError } from '../api/client';
+import {
+  type ApiError,
+  announceSignedIn,
+  newTab,
+  onAnotherPerson,
+  onSignedOut,
+  type Shown,
+  showPerson,
+  toApiError,
+  whoIsHereNow,
+} from '../api/client';
 import type * as ActingPerson from '../demo/acting-person';
 
 type DemoModule = typeof ActingPerson;
@@ -40,7 +53,12 @@ export type IdentityState =
     }
   | { status: 'signed-in'; instance: InstanceInfo; me: Me; sessionEnded: boolean }
   /** the demo: no accounts, requests act as one of the sample people */
-  | { status: 'demo'; instance: InstanceInfo; actingAs: string };
+  | { status: 'demo'; instance: InstanceInfo; actingAs: string }
+  /**
+   * someone else is signed in in this browser now (`now`, null for nobody or not yet known): this
+   * tab was `was`'s, and sends nothing more
+   */
+  | { status: 'another-person'; instance: InstanceInfo; was: Shown; now: Shown | null };
 
 export interface Identity {
   state: IdentityState;
@@ -90,11 +108,13 @@ async function startingState(): Promise<{ state: IdentityState; demo: DemoModule
   if (instance.demo) {
     // the demo's code is loaded only when the server runs the demo (D9)
     const demo = await import('../demo/acting-person');
-    const actingAs = await demo.startActing();
-    return { state: { status: 'demo', instance, actingAs }, demo };
+    const acting = await demo.startActing();
+    showPerson(acting);
+    return { state: { status: 'demo', instance, actingAs: acting.id }, demo };
   }
   try {
     const me = await call(getMe);
+    showPerson(me);
     return { state: { status: 'signed-in', instance, me, sessionEnded: false }, demo: null };
   } catch (e) {
     const error = toApiError(e);
@@ -109,6 +129,7 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
   const mounted = useRef(true);
 
   const start = useCallback(() => {
+    newTab();
     startingState()
       .then((started) => {
         if (!mounted.current) return;
@@ -138,7 +159,36 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
     [],
   );
 
+  // another person found signed in: the page gives way to a notice, naming them once known
+  useEffect(
+    () =>
+      onAnotherPerson(({ was }) => {
+        setState((before) =>
+          'instance' in before
+            ? { status: 'another-person', instance: before.instance, was, now: null }
+            : before,
+        );
+        void whoIsHereNow().then((now) => {
+          if (!mounted.current || !now) return;
+          setState((before) => (before.status === 'another-person' ? { ...before, now } : before));
+        });
+      }),
+    [],
+  );
+
+  // coming back to the tab: one cheap read, whose answer says who is signed in now
+  const showing = state.status === 'signed-in' || state.status === 'demo';
+  useEffect(() => {
+    if (!showing) return;
+    const check = (): void => {
+      if (document.visibilityState === 'visible') call(getMe).catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
+  }, [showing]);
+
   const signedIn = useCallback((me: Me) => {
+    showPerson(me);
     announceSignedIn();
     setState((was) =>
       'instance' in was
@@ -160,6 +210,7 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
       // ended keeps it for them (it is theirs alone, read only while they are signed in)
       if (state.status === 'signed-in' && !ended) forgetKept(state.me.id);
       keepFor(null);
+      showPerson(null);
       setState((was) =>
         was.status === 'signed-in'
           ? {
@@ -176,7 +227,9 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
   const actAs = useCallback(
     async (id: string) => {
       if (state.status !== 'demo' || !demo.current) return;
-      await demo.current.actAs(id);
+      // nobody while the person changes: the answer to the switch is for the new one
+      showPerson(null);
+      showPerson(await demo.current.actAs(id));
       setState((was) => (was.status === 'demo' ? { ...was, actingAs: id } : was));
     },
     [state],

@@ -11,6 +11,7 @@ import { ErrorState, PageState } from './components/states';
 import { CrumbsProvider } from './crumbs';
 import { SignedInRoutes, SetupRoutes, SignedOutRoutes } from './IdentityRoutes';
 import { focusHeadingWhenDrawn } from './identity/focus-heading';
+import { AnotherPerson } from './identity/AnotherPerson';
 import { type IdentityState, IdentityProvider, useIdentity } from './identity/IdentityProvider';
 // in the main bundle, not loaded on demand: it exists to save the work on the page, so it must
 // already be here when the session ends (a deploy may have replaced the files on the server)
@@ -128,6 +129,8 @@ function Gate(): ReactElement {
       return <SignedOutRoutes />;
     case 'demo':
       return <SignedInApp userId={state.actingAs} account={null} demo />;
+    case 'another-person':
+      return <AnotherPerson was={state.was} now={state.now} />;
     case 'signed-in':
       return (
         <SignedInApp

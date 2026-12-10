@@ -105,6 +105,8 @@ export const ErrorCode = z.enum([
   'unavailable',
   /** an `Idempotency-Key` used before for a different request */
   'key_reused',
+  /** the tab says it acts as someone who is not the one signed in (ACTING_AS_HEADER) */
+  'signed_in_as_another',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
@@ -120,6 +122,7 @@ export const ERROR_STATUS = {
   internal: 500,
   unavailable: 503,
   key_reused: 422,
+  signed_in_as_another: 409,
 } as const satisfies Record<ErrorCode, number>;
 
 /**
@@ -165,6 +168,18 @@ export type ConflictReason = z.infer<typeof ConflictReason>;
  * safely (docs/api.md).
  */
 export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
+
+/** On every answer to a signed-in request: the id of the person it was for. Absent when signed out. */
+export const USER_HEADER = 'Countersign-User';
+
+/**
+ * Sent by a client that shows one person (a browser tab): the id of that
+ * person. A request whose sign-in is someone else (another tab signed out and
+ * in) is refused with 409 `signed_in_as_another` before anything else; one
+ * signed in as nobody is answered as without it. Optional: scripts and the
+ * command line need not send it.
+ */
+export const ACTING_AS_HEADER = 'Countersign-Acting-As';
 export const IDEMPOTENCY_KEY = { min: 16, max: 128 } as const;
 export const IDEMPOTENCY_HOURS = 24;
 /** Printable ASCII without spaces, as a client makes one (a UUID, random bytes in base64url). */

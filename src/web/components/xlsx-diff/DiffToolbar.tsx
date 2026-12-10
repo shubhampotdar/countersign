@@ -13,6 +13,7 @@ export function DiffToolbar({
   onAllKinds,
   position,
   stepCount,
+  listsMore,
   onStep,
   showRecalc,
   onShowRecalc,
@@ -24,6 +25,8 @@ export function DiffToolbar({
   /** the current change's place among the steps, as useChangeNavigation reports it */
   position: number;
   stepCount: number;
+  /** whether the diff lists anything not stepped through: then none to step is not "no changes" */
+  listsMore: boolean;
   onStep: (direction: 1 | -1) => void;
   showRecalc: boolean;
   onShowRecalc: (show: boolean) => void;
@@ -50,7 +53,7 @@ export function DiffToolbar({
           <ChevronLeft size={14} /> Previous
         </button>
         <span className="small muted nav-pos" data-testid="nav-pos">
-          {navPosText(position, stepCount)}
+          {navPosText(position, stepCount, listsMore)}
         </span>
         <button
           type="button"

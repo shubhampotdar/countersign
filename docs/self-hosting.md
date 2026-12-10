@@ -116,6 +116,28 @@ In a container, back up into the volume and copy the folder out:
 docker compose exec countersign countersign backup /data/backups/2026-12-10
 ```
 
+## One server per data folder
+
+A data folder is served by one server at a time. A running server holds its folder: it says so
+in the database every 5 seconds, and lets go when it stops. A second `countersign serve` on a
+folder whose server is running refuses to start, naming the host and process that hold it, and
+changes nothing. Commands (`countersign user …`, `backup`, `migrate`) are not servers, and run
+beside it.
+
+- **To restart**, stop the server and start it again: the new start goes in at once.
+  `docker compose restart`, and `docker compose up -d` after a new build, stop the old container
+  before starting the new one.
+- **A server that died** without stopping (killed, or the machine lost power) holds the next start
+  back for at most 15 seconds: the start waits for a heartbeat, sees none, and starts in its
+  place, saying so in the log.
+- **A rolling start** (a new server started on the same folder before the old one stops, as with
+  two replicas, or a deployment that starts the new one first) does not work: the new one refuses
+  while the old one lives. Deploy by stopping, then starting: one replica, and in Kubernetes
+  `strategy: Recreate`. Two servers on one folder would each let go of the other's writes in
+  flight, and a retry of those writes would not get their answer.
+- A server that could not say it holds its folder for 15 seconds (its machine was suspended, say),
+  and finds that another start has taken it meanwhile, stops rather than serve beside it.
+
 ## Upgrading
 
 Stop the server, back up, replace the build (or the image), and start it: the server applies new

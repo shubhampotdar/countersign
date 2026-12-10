@@ -12,6 +12,7 @@ export const WORKBOOK_ITEM_LISTS = [
   'cellNotes',
   'dataValidations',
   'conditionalFormats',
+  'tables',
 ] as const;
 export const DOC_ITEM_LISTS = ['headersFooters', 'notes'] as const;
 
@@ -30,6 +31,7 @@ const KIND_TITLES: Record<ItemKind, string> = {
   cellNote: 'Cell notes',
   dataValidation: 'Data validation rules',
   conditionalFormat: 'Conditional formats',
+  table: 'Tables',
   header: 'Headers',
   footer: 'Footers',
   footnote: 'Footnotes',
@@ -44,6 +46,7 @@ const KIND_NAMES: Record<ItemKind, string> = {
   cellNote: 'Cell note',
   dataValidation: 'Data validation rule',
   conditionalFormat: 'Conditional format',
+  table: 'Table',
   header: 'Header',
   footer: 'Footer',
   footnote: 'Footnote',

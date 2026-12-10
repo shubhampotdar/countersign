@@ -63,6 +63,7 @@ const ITEM_LISTS = [
   'conditionalFormats',
   'sheetOrder',
   'sheetVisibility',
+  'tables',
   'headersFooters',
   'notes',
 ] as const;
@@ -74,23 +75,15 @@ export function itemChanges(found: AnyDiff): ItemChange[] {
 }
 
 /**
- * The engine's counts, with `items` (other items changed) and `changes`
- * (every change, items included) for lists that say "N changes".
+ * The engine's counts, with `items` (other items changed). `changes`, the
+ * number every page, list and evidence pack gives, is the engine's own: how
+ * many entries its comparison lists. The server never counts changes itself.
  */
 export function countsOf(found: AnyDiff): DiffCountsWithItems {
-  const c: Record<string, number> = { ...found.counts };
-  const items = itemChanges(found).length;
-  const main =
-    'rowsInserted' in found.counts
-      ? c.input +
-        c.formula +
-        c.rowsInserted +
-        c.rowsDeleted +
-        c.colsInserted +
-        c.colsDeleted +
-        c.format
-      : c.modified + c.inserted + c.deleted;
-  return { ...found.counts, items, changes: main + items };
+  const { changes } = found.counts;
+  // the engine always gives it; a diff without it is from an engine that counted otherwise
+  if (typeof changes !== 'number') throw new Error('The comparison did not count its changes');
+  return { ...found.counts, items: itemChanges(found).length, changes };
 }
 
 /** Follow an anchor from one stored version to another; null when what it pointed at is gone. */
@@ -237,10 +230,12 @@ function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
   }
   return {
     summary: changed.summary,
+    changes: countsOf(changed).changes,
     recalculatedCells: changed.counts.recalc,
     cells,
     structural,
     items: itemChanges(changed).map(itemEntry),
+    alsoDifferent: changed.alsoDifferent ?? [],
     notices: changed.notices ?? [],
     notRecalculated: changed.notRecalculated ?? [],
   };
@@ -278,6 +273,7 @@ function documentChanges(
   };
   return {
     summary: changed.summary,
+    changes: countsOf(changed).changes,
     paragraphs: changed.blocks
       .filter((b) => b.status !== 'same' && !(b.move && b.status === 'deleted'))
       .map((b) => ({
@@ -287,6 +283,7 @@ function documentChanges(
         after: b.newIndex !== null ? (after.blocks[b.newIndex]?.text ?? null) : null,
       })),
     items: itemChanges(changed).map(itemEntry),
+    alsoDifferent: changed.alsoDifferent ?? [],
     notices: changed.notices ?? [],
     notRecalculated: [],
   };

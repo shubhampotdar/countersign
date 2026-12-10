@@ -9,6 +9,7 @@
  * (and is asked here, in each state) or is named below as not touching it,
  * so a route is decided on the day it is added.
  */
+import { rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LIMITS, type Limits } from '../../src/engine/common/limits';
@@ -19,7 +20,11 @@ import { HttpError } from '../../src/server/errors';
 import type { EngineWork } from '../../src/server/work/engine-work';
 import { InlineWork } from '../../src/server/work/inline';
 import { Results } from '../../src/server/workflow/results';
-import { CHANGES_NOT_CHECKED, MERGE_NOT_CHECKED } from '../../src/server/workflow/read-refusals';
+import {
+  CHANGES_NOT_CHECKED,
+  MERGE_NOT_CHECKED,
+  NOT_COMPARED_YET,
+} from '../../src/server/workflow/read-refusals';
 import type { Refusal } from '../../src/shared/api/records';
 import { makeXlsx } from '../helpers';
 import {
@@ -86,6 +91,8 @@ interface State {
   changes: Refusal['kind'] | null;
   /** what the preview and the merge answer */
   refusedWith: number;
+  /** why the draft cannot be given a new version in this state, if it cannot */
+  noNewVersion?: string;
 }
 
 const TOOK_TOO_LONG =
@@ -148,6 +155,20 @@ const STATES: State[] = [
     merge: 'not_checked',
     changes: 'not_checked',
     refusedWith: 500,
+  },
+  {
+    name: 'a stored file is missing',
+    install: (s) => {
+      // the draft's newest version, gone from the file store (a disk restored without it)
+      const [open] = s.db.changeRequests.openIds();
+      const head = s.wf.version(s.wf.draft(s.wf.cr(open).draftId).headVersionId).blob;
+      rmSync(path.join(s.root, 'blobs', head.slice(0, 2), head.slice(2)));
+      return restarted(s);
+    },
+    merge: 'not_checked',
+    changes: 'not_checked',
+    refusedWith: 500,
+    noNewVersion: 'an edit starts from the newest version, which is gone',
   },
   {
     name: 'the engine runs out of time',
@@ -338,5 +359,103 @@ describe('the reads of a change request the engine cannot work on', () => {
       expect(merged.status).toBe(state.refusedWith);
       if (state.refusedWith === 413) expect(merged.json).toMatchObject({ code: 'too_large' });
       expect(s.wf.cr(cr.id).status).toBe('open');
+    });
+});
+
+/** Reads that list requests, files or versions: they never wait on engine work. */
+const LISTS = [
+  '/bootstrap',
+  '/change-requests',
+  '/drafts/:id/versions',
+  '/files/:id/drafts',
+  '/files/:id/versions',
+  '/workspaces',
+  '/workspaces/:id',
+  '/workspaces/:id/change-requests',
+  '/workspaces/:id/files',
+];
+
+/** How long a read may take that waits on no engine work. */
+const QUICK_MS = 1000;
+
+describe('a refused read, remembered', () => {
+  it('names lists among the reads', () => {
+    expect(LISTS.filter((l) => !READS.includes(l))).toEqual([]);
+  });
+
+  for (const state of STATES)
+    it(`${state.name}: a list starts no engine work, and no read starts it twice`, async () => {
+      const { s, ana, cr, urlOf } = await built();
+      enter(s, state);
+      const calls = (): string[] => vi.mocked(s.engine.run).mock.calls.map((c) => c[0]);
+
+      // a list, even the first time, says what it does not know yet rather than wait
+      for (const pattern of LISTS) {
+        const before = calls().length;
+        const reply = await ana.call('GET', urlOf(pattern));
+        expect(reply.status, pattern).toBe(200);
+        expect(calls().slice(before), pattern).toEqual([]);
+      }
+      const entry = async () => {
+        const { items } = (await ana.call('GET', '/change-requests')).json as {
+          items: Array<{ id: number; diff: { refusal: Refusal | null; counts: unknown } }>;
+        };
+        const found = items.find((i) => i.id === cr.id);
+        if (!found) throw new Error('The request is not listed');
+        return found;
+      };
+      const notYet = (await entry()).diff;
+      if (notYet.counts === null) expect(notYet.refusal).toEqual(NOT_COMPARED_YET);
+
+      // every read, asked twice: the second is answered from what the first found
+      for (const pattern of READS) {
+        await ana.call('GET', urlOf(pattern));
+        const before = calls().length;
+        const began = performance.now();
+        const again = await ana.call('GET', urlOf(pattern));
+        expect(again.status, pattern).toBe(200);
+        expect(calls().slice(before), pattern).toEqual([]);
+        expect(performance.now() - began, pattern).toBeLessThan(QUICK_MS);
+      }
+      // and a list now says what the request's page found
+      const known = (await entry()).diff;
+      if (state.changes === null) expect(known.refusal).toBeNull();
+      else expect(known.refusal?.kind).toBe(state.changes);
+
+      // Ask again: work that stopped is tried again; a refusal that follows from the files is not
+      const before = calls().length;
+      const asked = await ana.call('GET', `/change-requests/${cr.id}`, {
+        headers: { 'cache-control': 'no-cache' },
+      });
+      expect(asked.status).toBe(200);
+      if (state.merge === 'not_checked') expect(calls().slice(before)).toContain('merge');
+      else expect(calls().slice(before)).toEqual([]);
+
+      // an act is asked for on purpose: it tries stopped work again, as Ask again does
+      const acted = calls().length;
+      await ana.call('POST', `/change-requests/${cr.id}/merge-preview`, {
+        json: { resolutions: {} },
+      });
+      if (state.merge === 'not_checked') expect(calls().slice(acted)).toContain('merge');
+      else expect(calls().slice(acted)).not.toContain('merge');
+
+      // new inputs are worked on: a version added to the draft
+      if (state.noNewVersion) return;
+      if (vi.isMockFunction(xlsxEngine.parse)) vi.mocked(xlsxEngine.parse).mockRestore();
+      const working = restarted(s);
+      vi.mocked(s.engine.run).mockImplementation(((name, args) =>
+        working.run(name, args)) as EngineWork['run']);
+      await s.wf.editDraft(
+        cr.draftId,
+        [{ kind: 'set', sheet: 'S', addr: 'C1', input: '4' }],
+        'C',
+        'ana',
+      );
+      const engine = state.install(s);
+      vi.mocked(s.engine.run).mockImplementation(((name, args) =>
+        engine.run(name, args)) as EngineWork['run']);
+      const moved = calls().length;
+      await ana.call('GET', `/change-requests/${cr.id}`);
+      expect(calls().slice(moved)).toContain('merge');
     });
 });

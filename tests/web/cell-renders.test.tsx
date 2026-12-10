@@ -63,7 +63,13 @@ describe('redrawing cells', () => {
       <MemoryRouter>
         <ToastProvider>
           <SessionProvider userId="priya" account={null}>
-            <SheetEditor draft={DRAFT} version={DRAFT.head} model={MODEL} />
+            <SheetEditor
+              draft={DRAFT}
+              version={DRAFT.head}
+              model={MODEL}
+              onSavedWithMore={() => undefined}
+              onNotMade={() => undefined}
+            />
           </SessionProvider>
         </ToastProvider>
       </MemoryRouter>,

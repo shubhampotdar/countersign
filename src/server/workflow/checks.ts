@@ -4,7 +4,7 @@
  * engine. Every check is recorded as running first, then with its outcome,
  * per version, so the page shows the checks of what is being reviewed.
  */
-import { afterCommit, settle, stillAllowed } from '../work/request-context';
+import { afterCommit, currentRequest, settle, stillAllowed } from '../work/request-context';
 import { modelRef } from '../work/model-ref';
 import { writersOf } from './approvals';
 import { explainOutcome, staleCells } from './stale-cells';
@@ -75,6 +75,13 @@ async function startChecks(core: WorkflowCore, crId: number) {
   const checks = await core.results.of('checkList', { kind: file.kind });
   const runIds = db.immediate(() => {
     stillAllowed();
+    // asked to run again on the version it read: a newer one has its own checks started with it
+    if (currentRequest() && records.draft(cr.draftId).headVersionId !== head.id)
+      throw new HttpError(
+        'conflict',
+        'A new version was added to the draft meanwhile, so the checks were not run again: they run on the new version by themselves.',
+        { reason: 'changed_since_shown' },
+      );
     const ids = checks.map((check) =>
       db.checkRuns.start({
         crId,

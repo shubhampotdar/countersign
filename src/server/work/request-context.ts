@@ -26,6 +26,11 @@ export interface RequestContext {
   settle?: (written: unknown) => void;
   /** set at the first write step: from then on the request is not aborted */
   writing?: boolean;
+  /**
+   * work that stopped is tried again rather than remembered (results.ts): asked
+   * with `Cache-Control: no-cache` (Ask again), and on every act, which is asked for on purpose
+   */
+  askingAgain?: boolean;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -49,10 +54,15 @@ export function stillAllowed(): void {
 /**
  * Call last in the transaction that writes what the request asked for, with
  * what it wrote: the request's answer is worked out and kept with the write
- * (route.ts). Does nothing outside a request, or for a route that does not ask.
+ * (route.ts). What every route read before its waits (the session or token it
+ * came with, the person's role) is checked again first, so a write that
+ * relied on it is refused and rolled back. Does nothing outside a request.
  */
 export function settle(written: unknown): void {
-  storage.getStore()?.settle?.(written);
+  const request = storage.getStore();
+  if (!request) return;
+  stillAllowed();
+  request.settle?.(written);
 }
 
 /**
@@ -92,7 +102,11 @@ export function asRequest<T>(context: RequestContext, fn: () => T): T {
 export function requestContext(person: (req: Request, res: Response) => string) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const gone = new AbortController();
-    const context: RequestContext = { person: () => person(req, res), signal: gone.signal };
+    const context: RequestContext = {
+      person: () => person(req, res),
+      signal: gone.signal,
+      askingAgain: req.method !== 'GET' || /\bno-cache\b/i.test(req.get('cache-control') ?? ''),
+    };
     // a write that has started is finished, and its answer kept, whoever is still waiting
     res.once('close', () => {
       if (!res.writableFinished && !context.writing) gone.abort();

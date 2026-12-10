@@ -28,9 +28,22 @@ export interface FakeApi {
   calls: FakeCall[];
 }
 
+/** The code the server sends with each status. */
+const CODE_OF: Record<number, string> = {
+  400: 'invalid_request',
+  401: 'unauthenticated',
+  403: 'forbidden',
+  404: 'not_found',
+  409: 'conflict',
+  413: 'too_large',
+  429: 'rate_limited',
+  503: 'unavailable',
+};
+
 /** An error answer in the server's shape (`{ error, code, requestId }`). */
 export function failing(status: number, error: string, extra: object = {}): () => Response {
-  return () => Response.json({ error, code: 'x', requestId: 'req-test-1', ...extra }, { status });
+  const code = CODE_OF[status] ?? 'internal';
+  return () => Response.json({ error, code, requestId: 'req-test-1', ...extra }, { status });
 }
 
 /**

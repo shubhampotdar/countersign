@@ -6,7 +6,7 @@
  * draft cannot even be compared, the Changes tab says so in place of the comparison. The merge
  * page, whose preview is refused as too large (413), says so too, with the way back, and no retry.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { ChangeRequestPageData } from '../../src/shared/api/change-requests';
@@ -182,4 +182,78 @@ describe('a change that could not be compared, in lists', () => {
     const said = await screen.findAllByTestId('row-refused', undefined, { timeout: 5000 });
     expect(said[0]?.textContent).toContain(NOT_READ);
   });
+});
+
+/**
+ * A refusal the server remembers for a while: work that stopped (`not_checked`) is answered the
+ * same for a minute, so asking again says so (Cache-Control: no-cache), and the server tries now.
+ */
+describe('asking again after work that stopped', () => {
+  const NOT_CHECKED_REFUSAL: Refusal = { kind: 'not_checked', message: NOT_CHECKED };
+
+  it('on the request’s page, asks the server to try now, not to answer what it remembers', async () => {
+    const calls = openAt('/cr/5', { '/change-requests/5': refusedPage(NOT_CHECKED_REFUSAL) });
+    fireEvent.click(await screen.findByTestId('merge-ask-again', undefined, { timeout: 5000 }));
+    await waitFor(() =>
+      expect(
+        calls.filter(
+          (c) => c.path === '/change-requests/5' && c.headers['cache-control'] === 'no-cache',
+        ),
+      ).toHaveLength(1),
+    );
+    // the first load did not ask for that
+    expect(
+      calls.find((c) => c.path === '/change-requests/5')?.headers['cache-control'],
+    ).toBeUndefined();
+  });
+
+  it('on the Changes tab, offers to ask again, the same way', async () => {
+    const calls = openAt('/cr/5/changes', {
+      '/change-requests/5': { ...crFixture, access: OWNER },
+      '/change-requests/5/diff': {
+        kind: 'refused',
+        fileKind: 'docx',
+        refusal: NOT_CHECKED_REFUSAL,
+        from: crFixture.base,
+        to: crFixture.head,
+        outputs: null,
+        threads: [],
+        threadsNextCursor: null,
+        users: crFixture.users,
+      },
+    });
+    fireEvent.click(await screen.findByTestId('changes-ask-again', undefined, { timeout: 5000 }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.path === '/change-requests/5/diff' && c.headers['cache-control'] === 'no-cache',
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it.each([
+    ['too_large', TOO_LARGE],
+    ['unreadable', UNREADABLE],
+  ] as const)(
+    'on the Changes tab, %s offers no asking again: it would be refused the same',
+    async (kind, message) => {
+      openAt('/cr/5/changes', {
+        '/change-requests/5': { ...crFixture, access: OWNER },
+        '/change-requests/5/diff': {
+          kind: 'refused',
+          fileKind: 'docx',
+          refusal: { kind, message },
+          from: crFixture.base,
+          to: crFixture.head,
+          outputs: null,
+          threads: [],
+          threadsNextCursor: null,
+          users: crFixture.users,
+        },
+      });
+      await screen.findByTestId('changes-refused', undefined, { timeout: 5000 });
+      expect(screen.queryByTestId('changes-ask-again')).toBeNull();
+    },
+  );
 });

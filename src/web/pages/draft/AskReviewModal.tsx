@@ -25,6 +25,7 @@ import { MoreButton } from '../../components/MoreButton';
 import { REVIEWING_ROLES } from '../workspace/settings/roles';
 import { useToast } from '../../toast';
 import { useRefusedHere } from '../../components/useRefusedHere';
+import { NotKeptNote } from '../../components/NotKeptNote';
 
 /** Who the demo suggests as reviewer: General Counsel for documents, the VP for workbooks. */
 const SUGGESTED_REVIEWER: Record<FileKind, string> = { docx: 'david', xlsx: 'elena' };
@@ -132,6 +133,7 @@ export function AskReviewModal({
         </>
       }
     >
+      <NotKeptNote />
       <label className="field">
         Title
         <input

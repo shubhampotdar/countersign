@@ -160,8 +160,8 @@ describe('Previous and Next', () => {
   });
 
   it('says where it is, how many there are, or that there are none', () => {
-    expect(navPosText(2, 12)).toBe('3 of 12');
-    expect(navPosText(-1, 12)).toBe('12 changes');
-    expect(navPosText(-1, 0)).toBe('no changes');
+    expect(navPosText(2, 12, false)).toBe('3 of 12');
+    expect(navPosText(-1, 12, false)).toBe('12 changes');
+    expect(navPosText(-1, 0, false)).toBe('no changes');
   });
 });

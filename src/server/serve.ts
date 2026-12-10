@@ -6,12 +6,17 @@
  * StartupError: one plain sentence naming the setting, never a stack, and
  * exit code 1.
  */
+import { randomUUID } from 'node:crypto';
 import { accessSync, constants, mkdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { hostname } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { APP_NAME } from '../shared/glossary';
 import { createApp } from './app';
 import { appOrigin, type Config, ConfigError, loadConfig, unknownSettings } from './config';
+import type { Db } from './db';
 import { DatabaseVersionError, MigrationError } from './db/migrate';
+import type { LockHolder } from './db/tables/server-lock';
 import { createLogger, errorFields, type Logger } from './log';
 import { startCollecting } from './blobs/collect';
 import { startBackground } from './background';
@@ -148,6 +153,8 @@ export interface ServeOptions {
   log?: Logger;
   /** stops the server as SIGTERM does, for a caller that runs it in its own process (tests) */
   signal?: AbortSignal;
+  /** how often it says it holds the data folder, and how long without that means it died (tests) */
+  oneServer?: OneServerTiming;
 }
 
 /**
@@ -200,6 +207,65 @@ export function stopServing(
   });
 }
 
+export interface OneServerTiming {
+  beatMs: number;
+  staleMs: number;
+}
+
+/** A server says it holds its data folder every 5 seconds; 15 without a word, and it died. */
+export const ONE_SERVER: OneServerTiming = { beatMs: 5_000, staleMs: 15_000 };
+
+/**
+ * Hold the data folder for this start, or a StartupError if a live server
+ * holds it: two servers on one folder would each let go of the other's work in
+ * flight (idempotency-keys.ts). A holder whose heartbeat does not move for
+ * `staleMs` of this machine's time died, and this start takes its place. Only
+ * a server holds the folder: commands and backups open the database beside it.
+ */
+async function holdTheFolder(
+  db: Db,
+  config: Pick<Config, 'dataDir'>,
+  log: Logger,
+  timing: OneServerTiming,
+): Promise<{ beat(): boolean; release(): void }> {
+  const me = { start: randomUUID(), host: hostname(), pid: process.pid };
+  const refuse = (holder: LockHolder): never => {
+    throw new StartupError(
+      `${CANNOT_START} another ${APP_NAME} server is running on this data folder (${config.dataDir}), started at ${new Date(holder.startedAt).toISOString()} on ${holder.host} (process ${holder.pid}). Two servers on one folder would undo each other's work: stop that one first. A server that stopped without saying so lets the next start in after ${timing.staleMs / 1000} seconds.`,
+    );
+  };
+  const seen = db.serverLock.holder();
+  if (seen) {
+    // seen long ago by its own clock: no need to watch it for the whole window
+    const quiet = Math.max(0, Date.now() - seen.seenAt);
+    const until = Date.now() + Math.max(0, timing.staleMs - quiet);
+    while (Date.now() < until) {
+      await sleep(Math.max(10, Math.floor(timing.beatMs / 4)));
+      const now = db.serverLock.holder();
+      if (!now) break;
+      if (now.start !== seen.start || now.seenAt !== seen.seenAt) refuse(now);
+    }
+  }
+  db.immediate(() => {
+    const now = db.serverLock.holder();
+    if (now && !(seen && now.start === seen.start && now.seenAt === seen.seenAt)) refuse(now);
+    db.serverLock.take(me, Date.now());
+  });
+  if (seen && seen.start !== me.start && db.serverLock.holder()?.start === me.start)
+    log.info(
+      'The last server on this data folder stopped without saying so; starting in its place',
+      {
+        lastSeen: new Date(seen.seenAt).toISOString(),
+        host: seen.host,
+        pid: seen.pid,
+      },
+    );
+  return {
+    beat: () => db.serverLock.beat(me.start, Date.now()),
+    release: () => db.serverLock.release(me.start),
+  };
+}
+
 export async function serve(options: ServeOptions = {}): Promise<number> {
   const env = options.env ?? process.env;
   const config = settingsOrFail(env);
@@ -210,14 +276,46 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
     log.warn('Ignoring an environment variable that is not a setting', { variable: name });
   const services = servicesOrFail(config, log);
   const { wf, identity } = services;
-  // a write still claimed by the process before this one never committed: its key is free again
+  const timing = options.oneServer ?? ONE_SERVER;
+  let folder: Awaited<ReturnType<typeof holdTheFolder>>;
+  try {
+    folder = await holdTheFolder(services.db, config, log, timing);
+  } catch (e) {
+    await services.close();
+    throw e;
+  }
+  // set once the server runs: another start took the folder while this one could not beat
+  let lost: (() => void) | undefined;
+  const heartbeat = setInterval(() => {
+    try {
+      if (!folder.beat()) lost?.();
+    } catch (e) {
+      log.error('Saying this server still holds the data folder failed', errorFields(e));
+    }
+  }, timing.beatMs);
+  heartbeat.unref();
+  const letGo = (): void => {
+    clearInterval(heartbeat);
+    try {
+      folder.release();
+    } catch (e) {
+      log.error('Letting go of the data folder failed', errorFields(e));
+    }
+  };
+  // the folder is this server's alone (holdTheFolder): a write still claimed by the
+  // process before this one never committed, so its key is free again
   const abandoned = services.db.idempotency.releaseAbandoned();
   if (abandoned) log.info('Let go of Idempotency-Key claims left by the last run', { abandoned });
   let draining = false;
   const server = createServer(createApp({ config, services, log, draining: () => draining }));
   const stopSweeping = startSweeping(identity, log);
   const stopCollecting = startCollecting(services.db, services.blobs, log);
-  const stopBackground = startBackground(services, config, log);
+  const stopWorking = startBackground(services, config, log);
+  // once no request is left: the next start may let go of whatever is still claimed
+  const stopBackground = (): void => {
+    stopWorking();
+    letGo();
+  };
   try {
     await listen(server, config);
   } catch (e) {
@@ -260,6 +358,14 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
         resolve(0),
       );
     }
+    lost = () => {
+      clearInterval(heartbeat);
+      log.error(
+        'Another server took this data folder while this one could not say it still held it; stopping',
+        { setting: 'COUNTERSIGN_DATA' },
+      );
+      shutDown('data folder taken');
+    };
     process.once('SIGTERM', onTerm);
     process.once('SIGINT', onInt);
     options.signal?.addEventListener('abort', onAbort, { once: true });

@@ -14,9 +14,10 @@ import { fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crPage from './fixtures/change-requests-5.json';
 import { ADA, INSTANCE, PRIYA } from './instances';
+import { freshTab, storedText, STORAGE_MODES } from './storage-modes';
 
 beforeEach(() => {
-  sessionStorage.clear();
+  freshTab();
   keepFor(null);
 });
 
@@ -33,73 +34,6 @@ const SAMPLE: Record<KeptKind, string> = {
   placedCopy: KEPT.placedCopy(7),
 };
 
-describe.each(Object.entries(SAMPLE))('what is kept as %s', (_kind, key) => {
-  it('is seen by nobody else on the browser', () => {
-    keepFor('marcus');
-    writeKept(key, 'Marcus’s');
-    keepFor('priya');
-    expect(readKept(key)).toBe('');
-    keepFor(null);
-    expect(readKept(key)).toBe('');
-  });
-
-  it('is there for the same person after their session ended', () => {
-    keepFor('marcus');
-    writeKept(key, 'Marcus’s');
-    keepFor(null);
-    keepFor('marcus');
-    expect(readKept(key)).toBe('Marcus’s');
-  });
-
-  it('is gone once they sign out, and only theirs goes', () => {
-    keepFor('priya');
-    writeKept(key, 'Priya’s');
-    keepFor('marcus');
-    writeKept(key, 'Marcus’s');
-    forgetKept('marcus');
-    expect(readKept(key)).toBe('');
-    keepFor('priya');
-    expect(readKept(key)).toBe('Priya’s');
-  });
-});
-
-describe('a comment half written when its author signs out', () => {
-  it('is not in the box of the next person to sign in on that tab', async () => {
-    let me = ADA;
-    fakeApi({
-      '/instance': INSTANCE,
-      '/me': () => me,
-      '/auth/sign-out': () => {
-        me = PRIYA;
-        return { ok: true };
-      },
-      '/bootstrap': bootstrap,
-      '/me/notifications/unread-count': { unread: 0 },
-      '/change-requests/5': crPage,
-    });
-    const { unmount } = render(
-      <MemoryRouter initialEntries={['/cr/5']}>
-        <App />
-      </MemoryRouter>,
-    );
-    const box = (await screen.findByTestId('new-comment')) as HTMLTextAreaElement;
-    fireEvent.change(box, { target: { value: 'Half a thought from Ada' } });
-    fireEvent.click(screen.getByRole('button', { name: /Ada Lovelace/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    await screen.findByRole('heading', { name: 'Sign in' });
-    unmount();
-    // Priya, signed in on the same tab
-    render(
-      <MemoryRouter initialEntries={['/cr/5']}>
-        <App />
-      </MemoryRouter>,
-    );
-    const hers = (await screen.findByTestId('new-comment')) as HTMLTextAreaElement;
-    expect(hers.value).toBe('');
-    expect(JSON.stringify(sessionStorage)).not.toContain('Half a thought');
-  });
-});
-
 /** The demo menu acts as `id`; the comment box, as drawn for them. */
 async function actAs(id: string): Promise<HTMLTextAreaElement> {
   fireEvent.click(await screen.findByTestId('user-switcher'));
@@ -112,27 +46,98 @@ async function actAs(id: string): Promise<HTMLTextAreaElement> {
   return (await screen.findByTestId('new-comment')) as HTMLTextAreaElement;
 }
 
-describe('a comment half written in the demo, then the menu acts as someone else', () => {
-  it('is not in the other sample person’s box, and is back for its author', async () => {
-    fakeApi({
-      '/instance': { ...INSTANCE, demo: true },
-      '/me': PRIYA,
-      '/demo/sign-in': (call: FakeCall) => ({
-        ...PRIYA,
-        id: (call.body as { userId: string }).userId,
-      }),
-      '/bootstrap': bootstrap,
-      '/me/notifications/unread-count': { unread: 0 },
-      '/change-requests/5': crPage,
+/** every test here, with the browser's storage working, full, and throwing on any access */
+describe.each(STORAGE_MODES)('with storage %s', (mode) => {
+  beforeEach(() => freshTab(mode));
+  describe.each(Object.entries(SAMPLE))('what is kept as %s', (_kind, key) => {
+    it('is seen by nobody else on the browser', () => {
+      keepFor('marcus');
+      writeKept(key, 'Marcus’s');
+      keepFor('priya');
+      expect(readKept(key)).toBe('');
+      keepFor(null);
+      expect(readKept(key)).toBe('');
     });
-    render(
-      <MemoryRouter initialEntries={['/cr/5']}>
-        <App />
-      </MemoryRouter>,
-    );
-    const box = (await screen.findByTestId('new-comment')) as HTMLTextAreaElement;
-    fireEvent.change(box, { target: { value: 'Half a thought from Priya' } });
-    expect((await actAs('sarah')).value).toBe('');
-    expect((await actAs('priya')).value).toBe('Half a thought from Priya');
+
+    it('is there for the same person after their session ended', () => {
+      keepFor('marcus');
+      writeKept(key, 'Marcus’s');
+      keepFor(null);
+      keepFor('marcus');
+      expect(readKept(key)).toBe('Marcus’s');
+    });
+
+    it('is gone once they sign out, and only theirs goes', () => {
+      keepFor('priya');
+      writeKept(key, 'Priya’s');
+      keepFor('marcus');
+      writeKept(key, 'Marcus’s');
+      forgetKept('marcus');
+      expect(readKept(key)).toBe('');
+      keepFor('priya');
+      expect(readKept(key)).toBe('Priya’s');
+    });
+  });
+
+  describe('a comment half written when its author signs out', () => {
+    it('is not in the box of the next person to sign in on that tab', async () => {
+      let me = ADA;
+      fakeApi({
+        '/instance': INSTANCE,
+        '/me': () => me,
+        '/auth/sign-out': () => {
+          me = PRIYA;
+          return { ok: true };
+        },
+        '/bootstrap': bootstrap,
+        '/me/notifications/unread-count': { unread: 0 },
+        '/change-requests/5': crPage,
+      });
+      const { unmount } = render(
+        <MemoryRouter initialEntries={['/cr/5']}>
+          <App />
+        </MemoryRouter>,
+      );
+      const box = (await screen.findByTestId('new-comment')) as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: 'Half a thought from Ada' } });
+      fireEvent.click(screen.getByRole('button', { name: /Ada Lovelace/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      await screen.findByRole('heading', { name: 'Sign in' });
+      unmount();
+      // Priya, signed in on the same tab
+      render(
+        <MemoryRouter initialEntries={['/cr/5']}>
+          <App />
+        </MemoryRouter>,
+      );
+      const hers = (await screen.findByTestId('new-comment')) as HTMLTextAreaElement;
+      expect(hers.value).toBe('');
+      expect(storedText()).not.toContain('Half a thought');
+    });
+  });
+
+  describe('a comment half written in the demo, then the menu acts as someone else', () => {
+    it('is not in the other sample person’s box, and is back for its author', async () => {
+      fakeApi({
+        '/instance': { ...INSTANCE, demo: true },
+        '/me': PRIYA,
+        '/demo/sign-in': (call: FakeCall) => ({
+          ...PRIYA,
+          id: (call.body as { userId: string }).userId,
+        }),
+        '/bootstrap': bootstrap,
+        '/me/notifications/unread-count': { unread: 0 },
+        '/change-requests/5': crPage,
+      });
+      render(
+        <MemoryRouter initialEntries={['/cr/5']}>
+          <App />
+        </MemoryRouter>,
+      );
+      const box = (await screen.findByTestId('new-comment')) as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: 'Half a thought from Priya' } });
+      expect((await actAs('sarah')).value).toBe('');
+      expect((await actAs('priya')).value).toBe('Half a thought from Priya');
+    });
   });
 });

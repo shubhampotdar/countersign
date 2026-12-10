@@ -73,11 +73,14 @@ export function requestHash(
  * with it left (true: answered, the handler must not run). Once claimed, the
  * write keeps its answer, and the route lets the key go on every other path.
  */
-export function claimKey(
-  db: Db,
-  res: Response,
-  claim: { userId: string; key: string; hash: string; now: number },
-): boolean {
+export interface KeyClaim {
+  userId: string;
+  key: string;
+  hash: string;
+  now: number;
+}
+
+export function claimKey(db: Db, res: Response, claim: KeyClaim): boolean {
   const { userId, key, hash, now } = claim;
   const found = db.idempotency.begin(userId, key, hash, now, now + IDEMPOTENCY_HOURS * HOUR_MS);
   if (found.state === 'other-request')
@@ -97,4 +100,22 @@ export function claimKey(
     return true;
   }
   return false;
+}
+
+/**
+ * Keep the answer to a claimed request, in the transaction that writes: kept
+ * even if the claim went meanwhile, so what was written always has its answer.
+ */
+export function keepAnswer(
+  db: Db,
+  claim: KeyClaim,
+  workspaceId: number | null,
+  status: number,
+  body: string,
+): void {
+  db.idempotency.finish(
+    { ...claim, expiresAt: claim.now + IDEMPOTENCY_HOURS * HOUR_MS, workspaceId },
+    status,
+    body,
+  );
 }

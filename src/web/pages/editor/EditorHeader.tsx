@@ -3,6 +3,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import type { DraftPageData } from '../../../shared/api/drafts';
+import { NotKeptNote } from '../../components/NotKeptNote';
 
 export function EditorHeader({
   draft,
@@ -31,6 +32,7 @@ export function EditorHeader({
           </Link>{' '}
           {detail}
         </div>
+        <NotKeptNote />
       </div>
       <div className="actions" style={{ alignItems: 'center' }}>
         <input

@@ -12,7 +12,14 @@
  * and whatever listens with `onMaybeChanged` loads again, so what is on screen is what the server
  * now holds.
  */
-import { ConflictReason, ErrorCode, IDEMPOTENCY_HEADER } from '../../shared/api/common';
+import {
+  ACTING_AS_HEADER,
+  ConflictReason,
+  ErrorBody,
+  ErrorCode,
+  IDEMPOTENCY_HEADER,
+  USER_HEADER,
+} from '../../shared/api/common';
 import { KeyOutcome } from '../../shared/api/idempotency';
 import { askAgainGap } from './useAskAgain';
 
@@ -32,7 +39,14 @@ export type FailureReason =
   /** a write with a key whose answer was lost: the server says nothing was written under it */
   | 'not-made'
   /** a write with a key whose answer was lost, and the server could not say what became of it */
-  | 'outcome-unknown';
+  | 'outcome-unknown'
+  /**
+   * a write with a key whose answer was lost, whose outcome the server knows but whose answer it
+   * no longer gives: the person can no longer open what it was made in
+   */
+  | 'out-of-reach'
+  /** someone else is signed in in this browser now: this tab, shown as another person, sends nothing */
+  | 'another-person';
 
 export class ApiError extends Error {
   constructor(
@@ -68,6 +82,16 @@ export interface RequestOptions {
   idempotencyKey?: string;
   /** told when the outcome is not known yet and is being asked for again ("Still saving") */
   onStillWorking?: () => void;
+  /**
+   * The person asked again: the server is to work it out now (Cache-Control: no-cache), not
+   * answer what it remembers of work that stopped a moment ago.
+   */
+  fresh?: boolean;
+  /**
+   * a read that answers for one person only (what became of their key): it says who the tab acts
+   * as, so the server refuses another person rather than answering "none"
+   */
+  asShown?: boolean;
 }
 
 /**
@@ -116,6 +140,73 @@ export function onSignedIn(listener: () => void): () => void {
 /** Someone has just signed in: what was refused for want of a session can be asked for again. */
 export function announceSignedIn(): void {
   for (const listener of signedInListeners) listener();
+}
+
+/** The person a tab shows, by id and name. */
+export interface Shown {
+  id: string;
+  name: string;
+}
+
+/** Another person found signed in in this browser while the tab shows `was` (nobody: `nowId` null). */
+export interface AnotherPerson {
+  was: Shown;
+  nowId: string | null;
+}
+
+/**
+ * The person this tab shows: every change it sends says so (ACTING_AS_HEADER), and every answer
+ * is checked against it (USER_HEADER). Null while it shows nobody (signing in, setup).
+ */
+let shown: Shown | null = null;
+/** set once someone else is found signed in: from then on the tab sends nothing */
+let leftBehind: AnotherPerson | null = null;
+const anotherPersonListeners = new Set<(found: AnotherPerson) => void>();
+
+/** A page loaded afresh: it shows nobody yet, and may send again. */
+export function newTab(): void {
+  shown = null;
+  leftBehind = null;
+}
+
+/** The tab shows `person` from now on (null: nobody, while it changes). */
+export function showPerson(person: Shown | null): void {
+  shown = person;
+}
+
+/** Be told, once, when someone else is found signed in, until the returned function is called. */
+export function onAnotherPerson(listener: (found: AnotherPerson) => void): () => void {
+  anotherPersonListeners.add(listener);
+  return () => anotherPersonListeners.delete(listener);
+}
+
+const LEFT_BEHIND =
+  'Someone else is signed in in this browser now, so nothing more is sent from this page.';
+
+/** This tab is no longer its person's: said once, and the error the request ends with. */
+function anotherPerson(nowId: string | null): ApiError {
+  if (shown && !leftBehind) {
+    leftBehind = { was: shown, nowId };
+    for (const listener of anotherPersonListeners) listener(leftBehind);
+  }
+  return new ApiError(LEFT_BEHIND, 'another-person', 0);
+}
+
+/**
+ * Who is signed in in this browser now, for the notice of a tab left behind: the one read made
+ * after the tab stopped (it changes nothing). Null when nobody is, or the server cannot say.
+ */
+export async function whoIsHereNow(): Promise<Shown | null> {
+  try {
+    const res = await fetch('/api/me');
+    if (!res.ok) return null;
+    const me: unknown = await res.json();
+    if (typeof me !== 'object' || me === null) return null;
+    const { id, name } = me as Partial<Shown>;
+    return typeof id === 'string' && typeof name === 'string' ? { id, name } : null;
+  } catch {
+    return null;
+  }
 }
 
 const maybeChangedListeners = new Set<() => void>();
@@ -178,8 +269,18 @@ function limitedSignal(caller: AbortSignal | undefined, ms: number) {
 }
 
 async function send(path: string, opts: RequestOptions): Promise<Response> {
+  if (leftBehind) throw new ApiError(LEFT_BEHIND, 'another-person', 0);
+  const res = await sendOnce(path, opts);
+  // an answer for someone else: another tab signed out and in, and this one is not theirs
+  const answeredFor = res.headers.get(USER_HEADER);
+  if (shown && answeredFor !== null && answeredFor !== shown.id) throw anotherPerson(answeredFor);
+  return res;
+}
+
+async function sendOnce(path: string, opts: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = {};
   if (opts.idempotencyKey) headers[IDEMPOTENCY_HEADER] = opts.idempotencyKey;
+  if (opts.fresh) headers['cache-control'] = 'no-cache';
   let body: BodyInit | undefined;
   if (opts.form) {
     body = opts.form;
@@ -189,6 +290,8 @@ async function send(path: string, opts: RequestOptions): Promise<Response> {
   }
   const method = opts.method ?? (body ? 'POST' : 'GET');
   const changes = method !== 'GET';
+  // the server refuses a change made as someone who is no longer signed in here
+  if ((changes || opts.asShown) && shown) headers[ACTING_AS_HEADER] = shown.id;
   const limit = limitedSignal(opts.signal, timeLimitOf(opts));
   try {
     return await Promise.race([
@@ -283,6 +386,9 @@ async function failure(res: Response): Promise<ApiError> {
   const explanation = serverExplanation(body);
   const requestId = requestIdOf(res, body);
   const retryAfter = retryAfterOf(res);
+  if (ErrorBody.safeParse(body).data?.code === 'signed_in_as_another') {
+    return anotherPerson(res.headers.get(USER_HEADER));
+  }
   if (res.status === 401) {
     // a wrong password is a 401 with its own explanation; a lapsed session may have none
     const error = new ApiError(explanation ?? SIGNED_OUT, 'signed-out', 401, body, requestId);
@@ -315,10 +421,19 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
-/** The outcome is not known: no answer came, or the first request with the key is still running. */
-const outcomeUnknown = (e: unknown): boolean =>
-  e instanceof ApiError &&
-  (e.reason === 'timed-out' || e.reason === 'network' || conflictReason(e) === 'in_progress');
+/**
+ * Whether a keyed write's failure is the server's own answer to it: a refusal (4xx) in the API's
+ * shape, or the person's session or page ending. Anything else (no answer, none in time, any 5xx,
+ * a body that is not the API's or is cut off, the first request with the key still running)
+ * cannot tell whether the write was made.
+ */
+function serversOwnAnswer(e: unknown): boolean {
+  if (!(e instanceof ApiError)) return false;
+  if (e.reason === 'cancelled' || e.reason === 'signed-out' || e.reason === 'another-person')
+    return true;
+  if (conflictReason(e) === 'in_progress') return false;
+  return e.status >= 400 && e.status < 500 && ErrorBody.safeParse(e.body).success;
+}
 
 export const NOT_MADE = 'This did not go through: nothing was changed. You can send it again.';
 export const CANNOT_TELL =
@@ -332,19 +447,34 @@ export async function askOutcome(key: string, signal?: AbortSignal): Promise<Key
   try {
     const answer = await requestOnce<unknown>(`/idempotency/${encodeURIComponent(key)}`, {
       signal,
+      asShown: true,
     });
     const parsed = KeyOutcome.safeParse(answer);
     return parsed.success ? parsed.data : null;
   } catch (e) {
     // a cancelled request, or a session that ended, is for the caller; anything else is "cannot ask"
-    if (e instanceof ApiError && (e.reason === 'cancelled' || e.reason === 'signed-out')) throw e;
+    if (e instanceof ApiError && ['cancelled', 'signed-out', 'another-person'].includes(e.reason))
+      throw e;
     return null;
   }
 }
 
-/** A write's answer, from what the server kept of it: its body, or the refusal it was. */
+export const SAVED_OUT_OF_REACH = 'This was saved, and you can no longer open it.';
+export const REFUSED_OUT_OF_REACH =
+  'This did not go through, and you can no longer open what it was for.';
+
+/**
+ * A write's answer, from what the server kept of it: its body, or the refusal it was. When the
+ * person can no longer open what it was made in, the server keeps only whether it went through:
+ * that is said in plain words, never handed on as an empty answer.
+ */
 function answerOf<T>(outcome: Extract<KeyOutcome, { state: 'done' }>): T {
-  if (outcome.status >= 200 && outcome.status < 300) return outcome.body as T;
+  const made = outcome.status >= 200 && outcome.status < 300;
+  if (!outcome.canOpen) {
+    const words = made ? SAVED_OUT_OF_REACH : REFUSED_OUT_OF_REACH;
+    throw new ApiError(words, 'out-of-reach', outcome.status);
+  }
+  if (made) return outcome.body as T;
   throw new ApiError(
     serverExplanation(outcome.body) ?? NOT_MADE,
     'refused',
@@ -387,7 +517,7 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
   try {
     return await requestOnce<T>(path, opts);
   } catch (e) {
-    if (!outcomeUnknown(e) || opts.signal?.aborted) throw e;
+    if (serversOwnAnswer(e) || opts.signal?.aborted) throw e;
     return untilKnown<T>(key, {
       signal: opts.signal,
       onStillWorking: opts.onStillWorking,

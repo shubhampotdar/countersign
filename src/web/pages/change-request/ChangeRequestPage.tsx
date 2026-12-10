@@ -38,7 +38,10 @@ import { KnownPeople } from '../../people';
 
 export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }): ReactElement {
   const { id } = useParams();
-  const { data, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
+  const { data, error, reload, askAgain } = useApi(
+    getChangeRequest,
+    id ? { params: { id } } : null,
+  );
   const { userId } = useSession();
   const [reviewing, setReviewing] = useState<ReviewState | null>(null);
   const listInput = id ? { params: { id } } : null;
@@ -123,8 +126,8 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
               aria-current={tab === 'changes' ? 'page' : undefined}
               data-testid="tab-changes"
             >
-              <FileDiff size={15} /> Changes {/* no count when the draft could not be compared */}
-              {data.counts ? <span className="count">{changeCount(data.counts)}</span> : null}
+              <FileDiff size={15} /> Changes
+              <ChangeCount counts={data.counts} summary={data.summary} />
             </Link>
             <span className="grow" />
             <span
@@ -139,6 +142,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
             <ConversationTab
               data={data}
               reload={reload}
+              askAgain={askAgain}
               isAuthor={isAuthor}
               timeline={timeline}
               threads={threads}
@@ -163,6 +167,15 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
       </MentionScope>
     </KnownPeople>
   );
+}
+
+/** The tab's number; none when the draft could not be compared, or the counts miss what it lists. */
+function ChangeCount({
+  counts,
+  summary,
+}: Pick<ChangeRequestPageData, 'counts' | 'summary'>): ReactElement | null {
+  const count = counts ? changeCount(counts, summary) : null;
+  return count === null ? null : <span className="count">{count}</span>;
 }
 
 function Header({ data }: { data: ChangeRequestPageData }): ReactElement {

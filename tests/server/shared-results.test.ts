@@ -3,10 +3,11 @@
  * dropped only when nobody waits for it any more: one requester closing its
  * page must not fail the other's.
  */
-import { expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HttpError } from '../../src/server/errors';
 import type { EngineWork } from '../../src/server/work/engine-work';
 import { asRequest, currentRequest } from '../../src/server/work/request-context';
-import { Results } from '../../src/server/workflow/results';
+import { FAILURE_KEPT_MS, Results } from '../../src/server/workflow/results';
 
 const nothing = (): void => undefined;
 
@@ -74,4 +75,61 @@ it('drops a shared run once everyone waiting for it has gone', async () => {
   work.finish();
   await expect(again).resolves.toBe('done');
   expect(work.runs()).toBe(2);
+});
+
+/** An engine that fails every task with what `fail` makes, counting runs. */
+function failingWith(fail: () => unknown) {
+  let runs = 0;
+  const engine = {
+    run: () => {
+      runs++;
+      return Promise.reject(fail());
+    },
+  } as unknown as EngineWork;
+  return { results: new Results(engine, 1_000_000), runs: () => runs };
+}
+const args = (blob: string) => ({ kind: 'xlsx' as const, blob, candidates: [] });
+
+const ask = (results: Results, blob: string, again = false) =>
+  asRequest({ ...request('ana').context, askingAgain: again }, () =>
+    results.of('closest', args(blob)),
+  ).catch((e: unknown) => e);
+
+describe('a failure, remembered', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('for as long as a success when it follows from the work, until the work changes', async () => {
+    const tooLarge = new HttpError('too_large', 'Over the limit.');
+    const { results, runs } = failingWith(() => tooLarge);
+    expect(await ask(results, 'a')).toBe(tooLarge);
+    expect(await ask(results, 'a', true)).toBe(tooLarge);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 24 * 3600_000);
+    expect(await ask(results, 'a')).toBe(tooLarge);
+    expect(runs()).toBe(1);
+    expect(results.known('closest', args('a'))).toEqual({ ok: false, error: tooLarge });
+    await ask(results, 'b');
+    expect(runs()).toBe(2);
+  });
+
+  it('for a minute when it may not happen again, and tried again at once when asked again', async () => {
+    const { results, runs } = failingWith(() => new Error('Terminating worker thread'));
+    await ask(results, 'a');
+    await ask(results, 'a');
+    expect(runs()).toBe(1);
+    await ask(results, 'a', true);
+    expect(runs()).toBe(2);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + FAILURE_KEPT_MS);
+    expect(results.known('closest', args('a'))).toBeUndefined();
+    await ask(results, 'a');
+    expect(runs()).toBe(3);
+  });
+
+  it('not at all when it is about the moment or the asker', async () => {
+    for (const code of ['unavailable', 'rate_limited', 'not_found'] as const) {
+      const { results, runs } = failingWith(() => new HttpError(code, 'Not now.'));
+      await ask(results, 'a');
+      await ask(results, 'a');
+      expect(runs(), code).toBe(2);
+    }
+  });
 });

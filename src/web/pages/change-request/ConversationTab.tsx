@@ -40,12 +40,15 @@ function inTimeOrder(events: readonly ActivityEvent[]): ActivityEvent[] {
 export function ConversationTab({
   data,
   reload,
+  askAgain,
   isAuthor,
   timeline,
   threads,
 }: {
   data: ChangeRequestPageData;
   reload: () => void;
+  /** load the page again, asking the server to try work that stopped now */
+  askAgain: () => void;
   isAuthor: boolean;
   /** the timeline and the threads loaded so far, and the way to the rest */
   timeline: Rest<ActivityEvent>;
@@ -115,7 +118,7 @@ export function ConversationTab({
             canWrite={can(data.access, 'comment')}
           />
         </div>
-        <MergeBox data={data} reload={reload} />
+        <MergeBox data={data} reload={reload} askAgain={askAgain} />
         {cr.status === 'open' && can(data.access, 'comment') ? (
           <div className="tl-item">
             <Avatar user={me} size="lg" />

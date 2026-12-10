@@ -3,9 +3,10 @@
  * wording of a document's paragraphs. Saving sends the edits to the server,
  * which applies them to the file and adds a new draft version.
  */
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { useParams } from 'react-router-dom';
 import { getDraft } from '../../../shared/api/drafts';
+import type { VersionView } from '../../../shared/api/records';
 import { viewVersion } from '../../../shared/api/versions';
 import { T } from '../../../shared/glossary';
 import { refusal } from '../../access';
@@ -21,6 +22,13 @@ import { SheetEditor } from './SheetEditor';
 export function EditorPage(): ReactElement {
   const { id } = useParams();
   const { data: draft, error, reload } = useApi(getDraft, id ? { params: { id } } : null);
+  /** a save that went through while more was typed: the version it made, which the editor reopens on */
+  const [savedAs, setSavedAs] = useState<VersionView | null>(null);
+  const savedWithMore = (made: VersionView): void => {
+    setSavedAs(made);
+    // the draft's newest version is now the one the save made
+    reload();
+  };
   // with edits kept, the version they were made on: a newer one arriving (the page loaded again)
   // is offered, never swapped in under them; with none, the draft's newest
   const kept = draft ? readKeptEdits(draft.draft.id, draft.file.kind) : null;
@@ -57,10 +65,31 @@ export function EditorPage(): ReactElement {
   return (
     <KnownPeople users={draft.users}>
       <ReloadFailed error={error ?? viewError} onRetry={error ? reload : reloadView} />
+      {savedAs && savedAs.id === view.version.id ? (
+        <output className="banner ok mb" data-testid="save-done-since">
+          Your save went through as version {savedAs.number}. What you typed since it was sent is
+          here and is not saved yet: save it when you are ready.
+        </output>
+      ) : null}
+      {/* a new version shown is a new editor, starting from the edits kept for it */}
       {view.kind === 'xlsx' ? (
-        <SheetEditor draft={draft} version={view.version} model={view.model} />
+        <SheetEditor
+          key={view.version.id}
+          draft={draft}
+          version={view.version}
+          model={view.model}
+          onSavedWithMore={savedWithMore}
+          onNotMade={reload}
+        />
       ) : (
-        <DocEditor draft={draft} version={view.version} model={view.model} />
+        <DocEditor
+          key={view.version.id}
+          draft={draft}
+          version={view.version}
+          model={view.model}
+          onSavedWithMore={savedWithMore}
+          onNotMade={reload}
+        />
       )}
     </KnownPeople>
   );
