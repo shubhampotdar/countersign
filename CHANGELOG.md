@@ -23,6 +23,15 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A formula the engine cannot recalculate, and that a change may feed, is marked "not recalculated" instead of showing a number that may be out of date: `INDIRECT`, `OFFSET`, references across a range of sheets, references into tables, newer functions and array formulas. Checks that need its value report "not run".
 - A check, "Nothing is lost in writing", that fails when writing a merge would drop parts of the workbook such as pivot tables, charts or drawings, and names them.
 - A warning wherever a document holds text the comparison does not cover, such as text boxes.
+- More of a file is compared and merged. Workbooks: defined names, cell notes, data validation, conditional formats, and the order and visibility of sheets. Documents: headers, footers, footnotes and endnotes. Each kind has its own list in the diff, and two people changing the same item is a conflict to resolve.
+- A notice when a Word document arrives with tracked changes, saying how many and by whom, and that they are compared as if accepted.
+- Webhooks for a workspace, signed with HMAC-SHA256, with a delivery log, retries and redelivery.
+- Checks reported by an outside system through the API, shown beside the built-in ones, with checks a workspace can require before merge.
+- A notifications page with an unread count, email for them where the instance can send mail, and @mentions in comments.
+- Default reviewers for a file, and a search across change requests.
+- An OpenAPI 3.1 description of the API, written from the same contract the server and the web app use: `docs/api/openapi.json`, and `GET /api/openapi.json`.
+- A first-run page, an About page, a list of keyboard shortcuts (press `?`), a layout for tablets, and a print layout for the evidence pack.
+- The evidence page says whether the pack is signed by this instance's key, and the returned-copy page says whether the file's stamp was verified.
 - Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -45,6 +54,8 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A review names the version the reviewer saw, and approving anything but the newest version is refused. Saving a draft names the version it started from, so two saves cannot overwrite each other.
 - The token for turning a returned copy into a draft is random, single use and tied to the person and the file. It was the file's hash.
 - One person can run only a few engine tasks at a time, so nobody can hold up the queue for everyone.
+- Inserting or deleting rows on a sheet that has Excel tables, notes, pivot tables, sparklines or form controls now keeps them and moves them with their rows. Before, the workbook was rebuilt and they were lost. Inserting or deleting columns on such a sheet still rebuilds it; see [limitations](docs/limitations.md).
+- A page names only the people it refers to. Before, every page carried the name of everyone on the instance.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -68,6 +79,9 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Editing a workbook that uses the 1904 date system moved every date by four years.
 - Deleting rows could write a workbook that could not be read back.
 - An approval could count for a version the reviewer had not seen, and an edit saved while its request was being merged could reach Main unapproved.
+- Deleting the last row of a sheet left defined names pointing at the deleted row.
+- A workbook with an embedded object could be refused as unreadable.
+- In a Word merge, pictures and links in paragraphs taken from the draft pointed at nothing.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.
