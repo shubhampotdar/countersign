@@ -77,7 +77,7 @@ describe('acting on the version shown', () => {
 
 /** An editor's save, reduced to what a refused save needs. */
 function Editing(): React.ReactElement {
-  const head = useDraftHead(DRAFT_PAGE);
+  const head = useDraftHead(DRAFT_PAGE, DRAFT_PAGE.head.id);
   const { run } = useAction();
   const save = (): void =>
     void run(async () => {

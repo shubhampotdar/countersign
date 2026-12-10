@@ -10,7 +10,8 @@
  * change that runs out of time may still have been made: the person is told so, and whatever
  * listens with `onMaybeChanged` loads again, so what is on screen is what the server now holds.
  */
-import { ConflictReason } from '../../shared/api/common';
+import { ConflictReason, IDEMPOTENCY_HEADER } from '../../shared/api/common';
+import { askAgainGap } from './useAskAgain';
 
 export type FailureReason =
   /** the server refused with an explanation (`{ error }`), kept in the message */
@@ -53,6 +54,30 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** how long to wait for an answer; by default `READ_TIME_LIMIT_MS` or `WRITE_TIME_LIMIT_MS` */
   timeLimitMs?: number;
+  /**
+   * For a request that stores a version or merges: one key per attempt the person started. With
+   * it, a lost answer is asked for again with the same key, which gets the first outcome.
+   */
+  idempotencyKey?: string;
+  /** told when the outcome is not known yet and is being asked for again ("Still saving") */
+  onStillWorking?: () => void;
+}
+
+/**
+ * A request with a key is asked again at most this many times, and for at most twice its own
+ * time limit, before the app says it does not know: a server that answers nothing is not waited
+ * on for minutes behind "Still saving".
+ */
+export const ASK_AGAIN_ROUNDS = 6;
+
+/** How long one request waits for its answer. */
+function timeLimitOf(opts: RequestOptions): number {
+  const changes =
+    (opts.method ?? (opts.body !== undefined || opts.form ? 'POST' : 'GET')) !== 'GET';
+  return (
+    opts.timeLimitMs ??
+    (opts.form ? LONG_TIME_LIMIT_MS : changes ? WRITE_TIME_LIMIT_MS : READ_TIME_LIMIT_MS)
+  );
 }
 
 /** Loading what a page shows. */
@@ -147,6 +172,7 @@ function limitedSignal(caller: AbortSignal | undefined, ms: number) {
 
 async function send(path: string, opts: RequestOptions): Promise<Response> {
   const headers: Record<string, string> = {};
+  if (opts.idempotencyKey) headers[IDEMPOTENCY_HEADER] = opts.idempotencyKey;
   let body: BodyInit | undefined;
   if (opts.form) {
     body = opts.form;
@@ -156,11 +182,7 @@ async function send(path: string, opts: RequestOptions): Promise<Response> {
   }
   const method = opts.method ?? (body ? 'POST' : 'GET');
   const changes = method !== 'GET';
-  const limit = limitedSignal(
-    opts.signal,
-    opts.timeLimitMs ??
-      (opts.form ? LONG_TIME_LIMIT_MS : changes ? WRITE_TIME_LIMIT_MS : READ_TIME_LIMIT_MS),
-  );
+  const limit = limitedSignal(opts.signal, timeLimitOf(opts));
   try {
     return await Promise.race([
       fetch(`/api${path}`, { method, headers, body, signal: limit.signal }),
@@ -170,6 +192,8 @@ async function send(path: string, opts: RequestOptions): Promise<Response> {
     if (opts.signal?.aborted) throw new ApiError('The request was cancelled.', 'cancelled', 0);
     if (limit.signal.aborted) {
       if (!changes) throw new ApiError(TOO_SLOW_TO_READ, 'timed-out', 0);
+      // with a key, the outcome is asked for again before anything is said or loaded again
+      if (opts.idempotencyKey) throw new ApiError(TOO_SLOW_TO_CHANGE, 'timed-out', 0);
       for (const listener of maybeChangedListeners) listener();
       throw new ApiError(TOO_SLOW_TO_CHANGE, 'timed-out', 0);
     }
@@ -266,8 +290,47 @@ async function failure(res: Response): Promise<ApiError> {
   );
 }
 
-/** Call `/api<path>` and return its JSON. A request with a body defaults to POST. */
+/** A pause before asking again, cut short if the request is cancelled. */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(new ApiError('The request was cancelled.', 'cancelled', 0));
+    });
+  });
+}
+
+/** The outcome is not known: no answer came, or the first request with the key is still running. */
+const outcomeUnknown = (e: unknown): boolean =>
+  e instanceof ApiError &&
+  (e.reason === 'timed-out' || e.reason === 'network' || conflictReason(e) === 'in_progress');
+
+/**
+ * Call `/api<path>` and return its JSON. A request with a body defaults to POST. One with an
+ * idempotency key whose outcome is not known is asked again with the same key, after gaps that
+ * grow, until the server gives its outcome; past `ASK_AGAIN_ROUNDS` the app says it does not
+ * know, and pages load again to show what is there.
+ */
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
+  if (!opts.idempotencyKey) return requestOnce<T>(path, opts);
+  const giveUpAt = Date.now() + 2 * timeLimitOf(opts);
+  for (let round = 0; ; round += 1) {
+    try {
+      return await requestOnce<T>(path, opts);
+    } catch (e) {
+      if (!outcomeUnknown(e) || opts.signal?.aborted) throw e;
+      if (round >= ASK_AGAIN_ROUNDS || Date.now() >= giveUpAt) {
+        for (const listener of maybeChangedListeners) listener();
+        throw new ApiError(TOO_SLOW_TO_CHANGE, 'timed-out', 0);
+      }
+      opts.onStillWorking?.();
+      await pause(askAgainGap(round), opts.signal);
+    }
+  }
+}
+
+async function requestOnce<T>(path: string, opts: RequestOptions): Promise<T> {
   const res = await send(path, opts);
   if (!res.ok) throw await failure(res);
   const read = await readJson(res);

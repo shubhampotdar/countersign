@@ -49,6 +49,7 @@ const HOOK: Webhook = {
   disabledReason: null,
   droppedCount: 0,
   droppedSince: null,
+  revision: 1,
   createdBy: 'priya',
   createdAt: AT,
   lastDelivery: null,

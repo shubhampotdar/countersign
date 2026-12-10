@@ -112,7 +112,13 @@ function refuseInWorkspace(
   const as = `You are ${ARTICLE[role]} in this workspace`;
   if (action === 'merge' && resource.onlyOwnersMerge)
     return `${as}; only its owners can merge here.`;
-  if (action === 'contribute' && resource.authorId !== undefined && resource.authorId !== actorId)
+  // the role first: a viewer cannot change any draft, so whose this one is does not come into it
+  if (
+    action === 'contribute' &&
+    resource.authorId !== undefined &&
+    resource.authorId !== actorId &&
+    WORKSPACE_ACTIONS.contribute.includes(role)
+  )
     return `${as}; only its owners can change someone else’s draft or change request.`;
   const allowed = WORKSPACE_ACTIONS[action].map((r) => `${r}s`);
   const who =

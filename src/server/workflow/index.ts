@@ -121,6 +121,7 @@ export class Workflow {
   readonly addComment = this.op(changeRequests.addComment);
   readonly resolveComment = this.op(changeRequests.resolveComment);
   readonly closeChangeRequest = this.op(changeRequests.closeChangeRequest);
+  readonly reopenRefusal = this.op(changeRequests.reopenRefusal);
 
   // checks
   readonly runChecks = this.op(checks.runChecks);

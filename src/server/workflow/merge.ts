@@ -19,7 +19,7 @@ import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import { computeMerge, interactions, mergeChecks, type MergePlan } from './merge-plan';
 import { allBlockers, mergeBlockers } from './merge-rules';
-import { isSelfCheckRefusal, selfCheckRefusal } from './refusals';
+import { selfCheckRefusal } from './refusals';
 
 function headMoved(): never {
   throw new HttpError(
@@ -106,22 +106,38 @@ export async function merge(
   crId: number,
   resolutions: Resolutions,
   actor: string,
+  /**
+   * the versions of Main and of the draft the person was shown (the route
+   * requires them): the merge is of those or of nothing. Without them, of
+   * the newest when it starts.
+   */
+  shown?: { mainVersionId: number; draftVersionId: number },
 ): Promise<VersionRow> {
   const { db, records } = core;
   const cr = records.cr(crId);
   // what the merge is of, fixed now: whatever arrives while it is prepared is not merged (below)
-  const startHead = records.draft(cr.draftId).headVersionId;
-  const startMain = records.file(cr.fileId).mainVersionId;
+  const startHead = shown?.draftVersionId ?? records.draft(cr.draftId).headVersionId;
+  const startMain = shown?.mainVersionId ?? records.file(cr.fileId).mainVersionId;
   // a draft is merged once, whatever its requests say (a request no longer open says so itself)
   if (cr.status === 'open' && records.draft(cr.draftId).status !== 'active') draftNotActive();
-  const { blockers, rule } = await allBlockers(core, crId, resolutions);
+  // what was shown is no longer so: nothing is worked out for a merge nobody looked at
+  if (cr.status === 'open') {
+    if (records.file(cr.fileId).mainVersionId !== startMain) mainMoved();
+    if (records.draft(cr.draftId).headVersionId !== startHead) headMoved();
+  }
+  const { blockers, kinds, rule } = await allBlockers(core, crId, resolutions);
   // the self-check's own refusal comes from writing, below, with its record and reason
-  if (blockers.some((blocker) => !isSelfCheckRefusal(blocker)))
-    throw new HttpError('conflict', blockers.join(' '), {
-      blockers,
-      // a closed or merged request is its own conflict, not a rule to meet
-      reason: records.cr(crId).status === 'open' ? 'merge_blocked' : 'request_not_open',
-    });
+  if (kinds.some((kind) => kind !== 'self_check_failed'))
+    throw new HttpError(
+      'conflict',
+      blockers.join(' '),
+      {
+        blockers,
+        // a closed or merged request is its own conflict, not a rule to meet
+        reason: records.cr(crId).status === 'open' ? 'merge_blocked' : 'request_not_open',
+      },
+      { kinds },
+    );
   const plan = await computeMerge(core, crId, resolutions);
   if (plan.head.id !== startHead) headMoved();
   if (plan.main.id !== startMain) mainMoved();
@@ -203,12 +219,15 @@ export async function merge(
     recordMerge(null, null);
     records.event('cr.merge_check_failed', actor, scope, {
       residue: check.residue.slice(0, LOGGED_RESIDUE),
+      ...(check.wayThrough ? { wayThrough: check.wayThrough } : {}),
       writer,
     });
-    throw new HttpError('conflict', selfCheckRefusal(check, file.kind), {
-      residue: check.residue,
-      reason: 'self_check_failed',
-    });
+    throw new HttpError(
+      'conflict',
+      selfCheckRefusal(check, file.kind),
+      { residue: check.residue, reason: 'self_check_failed' },
+      { kinds: ['self_check_failed'] },
+    );
   }
 
   const found = file.kind === 'xlsx' ? await interactions(core, crId, resolutions) : null;
@@ -226,13 +245,20 @@ export async function merge(
     if (records.draft(draft.id).headVersionId !== plan.head.id) headMoved();
     if (records.draft(draft.id).status !== 'active') draftNotActive();
     // and the rules again, as they stand now, approvals included
-    const now = mergeBlockers(core, crId).blockers;
+    const now = mergeBlockers(core, crId);
     if (rule?.applies && rule.triggered.length) {
-      if (!approvedBy(core, crId, rule.approver))
-        now.push(`Needs approval from ${rule.approverName} under the impact rule.`);
+      if (!approvedBy(core, crId, rule.approver)) {
+        now.blockers.push(`Needs approval from ${rule.approverName} under the impact rule.`);
+        now.kinds.push('impact_rule');
+      }
     }
-    if (now.length)
-      throw new HttpError('conflict', now.join(' '), { blockers: now, reason: 'merge_blocked' });
+    if (now.blockers.length)
+      throw new HttpError(
+        'conflict',
+        now.blockers.join(' '),
+        { blockers: now.blockers, reason: 'merge_blocked' },
+        { kinds: now.kinds },
+      );
     number = db.versions.nextMainNumber(file.id);
     const id = db.versions.insert({
       fileId: file.id,

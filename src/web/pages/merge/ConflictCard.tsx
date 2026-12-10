@@ -73,8 +73,11 @@ export function ConflictCard({
   onChoose,
   onCustom,
   refusal,
+  decideAgain = false,
 }: {
   conflict: MergeConflict;
+  /** its decision was dropped because its sides changed when Main moved */
+  decideAgain?: boolean;
   /** why the server would not take the decision made, until another is chosen */
   refusal?: string;
   number: number;
@@ -115,7 +118,13 @@ export function ConflictCard({
     </div>
   );
   return (
-    <div className={`card conflict ${choice ? 'decided' : ''}`} data-testid="conflict">
+    <div
+      className={`card conflict ${choice ? 'decided' : ''}`}
+      data-testid="conflict"
+      data-decide-again={decideAgain || undefined}
+      // focus lands on the first to decide again after a merge refused because Main moved
+      tabIndex={decideAgain ? -1 : undefined}
+    >
       <div className="card-h">
         <span className="tag warn">{number}</span>
         {isPara ? <Pilcrow size={15} /> : <Grid3x3 size={15} />}
@@ -130,6 +139,7 @@ export function ConflictCard({
             {conflict.label ? ` · ${conflict.label}` : ''}
           </div>
         </div>
+        {decideAgain && !choice ? <span className="tag warn">decide again</span> : null}
         {choice ? (
           <span className="tag ok">
             <Check size={11} /> decided

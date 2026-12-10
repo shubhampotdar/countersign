@@ -2,12 +2,13 @@
  * The rules for merging into Main: approvals, checks, stale approvals, who may merge and sign-off
  * by impact, and whose reports count for each required check. Owners change them; everyone else sees them with the controls disabled.
  */
-import { useId, useState, type ReactElement } from 'react';
+import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { listPeople } from '../../../shared/api/members';
 import type { User, WorkspaceRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { updateWorkspaceSettings } from '../../../shared/api/workspaces';
 import { call } from '../../api/call';
+import { conflictReason } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { usePages } from '../../api/usePages';
 import { MoreButton } from '../../components/MoreButton';
@@ -63,6 +64,18 @@ function rulesForm(workspace: WorkspaceRecord): RulesForm {
   };
 }
 
+/**
+ * The newest rules with the person's own changes on top: a rule they changed keeps their value,
+ * every other rule takes the newest. Saving then undoes nobody else's change.
+ */
+function onNewest(form: RulesForm, shown: RulesForm, newest: RulesForm): RulesForm {
+  const kept = { ...newest };
+  for (const key of Object.keys(form) as (keyof RulesForm)[])
+    if (JSON.stringify(form[key]) !== JSON.stringify(shown[key]))
+      Object.assign(kept, { [key]: form[key] });
+  return kept;
+}
+
 export function RulesCard({
   workspace,
   editable = true,
@@ -76,6 +89,15 @@ export function RulesCard({
   const toast = useToast();
   const personOf = usePeople();
   const [form, setForm] = useState(() => rulesForm(workspace));
+  /** the rules as shown when the form was started, which a save names by their revision */
+  const shown = useRef({ revision: workspace.settingsRevision, form: rulesForm(workspace) });
+  useEffect(() => {
+    if (workspace.settingsRevision === shown.current.revision) return;
+    const newest = rulesForm(workspace);
+    const before = shown.current.form;
+    setForm((current) => onNewest(current, before, newest));
+    shown.current = { revision: workspace.settingsRevision, form: newest };
+  }, [workspace]);
   // the sign-off is an approval, so only the workspace's members who may review can give it
   const members = usePages(listPeople, {
     query: { workspace: String(workspace.id), can: 'review' },
@@ -106,6 +128,8 @@ export function RulesCard({
           params: { id: workspace.id },
           body: {
             ...rules,
+            // refused if someone changed the rules since: nobody's change is undone unseen
+            settingsRevision: shown.current.revision,
             impactBps: form.impactBps === '' ? null : Number(form.impactBps),
             impactApprover: form.impactApprover || null,
             requiredChecks: checks,
@@ -119,6 +143,14 @@ export function RulesCard({
         onSaved();
       },
       (error) => {
+        if (conflictReason(error) === 'changed_since_shown') {
+          toast(
+            'error',
+            `${error.message} The newest rules are shown, with your changes kept: check them, then save again.`,
+          );
+          onSaved();
+          return true;
+        }
         // a refusal about one check's reporter is shown on its row rather than as a toast
         const refused = serverFieldErrors(error);
         const onRows = checks.some((check) => refused[reporterField(check)]);

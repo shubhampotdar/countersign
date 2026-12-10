@@ -39,6 +39,8 @@ const LOST = 'Merging keeps everything: no part of either file is lost.';
 
 function openMerge(answer: () => Response): void {
   const preview: MergePreview = {
+    mainVersionId: 50,
+    draftVersionId: 60,
     mainMoved: true,
     checkingMergedFile: false,
     conflicts: [ROWS],

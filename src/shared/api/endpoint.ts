@@ -37,6 +37,8 @@ export interface EndpointSpec {
   files?: readonly string[];
   /** the JSON of a successful call, or 'file' for a download */
   response: z.ZodType | 'file';
+  /** it stores a version or merges: an `Idempotency-Key` header makes asking again safe (common.ts) */
+  idempotent?: true;
 }
 
 /** Declare an endpoint; the literal types of its fields are kept. */

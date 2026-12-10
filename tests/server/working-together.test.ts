@@ -14,6 +14,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 let services: TestServices;
@@ -94,16 +95,19 @@ afterAll(async () => {
 describe('review rules (D21)', () => {
   it('lets an owner choose default reviewers, among members who may review', async () => {
     const outsider = await as.ana.call('PUT', `/files/${fileId}/default-reviewers`, {
-      json: { reviewers: ['dee', 'out'] },
+      json: { ...shown.defaultReviewers(services, fileId), reviewers: ['dee', 'out'] },
     });
     expect(outsider.status).toBe(400);
     expect(ErrorBody.parse(outsider.json).fields?.[0].path).toBe('reviewers.1');
     const viewer = await as.ana.call('PUT', `/files/${fileId}/default-reviewers`, {
-      json: { reviewers: ['vi'] },
+      json: { ...shown.defaultReviewers(services, fileId), reviewers: ['vi'] },
     });
     expect(viewer.status).toBe(400);
     expect(
-      await ok('ana', 'PUT', `/files/${fileId}/default-reviewers`, { reviewers: ['dee', 'dee'] }),
+      await ok('ana', 'PUT', `/files/${fileId}/default-reviewers`, {
+        ...shown.defaultReviewers(services, fileId),
+        reviewers: ['dee', 'dee'],
+      }),
     ).toEqual({ reviewers: ['dee'] });
     expect(
       (await ok<{ defaultReviewers: string[] }>('ana', 'GET', `/files/${fileId}`)).defaultReviewers,
@@ -130,6 +134,7 @@ describe('notifications (D18)', () => {
     expect(await types('cy')).toEqual(['review_requested']);
     expect(await types('dee')).toEqual(['review_requested']);
     await ok('bo', 'PUT', `/change-requests/${crId}/reviewers`, {
+      ...shown.reviewers(services, crId),
       reviewers: ['cy', 'dee', 'ana'],
     });
     expect(await types('cy')).toEqual(['review_requested']);

@@ -1,10 +1,11 @@
 /** Editing a document in the browser: the wording of its paragraphs, with formatting kept. */
-import { useState, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Save, Undo2 } from 'lucide-react';
 import type { DocModel } from '../../../engine/browser';
 import type { DraftPageData } from '../../../shared/api/drafts';
 import { editDocumentDraft } from '../../../shared/api/drafts';
+import type { VersionView } from '../../../shared/api/records';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { DocView } from '../../components/doc-diff/DocView';
@@ -12,19 +13,35 @@ import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
 import { EditorHeader } from './EditorHeader';
+import { keepEdits, readKeptEdits } from './kept-edits';
+
+/** What is kept of a document's edits: each changed paragraph's wording, by its index. */
+interface DocEdits {
+  blocks: [number, string][];
+}
 
 export function DocEditor({
   draft,
+  version,
   model,
 }: {
   draft: DraftPageData;
+  /** the version shown, which the edits are made on */
+  version: VersionView;
   model: DocModel;
 }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
+  // edits kept from before (a reload, or leaving and coming back) on this same version
+  const [kept] = useState(() => {
+    const found = readKeptEdits<DocEdits>(draft.draft.id, 'docx');
+    return found?.openedOn === version.id ? found : null;
+  });
   const [selected, setSelected] = useState<number | null>(null);
-  const [edits, setEdits] = useState<ReadonlyMap<number, string>>(() => new Map());
-  const [message, setMessage] = useState('');
+  const [edits, setEdits] = useState<ReadonlyMap<number, string>>(
+    () => new Map(kept?.edits.blocks ?? []),
+  );
+  const [message, setMessage] = useState(() => kept?.message ?? '');
   const current = selected === null ? '' : (edits.get(selected) ?? model.blocks[selected].text);
   const setParagraph = (index: number, text: string): void =>
     setEdits((previous) => {
@@ -40,12 +57,29 @@ export function DocEditor({
       next.delete(index);
       return next;
     });
-  const { busy, run } = useAction();
-  const head = useDraftHead(draft);
+  const { busy, run, stillWorking, onStillWorking } = useAction();
+  const head = useDraftHead(draft, kept?.savingOn ?? version.id);
+  const savingOn = head.headVersionId;
+  // every edit is kept at once, so nothing but the person (saving or undoing) loses it
+  useEffect(() => {
+    keepEdits(
+      draft.draft.id,
+      edits.size || message
+        ? {
+            kind: 'docx',
+            openedOn: version.id,
+            savingOn,
+            edits: { blocks: [...edits.entries()] },
+            message,
+          }
+        : null,
+    );
+  }, [draft.draft.id, version.id, savingOn, edits, message]);
   const save = (): Promise<boolean> =>
     run(async () => {
       await call(editDocumentDraft, {
         params: { id: draft.draft.id },
+        onStillWorking,
         body: {
           blocks: [...edits.entries()].map(([index, text]) => ({ index, text })),
           message,
@@ -53,6 +87,7 @@ export function DocEditor({
           headVersionId: head.headVersionId,
         },
       });
+      keepEdits(draft.draft.id, null);
       toast('ok', 'Saved as a new draft version');
       navigate(`/d/${draft.draft.id}`);
     }, head.moved);
@@ -71,7 +106,12 @@ export function DocEditor({
           onClick={() => void save()}
           data-testid="save-doc-edits"
         >
-          <Save size={15} /> Save {edits.size ? plural(edits.size, 'paragraph') : ''} as new version
+          <Save size={15} />{' '}
+          {busy
+            ? stillWorking
+              ? 'Still saving…'
+              : 'Saving…'
+            : `Save ${edits.size ? plural(edits.size, 'paragraph') : ''} as new version`}
         </button>
       </EditorHeader>
       <DraftMoved draftId={draft.draft.id} head={head} />

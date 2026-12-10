@@ -248,7 +248,14 @@ export const setDefaultReviewers = endpoint({
   // a review rule: a session only (D7)
   access: 'session',
   params: FileParams,
-  body: z.strictObject({ reviewers: z.array(UserId).max(MAX_DEFAULT_REVIEWERS) }),
+  /**
+   * `shownReviewers`: the list being replaced, as it was shown. If it has
+   * changed since, 409 `changed_since_shown` and nothing is changed.
+   */
+  body: z.strictObject({
+    reviewers: z.array(UserId).max(MAX_DEFAULT_REVIEWERS),
+    shownReviewers: z.array(UserId).max(MAX_DEFAULT_REVIEWERS),
+  }),
   response: z.object({ reviewers: z.array(UserId) }),
 });
 
@@ -292,6 +299,7 @@ export const draftFromCopy = endpoint({
   params: FileParams,
   body: DraftFromCopyBody,
   response: z.object({ draft: DraftRecord, version: VersionView }),
+  idempotent: true,
 });
 
 export const startDraft = endpoint({

@@ -9,6 +9,7 @@ export function MergeFooter({
   notices,
   canMerge,
   busy,
+  stillWorking,
   onMerge,
 }: {
   decided: number;
@@ -19,6 +20,8 @@ export function MergeFooter({
   notices: readonly string[];
   canMerge: boolean;
   busy: boolean;
+  /** the merge's outcome is not known yet and is being asked for again */
+  stillWorking: boolean;
   onMerge: () => void;
 }): ReactElement {
   return (
@@ -51,7 +54,8 @@ export function MergeFooter({
           onClick={onMerge}
           data-testid="complete-merge"
         >
-          <GitMerge size={16} /> {busy ? 'Merging…' : 'Complete merge'}
+          <GitMerge size={16} />{' '}
+          {busy ? (stillWorking ? 'Still merging…' : 'Merging…') : 'Complete merge'}
         </button>
       </div>
     </div>

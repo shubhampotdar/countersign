@@ -51,6 +51,8 @@ const ON_CONFLICT: ConflictPlan<'read-again'> = {
   already_exists: 'read-again',
   unchanged: 'read-again',
   webhook_inactive: 'read-again',
+  changed_since_shown: 'read-again',
+  in_progress: 'read-again',
   other: 'read-again',
 };
 
@@ -73,7 +75,7 @@ export function PlaceCopyModal({
   const toast = useToast();
   const [reading, setReading] = useState<File | null>(null);
   const [examined, setExamined] = useState<Examined | null>(null);
-  const { busy, failure, run } = useAction({ inDialog: true });
+  const { busy, failure, run, stillWorking, onStillWorking } = useAction({ inDialog: true });
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
   // the server refused to add to the draft the copy came from
@@ -112,6 +114,7 @@ export function PlaceCopyModal({
     await run(async () => {
       const opened = await call(draftFromCopy, {
         params: { id: fileId },
+        onStillWorking,
         body: {
           token: examined.placed.token,
           versionId,
@@ -158,7 +161,8 @@ export function PlaceCopyModal({
               onClick={() => void openAsDraft()}
               data-testid="place-open"
             >
-              <GitBranch size={15} /> {openButtonText(examined, ownDraft)}
+              <GitBranch size={15} />{' '}
+              {busy && stillWorking ? 'Still opening…' : openButtonText(examined, ownDraft)}
             </button>
           </>
         ) : undefined

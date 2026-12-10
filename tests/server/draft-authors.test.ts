@@ -14,6 +14,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 let services: TestServices;
@@ -137,7 +138,7 @@ const AUTHOR_ONLY: Record<string, () => Promise<{ url: string; json?: unknown; f
     },
     'PUT /change-requests/:id/reviewers': async () => ({
       url: `/change-requests/${crId}/reviewers`,
-      json: { reviewers: ['ana'] },
+      json: { ...shown.reviewers(services, crId), reviewers: ['ana'] },
     }),
     'POST /change-requests/:id/close': async () => ({ url: `/change-requests/${crId}/close` }),
     'POST /change-requests/:id/reopen': async () => ({ url: `/change-requests/${crId}/reopen` }),
@@ -192,7 +193,7 @@ describe('someone else’s draft', () => {
 describe('an approval and a version added after it', () => {
   it('never counts for a version someone else added, whatever the setting', async () => {
     const settings = await as.ana.call('PATCH', `/workspaces/${workspaceId}/settings`, {
-      json: { dismissStaleApprovals: false },
+      json: { ...shown.settings(services, workspaceId), dismissStaleApprovals: false },
     });
     expect(settings.status, JSON.stringify(settings.json)).toBe(200);
     const approve = async (): Promise<void> => {

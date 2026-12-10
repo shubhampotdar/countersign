@@ -114,6 +114,7 @@ export const uploadDraftVersion = endpoint({
   files: ['file'],
   body: z.strictObject({ message: Message, headVersionId: IdParam }),
   response: VersionView,
+  idempotent: true,
 });
 
 export const editWorkbookDraft = endpoint({
@@ -128,6 +129,7 @@ export const editWorkbookDraft = endpoint({
     headVersionId: Id,
   }),
   response: VersionView,
+  idempotent: true,
 });
 
 export const editDocumentDraft = endpoint({
@@ -142,6 +144,7 @@ export const editDocumentDraft = endpoint({
     headVersionId: Id,
   }),
   response: VersionView,
+  idempotent: true,
 });
 
 export const closeDraft = endpoint({

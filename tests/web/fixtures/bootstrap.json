@@ -57,6 +57,7 @@
       "requiredChecks": [],
       "role": "editor",
       "requiredCheckReporters": {},
+      "settingsRevision": 1,
       "files": 2,
       "openRequests": 4
     },
@@ -74,6 +75,7 @@
       "requiredChecks": [],
       "role": "editor",
       "requiredCheckReporters": {},
+      "settingsRevision": 1,
       "files": 2,
       "openRequests": 9
     },
@@ -91,6 +93,7 @@
       "requiredChecks": [],
       "role": "editor",
       "requiredCheckReporters": {},
+      "settingsRevision": 1,
       "files": 1,
       "openRequests": 3
     }

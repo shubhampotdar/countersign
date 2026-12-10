@@ -36,7 +36,8 @@
     "createdAt": "2026-11-12T17:05:00.000Z",
     "onlyOwnersMerge": false,
     "requiredChecks": [],
-    "requiredCheckReporters": {}
+    "requiredCheckReporters": {},
+    "settingsRevision": 1
   },
   "versions": [
     {

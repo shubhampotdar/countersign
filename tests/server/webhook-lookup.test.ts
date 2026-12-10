@@ -15,6 +15,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 type Found = Array<{ address: string; family: number }>;
@@ -141,7 +142,7 @@ describe('a webhook written after the name lookup', () => {
     const release = holdLookups();
     const calls = dns.calls;
     const pending = owner.call('PATCH', `/webhooks/${id}`, {
-      json: { url: 'https://hooks.example.test/b' },
+      json: { ...shown.webhook(services, id), url: 'https://hooks.example.test/b' },
     });
     await lookupStarted(calls);
     services.db.members.put(workspaceId, 'own', 'editor');

@@ -114,8 +114,13 @@ const MOVED =
   'Main has changed since this merge was prepared: another change was merged into this file. Look at the change request again and merge.';
 
 /** The merge page, its merge answered with `answer`; resolves once the merge was asked for. */
+const previews = (calls: FakeCall[]): number =>
+  calls.filter((c) => c.path === '/change-requests/5/merge-preview').length;
+
 async function mergeRefused(answer: () => Response): Promise<FakeCall[]> {
   const preview: MergePreview = {
+    mainVersionId: 50,
+    draftVersionId: 60,
     mainMoved: true,
     checkingMergedFile: false,
     conflicts: [],
@@ -149,18 +154,15 @@ async function mergeRefused(answer: () => Response): Promise<FakeCall[]> {
   return api.calls;
 }
 describe('the merge page when Main has changed', () => {
-  it('says why, and compares again with the new Main when asked', async () => {
+  it('says why, and compares again with the new Main at once', async () => {
     const calls = await mergeRefused(
       failing(409, MOVED, { code: 'conflict', reason: 'main_moved' }),
     );
     const moved = await screen.findByTestId('main-moved');
     expect(moved.textContent).toContain(MOVED);
-    const previews = (): number =>
-      calls.filter((c) => c.path === '/change-requests/5/merge-preview').length;
-    const before = previews();
-    fireEvent.click(within(moved).getByRole('button', { name: 'Compare again' }));
-    await waitFor(() => expect(previews()).toBeGreaterThan(before));
-    await waitFor(() => expect(screen.queryByTestId('main-moved')).toBeNull());
+    // asked for again without being asked: nobody merges on a comparison of an older Main
+    await waitFor(() => expect(previews(calls)).toBe(2));
+    expect(within(moved).queryByRole('button')).toBeNull();
   });
 
   it('says a merge the rules refuse, without offering to compare again (reason merge_blocked)', async () => {

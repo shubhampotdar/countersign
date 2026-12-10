@@ -12,7 +12,8 @@ import { loadConfig } from '../src/server/config';
 const env = {
   ...process.env,
   COUNTERSIGN_DEMO: process.env.COUNTERSIGN_DEMO ?? 'true',
-  NODE_OPTIONS: '--disable-warning=ExperimentalWarning',
+  // --expose-gc: the engine collects between its costliest phases, in the workers too
+  NODE_OPTIONS: '--disable-warning=ExperimentalWarning --expose-gc',
 };
 
 // demo mode opens only a database the demo's seed made

@@ -73,6 +73,8 @@ export const WorkspaceRecord = z.object({
    * but the change request's author's
    */
   requiredCheckReporters: z.partialRecord(z.string(), UserId),
+  /** goes up with each change of the settings: a change names the one it was based on */
+  settingsRevision: z.number().int().positive(),
   createdAt: Timestamp,
 });
 export type WorkspaceRecord = z.infer<typeof WorkspaceRecord>;
@@ -189,6 +191,8 @@ export const EventData = z.object({
   writer: MergeWriter.optional(),
   note: z.string().nullable().optional(),
   residue: z.array(z.string()).optional(),
+  /** a refused merge's: the engine's way through, when it has one for what made the file fail */
+  wayThrough: z.string().optional(),
   confirmed: z
     .object({ fromMain: z.number(), fromDraft: z.number(), decisions: z.number() })
     .optional(),

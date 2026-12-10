@@ -22,9 +22,21 @@ export function focusIfLost(...candidates: (Element | null | undefined)[]): void
 }
 
 /**
- * A ref for an element that replaces the control focus was on (Approve becoming "You approved"):
- * as it is put on the page, it takes the focus that control lost when it went.
+ * A ref for an element that replaces the control focus was on (Approve becoming "You approved"),
+ * or that says why it was refused: as it is put on the page, it takes the focus that control lost.
+ * It looks again once the update is done, for a control disabled or removed in the same update.
  */
 export function takeLostFocus(element: HTMLElement | null): void {
-  if (element) focusIfLost(element);
+  if (!element) return;
+  focusIfLost(element);
+  queueMicrotask(() => focusIfLost(element));
+}
+
+/**
+ * A ref for words that say why something was refused, where a way on may also be offered: they
+ * take lost focus only if nothing else took it once the update was done, so a way on that takes
+ * it (a "Load the page again" button) comes first.
+ */
+export function takeFocusLeftLost(element: HTMLElement | null): void {
+  if (element) queueMicrotask(() => focusIfLost(element));
 }

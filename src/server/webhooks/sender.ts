@@ -244,7 +244,8 @@ export async function attempt(
       ? undefined
       : RETRY_AFTER_MS[tries - 1];
   db.tx(() => {
-    // closed while it was in flight (the webhook was turned off): the outcome is not recorded
+    // closed while it was in flight (the webhook was turned off): what the try did is recorded on
+    // the closed delivery, and nothing counts towards the webhook's failures
     const recorded = db.deliveries.attempted(delivery.id, {
       status: result.ok ? 'delivered' : wait === undefined ? 'failed' : 'pending',
       responseStatus: result.responseStatus,
@@ -252,7 +253,10 @@ export async function attempt(
       durationMs: result.durationMs,
       next: wait === undefined ? null : new Date(now + wait).toISOString(),
     });
-    if (!recorded) return;
+    if (!recorded) {
+      db.deliveries.attemptedAfterClose(delivery.id, result);
+      return;
+    }
     // read again: a try of another of its deliveries may have counted since
     const current = db.webhooks.get(hook.id);
     if (!current) return;

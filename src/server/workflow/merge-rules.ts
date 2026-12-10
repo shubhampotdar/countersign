@@ -18,10 +18,39 @@ import { keyOutputs, outputImpact } from './key-outputs';
 import { computeMerge, mergeChecks, plannedSelfCheck } from './merge-plan';
 import { inTime, STILL_RUNNING } from './in-time';
 import { selfCheckRefusal } from './refusals';
+import { HttpError } from '../errors';
+import type { ErrorCode } from '../../shared/api/common';
+import { asRequest, currentRequest } from '../work/request-context';
+
+/** What kind of thing stops a merge: said in the audit, which never carries the sentences. */
+export type BlockerKind =
+  | 'request_closed'
+  | 'approvals'
+  | 'changes_requested'
+  | 'checks_not_run_yet'
+  | 'checks_running'
+  | 'checks_failed'
+  | 'stale_cells'
+  | 'check_not_run'
+  | 'required_checks'
+  | 'merged_check_failed'
+  | 'merged_check_not_run'
+  | 'self_check_failed'
+  | 'checking_merged_file'
+  | 'merged_file_unchecked'
+  | 'impact_rule';
+
+/** One reason a merge is not allowed yet: its kind, and the sentence for the page. */
+interface Said {
+  kind: BlockerKind;
+  text: string;
+}
 
 export interface MergeBlockers {
   /** every reason the merge is not allowed yet, as sentences for the page */
   blockers: string[];
+  /** the kind of each, in the same order */
+  kinds: BlockerKind[];
   approvals: number;
   required: number;
 }
@@ -32,14 +61,21 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
   const cr = records.cr(crId);
   const workspace = records.workspace(cr.workspaceId);
   const draft = records.draft(cr.draftId);
-  const blockers: string[] = [];
+  const said: Said[] = [];
+  const add = (kind: BlockerKind, text: string): void => {
+    said.push({ kind, text });
+  };
   if (cr.status !== 'open')
-    blockers.push(cr.status === 'merged' ? 'Already merged.' : 'This change request is closed.');
+    add(
+      'request_closed',
+      cr.status === 'merged' ? 'Already merged.' : 'This change request is closed.',
+    );
   const latest = [...approvalsOf(core, crId).values()];
   const approvals = latest.filter((a) => a.counts).length;
   const missing = workspace.requiredApprovals - approvals;
   if (missing > 0)
-    blockers.push(
+    add(
+      'approvals',
       missing === 1
         ? 'Needs 1 more approval from someone who did not write this change.'
         : `Needs ${missing} more approvals from people who did not write this change.`,
@@ -48,7 +84,8 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
     .map((a) => a.review)
     .filter((r) => r.state === 'changes_requested' && !r.dismissed);
   if (changesRequested.length)
-    blockers.push(
+    add(
+      'changes_requested',
       `${changesRequested.map((r) => records.user(r.userId).name).join(', ')} requested changes.`,
     );
   if (workspace.requireChecks) {
@@ -56,11 +93,13 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
     const checks = latestChecks(core, crId, draft.headVersionId).filter(
       (c) => c.source === 'built-in',
     );
-    if (!checks.length) blockers.push('Checks have not run yet.');
-    if (checks.some((c) => c.status === 'running')) blockers.push('Checks are still running.');
+    if (!checks.length) add('checks_not_run_yet', 'Checks have not run yet.');
+    if (checks.some((c) => c.status === 'running'))
+      add('checks_running', 'Checks are still running.');
     const failed = checks.filter((c) => c.status === 'failed');
     if (failed.length)
-      blockers.push(
+      add(
+        'checks_failed',
         `${plural(failed.length, 'check')} failed: ${failed.map((c) => c.name).join(', ')}.`,
       );
     // a check that did not run has not passed. When formulas the app could not recalculate are
@@ -71,16 +110,25 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
     );
     const notRun = checks.filter((c) => c.status === 'not-run');
     const forStale = stale ? notRun.filter((c) => c.summary === staleSummary(stale)) : [];
-    if (stale && forStale.length) blockers.push(staleBlocker(stale, forStale.length));
+    if (stale && forStale.length) add('stale_cells', staleBlocker(stale, forStale.length));
     for (const check of notRun.filter((c) => !forStale.includes(c)))
-      blockers.push(`The check “${check.name}” did not run. ${sentence(check.summary)}`.trimEnd());
+      add(
+        'check_not_run',
+        `The check “${check.name}” did not run. ${sentence(check.summary)}`.trimEnd(),
+      );
   }
   const expected = expectedChecks(core, crId);
   if (expected.length)
-    blockers.push(
+    add(
+      'required_checks',
       `${plural(expected.length, 'required check')} not passed yet: ${expected.join(', ')}.`,
     );
-  return { blockers, approvals, required: workspace.requiredApprovals };
+  return { ...spoken(said), approvals, required: workspace.requiredApprovals };
+}
+
+/** Sentences and kinds, from what was said. */
+function spoken(said: readonly Said[]): Pick<MergeBlockers, 'blockers' | 'kinds'> {
+  return { blockers: said.map((b) => b.text), kinds: said.map((b) => b.kind) };
 }
 
 /**
@@ -242,25 +290,46 @@ export async function allBlockers(
   const base = mergeBlockers(core, crId);
   const isOpen = core.records.cr(crId).status === 'open';
   const rule = isOpen ? await impactRule(core, crId, resolutions) : null;
-  const blockers = [...base.blockers];
+  const said: Said[] = base.blockers.map((text, i) => ({ text, kind: base.kinds[i] }));
   // the file the merge would write: written, read back, checked; slow at the cell limit
   const merged = isOpen
     ? await inTime(
-        mergedFileBlockers(core, crId, resolutions, base.blockers),
+        // a page's ask: the merged-file work of decisions it no longer shows is dropped
+        until === undefined
+          ? mergedFileBlockers(core, crId, resolutions, base.blockers)
+          : asNewestDecisions(core, crId, resolutions, () =>
+              mergedFileBlockers(core, crId, resolutions, base.blockers),
+            ),
         until,
         core.log,
         'Checking the merged file',
-      )
+      ).catch((error: unknown): Said[] => {
+        // what the asker got wrong (a decision the conflict does not offer) is still refused
+        if (error instanceof HttpError && !SERVER_SIDE.has(error.code)) throw error;
+        // a worker stopped in it, or it failed: not a pass. Said, so the page still answers; the
+        // next ask checks again, since nothing failed is kept
+        core.log.warn('Checking the merged file failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+        // the server's own words first, when it refused (a file too large to work on, a busy server)
+        const why = error instanceof HttpError ? `${error.message} ` : '';
+        return [{ kind: 'merged_file_unchecked', text: `${why}${MERGED_FILE_UNCHECKED}` }];
+      })
     : [];
   const checkingMergedFile = merged === STILL_RUNNING;
-  blockers.push(...(checkingMergedFile ? [CHECKING_MERGED_FILE] : merged));
+  said.push(
+    ...(checkingMergedFile
+      ? [{ kind: 'checking_merged_file' as const, text: CHECKING_MERGED_FILE }]
+      : merged),
+  );
   if (rule && rule.triggered.length && !rule.satisfied) {
     const moves = rule.triggered.map((t) => `${t.label} ${t.deltaText}`).join(', ');
-    blockers.push(
-      `${moves} moves more than ${rule.bps} bps, so ${rule.approverName} (${rule.approverTitle}) must approve.`,
-    );
+    said.push({
+      kind: 'impact_rule',
+      text: `${moves} moves more than ${rule.bps} bps, so ${rule.approverName} (${rule.approverTitle}) must approve.`,
+    });
   }
-  return { ...base, blockers, rule, checkingMergedFile };
+  return { ...base, ...spoken(said), rule, checkingMergedFile };
 }
 
 /**
@@ -270,6 +339,62 @@ export async function allBlockers(
  * impact) cold at the cell limit.
  */
 export const ANSWER_WITHIN_MS = 10_000;
+
+/** The decisions each change request's page asked about last, and what drops older ones' work. */
+const newest = new WeakMap<
+  WorkflowCore,
+  Map<number, { decisions: string; superseded: AbortController }>
+>();
+
+/**
+ * Run a page's merged-file work as the newest set of decisions for its
+ * change request. Asked about another set, the work for this one is dropped
+ * (unless someone else, such as a merge, still waits for it), so someone
+ * flipping through decisions after the answer leaves one run going, not one
+ * for each. The page's own ask (no decisions) neither drops nor is dropped:
+ * the page and its merge box ask again side by side while the file is
+ * checked, and must not undo each other. Outside a request the work just runs.
+ */
+function asNewestDecisions<T>(
+  core: WorkflowCore,
+  crId: number,
+  resolutions: Resolutions,
+  work: () => Promise<T>,
+): Promise<T> {
+  const request = currentRequest();
+  if (!request || !Object.keys(resolutions).length) return work();
+  let byRequest = newest.get(core);
+  if (!byRequest) {
+    byRequest = new Map();
+    newest.set(core, byRequest);
+  }
+  const decisions = JSON.stringify(
+    Object.entries(resolutions).toSorted(([a], [b]) => a.localeCompare(b)),
+  );
+  let latest = byRequest.get(crId);
+  if (latest?.decisions !== decisions) {
+    latest?.superseded.abort();
+    latest = { decisions, superseded: new AbortController() };
+    byRequest.set(crId, latest);
+  }
+  const { superseded } = latest;
+  const done = (): void => {
+    if (byRequest.get(crId)?.superseded === superseded) byRequest.delete(crId);
+  };
+  const running = asRequest(
+    { ...request, signal: AbortSignal.any([request.signal, superseded.signal]) },
+    work,
+  );
+  running.then(done, done);
+  return running;
+}
+
+/** Refusals that are the server's, not the asker's: said as a blocker rather than answered as an error. */
+const SERVER_SIDE: ReadonlySet<ErrorCode> = new Set(['too_large', 'unavailable', 'rate_limited']);
+
+/** Said when checking the merged file failed (a worker stopped in it); asking again checks again. */
+export const MERGED_FILE_UNCHECKED =
+  'The merged file could not be checked, so merging waits. Ask again to check it again.';
 
 /** Said while the merged file is still being checked; merging waits for it. */
 export const CHECKING_MERGED_FILE =
@@ -285,8 +410,8 @@ async function mergedFileBlockers(
   crId: number,
   resolutions: Resolutions,
   said: readonly string[],
-): Promise<string[]> {
-  const blockers: string[] = [];
+): Promise<Said[]> {
+  const blockers: Said[] = [];
   const cr = core.records.cr(crId);
   const workspace = core.records.workspace(cr.workspaceId);
   if (workspace.requireChecks) {
@@ -302,19 +427,26 @@ async function mergedFileBlockers(
     );
     if (stale && forStale.length) {
       if (!said.some((b) => b.endsWith(staleReason(stale))))
-        blockers.push(staleBlocker(stale, forStale.length));
+        blockers.push({ kind: 'stale_cells', text: staleBlocker(stale, forStale.length) });
     }
     for (const check of merged) {
       if (check.status === 'failed')
-        blockers.push(`The check “${check.name}” failed when merged: ${sentence(check.summary)}`);
+        blockers.push({
+          kind: 'merged_check_failed',
+          text: `The check “${check.name}” failed when merged: ${sentence(check.summary)}`,
+        });
       if (check.status === 'not-run' && !forStale.includes(check))
-        blockers.push(
-          `The check “${check.name}” did not run when merged. ${sentence(check.summary)}`.trimEnd(),
-        );
+        blockers.push({
+          kind: 'merged_check_not_run',
+          text: `The check “${check.name}” did not run when merged. ${sentence(check.summary)}`.trimEnd(),
+        });
     }
   }
   const checked = await plannedSelfCheck(core, crId, resolutions);
   if (checked && !checked.ok)
-    blockers.push(selfCheckRefusal(checked, core.records.file(cr.fileId).kind));
+    blockers.push({
+      kind: 'self_check_failed',
+      text: selfCheckRefusal(checked, core.records.file(cr.fileId).kind),
+    });
   return blockers;
 }

@@ -29,6 +29,13 @@
   gap: 24px;
   align-items: start;
 }
+/* what changed since a version: the key outputs, with the merged requests beside them */
+.grid-2.since-columns {
+  grid-template-columns: minmax(0, 1fr) 380px;
+}
+.grid-2.one-column {
+  grid-template-columns: minmax(0, 1fr);
+}
 .sidebar-section {
   padding: 14px 0;
   border-bottom: 1px solid var(--border);

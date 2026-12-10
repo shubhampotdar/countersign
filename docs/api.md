@@ -58,34 +58,81 @@ Every failure is JSON with the same shape:
 log line for the request, so quote it when you report a problem. Branch on `code`, never on the
 words:
 
-| `code`            | Status | Meaning                                                                                   |
-| ----------------- | ------ | ----------------------------------------------------------------------------------------- |
-| `invalid_request` | 400    | The request is wrong; `fields` says what was wrong with each part.                        |
-| `unauthenticated` | 401    | Not signed in, or the token is unknown, expired or revoked.                               |
-| `forbidden`       | 403    | Signed in, but your role or your token's scope does not allow this.                       |
-| `not_found`       | 404    | It does not exist, or it is in a workspace you are not in. The two look the same.         |
-| `conflict`        | 409    | The state changed or a rule refused it; `reason` says which (see below).                  |
-| `too_large`       | 413    | An upload or a file past a limit ([configuration](configuration.md)).                     |
-| `rate_limited`    | 429    | Too many attempts. `Retry-After` says how many seconds to wait.                           |
-| `internal`        | 500    | A fault in the server. The message is generic; the log has the details under `requestId`. |
-| `unavailable`     | 503    | The server is busy or stopping. `Retry-After` says when to try again.                     |
+| `code`            | Status | Meaning                                                                                    |
+| ----------------- | ------ | ------------------------------------------------------------------------------------------ |
+| `invalid_request` | 400    | The request is wrong; `fields` says what was wrong with each part.                         |
+| `unauthenticated` | 401    | Not signed in, or the token is unknown, expired or revoked.                                |
+| `forbidden`       | 403    | Signed in, but your role or your token's scope does not allow this.                        |
+| `not_found`       | 404    | It does not exist, or it is in a workspace you are not in. The two look the same.          |
+| `conflict`        | 409    | The state changed or a rule refused it; `reason` says which (see below).                   |
+| `key_reused`      | 422    | An `Idempotency-Key` sent before with a different request ([asking again](#asking-again)). |
+| `too_large`       | 413    | An upload or a file past a limit ([configuration](configuration.md)).                      |
+| `rate_limited`    | 429    | Too many attempts. `Retry-After` says how many seconds to wait.                            |
+| `internal`        | 500    | A fault in the server. The message is generic; the log has the details under `requestId`.  |
+| `unavailable`     | 503    | The server is busy or stopping. `Retry-After` says when to try again.                      |
 
 A 409 always carries a `reason`:
 
 | `reason`               | What to do                                                                                                                                                                     |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `head_moved`           | The draft has a newer version. Read it, then make your change again on top of it.                                                                                              |
-| `main_moved`           | Main changed since the merge was prepared. Preview the merge again.                                                                                                            |
+| `main_moved`           | Main changed since the merge was previewed. Preview the merge again.                                                                                                           |
+| `changed_since_shown`  | What you changed (reviewers, workspace settings, a webhook) was changed by someone else since you read it. Read it again and redo your change.                                 |
+| `in_progress`          | The first request with this `Idempotency-Key` is still running. Ask again shortly for its answer.                                                                              |
 | `request_not_open`     | The change request is closed or merged.                                                                                                                                        |
 | `draft_not_active`     | The draft is merged or closed.                                                                                                                                                 |
 | `copy_expired`         | The copy's token was used already or has expired. Upload the copy again.                                                                                                       |
 | `merge_blocked`        | The rules refused the merge. `blockers` lists each reason.                                                                                                                     |
 | `unresolved_conflicts` | Both sides changed the same thing. `conflicts` lists the decisions needed.                                                                                                     |
 | `self_check_failed`    | The merged file failed its self-check. The message names the first three problems and what to do; `residue` has them all. The merge preview shows the same words as a blocker. |
-| `already_exists`       | A name, account, membership, lock or open change request that exists already.                                                                                                  |
+| `already_exists`       | A name, account, membership, lock or open change request that exists already. Reopening a change request while another is open on its draft is refused this way.               |
 | `unchanged`            | The file is identical to the draft's latest version.                                                                                                                           |
 | `webhook_inactive`     | The webhook is turned off. Turn it on before pinging or redelivering.                                                                                                          |
 | `other`                | Any other conflict. Read `error`.                                                                                                                                              |
+
+### Acting on what you were shown
+
+A write that acts on something you read names what you read, and is refused with 409 if it has
+changed since, so nobody acts on a state they never saw:
+
+| Write                                                     | Names                                                 | Refused with               |
+| --------------------------------------------------------- | ----------------------------------------------------- | -------------------------- |
+| Merge                                                     | `mainVersionId` and `draftVersionId` from the preview | `main_moved`, `head_moved` |
+| Review                                                    | `versionId`, the version reviewed                     | `head_moved`               |
+| Upload a version, save workbook or document edits         | `headVersionId`, the version the change was made on   | `head_moved`               |
+| Open a placed copy into its draft                         | the draft's version when the copy was placed          | `head_moved`               |
+| Reviewers of a change request, a file's default reviewers | `shownReviewers`, the list being replaced             | `changed_since_shown`      |
+| Workspace settings                                        | `settingsRevision` from the workspace                 | `changed_since_shown`      |
+| A webhook                                                 | `revision` from the webhook                           | `changed_since_shown`      |
+| Replacing a webhook's secret                              | `revision` from the webhook                           | `changed_since_shown`      |
+
+A refused write changes nothing. The other writes name nothing, for these reasons:
+
+- Closing or reopening a change request, and closing a draft: refused by status when it is already
+  done (`request_not_open`, `draft_not_active`), or, to reopen, when another request is open on
+  the draft (`already_exists`).
+- Opening a change request: refused while another is open on the draft (`already_exists`).
+- Changing a member's role, removing a member, deleting a webhook, adding or removing a key output:
+  each sets or removes one named thing, so the last one wins and nothing is merged away.
+- Comments and replies add to what is there; resolving a thread twice is the same as once.
+- Placing a copy only stores a candidate, which housekeeping removes if nothing uses it.
+
+### Asking again
+
+The writes that store a version or merge (saving edits, uploading a version, adding a file, opening
+a placed copy into a draft, merging) accept an `Idempotency-Key` header: any 16 to 128 printable
+characters without spaces, new for each change you mean to make (a UUID will do). If the answer is
+lost (a timeout, a dropped connection), send the same request with the same key:
+
+- after a success, you get that answer again, status and body, with `Idempotent-Replay: true`; the
+  change was made once;
+- while the first request is still running, 409 `in_progress`: ask again shortly;
+- the same key with a different request (another route, body or file) is refused with 422
+  `key_reused`.
+
+Only a success is remembered: a refused or failed request asked again runs again, as things are
+then. Keys are kept for 24 hours, apart for each person. Without the header, a request
+behaves as it always did.
 
 ### Limits
 
@@ -209,10 +256,27 @@ curl -s -H "$AUTH" $API/change-requests/1 | jq -c '[.checks[] | {name, status}],
 ```
 
 Checks run in the background after a change request is opened or changed. A check still running
-has the status `running`; one that could not run is `not-run`, which has not passed. Merging now is refused for the reason in `blockers`:
+has the status `running`; one that could not run is `not-run`, which has not passed.
+
+A merge names the versions of Main and the draft it was previewed on, so it never acts on a Main
+or a draft nobody looked at. Take them from the preview:
 
 ```bash
-curl -s -H "$AUTH" -H 'content-type: application/json' -d '{}' $API/change-requests/1/merge | jq -c .
+curl -s -H "$AUTH" -H 'content-type: application/json' -d '{"resolutions":{}}' \
+  $API/change-requests/1/merge-preview | jq -c '{mainVersionId, draftVersionId}'
+```
+
+```json
+{ "mainVersionId": 1, "draftVersionId": 2 }
+```
+
+Merging now is refused for the reason in `blockers`:
+
+```bash
+curl -s -H "$AUTH" -H 'content-type: application/json' \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{"resolutions":{},"mainVersionId":1,"draftVersionId":2}' \
+  $API/change-requests/1/merge | jq -c .
 ```
 
 ```json
@@ -235,7 +299,9 @@ background, and asking again shares it rather than starting it over. Ask again u
 takes.
 
 Once a reviewer approves the change request (`POST /api/change-requests/1/reviews` with the
-version they reviewed), the same merge request succeeds. The workspace's lists are paged as
+version they reviewed), the same merge request succeeds. Had a version been added to the draft, or
+Main moved, in between, it would be refused with `head_moved` or `main_moved`: preview again and
+merge with the new ids. The workspace's lists are paged as
 described above:
 
 ```bash

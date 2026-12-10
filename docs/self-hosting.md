@@ -18,8 +18,12 @@ and what it leaves to you, is in [security](security.md).
 ```bash
 npm ci
 npm run build
-COUNTERSIGN_DATA=/srv/countersign node dist/server/countersign.js serve
+COUNTERSIGN_DATA=/srv/countersign node --expose-gc dist/server/countersign.js serve
 ```
+
+`--expose-gc` lets the engine free memory between the costliest steps of reading and writing a
+large file, in its workers too. Without it the server runs the same, with less memory to spare. The
+Docker image sets it.
 
 `npm run build` writes `dist/web` (the web app) and `dist/server` (`countersign.js`, the server
 and command line, and `worker.js`, the engine's worker, which must stay beside it). The bundle

@@ -12,9 +12,6 @@ const APP: Record<FileKind, string> = { xlsx: 'Excel', docx: 'Word' };
 
 const OPENING = 'The merged file fails its self-check: ';
 
-/** Whether a blocker is the self-check's, which the merge refuses with its own reason. */
-export const isSelfCheckRefusal = (blocker: string): boolean => blocker.startsWith(OPENING);
-
 /**
  * "The merged file fails its self-check: A; B; C, and 2 more. Main is not
  * changed.", then one piece of advice: the engine's way through, when it has

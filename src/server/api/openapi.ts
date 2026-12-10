@@ -165,6 +165,21 @@ function shareRepeated(paths: Record<string, Record<string, unknown>>, shared: J
   for (const slot of slots) slot.schema = replace(slot.schema);
 }
 
+/** On a route that stores a version or merges: asking again with the same key is safe (docs/api.md). */
+const IDEMPOTENCY_PARAMETER: Json = {
+  name: contract.IDEMPOTENCY_HEADER,
+  in: 'header',
+  required: false,
+  description: `A key for this change, new for each (a UUID will do). A success is kept for ${contract.IDEMPOTENCY_HOURS} hours: asking again with the same key gets that answer again, with \`Idempotent-Replay: true\`, and the change is made once. While the first request is still running, 409 \`in_progress\`; the same key on another request, 422 \`key_reused\`. A refusal changes nothing and is not kept, so the same key runs the request again. Kept apart for each person.`,
+
+  schema: {
+    type: 'string',
+    minLength: contract.IDEMPOTENCY_KEY.min,
+    maxLength: contract.IDEMPOTENCY_KEY.max,
+    pattern: '^[!-~]+$',
+  },
+};
+
 export function openApiDocument(version: string): OpenApiDocument {
   const paths: Record<string, Record<string, unknown>> = {};
   for (const { name, endpoint } of contractEndpoints()) {
@@ -175,7 +190,11 @@ export function openApiDocument(version: string): OpenApiDocument {
       operationId: name,
       summary: endpoint.summary,
       security: SECURITY[endpoint.access],
-      parameters: [...parameters(endpoint.params, 'path'), ...parameters(endpoint.query, 'query')],
+      parameters: [
+        ...parameters(endpoint.params, 'path'),
+        ...parameters(endpoint.query, 'query'),
+        ...(endpoint.idempotent ? [IDEMPOTENCY_PARAMETER] : []),
+      ],
       ...(body ? { requestBody: body } : {}),
       responses: {
         200: {

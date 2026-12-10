@@ -22,6 +22,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 const PASSWORD = 'a long password';
@@ -152,17 +153,20 @@ describe('membership', () => {
 
   it('asks for reviews only from members who can review', async () => {
     const viewer = await as.ed.call('PUT', `/change-requests/${crId}/reviewers`, {
-      json: { reviewers: ['view'] },
+      json: { ...shown.reviewers(services, crId), reviewers: ['view'] },
     });
     expect(viewer.status).toBe(400);
     expect(error(viewer)).toBe(
       'Person view cannot review in this workspace: only its owners, editors and reviewers can.',
     );
     const outsider = await as.own.call('PATCH', `/workspaces/${deals}/settings`, {
-      json: { impactBps: 50, impactApprover: 'out' },
+      json: { ...shown.settings(services, deals), impactBps: 50, impactApprover: 'out' },
     });
     expect(outsider.status).toBe(400);
-    await ok(as.ed, 'PUT', `/change-requests/${crId}/reviewers`, { reviewers: ['rev'] });
+    await ok(as.ed, 'PUT', `/change-requests/${crId}/reviewers`, {
+      ...shown.reviewers(services, crId),
+      reviewers: ['rev'],
+    });
   });
 
   it('keeps one owner: the last cannot leave or step down', async () => {
@@ -270,14 +274,21 @@ describe('the audit log', () => {
       'rev',
       services.wf.draft(services.wf.cr(crId).draftId).headVersionId,
     );
+    // the versions the merge page was shown
     const merged = await as.ed.call('POST', `/change-requests/${crId}/merge`, {
-      json: {},
+      json: {
+        mainVersionId: services.wf.file(services.wf.cr(crId).fileId).mainVersionId,
+        draftVersionId: services.wf.draft(services.wf.cr(crId).draftId).headVersionId,
+      },
       headers: { 'x-request-id': 'merge-1' },
     });
     expect(merged.status, JSON.stringify(merged.json)).toBe(200);
     const version = (merged.json as { id: number }).id;
     await ok(as.own, 'POST', `/versions/${version}/lock`, { name: 'IC version' });
-    await ok(as.own, 'PATCH', `/workspaces/${deals}/settings`, { requiredApprovals: 2 });
+    await ok(as.own, 'PATCH', `/workspaces/${deals}/settings`, {
+      ...shown.settings(services, deals),
+      requiredApprovals: 2,
+    });
     const { token } = await ok<{ token: { id: number } }>(as.rev, 'POST', '/me/tokens', {
       name: 'Nightly',
       scope: 'read',

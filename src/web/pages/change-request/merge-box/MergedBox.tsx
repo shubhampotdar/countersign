@@ -5,6 +5,7 @@ import type { ChangeRequestPageData, MergeRecord } from '../../../../shared/api/
 import type { MergeWriter } from '../../../../shared/api/records';
 import { T } from '../../../../shared/glossary';
 import { downloadUrl } from '../../../api/call';
+import { SelfCheckProblems } from '../../../components/self-check-problems';
 import { Person, Time } from '../../../components/ui';
 import { plural } from '../../../format';
 
@@ -57,7 +58,8 @@ function VerifiedLine({ record }: { record: MergeRecord }): ReactElement | null 
       <div className="notice grow">
         <XCircle size={16} />{' '}
         <div>
-          <b>Merge refused by its self-check.</b> {check.residue[0]}
+          <b>Merge refused by its self-check.</b>
+          <SelfCheckProblems residue={check.residue} wayThrough={check.wayThrough} />
         </div>
       </div>
     );

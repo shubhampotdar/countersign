@@ -18,6 +18,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 import { allEndpoints, fieldsOf, looseParts } from './schema-walk';
 
@@ -172,7 +173,7 @@ describe('the words of a refusal', () => {
       ).fields,
     ).toEqual([{ path: 'edits', message: 'must have at most 10,000 items' }]);
     const empty = await client.call('PUT', `/change-requests/${bookCr.id}/reviewers`, {
-      json: { reviewers: [''] },
+      json: { ...shown.reviewers(services, bookCr.id), reviewers: [''] },
     });
     expect(refusal(empty).fields).toEqual([{ path: 'reviewers.0', message: 'must not be empty' }]);
   });
@@ -215,7 +216,7 @@ describe('uploads', () => {
 describe('request bodies', () => {
   it('refuse a key they do not declare, naming it', async () => {
     const reply = await client.call('PATCH', `/workspaces/${workspaceId}/settings`, {
-      json: { dismissStale: false },
+      json: { ...shown.settings(services, workspaceId), dismissStale: false },
     });
     expect(refusal(reply).fields).toEqual([
       { path: 'dismissStale', message: 'is not a field of this request' },
@@ -224,7 +225,7 @@ describe('request bodies', () => {
 
   it('name each field as the record it changes does', async () => {
     const reply = await client.call('PATCH', `/workspaces/${workspaceId}/settings`, {
-      json: { dismissStaleApprovals: false },
+      json: { ...shown.settings(services, workspaceId), dismissStaleApprovals: false },
     });
     expect(reply.status).toBe(200);
     expect(services.db.workspaces.get(workspaceId)?.dismissStaleApprovals).toBe(false);

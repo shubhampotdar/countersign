@@ -236,7 +236,13 @@ export const EvidencePack = z.object({
         .optional(),
       selfCheck: SelfCheck.nullable(),
       refusedAttempts: z.array(
-        z.object({ at: Timestamp, by: Person, residue: z.array(z.string()) }),
+        z.object({
+          at: Timestamp,
+          by: Person,
+          residue: z.array(z.string()),
+          /** the engine's way through, when it had one for what made the file fail */
+          wayThrough: z.string().optional(),
+        }),
       ),
     })
     .nullable(),

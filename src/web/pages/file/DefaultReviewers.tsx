@@ -8,11 +8,13 @@ import { X } from 'lucide-react';
 import { MAX_DEFAULT_REVIEWERS, setDefaultReviewers } from '../../../shared/api/files';
 import type { User } from '../../../shared/api/records';
 import { call } from '../../api/call';
+import { conflictReason } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { PersonSearch } from '../../components/mentions/PersonSearch';
 import { useFocusAfterRemoval } from '../../components/useFocusAfterRemoval';
 import { Avatar } from '../../components/ui';
 import { nameOf, usePeople } from '../../people';
+import { useToast } from '../../toast';
 
 export function DefaultReviewers({
   fileId,
@@ -28,23 +30,42 @@ export function DefaultReviewers({
   onChanged: () => void;
 }): ReactElement | null {
   const personOf = usePeople();
+  const toast = useToast();
   // people just found by name, whom the page's own list may not include yet
   const [found, setFound] = useState<Record<string, User>>({});
   const known = (id: string): User | undefined => personOf(id) ?? found[id];
   const [reviewers, setReviewers] = useState(given);
+  // the list as the page has it now, after loading again
+  const [listed, setListed] = useState(given);
+  if (listed !== given) {
+    setListed(given);
+    setReviewers(given);
+  }
   const saving = useAction();
   const { headingRef, removed } = useFocusAfterRemoval<HTMLElement>();
   const save = (next: string[]): Promise<boolean> =>
-    saving.run(async () => {
-      const saved = await call(setDefaultReviewers, {
-        params: { id: fileId },
-        body: { reviewers: next },
-      });
-      // a chip removed takes its button, so focus goes to the heading
-      if (saved.reviewers.length < reviewers.length) removed();
-      setReviewers(saved.reviewers);
-      onChanged();
-    });
+    saving.run(
+      async () => {
+        const saved = await call(setDefaultReviewers, {
+          params: { id: fileId },
+          // refused if the list changed since it was shown: nobody's change is undone unseen
+          body: { reviewers: next, shownReviewers: reviewers },
+        });
+        // a chip removed takes its button, so focus goes to the heading
+        if (saved.reviewers.length < reviewers.length) removed();
+        setReviewers(saved.reviewers);
+        onChanged();
+      },
+      (error) => {
+        if (conflictReason(error) !== 'changed_since_shown') return false;
+        toast(
+          'error',
+          `${error.message} The list as it is now is shown: look, then change it again.`,
+        );
+        onChanged();
+        return true;
+      },
+    );
   if (!manages && reviewers.length === 0) return null;
   return (
     <div className="card mb" data-testid="default-reviewers">

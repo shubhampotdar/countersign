@@ -13,7 +13,9 @@ import { loadConfig } from '../src/server/config';
 const env = {
   ...process.env,
   COUNTERSIGN_DEMO: 'true',
-  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --disable-warning=ExperimentalWarning`.trim(),
+  // --expose-gc: the engine collects between its costliest phases, in the workers too
+  NODE_OPTIONS:
+    `${process.env.NODE_OPTIONS ?? ''} --disable-warning=ExperimentalWarning --expose-gc`.trim(),
 };
 
 /** Runs a command in the foreground and stops here if it fails. */

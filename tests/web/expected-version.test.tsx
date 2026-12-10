@@ -39,7 +39,7 @@ function shell(element: ReactElement): ReactElement {
 /** An editor's save, as the editors make it. */
 function Editing({ head }: { head: number }): ReactElement {
   const draft = { ...DRAFT_PAGE, head: { ...DRAFT_PAGE.head, id: head } };
-  const expected = useDraftHead(draft);
+  const expected = useDraftHead(draft, draft.head.id);
   const { run } = useAction();
   const save = (): void =>
     void run(async () => {

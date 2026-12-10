@@ -91,9 +91,16 @@ describe('editor payloads', () => {
 
 describe('merge decisions and settings', () => {
   it('read conflict decisions as conflict id to decision', () => {
-    const body = { resolutions: { 'Cash Flow!D12': 'branch' } };
+    const body = {
+      resolutions: { 'Cash Flow!D12': 'branch' },
+      mainVersionId: 3,
+      draftVersionId: 7,
+    };
     expect(MergeBody.parse(body)).toEqual(body);
-    expect(accepts(MergeBody, { resolutions: { a: 1 } })).toBe(false);
+    expect(accepts(MergeBody, { ...body, resolutions: { a: 1 } })).toBe(false);
+    // a merge names the versions it was shown, always
+    expect(accepts(MergeBody, { resolutions: {} })).toBe(false);
+    expect(accepts(MergeBody, { resolutions: {}, mainVersionId: 3 })).toBe(false);
   });
 
   it('read workspace settings as JSON, where a number is a number', () => {

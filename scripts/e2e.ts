@@ -44,6 +44,7 @@ import {
   stopServer,
 } from './e2e/harness';
 import { Ui } from './e2e/ui';
+import { widthsChecked } from './e2e/widths';
 
 const FLOWS = [
   cleanPath,
@@ -90,6 +91,7 @@ async function main(): Promise<void> {
   const { browser, page } = await openBrowser(chrome, await signIn('marcus'));
   const ui = new Ui(page);
   for (const flow of flows) await flow(ui);
+  widthsChecked();
   await browser.close();
   console.log(
     `\nAll ${passedCount()} end-to-end checks passed in ${minutesSince(started)}. Screenshots in ${path.relative(process.cwd(), SHOTS)}/.`,

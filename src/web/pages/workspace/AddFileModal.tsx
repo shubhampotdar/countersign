@@ -26,13 +26,13 @@ export function AddFileModal({
   const [file, setFile] = useState<File | null>(null);
   /** the file added, kept on screen when reading it could not represent everything */
   const [added, setAdded] = useState<{ id: number; notices: string[] } | null>(null);
-  const { busy, failure, run } = useAction({ inDialog: true });
+  const { busy, failure, run, stillWorking, onStillWorking } = useAction({ inDialog: true });
   const submit = (chosen: File): Promise<boolean> =>
     run(async () => {
       const form = new FormData();
       form.append('file', chosen);
       form.append('message', 'First version');
-      const record = await call(addFile, { params: { id: workspaceId }, form });
+      const record = await call(addFile, { params: { id: workspaceId }, form, onStillWorking });
       toast('ok', `${chosen.name} added to ${T.main}`);
       refreshBoot();
       // what reading it could not represent is read here, before anyone works on the file
@@ -79,7 +79,7 @@ export function AddFileModal({
               if (file) void submit(file);
             }}
           >
-            Add file
+            {busy && stillWorking ? 'Still adding…' : 'Add file'}
           </button>
         </>
       }

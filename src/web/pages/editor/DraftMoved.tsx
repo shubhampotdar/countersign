@@ -12,6 +12,7 @@ import type { VersionView } from '../../../shared/api/records';
 import type { ApiError } from '../../api/client';
 import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useExpectedVersion } from '../../api/useExpectedVersion';
+import { takeLostFocus } from '../../components/focus-landing';
 import { useNewerVersion } from '../draft/useNewerVersion';
 
 /**
@@ -31,6 +32,8 @@ const ON_CONFLICT: ConflictPlan<'newer' | 'stop'> = {
   already_exists: 'stop',
   unchanged: 'stop',
   webhook_inactive: 'stop',
+  changed_since_shown: 'stop',
+  in_progress: 'stop',
   other: 'stop',
 };
 
@@ -47,10 +50,14 @@ export interface DraftHead {
   stopped: string | null;
 }
 
-export function useDraftHead(draft: DraftPageData): DraftHead {
-  // the edits began when the editor opened on this version
-  const expected = useExpectedVersion(draft.head.id, true);
-  const { newer, learn, clear } = useNewerVersion(draft.draft.id);
+/** `savingOn`: the version the edits are to be saved on, kept with them. */
+export function useDraftHead(draft: DraftPageData, savingOn: number): DraftHead {
+  const expected = useExpectedVersion(savingOn, true);
+  const learnt = useNewerVersion(draft.draft.id);
+  const { learn, clear } = learnt;
+  // a newer version the draft already shows (the page loaded again, or the edits were kept from
+  // before it) is offered the same way as one a refused save named
+  const newer = learnt.newer ?? (draft.head.id === expected.id ? null : draft.head);
   const [stopped, setStopped] = useState<string | null>(null);
   return {
     headVersionId: expected.id,
@@ -80,7 +87,13 @@ export function DraftMoved({
   const { newer, stopped } = head;
   if (stopped) {
     return (
-      <div className="banner warn mb" role="alert" data-testid="editor-stopped">
+      <div
+        className="banner warn mb"
+        role="alert"
+        data-testid="editor-stopped"
+        tabIndex={-1}
+        ref={takeLostFocus}
+      >
         <div className="grow">{stopped} Nothing was saved.</div>
         <Link className="btn sm" to={`/d/${draftId}`}>
           <ArrowLeft size={13} /> Back to the draft
@@ -90,7 +103,13 @@ export function DraftMoved({
   }
   if (!newer) return null;
   return (
-    <div className="banner warn mb" role="alert" data-testid="draft-moved">
+    <div
+      className="banner warn mb"
+      role="alert"
+      data-testid="draft-moved"
+      tabIndex={-1}
+      ref={takeLostFocus}
+    >
       <div className="grow">
         Someone saved version {newer.number} of this draft while you were editing, so nothing was
         saved. Your edits are still here. Look at version {newer.number} first; then, if your edits

@@ -15,6 +15,8 @@ export interface WebhookRow {
   secret: string;
   createdBy: string;
   createdAt: string;
+  /** goes up with each change of its settings, by a person or by the server turning it off */
+  revision: number;
   /** tries in a row that failed, since the last that did not */
   consecutiveFailures: number;
   /** when the first of those failed; null while none has */
@@ -88,19 +90,39 @@ export class Webhooks {
     ).id;
   }
 
-  update(id: number, w: Pick<WebhookRow, 'url' | 'description' | 'events' | 'active'>): void {
-    this.sql.run(
-      'UPDATE webhooks SET url = ?, description = ?, events = ?, active = ? WHERE id = ?',
-      w.url,
-      w.description,
-      w.events,
-      w.active ? 1 : 0,
-      id,
+  /** Change its settings, if still at `revision` when given; whether they were changed. */
+  update(
+    id: number,
+    w: Pick<WebhookRow, 'url' | 'description' | 'events' | 'active'>,
+    revision?: number,
+  ): boolean {
+    return (
+      this.sql.run(
+        `UPDATE webhooks SET url = ?, description = ?, events = ?, active = ?, revision = revision + 1
+         WHERE id = ? AND (? IS NULL OR revision = ?)`,
+        w.url,
+        w.description,
+        w.events,
+        w.active ? 1 : 0,
+        id,
+        revision ?? null,
+        revision ?? null,
+      ).changes === 1
     );
   }
 
-  setSecret(id: number, secret: string): void {
-    this.sql.run('UPDATE webhooks SET secret = ? WHERE id = ?', secret, id);
+  /** Replace the secret, if the revision is still `revision` (when given); whether it was. */
+  setSecret(id: number, secret: string, revision?: number): boolean {
+    return (
+      this.sql.run(
+        `UPDATE webhooks SET secret = ?, revision = revision + 1
+         WHERE id = ? AND (? IS NULL OR revision = ?)`,
+        secret,
+        id,
+        revision ?? null,
+        revision ?? null,
+      ).changes === 1
+    );
   }
 
   /**
@@ -154,7 +176,7 @@ export class Webhooks {
   /** Turned off by the server, with why. */
   disable(id: number, at: string, reason: string): void {
     this.sql.run(
-      'UPDATE webhooks SET active = 0, disabled_at = ?, disabled_reason = ? WHERE id = ?',
+      'UPDATE webhooks SET active = 0, disabled_at = ?, disabled_reason = ?, revision = revision + 1 WHERE id = ?',
       at,
       reason,
       id,
@@ -309,6 +331,35 @@ export class WebhookDeliveries {
         outcome.next,
         id,
       ).changes === 1
+    );
+  }
+
+  /**
+   * The outcome of a try that was in flight when its webhook was turned off
+   * and the delivery closed: it was sent once, and is not tried again. The
+   * receiver may have taken it, so the log says what happened, not "not sent".
+   */
+  attemptedAfterClose(
+    id: number,
+    outcome: {
+      ok: boolean;
+      responseStatus: number | null;
+      error: string | null;
+      durationMs: number;
+    },
+  ): void {
+    this.sql.run(
+      `UPDATE webhook_deliveries SET status = ?, attempts = attempts + 1, response_status = ?,
+         error = ?, duration_ms = ?, last_attempt_at = ?, next_attempt_at = NULL
+       WHERE id = ? AND status = 'failed' AND attempts = 0`,
+      outcome.ok ? 'delivered' : 'failed',
+      outcome.responseStatus,
+      outcome.ok
+        ? null
+        : `${(outcome.error ?? 'It failed').replace(/\.$/, '')}. The webhook was turned off while this was being sent, so it is not tried again.`,
+      outcome.durationMs,
+      timestamp(),
+      id,
     );
   }
 

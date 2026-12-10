@@ -24,7 +24,7 @@
  * whose timestamp is more than 5 minutes old.
  */
 import { z } from 'zod';
-import { Id, IdParam, Ok, PageQuery, Timestamp, UserId, page } from './common';
+import { Id, IdParam, Ok, PageQuery, Revision, Timestamp, UserId, page } from './common';
 import { endpoint } from './endpoint';
 import { withPeople } from './records';
 
@@ -106,6 +106,8 @@ export const Webhook = z.object({
   disabledReason: z.string().nullable(),
   createdBy: UserId,
   createdAt: Timestamp,
+  /** goes up with each change of its settings: a change names the one it was based on */
+  revision: z.number().int().positive(),
   /**
    * events not sent because `MAX_PENDING_DELIVERIES` were already waiting, since `droppedSince`;
    * 0 once a delivery succeeds with nothing left waiting
@@ -136,8 +138,14 @@ export const CreateWebhookBody = z.strictObject({
 });
 export type CreateWebhookBody = z.infer<typeof CreateWebhookBody>;
 
-/** Fields left out keep their value. `active: true` also clears `disabledAt`. */
+/**
+ * Fields left out keep their value. `active: true` also clears `disabledAt`.
+ * `revision`: of the webhook the change was made on. If it has changed since
+ * (by someone else, or the server turning it off), 409 `changed_since_shown`
+ * and nothing is changed.
+ */
 export const UpdateWebhookBody = z.strictObject({
+  revision: Revision,
   url: WebhookUrl.optional(),
   description: z.string().trim().max(200).optional(),
   events: z.array(WebhookEvent).min(1, 'must name at least one event').max(20).optional(),
@@ -254,6 +262,15 @@ export const deleteWebhook = endpoint({
   response: Ok,
 });
 
+/**
+ * Names the webhook's `revision` as it was shown: two people replacing the
+ * secret at once would each be shown one, and one of them would set up a
+ * secret that no longer works. A stale revision is refused (409
+ * `changed_since_shown`).
+ */
+export const RotateWebhookSecretBody = z.strictObject({ revision: Revision });
+export type RotateWebhookSecretBody = z.infer<typeof RotateWebhookSecretBody>;
+
 /** The old secret stops working at once. */
 export const rotateWebhookSecret = endpoint({
   method: 'POST',
@@ -261,6 +278,7 @@ export const rotateWebhookSecret = endpoint({
   summary: "Replace a webhook's secret; the new one is in the answer, once",
   access: 'session',
   params: WebhookParams,
+  body: RotateWebhookSecretBody,
   response: WebhookWithSecret,
 });
 

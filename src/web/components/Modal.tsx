@@ -12,6 +12,7 @@ import { useEffect, useId, useRef, type ReactElement, type ReactNode } from 'rea
 import { X } from 'lucide-react';
 import type { ApiError } from '../api/client';
 import { ErrorState } from './states';
+import { takeFocusLeftLost } from './focus-landing';
 
 export function Modal({
   title,
@@ -60,7 +61,13 @@ export function Modal({
     <>
       <div className="modal-b">
         {children}
-        {failure ? <ErrorState error={failure} /> : null}
+        {failure ? (
+          // a refusal that disabled or removed the button that sent it: focus lands on its words, unless
+          // a way on offered with them took it
+          <div key={failure.requestId ?? failure.message} tabIndex={-1} ref={takeFocusLeftLost}>
+            <ErrorState error={failure} />
+          </div>
+        ) : null}
       </div>
       {footer ? <div className="modal-f">{footer}</div> : null}
     </>

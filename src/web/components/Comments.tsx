@@ -48,6 +48,8 @@ const ON_CONFLICT: ConflictPlan<'load-again'> = {
   already_exists: 'load-again',
   unchanged: 'load-again',
   webhook_inactive: 'load-again',
+  changed_since_shown: 'load-again',
+  in_progress: 'load-again',
   other: 'load-again',
 };
 

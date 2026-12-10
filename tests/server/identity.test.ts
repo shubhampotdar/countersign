@@ -29,6 +29,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -109,7 +110,10 @@ const as = (token: string): ApiClient =>
 
 /** The administrator's browser changing a setting, with the headers a browser would add. */
 const post = (headers: Record<string, string>): Promise<Reply> =>
-  admin.call('PATCH', settings(), { json: { requireChecks: false }, headers });
+  admin.call('PATCH', settings(), {
+    json: { ...shown.settings(services, workspaceId), requireChecks: false },
+    headers,
+  });
 
 const invite = (email: string, role = 'editor'): Promise<InvitationCreated> =>
   ok<InvitationCreated>(admin, 'POST', `/workspaces/${workspaceId}/invitations`, { email, role });
@@ -355,7 +359,7 @@ describe('API tokens', () => {
         `/workspaces/${workspaceId}/invitations`,
         { email: 'x@example.com', role: 'viewer' },
       ],
-      ['PATCH', settings(), { requireChecks: false }],
+      ['PATCH', settings(), { ...shown.settings(services, workspaceId), requireChecks: false }],
       ['POST', '/files/999999/key-outputs', { sheet: 'S', r: 1, c: 1, label: 'IRR' }],
       ['DELETE', '/key-outputs/999999', undefined],
     ] as const) {
@@ -440,7 +444,7 @@ describe('API tokens', () => {
     });
     expect(withToken.status).toBe(200);
     const withCookie = await admin.call('PATCH', settings(), {
-      json: { requireChecks: false },
+      json: { ...shown.settings(services, workspaceId), requireChecks: false },
       headers: crossSite,
     });
     expect(withCookie.status).toBe(403);

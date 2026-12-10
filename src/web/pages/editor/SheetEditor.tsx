@@ -1,10 +1,11 @@
 /** Editing a workbook in the browser: typing into cells, inserting and deleting rows, then saving. */
-import { useMemo, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Info, Save, Undo2 } from 'lucide-react';
 import type { SheetModel, WorkbookModel } from '../../../engine/browser';
 import type { DraftPageData } from '../../../shared/api/drafts';
 import { editWorkbookDraft } from '../../../shared/api/drafts';
+import type { VersionView } from '../../../shared/api/records';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { cellKey, plainAxis, type Selection } from '../../components/sheet-grid/addresses';
@@ -15,10 +16,12 @@ import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
 import { EditorHeader } from './EditorHeader';
 import { FormulaBar } from './FormulaBar';
+import { keepEdits, readKeptEdits } from './kept-edits';
 import {
   cellEdits,
   copySheets,
   rawInput,
+  replayRows,
   shiftSheet,
   shiftTyped,
   type RowEdit,
@@ -29,26 +32,42 @@ import {
 const EXTRA_ROWS = 5;
 const EXTRA_COLS = 2;
 
+/** What is kept of a workbook's edits: cells typed, and rows inserted or deleted, in order. */
+interface SheetEdits {
+  typed: TypedCells;
+  rowEdits: RowEdit[];
+}
+
 export function SheetEditor({
   draft,
+  version,
   model,
 }: {
   draft: DraftPageData;
+  /** the version shown, which the edits are made on */
+  version: VersionView;
   model: WorkbookModel;
 }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
-  const { busy, run } = useAction();
-  const head = useDraftHead(draft);
-  const [sheets, setSheets] = useState<SheetModel[]>(() => copySheets(model));
+  const { busy, run, stillWorking, onStillWorking } = useAction();
+  // edits kept from before (a reload, or leaving and coming back) on this same version
+  const [kept] = useState(() => {
+    const found = readKeptEdits<SheetEdits>(draft.draft.id, 'xlsx');
+    return found?.openedOn === version.id ? found : null;
+  });
+  const head = useDraftHead(draft, kept?.savingOn ?? version.id);
+  const [sheets, setSheets] = useState<SheetModel[]>(() =>
+    replayRows(copySheets(model), kept?.edits.rowEdits ?? []),
+  );
   const [sheetIndex, setSheetIndex] = useState(0);
   const [selected, setSelected] = useState<Selection | null>(null);
   // a cell clicked, or Enter pressed on it, is ready to type into; the arrow keys only move
   const [typingAt, setTypingAt] = useState<Selection | null>(null);
-  const [typed, setTyped] = useState<TypedCells>({});
-  const [rowEdits, setRowEdits] = useState<RowEdit[]>([]);
+  const [typed, setTyped] = useState<TypedCells>(() => kept?.edits.typed ?? {});
+  const [rowEdits, setRowEdits] = useState<RowEdit[]>(() => kept?.edits.rowEdits ?? []);
   const [text, setText] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(() => kept?.message ?? '');
   const sheet = sheets[sheetIndex];
   const sheetTyped = typed[sheet.name];
   const editedMap = useMemo(() => new Map(Object.entries(sheetTyped ?? {})), [sheetTyped]);
@@ -57,6 +76,16 @@ export function SheetEditor({
   const cols = useMemo(() => plainAxis(sheet.colCount, EXTRA_COLS), [sheet.colCount]);
   const editCount =
     Object.values(typed).reduce((n, cells) => n + Object.keys(cells).length, 0) + rowEdits.length;
+  const savingOn = head.headVersionId;
+  // every edit is kept at once, so nothing but the person (saving or discarding) loses it
+  useEffect(() => {
+    keepEdits(
+      draft.draft.id,
+      editCount || message
+        ? { kind: 'xlsx', openedOn: version.id, savingOn, edits: { typed, rowEdits }, message }
+        : null,
+    );
+  }, [draft.draft.id, version.id, savingOn, typed, rowEdits, message, editCount]);
 
   const inputFor = (r: number, c: number): string => {
     const key = cellKey(r, c);
@@ -99,6 +128,7 @@ export function SheetEditor({
     run(async () => {
       await call(editWorkbookDraft, {
         params: { id: draft.draft.id },
+        onStillWorking,
         body: {
           edits: cellEdits(typed, rowEdits),
           message,
@@ -106,12 +136,13 @@ export function SheetEditor({
           headVersionId: head.headVersionId,
         },
       });
+      keepEdits(draft.draft.id, null);
       toast('ok', 'Saved as a new draft version');
       navigate(`/d/${draft.draft.id}`);
     }, head.moved);
-  const editing = draft.head.draftId
-    ? `draft version ${draft.head.number}`
-    : `Main version ${draft.head.number} (no draft versions yet)`;
+  const editing = version.draftId
+    ? `draft version ${version.number}`
+    : `Main version ${version.number} (no draft versions yet)`;
 
   return (
     <div className="page wide">
@@ -137,7 +168,11 @@ export function SheetEditor({
           data-testid="save-edits"
         >
           <Save size={15} />{' '}
-          {busy ? 'Saving…' : `Save ${editCount ? plural(editCount, 'change') : ''} as new version`}
+          {busy
+            ? stillWorking
+              ? 'Still saving…'
+              : 'Saving…'
+            : `Save ${editCount ? plural(editCount, 'change') : ''} as new version`}
         </button>
       </EditorHeader>
       <DraftMoved draftId={draft.draft.id} head={head} />

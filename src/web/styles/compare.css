@@ -46,3 +46,9 @@
 .ev-table td.ev-tight {
   white-space: nowrap;
 }
+/* the reason under a decision is a sentence: it wraps, or it alone would widen the table past
+   the page (and past the edge of A4 in print) */
+.ev-table td.ev-tight > div {
+  white-space: normal;
+  min-width: 12ch;
+}

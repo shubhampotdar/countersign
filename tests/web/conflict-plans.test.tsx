@@ -2,12 +2,14 @@
 /**
  * Every page that sends a change, refused with each 409 the contract has: the server's words are
  * shown, a way on is offered, and no button is left that would only send the same thing again.
+ * Each is started from a focused control, as a keyboard user would, and afterwards focus is on
+ * something live: never the page itself, a control that went, or one that is disabled.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import type { ChangeRequestPageData } from '../../src/shared/api/change-requests';
+import type { ChangeRequestPageData, MergePreview } from '../../src/shared/api/change-requests';
 import { ConflictReason } from '../../src/shared/api/common';
 import { editDocumentDraft } from '../../src/shared/api/drafts';
 import type { DraftRecord, FileRecord } from '../../src/shared/api/records';
@@ -17,16 +19,21 @@ import { NewComment } from '../../src/web/components/Comments';
 import { MentionScope } from '../../src/web/components/mentions/MentionScope';
 import { PlaceCopyModal } from '../../src/web/components/PlaceCopy';
 import { ReviewModal } from '../../src/web/pages/change-request/ReviewModal';
+import { MergeBox } from '../../src/web/pages/change-request/merge-box/MergeBox';
 import { OpenMergeBox } from '../../src/web/pages/change-request/merge-box/OpenMergeBox';
 import { AskReviewModal } from '../../src/web/pages/draft/AskReviewModal';
 import { UploadCard } from '../../src/web/pages/draft/UploadCard';
 import { DraftMoved, useDraftHead } from '../../src/web/pages/editor/DraftMoved';
+import { CrumbsProvider } from '../../src/web/crumbs';
+import { MergePage } from '../../src/web/pages/merge/MergePage';
 import { KnownPeople } from '../../src/web/people';
 import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
+import { endpointFor } from './contract';
 import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
+import { browserLikeFocus } from './focus';
 import { DRAFT_PAGE } from './fixtures/typed';
 import { PLACED } from './placed';
 
@@ -38,14 +45,44 @@ const OWNER = {
 const DRAFT_ID = DRAFT_PAGE.draft.id;
 const wordsFor = (reason: ConflictReason): string => `Refused for ${reason}.`;
 
+browserLikeFocus();
+
+/** As a keyboard user does it: the control has focus when it is used. */
+function press(control: HTMLElement): void {
+  control.focus();
+  fireEvent.click(control);
+}
+
+const NO_CONFLICTS: MergePreview = {
+  mainVersionId: 50,
+  draftVersionId: 60,
+  mainMoved: false,
+  checkingMergedFile: false,
+  conflicts: [],
+  unresolved: 0,
+  stats: {},
+  impact: null,
+  writer: null,
+  interactions: null,
+  blockers: [],
+  approvals: 1,
+  required: 1,
+  rule: null,
+  notices: [],
+};
+
+/** A refusal that says the request or its draft is no longer open: the page, loaded again, shows it closed. */
+const closes = (reason: ConflictReason): boolean =>
+  reason === 'request_not_open' || reason === 'draft_not_active';
+
 /** Where the page went, for a refusal whose way on is another page. */
 function Address(): ReactElement {
   return <output data-testid="address">{useLocation().pathname}</output>;
 }
 
-function shell(element: ReactElement): ReactElement {
+function shell(element: ReactElement, at = '/'): ReactElement {
   return (
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[at]}>
       <Address />
       <ToastProvider>
         <SessionProvider userId="priya" account={null}>
@@ -58,7 +95,7 @@ function shell(element: ReactElement): ReactElement {
 
 /** An editor's save, as the editors make it, with their save button's rule. */
 function Editing(): ReactElement {
-  const head = useDraftHead(DRAFT_PAGE);
+  const head = useDraftHead(DRAFT_PAGE, DRAFT_PAGE.head.id);
   const { run } = useAction();
   const save = (): void =>
     void run(async () => {
@@ -81,8 +118,10 @@ interface Page {
   name: string;
   /** the request refused */
   path: string;
-  /** answers the page needs besides the refused one */
-  answers?: Record<string, unknown>;
+  /** answers the page needs besides the refused one; some depend on why it was refused */
+  answers?: Record<string, unknown> | ((reason: ConflictReason) => Record<string, unknown>);
+  /** where the page is, for one drawn by the router */
+  at?: string;
   draw: (spy: () => void) => ReactElement;
   act: () => Promise<void>;
   /** what must hold once refused for `reason`: the way on, and no stale button */
@@ -104,7 +143,7 @@ const PAGES: Page[] = [
       fireEvent.change(screen.getByTestId('upload-input'), {
         target: { files: [new File(['x'], 'Model.xlsx')] },
       });
-      fireEvent.click(screen.getByTestId('upload-submit'));
+      press(screen.getByTestId('upload-submit'));
     },
     after: async (reason, spy) => {
       if (reason === 'head_moved') await screen.findByTestId('upload-newer');
@@ -119,7 +158,7 @@ const PAGES: Page[] = [
       <ReviewModal crId={5} versionId={41} initial="approved" onClose={spy} onDone={spy} />
     ),
     act: async () => {
-      fireEvent.click(screen.getByTestId('submit-review'));
+      press(screen.getByTestId('submit-review'));
     },
     after: async () => {
       await screen.findByTestId('review-reload');
@@ -132,7 +171,7 @@ const PAGES: Page[] = [
     answers: { [`/drafts/${DRAFT_ID}`]: { ...DRAFT_PAGE, head: { ...DRAFT_PAGE.head, id: 99 } } },
     draw: () => <Editing />,
     act: async () => {
-      fireEvent.click(screen.getByText('Save'));
+      press(screen.getByText('Save'));
     },
     after: async (reason) => {
       // a newer version is named, and saving again is still on the version edited; otherwise the
@@ -161,7 +200,7 @@ const PAGES: Page[] = [
       />
     ),
     act: async () => {
-      fireEvent.click(screen.getByTestId('merge-button'));
+      press(screen.getByTestId('merge-button'));
     },
     after: async (reason, spy) => {
       // conflicts are decided on the merge page; otherwise, loaded again, the page shows the request as it is now
@@ -187,7 +226,7 @@ const PAGES: Page[] = [
       />
     ),
     act: async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Close request/ }));
+      press(screen.getByRole('button', { name: /Close request/ }));
     },
     after: async (_reason, spy) => {
       await waitFor(() => expect(spy).toHaveBeenCalled());
@@ -207,7 +246,7 @@ const PAGES: Page[] = [
     ),
     act: async () => {
       fireEvent.change(screen.getByTestId('cr-title'), { target: { value: 'A change' } });
-      fireEvent.click(screen.getByTestId('open-cr'));
+      press(screen.getByTestId('open-cr'));
     },
     after: async (_reason, spy) => {
       // closed, and the draft page loaded again: it shows the request that is open, or the draft as it is
@@ -231,7 +270,7 @@ const PAGES: Page[] = [
       const input = document.querySelector('input[type="file"]');
       if (!input) throw new Error('no file input');
       fireEvent.change(input, { target: { files: [new File(['x'], 'Model.xlsx')] } });
-      fireEvent.click(await screen.findByTestId('place-open'));
+      press(await screen.findByTestId('place-open'));
     },
     after: async () => {
       // back to choosing the copy: what was read is not opened as it was
@@ -250,10 +289,70 @@ const PAGES: Page[] = [
       fireEvent.change(screen.getByTestId('new-comment'), {
         target: { value: 'A note', selectionStart: 6 },
       });
-      fireEvent.click(screen.getByTestId('post-comment'));
+      press(screen.getByTestId('post-comment'));
     },
     after: async (_reason, spy) => {
       // loaded again, a request that is not open shows no comment box
+      await waitFor(() => expect(spy).toHaveBeenCalled());
+    },
+  },
+  {
+    name: 'the merge page',
+    path: '/change-requests/5/merge',
+    at: '/cr/5/merge',
+    answers: (reason) => {
+      let refused = false;
+      return {
+        '/change-requests/5': () => ({
+          ...crFixture,
+          access: OWNER,
+          blockers: [],
+          cr: { ...crFixture.cr, status: refused && closes(reason) ? 'closed' : 'open' },
+        }),
+        '/change-requests/5/merge-preview': () => {
+          refused = true;
+          return NO_CONFLICTS;
+        },
+      };
+    },
+    draw: () => (
+      <Routes>
+        <Route
+          path="/cr/:id/merge"
+          element={
+            <CrumbsProvider>
+              <MergePage />
+            </CrumbsProvider>
+          }
+        />
+      </Routes>
+    ),
+    act: async () => {
+      const button = await screen.findByTestId('complete-merge');
+      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+      press(button);
+    },
+    after: async () => undefined,
+  },
+  {
+    name: 'reopening the change request',
+    path: '/change-requests/5/reopen',
+    draw: (spy) => (
+      <MergeBox
+        data={
+          {
+            ...crFixture,
+            cr: { ...crFixture.cr, status: 'closed' },
+            access: OWNER,
+          } as unknown as ChangeRequestPageData
+        }
+        reload={spy}
+      />
+    ),
+    act: async () => {
+      press(screen.getByRole('button', { name: /Reopen/ }));
+    },
+    after: async (_reason, spy) => {
       await waitFor(() => expect(spy).toHaveBeenCalled());
     },
   },
@@ -280,21 +379,36 @@ const DRAFT: DraftRecord = {
   status: 'active',
 };
 
+/**
+ * A request that carries an idempotency key is asked again, not refused, while the first is still
+ * running (`in_progress`): that is in idempotency.test.tsx. Every other request is refused.
+ */
+const askedAgain = (page: Page): boolean => endpointFor('POST', page.path)?.idempotent === true;
+
 const CASES = PAGES.flatMap((page) =>
-  ConflictReason.options.map((reason) => ({ page, reason, label: `${page.name}: ${reason}` })),
+  ConflictReason.options
+    .filter((reason) => reason !== 'in_progress' || !askedAgain(page))
+    .map((reason) => ({ page, reason, label: `${page.name}: ${reason}` })),
 );
 
 describe('refused with a 409', () => {
   it.each(CASES)('$label', async ({ page, reason }) => {
     fakeApi({
       '/bootstrap': bootstrap,
-      ...page.answers,
+      ...(typeof page.answers === 'function' ? page.answers(reason) : page.answers),
       [page.path]: failing(409, wordsFor(reason), { code: 'conflict', reason }),
     });
     const spy = vi.fn();
-    render(shell(page.draw(spy)));
+    render(shell(page.draw(spy), page.at));
     await page.act();
     expect(await screen.findByText(wordsFor(reason), { exact: false })).toBeTruthy();
     await page.after(reason, spy);
+    // guard T: focus is on something live
+    await waitFor(() => {
+      const focused = document.activeElement;
+      expect(focused, 'focus fell to <body>').not.toBe(document.body);
+      expect(focused?.isConnected, 'focus is on a control that went').toBe(true);
+      expect(focused?.matches(':disabled'), 'focus is on a disabled control').toBe(false);
+    });
   });
 });

@@ -44,6 +44,7 @@ export function webhookView(db: Db, row: WebhookRow): Webhook {
     droppedSince: row.droppedSince,
     createdBy: row.createdBy,
     createdAt: row.createdAt,
+    revision: row.revision,
     lastDelivery: latest
       ? { status: latest.status, at: latest.lastAttemptAt ?? latest.createdAt }
       : null,
@@ -136,12 +137,18 @@ export async function updateWebhook(
   db.tx(() => {
     stillAllowed();
     const row = mustGet(db, id);
-    db.webhooks.update(id, {
-      url: body.url ?? row.url,
-      description: body.description ?? row.description,
-      events: body.events ? JSON.stringify([...new Set(body.events)]) : row.events,
-      active: body.active ?? row.active,
-    });
+    const changed = db.webhooks.update(
+      id,
+      {
+        url: body.url ?? row.url,
+        description: body.description ?? row.description,
+        events: body.events ? JSON.stringify([...new Set(body.events)]) : row.events,
+        active: body.active ?? row.active,
+      },
+      body.revision,
+    );
+    if (!changed)
+      throw new HttpError('conflict', CHANGED_SINCE_SHOWN, { reason: 'changed_since_shown' });
     // turned off: it sends nothing more, and what waits is closed as not sent
     if (body.active === false && row.active)
       db.deliveries.dropPending(id, 0, 'Not sent: the webhook was turned off.');
@@ -153,11 +160,16 @@ export async function updateWebhook(
   return webhookView(db, mustGet(db, id));
 }
 
-export function replaceSecret(db: Db, id: number): WebhookWithSecret {
+const CHANGED_SINCE_SHOWN =
+  'This webhook changed since you opened it, so nothing was changed. Look at it again and make your change there.';
+
+/** `revision`: as the person was shown it; a secret replaced since is not replaced again. */
+export function replaceSecret(db: Db, id: number, revision?: number): WebhookWithSecret {
   const secret = freshSecret(db);
   db.tx(() => {
     mustGet(db, id);
-    db.webhooks.setSecret(id, secret.sealed);
+    if (!db.webhooks.setSecret(id, secret.sealed, revision))
+      throw new HttpError('conflict', CHANGED_SINCE_SHOWN, { reason: 'changed_since_shown' });
   });
   return { webhook: webhookView(db, mustGet(db, id)), secret: secret.plain };
 }

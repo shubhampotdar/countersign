@@ -17,7 +17,7 @@ import { ADA, INSTANCE } from './instances';
 const COMMENT =
   'You are a viewer in this workspace; only owners, editors and reviewers can comment.';
 const CHANGE =
-  'You are a viewer in this workspace; only its owners can change someone else’s draft or change request.';
+  'You are a viewer in this workspace; only owners and editors can change files, drafts and change requests.';
 const VIEWER: WorkspaceAccess = {
   role: 'viewer',
   actions: ['read'],

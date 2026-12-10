@@ -272,3 +272,32 @@ export class ApiClient {
     return this;
   }
 }
+
+/**
+ * What a page showed, as a write pinned to it names it (act-on-shown.test.ts):
+ * read from the database as it is now, so the write is not stale.
+ */
+export const shown = {
+  settings: (s: TestServices, workspaceId: number | string): { settingsRevision: number } => ({
+    settingsRevision: s.wf.workspace(Number(workspaceId)).settingsRevision,
+  }),
+  reviewers: (s: TestServices, crId: number | string): { shownReviewers: string[] } => ({
+    shownReviewers: s.db.reviewers.of(Number(crId)),
+  }),
+  defaultReviewers: (s: TestServices, fileId: number | string): { shownReviewers: string[] } => ({
+    shownReviewers: s.db.defaultReviewers.of(Number(fileId)),
+  }),
+  webhook: (s: TestServices, id: number | string): { revision: number } => ({
+    revision: s.db.webhooks.get(Number(id))?.revision ?? 0,
+  }),
+  merge: (
+    s: TestServices,
+    crId: number | string,
+  ): { mainVersionId: number; draftVersionId: number } => {
+    const cr = s.wf.cr(Number(crId));
+    return {
+      mainVersionId: s.wf.file(cr.fileId).mainVersionId,
+      draftVersionId: s.wf.draft(cr.draftId).headVersionId,
+    };
+  },
+};

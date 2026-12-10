@@ -120,7 +120,13 @@ export async function placeCopy(
   stillAllowed();
   db.placedCopies.add(
     hashToken(token),
-    { userId: actor, fileId, blob },
+    // what it would be added to, as it is now: opened later, it is added only if still so
+    {
+      userId: actor,
+      fileId,
+      blob,
+      draftHeadId: draft?.status === 'active' ? draft.headVersionId : null,
+    },
     Date.now() + COPY_TOKEN_MINUTES * 60_000,
   );
   return {
@@ -180,8 +186,9 @@ export async function draftFromCopy(
   const file = records.file(fileId);
   // one answer for every token that does not work, whatever the reason
   const tokenHash = hashToken(token);
-  const blob = db.placedCopies.use(tokenHash, actor, fileId, Date.now());
-  if (!blob || !(await blobs.has(blob)))
+  const placed = db.placedCopies.use(tokenHash, actor, fileId, Date.now());
+  const blob = placed?.blob;
+  if (!placed || !blob || !(await blobs.has(blob)))
     // one answer for every bad token: used, expired or never issued
     throw new HttpError('conflict', 'Upload the copy again.', { reason: 'copy_expired' });
   try {
@@ -194,6 +201,7 @@ export async function draftFromCopy(
       message,
       originalName,
       actor,
+      placed.draftHeadId,
     );
   } catch (e) {
     // nothing was made from it: it may be tried again
@@ -211,6 +219,8 @@ async function draftFromPlaced(
   message: string,
   originalName: string,
   actor: string,
+  /** the draft's newest version when the copy was placed into it */
+  shownHead: number | null,
 ): Promise<{ draft: DraftRow; version: VersionRow }> {
   const { records, blobs } = core;
   const file = records.file(fileId);
@@ -219,6 +229,13 @@ async function draftFromPlaced(
   const sourceDraft = v.draftId ? records.draft(v.draftId) : null;
   let draftId: number;
   if (sourceDraft?.status === 'active') {
+    // a version added since the copy was placed: adding it on top would undo that one
+    if (shownHead !== null && sourceDraft.headVersionId !== shownHead)
+      throw new HttpError(
+        'conflict',
+        'A version was added to the draft since you placed this copy, so it was not added. Place the copy again to see what it changes now.',
+        { reason: 'head_moved' },
+      );
     draftId = sourceDraft.id;
   } else {
     const base = sourceDraft ? sourceDraft.baseVersionId : v.id;

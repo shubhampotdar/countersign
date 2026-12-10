@@ -45,7 +45,7 @@ const MODEL: WorkbookModel = {
 const DRAFT = {
   draft: { id: 3, name: 'Rate case' },
   file: { id: 1, name: 'Model.xlsx', kind: 'xlsx' },
-  head: { draftId: null, number: 2 },
+  head: { id: 2, draftId: null, number: 2 },
 } as unknown as DraftPageData;
 
 layOutGrids({ viewPx: 400, rows: 15 });
@@ -61,7 +61,7 @@ describe('redrawing cells', () => {
     render(
       <MemoryRouter>
         <ToastProvider>
-          <SheetEditor draft={DRAFT} model={MODEL} />
+          <SheetEditor draft={DRAFT} version={DRAFT.head} model={MODEL} />
         </ToastProvider>
       </MemoryRouter>,
     );

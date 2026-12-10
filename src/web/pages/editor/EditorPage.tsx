@@ -14,16 +14,21 @@ import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { DocEditor } from './DocEditor';
 import { EditingRefused } from './EditingRefused';
+import { readKeptEdits } from './kept-edits';
 import { SheetEditor } from './SheetEditor';
 
 export function EditorPage(): ReactElement {
   const { id } = useParams();
   const { data: draft, error, reload } = useApi(getDraft, id ? { params: { id } } : null);
+  // with edits kept, the version they were made on: a newer one arriving (the page loaded again)
+  // is offered, never swapped in under them; with none, the draft's newest
+  const kept = draft ? readKeptEdits(draft.draft.id, draft.file.kind) : null;
+  const shown = kept?.openedOn ?? draft?.head.id;
   const {
     data: view,
     error: viewError,
     reload: reloadView,
-  } = useApi(viewVersion, draft ? { params: { id: draft.head.id } } : null);
+  } = useApi(viewVersion, shown === undefined ? null : { params: { id: shown } });
   useCrumbs(
     draft
       ? [
@@ -51,9 +56,9 @@ export function EditorPage(): ReactElement {
     <>
       <ReloadFailed error={error ?? viewError} onRetry={error ? reload : reloadView} />
       {view.kind === 'xlsx' ? (
-        <SheetEditor draft={draft} model={view.model} />
+        <SheetEditor draft={draft} version={view.version} model={view.model} />
       ) : (
-        <DocEditor draft={draft} model={view.model} />
+        <DocEditor draft={draft} version={view.version} model={view.model} />
       )}
     </>
   );

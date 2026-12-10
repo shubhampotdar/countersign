@@ -65,7 +65,11 @@ export function webhookRoutes(wf: Workflow, control: WebhookControl): Route[] {
         action: 'webhook-changed',
         target: target(changed),
         workspaceId: changed.workspaceId,
-        detail: { fields: Object.keys(ctx.body).join(', ') },
+        detail: {
+          fields: Object.keys(ctx.body)
+            .filter((field) => field !== 'revision')
+            .join(', '),
+        },
       });
       return changed;
     }),
@@ -79,7 +83,7 @@ export function webhookRoutes(wf: Workflow, control: WebhookControl): Route[] {
     }),
 
     route(api.rotateWebhookSecret, inWorkspace('administer', webhookAt()), (ctx) => {
-      const replaced = replaceSecret(db, ctx.params.id);
+      const replaced = replaceSecret(db, ctx.params.id, ctx.body.revision);
       ctx.audit({
         action: 'webhook-secret-replaced',
         target: target(replaced.webhook),

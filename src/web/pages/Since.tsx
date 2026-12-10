@@ -19,7 +19,6 @@ import { useCrumbs } from '../crumbs';
 import { plural } from '../format';
 
 /** The width of the key outputs panel beside the list of merged requests. */
-const IMPACT_PANEL_PX = 380;
 
 function positionOf(reading: OutputReading | null): Pos | null {
   return reading ? { sheet: reading.sheet, r: reading.r, c: reading.c } : null;
@@ -96,10 +95,8 @@ export function SincePage(): ReactElement {
             </div>
           </div>
         </div>
-        <div
-          className="grid-2 mb"
-          style={{ gridTemplateColumns: impact ? `minmax(0,1fr) ${IMPACT_PANEL_PX}px` : '1fr' }}
-        >
+        {/* the columns come from the style sheet, which stacks them on a tablet */}
+        <div className={`grid-2 mb ${impact ? 'since-columns' : 'one-column'}`}>
           {impact ? (
             <ImpactPanel impact={impact} title={`Key outputs since ${name}`} onPick={pickDriver} />
           ) : null}

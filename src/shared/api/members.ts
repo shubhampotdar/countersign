@@ -51,9 +51,11 @@ export const WorkspaceAccess = z.object({
   actions: z.array(WorkspaceAction),
   /**
    * For each action not in `actions`, why not: the server's own sentence, the
-   * one its 403 would give, for the same workspace, draft or change request
+   * one its 403 would give, for the same workspace, draft or change request.
+   * `reopen`, on a change request page: why it cannot be reopened now, when
+   * its role allows it (another is open on its draft)
    */
-  refusals: z.partialRecord(WorkspaceAction, z.string()),
+  refusals: z.partialRecord(z.enum([...WorkspaceAction.options, 'reopen']), z.string()),
 });
 export type WorkspaceAccess = z.infer<typeof WorkspaceAccess>;
 

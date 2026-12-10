@@ -4,9 +4,9 @@
  * the draft has an open change request, a new version re-runs its checks and,
  * if the workspace says so, dismisses approvals given to earlier versions.
  */
+import { lineage, marksFor } from './lineage';
 import { recalcOnOpenNotices } from './recalc-on-open';
 import { stillAllowed } from '../work/request-context';
-import { modelRef } from '../work/model-ref';
 import { actorOf } from '../auth/actor';
 import { decide } from '../auth/policy';
 import type { CellEdit, ParagraphEdit } from '../../engine';
@@ -123,23 +123,16 @@ export async function addStoredVersion(
   const { db, records } = core;
   let crId: number | null = null;
   const kind = records.file(records.draft(draftId).fileId).kind;
+  const named = records.version(descendsFrom ?? expectedHead);
+  // an upload descends from the version the route names and from the one its stamp names; the
+  // engine's own write, from the head it was written on
+  const parents = write ? [named] : await lineage(core, kind, blob, named);
   const read = [
     ...(await core.results.of('notices', { kind, blob })),
-    ...(await recalcOnOpenNotices(
-      core,
-      kind,
-      blob,
-      records.version(descendsFrom ?? expectedHead),
-      write !== undefined,
-    )),
+    ...(await recalcOnOpenNotices(core, kind, blob, parents, write !== undefined)),
   ];
-  // the writer's list, and the parent's marks the evidence does not clear (work/tasks/marks.ts)
-  const notRecalculated = await core.engine.run('marksOf', {
-    kind,
-    blob,
-    parents: [modelRef(records.version(descendsFrom ?? expectedHead))],
-    written: write?.notRecalculated ?? [],
-  });
+  // the writer's list, and the parents' marks the evidence does not clear (work/tasks/marks.ts)
+  const notRecalculated = await marksFor(core, kind, blob, parents, write?.notRecalculated);
   const version = db.tx(() => {
     // read, checked and written in one transaction: nothing can come between
     stillAllowed();
@@ -288,7 +281,8 @@ export async function editDocDraft(
 
 export function closeDraft(core: WorkflowCore, draftId: number, actor: string): void {
   const { db, records } = core;
-  const draft = records.draft(draftId);
+  // closed or merged already: by someone else, or by this request asked twice
+  const draft = startingHead(core, draftId);
   if (records.openCrForDraft(draftId))
     throw new HttpError('conflict', 'Close the change request first.');
   db.drafts.setStatus(draftId, 'closed');

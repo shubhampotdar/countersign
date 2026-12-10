@@ -8,8 +8,10 @@ import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useAction } from '../../api/hooks';
 import { useExpectedVersion } from '../../api/useExpectedVersion';
 import { usePause } from '../../components/usePause';
+import { useKeptText } from '../../components/useKeptText';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
+import { takeLostFocus } from '../../components/focus-landing';
 
 export type ReviewState = 'approved' | 'changes_requested';
 
@@ -29,6 +31,8 @@ const ON_CONFLICT: ConflictPlan<'newer' | 'load-again'> = {
   already_exists: 'load-again',
   unchanged: 'load-again',
   webhook_inactive: 'load-again',
+  changed_since_shown: 'load-again',
+  in_progress: 'load-again',
   other: 'load-again',
 };
 
@@ -53,7 +57,8 @@ export function ReviewModal({
   const reviewed = useExpectedVersion(versionId, true);
   // refused for coming too fast: the dialog says until when, and the button waits
   const pause = usePause('review');
-  const [body, setBody] = useState('');
+  // kept per request until sent: a refusal that closes the dialog (a newer version) loses nothing
+  const [body, setBody] = useKeptText(`review:${crId}`);
   // refused as out of date (a newer draft version, or the request closed meanwhile): the server's
   // words say which, and the page is loaded again from here
   const [outdated, setOutdated] = useState<'newer' | 'load-again' | null>(null);
@@ -62,6 +67,7 @@ export function ReviewModal({
     run(
       async () => {
         await call(review, { params: { id: crId }, body: { state, body, versionId: reviewed.id } });
+        setBody('');
         toast('ok', approving ? 'Approved' : 'Changes requested');
         onDone();
       },
@@ -88,6 +94,7 @@ export function ReviewModal({
               type="button"
               className="btn primary"
               onClick={onDone}
+              ref={takeLostFocus}
               data-testid="review-reload"
             >
               {outdated === 'newer' ? 'Show the newer version' : 'Load the page again'}

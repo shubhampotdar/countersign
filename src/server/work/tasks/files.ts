@@ -106,6 +106,14 @@ export async function readCopy(
   return readStamp(await readFile(args.file.path), { secret: args.secret, limits: ctx.limits });
 }
 
+/** The stamp a stored file carries, and whether this installation's key signed it; null without one. */
+export async function stampOf(
+  ctx: WorkContext,
+  args: { blob: string; secret: string },
+): Promise<StampReading | null> {
+  return readStamp(await ctx.blobs.get(args.blob), { secret: args.secret, limits: ctx.limits });
+}
+
 /** Two versions closer than this in similarity count as a tie; the first wins. */
 const SIMILARITY_TIE = 1e-9;
 

@@ -83,3 +83,14 @@ export function cellEdits(typed: TypedCells, rowEdits: RowEdit[]): CellEdit[] {
   }
   return edits;
 }
+
+/** The sheets with `rowEdits` made on them again, in order: how kept edits are shown once more. */
+export function replayRows(sheets: SheetModel[], rowEdits: readonly RowEdit[]): SheetModel[] {
+  return rowEdits.reduce(
+    (all, edit) =>
+      all.map((s) =>
+        s.name === edit.sheet ? shiftSheet(s, edit.row, edit.kind === 'insertRow' ? 1 : -1) : s,
+      ),
+    sheets,
+  );
+}

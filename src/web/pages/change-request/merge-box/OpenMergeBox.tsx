@@ -44,6 +44,8 @@ const ON_MERGE_CONFLICT: ConflictPlan<'decide' | 'load-again'> = {
   already_exists: 'load-again',
   unchanged: 'load-again',
   webhook_inactive: 'load-again',
+  changed_since_shown: 'load-again',
+  in_progress: 'load-again',
   other: 'load-again',
 };
 
@@ -60,6 +62,8 @@ const ON_CLOSE_CONFLICT: ConflictPlan<'load-again'> = {
   already_exists: 'load-again',
   unchanged: 'load-again',
   webhook_inactive: 'load-again',
+  changed_since_shown: 'load-again',
+  in_progress: 'load-again',
   other: 'load-again',
 };
 
@@ -85,7 +89,9 @@ export function OpenMergeBox({
       async () => {
         const version = await call(mergeEndpoint, {
           params: { id: cr.id },
-          body: { resolutions: {} },
+          onStillWorking: merging.onStillWorking,
+          // the versions on the page: refused if Main or the draft moved since
+          body: { resolutions: {}, mainVersionId: data.main.id, draftVersionId: data.head.id },
           // a merge rebuilds a workbook, which can take a while on a large one
           timeLimitMs: LONG_TIME_LIMIT_MS,
         });
@@ -169,7 +175,8 @@ export function OpenMergeBox({
             onClick={() => void merge()}
             data-testid="merge-button"
           >
-            <GitMerge size={15} /> {merging.busy ? 'Merging…' : T.merge}
+            <GitMerge size={15} />{' '}
+            {merging.busy ? (merging.stillWorking ? 'Still merging…' : 'Merging…') : T.merge}
           </button>
         )}
         <span className="grow small muted" style={{ alignSelf: 'center' }}>

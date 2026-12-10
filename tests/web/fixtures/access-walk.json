@@ -139,7 +139,7 @@
       "role": "reviewer",
       "actions": ["read", "comment", "review"],
       "refusals": {
-        "contribute": "You are a reviewer in this workspace; only its owners can change someone else’s draft or change request.",
+        "contribute": "You are a reviewer in this workspace; only owners and editors can change files, drafts and change requests.",
         "merge": "You are a reviewer in this workspace; only its owners can merge here.",
         "manage": "You are a reviewer in this workspace; only owners can do this.",
         "administer": "You are a reviewer in this workspace; only owners can change the settings and members of this workspace."
@@ -154,7 +154,7 @@
       "role": "reviewer",
       "actions": ["read", "comment", "review"],
       "refusals": {
-        "contribute": "You are a reviewer in this workspace; only its owners can change someone else’s draft or change request.",
+        "contribute": "You are a reviewer in this workspace; only owners and editors can change files, drafts and change requests.",
         "merge": "You are a reviewer in this workspace; only its owners can merge here.",
         "manage": "You are a reviewer in this workspace; only owners can do this.",
         "administer": "You are a reviewer in this workspace; only owners can change the settings and members of this workspace."
@@ -205,7 +205,7 @@
       "refusals": {
         "comment": "You are a viewer in this workspace; only owners, editors and reviewers can comment.",
         "review": "You are a viewer in this workspace; only owners, editors and reviewers can review change requests.",
-        "contribute": "You are a viewer in this workspace; only its owners can change someone else’s draft or change request.",
+        "contribute": "You are a viewer in this workspace; only owners and editors can change files, drafts and change requests.",
         "merge": "You are a viewer in this workspace; only its owners can merge here.",
         "manage": "You are a viewer in this workspace; only owners can do this.",
         "administer": "You are a viewer in this workspace; only owners can change the settings and members of this workspace."
@@ -222,7 +222,7 @@
       "refusals": {
         "comment": "You are a viewer in this workspace; only owners, editors and reviewers can comment.",
         "review": "You are a viewer in this workspace; only owners, editors and reviewers can review change requests.",
-        "contribute": "You are a viewer in this workspace; only its owners can change someone else’s draft or change request.",
+        "contribute": "You are a viewer in this workspace; only owners and editors can change files, drafts and change requests.",
         "merge": "You are a viewer in this workspace; only its owners can merge here.",
         "manage": "You are a viewer in this workspace; only owners can do this.",
         "administer": "You are a viewer in this workspace; only owners can change the settings and members of this workspace."

@@ -13,6 +13,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 let services: TestServices;
@@ -136,7 +137,9 @@ describe.each(ROLES)('as the %s', (role) => {
     agrees(
       onRequest,
       'contribute',
-      await me.call('PUT', `/change-requests/${crId}/reviewers`, { json: { reviewers: [] } }),
+      await me.call('PUT', `/change-requests/${crId}/reviewers`, {
+        json: { ...shown.reviewers(services, crId), reviewers: [] },
+      }),
     );
     agrees(
       onRequest,
@@ -155,4 +158,46 @@ it('tells an editor on someone else’s draft why, in the words the save is refu
   expect((page.json as { access: WorkspaceAccess }).access.refusals.contribute).toBe(
     'You are an editor in this workspace; only its owners can change someone else’s draft or change request.',
   );
+});
+
+it('shows an instance administrator who is not a member no workspace page at all, then an owner’s once they claim it', async () => {
+  const { db } = services;
+  db.users.insertAccount({
+    id: 'admin',
+    name: 'admin',
+    title: '',
+    team: '',
+    initials: 'A',
+    color: '#000',
+    email: 'admin@example.com',
+    role: 'admin',
+    passwordHash: await services.identity.passwords.hash('a long password'),
+  });
+  const admin = new ApiClient(server);
+  await admin.call('POST', '/auth/sign-in', {
+    json: { email: 'admin@example.com', password: 'a long password' },
+  });
+  const { draftId, crId } = await draftAndRequest('olga');
+  const pages = [
+    `/workspaces/${workspaceId}`,
+    `/files/${fileId}`,
+    `/drafts/${draftId}`,
+    `/change-requests/${crId}`,
+  ];
+  // not a member: as if none of it were there, and no access map, refusals or not
+  for (const page of pages) {
+    const reply = await admin.call('GET', page);
+    expect(reply.status, page).toBe(404);
+    expect(reply.json).not.toHaveProperty('access');
+  }
+  // made an owner by claiming it: an owner's map, refusing nothing an owner may do
+  expect((await admin.call('POST', `/admin/workspaces/${workspaceId}/claim`)).status).toBe(200);
+  for (const page of pages) {
+    const reply = await admin.call('GET', page);
+    expect(reply.status, page).toBe(200);
+    const { access } = reply.json as { access: WorkspaceAccess };
+    expect(access.role).toBe('owner');
+    expect(access.refusals, page).toEqual({});
+  }
+  db.members.remove(workspaceId, 'admin');
 });

@@ -168,9 +168,14 @@ The table, written from the policy itself:
   - invitations made, withdrawn and accepted;
   - workspaces created, their settings and rules, member roles and removals, and an administrator
     making themselves an owner;
-  - merges, and merges refused after someone asked for one (`merge-refused`, with the reason code
-    and the first three problems), locked versions, instance settings, and each export of the log
-    itself.
+  - merges, and merges refused after someone asked for one, including by the access check
+    (`merge-refused`, with the reason code, the kinds of what stopped it as codes, and how many),
+    locked versions, instance settings, and each export of the log itself;
+  - a change request an upgrade closed because another was open on the same draft
+    (`request-closed-by-upgrade`), also said on that request's timeline.
+- It never carries words or figures from a file: administrators who read it may not be members of
+  the workspace. A refused merge's reasons in full are on the change request's timeline, which only
+  members see.
 - Each event says who, what, the target (named as it was then), when, the client's address and the
   request's id, which is also in the server log. The command line on the server is recorded with no
   person and no address.

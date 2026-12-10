@@ -194,9 +194,19 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           {},
           until,
         );
+        const access = accessTo(who(), found[0]);
+        // closed, and allowed to reopen it by role: whether it can be, now
+        const reopening =
+          cr.status === 'closed' && access.actions.includes('contribute')
+            ? wf.reopenRefusal(cr.id)
+            : null;
+        const other = cr.status === 'open' ? undefined : db.changeRequests.openOfDraft(draft.id);
         return withUsers(wf, cr.workspaceId, {
-          access: accessTo(who(), found[0]),
+          access: reopening
+            ? { ...access, refusals: { ...access.refusals, reopen: reopening.message } }
+            : access,
           cr,
+          openRequestId: other?.id ?? null,
           file,
           workspace,
           draft,
@@ -356,7 +366,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       api.setReviewers,
       inWorkspace('contribute', changeRequestAt()),
       ({ params, body, actor }) => {
-        wf.setReviewers(params.id, body.reviewers, actor());
+        wf.setReviewers(params.id, body.reviewers, actor(), body.shownReviewers);
         return OK;
       },
     ),
@@ -376,9 +386,15 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       const impact = await wf.crImpact(crId, chosen);
       const interactions = isWorkbook ? await wf.interactions(crId, chosen) : null;
       // last: the merged file, waited for only until the deadline
-      const blockers = await wf.allBlockers(crId, chosen, until);
+      const { blockers, approvals, required, rule, checkingMergedFile } = await wf.allBlockers(
+        crId,
+        chosen,
+        until,
+      );
       const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen), until)) ?? [];
       return {
+        mainVersionId: plan.main.id,
+        draftVersionId: plan.head.id,
         mainMoved: plan.mainMoved,
         conflicts: plan.conflicts,
         unresolved: plan.unresolved.length,
@@ -387,30 +403,45 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         writer:
           plan.unresolved.length === 0 ? await inTime(wf.plannedWriter(crId, chosen), until) : null,
         interactions,
-        ...blockers,
+        blockers,
+        approvals,
+        required,
+        rule,
+        checkingMergedFile,
         ...(plan.notices.length ? { notices: plan.notices } : {}),
         ...(checkedAtMerge.length ? { mergeChecks: checkedAtMerge } : {}),
       };
     }),
 
-    route(api.merge, inWorkspace('merge', changeRequestAt()), async (ctx) => {
-      let merged;
-      try {
-        merged = await wf.merge(ctx.params.id, ctx.body.resolutions, ctx.actor());
-      } catch (error) {
-        // whatever the merge refuses with, after someone asked for it, is on the record
-        if (error instanceof HttpError) auditRefusal(wf, ctx, error);
-        throw error;
-      }
-      const cr = wf.cr(ctx.params.id);
-      ctx.audit({
-        action: 'merged',
-        target: { type: 'change-request', id: cr.id, label: `#${cr.number} ${cr.title}` },
-        workspaceId: cr.workspaceId,
-        detail: { file: cr.fileId, version: merged.number, author: cr.authorId },
-      });
-      return versionView(merged);
-    }),
+    route(
+      api.merge,
+      inWorkspace('merge', changeRequestAt()),
+      async (ctx) => {
+        let merged;
+        try {
+          merged = await wf.merge(ctx.params.id, ctx.body.resolutions, ctx.actor(), {
+            mainVersionId: ctx.body.mainVersionId,
+            draftVersionId: ctx.body.draftVersionId,
+          });
+        } catch (error) {
+          // whatever the merge refuses with, after someone asked for it, is on the record
+          if (error instanceof HttpError) auditRefusal(wf, ctx, error);
+          throw error;
+        }
+        const cr = wf.cr(ctx.params.id);
+        ctx.audit({
+          action: 'merged',
+          target: { type: 'change-request', id: cr.id, label: `#${cr.number} ${cr.title}` },
+          workspaceId: cr.workspaceId,
+          detail: { file: cr.fileId, version: merged.number, author: cr.authorId },
+        });
+        return versionView(merged);
+      },
+      // refused by who may merge, before any of the above: on the record too
+      {
+        refused: (refusal, error) => auditRefusal(wf, refusal, error),
+      },
+    ),
 
     route(
       api.closeChangeRequest,
@@ -432,30 +463,30 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
   ];
 }
 
-/** Problems a refused merge names in its audit entry; the rest are counted. */
-const AUDITED_PROBLEMS = 3;
-
-/** The audit entry for a merge refused after someone asked for it: its reason code and first problems. */
+/**
+ * The audit entry for a merge refused after someone asked for it: its reason
+ * code, the kinds of what stopped it, and how many. Never the sentences: they
+ * carry figures and words from the file, and the audit log is read by
+ * administrators who may not be members of the workspace. The timeline,
+ * which only members see, keeps the words.
+ */
 function auditRefusal(
   wf: Workflow,
-  ctx: { params: { id: number }; audit: (entry: AuditEntry) => void },
+  ctx: { params: unknown; audit: (entry: AuditEntry) => void },
   error: HttpError,
 ): void {
-  const cr = wf.db.changeRequests.get(ctx.params.id);
+  const { id } = (ctx.params ?? {}) as { id?: number };
+  const cr = id === undefined ? undefined : wf.db.changeRequests.get(id);
   if (!cr) return;
   const listed = error.extra.blockers ?? error.extra.residue;
-  const problems =
-    Array.isArray(listed) && listed.every((item) => typeof item === 'string')
-      ? (listed as string[])
-      : [error.message];
   ctx.audit({
     action: 'merge-refused',
     target: { type: 'change-request', id: cr.id, label: `#${cr.number} ${cr.title}` },
     workspaceId: cr.workspaceId,
     detail: {
       reason: typeof error.extra.reason === 'string' ? error.extra.reason : error.code,
-      problems: problems.slice(0, AUDITED_PROBLEMS).join('; '),
-      more: Math.max(0, problems.length - AUDITED_PROBLEMS),
+      kinds: error.kinds.length ? error.kinds.join(', ') : null,
+      problems: Array.isArray(listed) ? listed.length : 1,
     },
   });
 }

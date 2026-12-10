@@ -10,6 +10,7 @@ import { whatWritingLost } from './007-what-writing-lost';
 import { webhookLimits } from './008-webhook-limits';
 import { webhookTurns } from './009-webhook-turns';
 import { oneOpenRequest } from './010-one-open-request';
+import { whatWasShown } from './011-what-was-shown';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -22,4 +23,5 @@ export const MIGRATIONS: readonly Migration[] = [
   webhookLimits,
   webhookTurns,
   oneOpenRequest,
+  whatWasShown,
 ];

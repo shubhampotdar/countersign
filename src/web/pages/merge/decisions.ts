@@ -38,12 +38,11 @@ export function standingDecisions(
   resolutions: Resolutions,
   madeOn: Readonly<Record<string, string>>,
   conflicts: readonly MergeConflict[],
-): { standing: Resolutions; dropped: number } {
+): { standing: Resolutions; dropped: MergeConflict[] } {
   const now = new Map(conflicts.map((conflict) => [conflict.id, decidedOn(conflict)]));
-  const standing = Object.fromEntries(
-    Object.entries(resolutions).filter(
-      ([id]) => madeOn[id] !== undefined && madeOn[id] === now.get(id),
-    ),
-  );
-  return { standing, dropped: Object.keys(resolutions).length - Object.keys(standing).length };
+  const stands = (id: string): boolean => madeOn[id] !== undefined && madeOn[id] === now.get(id);
+  const standing = Object.fromEntries(Object.entries(resolutions).filter(([id]) => stands(id)));
+  // a decision on a conflict that is gone altogether needs no deciding again
+  const dropped = conflicts.filter((c) => resolutions[c.id] !== undefined && !stands(c.id));
+  return { standing, dropped };
 }

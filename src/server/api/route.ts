@@ -34,6 +34,7 @@ import { HttpError } from '../errors';
 import { safeFileName } from '../text';
 import { actorOf, findAll, type Found, type Permission, resourceOf } from './access';
 import { discardUploads, stagingStorage, type UploadedFile, uploadsOf } from './uploads';
+import { claimKey, keyOf, requestHash } from './idempotency';
 
 export type { UploadedFile } from './uploads';
 
@@ -107,6 +108,14 @@ export interface Route {
   readonly permission: Permission;
   /** declared as a method so a route of any endpoint fits in one list */
   handle(context: RouteContext<EndpointSpec>): unknown;
+  /** told when the permission refuses someone signed in (403), to put it on the record */
+  readonly refused?: (refusal: Refusal, error: HttpError) => void;
+}
+
+/** A request the route's permission refused: what it named, and the audit as the person asking. */
+export interface Refusal {
+  params: unknown;
+  audit(entry: AuditEntry): void;
 }
 
 /**
@@ -117,8 +126,9 @@ export function route<const E extends EndpointSpec>(
   endpoint: E,
   permission: Permission,
   handle: (context: RouteContext<E>) => Result<E> | Promise<Result<E>>,
+  options: { refused?: Route['refused'] } = {},
 ): Route {
-  return { endpoint, permission, handle };
+  return { endpoint, permission, handle, ...options };
 }
 
 /** A route's response did not match its schema: a bug in the server, found by the tests. */
@@ -255,7 +265,19 @@ function guard(r: Route, gate: Gate, db: Db): RequestHandler {
     if (auth?.via !== 'token') checkSameOrigin(req, gate.origin(req));
     admit(endpoint, auth);
     const params = parse(endpoint.params, req.params);
-    const found = authorize(r.permission, auth, params, db);
+    let found: Found[];
+    try {
+      found = authorize(r.permission, auth, params, db);
+    } catch (error) {
+      if (r.refused && error instanceof HttpError && error.code === 'forbidden') {
+        const client = gate.client(req);
+        r.refused(
+          { params, audit: (entry) => audit(db, auth?.user.id ?? null, client, entry) },
+          error,
+        );
+      }
+      throw error;
+    }
     // the same check, for a write that comes after the engine's work (stillAllowed)
     const request = currentRequest();
     if (request) request.recheck = () => void authorize(r.permission, auth, params, db);
@@ -300,6 +322,20 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
         throw new HttpError('invalid_request', 'Choose a file to upload.', {
           fields: [{ path: field, message: 'is required' }],
         });
+    // asked again with a key: the first answer, or the first request still running
+    const key = endpoint.idempotent ? keyOf(req) : undefined;
+    if (key !== undefined) {
+      const hash = requestHash(
+        `${endpoint.method} ${endpoint.path}`,
+        params,
+        context.body,
+        context.files,
+      );
+      if (claimKey(db, res, { userId: actor(), key, hash, now: Date.now() })) {
+        if (endpoint.files?.length) await discardUploads(options.blobs, req);
+        return;
+      }
+    }
     let result;
     try {
       result = await r.handle(context);

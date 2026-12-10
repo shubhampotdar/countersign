@@ -14,6 +14,8 @@ export type ErrorExtra = Pick<
 export interface HttpErrorOptions extends ErrorOptions {
   /** for a 429: when the client may try again, sent as Retry-After */
   retryAfterSeconds?: number;
+  /** a refused merge: the kind of each thing that stopped it, for the audit; never sent */
+  kinds?: readonly string[];
 }
 
 export class HttpError extends Error {
@@ -21,6 +23,7 @@ export class HttpError extends Error {
   readonly status: number;
   readonly retryAfterSeconds: number | undefined;
   readonly extra: ErrorExtra;
+  readonly kinds: readonly string[];
 
   /** `options.cause`: what went wrong underneath, logged by type and stack but never shown. */
   constructor(
@@ -32,6 +35,7 @@ export class HttpError extends Error {
     super(message, options);
     this.status = ERROR_STATUS[code];
     this.retryAfterSeconds = options?.retryAfterSeconds;
+    this.kinds = options?.kinds ?? [];
     // every 409 says which conflict it is
     this.extra = code === 'conflict' ? { reason: 'other', ...extra } : extra;
   }

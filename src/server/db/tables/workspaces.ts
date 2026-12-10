@@ -20,6 +20,8 @@ export interface WorkspaceRow {
   requiredChecks: string[];
   /** for some of them, the account whose reports alone count */
   requiredCheckReporters: Record<string, string>;
+  /** goes up with each change of the rules */
+  settingsRevision: number;
   createdAt: string;
 }
 
@@ -107,23 +109,30 @@ export class Workspaces {
     ).id;
   }
 
-  setRules(id: number, rules: WorkspaceRules): void {
-    this.sql.run(
-      'UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ?, only_owners_merge = ?, required_checks = ? WHERE id = ?',
-      rules.requiredApprovals,
-      rules.requireChecks ? 1 : 0,
-      rules.dismissStaleApprovals ? 1 : 0,
-      rules.impactBps,
-      rules.impactApprover,
-      rules.onlyOwnersMerge ? 1 : 0,
-      // each check is its name, or its name and reporter
-      JSON.stringify(
-        rules.requiredChecks.map((name) => {
-          const reporter = rules.requiredCheckReporters[name];
-          return reporter ? { name, reporter } : name;
-        }),
-      ),
-      id,
+  /** Set the rules, if they are still at `revision` when given; whether they were set. */
+  setRules(id: number, rules: WorkspaceRules, revision?: number): boolean {
+    return (
+      this.sql.run(
+        `UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ?, only_owners_merge = ?, required_checks = ?,
+           settings_revision = settings_revision + 1
+         WHERE id = ? AND (? IS NULL OR settings_revision = ?)`,
+        rules.requiredApprovals,
+        rules.requireChecks ? 1 : 0,
+        rules.dismissStaleApprovals ? 1 : 0,
+        rules.impactBps,
+        rules.impactApprover,
+        rules.onlyOwnersMerge ? 1 : 0,
+        // each check is its name, or its name and reporter
+        JSON.stringify(
+          rules.requiredChecks.map((name) => {
+            const reporter = rules.requiredCheckReporters[name];
+            return reporter ? { name, reporter } : name;
+          }),
+        ),
+        id,
+        revision ?? null,
+        revision ?? null,
+      ).changes === 1
     );
   }
 }

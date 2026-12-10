@@ -98,7 +98,7 @@ describe('API errors', () => {
     const { status, json } = await call(
       'PUT',
       '/change-requests/1/reviewers',
-      JSON.stringify({ reviewers: 'ana' }),
+      JSON.stringify({ reviewers: 'ana', shownReviewers: [] }),
     );
     expect(status).toBe(400);
     expect(json).toMatchObject({
@@ -109,7 +109,7 @@ describe('API errors', () => {
   });
 
   it('says a required field is missing rather than of the wrong type', async () => {
-    const { json } = await call('PUT', '/change-requests/1/reviewers', '{}');
+    const { json } = await call('PUT', '/change-requests/1/reviewers', '{"shownReviewers":[]}');
     expect(json.fields).toEqual([{ path: 'reviewers', message: 'is required' }]);
   });
 

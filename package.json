@@ -22,7 +22,7 @@
     "examples": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/seed.ts --examples",
     "build": "tsx scripts/build.ts",
     "build:web": "vite build",
-    "server": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/server/index.ts",
+    "server": "NODE_OPTIONS='--disable-warning=ExperimentalWarning --expose-gc' tsx src/server/index.ts",
     "countersign": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/bin.ts",
     "test": "vitest run",
     "test:engine": "vitest run tests/engine",

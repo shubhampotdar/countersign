@@ -27,7 +27,8 @@
               "too_large",
               "rate_limited",
               "internal",
-              "unavailable"
+              "unavailable",
+              "key_reused"
             ]
           },
           "reason": {
@@ -44,6 +45,8 @@
               "already_exists",
               "unchanged",
               "webhook_inactive",
+              "changed_since_shown",
+              "in_progress",
               "other"
             ]
           },
@@ -121,109 +124,58 @@
         "required": ["total", "failed", "notRun"],
         "additionalProperties": false
       },
-      "Shape125b063504": {
-        "type": "array",
-        "items": { "$ref": "#/components/schemas/Shape98685b31f4" }
-      },
-      "Shape12e72ac80c": {
-        "type": "object",
-        "properties": {
-          "name": { "type": "string" },
-          "title": { "type": "string" },
-          "number": { "type": "number" },
-          "message": { "type": "string" },
-          "source": { "type": "string" },
-          "reviewers": { "type": "array", "items": { "type": "string" } },
-          "users": { "type": "array", "items": { "type": "string" } },
-          "body": { "type": "string" },
-          "excerpt": { "type": "string" },
-          "commentId": { "type": "number" },
-          "status": { "type": "string" },
-          "passed": { "type": "number" },
-          "failed": { "type": "number" },
-          "notRun": { "type": "number" },
-          "total": { "type": "number" },
-          "tag": { "type": ["string", "null"] },
-          "label": { "type": "string" },
-          "sheet": { "type": "string" },
-          "addr": { "type": "string" },
-          "text": { "type": "string" },
-          "matchText": { "type": "string" },
-          "writer": { "type": "string", "enum": ["copy", "patch", "rebuild"] },
-          "note": { "type": ["string", "null"] },
-          "residue": { "type": "array", "items": { "type": "string" } },
-          "confirmed": {
-            "type": "object",
-            "properties": {
-              "fromMain": { "type": "number" },
-              "fromDraft": { "type": "number" },
-              "decisions": { "type": "number" }
-            },
-            "required": ["fromMain", "fromDraft", "decisions"],
-            "additionalProperties": false
-          },
-          "mainMoved": { "type": "boolean" },
-          "conflictsResolved": { "type": "number" },
-          "resolutions": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": { "type": "string" },
-                "sheet": { "type": "string" },
-                "location": { "type": "string" },
-                "label": { "type": "string" },
-                "choice": { "type": "string" }
-              },
-              "required": ["id", "sheet", "location"],
-              "additionalProperties": false
-            }
-          },
-          "versionId": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "draftId": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "parentId": {
-            "anyOf": [
-              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-              { "type": "null" }
-            ]
-          },
-          "anchor": { "$ref": "#/components/schemas/Shape69de25b829" },
-          "reason": { "type": "string" },
-          "notices": { "type": "array", "items": { "type": "string" } }
-        },
-        "additionalProperties": false
-      },
-      "Shape19b0f34fe9": {
+      "Shape0be998c04b": {
         "type": "object",
         "properties": {
           "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "workspaceId": {
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "requiredApprovals": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "requireChecks": { "type": "boolean" },
+          "dismissStaleApprovals": { "type": "boolean" },
+          "impactBps": {
             "anyOf": [
-              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+              { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
               { "type": "null" }
             ]
           },
-          "fileId": {
-            "anyOf": [
-              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-              { "type": "null" }
-            ]
-          },
-          "crId": {
-            "anyOf": [
-              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-              { "type": "null" }
-            ]
-          },
-          "type": { "type": "string" },
-          "actorId": {
+          "impactApprover": {
             "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "null" }]
           },
-          "data": { "$ref": "#/components/schemas/Shape12e72ac80c" },
+          "onlyOwnersMerge": { "type": "boolean" },
+          "requiredChecks": { "type": "array", "items": { "type": "string" } },
+          "requiredCheckReporters": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+          },
+          "settingsRevision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
           "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" }
         },
-        "required": ["id", "workspaceId", "fileId", "crId", "type", "actorId", "data", "createdAt"],
+        "required": [
+          "id",
+          "name",
+          "description",
+          "requiredApprovals",
+          "requireChecks",
+          "dismissStaleApprovals",
+          "impactBps",
+          "impactApprover",
+          "onlyOwnersMerge",
+          "requiredChecks",
+          "requiredCheckReporters",
+          "settingsRevision",
+          "createdAt"
+        ],
         "additionalProperties": false
+      },
+      "Shape125b063504": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/Shape98685b31f4" }
       },
       "Shape26626d0c18": {
         "type": "array",
@@ -345,12 +297,81 @@
         },
         "additionalProperties": false
       },
+      "Shape455462bca5": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/Shapec8aba20caf" }
+      },
       "Shape4572ed66a8": {
         "anyOf": [{ "$ref": "#/components/schemas/Shapec93b8661be" }, { "type": "null" }]
       },
-      "Shape48abf5c1bc": {
-        "type": "array",
-        "items": { "$ref": "#/components/schemas/Shape77a1957f1c" }
+      "Shape48164d75c4": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "title": { "type": "string" },
+          "number": { "type": "number" },
+          "message": { "type": "string" },
+          "source": { "type": "string" },
+          "reviewers": { "type": "array", "items": { "type": "string" } },
+          "users": { "type": "array", "items": { "type": "string" } },
+          "body": { "type": "string" },
+          "excerpt": { "type": "string" },
+          "commentId": { "type": "number" },
+          "status": { "type": "string" },
+          "passed": { "type": "number" },
+          "failed": { "type": "number" },
+          "notRun": { "type": "number" },
+          "total": { "type": "number" },
+          "tag": { "type": ["string", "null"] },
+          "label": { "type": "string" },
+          "sheet": { "type": "string" },
+          "addr": { "type": "string" },
+          "text": { "type": "string" },
+          "matchText": { "type": "string" },
+          "writer": { "type": "string", "enum": ["copy", "patch", "rebuild"] },
+          "note": { "type": ["string", "null"] },
+          "residue": { "type": "array", "items": { "type": "string" } },
+          "wayThrough": { "type": "string" },
+          "confirmed": {
+            "type": "object",
+            "properties": {
+              "fromMain": { "type": "number" },
+              "fromDraft": { "type": "number" },
+              "decisions": { "type": "number" }
+            },
+            "required": ["fromMain", "fromDraft", "decisions"],
+            "additionalProperties": false
+          },
+          "mainMoved": { "type": "boolean" },
+          "conflictsResolved": { "type": "number" },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "sheet": { "type": "string" },
+                "location": { "type": "string" },
+                "label": { "type": "string" },
+                "choice": { "type": "string" }
+              },
+              "required": ["id", "sheet", "location"],
+              "additionalProperties": false
+            }
+          },
+          "versionId": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+          "draftId": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+          "parentId": {
+            "anyOf": [
+              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+              { "type": "null" }
+            ]
+          },
+          "anchor": { "$ref": "#/components/schemas/Shape69de25b829" },
+          "reason": { "type": "string" },
+          "notices": { "type": "array", "items": { "type": "string" } }
+        },
+        "additionalProperties": false
       },
       "Shape49d08fcd6d": {
         "type": "object",
@@ -417,6 +438,62 @@
         ],
         "additionalProperties": false
       },
+      "Shape4ba6b988d7": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+          "workspaceId": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+          "url": { "type": "string" },
+          "description": { "type": "string" },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "change_request.opened",
+                "change_request.updated",
+                "change_request.closed",
+                "change_request.reopened",
+                "change_request.merged",
+                "review.submitted",
+                "comment.created",
+                "check.completed",
+                "file.created"
+              ]
+            }
+          },
+          "active": { "type": "boolean" },
+          "disabledAt": { "$ref": "#/components/schemas/Shape6389b99715" },
+          "disabledReason": { "type": ["string", "null"] },
+          "createdBy": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" },
+          "revision": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
+          "droppedCount": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "droppedSince": { "$ref": "#/components/schemas/Shape6389b99715" },
+          "lastDelivery": { "$ref": "#/components/schemas/Shape31dc726b86" }
+        },
+        "required": [
+          "id",
+          "workspaceId",
+          "url",
+          "description",
+          "events",
+          "active",
+          "disabledAt",
+          "disabledReason",
+          "createdBy",
+          "createdAt",
+          "revision",
+          "droppedCount",
+          "droppedSince",
+          "lastDelivery"
+        ],
+        "additionalProperties": false
+      },
+      "Shape4c46825abb": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/Shape935ac21772" }
+      },
       "Shape4ff6fe6dd9": {
         "anyOf": [
           {
@@ -431,6 +508,15 @@
           },
           { "type": "null" }
         ]
+      },
+      "Shape51395c8502": {
+        "type": "object",
+        "properties": {
+          "webhook": { "$ref": "#/components/schemas/Shape4ba6b988d7" },
+          "secret": { "type": "string" }
+        },
+        "required": ["webhook", "secret"],
+        "additionalProperties": false
       },
       "Shape527e56dfc0": {
         "type": "array",
@@ -509,29 +595,6 @@
         ],
         "additionalProperties": false
       },
-      "Shape5d79dea5e3": {
-        "type": "object",
-        "properties": {
-          "role": { "type": "string", "enum": ["owner", "editor", "reviewer", "viewer"] },
-          "actions": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": ["read", "comment", "review", "contribute", "merge", "manage", "administer"]
-            }
-          },
-          "refusals": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string",
-              "enum": ["read", "comment", "review", "contribute", "merge", "manage", "administer"]
-            },
-            "additionalProperties": { "type": "string" }
-          }
-        },
-        "required": ["role", "actions", "refusals"],
-        "additionalProperties": false
-      },
       "Shape5dce7ea0de": {
         "type": "object",
         "properties": {
@@ -579,10 +642,6 @@
       },
       "Shape6389b99715": {
         "anyOf": [{ "$ref": "#/components/schemas/Shape39f9f263a3" }, { "type": "null" }]
-      },
-      "Shape63b36b8706": {
-        "type": "array",
-        "items": { "$ref": "#/components/schemas/Shape19b0f34fe9" }
       },
       "Shape67f7d08d95": {
         "type": "object",
@@ -671,64 +730,6 @@
         ],
         "additionalProperties": false
       },
-      "Shape77a1957f1c": {
-        "type": "object",
-        "properties": {
-          "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "name": { "type": "string" },
-          "description": { "type": "string" },
-          "requiredApprovals": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-          "requireChecks": { "type": "boolean" },
-          "dismissStaleApprovals": { "type": "boolean" },
-          "impactBps": {
-            "anyOf": [
-              { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
-              { "type": "null" }
-            ]
-          },
-          "impactApprover": {
-            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "null" }]
-          },
-          "onlyOwnersMerge": { "type": "boolean" },
-          "requiredChecks": { "type": "array", "items": { "type": "string" } },
-          "requiredCheckReporters": {
-            "type": "object",
-            "propertyNames": { "type": "string" },
-            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
-          },
-          "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" },
-          "files": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-          "openRequests": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-          "role": { "type": "string", "enum": ["owner", "editor", "reviewer", "viewer"] }
-        },
-        "required": [
-          "id",
-          "name",
-          "description",
-          "requiredApprovals",
-          "requireChecks",
-          "dismissStaleApprovals",
-          "impactBps",
-          "impactApprover",
-          "onlyOwnersMerge",
-          "requiredChecks",
-          "requiredCheckReporters",
-          "createdAt",
-          "files",
-          "openRequests",
-          "role"
-        ],
-        "additionalProperties": false
-      },
-      "Shape7bafa1df85": {
-        "type": "object",
-        "properties": {
-          "webhook": { "$ref": "#/components/schemas/Shapebe2dc62d83" },
-          "secret": { "type": "string" }
-        },
-        "required": ["webhook", "secret"],
-        "additionalProperties": false
-      },
       "Shape7da910d33c": {
         "type": "object",
         "properties": {
@@ -757,6 +758,42 @@
         ],
         "additionalProperties": false
       },
+      "Shape83c7c336bf": {
+        "type": "string",
+        "enum": [
+          "setup",
+          "sign-in",
+          "sign-in-failed",
+          "account-created",
+          "role-changed",
+          "password-changed",
+          "password-reset-link",
+          "password-reset",
+          "access-ended",
+          "token-created",
+          "token-revoked",
+          "invitation-created",
+          "invitation-revoked",
+          "invitation-accepted",
+          "workspace-created",
+          "workspace-settings-changed",
+          "member-role-changed",
+          "member-removed",
+          "workspace-claimed",
+          "merged",
+          "merge-refused",
+          "request-closed-by-upgrade",
+          "version-locked",
+          "instance-settings-changed",
+          "audit-exported",
+          "webhook-created",
+          "webhook-changed",
+          "webhook-deleted",
+          "webhook-secret-replaced",
+          "webhook-disabled",
+          "webhook-deliveries-dropped"
+        ]
+      },
       "Shape85f53b94ab": {
         "type": "object",
         "properties": {
@@ -778,49 +815,6 @@
           "createdAt",
           "expiresAt",
           "status"
-        ],
-        "additionalProperties": false
-      },
-      "Shape86ea799893": {
-        "type": "object",
-        "properties": {
-          "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "name": { "type": "string" },
-          "description": { "type": "string" },
-          "requiredApprovals": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-          "requireChecks": { "type": "boolean" },
-          "dismissStaleApprovals": { "type": "boolean" },
-          "impactBps": {
-            "anyOf": [
-              { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
-              { "type": "null" }
-            ]
-          },
-          "impactApprover": {
-            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "null" }]
-          },
-          "onlyOwnersMerge": { "type": "boolean" },
-          "requiredChecks": { "type": "array", "items": { "type": "string" } },
-          "requiredCheckReporters": {
-            "type": "object",
-            "propertyNames": { "type": "string" },
-            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
-          },
-          "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" }
-        },
-        "required": [
-          "id",
-          "name",
-          "description",
-          "requiredApprovals",
-          "requireChecks",
-          "dismissStaleApprovals",
-          "impactBps",
-          "impactApprover",
-          "onlyOwnersMerge",
-          "requiredChecks",
-          "requiredCheckReporters",
-          "createdAt"
         ],
         "additionalProperties": false
       },
@@ -923,6 +917,61 @@
         ],
         "additionalProperties": false
       },
+      "Shape935ac21772": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "requiredApprovals": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "requireChecks": { "type": "boolean" },
+          "dismissStaleApprovals": { "type": "boolean" },
+          "impactBps": {
+            "anyOf": [
+              { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+              { "type": "null" }
+            ]
+          },
+          "impactApprover": {
+            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "null" }]
+          },
+          "onlyOwnersMerge": { "type": "boolean" },
+          "requiredChecks": { "type": "array", "items": { "type": "string" } },
+          "requiredCheckReporters": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+          },
+          "settingsRevision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" },
+          "files": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "openRequests": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "role": { "type": "string", "enum": ["owner", "editor", "reviewer", "viewer"] }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "requiredApprovals",
+          "requireChecks",
+          "dismissStaleApprovals",
+          "impactBps",
+          "impactApprover",
+          "onlyOwnersMerge",
+          "requiredChecks",
+          "requiredCheckReporters",
+          "settingsRevision",
+          "createdAt",
+          "files",
+          "openRequests",
+          "role"
+        ],
+        "additionalProperties": false
+      },
       "Shape974838e246": {
         "type": "object",
         "properties": {
@@ -996,41 +1045,6 @@
       "Shapea62d75ad2c": {
         "type": "array",
         "items": { "$ref": "#/components/schemas/Shapeb921d34827" }
-      },
-      "Shapea8895a278d": {
-        "type": "string",
-        "enum": [
-          "setup",
-          "sign-in",
-          "sign-in-failed",
-          "account-created",
-          "role-changed",
-          "password-changed",
-          "password-reset-link",
-          "password-reset",
-          "access-ended",
-          "token-created",
-          "token-revoked",
-          "invitation-created",
-          "invitation-revoked",
-          "invitation-accepted",
-          "workspace-created",
-          "workspace-settings-changed",
-          "member-role-changed",
-          "member-removed",
-          "workspace-claimed",
-          "merged",
-          "merge-refused",
-          "version-locked",
-          "instance-settings-changed",
-          "audit-exported",
-          "webhook-created",
-          "webhook-changed",
-          "webhook-deleted",
-          "webhook-secret-replaced",
-          "webhook-disabled",
-          "webhook-deliveries-dropped"
-        ]
       },
       "Shapea88c92ecc5": {
         "type": "object",
@@ -1125,6 +1139,38 @@
         "required": ["email", "emailAvailable"],
         "additionalProperties": false
       },
+      "Shapeb2225e49d5": {
+        "type": "object",
+        "properties": {
+          "role": { "type": "string", "enum": ["owner", "editor", "reviewer", "viewer"] },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["read", "comment", "review", "contribute", "merge", "manage", "administer"]
+            }
+          },
+          "refusals": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "enum": [
+                "read",
+                "comment",
+                "review",
+                "contribute",
+                "merge",
+                "manage",
+                "administer",
+                "reopen"
+              ]
+            },
+            "additionalProperties": { "type": "string" }
+          }
+        },
+        "required": ["role", "actions", "refusals"],
+        "additionalProperties": false
+      },
       "Shapeb76b2b5890": {
         "type": "array",
         "items": { "$ref": "#/components/schemas/Shapebaf4eb61ce" }
@@ -1149,56 +1195,6 @@
           "after": { "$ref": "#/components/schemas/Shape4ff6fe6dd9" }
         },
         "required": ["id", "label", "before", "after"],
-        "additionalProperties": false
-      },
-      "Shapebe2dc62d83": {
-        "type": "object",
-        "properties": {
-          "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "workspaceId": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "url": { "type": "string" },
-          "description": { "type": "string" },
-          "events": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "change_request.opened",
-                "change_request.updated",
-                "change_request.closed",
-                "change_request.reopened",
-                "change_request.merged",
-                "review.submitted",
-                "comment.created",
-                "check.completed",
-                "file.created"
-              ]
-            }
-          },
-          "active": { "type": "boolean" },
-          "disabledAt": { "$ref": "#/components/schemas/Shape6389b99715" },
-          "disabledReason": { "type": ["string", "null"] },
-          "createdBy": { "type": "string", "minLength": 1, "maxLength": 64 },
-          "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" },
-          "droppedCount": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-          "droppedSince": { "$ref": "#/components/schemas/Shape6389b99715" },
-          "lastDelivery": { "$ref": "#/components/schemas/Shape31dc726b86" }
-        },
-        "required": [
-          "id",
-          "workspaceId",
-          "url",
-          "description",
-          "events",
-          "active",
-          "disabledAt",
-          "disabledReason",
-          "createdBy",
-          "createdAt",
-          "droppedCount",
-          "droppedSince",
-          "lastDelivery"
-        ],
         "additionalProperties": false
       },
       "Shapec8455302d3": {
@@ -1238,6 +1234,38 @@
           "reportedBy",
           "counts"
         ],
+        "additionalProperties": false
+      },
+      "Shapec8aba20caf": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+          "workspaceId": {
+            "anyOf": [
+              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+              { "type": "null" }
+            ]
+          },
+          "fileId": {
+            "anyOf": [
+              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+              { "type": "null" }
+            ]
+          },
+          "crId": {
+            "anyOf": [
+              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+              { "type": "null" }
+            ]
+          },
+          "type": { "type": "string" },
+          "actorId": {
+            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "null" }]
+          },
+          "data": { "$ref": "#/components/schemas/Shape48164d75c4" },
+          "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" }
+        },
+        "required": ["id", "workspaceId", "fileId", "crId", "type", "actorId", "data", "createdAt"],
         "additionalProperties": false
       },
       "Shapec93b8661be": {
@@ -1403,7 +1431,7 @@
             "name": "action",
             "in": "query",
             "required": false,
-            "schema": { "$ref": "#/components/schemas/Shapea8895a278d" }
+            "schema": { "$ref": "#/components/schemas/Shape83c7c336bf" }
           },
           {
             "name": "actor",
@@ -1463,7 +1491,7 @@
                               { "type": "null" }
                             ]
                           },
-                          "action": { "$ref": "#/components/schemas/Shapea8895a278d" },
+                          "action": { "$ref": "#/components/schemas/Shape83c7c336bf" },
                           "target": {
                             "anyOf": [
                               {
@@ -1552,7 +1580,7 @@
             "name": "action",
             "in": "query",
             "required": false,
-            "schema": { "$ref": "#/components/schemas/Shapea8895a278d" }
+            "schema": { "$ref": "#/components/schemas/Shape83c7c336bf" }
           },
           {
             "name": "actor",
@@ -2236,7 +2264,7 @@
                   "properties": {
                     "app": { "type": "string" },
                     "users": { "$ref": "#/components/schemas/Shape527e56dfc0" },
-                    "workspaces": { "$ref": "#/components/schemas/Shape48abf5c1bc" },
+                    "workspaces": { "$ref": "#/components/schemas/Shape4c46825abb" },
                     "workspacesNextCursor": { "type": ["string", "null"] },
                     "storage": { "type": "string" },
                     "runner": { "type": "string" },
@@ -2540,10 +2568,16 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "access": { "$ref": "#/components/schemas/Shape5d79dea5e3" },
+                    "access": { "$ref": "#/components/schemas/Shapeb2225e49d5" },
                     "cr": { "$ref": "#/components/schemas/Shape7479f7c880" },
+                    "openRequestId": {
+                      "anyOf": [
+                        { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+                        { "type": "null" }
+                      ]
+                    },
                     "file": { "$ref": "#/components/schemas/Shape2a859ce250" },
-                    "workspace": { "$ref": "#/components/schemas/Shape86ea799893" },
+                    "workspace": { "$ref": "#/components/schemas/Shape0be998c04b" },
                     "draft": { "$ref": "#/components/schemas/Shapea182680b6a" },
                     "base": { "$ref": "#/components/schemas/Shape279620dad0" },
                     "head": { "$ref": "#/components/schemas/Shape279620dad0" },
@@ -2678,7 +2712,7 @@
                     },
                     "requireChecks": { "type": "boolean" },
                     "expectedChecks": { "type": "array", "items": { "type": "string" } },
-                    "timeline": { "$ref": "#/components/schemas/Shape63b36b8706" },
+                    "timeline": { "$ref": "#/components/schemas/Shape455462bca5" },
                     "timelineNextCursor": { "type": ["string", "null"] },
                     "versions": { "$ref": "#/components/schemas/Shapee2a986a9fd" },
                     "versionsNextCursor": { "type": ["string", "null"] },
@@ -2728,6 +2762,7 @@
                   "required": [
                     "access",
                     "cr",
+                    "openRequestId",
                     "file",
                     "workspace",
                     "draft",
@@ -3618,7 +3653,8 @@
                                       { "type": "null" }
                                     ]
                                   },
-                                  "residue": { "type": "array", "items": { "type": "string" } }
+                                  "residue": { "type": "array", "items": { "type": "string" } },
+                                  "wayThrough": { "type": "string" }
                                 },
                                 "required": ["at", "by", "residue"],
                                 "additionalProperties": false
@@ -3677,7 +3713,7 @@
                             ]
                           },
                           "event": { "type": "string" },
-                          "data": { "$ref": "#/components/schemas/Shape12e72ac80c" }
+                          "data": { "$ref": "#/components/schemas/Shape48164d75c4" }
                         },
                         "required": ["at", "by", "event", "data"],
                         "additionalProperties": false
@@ -3740,6 +3776,13 @@
             "in": "path",
             "required": true,
             "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key for this change, new for each (a UUID will do). A success is kept for 24 hours: asking again with the same key gets that answer again, with `Idempotent-Replay: true`, and the change is made once. While the first request is still running, 409 `in_progress`; the same key on another request, 422 `key_reused`. A refusal changes nothing and is not kept, so the same key runs the request again. Kept apart for each person.",
+            "schema": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[!-~]+$" }
           }
         ],
         "requestBody": {
@@ -3754,8 +3797,19 @@
                     "type": "object",
                     "propertyNames": { "type": "string", "maxLength": 200 },
                     "additionalProperties": { "type": "string", "maxLength": 32767 }
+                  },
+                  "mainVersionId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999999999
+                  },
+                  "draftVersionId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999999999
                   }
                 },
+                "required": ["mainVersionId", "draftVersionId"],
                 "additionalProperties": false
               }
             }
@@ -3817,6 +3871,16 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mainVersionId": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 999999999999999
+                    },
+                    "draftVersionId": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 999999999999999
+                    },
                     "mainMoved": { "type": "boolean" },
                     "conflicts": { "type": "array", "items": {} },
                     "unresolved": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
@@ -3865,6 +3929,8 @@
                     "mergeChecks": { "$ref": "#/components/schemas/Shape29267404f0" }
                   },
                   "required": [
+                    "mainVersionId",
+                    "draftVersionId",
                     "mainMoved",
                     "conflicts",
                     "unresolved",
@@ -4017,9 +4083,14 @@
                     "maxItems": 50,
                     "type": "array",
                     "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+                  },
+                  "shownReviewers": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 64 }
                   }
                 },
-                "required": ["reviewers"],
+                "required": ["reviewers", "shownReviewers"],
                 "additionalProperties": false
               }
             }
@@ -4194,7 +4265,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "items": { "$ref": "#/components/schemas/Shape63b36b8706" },
+                    "items": { "$ref": "#/components/schemas/Shape455462bca5" },
                     "nextCursor": { "type": ["string", "null"] },
                     "users": { "$ref": "#/components/schemas/Shape2efb0b88b4" }
                   },
@@ -4531,10 +4602,10 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "access": { "$ref": "#/components/schemas/Shape5d79dea5e3" },
+                    "access": { "$ref": "#/components/schemas/Shapeb2225e49d5" },
                     "draft": { "$ref": "#/components/schemas/Shapea182680b6a" },
                     "file": { "$ref": "#/components/schemas/Shape2a859ce250" },
-                    "workspace": { "$ref": "#/components/schemas/Shape86ea799893" },
+                    "workspace": { "$ref": "#/components/schemas/Shape0be998c04b" },
                     "versions": { "$ref": "#/components/schemas/Shapee2a986a9fd" },
                     "versionsNextCursor": { "type": ["string", "null"] },
                     "base": { "$ref": "#/components/schemas/Shape279620dad0" },
@@ -4689,6 +4760,13 @@
             "in": "path",
             "required": true,
             "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key for this change, new for each (a UUID will do). A success is kept for 24 hours: asking again with the same key gets that answer again, with `Idempotent-Replay: true`, and the change is made once. While the first request is still running, 409 `in_progress`; the same key on another request, 422 `key_reused`. A refusal changes nothing and is not kept, so the same key runs the request again. Kept apart for each person.",
+            "schema": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[!-~]+$" }
           }
         ],
         "requestBody": {
@@ -4753,6 +4831,13 @@
             "in": "path",
             "required": true,
             "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key for this change, new for each (a UUID will do). A success is kept for 24 hours: asking again with the same key gets that answer again, with `Idempotent-Replay: true`, and the change is made once. While the first request is still running, 409 `in_progress`; the same key on another request, 422 `key_reused`. A refusal changes nothing and is not kept, so the same key runs the request again. Kept apart for each person.",
+            "schema": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[!-~]+$" }
           }
         ],
         "requestBody": {
@@ -4927,6 +5012,13 @@
             "in": "path",
             "required": true,
             "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key for this change, new for each (a UUID will do). A success is kept for 24 hours: asking again with the same key gets that answer again, with `Idempotent-Replay: true`, and the change is made once. While the first request is still running, 409 `in_progress`; the same key on another request, 422 `key_reused`. A refusal changes nothing and is not kept, so the same key runs the request again. Kept apart for each person.",
+            "schema": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[!-~]+$" }
           }
         ],
         "requestBody": {
@@ -4982,15 +5074,15 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "access": { "$ref": "#/components/schemas/Shape5d79dea5e3" },
+                    "access": { "$ref": "#/components/schemas/Shapeb2225e49d5" },
                     "file": { "$ref": "#/components/schemas/Shape2a859ce250" },
-                    "workspace": { "$ref": "#/components/schemas/Shape86ea799893" },
+                    "workspace": { "$ref": "#/components/schemas/Shape0be998c04b" },
                     "main": { "$ref": "#/components/schemas/Shape279620dad0" },
                     "versions": { "$ref": "#/components/schemas/Shapef0968e79dd" },
                     "versionsNextCursor": { "type": ["string", "null"] },
                     "drafts": { "$ref": "#/components/schemas/Shape125b063504" },
                     "draftsNextCursor": { "type": ["string", "null"] },
-                    "activity": { "$ref": "#/components/schemas/Shape63b36b8706" },
+                    "activity": { "$ref": "#/components/schemas/Shape455462bca5" },
                     "keyOutputs": {
                       "type": "array",
                       "items": {
@@ -5173,9 +5265,14 @@
                     "maxItems": 10,
                     "type": "array",
                     "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+                  },
+                  "shownReviewers": {
+                    "maxItems": 10,
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 64 }
                   }
                 },
-                "required": ["reviewers"],
+                "required": ["reviewers", "shownReviewers"],
                 "additionalProperties": false
               }
             }
@@ -5578,6 +5675,13 @@
             "in": "path",
             "required": true,
             "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key for this change, new for each (a UUID will do). A success is kept for 24 hours: asking again with the same key gets that answer again, with `Idempotent-Replay: true`, and the change is made once. While the first request is still running, 409 `in_progress`; the same key on another request, 422 `key_reused`. A refusal changes nothing and is not kept, so the same key runs the request again. Kept apart for each person.",
+            "schema": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[!-~]+$" }
           }
         ],
         "requestBody": {
@@ -7111,6 +7215,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999999999
+                  },
                   "url": { "type": "string", "maxLength": 2000 },
                   "description": { "type": "string", "maxLength": 200 },
                   "events": {
@@ -7134,6 +7243,7 @@
                   },
                   "active": { "type": "boolean" }
                 },
+                "required": ["revision"],
                 "additionalProperties": false
               }
             }
@@ -7143,7 +7253,7 @@
           "200": {
             "description": "Done",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Shapebe2dc62d83" } }
+              "application/json": { "schema": { "$ref": "#/components/schemas/Shape4ba6b988d7" } }
             }
           },
           "default": {
@@ -7285,11 +7395,30 @@
             "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999999999
+                  }
+                },
+                "required": ["revision"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Done",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Shape7bafa1df85" } }
+              "application/json": { "schema": { "$ref": "#/components/schemas/Shape51395c8502" } }
             }
           },
           "default": {
@@ -7328,7 +7457,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "items": { "$ref": "#/components/schemas/Shape48abf5c1bc" },
+                    "items": { "$ref": "#/components/schemas/Shape4c46825abb" },
                     "nextCursor": { "type": ["string", "null"] }
                   },
                   "required": ["items", "nextCursor"],
@@ -7370,7 +7499,7 @@
           "200": {
             "description": "Done",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Shape86ea799893" } }
+              "application/json": { "schema": { "$ref": "#/components/schemas/Shape0be998c04b" } }
             }
           },
           "default": {
@@ -7403,8 +7532,8 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "access": { "$ref": "#/components/schemas/Shape5d79dea5e3" },
-                    "workspace": { "$ref": "#/components/schemas/Shape86ea799893" },
+                    "access": { "$ref": "#/components/schemas/Shapeb2225e49d5" },
+                    "workspace": { "$ref": "#/components/schemas/Shape0be998c04b" },
                     "files": { "$ref": "#/components/schemas/Shapef09530f257" },
                     "filesNextCursor": { "type": ["string", "null"] },
                     "requests": { "$ref": "#/components/schemas/Shaped9876ae8e8" },
@@ -7432,7 +7561,7 @@
                       "required": ["files", "openRequests", "mergedRequests", "closedRequests"],
                       "additionalProperties": false
                     },
-                    "activity": { "$ref": "#/components/schemas/Shape63b36b8706" },
+                    "activity": { "$ref": "#/components/schemas/Shape455462bca5" },
                     "users": { "$ref": "#/components/schemas/Shape2efb0b88b4" }
                   },
                   "required": [
@@ -7603,6 +7732,13 @@
             "in": "path",
             "required": true,
             "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key for this change, new for each (a UUID will do). A success is kept for 24 hours: asking again with the same key gets that answer again, with `Idempotent-Replay: true`, and the change is made once. While the first request is still running, 409 `in_progress`; the same key on another request, 422 `key_reused`. A refusal changes nothing and is not kept, so the same key runs the request again. Kept apart for each person.",
+            "schema": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[!-~]+$" }
           }
         ],
         "requestBody": {
@@ -7969,8 +8105,14 @@
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}$"
                     },
                     "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+                  },
+                  "settingsRevision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999999999
                   }
                 },
+                "required": ["settingsRevision"],
                 "additionalProperties": false
               }
             }
@@ -7980,7 +8122,7 @@
           "200": {
             "description": "Done",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Shape86ea799893" } }
+              "application/json": { "schema": { "$ref": "#/components/schemas/Shape0be998c04b" } }
             }
           },
           "default": {
@@ -8015,7 +8157,7 @@
                   "properties": {
                     "items": {
                       "type": "array",
-                      "items": { "$ref": "#/components/schemas/Shapebe2dc62d83" }
+                      "items": { "$ref": "#/components/schemas/Shape4ba6b988d7" }
                     },
                     "users": { "$ref": "#/components/schemas/Shape2efb0b88b4" }
                   },
@@ -8085,7 +8227,7 @@
           "200": {
             "description": "Done",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/Shape7bafa1df85" } }
+              "application/json": { "schema": { "$ref": "#/components/schemas/Shape51395c8502" } }
             }
           },
           "default": {

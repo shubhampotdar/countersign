@@ -202,6 +202,11 @@ export const ChangeRequestPageData = z.object({
   /** your role here and what it allows (members.ts) */
   access: WorkspaceAccess,
   cr: ChangeRequestRecord,
+  /**
+   * another change request open on the same draft, when this one is not
+   * open: it cannot be reopened while that one is (`access.refusals.reopen`)
+   */
+  openRequestId: Id.nullable(),
   file: FileRecord,
   workspace: WorkspaceRecord,
   draft: DraftRecord,
@@ -288,9 +293,21 @@ export type ChangeRequestDiff = z.infer<typeof ChangeRequestDiff>;
 /** Conflict id to decision: main, branch, base, keep, delete, or `custom:<typed input>`. */
 export const Resolutions = z.record(z.string().max(200), z.string().max(32_767));
 
-export const MergeBody = z.strictObject({ resolutions: Resolutions.default({}) });
+/** What a merge preview is asked about: the conflict decisions. */
+export const PreviewBody = z.strictObject({ resolutions: Resolutions.default({}) });
+
+/**
+ * A merge names what the person was shown, the versions of Main and of the
+ * draft the preview was worked out on (`MergePreview`). If either is no
+ * longer the newest, the merge is refused with 409 (`main_moved` or
+ * `head_moved`) and nothing changes: ask for the preview again.
+ */
+export const MergeBody = PreviewBody.extend({ mainVersionId: Id, draftVersionId: Id });
 
 export const MergePreview = z.object({
+  /** the versions of Main and of the draft this was worked out on: send both with the merge */
+  mainVersionId: Id,
+  draftVersionId: Id,
   mainMoved: z.boolean(),
   conflicts: z.array(MergeConflict),
   unresolved: z.number().int().min(0),
@@ -446,7 +463,14 @@ export const setReviewers = endpoint({
   summary: 'Set who is asked to review a change request',
   access: 'user',
   params: CrParams,
-  body: z.strictObject({ reviewers: z.array(UserId).max(50) }),
+  /**
+   * `shownReviewers`: the list being replaced, as it was shown. If it has
+   * changed since, 409 `changed_since_shown` and nothing is changed.
+   */
+  body: z.strictObject({
+    reviewers: z.array(UserId).max(50),
+    shownReviewers: z.array(UserId).max(50),
+  }),
   response: Ok,
 });
 
@@ -465,7 +489,7 @@ export const previewMerge = endpoint({
   summary: 'What merging with these conflict decisions would do, without merging',
   access: 'user',
   params: CrParams,
-  body: MergeBody,
+  body: PreviewBody,
   response: MergePreview,
 });
 
@@ -478,6 +502,7 @@ export const merge = endpoint({
   params: CrParams,
   body: MergeBody,
   response: VersionView,
+  idempotent: true,
 });
 
 export const closeChangeRequest = endpoint({

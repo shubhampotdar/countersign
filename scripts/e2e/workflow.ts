@@ -122,8 +122,17 @@ export async function approve(call: Caller, crId: number): Promise<void> {
   });
 }
 
+/** Merges with nothing to decide, naming the versions of Main and the draft as they are now. */
 export async function mergeNow(call: Caller, crId: number): Promise<void> {
-  await sendJson(call, `/change-requests/${crId}/merge`, { resolutions: {} });
+  const cr = await getJson<{ head: { id: number }; main: { id: number } }>(
+    call,
+    `/change-requests/${crId}`,
+  );
+  await sendJson(call, `/change-requests/${crId}/merge`, {
+    resolutions: {},
+    mainVersionId: cr.main.id,
+    draftVersionId: cr.head.id,
+  });
 }
 
 /** A draft from `fileId`'s Main with `file` as its version, opened, approved and merged. */

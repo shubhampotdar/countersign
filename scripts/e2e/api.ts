@@ -21,6 +21,8 @@ export interface OutputRow {
 
 export interface ChangeRequestJson {
   head: { id: number };
+  /** the version of Main the page compares against, which a merge names */
+  main: { id: number };
   impact?: { rows?: OutputRow[] };
   rule?: {
     triggered?: Array<{ label: string; deltaText: string }>;

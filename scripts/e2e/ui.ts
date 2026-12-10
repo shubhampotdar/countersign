@@ -6,6 +6,7 @@
 import path from 'node:path';
 import type { ElementHandle, Page } from 'puppeteer-core';
 import { BASE, SHOTS, sleep } from './harness';
+import { checkWidths } from './widths';
 
 // pauses that let the page settle: a CSS transition before a screenshot, a re-render after
 // switching person
@@ -25,13 +26,17 @@ export class Ui {
     readonly base = BASE,
   ) {}
 
+  /** Goes to a page; the first visit to each page measures it for sideways scroll (widths.ts). */
   async go(appPath: string): Promise<void> {
     await this.page.goto(`${this.base}${appPath}`, { waitUntil: 'networkidle0' });
+    await checkWidths(this.page);
   }
 
-  /** Waits until the app's address is `appPath`. */
+  /** Waits until the app's address is `appPath`, and measures the page as `go` does. */
   async at(appPath: string): Promise<void> {
     await this.page.waitForFunction((wanted) => location.pathname === wanted, {}, appPath);
+    await this.page.waitForNetworkIdle({ idleTime: 300 }).catch(() => undefined);
+    await checkWidths(this.page);
   }
 
   async shot(name: string, fullPage = false): Promise<void> {

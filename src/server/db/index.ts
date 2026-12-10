@@ -4,6 +4,7 @@
  * ../blobs). Each table has a module in ./tables that holds its row type and
  * every query on it; `Db` gathers them.
  */
+import { IdempotencyKeys } from './tables/idempotency-keys';
 import { Connection } from './connection';
 import { migrate } from './migrate';
 import { MIGRATIONS } from './migrations';
@@ -63,6 +64,7 @@ export class Db {
   readonly audit: AuditEvents;
   readonly defaultReviewers: DefaultReviewers;
   readonly placedCopies: PlacedCopies;
+  readonly idempotency: IdempotencyKeys;
   readonly notifications: Notifications;
   readonly emailOutbox: EmailOutbox;
   readonly webhooks: Webhooks;
@@ -80,6 +82,7 @@ export class Db {
     this.audit = new AuditEvents(sql);
     this.defaultReviewers = new DefaultReviewers(sql);
     this.placedCopies = new PlacedCopies(sql);
+    this.idempotency = new IdempotencyKeys(sql);
     this.notifications = new Notifications(sql);
     this.emailOutbox = new EmailOutbox(sql);
     this.webhooks = new Webhooks(sql);

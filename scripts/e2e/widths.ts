@@ -1,0 +1,110 @@
+/**
+ * Nothing on a page is wider than the page: checked on every page the run visits, at a tablet's
+ * width and a desktop's, and on the printed pages at the width A4 leaves inside its margins. A page
+ * that scrolls sideways, or a table that runs past its card, hides what is at its edge; on paper
+ * it is simply cut off, and the printed evidence pack is the record.
+ */
+import type { Page } from 'puppeteer-core';
+import { ok, sleep } from './harness';
+
+/** A tablet held upright, and a laptop. */
+export const SCREEN_WIDTHS = [768, 1440] as const;
+/** A4 is 210 mm; the pack prints with 14 mm margins each side: 182 mm at 96 px per inch. */
+export const A4_CONTENT_PX = Math.floor((182 / 25.4) * 96);
+/** pages with print styles of their own, which are printed as records */
+const PRINTED = [/^\/cr\/\d+\/evidence$/];
+/** long enough for the layout to follow a change of width */
+const SETTLE_MS = 150;
+
+/** What runs past the page or past its container, at the width the page has now. */
+async function overflows(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const root = document.documentElement;
+    const extra = root.scrollWidth - root.clientWidth;
+    if (extra > 1) found.push(`the page scrolls sideways by ${extra} px`);
+    for (const table of document.querySelectorAll('table')) {
+      if (!table.getClientRects().length) continue;
+      const parent = table.parentElement;
+      if (!parent) continue;
+      // inside a container that scrolls sideways on purpose (a sheet's grid), what is past its
+      // edge is reached by scrolling it; one that clips would cut the table off
+      let limit: Element = parent;
+      let scrolls = false;
+      for (
+        let box: Element | null = parent;
+        box && box !== document.body;
+        box = box.parentElement
+      ) {
+        const overflowX = getComputedStyle(box).overflowX;
+        if (overflowX === 'auto' || overflowX === 'scroll') {
+          scrolls = true;
+          break;
+        }
+        if (overflowX === 'hidden' || overflowX === 'clip') {
+          limit = box;
+          break;
+        }
+      }
+      if (scrolls) continue;
+      const edge = Math.min(
+        parent.getBoundingClientRect().right,
+        limit.getBoundingClientRect().right,
+      );
+      const past = Math.round(table.getBoundingClientRect().right - edge);
+      const name =
+        table.getAttribute('data-testid') ??
+        table.getAttribute('aria-label') ??
+        (table.className ? `table.${table.className.trim().split(/\s+/).join('.')}` : 'a table');
+      if (past > 1) found.push(`${name} runs ${past} px past its container`);
+    }
+    return found;
+  });
+}
+
+/** Pages already measured, by their route: /cr/12 and /cr/14 are one page. */
+const measured = new Set<string>();
+let pagesMeasured = 0;
+
+const routeOf = (pathname: string): string => pathname.replace(/\d+/g, ':n');
+
+/**
+ * Measures the page now shown at each screen width (and, for a printed page, in print at A4), the
+ * first time the run comes to its route; throws on anything wider than the page.
+ */
+export async function checkWidths(page: Page): Promise<void> {
+  const pathname = new URL(page.url()).pathname;
+  const route = routeOf(pathname);
+  if (measured.has(route)) return;
+  measured.add(route);
+  const viewport = page.viewport();
+  if (!viewport) return;
+  const problems: string[] = [];
+  try {
+    for (const width of SCREEN_WIDTHS) {
+      await page.setViewport({ ...viewport, width });
+      await sleep(SETTLE_MS);
+      for (const found of await overflows(page)) problems.push(`at ${width} px, ${found}`);
+    }
+    if (PRINTED.some((printed) => printed.test(pathname))) {
+      await page.emulateMediaType('print');
+      await page.setViewport({ ...viewport, width: A4_CONTENT_PX });
+      await sleep(SETTLE_MS);
+      for (const found of await overflows(page)) problems.push(`in print on A4, ${found}`);
+      await page.emulateMediaType('screen');
+    }
+  } finally {
+    await page.setViewport(viewport);
+    await sleep(SETTLE_MS);
+  }
+  if (problems.length)
+    throw new Error(`${pathname} is wider than the page: ${problems.join('; ')}`);
+  pagesMeasured += 1;
+}
+
+/** Said once at the end of the run: how many pages were measured, and that none was too wide. */
+export function widthsChecked(): void {
+  ok(
+    `${pagesMeasured} pages measured at ${SCREEN_WIDTHS.join(' and ')} px (and the evidence pack in print on A4): nothing wider than the page`,
+  );
+}

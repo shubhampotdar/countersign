@@ -34,6 +34,7 @@ export async function collectBlobs(
   const used = (hash: string): boolean =>
     db.versions.usesBlob(hash) || db.placedCopies.holds(hash, Date.now());
   db.placedCopies.prune(now);
+  db.idempotency.prune(now);
   for await (const blob of blobs.list()) {
     if (blob.storedAt >= cutoff || used(blob.hash)) continue;
     if (await blobs.collect(blob.hash, cutoff, () => used(blob.hash))) collected.blobs++;

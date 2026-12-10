@@ -44,6 +44,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 const EXAMPLES = path.resolve('examples');
@@ -146,7 +147,12 @@ describe('every route', () => {
       'PATCH',
       `/workspaces/${workspaceId}/settings`,
       {
-        json: { requiredApprovals: 1, requireChecks: false, impactBps: null },
+        json: {
+          ...shown.settings(services, workspaceId),
+          requiredApprovals: 1,
+          requireChecks: false,
+          impactBps: null,
+        },
       },
     );
     expect(rules.requiredApprovals).toBe(1);
@@ -184,7 +190,9 @@ describe('every route', () => {
     cr = await ok('POST', `/drafts/${draft.id}/change-request`, {
       json: { title: 'Lender comments', description: 'Their markup', reviewers: ['vp'] },
     });
-    await ok('PUT', `/change-requests/${cr.id}/reviewers`, { json: { reviewers: ['vp', 'pt'] } });
+    await ok('PUT', `/change-requests/${cr.id}/reviewers`, {
+      json: { ...shown.reviewers(services, cr.id), reviewers: ['vp', 'pt'] },
+    });
     const thread = await ok<CommentRecord>('POST', `/change-requests/${cr.id}/comments`, {
       json: { body: 'Is this the lender’s number?', anchor: { sheet: 'Assumptions', r: 5, c: 2 } },
     });
@@ -230,8 +238,14 @@ describe('every route', () => {
         user: 'vp',
       }),
     ).toMatchObject({ email: { comment: false, mention: true }, emailAvailable: false });
-    await ok('POST', `/change-requests/${cr.id}/merge-preview`, { json: {} });
-    merged = await ok('POST', `/change-requests/${cr.id}/merge`, { json: {}, user: 'vp' });
+    const preview = (await ok('POST', `/change-requests/${cr.id}/merge-preview`, { json: {} })) as {
+      mainVersionId: number;
+      draftVersionId: number;
+    };
+    merged = await ok('POST', `/change-requests/${cr.id}/merge`, {
+      json: { mainVersionId: preview.mainVersionId, draftVersionId: preview.draftVersionId },
+      user: 'vp',
+    });
     expect(merged.draftId).toBeNull();
     await ok('GET', `/change-requests/${cr.id}/evidence`);
   });
@@ -245,7 +259,9 @@ describe('every route', () => {
     const named = await ok<Page<{ id: string }>>('GET', '/people?q=ve');
     expect(named.items.map((p) => p.id)).toEqual(['vp']);
     expect(
-      await ok('PUT', `/files/${model.id}/default-reviewers`, { json: { reviewers: ['pt'] } }),
+      await ok('PUT', `/files/${model.id}/default-reviewers`, {
+        json: { ...shown.defaultReviewers(services, model.id), reviewers: ['pt'] },
+      }),
     ).toEqual({ reviewers: ['pt'] });
   });
 
@@ -574,10 +590,19 @@ describe('every route of identity', () => {
     );
     expect(ids(listed.items)).toEqual([hook]);
     expect(
-      await okAs(admin, 'PATCH', `/webhooks/${hook}`, { description: 'CI', active: false }),
+      await okAs(admin, 'PATCH', `/webhooks/${hook}`, {
+        ...shown.webhook(accounts, hook),
+        description: 'CI',
+        active: false,
+      }),
     ).toMatchObject({ description: 'CI', active: false });
     // a webhook that is off sends nothing, so it goes on again before the ping
-    expect(await okAs(admin, 'PATCH', `/webhooks/${hook}`, { active: true })).toMatchObject({
+    expect(
+      await okAs(admin, 'PATCH', `/webhooks/${hook}`, {
+        ...shown.webhook(accounts, hook),
+        active: true,
+      }),
+    ).toMatchObject({
       active: true,
     });
     const pinged = await okAs<{ id: number; event: string }>(
@@ -604,7 +629,12 @@ describe('every route of identity', () => {
       `/webhook-deliveries/${pinged.id}/redeliver`,
     );
     expect(again.redeliveryOf).toBe(pinged.id);
-    const replaced = await okAs<{ secret: string }>(admin, 'POST', `/webhooks/${hook}/secret`);
+    const replaced = await okAs<{ secret: string }>(
+      admin,
+      'POST',
+      `/webhooks/${hook}/secret`,
+      shown.webhook(accounts, hook),
+    );
     expect(replaced.secret).not.toBe(made.secret);
     await okAs(admin, 'DELETE', `/webhooks/${hook}`);
     accounts.webhooks.allowPrivate = false;

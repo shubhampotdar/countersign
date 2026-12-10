@@ -1,6 +1,7 @@
 /** How the merge went (writer, self-check, refused attempts) and the audit trail. */
 import type { ReactElement } from 'react';
 import { mentionsAsText } from '../../components/mentions/MentionText';
+import { failureText, SelfCheckProblems } from '../../components/self-check-problems';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { SelfCheck } from '../../../shared/api/engine';
 import type { EvidencePack } from '../../../shared/api/evidence';
@@ -25,6 +26,12 @@ export function MergeDetails({ merge }: { merge: MergeFacts }): ReactElement {
         <div>
           <b>{verified ? 'Merge verified' : 'Self-check failed'}</b>
           {selfCheckDetail(merge.selfCheck)}
+          {merge.selfCheck && !merge.selfCheck.ok ? (
+            <SelfCheckProblems
+              residue={merge.selfCheck.residue}
+              wayThrough={merge.selfCheck.wayThrough}
+            />
+          ) : null}
         </div>
       </div>
       <p className="ev-p small">
@@ -32,9 +39,17 @@ export function MergeDetails({ merge }: { merge: MergeFacts }): ReactElement {
         {merge.notices.length ? ` ${merge.notices.join(' ')}` : ''}
       </p>
       {merge.refusedAttempts.length > 0 ? (
-        <p className="ev-p small warn-text">
-          {merge.refusedAttempts.length} earlier merge attempt(s) were refused by the self-check.
-        </p>
+        <div className="ev-p small warn-text" data-testid="evidence-refused-attempts">
+          {merge.refusedAttempts.length} earlier merge attempt(s) were refused by the self-check:
+          <ul>
+            {merge.refusedAttempts.map((attempt) => (
+              <li key={attempt.at}>
+                {absTime(attempt.at)} by {who(attempt.by)}:{' '}
+                {failureText(attempt.residue, attempt.wayThrough)}
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
     </>
   );
@@ -45,11 +60,16 @@ function eventName(event: string): string {
   return event.replace(/^cr\./, '').replace(/_/g, ' ');
 }
 
-/** A comment's words, a quoted excerpt, or a version's message, whichever the event carries. */
+/**
+ * A comment's words, a quoted excerpt, a version's message, or a refused merge's problems, whichever
+ * the event carries.
+ */
 function eventDetail(data: EventData): string {
   if (data.body) return `: “${mentionsAsText(data.body)}”`;
   if (data.excerpt) return `: “${mentionsAsText(data.excerpt)}”`;
   if (data.message) return `: ${data.message}`;
+  // a refused merge: what its self-check found
+  if (data.residue?.length) return `: ${failureText(data.residue, data.wayThrough)}`;
   return '';
 }
 

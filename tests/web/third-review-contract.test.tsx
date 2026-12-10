@@ -49,6 +49,8 @@ function shell(element: ReactElement): void {
 
 function previewOf(over: Partial<MergePreview>): MergePreview {
   return {
+    mainVersionId: 50,
+    draftVersionId: 60,
     mainMoved: false,
     checkingMergedFile: false,
     conflicts: [],

@@ -189,12 +189,13 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
     }),
 
     route(api.updateWorkspaceSettings, inWorkspace('administer', workspaceAt()), (ctx) => {
-      const updated = wf.updateWorkspaceSettings(ctx.params.id, ctx.body);
+      const { settingsRevision, ...changes } = ctx.body;
+      const updated = wf.updateWorkspaceSettings(ctx.params.id, changes, settingsRevision);
       ctx.audit({
         action: 'workspace-settings-changed',
         target: { type: 'workspace', id: updated.id, label: updated.name },
         workspaceId: updated.id,
-        detail: auditedSettings(ctx.body),
+        detail: auditedSettings(changes),
       });
       return updated;
     }),

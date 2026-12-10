@@ -142,7 +142,11 @@ function WebhookRow({
     });
   const setActive = (): Promise<boolean> =>
     act(async () => {
-      await call(updateWebhook, { params: { id: webhook.id }, body: { active: !webhook.active } });
+      await call(updateWebhook, {
+        params: { id: webhook.id },
+        // refused if the webhook changed since it was shown
+        body: { active: !webhook.active, revision: webhook.revision },
+      });
       toast('ok', webhook.active ? 'Webhook paused' : 'Webhook turned on');
       onChanged();
     });
@@ -155,9 +159,15 @@ function WebhookRow({
     });
   const rotate = (): Promise<boolean> =>
     act(async () => {
-      const replaced = await call(rotateWebhookSecret, { params: { id: webhook.id } });
+      // refused if the webhook changed since it was shown
+      const replaced = await call(rotateWebhookSecret, {
+        params: { id: webhook.id },
+        body: { revision: webhook.revision },
+      });
       setReplacing(false);
       onSecret({ webhook, secret: replaced.secret });
+      // the replacement moved the revision on: the next change must name the new one
+      onChanged();
     });
   const remove = (): Promise<boolean> =>
     act(async () => {

@@ -13,6 +13,7 @@ import {
   NextCursor,
   page,
   PageQuery,
+  Revision,
   UserId,
 } from './common';
 import { endpoint } from './endpoint';
@@ -285,7 +286,11 @@ export const updateWorkspaceSettings = endpoint({
   summary: "Change a workspace's merge rules",
   access: 'session',
   params: WorkspaceParams,
-  body: WorkspaceSettingsBody,
+  /**
+   * `settingsRevision`: of the settings the change was made on. If they have
+   * changed since, 409 `changed_since_shown` and nothing is changed.
+   */
+  body: WorkspaceSettingsBody.extend({ settingsRevision: Revision }),
   response: WorkspaceRecord,
 });
 
@@ -300,4 +305,5 @@ export const addFile = endpoint({
   body: z.strictObject({ message: z.string().trim().max(500).default('') }),
   /** `notices`: what reading the file could not represent (as on its first version) */
   response: FileRecord.extend({ notices: z.array(z.string()) }),
+  idempotent: true,
 });

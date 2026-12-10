@@ -11,7 +11,7 @@ import { T } from '../../../shared/glossary';
 import { sampleEdit } from '../../../shared/api/demo';
 import { uploadDraftVersion } from '../../../shared/api/drafts';
 import { call, downloadUrl, hrefOf } from '../../api/call';
-import type { ApiError } from '../../api/client';
+import { conflictReason, type ApiError } from '../../api/client';
 import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useAction } from '../../api/hooks';
 import { useExpectedVersion } from '../../api/useExpectedVersion';
@@ -21,6 +21,7 @@ import { Person, Time } from '../../components/ui';
 import { useInstance } from '../../identity/IdentityProvider';
 import { useToast } from '../../toast';
 import { useNewerVersion } from './useNewerVersion';
+import { takeLostFocus } from '../../components/focus-landing';
 
 /** Every refusal of an upload as out of date drops the chosen file and loads the draft again. */
 const ON_CONFLICT: ConflictPlan<'drop-the-file'> = {
@@ -35,6 +36,8 @@ const ON_CONFLICT: ConflictPlan<'drop-the-file'> = {
   already_exists: 'drop-the-file',
   unchanged: 'drop-the-file',
   webhook_inactive: 'drop-the-file',
+  changed_since_shown: 'drop-the-file',
+  in_progress: 'drop-the-file',
   other: 'drop-the-file',
 };
 
@@ -56,12 +59,15 @@ export function UploadCard({
   /** what reading the last upload could not represent: stays until the next upload */
   const [notices, setNotices] = useState<readonly string[]>([]);
   const instance = useInstance();
-  const { busy, run } = useAction();
+  const { busy, run, stillWorking, onStillWorking } = useAction();
   const expected = useExpectedVersion(headVersionId);
   const arrived = useNewerVersion(draftId);
+  /** why the last upload was refused, when not for a newer version (named below); empty when a toast says it */
+  const [refusedWith, setRefusedWith] = useState<string | null>(null);
   const choose = (chosen: File | null): void => {
     setFile(chosen);
     arrived.clear();
+    setRefusedWith(null);
     // a new file is a new start: it was edited from the version newest now
     expected.end();
     if (chosen) expected.begin();
@@ -73,7 +79,11 @@ export function UploadCard({
       form.append('message', message);
       form.append('headVersionId', String(expected.id));
       setNotices([]);
-      const version = await call(uploadDraftVersion, { params: { id: draftId }, form });
+      const version = await call(uploadDraftVersion, {
+        params: { id: draftId },
+        form,
+        onStillWorking,
+      });
       setNotices(version.notices);
       toast('ok', 'New version added to the draft');
       setFile(null);
@@ -85,7 +95,12 @@ export function UploadCard({
   // a version that is no longer the newest, so it goes; the page loads again to show why
   const refused = (error: ApiError): boolean => {
     if (wayOut(ON_CONFLICT, error) === null) return false;
-    if (!arrived.learn(error)) toast('error', error.message);
+    // said in the card, where focus lands, rather than in a toast that goes; but a draft closed
+    // meanwhile takes this card away when the page loads again, so its words outlive it as a toast
+    if (conflictReason(error) === 'draft_not_active') {
+      toast('error', error.message);
+      setRefusedWith('');
+    } else if (!arrived.learn(error)) setRefusedWith(error.message);
     setFile(null);
     expected.end();
     onDone();
@@ -99,8 +114,25 @@ export function UploadCard({
       </div>
       <div className="card-b col" style={{ gap: 12 }}>
         <Notices notices={notices} />
+        {refusedWith !== null ? (
+          <div
+            className="banner warn small"
+            role="alert"
+            data-testid="upload-refused"
+            tabIndex={-1}
+            ref={takeLostFocus}
+          >
+            {refusedWith ? `${refusedWith} ` : ''}Your file was not uploaded.
+          </div>
+        ) : null}
         {arrived.newer ? (
-          <div className="banner warn small" role="alert" data-testid="upload-newer">
+          <div
+            className="banner warn small"
+            role="alert"
+            data-testid="upload-newer"
+            tabIndex={-1}
+            ref={takeLostFocus}
+          >
             <span>
               Version {arrived.newer.number} was added by{' '}
               <Person id={arrived.newer.authorId} withAvatar={false} />{' '}
@@ -166,7 +198,8 @@ export function UploadCard({
             }}
             data-testid="upload-submit"
           >
-            <Upload size={15} /> {busy ? 'Uploading…' : 'Upload version'}
+            <Upload size={15} />{' '}
+            {busy ? (stillWorking ? 'Still uploading…' : 'Uploading…') : 'Upload version'}
           </button>
         </div>
       </div>

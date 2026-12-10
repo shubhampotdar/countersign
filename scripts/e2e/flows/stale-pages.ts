@@ -12,8 +12,8 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { api } from '../api';
-import { DATA, assert, ok } from '../harness';
-import type { Ui } from '../ui';
+import { DATA, assert, ok, sleep } from '../harness';
+import { Ui } from '../ui';
 import { approve, asPerson, editCell, openRequest, startDraft } from '../workflow';
 
 const HARBOR_WAY_MODEL = 1;
@@ -128,6 +128,108 @@ async function mergeOutdated(ui: Ui): Promise<void> {
   await ui.shot('49-merge-blocked-meanwhile');
 }
 
+/** The page's heading: the change request's title. */
+const titleOn = (page: Ui['page']): Promise<string> =>
+  page.$eval('[data-testid="cr-title-h"]', (h) => h.textContent ?? '').catch(() => '');
+
+/** The same change request open in a second tab, closed there: the first tab's Close is refused. */
+async function secondTab(ui: Ui): Promise<void> {
+  const draftId = await marcusDraft('Open in two tabs', '6.21%');
+  const crId = await openRequest(marcus, draftId, 'Closed in the other tab', ['elena']);
+  await ui.switchUser('marcus');
+  await ui.go(`/cr/${crId}`);
+  const other = new Ui(await ui.page.browser().newPage());
+  try {
+    await other.go(`/cr/${crId}`);
+    await other.clickText('button', 'Close request');
+    await other.waitText('Closed without merging');
+  } finally {
+    await other.page.close();
+  }
+  await ui.clickText('button', 'Close request');
+  await ui.waitText('Closed without merging');
+  const closeLeft = await ui.page.$$eval('button', (buttons) =>
+    buttons.some((b) => b.textContent?.includes('Close request')),
+  );
+  assert(
+    !closeLeft,
+    'a change request closed in a second tab: Close in the first is refused, and the page shows it closed (request_not_open)',
+  );
+}
+
+/** Merged from the merge page, then Back: the merge page does not offer the merge again. */
+async function backAfterMerge(ui: Ui): Promise<void> {
+  const draftId = await marcusDraft('Merged, then Back', '6.31%');
+  const crId = await openRequest(marcus, draftId, 'Back after merging', ['elena']);
+  await approve(elena, crId);
+  await approve(sarah, crId);
+  await ui.switchUser('marcus');
+  await ui.go(`/cr/${crId}/merge`);
+  await ui.page.waitForFunction(
+    () =>
+      !(document.querySelector('[data-testid="complete-merge"]') as HTMLButtonElement)?.disabled,
+  );
+  await ui.click('complete-merge');
+  await ui.at(`/cr/${crId}`);
+  await ui.waitText('Merged');
+  await ui.page.goBack();
+  await ui.page.waitForNetworkIdle({ idleTime: 500 });
+  const offered = await ui.page
+    .$eval('[data-testid="complete-merge"]', (b) => !(b as HTMLButtonElement).disabled)
+    .catch(() => false);
+  assert(!offered, 'Back to the merge page after merging: the merge is not offered again');
+}
+
+/**
+ * A slow answer for the first change request arrives after the person has gone on to a second:
+ * the page shows the second, never the first's late answer.
+ */
+async function slowFirstAnswer(ui: Ui): Promise<void> {
+  const first = await openRequest(
+    marcus,
+    await marcusDraft('Slow first', '6.41%'),
+    'Asked first, answered late',
+    ['elena'],
+  );
+  const second = await openRequest(
+    marcus,
+    await marcusDraft('Fast second', '6.42%'),
+    'Asked second, answered at once',
+    ['elena'],
+  );
+  const page = await ui.page.browser().newPage();
+  try {
+    await page.setRequestInterception(true);
+    let held = false;
+    page.on('request', (request) => {
+      if (!held && request.url().endsWith(`/api/change-requests/${first}`)) {
+        held = true;
+        setTimeout(() => void request.continue(), 3000);
+      } else void request.continue();
+    });
+    await page.goto(new URL(`/cr/${first}`, ui.page.url()).href, { waitUntil: 'domcontentloaded' });
+    await sleep(500);
+    // on to the second within the app, as a link does, while the first is still being answered
+    await page.evaluate((to) => {
+      history.pushState(null, '', to);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, `/cr/${second}`);
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid="cr-title-h"]')?.textContent?.includes('Asked second'),
+      { timeout: 20000 },
+    );
+    await sleep(3500);
+    const shown = await titleOn(page);
+    assert(
+      shown.includes('Asked second') && !shown.includes('Asked first'),
+      `a slow answer for the first request, arriving after the second's: the page still shows the second (“${shown.trim()}”)`,
+    );
+  } finally {
+    await page.close();
+  }
+}
+
 export async function stalePages(ui: Ui): Promise<void> {
   console.log('\nPages out of date when someone acts on them');
   // the person menu is in the app's top bar, so the flow starts in the app
@@ -135,4 +237,7 @@ export async function stalePages(ui: Ui): Promise<void> {
   await reviewOutdated(ui);
   await draftOutdated(ui);
   await mergeOutdated(ui);
+  await secondTab(ui);
+  await backAfterMerge(ui);
+  await slowFirstAnswer(ui);
 }

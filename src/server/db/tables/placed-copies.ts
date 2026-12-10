@@ -11,6 +11,8 @@ export interface PlacedCopyRow {
   userId: string;
   fileId: number;
   blob: string;
+  /** the newest version of the draft the copy matched, when it was placed into an active one */
+  draftHeadId: number | null;
 }
 
 /** How long a used token still holds its file: the draft version is written by then. */
@@ -21,12 +23,13 @@ export class PlacedCopies {
 
   add(tokenHash: string, copy: PlacedCopyRow, expiresAt: number): void {
     this.sql.run(
-      `INSERT INTO placed_copies (token_hash, user_id, file_id, blob, expires_at)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO placed_copies (token_hash, user_id, file_id, blob, draft_head_id, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       tokenHash,
       copy.userId,
       copy.fileId,
       copy.blob,
+      copy.draftHeadId,
       expiresAt,
     );
   }
@@ -35,11 +38,16 @@ export class PlacedCopies {
    * Use a token, once: the copy it names, if it is this person's on this
    * file, unused and unexpired; otherwise undefined, whatever the reason.
    */
-  use(tokenHash: string, userId: string, fileId: number, now: number): string | undefined {
-    const row = this.sql.get<{ blob: string }>(
+  use(
+    tokenHash: string,
+    userId: string,
+    fileId: number,
+    now: number,
+  ): Pick<PlacedCopyRow, 'blob' | 'draftHeadId'> | undefined {
+    return this.sql.get<Pick<PlacedCopyRow, 'blob' | 'draftHeadId'>>(
       `UPDATE placed_copies SET used_at = ?, expires_at = MAX(expires_at, ?)
        WHERE token_hash = ? AND user_id = ? AND file_id = ? AND used_at IS NULL AND expires_at > ?
-       RETURNING blob`,
+       RETURNING blob, draft_head_id AS draftHeadId`,
       now,
       now + HOLD_AFTER_USE_MS,
       tokenHash,
@@ -47,7 +55,6 @@ export class PlacedCopies {
       fileId,
       now,
     );
-    return row?.blob;
   }
 
   /** Give a token back when what it was used for failed, so the person can try again. */

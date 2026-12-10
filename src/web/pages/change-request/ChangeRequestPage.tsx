@@ -30,7 +30,7 @@ import { ChangesTab } from './ChangesTab';
 import { ConversationTab } from './ConversationTab';
 import { changeCount } from './counts';
 import { ReviewActions } from './ReviewActions';
-import { useAskAgainWhileChecking } from './useAskAgainWhileChecking';
+import { useAskAgain } from '../../api/useAskAgain';
 import { ReviewModal, type ReviewState } from './ReviewModal';
 import { KnownPeople } from '../../people';
 
@@ -59,7 +59,8 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
         ]
       : null,
   );
-  useAskAgainWhileChecking(data?.checkingMergedFile === true, reload);
+  // while the merged file is still being checked, Merge is held and the request asked for again
+  useAskAgain(data, data?.checkingMergedFile === true, reload);
   if (!data) return <PageState error={error} onRetry={reload} />;
   const { cr } = data;
   const isAuthor = cr.authorId === userId;

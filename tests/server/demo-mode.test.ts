@@ -13,6 +13,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 let services: TestServices;
@@ -64,7 +65,7 @@ describe('demo mode', () => {
     expect((await me(visitor)).id).toBe('marcus');
     // what they do is done as that person
     await visitor.call('PATCH', `/workspaces/${workspaceId}/settings`, {
-      json: { requireChecks: true },
+      json: { ...shown.settings(services, workspaceId), requireChecks: true },
     });
     const line = services.lines.filter((l) => l.message === 'Request').at(-1);
     expect(line).toMatchObject({ userId: 'marcus', status: 200 });

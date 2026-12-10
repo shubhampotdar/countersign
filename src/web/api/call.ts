@@ -31,7 +31,7 @@ type BodyInput<E extends EndpointSpec> = E['files'] extends readonly string[]
 export type CallInput<E extends EndpointSpec> = ParamsInput<E> &
   QueryInput<E> &
   BodyInput<E> &
-  Pick<RequestOptions, 'signal' | 'timeLimitMs'>;
+  Pick<RequestOptions, 'signal' | 'timeLimitMs' | 'onStillWorking'>;
 
 /** The input is optional for an endpoint that needs none. */
 type InputArgs<E extends EndpointSpec> =
@@ -75,9 +75,18 @@ export async function callWith<E extends EndpointSpec>(
   endpoint: E,
   input: CallInput<E>,
 ): Promise<ResponseBody<E>> {
-  const { body, form, signal, timeLimitMs }: RequestOptions = input;
+  const { body, form, signal, timeLimitMs, onStillWorking }: RequestOptions = input;
   const url = urlOf(endpoint, input);
-  const options: RequestOptions = { method: endpoint.method, body, form, signal, timeLimitMs };
+  const options: RequestOptions = {
+    method: endpoint.method,
+    body,
+    form,
+    signal,
+    timeLimitMs,
+    // each call is one attempt the person started: asking again within it keeps the key
+    idempotencyKey: endpoint.idempotent ? crypto.randomUUID() : undefined,
+    onStillWorking,
+  };
   if (endpoint.response === 'file') return (await requestBlob(url, options)) as ResponseBody<E>;
   return checkedResponse(endpoint, await request<unknown>(url, options));
 }

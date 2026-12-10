@@ -40,6 +40,7 @@ const HOOK: Webhook = {
   disabledReason: null,
   droppedCount: 0,
   droppedSince: null,
+  revision: 1,
   createdBy: 'priya',
   createdAt: '2026-12-01T09:00:00.000Z',
   lastDelivery: { status: 'failed', at: '2026-12-09T09:00:00.000Z' },
@@ -225,7 +226,7 @@ describe('webhooks', () => {
     expect(row.textContent).toContain('turn it on again, then use “Send a test”');
     fireEvent.click(within(row).getByRole('button', { name: 'Turn on again' }));
     await waitFor(() =>
-      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ active: true }),
+      expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ active: true, revision: 1 }),
     );
   });
 

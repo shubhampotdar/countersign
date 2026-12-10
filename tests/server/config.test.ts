@@ -227,4 +227,18 @@ describe('configuration', () => {
       expect(example, name).toMatch(new RegExp(`^#? ?${name}=`, 'm'));
     }
   });
+
+  it('gives in .env.example the engine’s own default for every limit on a file', () => {
+    const example = readFileSync('.env.example', 'utf8');
+    const listed = Object.fromEntries(
+      [...example.matchAll(/^# (COUNTERSIGN_LIMIT_\w+)=(\d+)$/gm)].map((m) => [m[1], Number(m[2])]),
+    );
+    const defaults = Object.fromEntries(
+      Object.entries(LIMIT_SETTING_NAMES).map(([code, name]) => {
+        const value = DEFAULT_LIMITS[code as keyof typeof DEFAULT_LIMITS];
+        return [name, name.endsWith('_MB') ? Math.max(1, Math.round(value / 2 ** 20)) : value];
+      }),
+    );
+    expect(listed).toEqual(defaults);
+  });
 });

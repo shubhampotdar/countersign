@@ -69,6 +69,41 @@ describe('checks that did not run', () => {
   });
 });
 
+const closed = (actorId: string | null, note?: string): ActivityEvent => ({
+  id: 2,
+  workspaceId: 1,
+  fileId: 1,
+  crId: 5,
+  type: 'cr.closed',
+  actorId,
+  data: note ? { note } : {},
+  createdAt: '2026-12-10T09:30:00.000Z',
+});
+
+describe('a change request closed by an upgrade', () => {
+  const NOTE =
+    'Closed by an upgrade: #7 is open on the same draft, and a draft may have only one open change request.';
+  it('says why in the timeline, with nobody named as having closed it', () => {
+    render(
+      <KnownPeople users={bootstrap.users}>
+        <p>{describeEvent(closed(null, NOTE))}</p>
+      </KnownPeople>,
+    );
+    expect(document.body.textContent).toBe(NOTE);
+  });
+
+  it('still names the person who closed one by hand', () => {
+    render(
+      <SessionProvider userId="marcus" account={null}>
+        <KnownPeople users={bootstrap.users}>
+          <p>{describeEvent(closed('priya'))}</p>
+        </KnownPeople>
+      </SessionProvider>,
+    );
+    expect(document.body.textContent).toContain('closed this without merging');
+  });
+});
+
 const NOTICE = 'Rows were lined up by position, because the sheet is too large to match them.';
 
 describe('notices from the engine', () => {
@@ -93,6 +128,8 @@ describe('notices from the engine', () => {
 
   it('come first on the merge page, before what the merge combined', async () => {
     const preview: MergePreview = {
+      mainVersionId: 50,
+      draftVersionId: 60,
       mainMoved: true,
       checkingMergedFile: false,
       conflicts: [],

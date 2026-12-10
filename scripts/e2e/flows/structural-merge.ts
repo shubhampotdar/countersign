@@ -46,7 +46,12 @@ export async function structuralMerge(ui: Ui): Promise<void> {
   const refused = await attempt('/change-requests/3/merge', 'elena', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: '{}',
+    // the versions the page showed: the rule is what refuses, not a moved Main
+    body: JSON.stringify({
+      resolutions: {},
+      mainVersionId: brightline.main.id,
+      draftVersionId: brightline.head.id,
+    }),
   });
   assert(
     refused.status === 409 && /Sarah Whitfield/.test(await refused.text()),

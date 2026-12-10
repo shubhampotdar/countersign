@@ -249,7 +249,12 @@ export async function buildEvidence(
           selfCheck: JSON.parse(merge.selfCheck ?? 'null'),
           refusedAttempts: failedMerges.map((m) => {
             const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');
-            return { at: m.createdAt, by: person(m.mergedBy), residue: check.residue ?? [] };
+            return {
+              at: m.createdAt,
+              by: person(m.mergedBy),
+              residue: check.residue ?? [],
+              ...(check.wayThrough ? { wayThrough: check.wayThrough } : {}),
+            };
           }),
         }
       : null,

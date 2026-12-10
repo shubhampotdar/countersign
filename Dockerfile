@@ -26,7 +26,7 @@ RUN npm run build
 FROM ${NODE_IMAGE}
 WORKDIR /app
 ENV NODE_ENV=production \
-    NODE_OPTIONS=--disable-warning=ExperimentalWarning \
+    NODE_OPTIONS="--disable-warning=ExperimentalWarning --expose-gc" \
     COUNTERSIGN_DATA=/data \
     COUNTERSIGN_HOST=0.0.0.0 \
     COUNTERSIGN_PORT=4300 \

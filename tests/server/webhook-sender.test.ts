@@ -22,6 +22,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 const HOUR_MS = 60 * 60_000;
@@ -351,7 +352,9 @@ describe('limits on a webhook', () => {
         .filter((d) => d.status === 'pending'),
     ).toEqual([]);
 
-    const on = await owner.call('PATCH', `/webhooks/${id}`, { json: { active: true } });
+    const on = await owner.call('PATCH', `/webhooks/${id}`, {
+      json: { ...shown.webhook(services, id), active: true },
+    });
     expect(on.status).toBe(200);
     expect(on.json).toMatchObject({ active: true, disabledAt: null, disabledReason: null });
     // its count starts again: one more failure does not turn it off

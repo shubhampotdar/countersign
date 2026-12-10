@@ -6,6 +6,7 @@
  */
 import type { ReactElement } from 'react';
 import { RotateCcw, XCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import {
   reopenChangeRequest,
   type ChangeRequestPageData,
@@ -14,6 +15,7 @@ import { can } from '../../../access';
 import { call } from '../../../api/call';
 import { wayOut, type ConflictPlan } from '../../../api/conflicts';
 import { useAction } from '../../../api/hooks';
+import { takeLostFocus } from '../../../components/focus-landing';
 import { useToast } from '../../../toast';
 import { MergedBox } from './MergedBox';
 import { OpenMergeBox } from './OpenMergeBox';
@@ -28,7 +30,13 @@ export function MergeBox({
   if (data.cr.status === 'merged') return <MergedBox data={data} />;
   if (data.cr.status === 'closed') {
     return (
-      <ClosedBox crId={data.cr.id} canReopen={can(data.access, 'contribute')} reload={reload} />
+      <ClosedBox
+        crId={data.cr.id}
+        canReopen={can(data.access, 'contribute')}
+        refused={data.access.refusals.reopen ?? null}
+        openRequestId={data.openRequestId}
+        reload={reload}
+      />
     );
   }
   return <OpenMergeBox data={data} reload={reload} />;
@@ -47,16 +55,24 @@ const ON_REOPEN_CONFLICT: ConflictPlan<'load-again'> = {
   already_exists: 'load-again',
   unchanged: 'load-again',
   webhook_inactive: 'load-again',
+  changed_since_shown: 'load-again',
+  in_progress: 'load-again',
   other: 'load-again',
 };
 
 function ClosedBox({
   crId,
   canReopen,
+  refused,
+  openRequestId,
   reload,
 }: {
   crId: number;
   canReopen: boolean;
+  /** why it cannot be reopened now (another request open on its draft), in the server's words */
+  refused: string | null;
+  /** that other request */
+  openRequestId: number | null;
   reload: () => void;
 }): ReactElement {
   const { busy, run } = useAction();
@@ -85,12 +101,31 @@ function ClosedBox({
         <div className="grow">
           <b>Closed without merging</b>
         </div>
-        {canReopen ? (
+        {canReopen && !refused ? (
           <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
             <RotateCcw size={13} /> Reopen
           </button>
         ) : null}
       </div>
+      {canReopen && refused ? (
+        // where focus lands when a refused Reopen took its button away
+        <div
+          className="mb-row small muted"
+          data-testid="reopen-refused"
+          tabIndex={-1}
+          ref={takeLostFocus}
+        >
+          <span className="grow">
+            {refused}
+            {openRequestId === null ? null : (
+              <>
+                {' '}
+                <Link to={`/cr/${openRequestId}`}>Go to the open change request</Link>
+              </>
+            )}
+          </span>
+        </div>
+      ) : null}
     </div>
   );
 }

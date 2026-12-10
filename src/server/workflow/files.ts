@@ -3,6 +3,7 @@
  * into them) and files (each with a line of Main versions), and the checks
  * every uploaded file goes through before it is stored.
  */
+import { lineage, marksFor } from './lineage';
 import { recalcOnOpenNotices } from './recalc-on-open';
 import { stillAllowed } from '../work/request-context';
 import { Readable } from 'node:stream';
@@ -176,6 +177,8 @@ export function updateWorkspaceSettings(
   core: WorkflowCore,
   id: number,
   settings: WorkspaceSettingsBody,
+  /** the revision the change was made on: refused if the settings changed since */
+  revision?: number,
 ): WorkspaceRow {
   const { db, records } = core;
   const current = records.workspace(id);
@@ -184,21 +187,35 @@ export function updateWorkspaceSettings(
     ? [...new Set(settings.requiredChecks)]
     : current.requiredChecks;
   const reporters = checkReporters(core, id, requiredChecks, settings, current);
-  db.workspaces.setRules(id, {
-    requiredApprovals: settings.requiredApprovals ?? current.requiredApprovals,
-    requireChecks: settings.requireChecks ?? current.requireChecks,
-    dismissStaleApprovals: settings.dismissStaleApprovals ?? current.dismissStaleApprovals,
-    // 0 and null both turn the rule off
-    impactBps: settings.impactBps === undefined ? current.impactBps : settings.impactBps || null,
-    impactApprover:
-      settings.impactApprover === undefined
-        ? current.impactApprover
-        : settings.impactApprover || null,
-    onlyOwnersMerge: settings.onlyOwnersMerge ?? current.onlyOwnersMerge,
-    requiredChecks,
-    requiredCheckReporters: reporters,
-  });
+  const set = db.workspaces.setRules(
+    id,
+    {
+      requiredApprovals: settings.requiredApprovals ?? current.requiredApprovals,
+      requireChecks: settings.requireChecks ?? current.requireChecks,
+      dismissStaleApprovals: settings.dismissStaleApprovals ?? current.dismissStaleApprovals,
+      // 0 and null both turn the rule off
+      impactBps: settings.impactBps === undefined ? current.impactBps : settings.impactBps || null,
+      impactApprover:
+        settings.impactApprover === undefined
+          ? current.impactApprover
+          : settings.impactApprover || null,
+      onlyOwnersMerge: settings.onlyOwnersMerge ?? current.onlyOwnersMerge,
+      requiredChecks,
+      requiredCheckReporters: reporters,
+    },
+    revision,
+  );
+  if (!set) changedSinceShown('The workspace’s settings');
   return records.workspace(id);
+}
+
+/** Refuse a change based on something that changed since it was shown. */
+export function changedSinceShown(what: string): never {
+  throw new HttpError(
+    'conflict',
+    `${what} changed since you opened them, so nothing was changed. Look at them again and make your change there.`,
+    { reason: 'changed_since_shown' },
+  );
 }
 
 /** Add a file to a workspace; its bytes become Main version 1. */
@@ -219,10 +236,13 @@ export async function addFile(
       reason: 'already_exists',
     });
   const { blob, size } = await storeContent(core, kind, content);
+  // a new file has no parent but the version its stamp names, if any
+  const parents = await lineage(core, kind, blob, null);
   const notices = [
     ...(await core.results.of('notices', { kind, blob })),
-    ...(await recalcOnOpenNotices(core, kind, blob, null, false)),
+    ...(await recalcOnOpenNotices(core, kind, blob, parents, false)),
   ];
+  const notRecalculated = await marksFor(core, kind, blob, parents);
   const file = db.tx(() => {
     stillAllowed();
     // another upload of the same name may have finished while this one was read
@@ -242,6 +262,7 @@ export async function addFile(
       source: 'initial',
       originalName: name,
       notices: JSON.stringify(notices),
+      notRecalculated: JSON.stringify(notRecalculated),
     });
     db.files.setMainVersion(fileId, versionId);
     records.event(

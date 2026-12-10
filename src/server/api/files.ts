@@ -146,7 +146,12 @@ export function fileRoutes(wf: Workflow): Route[] {
 
     // a review rule (D21): owners set it, and it is audited
     route(api.setDefaultReviewers, inWorkspace('manage', fileAt()), (ctx) => {
-      const reviewers = wf.setDefaultReviewers(ctx.params.id, ctx.body.reviewers, ctx.actor());
+      const reviewers = wf.setDefaultReviewers(
+        ctx.params.id,
+        ctx.body.reviewers,
+        ctx.actor(),
+        ctx.body.shownReviewers,
+      );
       const file = wf.file(ctx.params.id);
       ctx.audit({
         action: 'workspace-settings-changed',

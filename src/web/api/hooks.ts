@@ -107,6 +107,10 @@ export interface Action {
    * ignored. Resolves to whether it succeeded.
    */
   run: (work: () => Promise<void>, handled?: (e: ApiError) => boolean) => Promise<boolean>;
+  /** the run's outcome is not known yet and is being asked for again: "Still saving" */
+  stillWorking: boolean;
+  /** for a call's `onStillWorking` */
+  onStillWorking: () => void;
 }
 
 /**
@@ -118,7 +122,11 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
   const refresh = useOptionalIdentity()?.refresh;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ApiError | null>(null);
+  const [stillWorking, setStillWorking] = useState(false);
   const mounted = useRef(true);
+  const onStillWorking = useCallback(() => {
+    if (mounted.current) setStillWorking(true);
+  }, []);
   /** the control that started the action: disabled while busy, which drops focus in a browser */
   const startedFrom = useRef<Element | null>(null);
   useEffect(() => {
@@ -138,6 +146,7 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
       startedFrom.current = document.activeElement;
       setBusy(true);
       setFailure(null);
+      setStillWorking(false);
       try {
         await work();
         return true;
@@ -155,10 +164,13 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
         return false;
       } finally {
         // the work may have navigated away from the component that started it
-        if (mounted.current) setBusy(false);
+        if (mounted.current) {
+          setBusy(false);
+          setStillWorking(false);
+        }
       }
     },
     [toast, inDialog, refresh],
   );
-  return { busy, failure, run };
+  return { busy, failure, run, stillWorking, onStillWorking };
 }

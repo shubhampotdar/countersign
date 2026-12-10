@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 /**
- * The merge page when something changed under it. Main moved: comparing again keeps a decision
- * only where the conflict still has the values it was made on; any other is dropped, said, and
- * decided again, so a decision never goes out against values nobody looked at. The request closed
- * elsewhere: the page loads again and no "Complete merge" is left to press.
+ * The merge page when something changed under it. A merge names the versions of Main and of the
+ * draft its preview was worked out on, never newer ones the page has heard of: the server refuses
+ * it if either moved. Then the preview is asked for again at once; a decision is kept only where
+ * its conflict still has the same sides, any other is dropped, named, and focus lands on the first
+ * to decide again. The request closed elsewhere: the page loads again and no "Complete merge" is
+ * left to press.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import type { FakeCall } from './fake-api';
 import type { MergePreview } from '../../src/shared/api/change-requests';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { App } from '../../src/web/App';
@@ -45,8 +48,13 @@ const OTHER: MergeConflict = {
   label: 'Name Exit',
 };
 
-function previewOf(conflicts: MergeConflict[]): MergePreview {
+/** Main and the draft as the first preview saw them, and Main after another merge. */
+const SEEN = { mainVersionId: 50, draftVersionId: 60 };
+const NEWER = { mainVersionId: 51, draftVersionId: 60 };
+
+function previewOf(conflicts: MergeConflict[], on = SEEN): MergePreview {
   return {
+    ...on,
     mainMoved: true,
     checkingMergedFile: false,
     conflicts,
@@ -63,8 +71,8 @@ function previewOf(conflicts: MergeConflict[]): MergePreview {
   };
 }
 
-function open(answers: Record<string, unknown>): void {
-  fakeApi({
+function open(answers: Record<string, unknown>): FakeCall[] {
+  const api = fakeApi({
     '/instance': INSTANCE,
     '/me': PRIYA,
     '/bootstrap': bootstrap,
@@ -78,35 +86,81 @@ function open(answers: Record<string, unknown>): void {
       </ToastProvider>
     </MemoryRouter>,
   );
+  return api.calls;
+}
+
+const MOVED = 'Main changed while you were deciding.';
+const merges = (calls: FakeCall[]): unknown[] =>
+  calls.filter((c) => c.path === '/change-requests/5/merge').map((c) => c.body);
+
+/** A merge refused because Main moved, once; the preview after it is worked out on the newer Main. */
+function mainMovesOnFirstMerge(before: MergeConflict[], after: MergeConflict[]): FakeCall[] {
+  let moved = false;
+  let refused = false;
+  return open({
+    '/change-requests/5/merge-preview': () => (moved ? previewOf(after, NEWER) : previewOf(before)),
+    '/change-requests/5/merge': () => {
+      moved = true;
+      if (refused) return { ...crFixture.main, id: 52, number: 4 };
+      refused = true;
+      return failing(409, MOVED, { code: 'conflict', reason: 'main_moved' })();
+    },
+  });
 }
 
 const merge = (): HTMLButtonElement => screen.getByTestId('complete-merge') as HTMLButtonElement;
 
 describe('merging after Main moved', () => {
-  it('drops a decision whose conflict changed, says so, and keeps one whose did not', async () => {
-    let moved = false;
-    open({
-      '/change-requests/5/merge-preview': () =>
-        previewOf(
-          moved ? [{ ...RATE, main: { exists: true, text: '6.40%' } }, OTHER] : [RATE, OTHER],
-        ),
-      '/change-requests/5/merge': () => {
-        moved = true;
-        return failing(409, 'Main changed while you were deciding.', {
-          code: 'conflict',
-          reason: 'main_moved',
-        })();
-      },
+  it('names the versions its preview was worked out on', async () => {
+    const calls = open({
+      '/change-requests/5/merge-preview': previewOf([RATE]),
+      '/change-requests/5/merge': { ...crFixture.main, id: 52, number: 4 },
     });
+    fireEvent.click(await screen.findByTestId('option-branch'));
+    await waitFor(() => expect(merge().disabled).toBe(false));
+    fireEvent.click(merge());
+    await waitFor(() => expect(merges(calls)).toHaveLength(1));
+    expect(merges(calls)[0]).toEqual({ resolutions: { [RATE.id]: 'branch' }, ...SEEN });
+  });
+
+  it('refused: compares again at once, drops the decision whose sides changed, names it and lands on it', async () => {
+    const CHANGED = { ...RATE, main: { exists: true, text: '6.40%' } };
+    const calls = mainMovesOnFirstMerge([RATE, OTHER], [CHANGED, OTHER]);
     const [first, second] = await screen.findAllByTestId('option-branch');
     fireEvent.click(first);
     fireEvent.click(second);
     await waitFor(() => expect(merge().disabled).toBe(false));
+    merge().focus();
     fireEvent.click(merge());
-    fireEvent.click(await screen.findByRole('button', { name: 'Compare again' }));
     const again = await screen.findByTestId('decide-again');
     expect(again.textContent).toContain('1 conflict you had decided changed');
+    expect(again.textContent).toContain('Name Cap');
+    expect(screen.getByText(MOVED, { exact: false })).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId('conflict')[0]));
+    // the other decision stands; the dropped one is made again, on the newer Main
     expect(merge().disabled).toBe(true);
+    fireEvent.click(screen.getAllByTestId('option-branch')[0]);
+    await waitFor(() => expect(merge().disabled).toBe(false));
+    fireEvent.click(merge());
+    await waitFor(() => expect(merges(calls)).toHaveLength(2));
+    expect(merges(calls)[1]).toEqual({
+      resolutions: { [RATE.id]: 'branch', [OTHER.id]: 'branch' },
+      ...NEWER,
+    });
+  });
+
+  it('refused with no conflicts: compares again at once, says so and lands on it', async () => {
+    const calls = mainMovesOnFirstMerge([], []);
+    await waitFor(() => expect(merge().disabled).toBe(false));
+    merge().focus();
+    fireEvent.click(merge());
+    const moved = await screen.findByTestId('main-moved');
+    expect(moved.textContent).toContain(MOVED);
+    await waitFor(() => expect(document.activeElement).toBe(moved));
+    await waitFor(() => expect(merge().disabled).toBe(false));
+    fireEvent.click(merge());
+    await waitFor(() => expect(merges(calls)).toHaveLength(2));
+    expect(merges(calls)[1]).toEqual({ resolutions: {}, ...NEWER });
   });
 });
 

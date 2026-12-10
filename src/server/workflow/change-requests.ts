@@ -12,7 +12,7 @@ import type { CommentRow } from '../db/tables/comments';
 import type { ReviewState } from '../db/tables/reviews';
 import { runChecks } from './checks';
 import type { WorkflowCore } from './core';
-import { mustReview } from './files';
+import { changedSinceShown, mustReview } from './files';
 import { WORKSPACE_ACTIONS } from '../auth/policy';
 
 /** Shown in the activity feed for a new comment. */
@@ -90,6 +90,8 @@ export function setDefaultReviewers(
   fileId: number,
   reviewers: readonly string[],
   actor: string,
+  /** the list being replaced, as it was shown: refused if it changed since */
+  shown?: readonly string[],
 ): string[] {
   const { db, records } = core;
   const file = records.file(fileId);
@@ -97,6 +99,8 @@ export function setDefaultReviewers(
     mustReview(core, file.workspaceId, reviewer, `reviewers.${i}`);
   db.tx(() => {
     stillAllowed();
+    if (shown && !sameSet(shown, db.defaultReviewers.of(fileId)))
+      changedSinceShown('The file’s default reviewers');
     db.defaultReviewers.set(fileId, reviewers);
     records.event(
       'file.default_reviewers',
@@ -114,13 +118,16 @@ export function setReviewers(
   crId: number,
   reviewers: string[],
   actor: string,
+  /** the list being replaced, as it was shown: refused if it changed since */
+  shown?: readonly string[],
 ): void {
   const { db, records } = core;
   const cr = records.cr(crId);
   for (const reviewer of reviewers) mustReview(core, cr.workspaceId, reviewer, 'reviewers');
-  const before = new Set(db.reviewers.of(crId));
-  const after = [...new Set(reviewers)].filter((r) => r !== cr.authorId);
   db.tx(() => {
+    const before = new Set(db.reviewers.of(crId));
+    if (shown && !sameSet(shown, [...before])) changedSinceShown('The reviewers');
+    const after = [...new Set(reviewers)].filter((r) => r !== cr.authorId);
     db.reviewers.clear(crId);
     for (const reviewer of after) db.reviewers.add(crId, reviewer);
     records.event(
@@ -131,6 +138,13 @@ export function setReviewers(
       { reviewers: after, users: after.filter((r) => !before.has(r)) },
     );
   });
+}
+
+/** The same people, in any order. */
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((x) => right.has(x));
 }
 
 /** Approve or request changes. The review is bound to the exact bytes of the head version. */
@@ -306,6 +320,29 @@ export function resolveComment(
 }
 
 /** Close an open change request, or (with `reopen`) reopen a closed one whose draft is still active. */
+/**
+ * Why a change request cannot be reopened now, or null: the reopen route
+ * refuses with it, and the page says it beside the button (`refusals.reopen`).
+ */
+export function reopenRefusal(core: WorkflowCore, crId: number): HttpError | null {
+  const { records } = core;
+  const cr = records.cr(crId);
+  if (cr.status !== 'closed')
+    return new HttpError('conflict', 'Only closed change requests can be reopened.');
+  if (records.draft(cr.draftId).status !== 'active')
+    return new HttpError('conflict', 'The draft is no longer active.', {
+      reason: 'draft_not_active',
+    });
+  // one open request per draft (the database holds it too): two could both merge it
+  if (records.openCrForDraft(cr.draftId))
+    return new HttpError(
+      'conflict',
+      'Another change request is open on this draft. Close it before reopening this one.',
+      { reason: 'already_exists' },
+    );
+  return null;
+}
+
 export function closeChangeRequest(
   core: WorkflowCore,
   crId: number,
@@ -316,19 +353,8 @@ export function closeChangeRequest(
   const cr = records.cr(crId);
   const scope = { workspace: cr.workspaceId, file: cr.fileId, cr: crId };
   if (reopen) {
-    if (cr.status !== 'closed')
-      throw new HttpError('conflict', 'Only closed change requests can be reopened.');
-    if (records.draft(cr.draftId).status !== 'active')
-      throw new HttpError('conflict', 'The draft is no longer active.', {
-        reason: 'draft_not_active',
-      });
-    // one open request per draft (the database holds it too): two could both merge it
-    if (records.openCrForDraft(cr.draftId))
-      throw new HttpError(
-        'conflict',
-        'Another change request is open on this draft. Close it before reopening this one.',
-        { reason: 'already_exists' },
-      );
+    const refusal = reopenRefusal(core, crId);
+    if (refusal) throw refusal;
     oneOpen(() => db.changeRequests.setStatus(crId, 'open'));
     records.event('cr.reopened', actor, scope);
     return;

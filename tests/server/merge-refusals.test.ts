@@ -6,12 +6,15 @@
  *  - The preview runs the self-check on the written file the merge-time
  *    checks already made, kept with it, so neither the preview nor the merge
  *    reads that file twice.
- *  - The merge route writes `merge-refused` to the audit log, with the
- *    reason code and the first problems, for whatever refusal it gives.
+ *  - The merge route writes `merge-refused` to the audit log for whatever
+ *    refusal it gives, the access check's included: the reason code, the
+ *    kinds of what stopped it and how many. Never the sentences, which carry
+ *    figures from the file to administrators who may not be members.
  */
 import { afterEach, expect, it, vi } from 'vitest';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import type { EngineWork } from '../../src/server/work/engine-work';
+import { buildEvidence } from '../../src/server/evidence';
 import { Workflow } from '../../src/server/workflow';
 import { HttpError } from '../../src/server/errors';
 import { makeXlsx } from '../helpers';
@@ -139,6 +142,21 @@ it('gives the engine’s way through instead of its own advice, when the engine 
     message: refusal,
     extra: { reason: 'self_check_failed', residue: PROBLEMS },
   });
+  // the timeline's entry for the refusal carries it, beside the problems
+  const failed = services.db.events
+    .ofChangeRequest(crId)
+    .find((e) => e.type === 'cr.merge_check_failed');
+  expect(JSON.parse(failed?.data ?? '{}')).toMatchObject({ residue: PROBLEMS, wayThrough: way });
+  // and once a later try merges, the evidence pack's refused attempt does too
+  const passing = new Workflow(
+    services.db,
+    services.blobs,
+    services.log,
+    engineWith(services.engine, [], false),
+  );
+  await passing.merge(crId, {}, 'vp');
+  const pack = await buildEvidence(passing, crId, 'vp');
+  expect(pack.merge?.refusedAttempts).toMatchObject([{ residue: PROBLEMS, wayThrough: way }]);
 });
 
 it('runs the self-check once per written file, for the preview and the merge alike', async () => {
@@ -163,11 +181,22 @@ it('runs the self-check once per written file, for the preview and the merge ali
   expect(parse).toHaveBeenCalledTimes(1);
 });
 
-it('audits every refusal of the merge route, with its reason and first problems', async () => {
+it('audits every refusal of the merge route, by code and count, never in the file’s words', async () => {
   services = openTestServices();
   const server = await startTestServer(services);
   try {
     const hash = await services.identity.passwords.hash('a long password');
+    services.db.users.insertAccount({
+      id: 'rob',
+      name: 'Rob Reviewer',
+      title: '',
+      team: '',
+      initials: 'R',
+      color: '#000',
+      email: 'rob@example.com',
+      role: 'member',
+      passwordHash: hash,
+    });
     services.db.users.insertAccount({
       id: 'ana',
       name: 'Ana Owner',
@@ -183,7 +212,9 @@ it('audits every refusal of the merge route, with its reason and first problems'
     await ana.call('POST', '/auth/sign-in', {
       json: { email: 'ana@example.com', password: 'a long password' },
     });
-    const ws = services.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } });
+    const ws = services.wf.createWorkspace('Deals', '', {
+      members: { ana: 'owner', rob: 'reviewer' },
+    });
     const file = await services.wf.addFile(ws.id, 'Book.xlsx', await makeXlsx({ S: [[1]] }), 'ana');
     const draft = services.wf.startDraft(file.id, 'edit', 'ana');
     await services.wf.editDraft(
@@ -193,6 +224,11 @@ it('audits every refusal of the merge route, with its reason and first problems'
       'ana',
     );
     const cr = await services.wf.openChangeRequest(draft.id, 'Edit', '', [], 'ana');
+    // the versions the merge page was shown
+    const shown = () => ({
+      mainVersionId: services.wf.file(file.id).mainVersionId,
+      draftVersionId: services.wf.draft(draft.id).headVersionId,
+    });
     const audited = () =>
       services.db.audit
         .newest({}, 50)
@@ -201,29 +237,52 @@ it('audits every refusal of the merge route, with its reason and first problems'
 
     // the rules: no approval yet
     const blocked = await ana.call('POST', `/change-requests/${cr.id}/merge`, {
-      json: { resolutions: {} },
+      json: { resolutions: {}, ...shown() },
     });
     expect(blocked.status).toBe(409);
     expect(audited()).toEqual([
-      {
-        target: String(cr.id),
-        reason: 'merge_blocked',
-        problems: 'Needs 1 more approval from someone who did not write this change.',
-        more: 0,
-      },
+      { target: String(cr.id), reason: 'merge_blocked', kinds: 'approvals', problems: 1 },
     ]);
+
+    // refused by who may merge, before the merge is tried: a reviewer may not
+    const rob = new ApiClient(server);
+    await rob.call('POST', '/auth/sign-in', {
+      json: { email: 'rob@example.com', password: 'a long password' },
+    });
+    const forbidden = await rob.call('POST', `/change-requests/${cr.id}/merge`, {
+      json: { resolutions: {}, ...shown() },
+    });
+    expect(forbidden.status).toBe(403);
+    expect(audited()[0]).toEqual({
+      target: String(cr.id),
+      reason: 'forbidden',
+      kinds: null,
+      problems: 1,
+    });
+    expect(services.db.audit.newest({}, 1)[0].actorId).toBe('rob');
 
     // the written file's self-check, whatever the merge refuses with is audited the same way
     vi.spyOn(services.wf, 'merge').mockRejectedValue(
-      new HttpError('conflict', REFUSAL, { residue: PROBLEMS, reason: 'self_check_failed' }),
+      new HttpError(
+        'conflict',
+        REFUSAL,
+        { residue: PROBLEMS, reason: 'self_check_failed' },
+        { kinds: ['self_check_failed'] },
+      ),
     );
-    await ana.call('POST', `/change-requests/${cr.id}/merge`, { json: { resolutions: {} } });
+    await ana.call('POST', `/change-requests/${cr.id}/merge`, {
+      json: { resolutions: {}, ...shown() },
+    });
     expect(audited()[0]).toEqual({
       target: String(cr.id),
       reason: 'self_check_failed',
-      problems: 'Sheet1!B1 is missing.; Sheet1!B2 holds 7, not 0.07; A defined name is missing',
-      more: 2,
+      kinds: 'self_check_failed',
+      problems: PROBLEMS.length,
     });
+    // nothing the file says reaches the audit log
+    const log = JSON.stringify(services.db.audit.newest({}, 50));
+    for (const problem of PROBLEMS) expect(log).not.toContain(problem);
+    expect(log).not.toContain('Needs 1 more approval');
   } finally {
     await server.close();
   }

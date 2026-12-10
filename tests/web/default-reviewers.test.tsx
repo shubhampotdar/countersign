@@ -65,11 +65,15 @@ describe("a file's default reviewers", () => {
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
         reviewers: ['elena', 'pavel'],
+        shownReviewers: ['elena'],
       }),
     );
     fireEvent.click(screen.getByRole('button', { name: `Remove ${filePage.users.elena.name}` }));
     await waitFor(() =>
-      expect(calls.filter((c) => c.method === 'PUT')[1]?.body).toEqual({ reviewers: ['pavel'] }),
+      expect(calls.filter((c) => c.method === 'PUT')[1]?.body).toEqual({
+        reviewers: ['pavel'],
+        shownReviewers: ['elena', 'pavel'],
+      }),
     );
     // the button pressed is gone with its chip: focus goes to the card's heading (review of B4)
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Default reviewers'));

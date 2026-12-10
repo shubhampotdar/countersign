@@ -103,6 +103,8 @@ export const ErrorCode = z.enum([
   'rate_limited',
   'internal',
   'unavailable',
+  /** an `Idempotency-Key` used before for a different request */
+  'key_reused',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
@@ -117,6 +119,7 @@ export const ERROR_STATUS = {
   rate_limited: 429,
   internal: 500,
   unavailable: 503,
+  key_reused: 422,
 } as const satisfies Record<ErrorCode, number>;
 
 /**
@@ -146,9 +149,27 @@ export const ConflictReason = z.enum([
   'unchanged',
   /** the webhook is turned off: it sends nothing until it is turned on */
   'webhook_inactive',
+  /** what the request was based on (a list, a revision) changed since it was shown: look again */
+  'changed_since_shown',
+  /** the first request with this `Idempotency-Key` is still running: ask again for its answer */
+  'in_progress',
   'other',
 ]);
 export type ConflictReason = z.infer<typeof ConflictReason>;
+
+/**
+ * `Idempotency-Key`: on a route that stores a version or merges, a key the
+ * client makes for one attempt (16 to 128 characters). The first answer for
+ * a person's key is kept for `IDEMPOTENCY_HOURS`, and asking again with it
+ * gets that answer, so a write whose answer was lost can be asked again
+ * safely (docs/api.md).
+ */
+export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
+export const IDEMPOTENCY_KEY = { min: 16, max: 128 } as const;
+export const IDEMPOTENCY_HOURS = 24;
+
+/** A revision a pinned write names (workspace settings, a webhook): counted up from 1. */
+export const Revision = z.number().int().positive().max(MAX_ID);
 
 /** What was wrong with one field of a request; `path` is dotted, `reviewers.0`. */
 export const FieldIssue = z.object({ path: z.string(), message: z.string() });

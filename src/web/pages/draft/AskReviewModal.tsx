@@ -2,7 +2,7 @@
  * Opening a change request for a draft: a title, why, and who should review it. Reviewers are
  * chosen from the workspace's members whose role lets them review.
  */
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { GitPullRequest } from 'lucide-react';
 import type { FileKind } from '../../../engine/browser';
@@ -16,6 +16,7 @@ import { T } from '../../../shared/glossary';
 import { useAction } from '../../api/hooks';
 import { usePages } from '../../api/usePages';
 import { Modal } from '../../components/Modal';
+import { useKeptText } from '../../components/useKeptText';
 import { ErrorState } from '../../components/states';
 import { Avatar } from '../../components/ui';
 import { useSession } from '../../session';
@@ -39,6 +40,8 @@ const ON_CONFLICT: ConflictPlan<'load-again'> = {
   already_exists: 'load-again',
   unchanged: 'load-again',
   webhook_inactive: 'load-again',
+  changed_since_shown: 'load-again',
+  in_progress: 'load-again',
   other: 'load-again',
 };
 
@@ -57,8 +60,16 @@ export function AskReviewModal({
   const { userId } = useSession();
   const navigate = useNavigate();
   const toast = useToast();
-  const [title, setTitle] = useState(draft.name);
-  const [description, setDescription] = useState('');
+  // kept for this draft until the request opens: a refusal or a reload does not lose them
+  const [title, setTitle] = useKeptText(`ask-review:${draft.id}:title`);
+  // the draft's name to start from, once: a title the person cleared stays cleared
+  const started = useRef(title !== '');
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    setTitle(draft.name);
+  }, [draft.name, setTitle]);
+  const [description, setDescription] = useKeptText(`ask-review:${draft.id}:description`);
   const members = usePages(listMembers, { params: { id: file.workspaceId } });
   const others = (members.items ?? [])
     .filter((m) => REVIEWING_ROLES.has(m.role) && m.user.id !== userId)
@@ -76,6 +87,8 @@ export function AskReviewModal({
         params: { id: draft.id },
         body: { title, description, reviewers },
       });
+      setTitle('');
+      setDescription('');
       toast('ok', `${T.changeRequest} #${cr.number} opened`);
       navigate(`/cr/${cr.id}`);
     }, stale);

@@ -219,9 +219,13 @@ describe('a person removed from the workspace while the engine works for them', 
     await s.wf.merge(ocr.id, {}, 'ana');
     s.wf.review(cr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId);
     const mainBefore = s.wf.file(demoFile).mainVersionId;
+    const shown = {
+      mainVersionId: s.wf.file(s.wf.cr(cr.id).fileId).mainVersionId,
+      draftVersionId: s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId,
+    };
     const { first: merged } = await meanwhile(
       s.engine,
-      () => client.call('POST', `/change-requests/${cr.id}/merge`, { json: {} }),
+      () => client.call('POST', `/change-requests/${cr.id}/merge`, { json: shown }),
       async () => s.db.members.remove(wsId, 'ana'),
     );
     expect(merged.status === 'fulfilled' && merged.value.status).toBe(404);

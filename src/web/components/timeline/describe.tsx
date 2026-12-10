@@ -5,6 +5,7 @@ import type { ActivityEvent, EventData, MergeWriter } from '../../../shared/api/
 import { T } from '../../../shared/glossary';
 import { plural } from '../../format';
 import { mentionsAsText } from '../mentions/MentionText';
+import { failureText } from '../self-check-problems';
 import { statusWords } from '../../pages/change-request/check-status';
 import { Person } from '../ui';
 
@@ -177,7 +178,12 @@ export function describe(event: ActivityEvent, context: EventContext = {}): Reac
         </>
       );
     case 'cr.closed':
-      return <>{who} closed this without merging</>;
+      // closed by the server itself (an upgrade keeping one open request per draft): its reason
+      return !event.actorId && data.note ? (
+        <>{data.note}</>
+      ) : (
+        <>{who} closed this without merging</>
+      );
     case 'cr.reopened':
       return <>{who} reopened this</>;
     case 'cr.thread_resolved':
@@ -217,7 +223,7 @@ export function describe(event: ActivityEvent, context: EventContext = {}): Reac
         <>
           <b style={{ color: 'var(--bad)' }}>Merge refused</b>: the merged file failed its
           self-check, so Main was not changed
-          {data.residue?.length ? <>: {data.residue[0]}</> : null}
+          {data.residue?.length ? <>: {failureText(data.residue, data.wayThrough)}</> : null}
         </>
       );
     case 'file.key_output_added':

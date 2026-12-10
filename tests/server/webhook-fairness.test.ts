@@ -17,6 +17,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 let services: TestServices;
@@ -32,6 +33,8 @@ const sockets = new Set<net.Socket>();
 let listener: net.Server;
 
 const TIMEOUT_MS = 300;
+/** how long a /later receiver takes to answer: inside the time limit */
+const LATER_MS = 150;
 
 function person(id: string, hash: string | null): void {
   services.db.users.insertAccount({
@@ -87,7 +90,7 @@ beforeAll(async () => {
       })
     ).status,
   ).toBe(200);
-  // paths under /hang never answer; the rest answer at once
+  // paths under /hang never answer, under /later answer a moment later; the rest answer at once
   listener = net.createServer((socket) => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
@@ -103,8 +106,11 @@ beforeAll(async () => {
       open.set(who, (open.get(who) ?? 0) + 1);
       most.set(who, Math.max(most.get(who) ?? 0, open.get(who) ?? 0));
       socket.on('close', () => open.set(who, (open.get(who) ?? 1) - 1));
-      if (!path.includes('/hang'))
+      const answer = (): void => {
         socket.end('HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n');
+      };
+      if (path.includes('/later')) setTimeout(answer, LATER_MS);
+      else if (!path.includes('/hang')) answer();
     });
   });
   await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
@@ -156,7 +162,9 @@ describe('a webhook turned off', () => {
     expect(made.status, JSON.stringify(made.json)).toBe(200);
     const id = (made.json as { webhook: Webhook }).webhook.id;
     const waiting = pings(id, 3);
-    const off = await owner.call('PATCH', `/webhooks/${id}`, { json: { active: false } });
+    const off = await owner.call('PATCH', `/webhooks/${id}`, {
+      json: { ...shown.webhook(services, id), active: false },
+    });
     expect(off.status).toBe(200);
     for (const delivery of waiting)
       expect(services.db.deliveries.get(delivery)).toMatchObject({
@@ -176,22 +184,50 @@ describe('a webhook turned off', () => {
 });
 
 describe('a webhook turned off while a delivery is in flight', () => {
-  it('keeps that delivery closed as not sent: the try that ends after does not reopen it', async () => {
+  it('records the try that was cut off as tried once, not retried, and does not reopen it', async () => {
     const id = hook('own', '/own/hang/off');
     const [delivery] = pings(id, 1);
     const sending = sendDue(services.db, settings, services.log);
     await expect.poll(() => arrivals.some((a) => a.path === '/own/hang/off')).toBe(true);
-    expect((await owner.call('PATCH', `/webhooks/${id}`, { json: { active: false } })).status).toBe(
-      200,
-    );
+    expect(
+      (
+        await owner.call('PATCH', `/webhooks/${id}`, {
+          json: { ...shown.webhook(services, id), active: false },
+        })
+      ).status,
+    ).toBe(200);
     await sending;
+    // it was sent: the log says so, and that it is not tried again
     expect(services.db.deliveries.get(delivery)).toMatchObject({
       status: 'failed',
-      error: 'Not sent: the webhook was turned off.',
+      attempts: 1,
+      error: expect.stringMatching(
+        /^.+\. The webhook was turned off while this was being sent, so it is not tried again\.$/,
+      ),
     });
     // on again: nothing waits, so nothing is sent
-    await owner.call('PATCH', `/webhooks/${id}`, { json: { active: true } });
+    await owner.call('PATCH', `/webhooks/${id}`, {
+      json: { ...shown.webhook(services, id), active: true },
+    });
     expect(await sendDue(services.db, settings, services.log)).toBe(0);
+    services.db.webhooks.delete(id);
+  });
+
+  it('records a delivery the receiver took while it was being turned off as delivered', async () => {
+    const id = hook('own', '/own/later/off');
+    const [delivery] = pings(id, 1);
+    const sending = sendDue(services.db, settings, services.log);
+    await expect.poll(() => arrivals.some((a) => a.path === '/own/later/off')).toBe(true);
+    await owner.call('PATCH', `/webhooks/${id}`, {
+      json: { ...shown.webhook(services, id), active: false },
+    });
+    await sending;
+    expect(services.db.deliveries.get(delivery)).toMatchObject({
+      status: 'delivered',
+      attempts: 1,
+      responseStatus: 204,
+      error: null,
+    });
     services.db.webhooks.delete(id);
   });
 });
@@ -205,14 +241,20 @@ describe('a PATCH to a webhook', () => {
     expect(held?.consecutiveFailures).toBe(1);
     expect(Date.parse(held?.heldUntil ?? '')).toBeGreaterThan(Date.now());
     // already on: nothing changes
-    await owner.call('PATCH', `/webhooks/${id}`, { json: { active: true } });
+    await owner.call('PATCH', `/webhooks/${id}`, {
+      json: { ...shown.webhook(services, id), active: true },
+    });
     expect(services.db.webhooks.get(id)).toMatchObject({
       consecutiveFailures: 1,
       heldUntil: held?.heldUntil,
     });
     // off, then on: the failures start again, the hold-back runs out when it would have
-    await owner.call('PATCH', `/webhooks/${id}`, { json: { active: false } });
-    await owner.call('PATCH', `/webhooks/${id}`, { json: { active: true } });
+    await owner.call('PATCH', `/webhooks/${id}`, {
+      json: { ...shown.webhook(services, id), active: false },
+    });
+    await owner.call('PATCH', `/webhooks/${id}`, {
+      json: { ...shown.webhook(services, id), active: true },
+    });
     expect(services.db.webhooks.get(id)).toMatchObject({
       consecutiveFailures: 0,
       heldUntil: held?.heldUntil,

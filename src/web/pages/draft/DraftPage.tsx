@@ -9,7 +9,9 @@ import { closeDraft, getDraft, listDraftVersions } from '../../../shared/api/dra
 import { T } from '../../../shared/glossary';
 import { can } from '../../access';
 import { call } from '../../api/call';
+import { conflictReason } from '../../api/client';
 import { RoleNote } from '../../components/RoleNote';
+import { takeLostFocus } from '../../components/focus-landing';
 import { downloadUrl } from '../../api/call';
 import { useAction, useApi } from '../../api/hooks';
 import { useRest } from '../../api/useRest';
@@ -56,11 +58,21 @@ export function DraftPage(): ReactElement {
   const hasChanges = draft.headVersionId !== draft.baseVersionId;
   const openCr = data.cr?.status === 'open' ? data.cr : null;
   const discard = async (): Promise<void> => {
-    await discardAction.run(async () => {
-      await call(closeDraft, { params: { id: draft.id } });
-      toast('ok', 'Draft discarded');
-      navigate(`/f/${file.id}`);
-    });
+    await discardAction.run(
+      async () => {
+        await call(closeDraft, { params: { id: draft.id } });
+        toast('ok', 'Draft discarded');
+        navigate(`/f/${file.id}`);
+      },
+      (refused) => {
+        // merged or closed meanwhile: the server's words, and the draft as it is now
+        if (conflictReason(refused) !== 'draft_not_active') return false;
+        toast('error', refused.message);
+        setDiscarding(false);
+        reload();
+        return true;
+      },
+    );
   };
   return (
     // the people this page's data names, for every name shown on it
@@ -118,6 +130,18 @@ export function DraftPage(): ReactElement {
         </div>
 
         {active ? <RoleNote access={data.access} relevant={['contribute']} /> : null}
+        {active ? null : (
+          // where focus lands when the draft closed under the person's hands (an upload refused)
+          <div
+            className="banner info mb"
+            data-testid="draft-not-active"
+            tabIndex={-1}
+            ref={takeLostFocus}
+          >
+            <Info size={16} />
+            <div>This draft is {draft.status}: nothing more can be added to it.</div>
+          </div>
+        )}
         {data.cr && data.cr.status !== 'open' ? <ClosedRequestBanner cr={data.cr} /> : null}
         {active && data.mainMoved ? (
           <div className="banner warn mb">

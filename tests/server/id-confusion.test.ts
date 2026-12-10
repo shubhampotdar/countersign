@@ -16,6 +16,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  shown,
 } from './harness';
 
 const EXAMPLE = path.resolve('examples/Harbor Way Model - as sent.xlsx');
@@ -128,13 +129,17 @@ function alike([member, nobody]: [Reply, Reply]): void {
 describe('a person who is not a member', () => {
   it('as a reviewer, gets the same answer whether or not the account exists', async () => {
     alike(
-      await people('PUT', `/change-requests/${cr.id}/reviewers`, (id) => ({ reviewers: [id] })),
+      await people('PUT', `/change-requests/${cr.id}/reviewers`, (id) => ({
+        ...shown.reviewers(services, cr.id),
+        reviewers: [id],
+      })),
     );
   });
 
   it('as the impact approver, too', async () => {
     alike(
       await people('PATCH', `/workspaces/${file.workspaceId}/settings`, (id) => ({
+        ...shown.settings(services, file.workspaceId),
         impactApprover: id,
         impactBps: 50,
       })),
