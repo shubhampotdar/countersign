@@ -5,12 +5,14 @@
  * to the key outputs, since the impact rule is judged on that.
  */
 import type { OutputImpact, Resolutions } from '../../engine';
+import { modelRef } from '../work/model-ref';
 import type { ImpactRule } from '../../shared/api/change-requests';
 import type { Impact } from '../../shared/api/records';
 import type { MergeRow } from '../db/tables/merges';
-import type { ReviewRow } from '../db/tables/reviews';
 import { plural, sentence } from '../text';
+import { approvalsOf, approvedBy } from './approvals';
 import { expectedChecks, latestChecks } from './checks';
+import { explainNotRun, staleBlocker, staleCells, staleReason, staleSummary } from './stale-cells';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact } from './key-outputs';
 import { computeMerge, mergeChecks } from './merge-plan';
@@ -22,14 +24,6 @@ export interface MergeBlockers {
   required: number;
 }
 
-/** The latest review of each user, dismissed ones included (callers check `dismissed`). */
-export function reviewState(core: WorkflowCore, crId: number): Map<string, ReviewRow> {
-  const reviews = core.db.reviews.ofChangeRequest(crId);
-  const latest = new Map<string, ReviewRow>();
-  for (const review of reviews) latest.set(review.userId, review);
-  return latest;
-}
-
 /** Approvals, requested changes and checks. The impact rule is added by `allBlockers`. */
 export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
   const { records } = core;
@@ -39,16 +33,18 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
   const blockers: string[] = [];
   if (cr.status !== 'open')
     blockers.push(cr.status === 'merged' ? 'Already merged.' : 'This change request is closed.');
-  const latest = [...reviewState(core, crId).values()];
-  const approvals = latest.filter(
-    (r) => r.state === 'approved' && !r.dismissed && r.userId !== cr.authorId,
-  ).length;
+  const latest = [...approvalsOf(core, crId).values()];
+  const approvals = latest.filter((a) => a.counts).length;
   const missing = workspace.requiredApprovals - approvals;
   if (missing > 0)
     blockers.push(
-      `Needs ${plural(missing, 'more approval')} (the author cannot approve their own request).`,
+      missing === 1
+        ? 'Needs 1 more approval from someone who did not write this change.'
+        : `Needs ${missing} more approvals from people who did not write this change.`,
     );
-  const changesRequested = latest.filter((r) => r.state === 'changes_requested' && !r.dismissed);
+  const changesRequested = latest
+    .map((a) => a.review)
+    .filter((r) => r.state === 'changes_requested' && !r.dismissed);
   if (changesRequested.length)
     blockers.push(
       `${changesRequested.map((r) => records.user(r.userId).name).join(', ')} requested changes.`,
@@ -65,8 +61,16 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
       blockers.push(
         `${plural(failed.length, 'check')} failed: ${failed.map((c) => c.name).join(', ')}.`,
       );
-    // a check that did not run has not passed; an owner who accepts that turns the rule off
-    for (const check of checks.filter((c) => c.status === 'not-run'))
+    // a check that did not run has not passed. When formulas the app could not recalculate are
+    // why, one blocker says so and what fixes it: a copy saved by Excel, not turning the rule off
+    const stale = staleCells(
+      records.version(draft.baseVersionId),
+      records.version(draft.headVersionId),
+    );
+    const notRun = checks.filter((c) => c.status === 'not-run');
+    const forStale = stale ? notRun.filter((c) => c.summary === staleSummary(stale)) : [];
+    if (stale && forStale.length) blockers.push(staleBlocker(stale, forStale.length));
+    for (const check of notRun.filter((c) => !forStale.includes(c)))
       blockers.push(`The check “${check.name}” did not run. ${sentence(check.summary)}`.trimEnd());
   }
   const expected = expectedChecks(core, crId);
@@ -97,8 +101,8 @@ export async function crImpact(
     if (recorded?.impact) return backfillDrivers(core, recorded, JSON.parse(recorded.impact));
   }
   const plan = await computeMerge(core, crId, resolutions);
-  const base = { blob: plan.base.blob };
-  const head = { blob: plan.head.blob };
+  const base = { blob: modelRef(plan.base) };
+  const head = { blob: modelRef(plan.head) };
   if (!plan.key) {
     return {
       mode: 'merge',
@@ -113,7 +117,7 @@ export async function crImpact(
     const rows = await outputImpact(
       core,
       file.id,
-      { blob: plan.main.blob },
+      { blob: modelRef(plan.main) },
       { merge: plan.key },
       { before: base, after: head },
     );
@@ -150,7 +154,7 @@ async function backfillDrivers(
   const { records } = core;
   const cr = records.cr(recorded.crId);
   const draft = records.draft(cr.draftId);
-  const at = (versionId: number) => ({ blob: records.version(versionId).blob });
+  const at = (versionId: number) => ({ blob: modelRef(records.version(versionId)) });
   const fresh = await outputImpact(
     core,
     cr.fileId,
@@ -193,7 +197,12 @@ export async function impactRule(
     const plan = await computeMerge(core, crId, resolutions);
     if (plan.key)
       rows.push(
-        ...(await outputImpact(core, cr.fileId, { blob: plan.main.blob }, { merge: plan.key })),
+        ...(await outputImpact(
+          core,
+          cr.fileId,
+          { blob: modelRef(plan.main) },
+          { merge: plan.key },
+        )),
       );
   }
   const largest = new Map<number, { row: OutputImpact; bps: number }>();
@@ -203,8 +212,7 @@ export async function impactRule(
     if (!previous || Math.abs(row.bps) > Math.abs(previous.bps))
       largest.set(row.id, { row, bps: row.bps });
   }
-  const latest = reviewState(core, crId).get(approver.id);
-  const satisfied = !!latest && latest.state === 'approved' && !latest.dismissed;
+  const satisfied = approvedBy(core, crId, approver.id);
   return {
     bps: limit,
     approver: approver.id,
@@ -233,15 +241,31 @@ export async function allBlockers(
   const blockers = [...base.blockers];
   // the checks on the file the merge would write, where checks are required
   const workspace = core.records.workspace(core.records.cr(crId).workspaceId);
-  if (isOpen && workspace.requireChecks)
-    for (const check of await mergeChecks(core, crId, resolutions)) {
+  if (isOpen && workspace.requireChecks) {
+    const cr = core.records.cr(crId);
+    const draft = core.records.draft(cr.draftId);
+    const stale = staleCells(
+      core.records.version(draft.baseVersionId),
+      core.records.version(draft.headVersionId),
+    );
+    const merged = await mergeChecks(core, crId, resolutions);
+    // the same cells stop the checks on the merged file: said once, above, when it is
+    const forStale = merged.filter(
+      (c) => c.status === 'not-run' && explainNotRun(c, stale) !== c.summary,
+    );
+    if (stale && forStale.length) {
+      if (!blockers.some((b) => b.endsWith(staleReason(stale))))
+        blockers.push(staleBlocker(stale, forStale.length));
+    }
+    for (const check of merged) {
       if (check.status === 'failed')
         blockers.push(`The check “${check.name}” failed when merged: ${sentence(check.summary)}`);
-      if (check.status === 'not-run')
+      if (check.status === 'not-run' && !forStale.includes(check))
         blockers.push(
           `The check “${check.name}” did not run when merged. ${sentence(check.summary)}`.trimEnd(),
         );
     }
+  }
   if (rule && rule.triggered.length && !rule.satisfied) {
     const moves = rule.triggered.map((t) => `${t.label} ${t.deltaText}`).join(', ');
     blockers.push(

@@ -199,9 +199,12 @@ Rules worth knowing:
   file's kind, the bytes must start like a zip archive (which rules out old binary Office files and
   password-protected files), and the engine must be able to parse them. The upload limit is 100 MB
   unless `COUNTERSIGN_MAX_UPLOAD_MB` sets another.
-- **An approval is of bytes, not of a request.** Each review stores the SHA-256 of the head version it
-  saw. With _dismiss stale approvals_ on (the default), a new version dismisses earlier approvals.
-- **The author cannot approve their own request**, and the impact rule names one approver for large
+- **An approval is of bytes, not of a request.** Each review names the version it was given to and
+  stores its SHA-256. Whether it counts is worked out from the versions when asked
+  ([`approvals.ts`](../src/server/workflow/approvals.ts)): it counts for the newest version only if
+  it names it, or if _dismiss stale approvals_ is off and every version since is the author's.
+- **Nobody approves their own work**: the author cannot review their own request, and an approval
+  by anyone who added a version to the draft is shown but does not count, and the impact rule names one approver for large
   moves in a percentage key output (for example, more than 50 bps in levered IRR needs the managing
   partner).
 - **A merge proves itself before Main moves.** The written file is parsed again and compared with both
@@ -210,6 +213,8 @@ Rules worth knowing:
   [how the diff works](how-the-diff-works.md) for what is compared.
 
 ## The API
+
+How to use it from a script, with a worked example, is in [the API guide](api.md).
 
 **One contract.** [`src/shared/api/`](../src/shared/api) holds a zod schema for every endpoint: its
 method and path, its parameters, query, body, uploaded files and response. Its
@@ -389,7 +394,11 @@ thread ([`inline.ts`](../src/server/work/inline.ts)), through the same structure
 content hash (`COUNTERSIGN_MODEL_CACHE_MB`), so a change request page that needs the same three
 models several times parses each once. The request thread keeps finished results by task and
 arguments (`COUNTERSIGN_CACHE_MB`), so a second visit asks no worker at all. Every key names its
-inputs by hash, so an entry is never stale; the budgets only bound memory, least recently used going
+inputs by hash, so an entry is never stale. A stored version is named by its hash and, when the app
+wrote it without recalculating some formulas, the list of those cells kept with the version
+([`model-ref.ts`](../src/server/work/model-ref.ts)). The worker marks them on the model it loads, so
+every diff, check, merge, page and evidence pack made from that version knows which values may be out
+of date, and two versions with the same bytes but different lists never share an entry; the budgets only bound memory, least recently used going
 first. On start the server prepares every open change request in the background.
 
 **Lists are paged by key.** Each list that grows with use (a person's workspaces, a workspace's
@@ -444,7 +453,8 @@ Other systems report checks too (D20): `POST /change-requests/:id/checks`, with 
 editor or owner, names a check and its result for the head version; a later report of the same name
 replaces it, and one for an older version is kept but no longer counts. **At merge time** the
 merged file is read back from the bytes written and compared with Main: "Nothing is lost in
-writing" runs on that pair. Its result, what the writer could not keep (`lost`) and the formulas
+writing" runs on that pair. Its result, what the merged file does not hold (`lost`: parts a rebuild
+dropped, and draft changes the merge could not carry, with either writer) and the formulas
 written with their old values (`notRecalculated`) are kept in the merge record and the evidence
 pack, and where checks are required a failure blocks the merge.
 
@@ -496,18 +506,26 @@ src/engine/        file engines: parse, diff, merge, write, recalculate, checks 
   common/          alignment and helpers both engines use
   checks/          check definitions
 src/server/        Express server: serve.ts runs it, app.ts builds it, config.ts reads settings,
-                   cli.ts has the operator commands
+                   cli.ts has the operator commands, backup.ts backs up and restores,
+                   evidence.ts builds and signs evidence packs
   api/             the route table, one module per record type
+  http/            what every request passes through: security headers, the host check, no-store,
+                   and the health probes
   auth/            who is asking: passwords, sessions, API tokens, invitations, limits, the cross-site check
   workflow/        the rules: drafts, change requests, reviews, merge, history
+  work/            engine work: the worker pool, the tasks it runs, and how they name files
   db/              the database: connection, migrations, one module per table
   blobs/           where file contents live
+  notify/, mail/   notifications, and the outbox that emails them
+  webhooks/        webhook deliveries: queue, signing, sending
   demo/            the demo's routes: becoming a sample person, sample files and sample edits
 src/web/           React app (pages, components)
 src/shared/        the API contract (api/) and names both sides display
-src/cli/bin.ts     the countersign command (npm run countersign -- <command>)
-tests/             unit and integration tests (Vitest), one folder per area: engine/, server/, web/
-scripts/           seed data, start and demo, the browser test suite, developer tools
+src/cli/           the countersign command: the file commands (diff, merge, stamp, verify-evidence)
+                   need no server; bin.ts adds the operator commands, loading the server only for them
+tests/             unit and integration tests (Vitest), one folder per area: engine/, server/, web/, cli/
+scripts/           seed data, start, demo and build, the browser test suite, developer tools
 examples/          sample files to upload in the demo (see development.md)
 deploy/vercel/     build and entry point of the hosted demo
+Dockerfile         the container image; docker-compose.yml runs it with a volume for the data
 ```

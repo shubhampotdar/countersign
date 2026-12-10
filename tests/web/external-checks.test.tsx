@@ -11,6 +11,7 @@ import type { ActivityEvent } from '../../src/shared/api/records';
 import { describe as describeEvent } from '../../src/web/components/timeline/describe';
 import type { CheckRun, ChangeRequestPageData } from '../../src/shared/api/change-requests';
 import { ChecksCard } from '../../src/web/pages/change-request/ChecksCard';
+import { ChecksCondition } from '../../src/web/pages/change-request/merge-box/conditions';
 import { OpenMergeBox } from '../../src/web/pages/change-request/merge-box/OpenMergeBox';
 import { RulesCard } from '../../src/web/pages/workspace/RulesCard';
 import { KnownPeople } from '../../src/web/people';
@@ -33,6 +34,7 @@ const REPORTED: CheckRun = {
   source: 'reported',
   detailsUrl: 'https://ci.example.com/runs/412',
   reportedBy: 'ci-bot',
+  counts: true,
 };
 const CI_BOT = {
   id: 'ci-bot',
@@ -64,6 +66,78 @@ describe('a reported check', () => {
     const link = within(row).getByRole('link', { name: /Details/ });
     expect(link.getAttribute('href')).toBe(REPORTED.detailsUrl);
     expect(link.getAttribute('rel')).toContain('noopener');
+  });
+});
+
+/** Every row named Reconciliation, in the order shown. */
+function rowsOf(): HTMLElement[] {
+  return screen
+    .getAllByText('Reconciliation')
+    .map((name) => name.closest('.check-row') as HTMLElement);
+}
+
+describe('a reported check that does not count (server review)', () => {
+  const COUNTED = { ...REPORTED, id: 91, status: 'failed' as const };
+  const PASSED_BY_AUTHOR: CheckRun = {
+    ...REPORTED,
+    id: 92,
+    status: 'passed',
+    summary: 'Ties out.',
+    reportedBy: CR_5.cr.authorId,
+    counts: false,
+  };
+
+  it('says so, and why, beside the report that counts, and never reads as a pass', () => {
+    fakeApi({ '/bootstrap': bootstrap });
+    inShell(
+      <ChecksCard
+        data={{ ...CR_5, checks: [COUNTED, PASSED_BY_AUTHOR] }}
+        reload={() => undefined}
+      />,
+    );
+    const [counted, notCounted] = rowsOf();
+    expect(counted.textContent).not.toContain('does not count');
+    expect(notCounted.textContent).toContain('Does not count');
+    expect(notCounted.textContent).toContain('Reported by the author of this change request');
+    expect(within(notCounted).queryByRole('img', { name: 'Passed' })).toBeNull();
+    expect(within(notCounted).getByRole('img', { name: 'Does not count' })).toBeTruthy();
+    const card = screen.getByTestId('checks-card');
+    expect(card.textContent).toContain('1 failing');
+  });
+
+  it('names the account the check is set to when someone else reported it', () => {
+    fakeApi({ '/bootstrap': bootstrap });
+    const fromSomeoneElse = { ...PASSED_BY_AUTHOR, reportedBy: 'priya' };
+    const workspace = {
+      ...CR_5.workspace,
+      requiredChecks: ['Reconciliation'],
+      requiredCheckReporters: { Reconciliation: 'ci-bot' },
+    };
+    inShell(
+      <ChecksCard
+        data={{ ...CR_5, workspace, checks: [fromSomeoneElse] }}
+        reload={() => undefined}
+      />,
+    );
+    const [row] = rowsOf();
+    expect(row.textContent).toContain('Not from Close robot, the account this check is set to');
+    // the only report does not count, so nothing is passing
+    expect(screen.getByTestId('checks-card').textContent).not.toContain('all passing');
+  });
+});
+
+describe('the merge box’s checks condition', () => {
+  it('passes only on reports that count', () => {
+    fakeApi({ '/bootstrap': bootstrap });
+    const byAuthor: CheckRun = {
+      ...REPORTED,
+      status: 'passed',
+      reportedBy: CR_5.cr.authorId,
+      counts: false,
+    };
+    inShell(<ChecksCondition data={{ ...CR_5, checks: [byAuthor] }} />);
+    expect(document.body.textContent).not.toContain('All checks passed');
+    expect(document.body.textContent).toContain('No checks have run');
   });
 });
 

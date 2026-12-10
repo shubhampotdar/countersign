@@ -14,6 +14,7 @@ import {
   type WriteOutcome,
 } from '../../../engine';
 import type { Interactions, MergeTimeCheck } from '../../../shared/api/change-requests';
+import { blobOf } from '../model-ref';
 import { errorInfo } from '../../log';
 import type { ErrorInfo } from '../protocol';
 import { asWorkbook, type MergeKey, mergeId, type WorkContext } from './context';
@@ -45,9 +46,9 @@ async function written(ctx: WorkContext, key: MergeKey): Promise<WriteOutcome> {
     async () => {
       const result = await ctx.models.merged(key);
       const [base, main, branch] = await Promise.all([
-        ctx.blobs.get(key.base),
-        ctx.blobs.get(key.main),
-        ctx.blobs.get(key.head),
+        ctx.blobs.get(blobOf(key.base)),
+        ctx.blobs.get(blobOf(key.main)),
+        ctx.blobs.get(blobOf(key.head)),
       ]);
       return result.write({ base, main, branch }, { limits: ctx.limits });
     },

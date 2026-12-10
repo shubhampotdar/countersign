@@ -1,16 +1,19 @@
 /**
  * "This copy was downloaded from Main version 3 on 14 Nov": recognise a copy
- * that went out and came back, and turn it into a draft against exactly that version.
+ * that went out and came back, and turn it into a draft against exactly that version. A copy from
+ * a draft still open goes back into it, but only its author and the workspace's owners may add to
+ * someone else's draft: anyone else starts their own from that draft's starting point.
  */
 import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileInput, Fingerprint, GitBranch, Search, Upload } from 'lucide-react';
 import type { FileKind } from '../../engine/browser';
+import { getDraft } from '../../shared/api/drafts';
 import { draftFromCopy, placeCopy, type PlacedCopy } from '../../shared/api/files';
 import { call } from '../api/call';
 import { T } from '../../shared/glossary';
 import { conflictReason, type ApiError } from '../api/client';
-import { useAction } from '../api/hooks';
+import { useAction, useApi } from '../api/hooks';
 import { StampState } from './StampState';
 import { absTime } from '../format';
 import { useToast } from '../toast';
@@ -23,7 +26,10 @@ interface Examined {
   placed: PlacedCopy;
 }
 
-function openButtonText({ placed }: Examined): string {
+const START_OWN = 'Start your own draft with this file';
+
+function openButtonText({ placed }: Examined, ownDraft: boolean): string {
+  if (ownDraft) return START_OWN;
   if (placed.suggestion === 'add-to-draft' && placed.draft) {
     return `Add as a new version of “${placed.draft.name}”`;
   }
@@ -34,10 +40,16 @@ function openButtonText({ placed }: Examined): string {
 export function PlaceCopyModal({
   fileId,
   kind,
+  userId,
+  mayChangeOthersDrafts,
   onClose,
 }: {
   fileId: number;
   kind: FileKind;
+  /** who is returning the copy: a draft of theirs takes it back */
+  userId: string;
+  /** an owner here, who may add to anyone's draft */
+  mayChangeOthersDrafts: boolean;
   onClose: () => void;
 }): ReactElement {
   const navigate = useNavigate();
@@ -47,10 +59,22 @@ export function PlaceCopyModal({
   const { busy, failure, run } = useAction({ inDialog: true });
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
+  // the server refused to add to the draft the copy came from
+  const [refused, setRefused] = useState(false);
+  // whose the draft the copy came from is, when that decides whether it can go back into it
+  const intoDraft = examined?.placed.suggestion === 'add-to-draft' ? examined.placed.draft : null;
+  const source = useApi(
+    getDraft,
+    intoDraft && !mayChangeOthersDrafts ? { params: { id: String(intoDraft.id) } } : null,
+  );
+  const someoneElses = source.data !== null && source.data.draft.createdBy !== userId;
+  const ownDraft = intoDraft !== null && (refused || someoneElses);
+  const deciding = intoDraft !== null && !mayChangeOthersDrafts && !source.data && !source.error;
 
   const examine = async (file: File): Promise<void> => {
     setReading(file);
     setExamined(null);
+    setRefused(false);
     const form = new FormData();
     form.append('file', file);
     const read = await run(async () => {
@@ -63,12 +87,17 @@ export function PlaceCopyModal({
 
   const openAsDraft = async (): Promise<void> => {
     if (!examined) return;
+    // their own draft starts where the other draft started
+    const versionId =
+      ownDraft && examined.placed.draft
+        ? examined.placed.draft.baseVersionId
+        : examined.placed.version.id;
     await run(async () => {
       const opened = await call(draftFromCopy, {
         params: { id: fileId },
         body: {
           token: examined.placed.token,
-          versionId: examined.placed.version.id,
+          versionId,
           name,
           message,
           originalName: examined.file.name,
@@ -81,6 +110,8 @@ export function PlaceCopyModal({
   // the hold on a read copy works once, for an hour: past that, the server's words say so and the
   // copy is chosen and read again
   const tokenSpent = (error: ApiError): boolean => {
+    // someone else's draft: the server's words stay shown, with their own draft offered
+    if (error.status === FORBIDDEN && intoDraft) setRefused(true);
     if (conflictReason(error) === 'copy_expired') {
       setExamined(null);
       setReading(null);
@@ -105,11 +136,11 @@ export function PlaceCopyModal({
             <button
               type="button"
               className="btn primary"
-              disabled={busy}
+              disabled={busy || deciding}
               onClick={() => void openAsDraft()}
               data-testid="place-open"
             >
-              <GitBranch size={15} /> {openButtonText(examined)}
+              <GitBranch size={15} /> {openButtonText(examined, ownDraft)}
             </button>
           </>
         ) : undefined
@@ -123,6 +154,7 @@ export function PlaceCopyModal({
           onName={setName}
           message={message}
           onMessage={setMessage}
+          ownDraft={ownDraft}
         />
       ) : (
         <ChooseCopy kind={kind} busy={busy} reading={reading} onFile={examine} />
@@ -174,6 +206,7 @@ function PlacedResult({
   onName,
   message,
   onMessage,
+  ownDraft,
 }: {
   placed: PlacedCopy;
   kind: FileKind;
@@ -181,9 +214,11 @@ function PlacedResult({
   onName: (name: string) => void;
   message: string;
   onMessage: (message: string) => void;
+  /** it came from someone else's draft, so it starts a draft of its own */
+  ownDraft: boolean;
 }): ReactElement {
   const version = placed.version;
-  const asksForName = !placed.unchanged && placed.suggestion !== 'add-to-draft';
+  const asksForName = !placed.unchanged && (ownDraft || placed.suggestion !== 'add-to-draft');
   return (
     <div className="col" style={{ gap: 12 }} data-testid="place-result">
       {placed.how === 'stamp' ? (
@@ -232,6 +267,13 @@ function PlacedResult({
           </label>
         </>
       ) : null}
+      {ownDraft && placed.draft ? (
+        <div className="small muted">
+          <FileInput size={13} /> It came from “{placed.draft.name}”, someone else’s draft, which
+          only they and the workspace’s owners can add to. Your own draft starts from where that
+          draft started.
+        </div>
+      ) : null}
       {placed.suggestion === 'new-draft-from-base' ? (
         <div className="small muted">
           <FileInput size={13} /> It came from a draft that is no longer active, so the new draft
@@ -261,6 +303,7 @@ function StampedOrigin({ placed }: { placed: PlacedCopy }): ReactElement {
 }
 
 const PERCENT = 100;
+const FORBIDDEN = 403;
 
 function GuessedOrigin({ placed, kind }: { placed: PlacedCopy; kind: FileKind }): ReactElement {
   const matched = Math.round((placed.similarity ?? 0) * PERCENT);

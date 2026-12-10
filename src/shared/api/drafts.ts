@@ -3,7 +3,7 @@
  * browser), closing a draft, and opening a change request from it.
  */
 import { z } from 'zod';
-import { Id, IdParam, NextCursor, Ok, page, PageQuery, UserId } from './common';
+import { Id, IdParam, NextCursor, Ok, PageQuery, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess } from './members';
 import { CellAddress, DiffCounts, ParagraphIndex, RowNumber, SheetName } from './engine';
@@ -12,6 +12,7 @@ import {
   DraftRecord,
   FileRecord,
   Impact,
+  peoplePage,
   UsersById,
   VersionView,
   WorkspaceRecord,
@@ -96,7 +97,7 @@ export const listDraftVersions = endpoint({
   access: 'user',
   params: DraftParams,
   query: PageQuery,
-  response: page(VersionView),
+  response: peoplePage(VersionView),
 });
 
 /**

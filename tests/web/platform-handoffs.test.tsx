@@ -5,6 +5,7 @@
  * qualify, and the links the server builds open the pages that read them.
  */
 import { render, screen, waitFor } from '@testing-library/react';
+import { KnownPeople } from '../../src/web/people';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { DocDiff, DocModel, WorkbookDiff, WorkbookModel } from '../../src/engine/browser';
@@ -37,10 +38,12 @@ describe('checks that did not run', () => {
     render(
       <MemoryRouter>
         <SessionProvider userId="priya" account={null}>
-          <RequestsTab
-            requests={[openRequestWith({ total: 3, failed: 0, notRun: 1 })]}
-            totals={{ openRequests: 1, mergedRequests: 0, closedRequests: 0 }}
-          />
+          <KnownPeople users={bootstrap.users}>
+            <RequestsTab
+              requests={[openRequestWith({ total: 3, failed: 0, notRun: 1 })]}
+              totals={{ openRequests: 1, mergedRequests: 0, closedRequests: 0 }}
+            />
+          </KnownPeople>
         </SessionProvider>
       </MemoryRouter>,
     );

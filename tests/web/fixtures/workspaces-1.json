@@ -14,7 +14,8 @@
     "impactApprover": "sarah",
     "createdAt": "2026-11-12T17:05:00.000Z",
     "onlyOwnersMerge": false,
-    "requiredChecks": []
+    "requiredChecks": [],
+    "requiredCheckReporters": {}
   },
   "files": [
     {
@@ -36,14 +37,14 @@
         "changeRequestId": 8,
         "source": "merge",
         "tag": null,
-        "size": 15162,
+        "size": 15003,
         "originalName": null,
         "writeMode": "copy",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "55fcc3e2cc74435bc8c78388130739212798c59b6705ed7447923bb29af30281"
+        "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b"
       },
       "openRequests": 2,
       "activeDrafts": 2

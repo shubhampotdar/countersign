@@ -56,10 +56,10 @@ async function replaced(kind: 'xlsx' | 'docx') {
   const main = await side('Main wording of the second part.');
   const branch = await side('Branch wording, quite different.');
   const mcr = await s.wf.openChangeRequest(main.id, 'main', '', ['vp'], 'ana');
-  s.wf.review(mcr.id, 'approved', '', 'vp');
+  s.wf.review(mcr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(mcr.id).draftId).headVersionId);
   await s.wf.merge(mcr.id, {}, 'ana');
   const cr = await s.wf.openChangeRequest(branch.id, 'branch', '', ['vp'], 'ana');
-  s.wf.review(cr.id, 'approved', '', 'vp');
+  s.wf.review(cr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId);
   const [conflict] = (await s.wf.computeMerge(cr.id)).conflicts;
   return { file, cr, conflict };
 }

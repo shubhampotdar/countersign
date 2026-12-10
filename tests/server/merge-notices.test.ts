@@ -54,7 +54,7 @@ it('records each notice of a merge once', async () => {
     const edited = await applyEdits(head, [{ kind: 'set', sheet: 'Sheet1', addr, input }]);
     await wf.addDraftVersion(draft.id, edited, title, 'ana', 'upload', 'Model.xlsx');
     const cr = await wf.openChangeRequest(draft.id, title, '', ['vp'], 'ana');
-    await wf.review(cr.id, 'approved', '', 'vp');
+    await wf.review(cr.id, 'approved', '', 'vp', wf.draft(wf.cr(cr.id).draftId).headVersionId);
     return cr;
   }
   const first = await approved('Rent', 'B1', '110');
@@ -105,7 +105,7 @@ it('refuses a merge whose written file fails its self-check, saying so in its re
     const draft = wf.startDraft(file.id, addr, 'ana');
     await wf.editDraft(draft.id, [{ kind: 'set', sheet: 'Sheet1', addr, input }], addr, 'ana');
     const cr = await wf.openChangeRequest(draft.id, addr, '', ['vp'], 'ana');
-    await wf.review(cr.id, 'approved', '', 'vp');
+    await wf.review(cr.id, 'approved', '', 'vp', wf.draft(wf.cr(cr.id).draftId).headVersionId);
     crs.push(cr);
   }
   await wf.merge(crs[0].id, {}, 'vp');

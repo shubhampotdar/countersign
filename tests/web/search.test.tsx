@@ -3,8 +3,9 @@
  * Finding change requests across every workspace you are in: words in the title, a status, and
  * "mine" (opened by you, or asked of you), all kept in the address so a search can be shared.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/web/App';
 import { fakeApi, type FakeCall } from './fake-api';
@@ -14,8 +15,32 @@ import { ADA, INSTANCE } from './instances';
 
 const FOUND = { ...workspace.requests[0], workspace: { id: 1, name: 'Harbor Way' } };
 
-function openAt(path: string): FakeCall[] {
-  const page = { items: [FOUND], nextCursor: null };
+/** where the app is now, and a way to go somewhere else as a link or Back would */
+const app = { address: '', goTo: (_path: string): void => undefined };
+function Address(): null {
+  const { search } = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    app.address = search;
+    app.goTo = (path) => void navigate(path);
+  }, [search, navigate]);
+  return null;
+}
+
+/**
+ * Keys as a browser sends them: each letter is added to what the box shows at that moment, with
+ * no wait for the page to finish the last one (Testing Library's own typing waits for each).
+ */
+function typeWithNoPause(box: HTMLInputElement, text: string): void {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  for (const letter of text) {
+    setValue?.call(box, box.value + letter);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+function openAt(path: string, answers: Record<string, unknown> = {}): FakeCall[] {
+  const page = { items: [FOUND], nextCursor: null, users: workspace.users };
   const api = fakeApi({
     '/instance': INSTANCE,
     '/me': ADA,
@@ -25,10 +50,12 @@ function openAt(path: string): FakeCall[] {
     '/change-requests?q=lease': page,
     '/change-requests?q=lease&status=merged': page,
     [`/change-requests?q=lease&status=merged&reviewer=${ADA.id}`]: page,
+    ...answers,
   });
   render(
     <MemoryRouter initialEntries={[path]}>
       <App />
+      <Address />
     </MemoryRouter>,
   );
   return api.calls;
@@ -54,5 +81,42 @@ describe('finding change requests', () => {
         `/change-requests?q=lease&status=merged&reviewer=${ADA.id}`,
       ),
     );
+  });
+
+  it('keeps every letter typed with no pause, and the address follows the box', async () => {
+    openAt('/search');
+    const box = (await screen.findByLabelText('Words in the title')) as HTMLInputElement;
+    typeWithNoPause(box, 'rent');
+    expect(box.value).toBe('rent');
+    await waitFor(() => expect(new URLSearchParams(app.address).get('q')).toBe('rent'));
+  });
+
+  it('takes words from the address when it changes from elsewhere', async () => {
+    openAt('/search?q=lease');
+    const box = (await screen.findByLabelText('Words in the title')) as HTMLInputElement;
+    expect(box.value).toBe('lease');
+    act(() => app.goTo('/search'));
+    await waitFor(() => expect(box.value).toBe(''));
+  });
+
+  it('shows the answer to the newest words, though an older answer comes after it', async () => {
+    const OLDER = { ...FOUND, id: 99, title: 'Answer to the older words' };
+    const calls = openAt('/search', {
+      '/change-requests?q=le': () =>
+        new Promise((resolve) => {
+          setTimeout(() => resolve({ items: [OLDER], nextCursor: null, users: {} }), 50);
+        }),
+    });
+    const box = await screen.findByLabelText('Words in the title');
+    fireEvent.change(box, { target: { value: 'le' } });
+    fireEvent.change(box, { target: { value: 'lease' } });
+    await waitFor(() => expect(app.address).toBe('?q=lease'));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+    expect(calls.map((c) => c.path)).toContain('/change-requests?q=le');
+    const rows = screen.getAllByTestId('request-row');
+    expect(rows.map((row) => row.textContent).join()).not.toContain(OLDER.title);
+    expect(rows[0].textContent).toContain(FOUND.title);
   });
 });

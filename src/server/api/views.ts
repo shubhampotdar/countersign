@@ -14,6 +14,7 @@ import { RawJson } from './route';
 import type { CommentRow } from '../db/tables/comments';
 import type { EventRow } from '../db/tables/events';
 import type { VersionRow } from '../db/tables/versions';
+import type { Db } from '../db';
 import { errorFields, type Logger } from '../log';
 import type { Workflow } from '../workflow';
 import { EMBEDDED_PAGE_SIZE, FIRST_ASCENDING, FIRST_DESCENDING, pageOf } from './pages';
@@ -85,7 +86,7 @@ const MAX_USER_ID = 64;
  * Nobody else on the instance is named.
  */
 export function withUsers<T extends object>(
-  wf: Workflow,
+  wf: { db: Db },
   workspaceId: number,
   page: T,
 ): T & { users: UsersById } {
@@ -95,13 +96,32 @@ export function withUsers<T extends object>(
   return { ...page, users: Object.fromEntries(users.map((u) => [u.id, u])) };
 }
 
+/**
+ * A page whose items are in different workspaces, with the people they name:
+ * each item's people as its own workspace would name them.
+ */
+export function withUsersAcross<T extends { workspaceId: number }>(
+  wf: { db: Db },
+  page: Page<T>,
+): Page<T> & { users: UsersById } {
+  const users: UsersById = {};
+  for (const workspaceId of new Set(page.items.map((item) => item.workspaceId)))
+    Object.assign(
+      users,
+      withUsers(wf, workspaceId, { items: page.items.filter((i) => i.workspaceId === workspaceId) })
+        .users,
+    );
+  return { ...page, users };
+}
+
 /** A change request as listed on a workspace page. */
 export async function crSummary(wf: Workflow, cr: ChangeRequestRow): Promise<ChangeRequestSummary> {
   const { db } = wf;
   const { approvals, required, blockers } = wf.mergeBlockers(cr.id);
   const file = wf.file(cr.fileId);
   const draft = wf.draft(cr.draftId);
-  const checks = wf.latestChecks(cr.id, draft.headVersionId);
+  // what counts: a report that does not is listed on the change request's page
+  const checks = wf.latestChecks(cr.id, draft.headVersionId).filter((c) => c.counts);
   return {
     ...cr,
     file: { id: file.id, name: file.name, kind: file.kind },

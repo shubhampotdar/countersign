@@ -6,6 +6,7 @@
  * content is offered as a stated guess.
  */
 import { stillAllowed } from '../work/request-context';
+import { modelRef } from '../work/model-ref';
 import type { Stamp } from '../../engine';
 import { HttpError } from '../errors';
 import type { PlacedCopy } from '../../shared/api/files';
@@ -109,7 +110,7 @@ export async function placeCopy(
   }
   if (!match) throw new HttpError('invalid_request', 'This file has no versions to compare with.');
   const v = match.version;
-  const diff = await core.results.of('diff', { kind: file.kind, a: v.blob, b: blob });
+  const diff = await core.results.of('diff', { kind: file.kind, a: modelRef(v), b: blob });
   const draft = v.draftId ? records.draft(v.draftId) : null;
   let suggestion: PlacedCopy['suggestion'] = 'new-draft';
   if (draft) suggestion = draft.status === 'active' ? 'add-to-draft' : 'new-draft-from-base';

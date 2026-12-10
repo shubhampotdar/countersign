@@ -13,13 +13,20 @@ import {
   revokeInvitation,
 } from '../auth/invitations';
 import { offsetPage } from './paging';
+import { withUsers } from './views';
 import { OK, type Route, route } from './route';
 import { invitationAt, inWorkspace, PUBLIC, workspaceAt } from './access';
 
 export function invitationRoutes(core: IdentityCore): Route[] {
   return [
     route(api.listInvitations, inWorkspace('administer', workspaceAt()), (ctx) =>
-      offsetPage(ctx.query, (offset, limit) => listInvitations(core, ctx.params.id, offset, limit)),
+      withUsers(
+        core,
+        ctx.params.id,
+        offsetPage(ctx.query, (offset, limit) =>
+          listInvitations(core, ctx.params.id, offset, limit),
+        ),
+      ),
     ),
 
     route(api.createInvitation, inWorkspace('administer', workspaceAt()), (ctx) => {

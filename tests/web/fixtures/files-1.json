@@ -23,7 +23,8 @@
     "impactApprover": "sarah",
     "createdAt": "2026-11-12T17:05:00.000Z",
     "onlyOwnersMerge": false,
-    "requiredChecks": []
+    "requiredChecks": [],
+    "requiredCheckReporters": {}
   },
   "main": {
     "id": 14,
@@ -36,14 +37,14 @@
     "changeRequestId": 8,
     "source": "merge",
     "tag": null,
-    "size": 15162,
+    "size": 15003,
     "originalName": null,
     "writeMode": "copy",
     "notices": [],
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
-    "sha256": "55fcc3e2cc74435bc8c78388130739212798c59b6705ed7447923bb29af30281"
+    "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b"
   },
   "versions": [
     {
@@ -57,14 +58,14 @@
       "changeRequestId": 8,
       "source": "merge",
       "tag": null,
-      "size": 15162,
+      "size": 15003,
       "originalName": null,
       "writeMode": "copy",
       "notices": [],
       "locked": false,
       "lockedBy": null,
       "lockedAt": null,
-      "sha256": "55fcc3e2cc74435bc8c78388130739212798c59b6705ed7447923bb29af30281",
+      "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b",
       "cr": {
         "id": 8,
         "number": 8,
@@ -104,14 +105,14 @@
       "changeRequestId": 7,
       "source": "merge",
       "tag": null,
-      "size": 14971,
+      "size": 15089,
       "originalName": null,
       "writeMode": "copy",
       "notices": [],
       "locked": false,
       "lockedBy": null,
       "lockedAt": null,
-      "sha256": "c99843d0f7a961f311b73470a5791b4384ed24aa3428db6fc9e5fcf709884a8d",
+      "sha256": "a35a62d70243311cc4f3a7d289bf8c45ab457c777fcecc9f501d077fa3d64a7b",
       "cr": {
         "id": 7,
         "number": 7,
@@ -151,14 +152,14 @@
       "changeRequestId": 1,
       "source": "merge",
       "tag": "IC version",
-      "size": 14920,
+      "size": 15027,
       "originalName": null,
       "writeMode": "copy",
       "notices": [],
       "locked": true,
       "lockedBy": "elena",
       "lockedAt": "2026-11-13T16:30:00.000Z",
-      "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a",
+      "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442",
       "cr": {
         "id": 1,
         "number": 1,
@@ -198,14 +199,14 @@
       "changeRequestId": null,
       "source": "initial",
       "tag": null,
-      "size": 15520,
+      "size": 15642,
       "originalName": "Harbor Way Acquisition Model.xlsx",
       "writeMode": null,
       "notices": [],
       "locked": false,
       "lockedBy": null,
       "lockedAt": null,
-      "sha256": "df05af5b996c88e691286837f283df56992565df927b8d0d7d27f20f342e9b65",
+      "sha256": "8d6cdb16afefdf0645d2740ce24e9482df03b6da2d20acffc5fc62f2d2b1aaf0",
       "cr": null,
       "changes": null
     }
@@ -232,14 +233,14 @@
         "changeRequestId": null,
         "source": "upload",
         "tag": null,
-        "size": 15162,
+        "size": 15003,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": "upload",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "55fcc3e2cc74435bc8c78388130739212798c59b6705ed7447923bb29af30281"
+        "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b"
       },
       "base": {
         "id": 12,
@@ -252,14 +253,14 @@
         "changeRequestId": 7,
         "source": "merge",
         "tag": null,
-        "size": 14971,
+        "size": 15089,
         "originalName": null,
         "writeMode": "copy",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "c99843d0f7a961f311b73470a5791b4384ed24aa3428db6fc9e5fcf709884a8d"
+        "sha256": "a35a62d70243311cc4f3a7d289bf8c45ab457c777fcecc9f501d077fa3d64a7b"
       },
       "versions": 1,
       "cr": {
@@ -289,14 +290,14 @@
         "changeRequestId": null,
         "source": "editor",
         "tag": null,
-        "size": 14971,
+        "size": 15089,
         "originalName": null,
         "writeMode": "patch",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "c99843d0f7a961f311b73470a5791b4384ed24aa3428db6fc9e5fcf709884a8d"
+        "sha256": "a35a62d70243311cc4f3a7d289bf8c45ab457c777fcecc9f501d077fa3d64a7b"
       },
       "base": {
         "id": 4,
@@ -309,14 +310,14 @@
         "changeRequestId": 1,
         "source": "merge",
         "tag": "IC version",
-        "size": 14920,
+        "size": 15027,
         "originalName": null,
         "writeMode": "copy",
         "notices": [],
         "locked": true,
         "lockedBy": "elena",
         "lockedAt": "2026-11-13T16:30:00.000Z",
-        "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a"
+        "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442"
       },
       "versions": 1,
       "cr": {
@@ -346,14 +347,14 @@
         "changeRequestId": null,
         "source": "upload",
         "tag": null,
-        "size": 14912,
+        "size": 15027,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": "upload",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "7a62f0942ab7c30878cf498ed30d02d1f7bcd0e2bbba1cdcc5f087fcfa9ee57b"
+        "sha256": "8cd0f27a18337efd868266fb5accd31714ce2685f0900794e6d6199db9dfb737"
       },
       "base": {
         "id": 4,
@@ -366,14 +367,14 @@
         "changeRequestId": 1,
         "source": "merge",
         "tag": "IC version",
-        "size": 14920,
+        "size": 15027,
         "originalName": null,
         "writeMode": "copy",
         "notices": [],
         "locked": true,
         "lockedBy": "elena",
         "lockedAt": "2026-11-13T16:30:00.000Z",
-        "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a"
+        "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442"
       },
       "versions": 1,
       "cr": {
@@ -403,14 +404,14 @@
         "changeRequestId": null,
         "source": "upload",
         "tag": null,
-        "size": 15291,
+        "size": 15156,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": "upload",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "8defabb4ccc20acef35309bb53d01966024ead5189a2362c0ed71e0457f12fc2"
+        "sha256": "ed1d247a496c4e8442dbdb51aaaf35dd3f7b98af0db93db55fd1f67ef7594ad6"
       },
       "base": {
         "id": 4,
@@ -423,14 +424,14 @@
         "changeRequestId": 1,
         "source": "merge",
         "tag": "IC version",
-        "size": 14920,
+        "size": 15027,
         "originalName": null,
         "writeMode": "copy",
         "notices": [],
         "locked": true,
         "lockedBy": "elena",
         "lockedAt": "2026-11-13T16:30:00.000Z",
-        "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a"
+        "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442"
       },
       "versions": 1,
       "cr": {
@@ -460,14 +461,14 @@
         "changeRequestId": null,
         "source": "upload",
         "tag": null,
-        "size": 14920,
+        "size": 15027,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": "upload",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a"
+        "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442"
       },
       "base": {
         "id": 1,
@@ -480,14 +481,14 @@
         "changeRequestId": null,
         "source": "initial",
         "tag": null,
-        "size": 15520,
+        "size": 15642,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": null,
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "df05af5b996c88e691286837f283df56992565df927b8d0d7d27f20f342e9b65"
+        "sha256": "8d6cdb16afefdf0645d2740ce24e9482df03b6da2d20acffc5fc62f2d2b1aaf0"
       },
       "versions": 1,
       "cr": {
@@ -1080,7 +1081,7 @@
         "r": 11,
         "c": 2,
         "addr": "B11",
-        "value": 0.079007063105,
+        "value": 0.0790070631052809,
         "numFmt": "0.0%",
         "text": "7.9%"
       }
@@ -1094,7 +1095,7 @@
         "r": 13,
         "c": 2,
         "addr": "B13",
-        "value": 1.4310695552,
+        "value": 1.4310695552464,
         "numFmt": "0.00\"x\"",
         "text": "1.43x"
       }
@@ -1108,7 +1109,7 @@
         "r": 12,
         "c": 2,
         "addr": "B12",
-        "value": -476708.62697,
+        "value": -476708.626972735,
         "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
         "text": "($476,709)"
       }
@@ -1136,7 +1137,7 @@
         "r": 20,
         "c": 2,
         "addr": "B20",
-        "value": 1.3329801649,
+        "value": 1.33298016494972,
         "numFmt": "0.00\"x\"",
         "text": "1.33x"
       }

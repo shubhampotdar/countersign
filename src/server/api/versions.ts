@@ -3,6 +3,7 @@
  * locking, and "what changed since" a version of Main.
  */
 import * as api from '../../shared/api/versions';
+import { modelRef } from '../work/model-ref';
 import { MIME_TYPES } from '../file-kinds';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
@@ -15,7 +16,7 @@ export function versionRoutes(wf: Workflow): Route[] {
     route(api.viewVersion, inWorkspace('read', versionAt()), async ({ params }) => {
       const version = wf.version(params.id);
       const { kind } = wf.file(version.fileId);
-      const model = new RawJson(await wf.modelJson(kind, version.blob));
+      const model = new RawJson(await wf.modelJson(kind, modelRef(version)));
       // one branch per kind, so each reply is of one member of the union
       if (kind === 'xlsx') return { kind, version: versionView(version), model };
       return { kind, version: versionView(version), model };

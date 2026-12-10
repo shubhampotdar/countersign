@@ -3,6 +3,7 @@
  * to what it is about; each can be marked read or unread, or all read at once.
  */
 import { useState, type ReactElement } from 'react';
+import { recountUnread } from '../../shell/unread';
 import { Link, useNavigate } from 'react-router-dom';
 import { CheckCheck } from 'lucide-react';
 import {
@@ -40,6 +41,7 @@ function NotificationRow({
   const mark = (read: boolean): Promise<boolean> =>
     marking.run(async () => {
       await call(markNotification, { params: { id: notification.id }, body: { read } });
+      recountUnread();
       onChanged();
     });
   return (
@@ -86,6 +88,7 @@ export function NotificationsPage(): ReactElement {
     markingAll.run(async () => {
       const { updated } = await call(markAllNotificationsRead, {});
       toast('ok', updated ? `${updated} marked read` : 'Nothing was unread');
+      recountUnread();
       notifications.reload();
     });
   return (

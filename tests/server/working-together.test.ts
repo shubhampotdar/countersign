@@ -50,6 +50,10 @@ async function ok<T>(who: string, method: string, url: string, json?: unknown): 
   return reply.json as T;
 }
 
+/** The ids of the people `/people?query` offers `who`. */
+const ids = async (who: string, query: string): Promise<string[]> =>
+  (await ok<Page<{ id: string }>>(who, 'GET', `/people?${query}`)).items.map((p) => p.id);
+
 const inbox = async (who: string): Promise<Notification[]> =>
   (await ok<Page<Notification>>(who, 'GET', '/me/notifications?limit=100')).items;
 
@@ -224,6 +228,64 @@ describe('finding people and change requests', () => {
     expect(
       (await ok<Page<{ id: string }>>('out', 'GET', '/people')).items.map((p) => p.id),
     ).toEqual(['out']);
+  });
+
+  it('offers a workspace’s current members, or those who may review, and no one else', async () => {
+    // cy left Deals but still shares another workspace with bo
+    const side = services.wf.createWorkspace('Side', '', {
+      members: { bo: 'owner', cy: 'reviewer' },
+    });
+    expect(await ids('bo', `workspace=${workspaceId}`)).toEqual(['ana', 'bo', 'vi']);
+    expect(await ids('bo', `workspace=${workspaceId}&can=review`)).toEqual(['ana', 'bo']);
+    expect(await ids('bo', `workspace=${workspaceId}&can=review&q=ana`)).toEqual(['ana']);
+    expect(await ids('bo', `workspace=${side.id}&can=review`)).toEqual(['bo', 'cy']);
+    // to someone outside it, the workspace is not there, as on its own pages
+    for (const query of [`workspace=${workspaceId}`, 'workspace=999999']) {
+      const reply = await as.out.call('GET', `/people?${query}`);
+      expect(reply.status, query).toBe(404);
+      expect(ErrorBody.parse(reply.json).error).toBe('Workspace not found');
+    }
+    expect((await as.bo.call('GET', '/people?can=review')).status).toBe(400);
+    services.db.members.remove(side.id, 'cy');
+  });
+
+  it('brings the people its rows name with every list, and with each later page', async () => {
+    const cr = services.db.changeRequests.get(crId);
+    const threads = await ok<Page<{ id: number }>>('bo', 'GET', `/change-requests/${crId}/threads`);
+    const lists = [
+      '/change-requests',
+      `/workspaces/${workspaceId}/change-requests`,
+      `/workspaces/${workspaceId}/change-requests?limit=1`,
+      `/workspaces/${workspaceId}/files`,
+      `/workspaces/${workspaceId}/invitations`,
+      `/workspaces/${workspaceId}/webhooks`,
+      `/files/${fileId}/versions`,
+      `/files/${fileId}/drafts`,
+      `/drafts/${cr?.draftId}/versions`,
+      `/change-requests/${crId}/timeline`,
+      `/change-requests/${crId}/threads`,
+      `/comments/${threads.items[0].id}/replies`,
+    ];
+    const everyone = new Set(['ana', 'bo', 'cy', 'dee', 'vi', 'out']);
+    for (const url of lists) {
+      const { users, ...rest } = await ok<{ users?: Record<string, { name: string }> }>(
+        'ana',
+        'GET',
+        url,
+      );
+      const named = [...JSON.stringify(rest).matchAll(/"([a-z]+)"/g)]
+        .map((m) => m[1])
+        .filter((id) => everyone.has(id));
+      // those of them the workspace may name: members, and anyone who once acted in it
+      const visible = services.db.users.ofWorkspaceAmong(workspaceId, named).map((u) => u.id);
+      expect(Object.keys(users ?? {}).toSorted(), url).toEqual([...new Set(visible)].toSorted());
+    }
+    const found = await ok<{ users: Record<string, { name: string }> }>(
+      'bo',
+      'GET',
+      '/change-requests',
+    );
+    expect(found.users.bo?.name).toBe('Bo Editor');
   });
 
   it('finds change requests across your workspaces, filtered', async () => {

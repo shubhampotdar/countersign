@@ -137,8 +137,8 @@ export function review(
   state: ReviewState,
   body: string,
   actor: string,
-  /** the draft version the reviewer looked at; it must still be the newest */
-  versionId?: number,
+  /** the draft version the reviewer looked at; it must still be the newest, so it is required */
+  versionId: number,
 ): void {
   const { db, records } = core;
   const cr = records.cr(crId);
@@ -155,7 +155,7 @@ export function review(
     throw new HttpError('invalid_request', 'Say what needs to change.');
   const draft = records.draft(cr.draftId);
   const reviewed = records.version(draft.headVersionId);
-  if (versionId !== undefined && versionId !== reviewed.id)
+  if (versionId !== reviewed.id)
     throw new HttpError(
       'conflict',
       `There is a newer version of this draft (version ${reviewed.number}) than the one you looked at. Look at it before you ${state === 'approved' ? 'approve' : 'request changes'}.`,

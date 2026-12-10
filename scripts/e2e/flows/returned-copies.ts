@@ -32,6 +32,10 @@ export async function returnedCopies(ui: Ui): Promise<void> {
     tenantCopy.how === 'stamp' && tenantCopy.stamp?.verified === true,
     'its stamp verifies: this installation signed it and nobody has changed it since',
   );
+  assert(
+    (await ui.textOf('[data-testid="stamp-state"]')).startsWith('Stamp verified.'),
+    'the dialog says so beside the copy: “Stamp verified”',
+  );
   await ui.type('place-message', 'Tenant’s counsel comments, received 24 Nov');
   await ui.click('place-open');
   await page.waitForFunction(() => location.pathname.startsWith('/d/'));
@@ -57,6 +61,10 @@ export async function returnedCopies(ui: Ui): Promise<void> {
   await ui.upload('place-input', path.join(DEMO, 'Harbor Way Model - from lender.xlsx'));
   await page.waitForSelector('[data-testid="place-result"]');
   await ui.waitText('No version stamp in this file. Best guess');
+  assert(
+    (await ui.textOf('[data-testid="stamp-state"]')).startsWith('No stamp.'),
+    'and says “No stamp” for the copy without one',
+  );
   await ui.shot('25-unstamped-copy-best-guess');
   ok('an unstamped copy is matched to the closest version by content, stated as a guess');
   await page.keyboard.press('Escape');

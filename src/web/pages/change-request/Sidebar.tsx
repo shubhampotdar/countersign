@@ -1,7 +1,14 @@
 /** The sidebar of a change request: reviewers and their state, the draft, downloads and the rules. */
 import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, CircleDashed, Download, GitBranch, XCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  CircleAlert,
+  CircleDashed,
+  Download,
+  GitBranch,
+  XCircle,
+} from 'lucide-react';
 import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { downloadUrl } from '../../api/call';
@@ -20,6 +27,11 @@ const REVIEWER_STATE: Record<ReviewerState['state'], { icon: ReactElement; label
   },
   pending: { icon: <CircleDashed size={16} color="#d4a72c" />, label: 'Waiting for review' },
 };
+/** an approval the merge does not count: never the plain approved mark */
+const NOT_COUNTED = {
+  icon: <CircleAlert size={16} color="var(--muted)" />,
+  label: 'Approval does not count',
+};
 
 /** Reviewer notes line up under the name, past the avatar. */
 const UNDER_NAME = { marginLeft: 26 };
@@ -27,22 +39,35 @@ const UNDER_NAME = { marginLeft: 26 };
 const SHA_PREFIX = 10;
 
 function ReviewerRow({ reviewer }: { reviewer: ReviewerState }): ReactElement {
-  const { icon, label } = REVIEWER_STATE[reviewer.state];
+  const notCounted = reviewer.state === 'approved' && !reviewer.counts;
+  const { icon, label } = notCounted ? NOT_COUNTED : REVIEWER_STATE[reviewer.state];
   return (
     <div style={{ marginBottom: 10 }} data-testid={`reviewer-state-${reviewer.userId}`}>
       <div className="row small">
         <Person id={reviewer.userId} />
         <span className="grow" />
-        <span title={label}>
-          {icon}
-          <span className="sr-only">{label}</span>
-        </span>
+        {notCounted ? (
+          <span className="tiny muted row" style={{ gap: 4 }}>
+            {icon}
+            {label}
+          </span>
+        ) : (
+          <span title={label}>
+            {icon}
+            <span className="sr-only">{label}</span>
+          </span>
+        )}
       </div>
       {reviewer.state === 'approved' ? (
         <div className="tiny muted" style={UNDER_NAME} title={reviewer.versionSha ?? undefined}>
           approved draft v{reviewer.versionNumber} · sha-256{' '}
           {reviewer.versionSha?.slice(0, SHA_PREFIX)}…
-          {reviewer.stale ? ' · out of date: the draft changed since' : ''}
+          {reviewer.stale && !notCounted ? ' · out of date: the draft changed since' : ''}
+        </div>
+      ) : null}
+      {notCounted && reviewer.notCountedReason ? (
+        <div className="tiny warn-text" style={UNDER_NAME}>
+          {reviewer.notCountedReason}
         </div>
       ) : null}
       {reviewer.state === 'dismissed' ? (
@@ -107,7 +132,7 @@ export function Sidebar({ data }: { data: ChangeRequestPageData }): ReactElement
         <div className="small muted col" style={{ gap: 4 }}>
           <span>{plural(data.required, 'approval')} required</span>
           <span>{data.requireChecks ? 'Checks must pass' : 'Checks are advisory'}</span>
-          <span>Authors cannot approve their own request</span>
+          <span>Approvals from anyone who wrote part of the change do not count</span>
         </div>
       </div>
     </div>

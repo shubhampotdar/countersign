@@ -3,6 +3,7 @@ import { useState, type ReactElement } from 'react';
 import { CheckCircle2, Grid3x3, MessageSquare, Pilcrow, RotateCcw } from 'lucide-react';
 import type { Anchor } from '../../engine/browser';
 import type { CommentAnchor } from '../../shared/api/engine';
+import type { User } from '../../shared/api/records';
 import {
   addComment,
   listReplies,
@@ -15,8 +16,9 @@ import { call } from '../api/call';
 import { errorMessage } from '../api/client';
 import { nameOf, usePeople } from '../people';
 import { MentionBox } from './mentions/MentionBox';
-import { MentionText } from './mentions/MentionText';
+import { MentionText, postedWords } from './mentions/MentionText';
 import { useToast } from '../toast';
+import { useCommentPause } from './useCommentPause';
 import { Avatar, Time } from './ui';
 
 /** "Cash Flow!F12" or "Paragraph 14" (blocks are counted from 1 for people). */
@@ -27,7 +29,7 @@ function anchorLabel(anchor: Anchor | null): string | null {
   return null;
 }
 
-function ReplyBox({
+export function ReplyBox({
   thread,
   compact,
   onChanged,
@@ -39,17 +41,22 @@ function ReplyBox({
   const toast = useToast();
   const [reply, setReply] = useState('');
   const [busy, setBusy] = useState(false);
+  const pause = useCommentPause();
   const send = async (): Promise<void> => {
     if (!reply.trim()) return;
     setBusy(true);
     try {
-      await call(addComment, {
+      const posted = await call(addComment, {
         params: { id: thread.crId },
         body: { body: reply, parentId: thread.id },
       });
+      const said = postedWords('Reply added', reply, posted.mentions);
+      // a reply shows where it was typed; only a mention nobody got needs saying
+      if (said !== 'Reply added') toast('info', said);
       setReply('');
       onChanged();
     } catch (e) {
+      pause.notice(e);
       toast('error', errorMessage(e));
     } finally {
       setBusy(false);
@@ -93,12 +100,14 @@ function ReplyBox({
         <button
           type="button"
           className="btn sm primary"
-          disabled={!reply.trim() || busy}
+          disabled={!reply.trim() || busy || pause.paused}
+          aria-describedby={pause.describedBy}
           onClick={send}
         >
           Reply
         </button>
       </div>
+      {pause.note}
     </div>
   );
 }
@@ -122,10 +131,17 @@ export function ThreadCard({
     { params: { id: thread.id } },
     { items: thread.replies, nextCursor: thread.repliesNextCursor },
   );
+  // earlier replies bring the people they name
+  const replyAuthor = (id: string): User | undefined => personOf(id) ?? replies.users[id];
   const label = anchorLabel(thread.anchor);
   const author = personOf(thread.authorId);
   return (
-    <div className={`comment-card ${thread.resolved ? 'resolved' : ''}`} data-testid="thread">
+    // the address of a notification about it: /cr/5#comment-N
+    <div
+      id={`comment-${thread.id}`}
+      className={`comment-card ${thread.resolved ? 'resolved' : ''}`}
+      data-testid="thread"
+    >
       <div className="ch">
         <Avatar user={author} size="sm" />
         <b>{nameOf(author)}</b>
@@ -159,11 +175,11 @@ export function ThreadCard({
         <MentionText text={thread.body} />
       </div>
       {(replies.items ?? thread.replies).map((r) => (
-        <div key={r.id} className="reply">
-          <Avatar user={personOf(r.authorId)} size="sm" />
+        <div key={r.id} id={`comment-${r.id}`} className="reply">
+          <Avatar user={replyAuthor(r.authorId)} size="sm" />
           <div className="grow">
             <div className="small">
-              <b>{nameOf(personOf(r.authorId))}</b>{' '}
+              <b>{nameOf(replyAuthor(r.authorId))}</b>{' '}
               <span className="muted">
                 <Time iso={r.createdAt} />
               </span>
@@ -200,14 +216,17 @@ export function NewComment({
   const toast = useToast();
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const pause = useCommentPause();
   const post = async (): Promise<void> => {
     setBusy(true);
     try {
-      await call(addComment, { params: { id: crId }, body: { body, anchor } });
+      const posted = await call(addComment, { params: { id: crId }, body: { body, anchor } });
+      const said = postedWords('Comment added', body, posted.mentions);
       setBody('');
       onPosted();
-      toast('ok', 'Comment added');
+      toast(said === 'Comment added' ? 'ok' : 'info', said);
     } catch (e) {
+      pause.notice(e);
       toast('error', errorMessage(e));
     } finally {
       setBusy(false);
@@ -227,13 +246,15 @@ export function NewComment({
         <button
           type="button"
           className="btn primary sm"
-          disabled={!body.trim() || busy}
+          disabled={!body.trim() || busy || pause.paused}
+          aria-describedby={pause.describedBy}
           onClick={post}
           data-testid="post-comment"
         >
           <MessageSquare size={13} /> Comment
         </button>
       </div>
+      {pause.note}
     </div>
   );
 }

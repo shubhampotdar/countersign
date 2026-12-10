@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** The requests list's filter, and the merge box's two buttons (review of B1). */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { KnownPeople } from '../../src/web/people';
 import { useState, type ReactElement } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -57,7 +58,7 @@ function openAt(path: string, page: ReactElement): void {
   render(
     <MemoryRouter initialEntries={[path]}>
       <SessionProvider userId="priya" account={null}>
-        {page}
+        <KnownPeople users={bootstrap.users}>{page}</KnownPeople>
       </SessionProvider>
     </MemoryRouter>,
   );

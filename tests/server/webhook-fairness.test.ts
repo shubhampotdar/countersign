@@ -1,0 +1,196 @@
+/**
+ * Webhooks share the sender fairly and stop when told: people take turns, one
+ * delivery in flight each, so one person's many slow webhooks hold up nobody
+ * else; a webhook that timed out waits before its next try; a webhook turned
+ * off sends nothing more; and events dropped for a full queue are counted on
+ * the webhook and audited once.
+ */
+import net, { type AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { seal } from '../../src/server/secret-box';
+import { sendDue } from '../../src/server/webhooks/sender';
+import { MAX_PENDING_DELIVERIES, type Webhook } from '../../src/shared/api/webhooks';
+import { makeXlsx } from '../helpers';
+import {
+  ApiClient,
+  openTestServices,
+  startTestServer,
+  type TestServer,
+  type TestServices,
+} from './harness';
+
+let services: TestServices;
+let server: TestServer;
+let owner: ApiClient;
+let workspaceId = 0;
+let base = '';
+/** requests that came in: when, and to which path */
+const arrivals: Array<{ path: string; at: number }> = [];
+const open = new Map<string, number>();
+const most = new Map<string, number>();
+const sockets = new Set<net.Socket>();
+let listener: net.Server;
+
+const TIMEOUT_MS = 300;
+
+function person(id: string, hash: string | null): void {
+  services.db.users.insertAccount({
+    id,
+    name: id,
+    title: '',
+    team: '',
+    initials: id[0],
+    color: '#000',
+    email: `${id}@example.com`,
+    role: 'member',
+    passwordHash: hash,
+  });
+}
+
+/** A webhook made straight in the database by `createdBy`, to `path` on the receiver. */
+function hook(createdBy: string, path: string): number {
+  return services.db.webhooks.insert({
+    workspaceId,
+    url: `${base}${path}`,
+    description: '',
+    events: JSON.stringify(['file.created']),
+    active: true,
+    secret: seal('whsec_test', services.db.instanceKeys.get('secret-box')),
+    createdBy,
+  });
+}
+
+function pings(webhookId: number, count: number): number[] {
+  return Array.from({ length: count }, () => {
+    const id = services.db.deliveries.queue({ webhookId, event: 'ping' });
+    services.db.deliveries.setPayload(id, '{}');
+    return id;
+  });
+}
+
+beforeAll(async () => {
+  services = openTestServices();
+  services.webhooks.allowPrivate = true;
+  person('own', await services.identity.passwords.hash('a long password'));
+  person('ann', null);
+  person('bob', null);
+  workspaceId = services.wf.createWorkspace('Hooks', '', {
+    owner: 'own',
+    members: { ann: 'owner', bob: 'owner' },
+  }).id;
+  server = await startTestServer(services);
+  owner = new ApiClient(server);
+  expect(
+    (
+      await owner.call('POST', '/auth/sign-in', {
+        json: { email: 'own@example.com', password: 'a long password' },
+      })
+    ).status,
+  ).toBe(200);
+  // paths under /hang never answer; the rest answer at once
+  listener = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => undefined);
+    let head = '';
+    socket.on('data', (chunk) => {
+      if (head.includes('\r\n\r\n')) return;
+      head += chunk.toString('latin1');
+      if (!head.includes('\r\n\r\n')) return;
+      const path = head.split(' ')[1];
+      const who = path.split('/')[1];
+      arrivals.push({ path, at: Date.now() });
+      open.set(who, (open.get(who) ?? 0) + 1);
+      most.set(who, Math.max(most.get(who) ?? 0, open.get(who) ?? 0));
+      socket.on('close', () => open.set(who, (open.get(who) ?? 1) - 1));
+      if (!path.includes('/hang'))
+        socket.end('HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n');
+    });
+  });
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  for (const socket of sockets) socket.destroy();
+  await new Promise((resolve) => listener.close(resolve));
+  await server.close();
+  await services.close();
+});
+
+const settings = { allowPrivate: true, timeoutMs: TIMEOUT_MS };
+
+describe('taking turns', () => {
+  it('gives each person one delivery in flight, so many slow webhooks hold up nobody else', async () => {
+    arrivals.length = 0;
+    const slow = Array.from({ length: 6 }, (_, i) => hook('ann', `/ann/hang/${i}`));
+    for (const id of slow) pings(id, 1);
+    pings(hook('bob', '/bob/fast'), 1);
+    const started = Date.now();
+    await sendDue(services.db, settings, services.log);
+    const bob = arrivals.find((a) => a.path === '/bob/fast');
+    expect(bob, 'bob was sent').toBeDefined();
+    expect((bob?.at ?? Infinity) - started).toBeLessThan(TIMEOUT_MS);
+    expect(most.get('ann')).toBe(1);
+    for (const id of slow) services.db.webhooks.delete(id);
+  });
+
+  it('holds back a webhook whose receiver did not answer before its next try', async () => {
+    const id = hook('ann', '/ann/hang/held');
+    const [first, second] = pings(id, 2);
+    const now = Date.now();
+    expect(await sendDue(services.db, settings, services.log, now)).toBe(1);
+    expect(services.db.deliveries.get(first)).toMatchObject({ attempts: 1, status: 'pending' });
+    expect(services.db.deliveries.get(second)).toMatchObject({ attempts: 0, status: 'pending' });
+    const row = services.db.webhooks.get(id);
+    expect(Date.parse(row?.heldUntil ?? '')).toBeGreaterThan(now);
+    services.db.webhooks.delete(id);
+  });
+});
+
+describe('a webhook turned off', () => {
+  it('sends nothing: waiting deliveries are closed with the reason, and a ping is refused', async () => {
+    const made = await owner.call('POST', `/workspaces/${workspaceId}/webhooks`, {
+      json: { url: `${base}/own/fast`, events: ['file.created'] },
+    });
+    expect(made.status, JSON.stringify(made.json)).toBe(200);
+    const id = (made.json as { webhook: Webhook }).webhook.id;
+    const waiting = pings(id, 3);
+    const off = await owner.call('PATCH', `/webhooks/${id}`, { json: { active: false } });
+    expect(off.status).toBe(200);
+    for (const delivery of waiting)
+      expect(services.db.deliveries.get(delivery)).toMatchObject({
+        status: 'failed',
+        error: 'Not sent: the webhook was turned off.',
+      });
+    const ping = await owner.call('POST', `/webhooks/${id}/ping`);
+    expect(ping.status).toBe(409);
+    expect(ping.json).toMatchObject({ reason: 'webhook_inactive' });
+    const again = await owner.call('POST', `/webhook-deliveries/${waiting[0]}/redeliver`);
+    expect(again.status).toBe(409);
+    // whatever still finds its way into the queue is not sent
+    pings(id, 1);
+    expect(await sendDue(services.db, settings, services.log)).toBe(0);
+    await owner.call('DELETE', `/webhooks/${id}`);
+  });
+});
+
+describe('events dropped for a full queue', () => {
+  it('are counted on the webhook, with when the first was, and audited once per run', async () => {
+    const made = await owner.call('POST', `/workspaces/${workspaceId}/webhooks`, {
+      json: { url: `${base}/own/fast`, events: ['file.created'] },
+    });
+    const id = (made.json as { webhook: Webhook }).webhook.id;
+    pings(id, MAX_PENDING_DELIVERIES);
+    for (const name of ['One.xlsx', 'Two.xlsx'])
+      await services.wf.addFile(workspaceId, name, await makeXlsx({ S: [[name]] }), 'own');
+    const list = await owner.call('GET', `/workspaces/${workspaceId}/webhooks`);
+    const view = (list.json as { items: Webhook[] }).items.find((w) => w.id === id);
+    expect(view).toMatchObject({ droppedCount: 2, droppedSince: expect.any(String) });
+    const entries = services.db.audit
+      .newest({}, 50)
+      .filter((e) => e.action === 'webhook-deliveries-dropped' && e.targetId === String(id));
+    expect(entries).toHaveLength(1);
+    await owner.call('DELETE', `/webhooks/${id}`);
+  });
+});

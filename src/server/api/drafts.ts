@@ -3,6 +3,7 @@
  * edits), closing, and opening a change request.
  */
 import * as api from '../../shared/api/drafts';
+import { modelRef } from '../work/model-ref';
 import type { Impact } from '../../shared/api/records';
 import type { Workflow } from '../workflow';
 import { OK, type Route, route } from './route';
@@ -13,8 +14,12 @@ import { accessTo, draftAt, inWorkspace } from './access';
 export function draftRoutes(wf: Workflow): Route[] {
   const { db } = wf;
   return [
-    route(api.listDraftVersions, inWorkspace('read', draftAt()), ({ params, query }) =>
-      draftVersionsOf(wf, params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+    route(api.listDraftVersions, inWorkspace('read', draftAt()), async ({ params, query, found }) =>
+      withUsers(
+        wf,
+        found[0].workspace.id,
+        await draftVersionsOf(wf, params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+      ),
     ),
 
     route(api.getDraft, inWorkspace('read', draftAt()), async ({ params, who, found }) => {
@@ -30,7 +35,7 @@ export function draftRoutes(wf: Workflow): Route[] {
           mode: 'draft',
           from: `Starting point (Main v${base.number})`,
           to: 'this draft',
-          rows: await wf.outputImpact(file.id, { blob: base.blob }, { blob: head.blob }),
+          rows: await wf.outputImpact(file.id, { blob: modelRef(base) }, { blob: modelRef(head) }),
           note: null,
         };
       }

@@ -18,6 +18,8 @@
  * line's own (src/cli); src/cli/bin.ts puts both sets together.
  */
 import { existsSync } from 'node:fs';
+import { SERVER_COMMAND_SUMMARIES, type ServerCommandName } from './cli-summaries';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import type { z } from 'zod';
 import { Email, PersonName } from '../shared/api/common';
@@ -38,6 +40,7 @@ import {
   StartupError,
 } from './serve';
 import { createLogger } from './log';
+import { backup, BackupError, restore } from './backup';
 
 /** A command of the command line; the same shape as `Command` in src/cli/main.ts (seam 5). */
 export interface Command {
@@ -285,9 +288,48 @@ export async function migrateCommand(argv: string[], io: Output = terminal): Pro
   return OK;
 }
 
-export const serverCommands: Record<string, Command> = {
+/** `countersign backup <folder>`: while the server runs, or not. */
+export async function backupCommand(argv: string[], io: Output = terminal): Promise<number> {
+  if (argv.length !== 1) return usage(io, ['Usage: countersign backup <new folder>']);
+  return withConfig(io, (config) => {
+    const made = backup(config, path.resolve(argv[0]));
+    io.out(
+      `Backed up the database (schema ${made.schemaVersion}) and ${made.files} stored file${made.files === 1 ? '' : 's'} (${megabytes(made.bytes)}) to ${path.resolve(argv[0])}. Keep it as safe as the data folder: it holds the instance's keys.`,
+    );
+    return OK;
+  });
+}
+
+/** `countersign restore <folder>`: into an empty data folder, with the server stopped. */
+export async function restoreCommand(argv: string[], io: Output = terminal): Promise<number> {
+  if (argv.length !== 1) return usage(io, ['Usage: countersign restore <backup folder>']);
+  return withConfig(io, (config) => {
+    const done = restore(config, path.resolve(argv[0]));
+    io.out(
+      `Restored the backup of ${done.manifest.createdAt} into ${config.dataDir}: the database and ${done.manifest.files} stored file${done.manifest.files === 1 ? '' : 's'}, each checked.${done.migrated.length ? ` Applied migrations ${done.migrated.join(', ')}.` : ''}`,
+    );
+    return OK;
+  });
+}
+
+function megabytes(bytes: number): string {
+  return `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+/** Run `work` with the settings, turning a bad setting or a refused backup into one line. */
+function withConfig(io: Output, work: (config: Config) => number): number {
+  try {
+    return work(settingsOrFail());
+  } catch (e) {
+    if (!(e instanceof StartupError) && !(e instanceof BackupError)) throw e;
+    io.err(e.message);
+    return FAILED;
+  }
+}
+
+export const serverCommands: Record<ServerCommandName, Command> = {
   serve: {
-    summary: 'Run the server, with the settings in COUNTERSIGN_* variables',
+    summary: SERVER_COMMAND_SUMMARIES.serve,
     run: async (argv) => {
       if (argv.length)
         return usage(terminal, [
@@ -303,11 +345,19 @@ export const serverCommands: Record<string, Command> = {
     },
   },
   migrate: {
-    summary: 'Bring the database up to date (the server also does this when it starts)',
+    summary: SERVER_COMMAND_SUMMARIES.migrate,
     run: (argv) => migrateCommand(argv),
   },
   user: {
-    summary: 'List accounts, create one, make a password-reset link, or change a role',
+    summary: SERVER_COMMAND_SUMMARIES.user,
     run: (argv) => userCommand(argv),
+  },
+  backup: {
+    summary: SERVER_COMMAND_SUMMARIES.backup,
+    run: (argv) => backupCommand(argv),
+  },
+  restore: {
+    summary: SERVER_COMMAND_SUMMARIES.restore,
+    run: (argv) => restoreCommand(argv),
   },
 };

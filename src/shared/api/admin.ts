@@ -55,6 +55,10 @@ export const AuditAction = z.enum([
   'webhook-changed',
   'webhook-deleted',
   'webhook-secret-replaced',
+  /** turned off by the server after a long run of failed deliveries */
+  'webhook-disabled',
+  /** events dropped because too many deliveries were waiting: one entry per run of drops */
+  'webhook-deliveries-dropped',
 ]);
 export type AuditAction = z.infer<typeof AuditAction>;
 

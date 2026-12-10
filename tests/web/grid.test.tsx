@@ -56,6 +56,15 @@ describe('the sheet grid', () => {
     await waitFor(() => expect(document.activeElement).toBe(cell(2, 3)));
   });
 
+  it('leaves Alt+arrow (back, forward) and Cmd or Ctrl with an arrow to the browser (review of B4)', () => {
+    render(<Harness />);
+    act(() => cell(1, 1).focus());
+    expect(fireEvent.keyDown(cell(1, 1), { key: 'ArrowLeft', altKey: true })).toBe(true);
+    expect(fireEvent.keyDown(cell(1, 1), { key: 'ArrowDown', metaKey: true })).toBe(true);
+    expect(fireEvent.keyDown(cell(1, 1), { key: 'Enter', ctrlKey: true })).toBe(true);
+    expect(document.activeElement).toBe(cell(1, 1));
+  });
+
   it('draws and focuses a row far below when Ctrl+End jumps to the last cell', async () => {
     render(<Harness />);
     act(() => cell(1, 1).focus());

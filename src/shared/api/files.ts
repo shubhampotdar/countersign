@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import type { OutputImpact as OutputImpactType } from '../../engine/browser';
-import { Id, IdParam, NextCursor, Ok, page, PageQuery, Timestamp, UserId } from './common';
+import { Id, IdParam, NextCursor, Ok, PageQuery, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess } from './members';
 import {
@@ -25,6 +25,7 @@ import {
   FileRecord,
   RequestStatus,
   User,
+  peoplePage,
   UsersById,
   VersionView,
   WorkspaceRecord,
@@ -190,7 +191,7 @@ export const listFileVersions = endpoint({
   access: 'user',
   params: FileParams,
   query: PageQuery,
-  response: page(FileHistoryVersion),
+  response: peoplePage(FileHistoryVersion),
 });
 
 export const listFileDrafts = endpoint({
@@ -200,7 +201,7 @@ export const listFileDrafts = endpoint({
   access: 'user',
   params: FileParams,
   query: PageQuery,
-  response: page(FileDraft),
+  response: peoplePage(FileDraft),
 });
 
 export const getFile = endpoint({

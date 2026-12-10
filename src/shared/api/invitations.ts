@@ -22,6 +22,7 @@ import {
 import { endpoint } from './endpoint';
 import { Me } from './identity';
 import { WorkspaceRole } from './members';
+import { withPeople } from './records';
 
 export const InvitationStatus = z.enum(['pending', 'expired']);
 
@@ -90,7 +91,7 @@ export const listInvitations = endpoint({
   access: 'session',
   params: z.object({ id: IdParam }),
   query: PageQuery,
-  response: InvitationPage,
+  response: withPeople(InvitationPage),
 });
 
 /** Inviting an address again replaces its earlier invitation to the workspace. */

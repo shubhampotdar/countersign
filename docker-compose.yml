@@ -1,0 +1,32 @@
+# One command to run Countersign: docker compose up -d
+#
+# Open http://localhost:4300 and create the first administrator. To put it on a real address,
+# run it behind a reverse proxy that terminates TLS, set COUNTERSIGN_BASE_URL to that address
+# and COUNTERSIGN_TRUST_PROXY to 1 (in .env beside this file, or the shell). Other settings go
+# in .env too; docs/configuration.md lists them. Written on a machine without Docker: it was
+# not run there (see docs/self-hosting.md).
+services:
+  countersign:
+    build: .
+    image: countersign:local
+    restart: unless-stopped
+    # this machine only: a reverse proxy on the same host forwards to it
+    ports:
+      - '127.0.0.1:4300:4300'
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # these belong to the image and win over .env
+      COUNTERSIGN_DATA: /data
+      COUNTERSIGN_HOST: 0.0.0.0
+      COUNTERSIGN_PORT: '4300'
+      COUNTERSIGN_DIST: /app/dist/web
+      COUNTERSIGN_BASE_URL: ${COUNTERSIGN_BASE_URL:-http://localhost:4300}
+    volumes:
+      - countersign-data:/data
+    # longer than COUNTERSIGN_SHUTDOWN_SECONDS, so requests can finish
+    stop_grace_period: 40s
+
+volumes:
+  countersign-data:

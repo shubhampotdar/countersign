@@ -62,7 +62,7 @@ export interface DraftJson {
 export interface EvidenceJson {
   fileHashes: { mergedMain: { sha256: string }; finalDraftVersion: { sha256: string } };
   reviews: Array<{ reviewer: { id: string }; sha256: string; matchesFinalDraft: boolean }>;
-  conflicts: Array<{ decision: string; decidedBy: { id: string } }>;
+  conflicts: Array<{ kind: string; decision: string; decidedBy: { id: string } }>;
   merge: { selfCheck: { ok: boolean } };
   checks: unknown[];
   keyOutputImpact?: { outputs?: unknown[] };
@@ -104,10 +104,12 @@ export function sessionFrom(response: Response): string | null {
 
 const sessions = new Map<string, string>();
 
-/** The session of sample person `user` (`name=value`), signed in once and then kept. */
-export async function sessionOf(user: string): Promise<string> {
-  const kept = sessions.get(user);
-  if (kept) return kept;
+/**
+ * A new session of sample person `user` (`name=value`). The browser gets one of its own: switching
+ * person from its top bar changes who its session is, which must not change who the API calls
+ * made "as Marcus" are.
+ */
+export async function signIn(user: string): Promise<string> {
   const response = await fetch(`${BASE}/api/demo/sign-in`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -116,8 +118,14 @@ export async function sessionOf(user: string): Promise<string> {
   const session = response.ok ? sessionFrom(response) : null;
   if (!session)
     throw new Error(`demo sign-in as ${user}: ${response.status} ${await response.text()}`);
-  sessions.set(user, session);
   return session;
+}
+
+/** The session of sample person `user`, signed in once and then kept, for API calls. */
+export async function sessionOf(user: string): Promise<string> {
+  const kept = sessions.get(user) ?? (await signIn(user));
+  sessions.set(user, kept);
+  return kept;
 }
 
 /** A request to the API as `user`, whatever its answer. */

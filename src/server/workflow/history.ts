@@ -3,6 +3,7 @@
  * IC version", and "who last changed this cell or paragraph".
  */
 import type { Anchor } from '../../engine';
+import { modelRef } from '../work/model-ref';
 import { HttpError } from '../errors';
 import type { Blame } from '../../shared/api/files';
 import type { MergedSince } from '../../shared/api/versions';
@@ -98,11 +99,11 @@ export async function changesSince(
   const from = records.versionOf(fileId, versionId, true);
   const to = records.version(file.mainVersionId);
   const [before, after, found] = await Promise.all([
-    core.results.of('modelJson', { kind: file.kind, blob: from.blob }),
-    core.results.of('modelJson', { kind: file.kind, blob: to.blob }),
+    core.results.of('modelJson', { kind: file.kind, blob: modelRef(from) }),
+    core.results.of('modelJson', { kind: file.kind, blob: modelRef(to) }),
     compareVersions(core, from.id, to.id),
   ]);
-  const rows = await outputImpact(core, file.id, { blob: from.blob }, { blob: to.blob });
+  const rows = await outputImpact(core, file.id, { blob: modelRef(from) }, { blob: modelRef(to) });
   const crs = db.versions.mergedAfter(fileId, from.number);
   const impact: Impact | null = rows.length
     ? {
@@ -128,7 +129,7 @@ export async function blame(
 ): Promise<Blame | null> {
   const file = core.records.file(fileId);
   const versions = core.db.versions.mainOf(fileId);
-  const blobs = versions.map((v) => v.blob);
+  const blobs = versions.map((v) => modelRef(v));
   const index = await core.results.of('blame', { kind: file.kind, blobs, anchor });
   const found = index === null ? undefined : versions[index];
   return found ? blameResult(core, found) : null;

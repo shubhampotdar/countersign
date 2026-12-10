@@ -25,6 +25,7 @@ import {
   FileRecord,
   RequestStatus,
   User,
+  peoplePage,
   UsersById,
   VersionView,
   WorkspaceRecord,
@@ -153,6 +154,17 @@ export const WorkspaceSettingsBody = z.strictObject({
   onlyOwnersMerge: z.boolean().optional(),
   /** reported checks (checks.ts), by name, that must have passed on the version under review before merging */
   requiredChecks: z.array(CheckName).max(MAX_REQUIRED_CHECKS).optional(),
+  /**
+   * the whole map: for a required check, the account whose reports alone count for it (a member
+   * who may contribute, best one made for the outside system); a check left out counts anyone's
+   * report but the change request's author's
+   */
+  requiredCheckReporters: z
+    .partialRecord(CheckName, UserId)
+    .refine((r) => Object.keys(r).length <= MAX_REQUIRED_CHECKS, {
+      error: `must name at most ${MAX_REQUIRED_CHECKS} checks`,
+    })
+    .optional(),
 });
 export type WorkspaceSettingsBody = z.infer<typeof WorkspaceSettingsBody>;
 
@@ -215,7 +227,7 @@ export const listWorkspaceFiles = endpoint({
   access: 'user',
   params: WorkspaceParams,
   query: PageQuery,
-  response: page(WorkspaceFile),
+  response: peoplePage(WorkspaceFile),
 });
 
 /**
@@ -245,7 +257,7 @@ export const searchChangeRequests = endpoint({
   summary: 'Find change requests across your workspaces, a page at a time, newest first',
   access: 'user',
   query: ChangeRequestFilter.extend({ workspace: IdParam.optional() }),
-  response: page(ChangeRequestSearchResult),
+  response: peoplePage(ChangeRequestSearchResult),
 });
 
 export const listWorkspaceChangeRequests = endpoint({
@@ -255,7 +267,7 @@ export const listWorkspaceChangeRequests = endpoint({
   access: 'user',
   params: WorkspaceParams,
   query: ChangeRequestFilter,
-  response: page(ChangeRequestSummary),
+  response: peoplePage(ChangeRequestSummary),
 });
 
 export const getWorkspace = endpoint({

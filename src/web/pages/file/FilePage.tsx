@@ -15,6 +15,7 @@ import {
 import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { can } from '../../access';
+import { useSession } from '../../session';
 import { call } from '../../api/call';
 import { RoleNote } from '../../components/RoleNote';
 import { downloadUrl } from '../../api/call';
@@ -44,6 +45,7 @@ type FileTab = 'preview' | 'history' | 'drafts' | 'activity' | 'outputs';
 export function FilePage(): ReactElement {
   const { id } = useParams();
   const { data, error, reload } = useApi(getFile, id ? { params: { id } } : null);
+  const { userId } = useSession();
   const [tab, setTab] = useState<FileTab>('preview');
   const [starting, setStarting] = useState(false);
   const [locking, setLocking] = useState<VersionView | null>(null);
@@ -85,7 +87,7 @@ export function FilePage(): ReactElement {
   const draftItems = drafts.items ?? data.drafts;
   return (
     // the people this page's data names, for every name shown on it
-    <KnownPeople users={data.users}>
+    <KnownPeople users={{ ...data.users, ...versions.users, ...drafts.users }}>
       <div className="page">
         <ReloadFailed error={error} onRetry={reload} />
         <div className="ph">
@@ -140,6 +142,7 @@ export function FilePage(): ReactElement {
         <LockedVersions data={data} versions={versionItems} />
         <DefaultReviewers
           fileId={file.id}
+          workspaceId={data.workspace.id}
           reviewers={data.defaultReviewers}
           manages={manages}
           onChanged={reload}
@@ -215,7 +218,13 @@ export function FilePage(): ReactElement {
           />
         ) : null}
         {placing ? (
-          <PlaceCopyModal fileId={file.id} kind={file.kind} onClose={() => setPlacing(false)} />
+          <PlaceCopyModal
+            fileId={file.id}
+            kind={file.kind}
+            userId={userId}
+            mayChangeOthersDrafts={manages}
+            onClose={() => setPlacing(false)}
+          />
         ) : null}
         {locking ? (
           <LockVersionModal

@@ -50,7 +50,7 @@ export function WorkspacePage(): ReactElement {
   const requestItems = requests.items ?? data.requests;
   return (
     // the people this page's data names, for every name shown on it
-    <KnownPeople users={data.users}>
+    <KnownPeople users={{ ...data.users, ...files.users, ...requests.users }}>
       <div className="page">
         <ReloadFailed error={error} onRetry={reload} />
         <div className="ph">

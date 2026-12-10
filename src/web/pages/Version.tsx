@@ -1,5 +1,6 @@
 /** One version, or "what changed" between two versions (?compare=<older id>). */
 import type { ReactElement } from 'react';
+import { KnownPeople } from '../people';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download } from 'lucide-react';
 import { getFile } from '../../shared/api/files';
@@ -50,45 +51,48 @@ export function VersionPage(): ReactElement {
     body = <ComparisonView diff={diff} before={before.model} after={view.model} />;
   }
   return (
-    <div className={`page ${compare ? 'wide' : ''}`}>
-      <ReloadFailed error={error} onRetry={reload} />
-      <div className="ph" style={{ marginBottom: 12 }}>
-        <div className="grow">
-          <h1>
-            {version.draftId
-              ? `Draft version ${version.number}`
-              : `${T.main} version ${version.number}`}
-            {compare && before ? (
-              <span className="muted" style={{ fontWeight: 400 }}>
-                {' '}
-                compared with {before.version.draftId ? 'draft ' : ''}version{' '}
-                {before.version.number}
-              </span>
-            ) : null}
-          </h1>
-          <div className="sub">
-            <Link to={`/f/${file.file.id}`}>
-              <ArrowLeft size={13} /> {file.file.name}
-            </Link>{' '}
-            · {version.message} · <Person id={version.authorId} withAvatar={false} />{' '}
-            <Time iso={version.createdAt} />
-            {diff ? (
-              <>
-                {' '}
-                · <b>{diff.summary}</b>
-              </>
-            ) : null}
+    // the people this page's answer names, for every name shown on it
+    <KnownPeople users={file.users}>
+      <div className={`page ${compare ? 'wide' : ''}`}>
+        <ReloadFailed error={error} onRetry={reload} />
+        <div className="ph" style={{ marginBottom: 12 }}>
+          <div className="grow">
+            <h1>
+              {version.draftId
+                ? `Draft version ${version.number}`
+                : `${T.main} version ${version.number}`}
+              {compare && before ? (
+                <span className="muted" style={{ fontWeight: 400 }}>
+                  {' '}
+                  compared with {before.version.draftId ? 'draft ' : ''}version{' '}
+                  {before.version.number}
+                </span>
+              ) : null}
+            </h1>
+            <div className="sub">
+              <Link to={`/f/${file.file.id}`}>
+                <ArrowLeft size={13} /> {file.file.name}
+              </Link>{' '}
+              · {version.message} · <Person id={version.authorId} withAvatar={false} />{' '}
+              <Time iso={version.createdAt} />
+              {diff ? (
+                <>
+                  {' '}
+                  · <b>{diff.summary}</b>
+                </>
+              ) : null}
+            </div>
+          </div>
+          <div className="actions">
+            <a className="btn" href={downloadUrl(version.id)}>
+              <Download size={15} /> Download
+            </a>
           </div>
         </div>
-        <div className="actions">
-          <a className="btn" href={downloadUrl(version.id)}>
-            <Download size={15} /> Download
-          </a>
-        </div>
+        {/* a comparison's own notices already include its versions' */}
+        {compare ? null : <Notices notices={version.notices} className="mb" />}
+        {body}
       </div>
-      {/* a comparison's own notices already include its versions' */}
-      {compare ? null : <Notices notices={version.notices} className="mb" />}
-      {body}
-    </div>
+    </KnownPeople>
   );
 }

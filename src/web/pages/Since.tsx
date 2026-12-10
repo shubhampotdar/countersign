@@ -1,5 +1,6 @@
 /** "What changed since the IC version": a locked version compared with current Main. */
 import { useState, type ReactElement } from 'react';
+import { KnownPeople } from '../people';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, GitMerge, Lock } from 'lucide-react';
 import type { DriverRef, OutputImpact, OutputReading, Pos } from '../../engine/browser';
@@ -60,56 +61,59 @@ export function SincePage(): ReactElement {
       ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
   return (
-    <div className="page wide">
-      <ReloadFailed error={error} onRetry={reload} />
-      <div className="ph" style={{ marginBottom: 12 }}>
-        <div className="grow">
-          <h1 data-testid="since-title">
-            What changed since{' '}
-            <span className="lock-tag" style={{ fontSize: 16, verticalAlign: 3 }}>
-              <Lock size={13} /> {name}
-            </span>
-          </h1>
-          <div className="sub">
-            <Link to={`/f/${id}`}>
-              <ArrowLeft size={13} /> {file.file.name}
-            </Link>
-            ·
-            <span>
-              {T.main} version {from.number}
-              {from.lockedAt && from.lockedBy ? (
-                <>
-                  {' '}
-                  (locked <Time iso={from.lockedAt} /> by{' '}
-                  <Person id={from.lockedBy} withAvatar={false} />)
-                </>
-              ) : null}{' '}
-              compared with {T.main} now (version {data.to.number})
-            </span>
-            ·<b>{data.diff.summary}</b>
-          </div>
-          <div className="cr-kinds">
-            <KindChips kind={file.file.kind} counts={data.diff.counts} testId="since-kinds" />
+    // the people this page's answer names, for every name shown on it
+    <KnownPeople users={data.users}>
+      <div className="page wide">
+        <ReloadFailed error={error} onRetry={reload} />
+        <div className="ph" style={{ marginBottom: 12 }}>
+          <div className="grow">
+            <h1 data-testid="since-title">
+              What changed since{' '}
+              <span className="lock-tag" style={{ fontSize: 16, verticalAlign: 3 }}>
+                <Lock size={13} /> {name}
+              </span>
+            </h1>
+            <div className="sub">
+              <Link to={`/f/${id}`}>
+                <ArrowLeft size={13} /> {file.file.name}
+              </Link>
+              ·
+              <span>
+                {T.main} version {from.number}
+                {from.lockedAt && from.lockedBy ? (
+                  <>
+                    {' '}
+                    (locked <Time iso={from.lockedAt} /> by{' '}
+                    <Person id={from.lockedBy} withAvatar={false} />)
+                  </>
+                ) : null}{' '}
+                compared with {T.main} now (version {data.to.number})
+              </span>
+              ·<b>{data.diff.summary}</b>
+            </div>
+            <div className="cr-kinds">
+              <KindChips kind={file.file.kind} counts={data.diff.counts} testId="since-kinds" />
+            </div>
           </div>
         </div>
+        <div
+          className="grid-2 mb"
+          style={{ gridTemplateColumns: impact ? `minmax(0,1fr) ${IMPACT_PANEL_PX}px` : '1fr' }}
+        >
+          {impact ? (
+            <ImpactPanel impact={impact} title={`Key outputs since ${name}`} onPick={pickDriver} />
+          ) : null}
+          <MergedSinceCard requests={data.crs} name={name} />
+        </div>
+        <ComparisonView
+          diff={data.diff}
+          before={data.before}
+          after={data.after}
+          initialFocus={focus}
+          outputs={placements(impact?.rows ?? [])}
+        />
       </div>
-      <div
-        className="grid-2 mb"
-        style={{ gridTemplateColumns: impact ? `minmax(0,1fr) ${IMPACT_PANEL_PX}px` : '1fr' }}
-      >
-        {impact ? (
-          <ImpactPanel impact={impact} title={`Key outputs since ${name}`} onPick={pickDriver} />
-        ) : null}
-        <MergedSinceCard requests={data.crs} name={name} />
-      </div>
-      <ComparisonView
-        diff={data.diff}
-        before={data.before}
-        after={data.after}
-        initialFocus={focus}
-        outputs={placements(impact?.rows ?? [])}
-      />
-    </div>
+    </KnownPeople>
   );
 }
 

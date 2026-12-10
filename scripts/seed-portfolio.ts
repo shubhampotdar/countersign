@@ -120,7 +120,13 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'priya',
   );
   at('2026-11-03T09:40:00-08:00');
-  await wf.review(cr.id, 'approved', 'Ties to the estoppels.', 'elena');
+  await wf.review(
+    cr.id,
+    'approved',
+    'Ties to the estoppels.',
+    'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
+  );
   await wf.merge(cr.id, {}, 'elena');
 
   // ------------------------------------------------ #2 merged: sheet removed, sheet renamed
@@ -142,7 +148,13 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'marcus',
   );
   at('2026-11-05T13:00:00-08:00');
-  await wf.review(cr.id, 'approved', 'No value changes, as described.', 'elena');
+  await wf.review(
+    cr.id,
+    'approved',
+    'No value changes, as described.',
+    'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
+  );
   await wf.merge(cr.id, {}, 'marcus');
 
   // ------------------------------------------------ #3 merged: rows inserted on Assumptions, a 120-cell formula run, loan sizing formula
@@ -181,7 +193,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
   );
   wf.resolveComment(thread.id, true, 'elena');
   at('2026-11-10T09:15:00-08:00');
-  await wf.review(cr.id, 'approved', '', 'elena');
+  await wf.review(cr.id, 'approved', '', 'elena', wf.draft(wf.cr(cr.id).draftId).headVersionId);
   await wf.merge(cr.id, {}, 'elena');
 
   at('2026-11-11T09:00:00-08:00');
@@ -248,6 +260,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'approved',
     'Good catch. Forward NOI is what the buyers will underwrite.',
     'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
   );
 
   // #6 typed numbers over formulas
@@ -273,6 +286,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'changes_requested',
     'Please don’t paste values over the opex formulas: put the budget on its own row and reference it, otherwise the expense growth and the per-SF assumptions stop flowing through.',
     'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
   );
 
   // #7 formatting only
@@ -288,7 +302,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'marcus',
   );
   at('2026-11-17T11:15:00-08:00');
-  await wf.review(cr.id, 'approved', '', 'elena');
+  await wf.review(cr.id, 'approved', '', 'elena', wf.draft(wf.cr(cr.id).draftId).headVersionId);
 
   // #8 column inserted and column deleted
   at('2026-11-18T09:00:00-08:00');
@@ -371,6 +385,7 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
     'approved',
     'Approved as a lender alternative; resolve the conflicts with Main when merging.',
     'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
   );
 
   await seedPurchaseAgreement(wf, at, workspace.id);
@@ -446,7 +461,13 @@ async function seedPurchaseAgreement(
     'david',
   );
   at('2026-11-06T15:30:00-08:00');
-  await wf.review(cr.id, 'approved', 'Business points match the LOI.', 'elena');
+  await wf.review(
+    cr.id,
+    'approved',
+    'Business points match the LOI.',
+    'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
+  );
   await wf.merge(cr.id, {}, 'david');
 
   at('2026-11-20T16:30:00-08:00');
@@ -540,7 +561,7 @@ async function seedFund(wf: Workflow, at: SetClock): Promise<void> {
     'priya',
   );
   at('2026-10-15T10:00:00-07:00');
-  await wf.review(cr.id, 'approved', '', 'elena');
+  await wf.review(cr.id, 'approved', '', 'elena', wf.draft(wf.cr(cr.id).draftId).headVersionId);
   await wf.merge(cr.id, {}, 'priya');
   at('2026-10-20T16:00:00-07:00');
   wf.lockVersion(wf.file(book.id).mainVersionId, 'Q3 board pack', 'elena');
@@ -607,5 +628,11 @@ async function seedFund(wf: Workflow, at: SetClock): Promise<void> {
     'marcus',
   );
   at('2026-11-20T11:00:00-08:00');
-  await wf.review(cr.id, 'approved', 'Matches the new template.', 'elena');
+  await wf.review(
+    cr.id,
+    'approved',
+    'Matches the new template.',
+    'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
+  );
 }

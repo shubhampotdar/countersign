@@ -10,16 +10,19 @@ import type { User } from '../../../shared/api/records';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { PersonSearch } from '../../components/mentions/PersonSearch';
+import { useFocusAfterRemoval } from '../../components/useFocusAfterRemoval';
 import { Avatar } from '../../components/ui';
 import { nameOf, usePeople } from '../../people';
 
 export function DefaultReviewers({
   fileId,
+  workspaceId,
   reviewers: given,
   manages,
   onChanged,
 }: {
   fileId: number;
+  workspaceId: number;
   reviewers: string[];
   manages: boolean;
   onChanged: () => void;
@@ -30,12 +33,15 @@ export function DefaultReviewers({
   const known = (id: string): User | undefined => personOf(id) ?? found[id];
   const [reviewers, setReviewers] = useState(given);
   const saving = useAction();
+  const { headingRef, removed } = useFocusAfterRemoval<HTMLElement>();
   const save = (next: string[]): Promise<boolean> =>
     saving.run(async () => {
       const saved = await call(setDefaultReviewers, {
         params: { id: fileId },
         body: { reviewers: next },
       });
+      // a chip removed takes its button, so focus goes to the heading
+      if (saved.reviewers.length < reviewers.length) removed();
       setReviewers(saved.reviewers);
       onChanged();
     });
@@ -44,7 +50,9 @@ export function DefaultReviewers({
     <div className="card mb" data-testid="default-reviewers">
       <div className="card-b col" style={{ gap: 8 }}>
         <div>
-          <strong>Default reviewers</strong>{' '}
+          <strong ref={headingRef} tabIndex={-1}>
+            Default reviewers
+          </strong>{' '}
           <span className="small muted">— asked to review every change request on this file</span>
         </div>
         {reviewers.length === 0 ? (
@@ -76,6 +84,8 @@ export function DefaultReviewers({
           <div style={{ maxWidth: 360 }}>
             <PersonSearch
               label="Add a reviewer"
+              workspaceId={workspaceId}
+              can="review"
               leaveOut={reviewers}
               disabled={saving.busy}
               onPick={(person) => {

@@ -46,13 +46,24 @@ export async function collectBlobs(
   return collected;
 }
 
-/** Collect every hour, and once now; returns a function that stops it. */
+/**
+ * Collect every hour, and once now, after tidying up what a process stopped
+ * part way left behind; returns a function that stops it.
+ */
 export function startCollecting(db: Db, blobs: BlobStore, log: Logger): () => void {
   let running = false;
+  let recovered = false;
+  const recover = async (): Promise<void> => {
+    if (recovered) return;
+    recovered = true;
+    const done = await blobs.recover();
+    if (done.restored || done.removed) log.info('Tidied up stored files left part way', done);
+  };
   const run = (): void => {
     if (running) return;
     running = true;
-    collectBlobs(db, blobs)
+    recover()
+      .then(() => collectBlobs(db, blobs))
       .then((collected) => {
         if (collected.blobs || collected.staged)
           log.info('Deleted files nothing refers to', { ...collected });

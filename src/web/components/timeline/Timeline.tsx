@@ -7,10 +7,10 @@ import type { ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { MessageSquare } from 'lucide-react';
 import type { CommentThread } from '../../../shared/api/change-requests';
-import type { ActivityEvent } from '../../../shared/api/records';
+import type { ActivityEvent, RequestStatus } from '../../../shared/api/records';
 import { ThreadCard } from '../Comments';
 import { Time } from '../ui';
-import { describe } from './describe';
+import { describe, type EventContext } from './describe';
 import { ICON_SIZE, iconFor } from './icons';
 import { ResolutionLine } from './resolutions';
 import { MentionText } from '../mentions/MentionText';
@@ -26,9 +26,11 @@ function EventMeta({ event }: { event: ActivityEvent }): ReactElement {
 export function EventLine({
   e: event,
   showContext,
+  context,
 }: {
   e: ActivityEvent;
   showContext?: boolean;
+  context?: EventContext;
 }): ReactElement {
   const icon = iconFor(event.type);
   const resolutions = event.type === 'cr.merged' ? (event.data.resolutions ?? []) : [];
@@ -36,7 +38,7 @@ export function EventLine({
     <div className="tl-item">
       <span className={`tl-icon ${icon.tone ?? ''}`}>{icon.node}</span>
       <div className="tl-body">
-        {describe(event)} <EventMeta event={event} />
+        {describe(event, context)} <EventMeta event={event} />
         {showContext && event.crId ? (
           <>
             {' '}
@@ -81,15 +83,36 @@ function isReview(event: ActivityEvent): boolean {
 }
 
 /** Conversation: events interleaved with full comment threads and review notes. */
+/**
+ * The versions added while the request was closed. Loaded events always run up to the newest, so
+ * walking back from the status now is exact even when the close is on a page not yet loaded.
+ */
+export function addedWhileClosed(
+  events: readonly ActivityEvent[],
+  status: RequestStatus,
+): Set<number> {
+  const found = new Set<number>();
+  let after: RequestStatus = status;
+  for (const event of events.toReversed()) {
+    if (event.type === 'cr.version_added' && after === 'closed') found.add(event.id);
+    if (event.type === 'cr.closed') after = 'open';
+    if (event.type === 'cr.reopened') after = 'closed';
+  }
+  return found;
+}
+
 export function Conversation({
   events,
   threads,
+  status,
   onChanged,
   onJump,
   canWrite,
 }: {
   events: ActivityEvent[];
   threads: CommentThread[];
+  /** the request's status now */
+  status: RequestStatus;
   onChanged: () => void;
   onJump: (thread: CommentThread) => void;
   canWrite: boolean;
@@ -97,6 +120,7 @@ export function Conversation({
   const threadsById = new Map(threads.map((t) => [t.id, t]));
   // replies are shown inside their thread, so their own events would repeat them
   const shown = events.filter((e) => e.type !== 'cr.reply');
+  const whileClosed = addedWhileClosed(events, status);
   return (
     <div className="timeline">
       {shown.map((event) => {
@@ -123,7 +147,13 @@ export function Conversation({
         if (isReview(event) && event.data.body) {
           return <ReviewWithNote key={event.id} event={event} body={event.data.body} />;
         }
-        return <EventLine key={event.id} e={event} />;
+        return (
+          <EventLine
+            key={event.id}
+            e={event}
+            context={{ whileClosed: whileClosed.has(event.id) }}
+          />
+        );
       })}
     </div>
   );

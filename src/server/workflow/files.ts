@@ -129,6 +129,45 @@ export function mustReview(
 }
 
 /**
+ * Who reports each required check, as the settings now say: the map given,
+ * each for a required check and naming a member who may contribute, or the
+ * one kept, less the checks no longer required.
+ */
+function checkReporters(
+  core: WorkflowCore,
+  workspaceId: number,
+  requiredChecks: readonly string[],
+  settings: WorkspaceSettingsBody,
+  current: WorkspaceRow,
+): Record<string, string> {
+  const given = settings.requiredCheckReporters;
+  if (!given)
+    return Object.fromEntries(
+      Object.entries(current.requiredCheckReporters).filter(([name]) =>
+        requiredChecks.includes(name),
+      ),
+    );
+  const reporters: Record<string, string> = {};
+  for (const [name, userId] of Object.entries(given)) {
+    if (userId === undefined) continue;
+    const path = `requiredCheckReporters.${name}`;
+    if (!requiredChecks.includes(name))
+      throw new HttpError('invalid_request', `“${name}” is not a required check here.`, {
+        fields: [{ path, message: 'is not a required check' }],
+      });
+    const role = core.db.members.roleOf(workspaceId, userId);
+    if (!role || !WORKSPACE_ACTIONS.contribute.includes(role))
+      throw new HttpError(
+        'invalid_request',
+        'That account cannot report checks in this workspace: only its owners and editors can.',
+        { fields: [{ path, message: 'cannot report checks in this workspace' }] },
+      );
+    reporters[name] = userId;
+  }
+  return reporters;
+}
+
+/**
  * Change the merge rules of a workspace. Fields left undefined keep their
  * value; the contract has already checked the ranges.
  */
@@ -140,6 +179,10 @@ export function updateWorkspaceSettings(
   const { db, records } = core;
   const current = records.workspace(id);
   if (settings.impactApprover) mustReview(core, id, settings.impactApprover, 'impactApprover');
+  const requiredChecks = settings.requiredChecks
+    ? [...new Set(settings.requiredChecks)]
+    : current.requiredChecks;
+  const reporters = checkReporters(core, id, requiredChecks, settings, current);
   db.workspaces.setRules(id, {
     requiredApprovals: settings.requiredApprovals ?? current.requiredApprovals,
     requireChecks: settings.requireChecks ?? current.requireChecks,
@@ -151,9 +194,8 @@ export function updateWorkspaceSettings(
         ? current.impactApprover
         : settings.impactApprover || null,
     onlyOwnersMerge: settings.onlyOwnersMerge ?? current.onlyOwnersMerge,
-    requiredChecks: settings.requiredChecks
-      ? [...new Set(settings.requiredChecks)]
-      : current.requiredChecks,
+    requiredChecks,
+    requiredCheckReporters: reporters,
   });
   return records.workspace(id);
 }

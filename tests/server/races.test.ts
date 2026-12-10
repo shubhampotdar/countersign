@@ -54,10 +54,10 @@ async function approved(moved: boolean) {
     const other = s.wf.startDraft(fileId, 'Fees', 'own');
     await s.wf.editDraft(other.id, set('B3', '12'), 'fees', 'own');
     const ocr = await s.wf.openChangeRequest(other.id, 'Fees', '', ['vp'], 'own');
-    s.wf.review(ocr.id, 'approved', '', 'vp');
+    s.wf.review(ocr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(ocr.id).draftId).headVersionId);
     await s.wf.merge(ocr.id, {}, 'own');
   }
-  s.wf.review(cr.id, 'approved', '', 'vp');
+  s.wf.review(cr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId);
   return { cr, draft };
 }
 
@@ -215,9 +215,9 @@ describe('a person removed from the workspace while the engine works for them', 
     const other = s.wf.startDraft(demoFile, 'Fees', 'ana');
     await s.wf.editDraft(other.id, set('B2', '12'), 'fees', 'ana');
     const ocr = await s.wf.openChangeRequest(other.id, 'Fees', '', ['vp'], 'ana');
-    s.wf.review(ocr.id, 'approved', '', 'vp');
+    s.wf.review(ocr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(ocr.id).draftId).headVersionId);
     await s.wf.merge(ocr.id, {}, 'ana');
-    s.wf.review(cr.id, 'approved', '', 'vp');
+    s.wf.review(cr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId);
     const mainBefore = s.wf.file(demoFile).mainVersionId;
     const { first: merged } = await meanwhile(
       s.engine,

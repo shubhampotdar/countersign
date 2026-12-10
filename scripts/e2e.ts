@@ -15,18 +15,21 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanPath } from './e2e/flows/clean-path';
+import { collaboration } from './e2e/flows/collaboration';
 import { compareTwoFiles } from './e2e/flows/compare';
 import { conflicts } from './e2e/flows/conflicts';
 import { documents } from './e2e/flows/documents';
 import { editorAndChecks } from './e2e/flows/editor-and-checks';
 import { identity } from './e2e/flows/identity';
+import { itemsAndConflicts } from './e2e/flows/items-and-conflicts';
+import { stalePages } from './e2e/flows/stale-pages';
 import { kindsOfChange } from './e2e/flows/kinds-of-change';
 import { outputDrivers } from './e2e/flows/output-drivers';
 import { outputsAndHistory } from './e2e/flows/outputs-and-history';
 import { realFiles } from './e2e/flows/real-files';
 import { tablet } from './e2e/flows/tablet';
 import { returnedCopies } from './e2e/flows/returned-copies';
-import { sessionOf } from './e2e/api';
+import { signIn } from './e2e/api';
 import { structuralMerge } from './e2e/flows/structural-merge';
 import {
   RESULTS_FILE,
@@ -53,23 +56,36 @@ const FLOWS = [
   kindsOfChange,
   outputDrivers,
   realFiles,
+  itemsAndConflicts,
+  collaboration,
+  stalePages,
   tablet,
   identity,
 ];
 
+/**
+ * `E2E_ONLY=itemsAndConflicts,stalePages`: only those flows, by name, for working on them; a flow
+ * may rely on what an earlier one left, so the full run is the one that counts, and only it writes
+ * the results file.
+ */
+const ONLY = process.env.E2E_ONLY?.split(',').map((name) => name.trim());
+
 async function main(): Promise<void> {
+  const flows = ONLY ? FLOWS.filter((flow) => ONLY.includes(flow.name)) : FLOWS;
+  if (ONLY && flows.length !== ONLY.length)
+    throw new Error(`E2E_ONLY names a flow there is not: ${ONLY.join(', ')}`);
   const chrome = chromePath();
   prepare();
   await startServer();
   // the browser starts as Marcus, the analyst; flows switch person from the top bar
-  const { browser, page } = await openBrowser(chrome, await sessionOf('marcus'));
+  const { browser, page } = await openBrowser(chrome, await signIn('marcus'));
   const ui = new Ui(page);
-  for (const flow of FLOWS) await flow(ui);
+  for (const flow of flows) await flow(ui);
   await browser.close();
   console.log(
     `\nAll ${passedCount()} end-to-end checks passed. Screenshots in ${path.relative(process.cwd(), SHOTS)}/.`,
   );
-  writeFileSync(RESULTS_FILE, resultsLog());
+  if (!ONLY) writeFileSync(RESULTS_FILE, resultsLog());
 }
 
 main()

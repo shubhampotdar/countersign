@@ -1,6 +1,6 @@
 /**
- * A comment box that helps write mentions: typing "@" and at least two letters offers the people
- * whose names start so (GET /people?q=), and picking one puts `@[name](id)` in the text. Arrow
+ * A comment box that helps write mentions: typing "@" and at least two letters offers the members
+ * of the change request's workspace whose names start so (GET /people?q=&workspace=), and picking one puts `@[name](id)` in the text. Arrow
  * keys move through the offer, Enter or Tab takes one, Escape closes it; the box is a combobox
  * for a screen reader.
  */
@@ -9,6 +9,7 @@ import { mention } from '../../../shared/api/common';
 import { listPeople } from '../../../shared/api/members';
 import type { User } from '../../../shared/api/records';
 import { useApi } from '../../api/hooks';
+import { useMentionWorkspace } from './MentionScope';
 import { offerKey, optionId, PeopleOptions } from './PeopleOptions';
 
 /** "@" and the letters typed since, just before the caret, at the start or after a space. */
@@ -48,7 +49,11 @@ export function MentionBox({
   const listId = useId();
   const [typing, setTyping] = useState<Typing | null>(null);
   const [active, setActive] = useState(0);
-  const { data } = useApi(listPeople, typing ? { query: { q: typing.query } } : null);
+  const workspace = useMentionWorkspace();
+  const { data } = useApi(
+    listPeople,
+    typing ? { query: { q: typing.query, workspace: String(workspace) } } : null,
+  );
   const offered: User[] = typing ? (data?.items ?? []).slice(0, SHOWN) : [];
   const open = offered.length > 0;
 

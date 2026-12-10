@@ -19,7 +19,13 @@ async function placed(answer: PlacedCopy): Promise<HTMLElement> {
   render(
     <MemoryRouter>
       <ToastProvider>
-        <PlaceCopyModal fileId={2} kind="xlsx" onClose={() => undefined} />
+        <PlaceCopyModal
+          fileId={2}
+          kind="xlsx"
+          userId="priya"
+          mayChangeOthersDrafts={false}
+          onClose={() => undefined}
+        />
       </ToastProvider>
     </MemoryRouter>,
   );

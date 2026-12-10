@@ -5,6 +5,8 @@
  * if the workspace says so, dismisses approvals given to earlier versions.
  */
 import { stillAllowed } from '../work/request-context';
+import { actorOf } from '../auth/actor';
+import { decide } from '../auth/policy';
 import type { CellEdit, ParagraphEdit } from '../../engine';
 import type { DraftRow } from '../db/tables/drafts';
 import type { EventScope } from '../db/tables/events';
@@ -115,6 +117,7 @@ export async function addStoredVersion(
     // read, checked and written in one transaction: nothing can come between
     stillAllowed();
     const draft = startingHead(core, draftId, expectedHead);
+    mayAddVersion(core, draft, actor);
     const file = records.file(draft.fileId);
     const head = records.version(draft.headVersionId);
     if (head.blob === blob)
@@ -126,8 +129,10 @@ export async function addStoredVersion(
         },
       );
     const number = db.versions.nextDraftNumber(draftId);
-    const cr = records.openCrForDraft(draftId);
-    crId = cr?.id ?? null;
+    // the draft's change request, open or closed: a version added while it is closed is on its
+    // timeline too, and whether approvals still count is worked out from the versions (approvals.ts)
+    const cr = db.changeRequests.latestOfDraft(draftId);
+    crId = cr?.status === 'open' ? cr.id : null;
     const id = db.versions.insert({
       fileId: file.id,
       draftId,
@@ -148,13 +153,32 @@ export async function addStoredVersion(
       db.changeRequests.touch(cr.id);
       const scope = { workspace: file.workspaceId, file: file.id, cr: cr.id };
       records.event('cr.version_added', actor, scope, { versionId: id, number, message, source });
-      if (records.workspace(file.workspaceId).dismissStaleApprovals)
+      // the setting is about the author's own new versions: what someone else adds was not approved
+      if (records.workspace(file.workspaceId).dismissStaleApprovals || actor !== cr.authorId)
         dismissApprovals(core, cr.id, scope, number);
     }
     return records.version(id);
   });
   if (crId !== null) await runChecks(core, crId);
   return version;
+}
+
+/**
+ * Refuse `actor` a new version of `draft` unless they may add one: the one rule
+ * for every way a version arrives (an upload, either editor, a returned copy).
+ * Its author may; anyone else needs what changing someone else's draft needs,
+ * and is told so in the route's own words. Checked in the writing transaction.
+ */
+export function mayAddVersion(core: WorkflowCore, draft: DraftRow, actor: string): void {
+  const workspace = core.records.workspace(core.records.file(draft.fileId).workspaceId);
+  const refusal = decide(actorOf(core.db, actor), 'contribute', {
+    type: 'workspace',
+    id: workspace.id,
+    onlyOwnersMerge: workspace.onlyOwnersMerge,
+    authorId: draft.createdBy,
+  });
+  if (refusal?.hidden) throw new HttpError('not_found', 'Draft not found');
+  if (refusal) throw new HttpError('forbidden', refusal.reason);
 }
 
 /** An approval is of the bytes that were reviewed: a new version makes it stale. */

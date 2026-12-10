@@ -6,6 +6,7 @@
  * the merge itself compute each one once.
  */
 import type { MergeConflict, Resolutions } from '../../engine';
+import { modelRef } from '../work/model-ref';
 import type { Interactions, MergeTimeCheck, WriterPlan } from '../../shared/api/change-requests';
 import type { VersionRow } from '../db/tables/versions';
 import { HttpError } from '../errors';
@@ -47,9 +48,9 @@ export async function computeMerge(
     return { ...versions, conflicts: [], unresolved: [], stats: {}, notices: [], key: null };
   const key: MergeKey = {
     kind: file.kind,
-    base: base.blob,
-    main: main.blob,
-    head: head.blob,
+    base: modelRef(base),
+    main: modelRef(main),
+    head: modelRef(head),
     resolutions,
   };
   const merged = await core.results.of('merge', key);

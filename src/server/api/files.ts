@@ -53,12 +53,20 @@ export function fileRoutes(wf: Workflow): Route[] {
     );
 
   return [
-    route(api.listFileVersions, inWorkspace('read', fileAt()), ({ params, query }) =>
-      versionsOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+    route(api.listFileVersions, inWorkspace('read', fileAt()), async ({ params, query, found }) =>
+      withUsers(
+        wf,
+        found[0].workspace.id,
+        await versionsOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+      ),
     ),
 
-    route(api.listFileDrafts, inWorkspace('read', fileAt()), ({ params, query }) =>
-      draftsOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+    route(api.listFileDrafts, inWorkspace('read', fileAt()), async ({ params, query, found }) =>
+      withUsers(
+        wf,
+        found[0].workspace.id,
+        await draftsOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+      ),
     ),
 
     route(api.getFile, inWorkspace('read', fileAt()), async ({ params, who, found }) => {

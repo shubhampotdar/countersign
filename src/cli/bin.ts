@@ -1,30 +1,25 @@
 /**
- * `countersign`, the command line (D26): `npm run countersign -- <command>`.
- * The operator commands (serve, migrate, user) come from src/server/cli.ts and
- * are loaded only when one is asked for. The file commands (diff, merge,
- * stamp, verify-evidence) join them through `runCli` once src/cli/main.ts
- * exists (seam 5); until then this entry point knows the operator commands
- * only.
+ * `countersign`, the command line (D26): `npm run countersign -- <command>`
+ * from a checkout, `node dist/server/countersign.js <command>` once built.
+ * The file commands (diff, merge, stamp, verify-evidence) need no server; the
+ * operator commands (serve, migrate, user, backup, restore) load it, from
+ * src/server/cli.ts, only when one is run, so a Git driver calling `diff`
+ * never opens a database.
  */
+import { SERVER_COMMAND_SUMMARIES, type ServerCommandName } from '../server/cli-summaries';
+import { type Command, fileCommands, runCli } from './main';
 
-async function main(argv: string[]): Promise<number> {
-  const { serverCommands } = await import('../server/cli');
-  const [name, ...rest] = argv;
-  const command = name === undefined ? undefined : serverCommands[name];
-  if (!command) {
-    const width = Math.max(...Object.keys(serverCommands).map((key) => key.length));
-    const lines = Object.entries(serverCommands).map(
-      ([key, c]) => `  countersign ${key.padEnd(width)}  ${c.summary}`,
-    );
-    const help = name === undefined || name === '--help' || name === 'help';
-    process[help ? 'stdout' : 'stderr'].write(
-      [...(help ? [] : [`Unknown command “${name}”.`]), 'Commands:', ...lines, ''].join('\n'),
-    );
-    return help ? 0 : 2;
-  }
-  return command.run(rest);
-}
+const serverCommands = Object.fromEntries(
+  Object.entries(SERVER_COMMAND_SUMMARIES).map(([name, summary]): [string, Command] => [
+    name,
+    {
+      summary,
+      run: async (argv) =>
+        (await import('../server/cli')).serverCommands[name as ServerCommandName].run(argv),
+    },
+  ]),
+);
 
-void main(process.argv.slice(2)).then((code) => {
+void runCli(process.argv.slice(2), { ...fileCommands, ...serverCommands }).then((code) => {
   process.exitCode = code;
 });

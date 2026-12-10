@@ -1,4 +1,8 @@
-/** The checks run on the latest draft version, each with its findings linked to the place in the changes. */
+/**
+ * The checks run on the latest draft version, each with its findings linked to the place in the
+ * changes. A reported check that does not count for the merge rules (by the author, or not from the
+ * account the check is set to) is shown as not counting, with why, and left out of the summary.
+ */
 import { useState, type ReactElement } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -25,6 +29,7 @@ import { plural } from '../../format';
 import { nameOf, usePeople } from '../../people';
 import { useToast } from '../../toast';
 import { statusWords, tallyChecks, verdictOf } from './check-status';
+import { NotRecalculatedText, staleCells } from './NotRecalculatedText';
 
 /** Each status has its own shape, and its words for screen readers: never colour alone. */
 function CheckIcon({ status }: { status: string }): ReactElement {
@@ -78,12 +83,32 @@ function ReportedBy({ id }: { id: string | null }): ReactElement {
   return <span>Reported by {id ? nameOf(personOf(id)) : 'another system'}</span>;
 }
 
-function CheckRow({ crId, check }: { crId: number; check: CheckRun }): ReactElement {
+/** The icon of a report that does not count, named for screen readers as CheckIcon's are. */
+const NOT_COUNTED = { role: 'img', 'aria-label': 'Does not count' };
+
+/** Why a report does not count, in words; null when it does. */
+function useWhyNotCounted(check: CheckRun, data: ChangeRequestPageData): string | null {
+  const personOf = usePeople();
+  if (check.counts) return null;
+  if (check.reportedBy === data.cr.authorId) return 'Reported by the author of this change request';
+  const setTo = data.workspace.requiredCheckReporters[check.name];
+  return setTo
+    ? `Not from ${nameOf(personOf(setTo))}, the account this check is set to`
+    : 'Not from the account this check is set to';
+}
+
+function CheckRow({ check, data }: { check: CheckRun; data: ChangeRequestPageData }): ReactElement {
   const [open, setOpen] = useState(false);
   const findings = check.details;
+  const notCounted = useWhyNotCounted(check, data);
   return (
     <div className="check-row">
-      <CheckIcon status={check.status} />
+      {notCounted ? (
+        // whatever it reported, it is not a pass or a failure here
+        <CircleSlash className="check-ic other" {...NOT_COUNTED} />
+      ) : (
+        <CheckIcon status={check.status} />
+      )}
       <div className="grow">
         <div className="row" style={{ gap: 8 }}>
           <b>{check.name}</b>
@@ -91,8 +116,20 @@ function CheckRow({ crId, check }: { crId: number; check: CheckRun }): ReactElem
           {verdictOf(check.status) === 'other' ? (
             <span className="tag check-other">{statusWords(check.status)}</span>
           ) : null}
-          <span className="muted small">{check.summary}</span>
+          {notCounted ? <span className="tag check-other">Does not count</span> : null}
+          <span className="muted small">
+            <NotRecalculatedText
+              words={check.summary}
+              cells={staleCells([check])}
+              crId={data.cr.id}
+            />
+          </span>
         </div>
+        {notCounted ? (
+          <div className="tiny muted">
+            {notCounted}, so its result ({statusWords(check.status)}) does not count toward merging.
+          </div>
+        ) : null}
         {check.source === 'reported' ? (
           <div className="tiny muted row" style={{ gap: 8 }}>
             {/* reported through the API by another system, on someone's token */}
@@ -115,7 +152,7 @@ function CheckRow({ crId, check }: { crId: number; check: CheckRun }): ReactElem
             >
               {open ? 'Hide' : 'Show'} {plural(findings.length, 'finding')}
             </button>
-            {open ? <Findings crId={crId} findings={findings} /> : null}
+            {open ? <Findings crId={data.cr.id} findings={findings} /> : null}
           </>
         ) : null}
       </div>
@@ -133,7 +170,9 @@ export function ChecksCard({
 }): ReactElement {
   const toast = useToast();
   const { checks, cr } = data;
-  const tally = tallyChecks(checks);
+  // the summary is of reports that count, as the server's own counts are
+  const counting = checks.filter((check) => check.counts);
+  const tally = tallyChecks(counting);
   const rerun = async (): Promise<void> => {
     try {
       await call(rerunChecks, { params: { id: cr.id } });
@@ -148,7 +187,7 @@ export function ChecksCard({
   else if (tally.unsettled.length > 0)
     verdict = <span className="tag check-other">{tally.unsettled.length} did not run</span>;
   else if (tally.running > 0) verdict = <span className="tag">running</span>;
-  else if (checks.length > 0) verdict = <span className="tag ok">all passing</span>;
+  else if (counting.length > 0) verdict = <span className="tag ok">all passing</span>;
   return (
     <div className="card" data-testid="checks-card">
       <div className="card-h">
@@ -169,7 +208,7 @@ export function ChecksCard({
       <div>
         {checks.length === 0 ? <div className="empty small">No checks have run.</div> : null}
         {checks.map((check) => (
-          <CheckRow key={check.id} crId={cr.id} check={check} />
+          <CheckRow key={check.id} check={check} data={data} />
         ))}
       </div>
     </div>

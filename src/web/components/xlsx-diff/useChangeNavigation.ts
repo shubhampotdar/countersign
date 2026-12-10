@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DriverRef, SheetDiff } from '../../../engine/browser';
 import type { KindKey } from '../../../shared/kinds';
 import type { Selection } from '../sheet-grid/addresses';
-import { isTyping } from '../../keyboard';
+import { heldModifier, isTyping } from '../../keyboard';
 import {
   itemAt,
   navigableItems,
@@ -95,7 +95,7 @@ export function useChangeNavigation({
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target) || heldModifier(e)) return;
       if (NEXT_KEYS.has(e.key)) {
         e.preventDefault();
         latestStep.current(1);

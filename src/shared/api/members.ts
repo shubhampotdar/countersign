@@ -71,9 +71,16 @@ const MemberParams = z.object({ id: IdParam, userId: UserId });
 export const listPeople = endpoint({
   method: 'GET',
   path: '/people',
-  summary: 'People who share a workspace with you, a page at a time, by name',
+  summary:
+    'People who share a workspace with you, or the members of one, a page at a time, by name',
   access: 'user',
-  query: PageQuery.extend({ q: z.string().trim().max(100).optional() }),
+  query: PageQuery.extend({
+    q: z.string().trim().max(100).optional(),
+    /** only that workspace's current members (404 to someone who is not one) */
+    workspace: IdParam.optional(),
+    /** with `workspace`: only those whose role lets them review (and approve) */
+    can: z.enum(['review']).optional(),
+  }),
   response: page(User),
 });
 

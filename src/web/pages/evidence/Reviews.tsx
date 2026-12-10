@@ -16,7 +16,7 @@ function rulesText(rules: EvidencePack['rules']): string {
   const triggered = rules.impactRuleTriggeredBy.length
     ? ` Triggered by: ${rules.impactRuleTriggeredBy.join(', ')}.`
     : '';
-  return `Rules in force: ${rules.requiredApprovals} approval(s) required, authors cannot approve their own request, checks ${checks}, approvals ${approvals}${impactRule}.${triggered}`;
+  return `Rules in force: ${rules.requiredApprovals} approval(s) required, approvals from anyone who wrote part of the change do not count, checks ${checks}, approvals ${approvals}${impactRule}.${triggered}`;
 }
 
 export function Reviews({ pack }: { pack: EvidencePack }): ReactElement {

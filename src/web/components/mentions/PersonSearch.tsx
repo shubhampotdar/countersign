@@ -1,6 +1,7 @@
 /**
- * A field that finds a person by name (GET /people?q=, from two letters) and hands the one picked
- * to `onPick`, then empties itself for the next. People in `leaveOut` are not offered.
+ * A field that finds a member of a workspace by name (GET /people?q=&workspace=, from two letters;
+ * with `can`, only those whose role allows it) and hands the one picked to `onPick`, then empties
+ * itself for the next. People in `leaveOut` are not offered.
  */
 import { useId, useState, type ReactElement } from 'react';
 import { listPeople } from '../../../shared/api/members';
@@ -12,11 +13,15 @@ const SHOWN = 6;
 
 export function PersonSearch({
   label,
+  workspaceId,
+  can,
   leaveOut,
   onPick,
   disabled,
 }: {
   label: string;
+  workspaceId: number;
+  can?: 'review';
   leaveOut: readonly string[];
   onPick: (person: User) => void;
   disabled?: boolean;
@@ -25,7 +30,8 @@ export function PersonSearch({
   const [text, setText] = useState('');
   const [active, setActive] = useState(0);
   const query = text.trim();
-  const { data } = useApi(listPeople, query.length >= 2 ? { query: { q: query } } : null);
+  const asked = { q: query, workspace: String(workspaceId), ...(can ? { can } : {}) };
+  const { data } = useApi(listPeople, query.length >= 2 ? { query: asked } : null);
   const offered =
     query.length >= 2
       ? (data?.items ?? []).filter((p) => !leaveOut.includes(p.id)).slice(0, SHOWN)

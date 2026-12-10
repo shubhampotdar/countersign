@@ -5,10 +5,14 @@
  * per version, so the page shows the checks of what is being reviewed.
  */
 import { stillAllowed } from '../work/request-context';
+import { modelRef } from '../work/model-ref';
+import { writersOf } from './approvals';
+import { explainOutcome, staleCells } from './stale-cells';
 import type { CheckRun } from '../../shared/api/change-requests';
 import type { ReportCheckBody } from '../../shared/api/checks';
 import { HttpError } from '../errors';
 import type { WorkflowCore } from './core';
+import type { CheckRunRow } from '../db/tables/check-runs';
 
 /** The runner recorded for the built-in checks. */
 export const BUILT_IN_RUNNER = 'In-process runner';
@@ -33,13 +37,15 @@ export async function runChecks(core: WorkflowCore, crId: number): Promise<void>
   // a check that throws has failed; what it threw can quote the file, so the log has its class only
   const { outcomes, crashed } = await core.results.of('checks', {
     kind: file.kind,
-    base: base.blob,
-    head: head.blob,
+    base: modelRef(base),
+    head: modelRef(head),
   });
   for (const crash of crashed)
     core.log.error('A check crashed', { crId, check: crash.key, ...crash });
   // one outcome per check, in the order of the engine's list
-  for (const [i, outcome] of outcomes.entries()) db.checkRuns.finish(runIds[i], outcome);
+  const stale = staleCells(base, head);
+  for (const [i, outcome] of outcomes.entries())
+    db.checkRuns.finish(runIds[i], explainOutcome(outcome, stale));
   const count = (status: string): number => outcomes.filter((o) => o.status === status).length;
   records.event(
     'cr.checks',
@@ -55,9 +61,37 @@ export async function runChecks(core: WorkflowCore, crId: number): Promise<void>
   );
 }
 
-/** The latest run of each check on one version. */
+/**
+ * The latest run of each check on one version. A reported check counts for
+ * the merge rules when the account its workspace names for it reported it,
+ * or, with none named, anyone; but never a report by someone who wrote part
+ * of the change (approvals.ts): it is shown and counts no more than their
+ * approval would. When the newest
+ * report of a name does not count, the latest one that does is listed too.
+ */
 export function latestChecks(core: WorkflowCore, crId: number, versionId: number): CheckRun[] {
-  return core.db.checkRuns.latest(crId, versionId).map((run) => ({
+  const cr = core.records.cr(crId);
+  const reporters = core.records.workspace(cr.workspaceId).requiredCheckReporters;
+  // nobody's report counts for content they wrote, a named reporter's included
+  const writers = writersOf(core, cr);
+  const counts = (run: CheckRunRow): boolean => {
+    if (run.source !== 'reported') return true;
+    if (run.reportedBy === null || writers.has(run.reportedBy)) return false;
+    const named = reporters[run.name];
+    return !named || run.reportedBy === named;
+  };
+  const byKey = new Map<string, { latest: CheckRunRow; counting?: CheckRunRow }>();
+  for (const run of core.db.checkRuns.ofVersion(crId, versionId))
+    byKey.set(run.checkKey, {
+      latest: run,
+      counting: counts(run) ? run : byKey.get(run.checkKey)?.counting,
+    });
+  const shown = [...byKey.values()]
+    .flatMap(({ latest, counting }) =>
+      counting && counting !== latest ? [counting, latest] : [latest],
+    )
+    .toSorted((a, b) => a.id - b.id);
+  return shown.map((run) => ({
     id: run.id,
     checkKey: run.checkKey,
     name: run.name,
@@ -70,8 +104,12 @@ export function latestChecks(core: WorkflowCore, crId: number, versionId: number
     source: run.source,
     detailsUrl: run.detailsUrl,
     reportedBy: run.reportedBy,
+    counts: counts(run),
   }));
 }
+
+/** A check's name as its letters and digits alone, in lower case. */
+const plainName = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /** The key a reported check is stored under, apart from every built-in check's. */
 const reportedKey = (name: string): string => `reported:${name}`;
@@ -99,7 +137,8 @@ export async function reportCheck(
   if (version.draftId !== draft.id) throw new HttpError('not_found', 'Version not found');
   const file = records.file(cr.fileId);
   const builtIn = await core.results.of('checkList', { kind: file.kind });
-  if (builtIn.some((c) => c.name.toLowerCase() === report.name.toLowerCase()))
+  // nor one spelt the same but for case, spaces and punctuation
+  if (builtIn.some((c) => plainName(c.name) === plainName(report.name)))
     throw new HttpError(
       'invalid_request',
       `“${report.name}” is the name of a built-in check. Report under another name.`,
@@ -152,7 +191,7 @@ export function expectedChecks(core: WorkflowCore, crId: number): string[] {
   const draft = records.draft(cr.draftId);
   const passed = new Set(
     latestChecks(core, crId, draft.headVersionId)
-      .filter((c) => c.source === 'reported' && c.status === 'passed')
+      .filter((c) => c.source === 'reported' && c.counts && c.status === 'passed')
       .map((c) => c.name),
   );
   return requiredChecks.filter((name) => !passed.has(name));

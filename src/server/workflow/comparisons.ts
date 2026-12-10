@@ -5,6 +5,7 @@
  * to parse every file to say what changed.
  */
 import type { Anchor, FileKind } from '../../engine';
+import { modelRef } from '../work/model-ref';
 import { DOCX_KINDS, kindCounts, XLSX_KINDS } from '../../shared/kinds';
 import { HttpError } from '../errors';
 import type { DiffSummary } from '../../shared/api/records';
@@ -45,7 +46,7 @@ export async function compareVersions(
   if (a.fileId !== b.fileId)
     throw new HttpError('invalid_request', 'Versions belong to different files.');
   const kind = records.file(a.fileId).kind;
-  const found = await core.results.of('diff', { kind, a: a.blob, b: b.blob });
+  const found = await core.results.of('diff', { kind, a: modelRef(a), b: modelRef(b) });
   if (!db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION))
     db.diffSummaries.put({
       aBlob: a.blob,

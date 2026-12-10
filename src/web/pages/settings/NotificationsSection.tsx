@@ -13,6 +13,9 @@ import { useAction, useApi } from '../../api/hooks';
 import { PageState } from '../../components/states';
 import { NOTIFICATION_WORDS } from '../notifications/notification-words';
 
+/** the server's limit on notification emails to one address (MAX_NOTIFICATION_EMAILS_PER_HOUR) */
+const EMAILS_PER_HOUR = 20;
+
 export function NotificationsSection(): ReactElement {
   const { data, error, reload } = useApi(getNotificationPreferences, {});
   const saving = useAction();
@@ -25,7 +28,8 @@ export function NotificationsSection(): ReactElement {
   return (
     <div className="card-b col" style={{ gap: 12 }}>
       <div className="small muted">
-        Everything reaches your inbox in the app. Choose what also comes by email.
+        Everything reaches your inbox in the app. Choose what also comes by email. At most{' '}
+        {EMAILS_PER_HOUR} emails an hour reach you; the rest wait here in the app.
       </div>
       {data.emailAvailable ? null : (
         <div className="banner info small" data-testid="email-unavailable">

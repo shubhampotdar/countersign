@@ -5,6 +5,7 @@
  */
 import { type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import type { DocBlock, Segment } from '../../../engine/browser';
+import { heldModifier } from '../../keyboard';
 
 export function BlockShell({
   block,
@@ -88,7 +89,7 @@ export function ClickableBlock({
   'data-testid'?: string;
 }): ReactElement {
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (e.key === 'Enter' || e.key === ' ') {
+    if ((e.key === 'Enter' || e.key === ' ') && !heldModifier(e)) {
       e.preventDefault();
       onActivate();
     }

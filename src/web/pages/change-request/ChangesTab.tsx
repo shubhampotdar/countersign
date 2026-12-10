@@ -4,6 +4,7 @@
  * ?sheet=&r=&c= (or &addr=, and &side=old for something deleted) or ?block=.
  */
 import { useMemo, type ReactElement } from 'react';
+import { KnownPeople } from '../../people';
 import { useSearchParams } from 'react-router-dom';
 import {
   getChangeRequestDiff,
@@ -68,10 +69,12 @@ export function ChangesTab({
     reload();
   };
   const canComment = data.cr.status === 'open' && can(data.access, 'comment');
+  // the people the comparison and every page of comments name
+  const people = { ...diff.users, ...threads.users };
   if (diff.kind === 'docx') {
     const block = params.get('block');
     return (
-      <>
+      <KnownPeople users={people}>
         <DocDiffView
           diff={diff.diff}
           before={diff.before}
@@ -83,11 +86,11 @@ export function ChangesTab({
           initialBlock={block === null ? null : Number(block)}
         />
         {moreThreads}
-      </>
+      </KnownPeople>
     );
   }
   return (
-    <>
+    <KnownPeople users={people}>
       {data.impact ? (
         <div className="mb">
           <ImpactPanel impact={data.impact} rule={data.rule} compact linkFor={changeLink(crId)} />
@@ -105,6 +108,6 @@ export function ChangesTab({
         outputs={diff.outputs}
       />
       {moreThreads}
-    </>
+    </KnownPeople>
   );
 }

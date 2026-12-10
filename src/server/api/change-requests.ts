@@ -4,9 +4,11 @@
  * and the merge itself, closing and reopening.
  */
 import * as api from '../../shared/api/change-requests';
+import { modelRef } from '../work/model-ref';
 import * as evidenceApi from '../../shared/api/evidence';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import { buildEvidence } from '../evidence';
+import { RateLimit } from '../auth/rate-limit';
 import { HttpError } from '../errors';
 import { MIME_TYPES } from '../file-kinds';
 import type { Logger } from '../log';
@@ -41,14 +43,15 @@ function reviewerRows(
   cr: ChangeRequestRow,
   rule: api.ImpactRule | null,
 ): api.ReviewerState[] {
-  const latest = wf.reviewState(cr.id);
+  const latest = wf.approvalsOf(cr.id);
   const headVersionId = wf.draft(cr.draftId).headVersionId;
   const ids = new Set(wf.db.reviewers.of(cr.id));
   for (const userId of latest.keys()) ids.add(userId);
   const ruleNeedsApprover = !!rule?.applies && rule.triggered.length > 0;
   if (rule && ruleNeedsApprover) ids.add(rule.approver);
   return [...ids].map((userId) => {
-    const review = latest.get(userId);
+    const approval = latest.get(userId);
+    const review = approval?.review;
     const stale =
       !!review &&
       review.state === 'approved' &&
@@ -66,6 +69,8 @@ function reviewerRows(
       versionSha: review?.versionSha ?? null,
       stale,
       dismissedReason: review?.dismissedReason ?? null,
+      counts: approval?.counts ?? true,
+      notCountedReason: approval?.reason ?? null,
     };
   });
 }
@@ -88,6 +93,12 @@ function mergeRecord(wf: Workflow, crId: number): api.MergeRecord | null {
 }
 
 export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
+  // one per server, as the routes are
+  const comments = new RateLimit(
+    api.COMMENTS_PER_PERSON.max,
+    api.COMMENTS_PER_PERSON.minutes * 60_000,
+    'Too many comments',
+  );
   const { db } = wf;
 
   /** A page of a change request's timeline, newest first. */
@@ -98,26 +109,41 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     );
 
   return [
-    route(api.listTimeline, inWorkspace('read', changeRequestAt()), ({ params, query }) =>
-      timelineOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+    route(
+      api.listTimeline,
+      inWorkspace('read', changeRequestAt()),
+      async ({ params, query, found }) =>
+        withUsers(
+          wf,
+          found[0].workspace.id,
+          await timelineOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+        ),
     ),
 
-    route(api.listThreads, inWorkspace('read', changeRequestAt()), ({ params, query }) => {
+    route(api.listThreads, inWorkspace('read', changeRequestAt()), async ({ params, query }) => {
       const cr = wf.cr(params.id);
       const draft = wf.draft(cr.draftId);
-      return threads(
+      return withUsers(
         wf,
-        log,
-        cr.id,
-        wf.file(cr.fileId).kind,
-        draft.headVersionId,
-        keyFrom(query.cursor, FIRST_DESCENDING),
-        query.limit,
+        cr.workspaceId,
+        await threads(
+          wf,
+          log,
+          cr.id,
+          wf.file(cr.fileId).kind,
+          draft.headVersionId,
+          keyFrom(query.cursor, FIRST_DESCENDING),
+          query.limit,
+        ),
       );
     }),
 
-    route(api.listReplies, inWorkspace('read', commentAt()), ({ params, query }) =>
-      repliesOf(wf, params.id, keyFrom(query.cursor, FIRST_ASCENDING), query.limit),
+    route(api.listReplies, inWorkspace('read', commentAt()), async ({ params, query, found }) =>
+      withUsers(
+        wf,
+        found[0].workspace.id,
+        await repliesOf(wf, params.id, keyFrom(query.cursor, FIRST_ASCENDING), query.limit),
+      ),
     ),
 
     route(
@@ -214,8 +240,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           }))(await threads(wf, log, cr.id, file.kind, draft.headVersionId)),
         });
         const [before, after, compared] = await Promise.all([
-          wf.modelJson(file.kind, from.blob),
-          wf.modelJson(file.kind, to.blob),
+          wf.modelJson(file.kind, modelRef(from)),
+          wf.modelJson(file.kind, modelRef(to)),
           wf.compareVersions(from.id, to.id),
         ]);
         const raw = {
@@ -226,8 +252,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         if (file.kind === 'docx') return { kind: 'docx' as const, ...raw, outputs: null, ...extra };
         // key outputs in both versions, so the cell details can say which outputs an edited cell feeds
         const [inBefore, inAfter] = await Promise.all([
-          wf.outputPositions(file.id, { blob: from.blob }),
-          wf.outputPositions(file.id, { blob: to.blob }),
+          wf.outputPositions(file.id, { blob: modelRef(from) }),
+          wf.outputPositions(file.id, { blob: modelRef(to) }),
         ]);
         const outputs = inAfter.map((o, i) => ({
           id: o.id,
@@ -278,8 +304,9 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     route(
       api.addComment,
       inWorkspace('comment', changeRequestAt()),
-      async ({ params, body, actor }) =>
-        commentView(
+      async ({ params, body, actor }) => {
+        comments.take(actor());
+        return commentView(
           await wf.addComment(
             params.id,
             body.body,
@@ -287,7 +314,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             body.parentId ?? null,
             actor(),
           ),
-        ),
+        );
+      },
     ),
 
     // resolving is the default; { resolved: false } reopens the thread

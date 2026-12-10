@@ -72,6 +72,11 @@ export function absTime(iso: string): string {
 }
 
 /** "Formulas changed" from "formulas changed". */
+/** "14:32": a time later today, as the person's own clock shows it. */
+export function clockTime(at: Date): string {
+  return at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
 export function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

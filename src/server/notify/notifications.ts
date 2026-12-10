@@ -125,6 +125,13 @@ export interface NotifySettings {
   origin: string;
 }
 
+/**
+ * At most this many emails reach one address in an hour, the last saying that
+ * more are waiting: a flood of comments or mentions stays in the app.
+ */
+export const MAX_NOTIFICATION_EMAILS_PER_HOUR = 20;
+const HOUR_MS = 60 * 60 * 1000;
+
 /** Turn every event `listen` hears into notifications, and email where wanted. */
 export function startNotifying(
   db: Db,
@@ -163,6 +170,16 @@ export function notify(db: Db, event: WorkflowEvent, settings: NotifySettings): 
     if (!settings.email || !emailWanted(db, notice.userId, notice.type)) continue;
     const to = db.users.emailOf(notice.userId);
     if (!to) continue;
+    const lately = db.emailOutbox.countTo(to, new Date(Date.now() - HOUR_MS).toISOString());
+    if (lately >= MAX_NOTIFICATION_EMAILS_PER_HOUR) continue;
+    if (lately === MAX_NOTIFICATION_EMAILS_PER_HOUR - 1) {
+      queueEmail(db, {
+        to,
+        subject: 'More notifications are waiting for you',
+        text: `You have had ${MAX_NOTIFICATION_EMAILS_PER_HOUR} emails in the last hour, so the rest are waiting in the app. Email starts again within the hour.\n\n${settings.origin}`,
+      });
+      continue;
+    }
     const workspace = db.workspaces.get(workspaceId);
     queueEmail(db, {
       to,

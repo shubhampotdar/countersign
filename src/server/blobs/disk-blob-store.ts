@@ -25,6 +25,12 @@ async function touch(file: string): Promise<boolean> {
   }
 }
 
+/** Whether a file was last written long enough ago that no request is still writing it. */
+async function stale(file: string): Promise<boolean> {
+  const info = await stat(file).catch(() => null);
+  return info !== null && info.mtimeMs < Date.now() - 10 * 60_000;
+}
+
 export class DiskBlobStore implements BlobStore {
   readonly stagingDir: string;
 
@@ -148,6 +154,31 @@ export class DiskBlobStore implements BlobStore {
     }
     await rm(aside, { force: true });
     return true;
+  }
+
+  async recover(): Promise<{ restored: number; removed: number }> {
+    const done = { restored: 0, removed: 0 };
+    let prefixes: string[];
+    try {
+      prefixes = (await readdir(this.root)).filter((name) => PREFIX.test(name));
+    } catch {
+      return done;
+    }
+    for (const prefix of prefixes)
+      for (const name of await readdir(path.join(this.root, prefix))) {
+        const file = path.join(this.root, prefix, name);
+        const hash = prefix + name.slice(0, name.indexOf('.'));
+        if (name.endsWith('.collect') && BLOB_HASH.test(hash) && !(await this.has(hash))) {
+          await rename(file, this.pathFor(hash));
+          done.restored++;
+        } else if (name.endsWith('.collect') || (name.endsWith('.tmp') && (await stale(file)))) {
+          // the same bytes were stored again, or a write never finished (requests may be
+          // arriving already: one being written now is young)
+          await rm(file, { force: true });
+          done.removed++;
+        }
+      }
+    return done;
   }
 
   async deleteStaged(file: string): Promise<void> {

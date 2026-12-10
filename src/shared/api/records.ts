@@ -3,7 +3,7 @@
  * change requests, versions and activity events.
  */
 import { z } from 'zod';
-import { Id, Timestamp, UserId } from './common';
+import { Id, page, Timestamp, UserId } from './common';
 import { Anchor, DiffCounts, FileKind, OutputImpact } from './engine';
 
 /** A person, as other people see them. */
@@ -20,6 +20,24 @@ export type User = z.infer<typeof User>;
 /** People by id, sent with most pages so names can be shown without another request. */
 export const UsersById = z.partialRecord(z.string(), User);
 export type UsersById = z.infer<typeof UsersById>;
+
+/** A list answer and the people its items name, by id: the same on every page of it. */
+export function withPeople<S extends z.ZodRawShape>(
+  list: z.ZodObject<S>,
+): z.ZodObject<S & { users: typeof UsersById }> {
+  return z.object({ ...list.shape, users: UsersById });
+}
+
+/** One page of a list, with the people its items name. */
+export function peoplePage<T extends z.ZodType>(
+  item: T,
+): z.ZodObject<{
+  items: z.ZodArray<T>;
+  nextCursor: z.ZodNullable<z.ZodString>;
+  users: typeof UsersById;
+}> {
+  return withPeople(page(item));
+}
 
 export const RequestStatus = z.enum(['open', 'merged', 'closed']);
 export type RequestStatus = z.infer<typeof RequestStatus>;
@@ -50,6 +68,11 @@ export const WorkspaceRecord = z.object({
   onlyOwnersMerge: z.boolean(),
   /** reported checks, by name, that must have passed before merging */
   requiredChecks: z.array(z.string()),
+  /**
+   * for a required check, the account whose reports alone count for it; with none named, anyone's
+   * but the change request's author's
+   */
+  requiredCheckReporters: z.partialRecord(z.string(), UserId),
   createdAt: Timestamp,
 });
 export type WorkspaceRecord = z.infer<typeof WorkspaceRecord>;

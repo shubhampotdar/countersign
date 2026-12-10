@@ -20,6 +20,7 @@ import type { WorkspaceRow } from '../db/tables/workspaces';
 import { errorFields, type Logger } from '../log';
 import type { EngineWork } from '../work/engine-work';
 import * as changeRequests from './change-requests';
+import * as approvals from './approvals';
 import * as checks from './checks';
 import * as comparisons from './comparisons';
 import * as copies from './copies';
@@ -121,7 +122,7 @@ export class Workflow {
   readonly expectedChecks = this.op(checks.expectedChecks);
 
   // merge rules and merging
-  readonly reviewState = this.op(mergeRules.reviewState);
+  readonly approvalsOf = this.op(approvals.approvalsOf);
   readonly mergeBlockers = this.op(mergeRules.mergeBlockers);
   readonly allBlockers = this.op(mergeRules.allBlockers);
   readonly crImpact = this.op(mergeRules.crImpact);

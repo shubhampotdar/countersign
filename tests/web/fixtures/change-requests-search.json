@@ -1,0 +1,1479 @@
+{
+  "items": [
+    {
+      "id": 26,
+      "number": 4,
+      "workspaceId": 3,
+      "fileId": 5,
+      "draftId": 26,
+      "title": "Board pack layout: add a Q4 forecast column, remove the prior-year column",
+      "description": "The board pack template changed: the by-property table shows the Q4 forecast instead of prior-year NOI.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-20T18:20:00.000Z",
+      "updatedAt": "2026-11-20T19:00:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 5,
+        "name": "Fund II 2026 Budget vs Actuals.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Board pack layout",
+      "approvals": 1,
+      "required": 1,
+      "ready": true,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 0,
+          "recalc": 0,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 1,
+          "colsDeleted": 1,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 1,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "1 column inserted, 1 column deleted"
+      },
+      "workspace": {
+        "id": 3,
+        "name": "Fund II Asset Management"
+      }
+    },
+    {
+      "id": 25,
+      "number": 3,
+      "workspaceId": 3,
+      "fileId": 5,
+      "draftId": 25,
+      "title": "October actuals and run-rate reforecast (forecast formula changed on every property)",
+      "description": "Books October actuals and changes the full-year forecast for every property from “YTD actual + remaining budget” to an annualised run-rate, as the board asked.",
+      "authorId": "priya",
+      "status": "open",
+      "createdAt": "2026-11-17T19:45:00.000Z",
+      "updatedAt": "2026-11-17T23:20:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 5,
+        "name": "Fund II 2026 Budget vs Actuals.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "October actuals and reforecast",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 26,
+          "formula": 8,
+          "recalc": 151,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 4,
+          "items": 0,
+          "changes": 34
+        },
+        "summary": "185 cells changed on 4 sheets: 26 inputs, 8 formulas, 151 recalculated"
+      },
+      "workspace": {
+        "id": 3,
+        "name": "Fund II Asset Management"
+      }
+    },
+    {
+      "id": 24,
+      "number": 2,
+      "workspaceId": 3,
+      "fileId": 5,
+      "draftId": 24,
+      "title": "Add Lakeside Plaza (acquired 15 October): new property row and acquisition sheet",
+      "description": "Lakeside Plaza closed on 15 October. Adds a row for it inside the by-property table (the fund totals pick it up) and a “Lakeside Plaza” sheet with the stub-period budget the row reads from.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-10-23T17:15:00.000Z",
+      "updatedAt": "2026-10-23T17:15:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 5,
+        "name": "Fund II 2026 Budget vs Actuals.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Lakeside Plaza",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 0,
+          "recalc": 11,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 1,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 1,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 2,
+          "items": 0,
+          "changes": 1
+        },
+        "summary": "11 cells changed on 2 sheets: 11 recalculated; 1 row inserted, 1 sheet added"
+      },
+      "workspace": {
+        "id": 3,
+        "name": "Fund II Asset Management"
+      }
+    },
+    {
+      "id": 23,
+      "number": 1,
+      "workspaceId": 3,
+      "fileId": 5,
+      "draftId": 23,
+      "title": "September actuals",
+      "description": "September actuals from the eight property managers’ reports; YTD NOI by property updated to match.",
+      "authorId": "priya",
+      "status": "merged",
+      "createdAt": "2026-10-14T18:00:00.000Z",
+      "updatedAt": "2026-10-15T17:00:00.000Z",
+      "mergedAt": "2026-10-15T17:00:00.000Z",
+      "mergedBy": "priya",
+      "mergeVersionId": 38,
+      "file": {
+        "id": 5,
+        "name": "Fund II 2026 Budget vs Actuals.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "September actuals",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 26,
+          "formula": 0,
+          "recalc": 158,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 4,
+          "items": 0,
+          "changes": 26
+        },
+        "summary": "184 cells changed on 4 sheets: 26 inputs, 158 recalculated"
+      },
+      "workspace": {
+        "id": 3,
+        "name": "Fund II Asset Management"
+      }
+    },
+    {
+      "id": 22,
+      "number": 13,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 22,
+      "title": "Every kind of change in one request: IC refresh (inputs, formulas, rows, columns, sheets)",
+      "description": "One request that shows every kind of change side by side. Inputs: vacancy 5.5%, exit cap 6.00%, Golden Gate Dermatology rent. Formulas: going-in cap rate on total cost (one cell); management fee on collected rent (120 months). A typed number over a formula: year-1 interest from the lender’s schedule. Formatting: headline returns and the year header. Rows: two new tenants inserted, Lombard Behavioral Health deleted. Columns: parking spaces added to Properties, category removed from Capital Plan. Sheets: Tenant Credit added, Lender Quotes removed, Sensitivity renamed to Sensitivities.",
+      "authorId": "priya",
+      "status": "open",
+      "createdAt": "2026-11-23T20:30:00.000Z",
+      "updatedAt": "2026-11-23T23:20:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "IC refresh: every kind of change",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 4,
+        "failed": 1,
+        "notRun": 0
+      },
+      "reviewers": ["elena", "marcus"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 4,
+          "formula": 122,
+          "recalc": 1166,
+          "format": 15,
+          "hardcoded": 1,
+          "rowsInserted": 2,
+          "rowsDeleted": 1,
+          "colsInserted": 1,
+          "colsDeleted": 1,
+          "sheetsAdded": 1,
+          "sheetsRemoved": 1,
+          "sheetsRenamed": 1,
+          "sheetsChanged": 9,
+          "items": 0,
+          "changes": 146
+        },
+        "summary": "1307 cells changed on 9 sheets: 4 inputs, 122 formulas (1 replaced by typed numbers), 1166 recalculated, 15 formatting; 2 rows inserted, 1 row deleted, 1 column inserted, 1 column deleted, 1 sheet added, 1 sheet removed, 1 sheet renamed"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 21,
+      "number": 12,
+      "workspaceId": 2,
+      "fileId": 4,
+      "draftId": 21,
+      "title": "Purchase agreement: seller’s markup (two reps added, indemnity cap removed, survival clause moved)",
+      "description": "The seller’s markup of our round-1 comments, uploaded as received. They added two representations (life safety inspections, unpaid leasing costs), took the indemnity cap and basket out of the agreement (they want them in a side letter), moved the survival clause from the representations into the indemnification section and cut it back to nine months, trimmed the operating statements to two years, pushed closing to 15 April and limited the no-shop to after the inspection period.",
+      "authorId": "david",
+      "status": "open",
+      "createdAt": "2026-11-21T01:00:00.000Z",
+      "updatedAt": "2026-11-21T17:40:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 4,
+        "name": "Purchase and Sale Agreement - Bayview Portfolio.docx",
+        "kind": "docx"
+      },
+      "draftName": "Seller markup",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 3,
+          "inserted": 2,
+          "deleted": 1,
+          "moved": 1,
+          "wordsAdded": 68,
+          "wordsRemoved": 52,
+          "items": 0,
+          "changes": 6
+        },
+        "summary": "3 paragraphs changed, 2 added, 1 removed, 1 moved (+68 / −52 words)"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 20,
+      "number": 11,
+      "workspaceId": 2,
+      "fileId": 4,
+      "draftId": 20,
+      "title": "Purchase agreement: buyer comments, round 1",
+      "description": "Our first comments on the seller’s draft: 45-day inspection period, $750,000 deposit, estoppels from 80% of each building, 12-month survival of the seller’s representations and 90 days to sue for specific performance.",
+      "authorId": "david",
+      "status": "merged",
+      "createdAt": "2026-11-06T19:00:00.000Z",
+      "updatedAt": "2026-11-06T23:30:00.000Z",
+      "mergedAt": "2026-11-06T23:30:00.000Z",
+      "mergedBy": "david",
+      "mergeVersionId": 33,
+      "file": {
+        "id": 4,
+        "name": "Purchase and Sale Agreement - Bayview Portfolio.docx",
+        "kind": "docx"
+      },
+      "draftName": "Buyer comments round 1",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 5,
+          "inserted": 0,
+          "deleted": 0,
+          "moved": 0,
+          "wordsAdded": 13,
+          "wordsRemoved": 11,
+          "items": 0,
+          "changes": 5
+        },
+        "summary": "5 paragraphs changed (+13 / −11 words)"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 19,
+      "number": 10,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 10,
+      "title": "Pacific Western term sheet: debt-yield sizing at 5.95%; Pine Street Lab renewal",
+      "description": "Started from the IC version. Pacific Western sizes the loan on a 9.0% debt yield (capped at 60% LTV) at a 5.95% fixed rate. Also picks up Pine Street Lab’s renewal at $38.50/SF, which I negotiated last week, and the higher roof budget from the property condition report.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-19T22:10:00.000Z",
+      "updatedAt": "2026-11-20T17:30:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Pacific Western term sheet",
+      "approvals": 1,
+      "required": 1,
+      "ready": true,
+      "comments": 1,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 3,
+          "formula": 1,
+          "recalc": 2078,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 9,
+          "items": 0,
+          "changes": 4
+        },
+        "summary": "2082 cells changed on 9 sheets: 3 inputs, 1 formula, 2078 recalculated"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 18,
+      "number": 9,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 19,
+      "title": "Add a lease expiration schedule (new sheet) and show 2027–2029 rollover on the summary",
+      "description": "Adds a “Lease Expirations” sheet built from the rent roll (leases, SF and rent expiring each year, cumulative share) and a summary row with the share of rent rolling in the first three years, which IC asked about.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-19T18:10:00.000Z",
+      "updatedAt": "2026-11-19T18:10:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Lease expiration schedule",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 0,
+          "recalc": 0,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 1,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 1,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 1,
+          "items": 0,
+          "changes": 1
+        },
+        "summary": "1 row inserted, 1 sheet added"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 17,
+      "number": 8,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 18,
+      "title": "Rent roll: add a credit rating column, remove the recovery type column",
+      "description": "The lender’s credit memo wants a rating for each tenant, so the rent roll gets a “Credit rating” column after the tenant name. The recovery type column moves to the lease abstract file and is removed here. All formulas on the sheet shift with the columns; none of them change.",
+      "authorId": "priya",
+      "status": "open",
+      "createdAt": "2026-11-18T17:50:00.000Z",
+      "updatedAt": "2026-11-18T21:30:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Rent roll credit column",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["marcus"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 0,
+          "recalc": 0,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 1,
+          "colsDeleted": 1,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 1,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "1 column inserted, 1 column deleted"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 16,
+      "number": 7,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 17,
+      "title": "Formatting only: IRRs to two decimals, highlight headline returns",
+      "description": "Presentation changes for the IC deck: IRRs shown to two decimals, the headline returns highlighted on the summary, a navy year header on the annual cash flow and a shaded rent roll total. No values or formulas change.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-17T18:00:00.000Z",
+      "updatedAt": "2026-11-17T19:15:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "IC deck formatting",
+      "approvals": 1,
+      "required": 1,
+      "ready": true,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 0,
+          "recalc": 0,
+          "format": 24,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 4,
+          "items": 0,
+          "changes": 24
+        },
+        "summary": "24 cells changed on 4 sheets: 24 formatting"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 15,
+      "number": 6,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 16,
+      "title": "Use the property manager’s 2027 opex budget (typed over the monthly formulas)",
+      "description": "Bayview Property Management sent their 2027 operating budget. I pasted the monthly totals over months 1–12 of operating expenses and lowered the management fee to the 2.75% in their proposal.",
+      "authorId": "priya",
+      "status": "open",
+      "createdAt": "2026-11-16T18:40:00.000Z",
+      "updatedAt": "2026-11-16T22:30:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Property manager opex budget",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 1,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 1,
+          "formula": 12,
+          "recalc": 852,
+          "format": 0,
+          "hardcoded": 12,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 6,
+          "items": 0,
+          "changes": 13
+        },
+        "summary": "865 cells changed on 6 sheets: 1 input, 12 formulas (all replaced by typed numbers), 852 recalculated"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 14,
+      "number": 5,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 15,
+      "title": "Fix exit value: capitalise forward (year 11) NOI, not year 10",
+      "description": "The sale price capitalised trailing year-10 NOI. Market convention (and the IC memo text) is forward NOI, so one formula changes: gross sale price = year-10 NOI × (1 + rent growth) / exit cap.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-13T17:25:00.000Z",
+      "updatedAt": "2026-11-13T19:00:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Exit value fix",
+      "approvals": 1,
+      "required": 1,
+      "ready": true,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 1,
+          "recalc": 12,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 2,
+          "items": 0,
+          "changes": 1
+        },
+        "summary": "13 cells changed on 2 sheets: 1 formula, 12 recalculated"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 13,
+      "number": 4,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 14,
+      "title": "Rent growth: use the broker’s year-by-year schedule (formula changed across 120 months)",
+      "description": "Replaces the flat 3.0% rent growth with the broker’s schedule (4.0% in year 2 tapering to 2.75%). Adds two rows to the annual cash flow (the schedule and a rent index) and changes the gross potential rent formula in all 120 monthly columns to read the index.",
+      "authorId": "priya",
+      "status": "open",
+      "createdAt": "2026-11-12T19:30:00.000Z",
+      "updatedAt": "2026-11-12T23:45:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Broker growth schedule",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 120,
+          "recalc": 994,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 2,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 5,
+          "items": 0,
+          "changes": 122
+        },
+        "summary": "1114 cells changed on 5 sheets: 120 formulas, 994 recalculated; 2 rows inserted"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 12,
+      "number": 3,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 13,
+      "title": "Debt: Bank of the West floating-rate quote, DSCR-constrained sizing",
+      "description": "Bank of the West quoted SOFR + 2.25% with a 4.50% SOFR cap. Adds the SOFR, spread and cap inputs, switches monthly interest to the floating formula, and sizes the loan at the lower of 60% LTV and a 1.30x DSCR. Underwriting rate for the amortizing payment moves to 6.00%.",
+      "authorId": "priya",
+      "status": "merged",
+      "createdAt": "2026-11-09T22:10:00.000Z",
+      "updatedAt": "2026-11-10T17:15:00.000Z",
+      "mergedAt": "2026-11-10T17:15:00.000Z",
+      "mergedBy": "elena",
+      "mergeVersionId": 23,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Floating-rate debt",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 2,
+          "formula": 121,
+          "recalc": 934,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 3,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 7,
+          "items": 0,
+          "changes": 126
+        },
+        "summary": "1057 cells changed on 7 sheets: 2 inputs, 121 formulas, 934 recalculated; 3 rows inserted"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 11,
+      "number": 2,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 12,
+      "title": "Lender package clean-up: remove Sale Comps, rename Capex to Capital Plan",
+      "description": "The lenders asked for the model without the broker’s comps (confidential) and with the capital sheet named the way the PCA report names it. No numbers change.",
+      "authorId": "marcus",
+      "status": "merged",
+      "createdAt": "2026-11-05T19:20:00.000Z",
+      "updatedAt": "2026-11-05T21:00:00.000Z",
+      "mergedAt": "2026-11-05T21:00:00.000Z",
+      "mergedBy": "marcus",
+      "mergeVersionId": 21,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Tidy for lenders",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 1,
+          "formula": 0,
+          "recalc": 0,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 1,
+          "sheetsRenamed": 1,
+          "sheetsChanged": 1,
+          "items": 0,
+          "changes": 1
+        },
+        "summary": "1 cell changed on 1 sheet: 1 input; 1 sheet removed, 1 sheet renamed"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 10,
+      "number": 1,
+      "workspaceId": 2,
+      "fileId": 3,
+      "draftId": 11,
+      "title": "Rent roll from estoppels: 3 new leases, 2 move-outs, 4 rent corrections",
+      "description": "Updates the rent roll to the signed estoppel certificates. New leases: Bayview Vascular Institute (BMP 215), Sutter Creek Dialysis (SCM 125), Marina Spine Center (MHC 135). Move-outs: Sea Cliff Audiology and Pine Street Lab Services (both gave notice). Four rents corrected to the estoppel figures.",
+      "authorId": "priya",
+      "status": "merged",
+      "createdAt": "2026-11-02T23:45:00.000Z",
+      "updatedAt": "2026-11-03T17:40:00.000Z",
+      "mergedAt": "2026-11-03T17:40:00.000Z",
+      "mergedBy": "elena",
+      "mergeVersionId": 19,
+      "file": {
+        "id": 3,
+        "name": "Bayview Portfolio Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "March estoppels",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 4,
+          "formula": 0,
+          "recalc": 1290,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 3,
+          "rowsDeleted": 2,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 7,
+          "items": 0,
+          "changes": 9
+        },
+        "summary": "1294 cells changed on 7 sheets: 4 inputs, 1290 recalculated; 3 rows inserted, 2 rows deleted"
+      },
+      "workspace": {
+        "id": 2,
+        "name": "Bayview Medical Portfolio"
+      }
+    },
+    {
+      "id": 9,
+      "number": 9,
+      "workspaceId": 1,
+      "fileId": 2,
+      "draftId": 9,
+      "title": "Commencement date tied to delivery; remove early access",
+      "description": "Ties commencement to delivery of the Landlord Work so we are not exposed to construction delays, and removes early access (insurance and liability concerns during our own works).",
+      "authorId": "david",
+      "status": "merged",
+      "createdAt": "2026-11-21T18:15:00.000Z",
+      "updatedAt": "2026-11-21T19:05:00.000Z",
+      "mergedAt": "2026-11-21T19:05:00.000Z",
+      "mergedBy": "david",
+      "mergeVersionId": 16,
+      "file": {
+        "id": 2,
+        "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+        "kind": "docx"
+      },
+      "draftName": "Commencement mechanics",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 1,
+          "inserted": 0,
+          "deleted": 1,
+          "moved": 0,
+          "wordsAdded": 16,
+          "wordsRemoved": 34,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "1 paragraph changed, 1 removed (+16 / −34 words)"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    },
+    {
+      "id": 8,
+      "number": 8,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 8,
+      "title": "Remove Coastal Title Co. (early termination at closing)",
+      "description": "Coastal Title delivered its termination notice; the termination fee is credited at closing. Removes the row from the rent roll.",
+      "authorId": "marcus",
+      "status": "merged",
+      "createdAt": "2026-11-20T22:35:00.000Z",
+      "updatedAt": "2026-11-20T23:25:00.000Z",
+      "mergedAt": "2026-11-20T23:25:00.000Z",
+      "mergedBy": "elena",
+      "mergeVersionId": 14,
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Coastal Title termination",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 1,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena", "priya"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 0,
+          "recalc": 72,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 1,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 1
+        },
+        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    },
+    {
+      "id": 7,
+      "number": 7,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 7,
+      "title": "Lender term sheet: 6.10% fixed",
+      "description": "Bank of the Pacific signed term sheet: 6.10% fixed, 5-year term, 30-year amortization, 60% LTV.",
+      "authorId": "marcus",
+      "status": "merged",
+      "createdAt": "2026-11-19T17:25:00.000Z",
+      "updatedAt": "2026-11-19T18:10:00.000Z",
+      "mergedAt": "2026-11-19T18:10:00.000Z",
+      "mergedBy": "elena",
+      "mergeVersionId": 12,
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Lender term sheet",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 2,
+          "formula": 0,
+          "recalc": 31,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    },
+    {
+      "id": 6,
+      "number": 6,
+      "workspaceId": 1,
+      "fileId": 2,
+      "draftId": 6,
+      "title": "Tenant redline: affiliate transfers and waiver of subrogation",
+      "description": "Brightline’s counsel asks for (1) permitted transfers to affiliates and to a successor practice and (2) a mutual waiver of subrogation. Both are market for a medical tenant of this size.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-18T21:45:00.000Z",
+      "updatedAt": "2026-11-19T00:20:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 2,
+        "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+        "kind": "docx"
+      },
+      "draftName": "Tenant redline: assignment",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 1,
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["david"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 1,
+          "inserted": 1,
+          "deleted": 0,
+          "moved": 0,
+          "wordsAdded": 80,
+          "wordsRemoved": 0,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "1 paragraph changed, 1 added (+80 / −0 words)"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    },
+    {
+      "id": 5,
+      "number": 5,
+      "workspaceId": 1,
+      "fileId": 2,
+      "draftId": 5,
+      "title": "Extend initial term to ten years",
+      "description": "IC asked for a longer initial term to support the Brightline TI package. Ten years, two five-year renewals, and 45 days of early access for the dental build-out.",
+      "authorId": "elena",
+      "status": "open",
+      "createdAt": "2026-11-17T19:35:00.000Z",
+      "updatedAt": "2026-11-18T18:00:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 2,
+        "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+        "kind": "docx"
+      },
+      "draftName": "Ten-year term",
+      "approvals": 1,
+      "required": 1,
+      "ready": true,
+      "comments": 0,
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["david"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 3,
+          "inserted": 0,
+          "deleted": 0,
+          "moved": 0,
+          "wordsAdded": 8,
+          "wordsRemoved": 7,
+          "items": 0,
+          "changes": 3
+        },
+        "summary": "3 paragraphs changed (+8 / −7 words)"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    },
+    {
+      "id": 4,
+      "number": 4,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 4,
+      "title": "Refinance case: 6.25% rate at 65% LTV",
+      "description": "Pacific Western quoted 6.25% fixed at 65% LTV. Also tightens the exit cap to 6.00% to match the broker opinion of value, and picks up the Coastal Title rent bump to $46.00/SF agreed last week.",
+      "authorId": "priya",
+      "status": "open",
+      "createdAt": "2026-11-17T18:20:00.000Z",
+      "updatedAt": "2026-11-18T17:00:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Refinance case",
+      "approvals": 1,
+      "required": 1,
+      "ready": true,
+      "comments": 0,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 4,
+          "formula": 0,
+          "recalc": 83,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 4,
+          "items": 0,
+          "changes": 4
+        },
+        "summary": "87 cells changed on 4 sheets: 4 inputs, 83 recalculated"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    },
+    {
+      "id": 3,
+      "number": 3,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 3,
+      "title": "Add Brightline Dental (Suite 410) and reduce vacancy to 5.5%",
+      "description": "Brightline signed the LOI for Suite 410: 2,150 SF, 5 years from 1 Jan 2027 at $52.00/SF. With the suite leased, occupancy goes above 93%, so I reduced the vacancy and credit loss assumption from 7.0% to 5.5%.",
+      "authorId": "marcus",
+      "status": "open",
+      "createdAt": "2026-11-16T18:50:00.000Z",
+      "updatedAt": "2026-11-16T23:30:00.000Z",
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeVersionId": null,
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Brightline Dental lease",
+      "approvals": 0,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 1,
+          "formula": 0,
+          "recalc": 73,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 1,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 4,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "74 cells changed on 4 sheets: 1 input, 73 recalculated; 1 row inserted"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    },
+    {
+      "id": 2,
+      "number": 2,
+      "workspaceId": 1,
+      "fileId": 2,
+      "draftId": 2,
+      "title": "Landlord comments, round 1",
+      "description": "Round 1 landlord comments from Harbor Way Owner’s counsel: 3.5% annual bumps, permitted lab use, shorter monetary cure period.",
+      "authorId": "david",
+      "status": "merged",
+      "createdAt": "2026-11-13T17:45:00.000Z",
+      "updatedAt": "2026-11-13T19:40:00.000Z",
+      "mergedAt": "2026-11-13T19:40:00.000Z",
+      "mergedBy": "david",
+      "mergeVersionId": 6,
+      "file": {
+        "id": 2,
+        "name": "Office Lease - Suite 410 (Brightline Dental).docx",
+        "kind": "docx"
+      },
+      "draftName": "Landlord comments round 1",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 1,
+      "checks": {
+        "total": 2,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "docx",
+        "counts": {
+          "modified": 3,
+          "inserted": 0,
+          "deleted": 0,
+          "moved": 0,
+          "wordsAdded": 14,
+          "wordsRemoved": 3,
+          "items": 0,
+          "changes": 3
+        },
+        "summary": "3 paragraphs changed (+14 / −3 words)"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    },
+    {
+      "id": 1,
+      "number": 1,
+      "workspaceId": 1,
+      "fileId": 1,
+      "draftId": 1,
+      "title": "Meridian Wealth renewal: 5 years at $49.50/SF",
+      "description": "Meridian signed the renewal LOI on 8 Nov. New expiry 31 Mar 2032, starting rent $49.50/SF with the usual 3% bumps. No TI, two months free already reflected in the purchase price adjustment.",
+      "authorId": "priya",
+      "status": "merged",
+      "createdAt": "2026-11-12T19:10:00.000Z",
+      "updatedAt": "2026-11-12T22:20:00.000Z",
+      "mergedAt": "2026-11-12T22:20:00.000Z",
+      "mergedBy": "elena",
+      "mergeVersionId": 4,
+      "file": {
+        "id": 1,
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "kind": "xlsx"
+      },
+      "draftName": "Meridian renewal",
+      "approvals": 1,
+      "required": 1,
+      "ready": false,
+      "comments": 2,
+      "checks": {
+        "total": 4,
+        "failed": 0,
+        "notRun": 0
+      },
+      "reviewers": ["elena"],
+      "diff": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 2,
+          "formula": 0,
+          "recalc": 71,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated"
+      },
+      "workspace": {
+        "id": 1,
+        "name": "120 Harbor Way Acquisition"
+      }
+    }
+  ],
+  "nextCursor": null,
+  "users": {
+    "elena": {
+      "id": "elena",
+      "name": "Elena Vasquez",
+      "title": "Vice President",
+      "team": "Acquisitions",
+      "initials": "EV",
+      "color": "#9333ea"
+    },
+    "marcus": {
+      "id": "marcus",
+      "name": "Marcus Chen",
+      "title": "Associate",
+      "team": "Acquisitions",
+      "initials": "MC",
+      "color": "#0d9488"
+    },
+    "priya": {
+      "id": "priya",
+      "name": "Priya Raman",
+      "title": "Analyst",
+      "team": "Acquisitions",
+      "initials": "PR",
+      "color": "#2563eb"
+    },
+    "david": {
+      "id": "david",
+      "name": "David Okafor",
+      "title": "General Counsel",
+      "team": "Legal",
+      "initials": "DO",
+      "color": "#c2410c"
+    }
+  }
+}

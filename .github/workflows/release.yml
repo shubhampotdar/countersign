@@ -1,0 +1,93 @@
+# A release, started by hand: checks everything, builds, attaches the built app to a GitHub
+# release, and builds the container image (pushed to GitHub's registry only when asked).
+#
+#   gh workflow run release.yml -f version=1.0.0 -f push_image=false
+#
+# Started by hand only: GitHub Actions is locked on this repository's account, so no tag or
+# push trigger is set; one would only queue runs that never start.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The version to release, as in package.json (for example 1.0.0)'
+        required: true
+        type: string
+      push_image:
+        description: 'Push the container image to ghcr.io'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: The version matches package.json
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          test "$(node -p 'require("./package.json").version')" = "$VERSION" \
+            || { echo "package.json says $(node -p 'require("./package.json").version'), not $VERSION"; exit 1; }
+
+      - run: npm ci
+
+      - name: Check
+        run: npm run check
+
+      - name: Build
+        run: npm run build
+
+      - name: Package the built app
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          tar -czf "countersign-$VERSION.tar.gz" dist/web dist/server package.json examples \
+            README.md LICENSE docs/self-hosting.md docs/configuration.md docs/security.md
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v$VERSION" "countersign-$VERSION.tar.gz" \
+            --target "$GITHUB_SHA" --title "Countersign $VERSION" --notes-file CHANGELOG.md
+
+      # the registry takes lowercase names only
+      - name: Name the image
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: ${{ inputs.push_image }}
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ inputs.push_image }}
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ inputs.version }}
+            ${{ steps.image.outputs.name }}:latest

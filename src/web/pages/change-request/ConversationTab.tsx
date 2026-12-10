@@ -3,7 +3,8 @@
  * changed, the checks, the timeline with its comment threads, the merge box,
  * and a sidebar with reviewers, the draft, downloads and the rules.
  */
-import type { ReactElement } from 'react';
+import { useRef, type ReactElement } from 'react';
+import { useConversationFocus } from './useConversationFocus';
 import { useNavigate } from 'react-router-dom';
 import type { ChangeRequestPageData, CommentThread } from '../../../shared/api/change-requests';
 import type { ActivityEvent } from '../../../shared/api/records';
@@ -62,6 +63,9 @@ export function ConversationTab({
           threads.more?.();
         }
       : null;
+  const conversation = useRef<HTMLDivElement>(null);
+  const busy = timeline.loadingMore || threads.loadingMore;
+  const showEarlier = useConversationFocus({ conversation, earlier, busy });
   const jump = (thread: CommentThread): void => {
     const to = threadLink(cr.id, thread);
     if (to) navigate(to);
@@ -96,18 +100,21 @@ export function ConversationTab({
         <SummaryCard data={data} />
         <ChecksCard data={data} reload={reload} />
         <MoreButton
-          more={earlier}
-          busy={timeline.loadingMore || threads.loadingMore}
+          more={showEarlier}
+          busy={busy}
           error={timeline.error ?? threads.error}
           label="Show earlier activity"
         />
-        <Conversation
-          events={inTimeOrder(timeline.items ?? data.timeline)}
-          threads={threads.items ?? data.threads}
-          onChanged={reload}
-          onJump={jump}
-          canWrite={can(data.access, 'comment')}
-        />
+        <div ref={conversation}>
+          <Conversation
+            events={inTimeOrder(timeline.items ?? data.timeline)}
+            threads={threads.items ?? data.threads}
+            status={cr.status}
+            onChanged={reload}
+            onJump={jump}
+            canWrite={can(data.access, 'comment')}
+          />
+        </div>
         <MergeBox data={data} reload={reload} />
         {cr.status === 'open' && can(data.access, 'comment') ? (
           <div className="tl-item">

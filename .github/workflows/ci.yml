@@ -1,11 +1,14 @@
-# Typecheck (all of it, then each area on its own), lint, format check, unit tests and build.
-# The browser suite (npm run e2e) is not run here; see docs/development.md, "Testing".
+# Typecheck (all of it, then each area on its own), lint, format check, unit tests, the
+# OpenAPI and policy-table checks, and the production build. The browser suite (npm run e2e)
+# is not run here; see docs/development.md, "Testing".
+#
+# Started by hand only (Actions tab, "Run workflow", or `gh workflow run ci.yml --ref <branch>`).
+# GitHub Actions is locked on this repository's account, so a push or pull_request trigger
+# would only queue runs that never start. Add those triggers back once Actions is available.
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,7 +20,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +42,11 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+      - name: OpenAPI document and policy table are current
+        run: |
+          npx tsx scripts/openapi.ts --check
+          npx tsx scripts/docs-tables.ts --check
 
       - name: Build
         run: npm run build

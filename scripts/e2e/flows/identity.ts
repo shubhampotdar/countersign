@@ -9,6 +9,7 @@ import type { BrowserContext } from 'puppeteer-core';
 import { assert, ok, serverEnv, startFreshServer, watched, type ServerSetup } from '../harness';
 import { Ui } from '../ui';
 import { accountsAndAdmin } from './accounts-and-admin';
+import { integrations } from './integrations';
 
 const ADMIN = { name: 'Ada Lovelace', email: 'ada@example.com' };
 const PASSWORD = 'first password, long enough';
@@ -106,10 +107,12 @@ export async function identity(ui: Ui): Promise<void> {
     await as.shot('30-setup');
     await as.click('setup-submit');
     await as.at('/');
-    await as.waitText('Workspaces');
+    await as.visible('first-run');
     ok(
       'a fresh installation sends everyone to setup, which makes the first administrator and signs them in',
     );
+    await as.shot('30b-first-run');
+    ok('with no workspaces yet, home is the first-run page that offers to make one');
 
     await as.click('person-menu');
     await as.click('sign-out');
@@ -207,6 +210,7 @@ export async function identity(ui: Ui): Promise<void> {
       workspaceId,
       fresh: async () => freshBrowser(ui, base),
     });
+    await integrations({ base, admin: third.as, grace: newcomer.as, workspaceId });
   } finally {
     await Promise.all(
       [first, other, third, newcomer].map(async (browser) => browser.context.close()),

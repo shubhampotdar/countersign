@@ -9,6 +9,7 @@ import { cpSync, existsSync, mkdirSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { createApp } from '../../src/server/app';
+import { startBackground } from '../../src/server/background';
 import { loadConfig } from '../../src/server/config';
 import { createLogger } from '../../src/server/log';
 import { openServices } from '../../src/server/services';
@@ -26,8 +27,8 @@ function productionUrl(): string | undefined {
 
 const config = loadConfig({
   ...process.env,
-  // the hosted demo: sample people, no accounts (D9)
-  COUNTERSIGN_DEMO: process.env.COUNTERSIGN_DEMO ?? 'true',
+  // the hosted demo: sample people, no accounts (D9). Always: its data is public and resets
+  COUNTERSIGN_DEMO: 'true',
   COUNTERSIGN_DATA: LIVE,
   // the web app is served by Vercel's CDN, not by Express
   COUNTERSIGN_DIST: '/nonexistent',
@@ -47,7 +48,11 @@ if (!existsSync(config.databaseFile)) {
 }
 const log = createLogger(config.logLevel);
 // one request at a time per function instance: the engine runs in its thread, not a pool of workers
-const app = createApp({ config, services: openServices(config, log, { inline: true }), log });
+const services = openServices(config, log, { inline: true });
+// notifications are written as things happen, as on a real instance; demo mode starts no
+// webhooks, and sends no email unless the deployment sets COUNTERSIGN_SMTP_URL
+startBackground(services, config, log);
+const app = createApp({ config, services, log });
 
 export default function handler(req: IncomingMessage, res: ServerResponse): void {
   return app(req as never, res as never);

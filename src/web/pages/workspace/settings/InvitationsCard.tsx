@@ -23,6 +23,7 @@ import { FormFailure, TextField } from '../../../identity/fields';
 import { useCheckedForm } from '../../../identity/form';
 import { useToast } from '../../../toast';
 import { MoreButton } from '../../../components/MoreButton';
+import { useFocusAfterRemoval } from '../../../components/useFocusAfterRemoval';
 import { ROLES, ROLE_WORDS } from './roles';
 
 export function InvitationsCard({ workspaceId }: { workspaceId: number }): ReactElement {
@@ -32,6 +33,7 @@ export function InvitationsCard({ workspaceId }: { workspaceId: number }): React
   const [role, setRole] = useState<WorkspaceRole>('editor');
   const [link, setLink] = useState<string | null>(null);
   const withdrawing = useAction();
+  const { headingRef, removed } = useFocusAfterRemoval<HTMLHeadingElement>();
 
   const form = useCheckedForm(CreateInvitationBody, { email, role }, async (body) => {
     const created = await call(createInvitation, { params: { id: workspaceId }, body });
@@ -44,6 +46,7 @@ export function InvitationsCard({ workspaceId }: { workspaceId: number }): React
     withdrawing.run(async () => {
       await call(revokeInvitation, { params: { id: invitation.id } });
       toast('ok', `Invitation to ${invitation.email} withdrawn`);
+      removed();
       invitations.reload();
     });
 
@@ -51,7 +54,9 @@ export function InvitationsCard({ workspaceId }: { workspaceId: number }): React
     <div className="card" data-testid="invitations">
       <div className="card-h">
         <MailPlus size={16} />
-        <h3 className="grow">Invitations</h3>
+        <h3 className="grow" ref={headingRef} tabIndex={-1}>
+          Invitations
+        </h3>
       </div>
       <form
         className="card-b col"

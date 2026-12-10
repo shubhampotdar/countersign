@@ -16,3 +16,6 @@ export const ROLES: readonly WorkspaceRole[] = WorkspaceRole.options;
  * members for review, so only these are offered.
  */
 export const REVIEWING_ROLES: ReadonlySet<WorkspaceRole> = new Set(['owner', 'editor', 'reviewer']);
+
+/** The roles that may add versions, and so report checks a required check can be set to. */
+export const CONTRIBUTING_ROLES: ReadonlySet<WorkspaceRole> = new Set(['owner', 'editor']);

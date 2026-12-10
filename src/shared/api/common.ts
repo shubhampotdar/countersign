@@ -144,6 +144,8 @@ export const ConflictReason = z.enum([
   'already_exists',
   /** the file is identical to the draft's latest version */
   'unchanged',
+  /** the webhook is turned off: it sends nothing until it is turned on */
+  'webhook_inactive',
   'other',
 ]);
 export type ConflictReason = z.infer<typeof ConflictReason>;

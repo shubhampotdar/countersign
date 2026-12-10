@@ -26,6 +26,8 @@ import {
 import type { DiskBlobStore } from '../../blobs/disk-blob-store';
 import { errorInfo } from '../../log';
 import { ByteLru } from '../lru';
+import { readModelRef } from '../model-ref';
+import { markNotRecalculated } from '../../../engine/xlsx/recalc';
 import type { RefusalInfo } from '../protocol';
 
 /** The three versions and the decisions of a three-way merge. */
@@ -72,10 +74,20 @@ export class ModelStore {
     this.cache = new ByteLru(budget);
   }
 
-  /** The parsed model of a stored file. */
-  model<K extends FileKind>(kind: K, blob: string): Promise<ModelOf<K>> {
-    return this.memo(`model:${kind}:${blob}`, async () =>
-      engineFor(kind).parse(await this.blobs.get(blob), { limits: this.limits }),
+  /**
+   * The parsed model of a stored file, as `ref` names it (model-ref.ts): with
+   * the cells the app wrote without recalculating marked on a workbook.
+   */
+  model<K extends FileKind>(kind: K, ref: string): Promise<ModelOf<K>> {
+    const { blob, notRecalculated } = readModelRef(ref);
+    if (!notRecalculated.length || kind !== 'xlsx')
+      return this.memo(`model:${kind}:${blob}`, async () =>
+        engineFor(kind).parse(await this.blobs.get(blob), { limits: this.limits }),
+      );
+    return this.memo(
+      `model:${kind}:${ref}`,
+      async () =>
+        markNotRecalculated(await this.model('xlsx', blob), notRecalculated) as ModelOf<K>,
     );
   }
 

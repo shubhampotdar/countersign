@@ -11,15 +11,22 @@
  * - `Content-Type: application/json`, the body a `WebhookPayload`
  * - `X-Countersign-Event`: the event, as in the body
  * - `X-Countersign-Delivery`: the delivery id; a redelivery has a new one
- * - `X-Countersign-Signature`: `sha256=` and the hex HMAC-SHA256 of the
- *   exact body bytes under the secret
+ * - `X-Countersign-Timestamp`: when it was sent, in Unix seconds
+ * - `X-Countersign-Signature`: `sha256=` and the hex HMAC-SHA256, under the
+ *   secret, of the timestamp, a full stop and the exact body bytes
+ *   (`${timestamp}.${body}`)
  * - `User-Agent: Countersign-Webhook`
- * A 2xx answer within 10 seconds counts as delivered; redirects are not
- * followed and count as a failure.
+ * A 2xx status within 10 seconds, the address's lookup included, counts as
+ * delivered; reading the answer stops after about its first 1 KB or at that
+ * limit, and the connection is closed.
+ * Redirects are not followed and count as a failure. Delivery is at least
+ * once: a receiver should drop a delivery id it has seen already, and one
+ * whose timestamp is more than 5 minutes old.
  */
 import { z } from 'zod';
 import { Id, IdParam, Ok, PageQuery, Timestamp, UserId, page } from './common';
 import { endpoint } from './endpoint';
+import { withPeople } from './records';
 
 export const WebhookEvent = z.enum([
   /** a change request was opened */
@@ -48,6 +55,26 @@ export type DeliveredEvent = z.infer<typeof DeliveredEvent>;
 export const MAX_WEBHOOKS = 20;
 
 /**
+ * At most this many deliveries of one webhook wait to be sent. Beyond it a
+ * ping or a redelivery is refused (429); an event is still queued, and the
+ * oldest waiting delivery is marked failed to make room.
+ */
+export const MAX_PENDING_DELIVERIES = 100;
+
+/** A webhook's log keeps its newest this many deliveries, for at most 30 days. */
+export const KEEP_DELIVERIES = 1000;
+
+/**
+ * The server turns a webhook off when this many tries in a row have failed
+ * and the first of them was more than `DISABLE_AFTER_HOURS` ago.
+ */
+export const DISABLE_AFTER_FAILURES = 20;
+export const DISABLE_AFTER_HOURS = 24;
+
+/** Pings and redeliveries one person may ask for: `max` in `minutes`, then 429. */
+export const SENDS_PER_PERSON = { max: 60, minutes: 15 };
+
+/**
  * Where deliveries go: an absolute http or https URL with no user name or
  * password in it. Unless the operator allows it
  * (`COUNTERSIGN_WEBHOOKS_ALLOW_PRIVATE`), a URL whose host is or resolves to a
@@ -69,8 +96,23 @@ export const Webhook = z.object({
   events: z.array(WebhookEvent),
   /** a webhook that is not active is kept, with its log, but sent nothing */
   active: z.boolean(),
+  /**
+   * when the server turned it off after a long run of failures
+   * (`DISABLE_AFTER_FAILURES`); null unless it did. Making it active again
+   * clears it.
+   */
+  disabledAt: Timestamp.nullable(),
+  /** why the server turned it off, in its own words; null unless it did */
+  disabledReason: z.string().nullable(),
   createdBy: UserId,
   createdAt: Timestamp,
+  /**
+   * events not sent because `MAX_PENDING_DELIVERIES` were already waiting, since `droppedSince`;
+   * 0 once a delivery succeeds with nothing left waiting
+   */
+  droppedCount: z.number().int().min(0),
+  /** when the first of those was dropped; null while none is counted */
+  droppedSince: Timestamp.nullable(),
   /** the newest delivery's outcome, null before the first */
   lastDelivery: z
     .object({ status: z.enum(['pending', 'delivered', 'failed']), at: Timestamp })
@@ -94,7 +136,7 @@ export const CreateWebhookBody = z.strictObject({
 });
 export type CreateWebhookBody = z.infer<typeof CreateWebhookBody>;
 
-/** Fields left out keep their value. */
+/** Fields left out keep their value. `active: true` also clears `disabledAt`. */
 export const UpdateWebhookBody = z.strictObject({
   url: WebhookUrl.optional(),
   description: z.string().trim().max(200).optional(),
@@ -179,7 +221,7 @@ export const listWebhooks = endpoint({
   summary: "A workspace's webhooks, oldest first (at most `MAX_WEBHOOKS`)",
   access: 'session',
   params: WorkspaceParams,
-  response: z.object({ items: z.array(Webhook) }),
+  response: withPeople(z.object({ items: z.array(Webhook) })),
 });
 
 export const createWebhook = endpoint({
@@ -222,7 +264,10 @@ export const rotateWebhookSecret = endpoint({
   response: WebhookWithSecret,
 });
 
-/** Queues a `ping` delivery now, active or not; the answer is the queued delivery. */
+/**
+ * Queues a `ping` delivery now, active or not; the answer is the queued
+ * delivery. Refused (429) beyond `SENDS_PER_PERSON` or `MAX_PENDING_DELIVERIES`.
+ */
 export const pingWebhook = endpoint({
   method: 'POST',
   path: '/webhooks/:id/ping',
@@ -232,7 +277,7 @@ export const pingWebhook = endpoint({
   response: WebhookDelivery,
 });
 
-/** Newest first; kept for 30 days. */
+/** Newest first; kept for 30 days, the newest `KEEP_DELIVERIES` at most. */
 export const listWebhookDeliveries = endpoint({
   method: 'GET',
   path: '/webhooks/:id/deliveries',
@@ -252,7 +297,10 @@ export const getWebhookDelivery = endpoint({
   response: WebhookDeliveryDetail,
 });
 
-/** Queues the same event again as a new delivery (with its own id), which the answer is. */
+/**
+ * Queues the same event again as a new delivery (with its own id), which the
+ * answer is. Refused (429) as `pingWebhook` is.
+ */
 export const redeliverWebhookDelivery = endpoint({
   method: 'POST',
   path: '/webhook-deliveries/:id/redeliver',

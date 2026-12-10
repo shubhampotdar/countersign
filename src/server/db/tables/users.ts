@@ -8,6 +8,12 @@ import type { InstanceRole } from '../../../shared/api/identity';
 import type { Connection } from '../connection';
 import { timestamp } from '../time';
 
+/** A name must hold every word, in any case; `%` and `_` are characters, not patterns. */
+const namedLike = (words: readonly string[]) =>
+  words.map(() => "AND name LIKE ? ESCAPE '\\'").join(' ');
+const likeWords = (words: readonly string[]) =>
+  words.map((w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+
 export interface UserRow {
   id: string;
   name: string;
@@ -65,16 +71,36 @@ export class Users {
     offset: number,
     limit: number,
   ): UserRow[] {
-    const named = words.map(() => "AND name LIKE ? ESCAPE '\\'").join(' ');
     return this.sql.all<UserRow>(
       `SELECT ${PROFILE} FROM users WHERE (id = ? OR id IN (
          SELECT theirs.user_id FROM workspace_members mine
          JOIN workspace_members theirs ON theirs.workspace_id = mine.workspace_id
-         WHERE mine.user_id = ?)) ${named}
+         WHERE mine.user_id = ?)) ${namedLike(words)}
        ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?`,
       userId,
       userId,
-      ...words.map((w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`),
+      ...likeWords(words),
+      limit,
+      offset,
+    );
+  }
+
+  /** A page of a workspace's current members, by name; only those with `roles` when given. */
+  membersPage(
+    workspaceId: number,
+    roles: readonly string[] | null,
+    words: readonly string[],
+    offset: number,
+    limit: number,
+  ): UserRow[] {
+    const withRole = roles ? `AND role IN (${roles.map(() => '?').join(', ')})` : '';
+    return this.sql.all<UserRow>(
+      `SELECT ${PROFILE} FROM users WHERE id IN (
+         SELECT user_id FROM workspace_members WHERE workspace_id = ? ${withRole}) ${namedLike(words)}
+       ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?`,
+      workspaceId,
+      ...(roles ?? []),
+      ...likeWords(words),
       limit,
       offset,
     );

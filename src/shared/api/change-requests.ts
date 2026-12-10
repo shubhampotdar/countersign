@@ -8,7 +8,7 @@ import type {
   DocDiff as DocDiffType,
   WorkbookDiff as WorkbookDiffType,
 } from '../../engine/browser';
-import { Id, IdParam, NextCursor, Ok, page, PageQuery, Timestamp, UserId } from './common';
+import { Id, IdParam, NextCursor, Ok, PageQuery, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess } from './members';
 import {
@@ -27,6 +27,7 @@ import {
   FileRecord,
   Impact,
   MergeWriter,
+  peoplePage,
   UsersById,
   VersionView,
   WorkspaceRecord,
@@ -44,6 +45,14 @@ export const ReviewerState = z.object({
   /** approved an earlier draft version than the one under review */
   stale: z.boolean(),
   dismissedReason: z.string().nullable(),
+  /**
+   * whether this approval counts toward the approvals the merge needs, worked out now: false for
+   * an approval by someone who wrote part of the change, or of a version the draft has moved on
+   * from; true for anything that is not an approval
+   */
+  counts: z.boolean(),
+  /** why an approval does not count, in a sentence; null when it counts */
+  notCountedReason: z.string().nullable(),
 });
 export type ReviewerState = z.infer<typeof ReviewerState>;
 
@@ -70,6 +79,12 @@ export const CheckRun = z.object({
   detailsUrl: z.string().nullable(),
   /** who reported it; null for a built-in check */
   reportedBy: UserId.nullable(),
+  /**
+   * whether it counts for the merge rules: false for a report by the change request's author, or
+   * by anyone but the account a required check names. A name can be listed twice: its latest report
+   * that counts, and a newer one that does not.
+   */
+  counts: z.boolean(),
 });
 export type CheckRun = z.infer<typeof CheckRun>;
 
@@ -103,7 +118,11 @@ export const MergeRecord = z.object({
   writer: MergeWriter.nullable(),
   notices: z.array(z.string()),
   selfCheck: SelfCheck.nullable(),
-  /** parts the writer dropped, as "1 chart" (absent from merges recorded before it was kept) */
+  /**
+   * what the merged file does not hold: parts a rebuild dropped ("1 chart"), and sentences
+   * naming draft changes the merge could not carry, whichever writer wrote it (absent from
+   * merges recorded before it was kept)
+   */
   lost: z.array(z.string()).optional(),
   /** cells written with their old value, which may be out of date */
   notRecalculated: z.array(z.string()).optional(),
@@ -317,7 +336,7 @@ export const listTimeline = endpoint({
   access: 'user',
   params: CrParams,
   query: PageQuery,
-  response: page(ActivityEvent),
+  response: peoplePage(ActivityEvent),
 });
 
 /** Each thread with its first page of replies; the cursor goes back in time. */
@@ -328,7 +347,7 @@ export const listThreads = endpoint({
   access: 'user',
   params: CrParams,
   query: PageQuery,
-  response: page(CommentThread),
+  response: peoplePage(CommentThread),
 });
 
 export const listReplies = endpoint({
@@ -338,7 +357,7 @@ export const listReplies = endpoint({
   access: 'user',
   params: z.object({ id: IdParam }),
   query: PageQuery,
-  response: page(CommentReply),
+  response: peoplePage(CommentReply),
 });
 
 export const getChangeRequest = endpoint({
@@ -370,6 +389,12 @@ export const downloadRedline = endpoint({
   params: CrParams,
   response: 'file',
 });
+
+/**
+ * Comments one person may post in a while (replies included): each notifies
+ * people and may call webhooks. Past it, 429 with Retry-After.
+ */
+export const COMMENTS_PER_PERSON = { max: 60, minutes: 10 };
 
 export const addComment = endpoint({
   method: 'POST',

@@ -57,7 +57,13 @@ async function mergeEdit(
     'Model.xlsx',
   );
   const cr = await w.openChangeRequest(d.id, title, '', ['vp'], 'ana');
-  await w.review(cr.id, 'approved', '', opts.approver ?? 'vp');
+  await w.review(
+    cr.id,
+    'approved',
+    '',
+    opts.approver ?? 'vp',
+    w.draft(w.cr(cr.id).draftId).headVersionId,
+  );
   return { cr, version: await w.merge(cr.id, {}, opts.approver ?? 'vp') };
 }
 
@@ -127,13 +133,13 @@ describe('locked versions and what changed since', () => {
       'Model.xlsx',
     );
     const cr = await wf.openChangeRequest(d.id, 'Big move', '', ['vp'], 'ana');
-    await wf.review(cr.id, 'approved', '', 'vp');
+    await wf.review(cr.id, 'approved', '', 'vp', wf.draft(wf.cr(cr.id).draftId).headVersionId);
     const b = await wf.allBlockers(cr.id);
     expect(b.blockers.join(' ')).toMatch(
       /Yield \+\d+ bps moves more than 1 bps, so Pat \(Partner\) must approve/,
     );
     await expect(wf.merge(cr.id, {}, 'vp')).rejects.toThrow(/Pat/);
-    await wf.review(cr.id, 'approved', '', 'pt');
+    await wf.review(cr.id, 'approved', '', 'pt', wf.draft(wf.cr(cr.id).draftId).headVersionId);
     const v = await wf.merge(cr.id, {}, 'vp');
     const rec = wf.db.merges.succeeded(cr.id);
     expect(JSON.parse(rec?.selfCheck ?? 'null')).toMatchObject({ ok: true });

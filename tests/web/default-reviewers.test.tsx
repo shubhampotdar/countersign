@@ -26,7 +26,7 @@ const PAVEL = {
 function show(reviewers: string[], manages: boolean): FakeCall[] {
   const api = fakeApi({
     '/bootstrap': bootstrap,
-    '/people?q=pav': { items: [PAVEL], nextCursor: null },
+    '/people?q=pav&workspace=1&can=review': { items: [PAVEL], nextCursor: null },
     '/files/1/default-reviewers': (call: FakeCall) => call.body,
   });
   render(
@@ -36,6 +36,7 @@ function show(reviewers: string[], manages: boolean): FakeCall[] {
           <KnownPeople users={filePage.users}>
             <DefaultReviewers
               fileId={1}
+              workspaceId={1}
               reviewers={reviewers}
               manages={manages}
               onChanged={() => undefined}
@@ -70,5 +71,7 @@ describe("a file's default reviewers", () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.method === 'PUT')[1]?.body).toEqual({ reviewers: ['pavel'] }),
     );
+    // the button pressed is gone with its chip: focus goes to the card's heading (review of B4)
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Default reviewers'));
   });
 });

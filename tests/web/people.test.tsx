@@ -43,8 +43,16 @@ describe('a person’s name', () => {
     expect(screen.getByText('Pavel Novak')).toBeTruthy();
   });
 
+  it('cannot be shown where the page has not said who its people are', () => {
+    expect(() => show(<Person id="priya" />)).toThrow(/outside KnownPeople/);
+  });
+
   it('reads as someone unknown, never as their id, when nothing names them', () => {
-    show(<Person id="usr_7f3a" />);
+    show(
+      <KnownPeople users={{}}>
+        <Person id="usr_7f3a" />
+      </KnownPeople>,
+    );
     expect(document.body.textContent).not.toContain('usr_7f3a');
     expect(screen.getByText('Someone no longer here')).toBeTruthy();
   });

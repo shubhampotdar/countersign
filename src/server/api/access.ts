@@ -9,7 +9,14 @@
  * that does not exist, word for word, so nothing tells them apart.
  */
 import type { WorkspaceAccess, WorkspaceAction } from '../../shared/api/members';
-import { allowedActions, type Actor, type InstanceAction, type Resource } from '../auth/policy';
+import { actorOf } from '../auth/actor';
+import {
+  type Actor,
+  allowedActions,
+  decide,
+  type InstanceAction,
+  type Resource,
+} from '../auth/policy';
 import type { Db } from '../db';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import { HttpError } from '../errors';
@@ -129,14 +136,26 @@ export function resourceOf(thing: Found): Extract<Resource, { type: 'workspace' 
   };
 }
 
-/** The person asking, as the policy sees them. */
-export function actorOf(db: Db, userId: string): Actor {
-  return {
-    id: userId,
-    role: db.users.account(userId)?.role ?? 'member',
-    roleIn: (workspaceId) => db.members.roleOf(workspaceId, userId),
-  };
+/**
+ * The route layer's check for a workspace that a query names rather than the
+ * path: the same 404 to someone outside it, and the same 403 otherwise.
+ */
+export function workspaceFor(
+  db: Db,
+  userId: string,
+  action: WorkspaceAction,
+  id: number,
+): WorkspaceRow {
+  const workspace = db.workspaces.get(id);
+  const refusal = workspace
+    ? decide(actorOf(db, userId), action, resourceOf({ workspace }))
+    : { hidden: true, reason: '' };
+  if (!workspace || refusal?.hidden) throw new HttpError('not_found', 'Workspace not found');
+  if (refusal) throw new HttpError('forbidden', refusal.reason);
+  return workspace;
 }
+
+export { actorOf };
 
 /** Each thing a route's path points at; a 404, worded as the workflow words it, for one that is not there. */
 export function findAll(t: Target, params: Record<string, unknown>, db: Db): Found[] {

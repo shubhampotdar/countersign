@@ -74,7 +74,13 @@ function MergeVerified({ data }: { data: EventData }): ReactElement {
   );
 }
 
-export function describe(event: ActivityEvent): ReactNode {
+/** What is known about an event only from the events around it. */
+export interface EventContext {
+  /** a version added while its change request was closed: nobody reviewed or checked it then */
+  whileClosed?: boolean;
+}
+
+export function describe(event: ActivityEvent, context: EventContext = {}): ReactNode {
   const data = event.data;
   const who = event.actorId ? <Person id={event.actorId} withAvatar={false} /> : <b>System</b>;
   switch (event.type) {
@@ -113,6 +119,7 @@ export function describe(event: ActivityEvent): ReactNode {
         <>
           {who} {data.source === 'editor' ? 'edited in the browser and saved' : 'uploaded'} draft
           version {data.number}
+          {context.whileClosed ? ' while this was closed' : null}
           {data.message ? (
             <>
               : <i>“{data.message}”</i>

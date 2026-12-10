@@ -33,7 +33,7 @@ it('lets one of two simultaneous merges into a file through, and refuses the oth
     const edited = await applyEdits(head, [{ kind: 'set', sheet: 'Sheet1', addr, input }]);
     await wf.addDraftVersion(draft.id, edited, title, 'ana', 'upload', 'Model.xlsx');
     const cr = await wf.openChangeRequest(draft.id, title, '', ['vp'], 'ana');
-    await wf.review(cr.id, 'approved', '', 'vp');
+    await wf.review(cr.id, 'approved', '', 'vp', wf.draft(wf.cr(cr.id).draftId).headVersionId);
     return cr;
   }
   const rent = await approved('Rent', 'B1', '110');

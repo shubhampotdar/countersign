@@ -29,4 +29,6 @@ export const AUDIT_WORDS: Record<AuditAction, string> = {
   'webhook-changed': 'Webhook changed',
   'webhook-deleted': 'Webhook removed',
   'webhook-secret-replaced': 'Webhook signing secret replaced',
+  'webhook-disabled': 'Webhook turned off after failing',
+  'webhook-deliveries-dropped': 'Webhook deliveries not sent: too many were waiting',
 };

@@ -15,7 +15,25 @@ export interface WebhookRow {
   secret: string;
   createdBy: string;
   createdAt: string;
+  /** tries in a row that failed, since the last that did not */
+  consecutiveFailures: number;
+  /** when the first of those failed; null while none has */
+  failingSince: string | null;
+  /** when and why the server turned it off after failing too long */
+  disabledAt: string | null;
+  disabledReason: string | null;
+  /** after a try that got no answer in time, not tried again before this */
+  heldUntil: string | null;
+  /** events dropped for a full queue, since `droppedSince` */
+  droppedCount: number;
+  droppedSince: string | null;
 }
+
+/** What a new webhook is given; the rest starts empty. */
+export type NewWebhook = Pick<
+  WebhookRow,
+  'workspaceId' | 'url' | 'description' | 'events' | 'active' | 'secret' | 'createdBy'
+>;
 
 export interface DeliveryRow {
   id: number;
@@ -55,7 +73,7 @@ export class Webhooks {
     );
   }
 
-  insert(w: Omit<WebhookRow, 'id' | 'createdAt'>): number {
+  insert(w: NewWebhook): number {
     return this.sql.run(
       `INSERT INTO webhooks (workspace_id, url, description, events, active, secret, created_by, created_at)
        VALUES (?,?,?,?,?,?,?,?)`,
@@ -83,6 +101,73 @@ export class Webhooks {
 
   setSecret(id: number, secret: string): void {
     this.sql.run('UPDATE webhooks SET secret = ? WHERE id = ?', secret, id);
+  }
+
+  /**
+   * A try succeeded: the run of failures, if any, is over, and so is a run of
+   * dropped events once nothing is left waiting.
+   */
+  succeeded(id: number): void {
+    this.sql.run(
+      `UPDATE webhooks SET consecutive_failures = 0, failing_since = NULL, held_until = NULL,
+         dropped_count = CASE WHEN EXISTS (SELECT 1 FROM webhook_deliveries
+           WHERE webhook_id = webhooks.id AND status = 'pending') THEN dropped_count ELSE 0 END,
+         dropped_since = CASE WHEN EXISTS (SELECT 1 FROM webhook_deliveries
+           WHERE webhook_id = webhooks.id AND status = 'pending') THEN dropped_since ELSE NULL END
+       WHERE id = ?`,
+      id,
+    );
+  }
+
+  /** Not tried again before `until`. */
+  hold(id: number, until: string): void {
+    this.sql.run('UPDATE webhooks SET held_until = ? WHERE id = ?', until, id);
+  }
+
+  /** `count` events dropped at `at`; true when this starts a run of drops. */
+  dropped(id: number, count: number, at: string): boolean {
+    const before = this.sql.scalar('SELECT dropped_count AS n FROM webhooks WHERE id = ?', id);
+    this.sql.run(
+      `UPDATE webhooks SET dropped_count = dropped_count + ?,
+         dropped_since = COALESCE(dropped_since, ?) WHERE id = ?`,
+      count,
+      at,
+      id,
+    );
+    return before === 0;
+  }
+
+  /** A try failed at `at`; returns the run of failures it is part of. */
+  failed(id: number, at: string): { count: number; since: string } | undefined {
+    this.sql.run(
+      `UPDATE webhooks SET consecutive_failures = consecutive_failures + 1,
+         failing_since = COALESCE(failing_since, ?) WHERE id = ?`,
+      at,
+      id,
+    );
+    return this.sql.get<{ count: number; since: string }>(
+      'SELECT consecutive_failures AS count, failing_since AS since FROM webhooks WHERE id = ?',
+      id,
+    );
+  }
+
+  /** Turned off by the server, with why. */
+  disable(id: number, at: string, reason: string): void {
+    this.sql.run(
+      'UPDATE webhooks SET active = 0, disabled_at = ?, disabled_reason = ? WHERE id = ?',
+      at,
+      reason,
+      id,
+    );
+  }
+
+  /** Its run of failures forgotten, and the server's turning it off with it. */
+  clearFailures(id: number): void {
+    this.sql.run(
+      `UPDATE webhooks SET consecutive_failures = 0, failing_since = NULL, disabled_at = NULL,
+         disabled_reason = NULL, held_until = NULL WHERE id = ?`,
+      id,
+    );
   }
 
   /** Its deliveries go with it (ON DELETE CASCADE). */
@@ -133,13 +218,47 @@ export class WebhookDeliveries {
     );
   }
 
-  /** Pending deliveries whose time has come, oldest first. */
-  due(now: string, limit: number): DeliveryRow[] {
-    return this.sql.all<DeliveryRow>(
-      `SELECT * FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= ?
-       ORDER BY next_attempt_at LIMIT ?`,
+  /** How many of a webhook's deliveries wait to be sent. */
+  pendingCount(webhookId: number): number {
+    return this.sql.scalar(
+      "SELECT COUNT(*) AS n FROM webhook_deliveries WHERE webhook_id = ? AND status = 'pending'",
+      webhookId,
+    );
+  }
+
+  /** Mark failed, with `error`, every pending delivery of a webhook but the newest `keep`. */
+  dropPending(webhookId: number, keep: number, error: string): number {
+    return this.sql.run(
+      `UPDATE webhook_deliveries SET status = 'failed', next_attempt_at = NULL, error = ?
+       WHERE id IN (SELECT id FROM webhook_deliveries WHERE webhook_id = ? AND status = 'pending'
+                    ORDER BY id DESC LIMIT -1 OFFSET ?)`,
+      error,
+      webhookId,
+      keep,
+    ).changes;
+  }
+
+  /**
+   * The pending delivery due at `now` to send next, of an active webhook not
+   * held back, made by someone not in `busy`. People take turns, starting after
+   * `after`, so one person's many webhooks count as one; within a person's,
+   * the delivery due first goes first.
+   */
+  nextDue(
+    now: string,
+    busy: readonly string[],
+    after: string,
+  ): (DeliveryRow & { createdBy: string }) | undefined {
+    return this.sql.get<DeliveryRow & { createdBy: string }>(
+      `SELECT d.*, w.created_by FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id
+       WHERE d.status = 'pending' AND d.next_attempt_at <= ? AND w.active = 1
+         AND (w.held_until IS NULL OR w.held_until <= ?)
+         AND w.created_by NOT IN (SELECT value FROM json_each(?))
+       ORDER BY w.created_by <= ?, w.created_by, d.next_attempt_at, d.id LIMIT 1`,
       now,
-      limit,
+      now,
+      JSON.stringify(busy),
+      after,
     );
   }
 
@@ -180,11 +299,17 @@ export class WebhookDeliveries {
     );
   }
 
-  /** Forget deliveries created before `before` that are no longer waiting. */
-  prune(before: string): number {
+  /**
+   * Forget deliveries no longer waiting that were created before `before`, or
+   * are not among their webhook's newest `keep`.
+   */
+  prune(before: string, keep: number): number {
     return this.sql.run(
-      "DELETE FROM webhook_deliveries WHERE created_at < ? AND status != 'pending'",
+      `DELETE FROM webhook_deliveries WHERE status != 'pending' AND (created_at < ? OR id IN (
+         SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY webhook_id ORDER BY id DESC) AS n
+                         FROM webhook_deliveries) WHERE n > ?))`,
       before,
+      keep,
     ).changes;
   }
 }

@@ -3,7 +3,13 @@
  * own transaction: a delivery exists exactly when what it reports happened.
  */
 import { changeRequestLink } from '../../shared/api/links';
-import type { DeliveredEvent, WebhookEvent, WebhookPayload } from '../../shared/api/webhooks';
+import { audit } from '../auth/audit';
+import {
+  type DeliveredEvent,
+  MAX_PENDING_DELIVERIES,
+  type WebhookEvent,
+  type WebhookPayload,
+} from '../../shared/api/webhooks';
 import type { Db } from '../db';
 import { timestamp } from '../db/time';
 import { errorFields, type Logger } from '../log';
@@ -114,7 +120,11 @@ export function payloadOf(
   };
 }
 
-/** Queue one delivery of `name` to each active webhook of the workspace that asked for it. */
+/**
+ * Queue one delivery of `name` to each active webhook of the workspace that
+ * asked for it. A webhook with as many waiting as it may has the oldest of
+ * them marked failed to make room: an event is never refused.
+ */
 export function dispatch(db: Db, event: WorkflowEvent, origin: string | null): number {
   const workspaceId = event.scope.workspace;
   if (workspaceId === undefined || workspaceId === null) return 0;
@@ -124,6 +134,19 @@ export function dispatch(db: Db, event: WorkflowEvent, origin: string | null): n
   for (const hook of db.webhooks.ofWorkspace(workspaceId)) {
     const events = JSON.parse(hook.events) as string[];
     if (!hook.active || !events.includes(translated.name)) continue;
+    const dropped = db.deliveries.dropPending(
+      hook.id,
+      MAX_PENDING_DELIVERIES - 1,
+      `Not sent: more than ${MAX_PENDING_DELIVERIES} deliveries were waiting for this webhook.`,
+    );
+    // counted on the webhook for its settings; audited once for each run of drops
+    if (dropped && db.webhooks.dropped(hook.id, dropped, timestamp()))
+      audit(db, null, null, {
+        action: 'webhook-deliveries-dropped',
+        target: { type: 'webhook', id: hook.id, label: hook.url },
+        workspaceId,
+        detail: { waiting: MAX_PENDING_DELIVERIES },
+      });
     const id = db.deliveries.queue({ webhookId: hook.id, event: translated.name });
     const payload = payloadOf(
       db,

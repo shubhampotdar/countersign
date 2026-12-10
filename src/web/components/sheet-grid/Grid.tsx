@@ -40,6 +40,7 @@ import { GridCell, type CellLayers, type SelectedBy } from './GridCell';
 import { isMoveKey, nextPosition, type GridPosition } from './keyboard';
 import { revealCell, scrollWithin } from './scroll';
 import { firstCellFrom, onSheet, rowsToDraw, withSpaces } from './tab-stop';
+import { heldModifier } from '../../keyboard';
 
 /** A row's height in CSS pixels: 24 plus its bottom border, fixed by sheet-grid.css. */
 const ROW_PX = 25;
@@ -188,8 +189,10 @@ export function Grid({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTableElement>): void => {
     const from = positionFrom(e.target);
-    if (!from) return;
+    // Alt with an arrow is the browser's back and forward; Ctrl or Cmd only widens Home and End
+    if (!from || e.altKey) return;
     if (e.key === 'Enter') {
+      if (heldModifier(e)) return;
       const at = cellAt(rows[from.ri], cols[from.ci]);
       if (at && onActivate) {
         e.preventDefault();
@@ -198,6 +201,7 @@ export function Grid({
       return;
     }
     if (!isMoveKey(e.key)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
     // a screenful of rows, less one so the row moved from stays in sight
     const page = Math.max(

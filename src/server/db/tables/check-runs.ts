@@ -102,6 +102,15 @@ export class CheckRuns {
     );
   }
 
+  /** Every run on one version, oldest first. */
+  ofVersion(crId: number, versionId: number): CheckRunRow[] {
+    return this.sql.all<CheckRunRow>(
+      'SELECT * FROM check_runs WHERE cr_id = ? AND version_id = ? ORDER BY id',
+      crId,
+      versionId,
+    );
+  }
+
   /** Every run on every version, oldest first. */
   ofChangeRequest(crId: number): CheckRunRow[] {
     return this.sql.all<CheckRunRow>('SELECT * FROM check_runs WHERE cr_id = ? ORDER BY id', crId);

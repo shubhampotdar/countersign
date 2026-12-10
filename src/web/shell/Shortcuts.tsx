@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Modal } from '../components/Modal';
-import { isTyping } from '../keyboard';
+import { isTyping, heldModifier } from '../keyboard';
 
 const SHORTCUTS: { where: string; keys: { keys: string[]; does: string }[] }[] = [
   {
@@ -58,7 +58,7 @@ export function ShortcutsProvider({ children }: { children: ReactNode }): ReactE
   const [open, setOpen] = useState(false);
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== '?' || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== '?' || isTyping(e.target) || heldModifier(e)) return;
       e.preventDefault();
       setOpen(true);
     };

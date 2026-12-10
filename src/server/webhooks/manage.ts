@@ -6,6 +6,7 @@
  */
 import {
   type CreateWebhookBody,
+  MAX_PENDING_DELIVERIES,
   MAX_WEBHOOKS,
   type UpdateWebhookBody,
   type Webhook,
@@ -21,6 +22,7 @@ import { HttpError } from '../errors';
 import { seal } from '../secret-box';
 import { timestamp } from '../db/time';
 import type { WebhookControl } from '../background';
+import { stillAllowed } from '../work/request-context';
 import { resolveTarget, TargetRefused } from './address';
 import { payloadOf } from './dispatch';
 
@@ -36,6 +38,10 @@ export function webhookView(db: Db, row: WebhookRow): Webhook {
     description: row.description,
     events: JSON.parse(row.events),
     active: row.active,
+    disabledAt: row.disabledAt,
+    disabledReason: row.disabledReason,
+    droppedCount: row.droppedCount,
+    droppedSince: row.droppedSince,
     createdBy: row.createdBy,
     createdAt: row.createdAt,
     lastDelivery: latest
@@ -93,6 +99,8 @@ export async function createWebhook(
   await checkTarget(body.url, control);
   const secret = freshSecret(db);
   const id = db.immediate(() => {
+    // the person may have lost the right to do this while the name was looked up
+    stillAllowed();
     if (db.webhooks.count(workspaceId) >= MAX_WEBHOOKS)
       throw new HttpError(
         'conflict',
@@ -126,6 +134,7 @@ export async function updateWebhook(
 ): Promise<Webhook> {
   if (body.url !== undefined) await checkTarget(body.url, control);
   db.tx(() => {
+    stillAllowed();
     const row = mustGet(db, id);
     db.webhooks.update(id, {
       url: body.url ?? row.url,
@@ -133,6 +142,12 @@ export async function updateWebhook(
       events: body.events ? JSON.stringify([...new Set(body.events)]) : row.events,
       active: body.active ?? row.active,
     });
+    // turned off: it sends nothing more, and what waits is closed as not sent
+    if (body.active === false && row.active)
+      db.deliveries.dropPending(id, 0, 'Not sent: the webhook was turned off.');
+    // turned on again, or pointed elsewhere: its failures so far no longer count
+    if (body.active === true || (body.url !== undefined && body.url !== row.url))
+      db.webhooks.clearFailures(id);
   });
   return webhookView(db, mustGet(db, id));
 }
@@ -146,10 +161,31 @@ export function replaceSecret(db: Db, id: number): WebhookWithSecret {
   return { webhook: webhookView(db, mustGet(db, id)), secret: secret.plain };
 }
 
+/**
+ * Refuse a delivery asked for by hand when the webhook is turned off, or has
+ * as many waiting as it may.
+ */
+function roomFor(db: Db, webhookId: number): void {
+  if (!mustGet(db, webhookId).active)
+    throw new HttpError(
+      'conflict',
+      'This webhook is turned off, so nothing is sent to it. Turn it on first.',
+      { reason: 'webhook_inactive' },
+    );
+  if (db.deliveries.pendingCount(webhookId) >= MAX_PENDING_DELIVERIES)
+    throw new HttpError(
+      'rate_limited',
+      `${MAX_PENDING_DELIVERIES} deliveries are already waiting to be sent to this webhook. Try again once they are sent.`,
+      {},
+      { retryAfterSeconds: 60 },
+    );
+}
+
 /** Queue a `ping`, whatever the webhook's events, and wake the sender. */
 export function ping(db: Db, control: WebhookControl, id: number, actor: string): WebhookDelivery {
   const row = mustGet(db, id);
   const deliveryId = db.tx(() => {
+    roomFor(db, id);
     const queued = db.deliveries.queue({ webhookId: id, event: 'ping' });
     const payload = payloadOf(
       db,
@@ -176,6 +212,7 @@ function mustGetDelivery(db: Db, id: number): DeliveryRow {
 export function redeliver(db: Db, control: WebhookControl, id: number): WebhookDelivery {
   const original = mustGetDelivery(db, id);
   const deliveryId = db.tx(() => {
+    roomFor(db, original.webhookId);
     const queued = db.deliveries.queue({
       webhookId: original.webhookId,
       event: original.event,

@@ -35,7 +35,7 @@ export function Blame({
         <History size={13} /> <span className="muted">{T.lastChangedBy}</span>
       </div>
       <div className="mt-sm">
-        <Person id={blame.author.id} /> in{' '}
+        <Person user={blame.author} /> in{' '}
         {blame.cr ? (
           <a href={`/cr/${blame.cr.id}`}>
             #{blame.cr.number} {blame.cr.title}

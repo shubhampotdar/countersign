@@ -184,7 +184,13 @@ export async function seedHarborWay(
   );
   at('2026-11-12T14:15:00-08:00');
   wf.resolveComment(thread.id, true, 'elena');
-  await wf.review(cr.id, 'approved', 'Matches the LOI. Approved.', 'elena');
+  await wf.review(
+    cr.id,
+    'approved',
+    'Matches the LOI. Approved.',
+    'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
+  );
   at('2026-11-12T14:20:00-08:00');
   await wf.merge(cr.id, {}, 'elena');
 
@@ -239,7 +245,13 @@ export async function seedHarborWay(
     'elena',
   );
   at('2026-11-13T11:35:00-08:00');
-  await wf.review(cr.id, 'approved', 'Business terms OK.', 'elena');
+  await wf.review(
+    cr.id,
+    'approved',
+    'Business terms OK.',
+    'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
+  );
   at('2026-11-13T11:40:00-08:00');
   await wf.merge(cr.id, {}, 'david');
 
@@ -321,7 +333,13 @@ export async function seedHarborWay(
     'priya',
   );
   at('2026-11-18T09:00:00-08:00');
-  await wf.review(cr.id, 'approved', 'Approved. Merge once the lender term sheet lands.', 'elena');
+  await wf.review(
+    cr.id,
+    'approved',
+    'Approved. Merge once the lender term sheet lands.',
+    'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
+  );
 
   // -------------------------------------------------------------- Ten-year term (lease, open, approved, will conflict)
   at('2026-11-17T11:00:00-08:00');
@@ -356,7 +374,13 @@ export async function seedHarborWay(
     'elena',
   );
   at('2026-11-18T10:00:00-08:00');
-  await wf.review(cr.id, 'approved', 'Fine from a legal standpoint.', 'david');
+  await wf.review(
+    cr.id,
+    'approved',
+    'Fine from a legal standpoint.',
+    'david',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
+  );
 
   // -------------------------------------------------------------- Tenant redline (lease, open, merges cleanly)
   at('2026-11-18T13:00:00-08:00');
@@ -429,7 +453,7 @@ export async function seedHarborWay(
     'marcus',
   );
   at('2026-11-19T10:05:00-08:00');
-  await wf.review(cr.id, 'approved', '', 'elena');
+  await wf.review(cr.id, 'approved', '', 'elena', wf.draft(wf.cr(cr.id).draftId).headVersionId);
   at('2026-11-19T10:10:00-08:00');
   await wf.merge(cr.id, {}, 'elena');
 
@@ -466,6 +490,7 @@ export async function seedHarborWay(
     'approved',
     'Approved; we will revisit vacancy in the Brightline request.',
     'elena',
+    wf.draft(wf.cr(cr.id).draftId).headVersionId,
   );
   at('2026-11-20T15:25:00-08:00');
   await wf.merge(cr.id, {}, 'elena');
@@ -499,7 +524,7 @@ export async function seedHarborWay(
     'david',
   );
   at('2026-11-21T11:00:00-08:00');
-  await wf.review(cr.id, 'approved', '', 'elena');
+  await wf.review(cr.id, 'approved', '', 'elena', wf.draft(wf.cr(cr.id).draftId).headVersionId);
   at('2026-11-21T11:05:00-08:00');
   await wf.merge(cr.id, {}, 'david');
 

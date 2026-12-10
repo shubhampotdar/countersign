@@ -5,6 +5,7 @@
  * the exact file bytes, so it can be checked against the files themselves.
  */
 import { createPublicKey } from 'node:crypto';
+import { modelRef } from './work/model-ref';
 import type { OutputImpact, SelfCheckResult } from '../engine';
 import { publicKeyId, signEvidence } from '../engine/evidence';
 import { APP_NAME } from '../shared/glossary';
@@ -104,8 +105,8 @@ export async function buildEvidence(
   // what changed: starting point -> final draft version
   const changes = await wf.results.of('evidenceChanges', {
     kind: file.kind,
-    base: base.blob,
-    head: head.blob,
+    base: modelRef(base),
+    head: modelRef(head),
   });
 
   const impact = await wf.crImpact(crId);
@@ -222,7 +223,8 @@ export async function buildEvidence(
       ? {
           at: merge.createdAt,
           by: person(merge.mergedBy),
-          writer: WRITER_DESCRIPTIONS[merge.writer ?? ''] ?? WRITER_DESCRIPTIONS.rebuild,
+          // a merge recorded without its writer is not assumed to have been rebuilt
+          writer: WRITER_DESCRIPTIONS[merge.writer ?? ''] ?? 'not recorded',
           notices: JSON.parse(merge.notices ?? '[]'),
           lost: JSON.parse(merge.lost ?? '[]'),
           notRecalculated: JSON.parse(merge.notRecalculated ?? '[]'),

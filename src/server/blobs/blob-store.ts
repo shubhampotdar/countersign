@@ -49,6 +49,12 @@ export interface BlobStore {
    */
   collect(hash: string, olderThan: number, inUse?: () => boolean): Promise<boolean>;
   deleteStaged(path: string): Promise<void>;
+  /**
+   * Tidy up after a process that stopped part way: put back each file a
+   * collection moved aside (the next collection judges it again), and delete
+   * half-written ones. Only before anything else uses the store.
+   */
+  recover(): Promise<{ restored: number; removed: number }>;
 }
 
 /** A SHA-256 in lower-case hex, as blobs are named. */

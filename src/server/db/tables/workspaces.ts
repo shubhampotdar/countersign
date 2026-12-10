@@ -18,6 +18,8 @@ export interface WorkspaceRow {
   onlyOwnersMerge: boolean;
   /** reported checks, by name, that must have passed before merging (D20) */
   requiredChecks: string[];
+  /** for some of them, the account whose reports alone count */
+  requiredCheckReporters: Record<string, string>;
   createdAt: string;
 }
 
@@ -30,11 +32,12 @@ export type WorkspaceRules = Pick<
   | 'impactApprover'
   | 'onlyOwnersMerge'
   | 'requiredChecks'
+  | 'requiredCheckReporters'
 >;
 
 export class Workspaces {
   private readonly flagged: FlagReader<
-    Omit<WorkspaceRow, 'requiredChecks'> & { requiredChecks: string },
+    Omit<WorkspaceRow, 'requiredChecks' | 'requiredCheckReporters'> & { requiredChecks: string },
     'requireChecks' | 'dismissStaleApprovals' | 'onlyOwnersMerge'
   >;
 
@@ -113,14 +116,32 @@ export class Workspaces {
       rules.impactBps,
       rules.impactApprover,
       rules.onlyOwnersMerge ? 1 : 0,
-      JSON.stringify(rules.requiredChecks),
+      // each check is its name, or its name and reporter
+      JSON.stringify(
+        rules.requiredChecks.map((name) => {
+          const reporter = rules.requiredCheckReporters[name];
+          return reporter ? { name, reporter } : name;
+        }),
+      ),
       id,
     );
   }
 }
 
+type StoredCheck = string | { name: string; reporter: string };
+
 function parsed<T extends { requiredChecks: string }>(
   row: T,
-): Omit<T, 'requiredChecks'> & { requiredChecks: string[] } {
-  return { ...row, requiredChecks: JSON.parse(row.requiredChecks) as string[] };
+): Omit<T, 'requiredChecks'> & {
+  requiredChecks: string[];
+  requiredCheckReporters: Record<string, string>;
+} {
+  const checks = JSON.parse(row.requiredChecks) as StoredCheck[];
+  return {
+    ...row,
+    requiredChecks: checks.map((c) => (typeof c === 'string' ? c : c.name)),
+    requiredCheckReporters: Object.fromEntries(
+      checks.flatMap((c) => (typeof c === 'string' ? [] : [[c.name, c.reporter]])),
+    ),
+  };
 }

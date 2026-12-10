@@ -214,7 +214,10 @@ export const EvidencePack = z.object({
       by: Person,
       writer: z.string(),
       notices: z.array(z.string()),
-      /** parts the writer dropped, as "1 chart" */
+      /**
+       * what the merged file does not hold: parts a rebuild dropped ("1 chart"), and
+       * sentences naming draft changes the merge could not carry, whichever writer wrote it
+       */
       lost: z.array(z.string()).optional(),
       /** cells written with their old value, which may be out of date */
       notRecalculated: z.array(z.string()).optional(),

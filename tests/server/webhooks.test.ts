@@ -8,7 +8,12 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { open } from '../../src/server/secret-box';
-import { isPrivateAddress, resolveTarget, TargetRefused } from '../../src/server/webhooks/address';
+import {
+  isPrivateAddress,
+  resolveTarget,
+  SPECIAL_PURPOSE,
+  TargetRefused,
+} from '../../src/server/webhooks/address';
 import { sendDue, RETRY_AFTER_MS } from '../../src/server/webhooks/sender';
 import { ErrorBody } from '../../src/shared/api/common';
 import { MAX_DELIVERY_ATTEMPTS, MAX_WEBHOOKS } from '../../src/shared/api/webhooks';
@@ -51,6 +56,56 @@ describe('where a webhook may point', () => {
       '::ffff:808:808',
     ])
       expect(isPrivateAddress(address), address).toBe(false);
+  });
+
+  // every special-purpose range in IANA's IPv4 and IPv6 registries, from the one table the check uses
+  it.each(SPECIAL_PURPOSE.map((r) => [`${r.address}/${r.prefix} (${r.name})`, r] as const))(
+    'refuses %s',
+    (_label, range) => {
+      expect(isPrivateAddress(range.address), range.address).toBe(true);
+      expect(isPrivateAddress(range.inside), range.inside).toBe(true);
+    },
+  );
+
+  it('allows only global unicast IPv6 addresses', () => {
+    // outside 2000::/3: site-local, segment routing, and what is not yet given out
+    for (const address of ['fec0::1', '5f00::1', '4000::1', '1::1', 'e000::1'])
+      expect(isPrivateAddress(address), address).toBe(true);
+    for (const address of ['192.88.99.1', '3fff::1', '3fff:fff::1'])
+      expect(isPrivateAddress(address), address).toBe(true);
+    for (const address of ['2a00:1450:4001::1', '2606:4700::1111', '2001:4860::8888'])
+      expect(isPrivateAddress(address), address).toBe(false);
+  });
+
+  it('judges an IPv6 form that holds an IPv4 address by that address, and refuses transition ranges', async () => {
+    for (const address of [
+      // IPv4-compatible, IPv4-translated and NAT64 forms of loopback and metadata
+      '::127.0.0.1',
+      '::7f00:1',
+      '::ffff:0:127.0.0.1',
+      '::ffff:0:7f00:1',
+      '64:ff9b::127.0.0.1',
+      '64:ff9b::a9fe:a9fe',
+      // 6to4, Teredo and local-use NAT64 reach whatever their gateway does
+      '2002:7f00:1::',
+      '2002:808:808::1',
+      '2001::',
+      '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+      '64:ff9b:1::a9fe:a9fe',
+      '64:ff9b:1::808:808',
+      'fe80::1%en0',
+    ])
+      expect(isPrivateAddress(address), address).toBe(true);
+    for (const address of ['::8.8.8.8', '::ffff:0:8.8.8.8', '64:ff9b::8.8.8.8', '2001:4860::8888'])
+      expect(isPrivateAddress(address), address).toBe(false);
+    for (const url of [
+      'http://[::127.0.0.1]/',
+      'http://[::ffff:0:127.0.0.1]/',
+      'http://[2002:7f00:1::]/',
+      'http://[64:ff9b:1::a9fe:a9fe]/',
+      'http://[2001::]/',
+    ])
+      await expect(resolveTarget(url, false), url).rejects.toBeInstanceOf(TargetRefused);
   });
 
   it('refuses a private address unless allowed, and a URL with a password always', async () => {
@@ -182,8 +237,11 @@ describe('a workspace’s webhooks', () => {
     expect(received).toHaveLength(1);
     const [got] = received;
     expect(got.headers['x-countersign-event']).toBe('file.created');
+    // the signature covers the time it was sent, so a delivery replayed later can be told apart
+    const sentAt = Number(got.headers['x-countersign-timestamp']);
+    expect(Math.abs(sentAt - Date.now() / 1000)).toBeLessThan(60);
     expect(got.headers['x-countersign-signature']).toBe(
-      `sha256=${createHmac('sha256', secret).update(got.body).digest('hex')}`,
+      `sha256=${createHmac('sha256', secret).update(`${sentAt}.${got.body}`).digest('hex')}`,
     );
     expect(JSON.parse(got.body)).toMatchObject({
       event: 'file.created',

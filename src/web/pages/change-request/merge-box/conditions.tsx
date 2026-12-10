@@ -6,6 +6,12 @@ import { T } from '../../../../shared/glossary';
 import { Person } from '../../../components/ui';
 import { approvalCount, plural } from '../../../format';
 import { statusWords, tallyChecks } from '../check-status';
+import {
+  NotRecalculatedText,
+  notRecalculatedCheck,
+  saysNotRecalculated,
+  staleCells,
+} from '../NotRecalculatedText';
 
 /** One condition of the merge box: a coloured icon, a headline and a line of detail. */
 export function Condition({
@@ -57,29 +63,57 @@ export function ReviewCondition({ data }: { data: ChangeRequestPageData }): Reac
       tone={approvalsOk ? 'ok' : 'warn'}
       icon={approvalsOk ? <Check size={16} /> : <AlertTriangle size={16} />}
       title={<b>{approvalsOk ? 'Approved' : 'Review required'}</b>}
-      detail={`${approvalCount(data.approvals, data.required)}. The author cannot approve their own request.`}
+      detail={
+        // the server words what is missing, including that writers of the change do not count
+        approvalsOk
+          ? `${approvalCount(data.approvals, data.required)}.`
+          : (data.blockers.find(saysApprovalsMissing) ??
+            `${approvalCount(data.approvals, data.required)}.`)
+      }
     />
   );
+}
+
+/** the server's blocker for approvals still needed, e.g. "Needs 1 more approval from …" */
+function saysApprovalsMissing(blocker: string): boolean {
+  return /^Needs \d+ more approvals? /.test(blocker);
 }
 
 const CHECKS_RULE = 'Checks must pass before merging (workspace rule).';
 
 /** Only checks that all passed (or gave no verdict) let the merge through; anything else says why. */
 export function ChecksCondition({ data }: { data: ChangeRequestPageData }): ReactElement {
-  const tally = tallyChecks(data.checks);
-  const checksOk = data.checks.length > 0 && tally.allPassing;
+  // a report that does not count for the rules (by the author, or not from the account set) is left out
+  const counting = data.checks.filter((check) => check.counts);
+  const tally = tallyChecks(counting);
+  const checksOk = counting.length > 0 && tally.allPassing;
   let title: string;
   let detail: ReactNode = CHECKS_RULE;
   if (checksOk) title = 'All checks passed';
   else if (tally.failed > 0) title = `${plural(tally.failed, 'check')} failing`;
   else if (tally.unsettled.length > 0) {
-    // a check that did not run has not passed: its own reason is what to act on
+    // a check that did not run has not passed: its own reason is what to act on. Those held up by
+    // formulas not recalculated share one reason, which the server words once for all of them
+    const stale = data.blockers.find(saysNotRecalculated);
+    const others = stale
+      ? tally.unsettled.filter((check) => !notRecalculatedCheck(check))
+      : tally.unsettled;
     title = `${plural(tally.unsettled.length, 'check')} did not run`;
     detail = (
       <>
-        {tally.unsettled.map((check) => (
+        {stale ? (
+          <div data-testid="not-recalculated-blocker">
+            <NotRecalculatedText words={stale} cells={staleCells(counting)} crId={data.cr.id} />
+          </div>
+        ) : null}
+        {others.map((check) => (
           <div key={check.id}>
-            {check.name}: {check.summary}
+            {check.name}:{' '}
+            <NotRecalculatedText
+              words={check.summary}
+              cells={staleCells([check])}
+              crId={data.cr.id}
+            />
           </div>
         ))}
         {CHECKS_RULE}

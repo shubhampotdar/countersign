@@ -39,7 +39,8 @@
     "impactApprover": "sarah",
     "createdAt": "2026-11-12T17:05:00.000Z",
     "onlyOwnersMerge": false,
-    "requiredChecks": []
+    "requiredChecks": [],
+    "requiredCheckReporters": {}
   },
   "draft": {
     "id": 5,
@@ -125,7 +126,9 @@
       "versionNumber": 1,
       "versionSha": "eb8b2bc274ac4e4139179001dbac445cc1b399f6eea97d7428ed2c8fa3f48c93",
       "stale": false,
-      "dismissedReason": null
+      "dismissedReason": null,
+      "counts": true,
+      "notCountedReason": null
     }
   ],
   "approvals": 1,
@@ -153,7 +156,8 @@
       "completedAt": "2026-11-17T19:35:00.000Z",
       "source": "built-in",
       "detailsUrl": null,
-      "reportedBy": null
+      "reportedBy": null,
+      "counts": true
     },
     {
       "id": 16,
@@ -167,7 +171,8 @@
       "completedAt": "2026-11-17T19:35:00.000Z",
       "source": "built-in",
       "detailsUrl": null,
-      "reportedBy": null
+      "reportedBy": null,
+      "counts": true
     }
   ],
   "requireChecks": true,

@@ -576,6 +576,10 @@ describe('every route of identity', () => {
     expect(
       await okAs(admin, 'PATCH', `/webhooks/${hook}`, { description: 'CI', active: false }),
     ).toMatchObject({ description: 'CI', active: false });
+    // a webhook that is off sends nothing, so it goes on again before the ping
+    expect(await okAs(admin, 'PATCH', `/webhooks/${hook}`, { active: true })).toMatchObject({
+      active: true,
+    });
     const pinged = await okAs<{ id: number; event: string }>(
       admin,
       'POST',

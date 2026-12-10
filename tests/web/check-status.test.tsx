@@ -9,7 +9,11 @@ import { describe, expect, it } from 'vitest';
 import type { ChangeRequestPageData, CheckRun } from '../../src/shared/api/change-requests';
 import { ChecksCard } from '../../src/web/pages/change-request/ChecksCard';
 import { ChecksCondition } from '../../src/web/pages/change-request/merge-box/conditions';
+import { KnownPeople } from '../../src/web/people';
+import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
+import { fakeApi } from './fake-api';
+import bootstrap from './fixtures/bootstrap.json';
 import page from './fixtures/change-requests-5.json';
 
 const REASON = 'The workbook references too many cells to recalculate.';
@@ -32,10 +36,15 @@ function withUnknownCheck(): ChangeRequestPageData {
 
 describe('a check whose status the app does not know', () => {
   it('is shown in the checks card by name, in words, with its reason, and not as passing', () => {
+    fakeApi({ '/bootstrap': bootstrap });
     render(
       <MemoryRouter>
         <ToastProvider>
-          <ChecksCard data={withUnknownCheck()} reload={() => undefined} />
+          <SessionProvider userId="priya" account={null}>
+            <KnownPeople users={page.users}>
+              <ChecksCard data={withUnknownCheck()} reload={() => undefined} />
+            </KnownPeople>
+          </SessionProvider>
         </ToastProvider>
       </MemoryRouter>,
     );

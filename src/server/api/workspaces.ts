@@ -12,7 +12,7 @@ import type { Workflow } from '../workflow';
 import { BUILT_IN_RUNNER } from '../workflow/checks';
 import { accessTo, instance, inWorkspace, SIGNED_IN, workspaceAt } from './access';
 import { RawJson, type Route, route } from './route';
-import { crSummary, eventView, withUsers, versionView } from './views';
+import { crSummary, eventView, withUsers, withUsersAcross, versionView } from './views';
 import {
   EMBEDDED_PAGE_SIZE,
   FIRST_ASCENDING,
@@ -87,25 +87,36 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
       workspacesOf(actor(), keyFrom(query.cursor, FIRST_ASCENDING), query.limit),
     ),
 
-    route(api.listWorkspaceFiles, inWorkspace('read', workspaceAt()), ({ params, query }) =>
-      filesOf(params.id, keyFrom(query.cursor, FIRST_ASCENDING), query.limit),
+    route(api.listWorkspaceFiles, inWorkspace('read', workspaceAt()), async ({ params, query }) =>
+      withUsers(
+        wf,
+        params.id,
+        await filesOf(params.id, keyFrom(query.cursor, FIRST_ASCENDING), query.limit),
+      ),
     ),
 
     route(
       api.listWorkspaceChangeRequests,
       inWorkspace('read', workspaceAt()),
-      ({ params, query }) =>
-        mapPage(requestsOf({ workspaceId: params.id }, query), (cr) => crSummary(wf, cr)),
+      async ({ params, query }) =>
+        withUsers(
+          wf,
+          params.id,
+          await mapPage(requestsOf({ workspaceId: params.id }, query), (cr) => crSummary(wf, cr)),
+        ),
     ),
 
     // only workspaces the person is a member of, so a workspace they left is never searched
-    route(api.searchChangeRequests, SIGNED_IN, ({ query, actor }) =>
-      mapPage(
-        requestsOf({ memberId: actor(), workspaceId: query.workspace }, query),
-        async (cr) => ({
-          ...(await crSummary(wf, cr)),
-          workspace: { id: cr.workspaceId, name: wf.workspace(cr.workspaceId).name },
-        }),
+    route(api.searchChangeRequests, SIGNED_IN, async ({ query, actor }) =>
+      withUsersAcross(
+        wf,
+        await mapPage(
+          requestsOf({ memberId: actor(), workspaceId: query.workspace }, query),
+          async (cr) => ({
+            ...(await crSummary(wf, cr)),
+            workspace: { id: cr.workspaceId, name: wf.workspace(cr.workspaceId).name },
+          }),
+        ),
       ),
     ),
 
@@ -197,13 +208,19 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
   ];
 }
 
-/** Settings as the audit log records them: a list of checks as one line. */
+/** Settings as the audit log records them: a list of checks, or who reports each, as one line. */
 function auditedSettings(
   body: api.WorkspaceSettingsBody,
 ): Record<string, string | number | boolean | null> {
   const detail: Record<string, string | number | boolean | null> = {};
   for (const [key, value] of Object.entries(body))
-    if (value !== undefined) detail[key] = Array.isArray(value) ? value.join(', ') : value;
+    if (value === undefined) continue;
+    else if (Array.isArray(value)) detail[key] = value.join(', ');
+    else if (value !== null && typeof value === 'object')
+      detail[key] = Object.entries(value)
+        .map(([name, by]) => `${name}: ${by}`)
+        .join(', ');
+    else detail[key] = value;
   return detail;
 }
 

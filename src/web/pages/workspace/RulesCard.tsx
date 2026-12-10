@@ -1,9 +1,9 @@
 /**
  * The rules for merging into Main: approvals, checks, stale approvals, who may merge and sign-off
- * by impact. Owners change them; everyone else sees them with the controls disabled.
+ * by impact, and whose reports count for each required check. Owners change them; everyone else sees them with the controls disabled.
  */
 import { useId, useState, type ReactElement } from 'react';
-import { listMembers } from '../../../shared/api/members';
+import { listPeople } from '../../../shared/api/members';
 import type { User, WorkspaceRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { updateWorkspaceSettings } from '../../../shared/api/workspaces';
@@ -12,8 +12,9 @@ import { useAction } from '../../api/hooks';
 import { usePages } from '../../api/usePages';
 import { MoreButton } from '../../components/MoreButton';
 import { nameOf, usePeople } from '../../people';
-import { REVIEWING_ROLES } from './settings/roles';
 import { useToast } from '../../toast';
+import { serverFieldErrors, type FieldErrors } from '../../identity/form';
+import { CheckReporters, reporterField } from './CheckReporters';
 
 /** The choices for how many approvals a merge needs. */
 const APPROVAL_CHOICES = [1, 2, 3];
@@ -29,6 +30,8 @@ interface RulesForm {
   onlyOwnersMerge: boolean;
   /** as typed, one name per line */
   requiredChecks: string;
+  /** whose reports alone count, by check name; kept for names typed again, sent only for those listed */
+  reporters: Record<string, string>;
 }
 
 /** The names typed, one per line: blank lines and surrounding spaces dropped, each name once. */
@@ -52,6 +55,11 @@ function rulesForm(workspace: WorkspaceRecord): RulesForm {
     impactApprover: workspace.impactApprover ?? '',
     onlyOwnersMerge: workspace.onlyOwnersMerge,
     requiredChecks: workspace.requiredChecks.join('\n'),
+    reporters: Object.fromEntries(
+      Object.entries(workspace.requiredCheckReporters).flatMap(([check, userId]) =>
+        userId ? [[check, userId]] : [],
+      ),
+    ),
   };
 }
 
@@ -69,10 +77,10 @@ export function RulesCard({
   const personOf = usePeople();
   const [form, setForm] = useState(() => rulesForm(workspace));
   // the sign-off is an approval, so only the workspace's members who may review can give it
-  const members = usePages(listMembers, { params: { id: workspace.id } });
-  const approvers: Pick<User, 'id' | 'name' | 'title'>[] = (members.items ?? [])
-    .filter((m) => REVIEWING_ROLES.has(m.role))
-    .map((m) => m.user);
+  const members = usePages(listPeople, {
+    query: { workspace: String(workspace.id), can: 'review' },
+  });
+  const approvers: Pick<User, 'id' | 'name' | 'title'>[] = [...(members.items ?? [])];
   // an approver set before they lost the right to review stays shown, so it can be changed
   const chosen = form.impactApprover;
   if (chosen && members.items && !members.more && !approvers.some((u) => u.id === chosen)) {
@@ -83,23 +91,42 @@ export function RulesCard({
     });
   }
   const { busy, run } = useAction();
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const checks = checkNames(form.requiredChecks);
   const requiredChecksHint = useId();
+  const staleApprovalsHint = useId();
   const update = (change: Partial<RulesForm>): void =>
     setForm((current) => ({ ...current, ...change }));
-  const save = (): Promise<boolean> =>
-    run(async () => {
-      await call(updateWorkspaceSettings, {
-        params: { id: workspace.id },
-        body: {
-          ...form,
-          impactBps: form.impactBps === '' ? null : Number(form.impactBps),
-          impactApprover: form.impactApprover || null,
-          requiredChecks: checkNames(form.requiredChecks),
-        },
-      });
-      toast('ok', 'Rules saved');
-      onSaved();
-    });
+  const save = (): Promise<boolean> => {
+    setErrors({});
+    const { reporters, ...rules } = form;
+    return run(
+      async () => {
+        await call(updateWorkspaceSettings, {
+          params: { id: workspace.id },
+          body: {
+            ...rules,
+            impactBps: form.impactBps === '' ? null : Number(form.impactBps),
+            impactApprover: form.impactApprover || null,
+            requiredChecks: checks,
+            // the whole map: only checks still required, and only those with someone chosen
+            requiredCheckReporters: Object.fromEntries(
+              checks.flatMap((check) => (reporters[check] ? [[check, reporters[check]]] : [])),
+            ),
+          },
+        });
+        toast('ok', 'Rules saved');
+        onSaved();
+      },
+      (error) => {
+        // a refusal about one check's reporter is shown on its row rather than as a toast
+        const refused = serverFieldErrors(error);
+        const onRows = checks.some((check) => refused[reporterField(check)]);
+        if (onRows) setErrors(refused);
+        return onRows;
+      },
+    );
+  };
   return (
     <div className="card">
       <div className="card-h">
@@ -112,7 +139,8 @@ export function RulesCard({
       >
         <div className="banner info small">
           {T.main} is protected: it can only change through an approved{' '}
-          {T.changeRequest.toLowerCase()}. The author can never approve their own request.
+          {T.changeRequest.toLowerCase()}. Approvals from anyone who wrote part of a change do not
+          count.
         </div>
         <label className="field">
           Required approvals
@@ -136,14 +164,20 @@ export function RulesCard({
           />{' '}
           Checks must pass before merging
         </label>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={form.dismissStaleApprovals}
-            onChange={(e) => update({ dismissStaleApprovals: e.target.checked })}
-          />{' '}
-          Dismiss approvals when a new version is added
-        </label>
+        <div className="col" style={{ gap: 2 }}>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={form.dismissStaleApprovals}
+              onChange={(e) => update({ dismissStaleApprovals: e.target.checked })}
+              aria-describedby={staleApprovalsHint}
+            />{' '}
+            Approvals stop counting when the author adds a version
+          </label>
+          <span id={staleApprovalsHint} className="small muted">
+            A version added by anyone else always stops approvals counting, whatever this says.
+          </span>
+        </div>
         <label className="toggle">
           <input
             type="checkbox"
@@ -169,6 +203,15 @@ export function RulesCard({
             version under review before merging.
           </span>
         </div>
+        <CheckReporters
+          workspaceId={workspace.id}
+          checks={checks}
+          chosen={form.reporters}
+          errors={errors}
+          onChange={(check, userId) =>
+            update({ reporters: { ...form.reporters, [check]: userId } })
+          }
+        />
         <div className="hr" />
         <div className="bold">Sign-off by impact</div>
         <div className="small muted" style={{ marginTop: -8 }}>

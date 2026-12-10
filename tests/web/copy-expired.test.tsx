@@ -24,7 +24,13 @@ describe('opening a read copy as a draft too late', () => {
     render(
       <MemoryRouter>
         <ToastProvider>
-          <PlaceCopyModal fileId={2} kind="xlsx" onClose={() => undefined} />
+          <PlaceCopyModal
+            fileId={2}
+            kind="xlsx"
+            userId="priya"
+            mayChangeOthersDrafts={false}
+            onClose={() => undefined}
+          />
         </ToastProvider>
       </MemoryRouter>,
     );

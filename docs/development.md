@@ -62,6 +62,7 @@ script that changes things must send either no `Origin` header or the app's own.
 
 Outside demo mode, make an API token with `POST /api/me/tokens` from a signed-in browser and send it as `Authorization: Bearer csk_...`; a `read` token can only GET. Or sign in
 with `POST /api/auth/sign-in` (`{"email", "password"}`) and keep the cookie, as a browser does.
+[The API guide](api.md) has a worked example.
 
 ## A short tour
 
@@ -127,42 +128,52 @@ npm run examples
 
 ## Scripts
 
-| Command                    | What it does                                                      |
-| -------------------------- | ----------------------------------------------------------------- |
-| `npm run demo`             | Seed the demo if there is no data, build the web app, serve it    |
-| `npm start`                | Build the web app and run a real instance (`countersign serve`)   |
-| `npm run seed -- --real`   | Seed the demo's story as a real instance, with accounts           |
-| `npm run reset`            | Delete `data/` and seed the demo again                            |
-| `npm run examples`         | Write `examples/` again, from a demo seeded in a temporary folder |
-| `npm run dev`              | API with reload on port 4300, Vite with hot reload on port 5173   |
-| `npm run server`           | The server alone, with the settings in `COUNTERSIGN_*` variables  |
-| `npm run countersign -- …` | Operator commands: `serve`, `migrate`, `user` (see below)         |
-| `npm run check`            | Typecheck, lint, format check and unit tests, as CI runs them     |
-| `npm run typecheck`        | The whole tree, then each area on its own (see below)             |
-| `npm run typecheck:<area>` | One area: `engine`, `server` or `web`                             |
-| `npm test`                 | Unit and integration tests (Vitest)                               |
-| `npm run test:<area>`      | The tests in `tests/<area>/`                                      |
-| `npm run test:coverage`    | All tests, with line and branch coverage of `src/` in `coverage/` |
-| `npm run e2e`              | The browser suite in a local Google Chrome (see Testing)          |
-| `npm run build`            | Build the web app into `dist/web`                                 |
-| `npm run lint`             | oxlint; warnings fail                                             |
-| `npm run format`           | Prettier, with the repository's config                            |
+| Command                    | What it does                                                        |
+| -------------------------- | ------------------------------------------------------------------- |
+| `npm run demo`             | Seed the demo if there is no data, build the web app, serve it      |
+| `npm start`                | Build the web app and run a real instance (`countersign serve`)     |
+| `npm run seed -- --real`   | Seed the demo's story as a real instance, with accounts             |
+| `npm run reset`            | Delete `data/` and seed the demo again                              |
+| `npm run examples`         | Write `examples/` again, from a demo seeded in a temporary folder   |
+| `npm run dev`              | API with reload on port 4300, Vite with hot reload on port 5173     |
+| `npm run server`           | The server alone, with the settings in `COUNTERSIGN_*` variables    |
+| `npm run countersign -- …` | The command line: file commands and operator commands (see below)   |
+| `npm run check`            | Typecheck, lint, format check and unit tests, as CI runs them       |
+| `npm run typecheck`        | The whole tree, then each area on its own (see below)               |
+| `npm run typecheck:<area>` | One area: `engine`, `server`, `web` or `cli`                        |
+| `npm test`                 | Unit and integration tests (Vitest)                                 |
+| `npm run test:<area>`      | The tests in `tests/<area>/`                                        |
+| `npm run test:coverage`    | All tests, with line and branch coverage of `src/` in `coverage/`   |
+| `npm run e2e`              | The browser suite in a local Google Chrome (see Testing)            |
+| `npm run build`            | Build the web app into `dist/web` and the server into `dist/server` |
+| `npm run build:web`        | Build the web app alone                                             |
+| `npm run openapi`          | Write `docs/api/openapi.json` again from the contract               |
+| `npm run docs:tables`      | Write the role table in `docs/security.md` again from the policy    |
+| `npm run bench:bar`        | The engine's time and memory bar on its costliest inputs (slow)     |
+| `npm run lint`             | oxlint; warnings fail                                               |
+| `npm run format`           | Prettier, with the repository's config                              |
+| `npm run format:check`     | Prettier, checking only                                             |
 
 `npm run demo` always runs in demo mode, and `npm run dev` and the hosted demo do unless
 `COUNTERSIGN_DEMO` is set; `npm start`, `npm run server` and `countersign serve` never turn it on.
 After a change to the schema of migrations 2 or 3 (before 1.0), an old `data/` refuses to open with
 a message naming the migration: `npm run reset` seeds it again.
 
-The operator commands read the same settings as the server:
+The file commands work on files alone and never open the database: `countersign diff`, `merge`,
+`stamp` and `verify-evidence`, described in [the command line](cli.md). The operator commands read
+the same settings as the server:
 
-| Command                                             | What it does                                                                                  |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `countersign migrate`                               | Bring the database up to date (the server does it too)                                        |
-| `countersign user list`                             | Everyone, with their address, role and whether they can sign in                               |
-| `countersign user create <email> <name> [--admin]`  | An account, and a one-time link to choose its password                                        |
-| `countersign user reset-password <email>`           | End their sessions and API tokens, and print a link to choose a new password (24 hours, once) |
-| `countersign user sign-out <email>`                 | End their sessions and API tokens, without a reset                                            |
-| `countersign user set-role <email> <admin\|member>` | Make someone an administrator, or not; never the last administrator a member                  |
+| Command                                             | What it does                                                                                       |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `countersign serve`                                 | Run the server                                                                                     |
+| `countersign migrate`                               | Bring the database up to date (the server does it too)                                             |
+| `countersign backup <new folder>`                   | Copy the database and stored files, while the server runs ([self-hosting](self-hosting.md))        |
+| `countersign restore <backup folder>`               | Put a backup into the data folder, which must be empty, checking every file; stop the server first |
+| `countersign user list`                             | Everyone, with their address, role and whether they can sign in                                    |
+| `countersign user create <email> <name> [--admin]`  | An account, and a one-time link to choose its password                                             |
+| `countersign user reset-password <email>`           | End their sessions and API tokens, and print a link to choose a new password (24 hours, once)      |
+| `countersign user sign-out <email>`                 | End their sessions and API tokens, without a reset                                                 |
+| `countersign user set-role <email> <admin\|member>` | Make someone an administrator, or not; never the last administrator a member                       |
 
 What the user commands change is recorded in the audit log like an administrator's changes in the
 app, with no person and no address, since they run on the server itself.

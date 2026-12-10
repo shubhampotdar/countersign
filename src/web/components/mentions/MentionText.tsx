@@ -1,9 +1,12 @@
 /**
  * A comment's text with its mentions (`@[name](id)`, `MENTION` in common.ts) shown as "@name".
- * Everything is put on the page as text: nothing in a comment is ever read as HTML.
+ * Everything is put on the page as text: nothing in a comment is ever read as HTML. Only someone the
+ * page knows is styled as a mention; a mention of anyone else (not a member, so not notified)
+ * stays plain text, so it does not look like it reached them.
  */
 import type { ReactElement } from 'react';
 import { MENTION } from '../../../shared/api/common';
+import { usePeople } from '../../people';
 
 interface Part {
   text: string;
@@ -32,10 +35,11 @@ export function mentionsAsText(text: string): string {
 }
 
 export function MentionText({ text }: { text: string }): ReactElement {
+  const personOf = usePeople();
   return (
     <>
       {mentionParts(text).map((part) =>
-        part.id ? (
+        part.id && personOf(part.id) ? (
           <span key={part.at} className="mention">
             {part.text}
           </span>
@@ -45,4 +49,22 @@ export function MentionText({ text }: { text: string }): ReactElement {
       )}
     </>
   );
+}
+
+/**
+ * What to say once a comment is posted: plainly "Comment added", or which of its mentions the
+ * server notified nobody for (`notified`, from the stored comment), so nobody thinks they did.
+ */
+export function postedWords(what: string, text: string, notified: readonly string[]): string {
+  const missed = [
+    ...new Set(
+      mentionParts(text).flatMap((part) =>
+        part.id && !notified.includes(part.id) ? [part.text.slice(1)] : [],
+      ),
+    ),
+  ];
+  if (!missed.length) return what;
+  const names =
+    missed.length === 1 ? missed[0] : `${missed.slice(0, -1).join(', ')} and ${missed.at(-1)}`;
+  return `${what}. ${names} ${missed.length === 1 ? 'was' : 'were'} not notified: only members of this workspace are.`;
 }

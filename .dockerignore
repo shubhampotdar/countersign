@@ -1,0 +1,19 @@
+# Only what the build needs goes to Docker
+.git
+node_modules
+dist
+dist-e2e
+coverage
+data
+data.backup-*
+test-results
+.vercel
+.env
+.env.*
+!.env.example
+tools
+video
+docs/research
+*.mp4
+*.wav
+.DS_Store

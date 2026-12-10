@@ -40,7 +40,7 @@ beforeEach(async () => {
     'Model.xlsx',
   );
   crId = (await wf.openChangeRequest(draft.id, 'Rent', '', ['vp'], 'ana')).id;
-  await wf.review(crId, 'approved', '', 'vp');
+  await wf.review(crId, 'approved', '', 'vp', wf.draft(wf.cr(crId).draftId).headVersionId);
 });
 
 /** The latest run of each check on the request's head version. */

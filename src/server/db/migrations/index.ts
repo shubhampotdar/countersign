@@ -7,6 +7,8 @@ import { audit } from './004-audit';
 import { indexes } from './005-indexes';
 import { workingTogether } from './006-working-together';
 import { whatWritingLost } from './007-what-writing-lost';
+import { webhookLimits } from './008-webhook-limits';
+import { webhookTurns } from './009-webhook-turns';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -16,4 +18,6 @@ export const MIGRATIONS: readonly Migration[] = [
   indexes,
   workingTogether,
   whatWritingLost,
+  webhookLimits,
+  webhookTurns,
 ];

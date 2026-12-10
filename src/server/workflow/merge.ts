@@ -5,6 +5,8 @@
  * it was.
  */
 import { stillAllowed } from '../work/request-context';
+import { approvedBy } from './approvals';
+import { modelRef } from '../work/model-ref';
 import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { HttpError } from '../errors';
 import type { Interactions } from '../../shared/api/change-requests';
@@ -16,7 +18,7 @@ import { type Comparison, compareVersions } from './comparisons';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import { computeMerge, interactions, mergeChecks, type MergePlan } from './merge-plan';
-import { allBlockers, mergeBlockers, reviewState } from './merge-rules';
+import { allBlockers, mergeBlockers } from './merge-rules';
 
 function headMoved(): never {
   throw new HttpError(
@@ -43,7 +45,10 @@ interface WrittenMerge {
   size: number;
   writer: MergeWriter;
   notices: string[];
-  /** parts the writer dropped, as "1 chart" */
+  /**
+   * what the merged file does not hold: parts a rebuild dropped ("1 chart"), and
+   * sentences naming draft changes the merge could not carry, whichever writer wrote it
+   */
   lost: string[];
   /** cells written with their old value */
   notRecalculated: string[];
@@ -137,7 +142,12 @@ export async function merge(
       mode: 'merged',
       from: `Main v${plan.main.number}`,
       to: 'after merging',
-      rows: await outputImpact(core, file.id, { blob: plan.main.blob }, { blob }),
+      rows: await outputImpact(
+        core,
+        file.id,
+        { blob: modelRef(plan.main) },
+        { blob: modelRef({ blob, notRecalculated: JSON.stringify(notRecalculated) }) },
+      ),
       note: null,
     };
   }
@@ -205,8 +215,7 @@ export async function merge(
     // and the rules again, as they stand now, approvals included
     const now = mergeBlockers(core, crId).blockers;
     if (rule?.applies && rule.triggered.length) {
-      const latest = reviewState(core, crId).get(rule.approver);
-      if (latest?.state !== 'approved' || latest.dismissed)
+      if (!approvedBy(core, crId, rule.approver))
         now.push(`Needs approval from ${rule.approverName} under the impact rule.`);
     }
     if (now.length)

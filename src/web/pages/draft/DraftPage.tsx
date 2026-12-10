@@ -64,7 +64,7 @@ export function DraftPage(): ReactElement {
   };
   return (
     // the people this page's data names, for every name shown on it
-    <KnownPeople users={data.users}>
+    <KnownPeople users={{ ...data.users, ...versions.users }}>
       <div className="page">
         <ReloadFailed error={error} onRetry={reload} />
         <div className="ph">

@@ -5,6 +5,7 @@ import type { FileKind } from '../../engine/browser';
 import type { RequestStatus, User } from '../../shared/api/records';
 import { absTime, relTime } from '../format';
 import { nameOf, usePeople } from '../people';
+import { heldModifier } from '../keyboard';
 
 /** Shown for someone no record on screen names (a removed account, say). */
 const UNKNOWN_AVATAR_COLOR = '#9aa3b2';
@@ -29,14 +30,29 @@ export function Avatar({ user, size }: { user?: User | null; size?: 'sm' | 'lg' 
   );
 }
 
-export function Person({
-  id,
-  withAvatar = true,
+/** A person by name: from the record an answer carries, or by id among the page's people. */
+export function Person(
+  props: { withAvatar?: boolean } & ({ id: string } | { user: User }),
+): ReactElement {
+  const withAvatar = props.withAvatar ?? true;
+  return 'user' in props ? (
+    <PersonView user={props.user} withAvatar={withAvatar} />
+  ) : (
+    <PersonById id={props.id} withAvatar={withAvatar} />
+  );
+}
+
+function PersonById({ id, withAvatar }: { id: string; withAvatar: boolean }): ReactElement {
+  return <PersonView user={usePeople()(id)} withAvatar={withAvatar} />;
+}
+
+function PersonView({
+  user,
+  withAvatar,
 }: {
-  id: string;
-  withAvatar?: boolean;
+  user: User | undefined;
+  withAvatar: boolean;
 }): ReactElement {
-  const user = usePeople()(id);
   return (
     <span className="row" style={{ gap: 6, display: 'inline-flex' }}>
       {withAvatar ? <Avatar user={user} size="sm" /> : null}
@@ -89,7 +105,7 @@ const TAB_KEYS: Record<string, (index: number, count: number) => number> = {
 function moveBetweenTabs(e: KeyboardEvent<HTMLButtonElement>): void {
   const step = TAB_KEYS[e.key];
   const list = e.currentTarget.parentElement;
-  if (!step || !list) return;
+  if (!step || !list || heldModifier(e)) return;
   const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')];
   const index = tabs.indexOf(e.currentTarget);
   e.preventDefault();

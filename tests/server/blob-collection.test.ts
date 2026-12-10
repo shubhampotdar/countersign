@@ -3,11 +3,17 @@
  * grace period has passed, and uploads left staged after an hour; anything a
  * version refers to, or stored again just now, stays.
  */
-import { readFileSync, utimesSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BLOB_GRACE_MS, collectBlobs, STAGED_GRACE_MS } from '../../src/server/blobs/collect';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  BLOB_GRACE_MS,
+  collectBlobs,
+  STAGED_GRACE_MS,
+  startCollecting,
+} from '../../src/server/blobs/collect';
+import { createLogger } from '../../src/server/log';
 import { addPeople, openTestServices, type TestServices } from './harness';
 
 let services: TestServices;
@@ -71,5 +77,31 @@ describe('blob collection', () => {
     const still: string[] = [];
     for await (const file of blobs.staged()) still.push(file.path);
     expect(still).toEqual([current.path]);
+  });
+
+  it('puts back, as it starts, what a collection cut off at shutdown left aside', async () => {
+    const { blobs, db } = services;
+    // moved aside, and the process stopped before it was deleted or put back
+    const aside = await blobs.put(Buffer.from('in use, about to be put back'));
+    renameSync(blobPath(aside), `${blobPath(aside)}.collect`);
+    // moved aside, then the same bytes were stored again
+    const again = await blobs.put(Buffer.from('stored again'));
+    writeFileSync(`${blobPath(again)}.collect`, 'stored again');
+    // and a write cut off half way
+    const half = `${blobPath(again)}.0123456789ab.tmp`;
+    writeFileSync(half, 'half a fi');
+    age(half, 60 * 60_000);
+    // and one being written as the server starts
+    const writing = `${blobPath(again)}.ba9876543210.tmp`;
+    writeFileSync(writing, 'being wri');
+    expect(await blobs.has(aside)).toBe(false);
+    const stop = startCollecting(db, blobs, createLogger('error'));
+    await vi.waitFor(() => expect(existsSync(half)).toBe(false));
+    stop();
+    expect(await blobs.has(aside)).toBe(true);
+    expect(existsSync(`${blobPath(aside)}.collect`)).toBe(false);
+    expect(existsSync(`${blobPath(again)}.collect`)).toBe(false);
+    expect(readFileSync(blobPath(again), 'utf8')).toBe('stored again');
+    expect(existsSync(writing)).toBe(true);
   });
 });

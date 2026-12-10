@@ -246,7 +246,13 @@ describe('the audit log', () => {
   });
 
   it('records merges, locks, settings, tokens and invitations, with who and from where', async () => {
-    await services.wf.review(crId, 'approved', '', 'rev');
+    await services.wf.review(
+      crId,
+      'approved',
+      '',
+      'rev',
+      services.wf.draft(services.wf.cr(crId).draftId).headVersionId,
+    );
     const merged = await as.ed.call('POST', `/change-requests/${crId}/merge`, {
       json: {},
       headers: { 'x-request-id': 'merge-1' },

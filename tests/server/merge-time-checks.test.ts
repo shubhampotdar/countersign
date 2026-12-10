@@ -58,7 +58,7 @@ async function secondOfTwo(patch: Patch = (_n, v) => v, requireChecks = true) {
     const draft = wf.startDraft(file.id, addr, 'ana');
     await wf.editDraft(draft.id, [{ kind: 'set', sheet: 'S', addr, input }], addr, 'ana');
     const cr = await wf.openChangeRequest(draft.id, addr, '', ['vp'], 'ana');
-    wf.review(cr.id, 'approved', '', 'vp');
+    wf.review(cr.id, 'approved', '', 'vp', wf.draft(wf.cr(cr.id).draftId).headVersionId);
     crs.push(cr);
   }
   await wf.merge(crs[0].id, {}, 'vp');

@@ -1,5 +1,12 @@
 /** Webhook events and delivery outcomes in words. */
-import type { DeliveredEvent, WebhookDelivery } from '../../../../shared/api/webhooks';
+import {
+  MAX_PENDING_DELIVERIES,
+  type DeliveredEvent,
+  type Webhook,
+  type WebhookDelivery,
+} from '../../../../shared/api/webhooks';
+import type { ApiError } from '../../../api/client';
+import { plural } from '../../../format';
 
 export const EVENT_WORDS: Record<DeliveredEvent, string> = {
   'change_request.opened': 'A change request is opened',
@@ -25,3 +32,26 @@ export const STATUS_TONE: Record<WebhookDelivery['status'], string> = {
   delivered: 'ok-text',
   failed: 'warn-text',
 };
+
+/**
+ * Why a webhook that is off offers no test and no redelivery: the server's own words for the 409
+ * (`webhook_inactive`) it gives if one is asked for anyway.
+ */
+export const OFF_WORDS = 'This webhook is turned off, so nothing is sent to it. Turn it on first.';
+
+/** A webhook whose ping or redelivery the server refused because it is off: shown as it is now. */
+export function refusedAsOff(error: ApiError): boolean {
+  return error.status === 409 && codeOf(error.body) === 'webhook_inactive';
+}
+
+function codeOf(body: unknown): unknown {
+  return typeof body === 'object' && body !== null && 'code' in body ? body.code : undefined;
+}
+
+/** "3 events were not sent": the start of the dropped-events line, before since when and why. */
+export function droppedWords(webhook: Pick<Webhook, 'droppedCount'>): string {
+  const n = webhook.droppedCount;
+  return `${plural(n, 'event')} ${n === 1 ? 'was' : 'were'} not sent`;
+}
+
+export const DROPPED_WHY = `because ${MAX_PENDING_DELIVERIES} deliveries were already waiting`;

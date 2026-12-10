@@ -85,4 +85,14 @@ describe('a diff’s cells that were not recalculated', () => {
     expect(screen.queryByRole('region', { name: /Not recalculated/ })).toBeNull();
     fireEvent.keyDown(document.body, { key: 'j' });
   });
+
+  it('leave Cmd+P, Ctrl+P and other keys held with a modifier to the browser (review of B4)', () => {
+    const empty: WorkbookModel = { sheets: [] };
+    render(<XlsxDiffView diff={DIFF} before={empty} after={empty} />);
+    // fireEvent answers false when the page prevented what the browser would do
+    expect(fireEvent.keyDown(document.body, { key: 'p', metaKey: true })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'p', ctrlKey: true })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'n', altKey: true })).toBe(true);
+    expect(fireEvent.keyDown(document.body, { key: 'n' })).toBe(false);
+  });
 });

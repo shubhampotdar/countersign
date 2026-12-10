@@ -34,7 +34,7 @@ async function opened() {
   const draft = s.wf.startDraft(file.id, 'edit', 'ana');
   await s.wf.editDraft(draft.id, set('2'), 'e', 'ana');
   const cr = await s.wf.openChangeRequest(draft.id, 'edit', '', ['vp'], 'ana');
-  s.wf.review(cr.id, 'approved', '', 'vp');
+  s.wf.review(cr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId);
   return { file, draft, cr };
 }
 
@@ -50,7 +50,11 @@ describe('the reason of each 409', () => {
   it('request_not_open and draft_not_active: closed or merged', async () => {
     const { draft, cr } = await opened();
     await s.wf.merge(cr.id, {}, 'ana');
-    await refusedWith(() => s.wf.review(cr.id, 'approved', '', 'vp'), 'request_not_open');
+    await refusedWith(
+      () =>
+        s.wf.review(cr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId),
+      'request_not_open',
+    );
     await refusedWith(s.wf.merge(cr.id, {}, 'ana'), 'request_not_open');
     await refusedWith(s.wf.editDraft(draft.id, set('5'), 'e', 'ana'), 'draft_not_active');
   });
@@ -71,7 +75,13 @@ describe('the reason of each 409', () => {
     const other = s.wf.startDraft(file.id, 'other', 'ana');
     await s.wf.editDraft(other.id, set('7'), 'e', 'ana');
     const first = await s.wf.openChangeRequest(other.id, 'other', '', ['vp'], 'ana');
-    s.wf.review(first.id, 'approved', '', 'vp');
+    s.wf.review(
+      first.id,
+      'approved',
+      '',
+      'vp',
+      s.wf.draft(s.wf.cr(first.id).draftId).headVersionId,
+    );
     await s.wf.merge(first.id, {}, 'ana');
     await expect(s.wf.merge(cr.id, {}, 'ana')).rejects.toMatchObject({
       status: 409,

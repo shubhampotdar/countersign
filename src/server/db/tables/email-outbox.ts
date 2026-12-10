@@ -58,6 +58,17 @@ export class EmailOutbox {
     );
   }
 
+  /** How many emails to `address` were queued at or after `since`. */
+  countTo(address: string, since: string): number {
+    return (
+      this.sql.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM email_outbox WHERE created_at >= ? AND to_address = ?',
+        since,
+        address,
+      )?.n ?? 0
+    );
+  }
+
   all(): EmailRow[] {
     return this.sql.all<EmailRow>('SELECT * FROM email_outbox ORDER BY id');
   }

@@ -47,7 +47,7 @@ describe('lists with more than their first page', () => {
         filesNextCursor: 'f2',
         totals: { files: 2, openRequests: 1, mergedRequests: 0, closedRequests: 0 },
       },
-      '/workspaces/1/files?cursor=f2': { items: [later], nextCursor: null },
+      '/workspaces/1/files?cursor=f2': { items: [later], nextCursor: null, users: {} },
     });
     const tab = await screen.findByRole('tab', { name: /Files/ });
     expect(within(tab).getByText('2')).toBeTruthy();

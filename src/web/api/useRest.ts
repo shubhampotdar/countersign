@@ -6,6 +6,7 @@
  */
 import { useState } from 'react';
 import type { EndpointSpec, Page, ResponseBody } from '../../shared/api';
+import type { UsersById } from '../../shared/api/records';
 import { callWith, type CallInput } from './call';
 import type { ApiError } from './client';
 import { toApiError } from './client';
@@ -27,6 +28,13 @@ export interface Rest<T> {
   /** the next page, or null when there is none */
   more: (() => void) | null;
   loadingMore: boolean;
+  /** the people the pages added after the first items name, for the names shown with them */
+  users: UsersById;
+}
+
+/** The people a page names; a list whose pages name nobody has none. */
+export function usersOf(page: unknown): UsersById {
+  return (page as { users?: UsersById } | null)?.users ?? {};
 }
 
 /** What `more` added after one set of first items. */
@@ -35,7 +43,11 @@ interface Added<T> {
   after: readonly T[];
   items: T[];
   cursor: string | null;
+  users: UsersById;
 }
+
+/** the same empty object each render, so what depends on it does not change */
+const NOBODY: UsersById = {};
 
 export function useRest<E extends EndpointSpec>(
   endpoint: E,
@@ -67,6 +79,7 @@ export function useRest<E extends EndpointSpec>(
           after: first.items,
           items: [...(extra?.items ?? []), ...items],
           cursor: nextCursor,
+          users: { ...extra?.users, ...usersOf(page) },
         });
       })
       .catch((e: unknown) => setError(toApiError(e)))
@@ -78,5 +91,6 @@ export function useRest<E extends EndpointSpec>(
     error,
     more: cursor ? more : null,
     loadingMore,
+    users: extra?.users ?? NOBODY,
   };
 }

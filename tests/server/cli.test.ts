@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { completePasswordReset } from '../../src/server/auth/accounts';
 import { migrateCommand, type Output, userCommand } from '../../src/server/cli';
 import { Db } from '../../src/server/db';
+import { MIGRATIONS } from '../../src/server/db/migrations';
 import { makeDemoDatabase } from '../../src/server/demo/data';
 import { openIdentity } from '../../src/server/services';
 
@@ -49,7 +50,7 @@ describe('countersign migrate', () => {
   it('applies every migration once, and says so', async () => {
     expect(await migrateCommand([], io)).toBe(0);
     expect(printed.out).toEqual([
-      'Applied migrations 1, 2, 3, 4, 5, 6, 7. The database is up to date.',
+      `Applied migrations ${MIGRATIONS.map((m) => m.version).join(', ')}. The database is up to date.`,
     ]);
     printed.out = [];
     expect(await migrateCommand([], io)).toBe(0);

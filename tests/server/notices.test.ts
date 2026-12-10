@@ -56,12 +56,13 @@ async function throughMerge(fileId: number, edit: (draftId: number) => Promise<u
   const head = s.wf.draft(draft.id).headVersionId;
   const diff = await s.wf.compareVersions(s.wf.draft(draft.id).baseVersionId, head);
   const cr = await s.wf.openChangeRequest(draft.id, 'edit', '', ['vp'], 'ana');
-  s.wf.review(cr.id, 'approved', '', 'vp');
+  s.wf.review(cr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId);
   await s.wf.merge(cr.id, {}, 'ana');
   return {
     version: versionView(s.wf.version(head)),
     diff: JSON.parse(Buffer.from(diff.json).toString('utf8')),
     record: JSON.parse(s.db.merges.latest(cr.id)?.notices ?? '[]'),
+    checks: s.wf.latestChecks(cr.id, head),
     evidence: await buildEvidence(s.wf, cr.id, 'ana'),
   };
 }
@@ -107,9 +108,16 @@ it('says once that a document arrived with tracked changes, from upload to evide
 it('carries formulas that could not be recalculated, naming the cells in the evidence', async () => {
   const book = await makeXlsx({ S: [[5, '=INDIRECT("A1")*2']] });
   const file = await s.wf.addFile(wsId, 'Book.xlsx', book, 'ana');
+  // the checks that read values cannot run on it, and have not passed: an owner lets it through
+  s.wf.updateWorkspaceSettings(wsId, { requireChecks: false });
   const found = await throughMerge(file.id, (id) =>
     s.wf.editDraft(id, [{ kind: 'set', sheet: 'S', addr: 'A1', input: '6' }], 'edit', 'ana'),
   );
+  s.wf.updateWorkspaceSettings(wsId, { requireChecks: true });
+  expect(found.checks.filter((c) => c.status === 'not-run').map((c) => c.name)).toEqual([
+    'No new formula errors',
+    'Balance checks equal zero',
+  ]);
   const notice = expect.stringMatching(/may be out of date.*S!B1/);
   expect(found.version.notices).toEqual([notice]);
   expect(found.evidence.whatChanged.notices).toEqual([notice]);
@@ -160,7 +168,7 @@ it('blocks a merge on a built-in check that fails after the change request opene
   const draft = s.wf.startDraft(file.id, 'edit', 'ana');
   await s.wf.editDraft(draft.id, [{ kind: 'set', sheet: 'S', addr: 'A1', input: '2' }], 'e', 'ana');
   const cr = await s.wf.openChangeRequest(draft.id, 'edit', '', ['vp'], 'ana');
-  s.wf.review(cr.id, 'approved', '', 'vp');
+  s.wf.review(cr.id, 'approved', '', 'vp', s.wf.draft(s.wf.cr(cr.id).draftId).headVersionId);
   expect((await s.wf.allBlockers(cr.id)).blockers).toEqual([]);
   const head = s.wf.draft(draft.id).headVersionId;
   const run = s.db.checkRuns.start({

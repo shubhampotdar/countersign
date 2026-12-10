@@ -58,6 +58,34 @@ describe('notifications', () => {
     expect(await screen.findByRole('link', { name: 'Notifications, 1 unread' })).toBeTruthy();
   });
 
+  it('say more than 99 when the server’s count is at its cap, never 100', async () => {
+    openAt('/', { '/me/notifications/unread-count': { unread: 100 } });
+    const bell = await screen.findByRole('link', { name: 'Notifications, more than 99 unread' });
+    expect(bell.textContent).toBe('99+');
+  });
+
+  it('are counted again after marking one, or all, read (review of B4)', async () => {
+    let unread = 2;
+    openAt('/notifications', {
+      '/me/notifications/unread-count': () => ({ unread }),
+      '/me/notifications': { items: [CHECKS, { ...CHECKS, id: 13 }], nextCursor: null },
+      '/me/notifications/12': () => {
+        unread = 1;
+        return { ...CHECKS, readAt: '2026-12-10T09:00:00.000Z' };
+      },
+      '/me/notifications/read-all': () => {
+        unread = 0;
+        return { updated: 1 };
+      },
+    });
+    await screen.findByRole('link', { name: 'Notifications, 2 unread' });
+    const [first] = await screen.findAllByTestId('notification');
+    fireEvent.click(within(first as HTMLElement).getByRole('button', { name: 'Mark read' }));
+    await screen.findByRole('link', { name: 'Notifications, 1 unread' });
+    fireEvent.click(screen.getByRole('button', { name: /Mark all read/ }));
+    await screen.findByRole('link', { name: 'Notifications' });
+  });
+
   it('are listed in the inbox, and reading one marks it read', async () => {
     const calls = openAt('/notifications', {
       '/me/notifications': { items: [CHECKS], nextCursor: null },
@@ -80,6 +108,9 @@ describe('notifications', () => {
           ? { email: { ...EMAIL, checks: true }, emailAvailable: false }
           : { email: EMAIL, emailAvailable: false },
     });
+    expect((await screen.findByText(/Choose what also comes by email/)).textContent).toContain(
+      'At most 20 emails an hour reach you; the rest wait here in the app.',
+    );
     expect((await screen.findByTestId('email-unavailable')).textContent).toMatch(
       /cannot send email/,
     );

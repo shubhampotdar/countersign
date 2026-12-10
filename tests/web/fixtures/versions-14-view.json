@@ -1,0 +1,2104 @@
+{
+  "kind": "xlsx",
+  "version": {
+    "id": 14,
+    "fileId": 1,
+    "number": 4,
+    "draftId": null,
+    "message": "Merged change request #8: Remove Coastal Title Co. (early termination at closing)",
+    "authorId": "elena",
+    "createdAt": "2026-11-20T23:25:00.000Z",
+    "changeRequestId": 8,
+    "source": "merge",
+    "tag": null,
+    "size": 15003,
+    "originalName": null,
+    "writeMode": "copy",
+    "notices": [],
+    "locked": false,
+    "lockedBy": null,
+    "lockedAt": null,
+    "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b"
+  },
+  "model": {
+    "sheets": [
+      {
+        "name": "Assumptions",
+        "rowCount": 37,
+        "colCount": 3,
+        "cells": {
+          "1:1": {
+            "r": 1,
+            "c": 1,
+            "value": "120 Harbor Way — Acquisition Model",
+            "text": "120 Harbor Way — Acquisition Model",
+            "styleKey": "b|cFF1F2A44"
+          },
+          "2:1": {
+            "r": 2,
+            "c": 1,
+            "value": "Assumptions · USD · blue = input, black = formula",
+            "text": "Assumptions · USD · blue = input, black = formula",
+            "styleKey": "i|cFF6B7280"
+          },
+          "4:1": {
+            "r": 4,
+            "c": 1,
+            "value": "Acquisition",
+            "text": "Acquisition",
+            "styleKey": "b|cFF1F2A44|fFFEFF2F7"
+          },
+          "5:1": {
+            "r": 5,
+            "c": 1,
+            "value": "Purchase price",
+            "text": "Purchase price"
+          },
+          "5:2": {
+            "r": 5,
+            "c": 2,
+            "value": 24500000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$24,500,000",
+            "styleKey": "cFF1F4FD1"
+          },
+          "6:1": {
+            "r": 6,
+            "c": 1,
+            "value": "Closing costs",
+            "text": "Closing costs"
+          },
+          "6:2": {
+            "r": 6,
+            "c": 2,
+            "value": 0.02,
+            "numFmt": "0.0%",
+            "text": "2.0%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "6:3": {
+            "r": 6,
+            "c": 3,
+            "value": "of purchase price",
+            "text": "of purchase price"
+          },
+          "7:1": {
+            "r": 7,
+            "c": 1,
+            "value": "Closing date",
+            "text": "Closing date"
+          },
+          "7:2": {
+            "r": 7,
+            "c": 2,
+            "value": {
+              "date": "2027-01-29T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Jan 29, 2027",
+            "styleKey": "cFF1F4FD1"
+          },
+          "8:1": {
+            "r": 8,
+            "c": 1,
+            "value": "Hold period (years)",
+            "text": "Hold period (years)"
+          },
+          "8:2": {
+            "r": 8,
+            "c": 2,
+            "value": 5,
+            "numFmt": "0",
+            "text": "5",
+            "styleKey": "cFF1F4FD1"
+          },
+          "10:1": {
+            "r": 10,
+            "c": 1,
+            "value": "Financing",
+            "text": "Financing",
+            "styleKey": "b|cFF1F2A44|fFFEFF2F7"
+          },
+          "11:1": {
+            "r": 11,
+            "c": 1,
+            "value": "Loan-to-value",
+            "text": "Loan-to-value"
+          },
+          "11:2": {
+            "r": 11,
+            "c": 2,
+            "value": 0.6,
+            "numFmt": "0.0%",
+            "text": "60.0%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "12:1": {
+            "r": 12,
+            "c": 1,
+            "value": "Loan amount",
+            "text": "Loan amount"
+          },
+          "12:2": {
+            "r": 12,
+            "c": 2,
+            "formula": "B5*B11",
+            "value": 14700000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$14,700,000"
+          },
+          "13:1": {
+            "r": 13,
+            "c": 1,
+            "value": "Interest rate",
+            "text": "Interest rate"
+          },
+          "13:2": {
+            "r": 13,
+            "c": 2,
+            "value": 0.061,
+            "numFmt": "0.00%",
+            "text": "6.10%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "13:3": {
+            "r": 13,
+            "c": 3,
+            "value": "fixed; Bank of the Pacific term sheet 18 Nov",
+            "text": "fixed; Bank of the Pacific term sheet 18 Nov"
+          },
+          "14:1": {
+            "r": 14,
+            "c": 1,
+            "value": "Amortization (years)",
+            "text": "Amortization (years)"
+          },
+          "14:2": {
+            "r": 14,
+            "c": 2,
+            "value": 30,
+            "numFmt": "0",
+            "text": "30",
+            "styleKey": "cFF1F4FD1"
+          },
+          "15:1": {
+            "r": 15,
+            "c": 1,
+            "value": "Annual debt service",
+            "text": "Annual debt service"
+          },
+          "15:2": {
+            "r": 15,
+            "c": 2,
+            "formula": "-PMT(B13/12,B14*12,B12)*12",
+            "value": 1068974.80170213,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,068,975"
+          },
+          "17:1": {
+            "r": 17,
+            "c": 1,
+            "value": "Operations",
+            "text": "Operations",
+            "styleKey": "b|cFF1F2A44|fFFEFF2F7"
+          },
+          "18:1": {
+            "r": 18,
+            "c": 1,
+            "value": "Rent growth",
+            "text": "Rent growth"
+          },
+          "18:2": {
+            "r": 18,
+            "c": 2,
+            "value": 0.03,
+            "numFmt": "0.0%",
+            "text": "3.0%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "18:3": {
+            "r": 18,
+            "c": 3,
+            "value": "per year",
+            "text": "per year"
+          },
+          "19:1": {
+            "r": 19,
+            "c": 1,
+            "value": "Vacancy & credit loss",
+            "text": "Vacancy & credit loss"
+          },
+          "19:2": {
+            "r": 19,
+            "c": 2,
+            "value": 0.07,
+            "numFmt": "0.0%",
+            "text": "7.0%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "19:3": {
+            "r": 19,
+            "c": 3,
+            "value": "of gross potential rent",
+            "text": "of gross potential rent"
+          },
+          "20:1": {
+            "r": 20,
+            "c": 1,
+            "value": "Operating expenses ($/SF)",
+            "text": "Operating expenses ($/SF)"
+          },
+          "20:2": {
+            "r": 20,
+            "c": 2,
+            "value": 11,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$11.00",
+            "styleKey": "cFF1F4FD1"
+          },
+          "20:3": {
+            "r": 20,
+            "c": 3,
+            "value": "per rentable SF, year 1",
+            "text": "per rentable SF, year 1"
+          },
+          "21:1": {
+            "r": 21,
+            "c": 1,
+            "value": "Expense growth",
+            "text": "Expense growth"
+          },
+          "21:2": {
+            "r": 21,
+            "c": 2,
+            "value": 0.025,
+            "numFmt": "0.0%",
+            "text": "2.5%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "21:3": {
+            "r": 21,
+            "c": 3,
+            "value": "per year",
+            "text": "per year"
+          },
+          "22:1": {
+            "r": 22,
+            "c": 1,
+            "value": "Management fee",
+            "text": "Management fee"
+          },
+          "22:2": {
+            "r": 22,
+            "c": 2,
+            "value": 0.03,
+            "numFmt": "0.0%",
+            "text": "3.0%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "22:3": {
+            "r": 22,
+            "c": 3,
+            "value": "of effective gross income",
+            "text": "of effective gross income"
+          },
+          "23:1": {
+            "r": 23,
+            "c": 1,
+            "value": "Capital reserve ($/SF)",
+            "text": "Capital reserve ($/SF)"
+          },
+          "23:2": {
+            "r": 23,
+            "c": 2,
+            "value": 0.35,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$0.35",
+            "styleKey": "cFF1F4FD1"
+          },
+          "23:3": {
+            "r": 23,
+            "c": 3,
+            "value": "per rentable SF per year",
+            "text": "per rentable SF per year"
+          },
+          "25:1": {
+            "r": 25,
+            "c": 1,
+            "value": "Exit",
+            "text": "Exit",
+            "styleKey": "b|cFF1F2A44|fFFEFF2F7"
+          },
+          "26:1": {
+            "r": 26,
+            "c": 1,
+            "value": "Exit cap rate",
+            "text": "Exit cap rate"
+          },
+          "26:2": {
+            "r": 26,
+            "c": 2,
+            "value": 0.0625,
+            "numFmt": "0.00%",
+            "text": "6.25%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "27:1": {
+            "r": 27,
+            "c": 1,
+            "value": "Selling costs",
+            "text": "Selling costs"
+          },
+          "27:2": {
+            "r": 27,
+            "c": 2,
+            "value": 0.015,
+            "numFmt": "0.0%",
+            "text": "1.5%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "27:3": {
+            "r": 27,
+            "c": 3,
+            "value": "of gross sale price",
+            "text": "of gross sale price"
+          },
+          "28:1": {
+            "r": 28,
+            "c": 1,
+            "value": "Discount rate",
+            "text": "Discount rate"
+          },
+          "28:2": {
+            "r": 28,
+            "c": 2,
+            "value": 0.09,
+            "numFmt": "0.0%",
+            "text": "9.0%",
+            "styleKey": "cFF1F4FD1"
+          },
+          "28:3": {
+            "r": 28,
+            "c": 3,
+            "value": "for NPV",
+            "text": "for NPV"
+          },
+          "30:1": {
+            "r": 30,
+            "c": 1,
+            "value": "Sources & Uses",
+            "text": "Sources & Uses",
+            "styleKey": "b|cFF1F2A44|fFFEFF2F7"
+          },
+          "31:1": {
+            "r": 31,
+            "c": 1,
+            "value": "Purchase price",
+            "text": "Purchase price"
+          },
+          "31:2": {
+            "r": 31,
+            "c": 2,
+            "formula": "B5",
+            "value": 24500000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$24,500,000"
+          },
+          "32:1": {
+            "r": 32,
+            "c": 1,
+            "value": "Closing costs",
+            "text": "Closing costs"
+          },
+          "32:2": {
+            "r": 32,
+            "c": 2,
+            "formula": "B5*B6",
+            "value": 490000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$490,000"
+          },
+          "33:1": {
+            "r": 33,
+            "c": 1,
+            "value": "Total uses",
+            "text": "Total uses",
+            "styleKey": "b"
+          },
+          "33:2": {
+            "r": 33,
+            "c": 2,
+            "formula": "B31+B32",
+            "value": 24990000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$24,990,000",
+            "styleKey": "b"
+          },
+          "34:1": {
+            "r": 34,
+            "c": 1,
+            "value": "Senior loan",
+            "text": "Senior loan"
+          },
+          "34:2": {
+            "r": 34,
+            "c": 2,
+            "formula": "B12",
+            "value": 14700000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$14,700,000"
+          },
+          "35:1": {
+            "r": 35,
+            "c": 1,
+            "value": "Sponsor equity",
+            "text": "Sponsor equity"
+          },
+          "35:2": {
+            "r": 35,
+            "c": 2,
+            "formula": "B33-B34",
+            "value": 10290000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$10,290,000"
+          },
+          "36:1": {
+            "r": 36,
+            "c": 1,
+            "value": "Total sources",
+            "text": "Total sources",
+            "styleKey": "b"
+          },
+          "36:2": {
+            "r": 36,
+            "c": 2,
+            "formula": "B34+B35",
+            "value": 24990000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$24,990,000",
+            "styleKey": "b"
+          },
+          "37:1": {
+            "r": 37,
+            "c": 1,
+            "value": "Sources less uses (check)",
+            "text": "Sources less uses (check)",
+            "styleKey": "i|cFF6B7280"
+          },
+          "37:2": {
+            "r": 37,
+            "c": 2,
+            "formula": "B36-B33",
+            "value": 0,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$0"
+          }
+        },
+        "colWidths": {
+          "1": 34,
+          "2": 16,
+          "3": 30
+        }
+      },
+      {
+        "name": "Rent Roll",
+        "rowCount": 14,
+        "colCount": 8,
+        "cells": {
+          "1:1": {
+            "r": 1,
+            "c": 1,
+            "value": "Rent Roll — 120 Harbor Way",
+            "text": "Rent Roll — 120 Harbor Way",
+            "styleKey": "b|cFF1F2A44"
+          },
+          "2:1": {
+            "r": 2,
+            "c": 1,
+            "value": "In-place leases as of the closing date",
+            "text": "In-place leases as of the closing date",
+            "styleKey": "i|cFF6B7280"
+          },
+          "3:1": {
+            "r": 3,
+            "c": 1,
+            "value": "Tenant",
+            "text": "Tenant",
+            "styleKey": "b|cFFFFFFFF|fFF1F2A44"
+          },
+          "3:2": {
+            "r": 3,
+            "c": 2,
+            "value": "Suite",
+            "text": "Suite",
+            "styleKey": "b|cFFFFFFFF|fFF1F2A44"
+          },
+          "3:3": {
+            "r": 3,
+            "c": 3,
+            "value": "Leased SF",
+            "text": "Leased SF",
+            "styleKey": "b|cFFFFFFFF|fFF1F2A44"
+          },
+          "3:4": {
+            "r": 3,
+            "c": 4,
+            "value": "Lease start",
+            "text": "Lease start",
+            "styleKey": "b|cFFFFFFFF|fFF1F2A44"
+          },
+          "3:5": {
+            "r": 3,
+            "c": 5,
+            "value": "Lease end",
+            "text": "Lease end",
+            "styleKey": "b|cFFFFFFFF|fFF1F2A44"
+          },
+          "3:6": {
+            "r": 3,
+            "c": 6,
+            "value": "Rent ($/SF)",
+            "text": "Rent ($/SF)",
+            "styleKey": "b|cFFFFFFFF|fFF1F2A44"
+          },
+          "3:7": {
+            "r": 3,
+            "c": 7,
+            "value": "Annual rent",
+            "text": "Annual rent",
+            "styleKey": "b|cFFFFFFFF|fFF1F2A44"
+          },
+          "3:8": {
+            "r": 3,
+            "c": 8,
+            "value": "% of rent",
+            "text": "% of rent",
+            "styleKey": "b|cFFFFFFFF|fFF1F2A44"
+          },
+          "4:1": {
+            "r": 4,
+            "c": 1,
+            "value": "Harborview Pediatrics",
+            "text": "Harborview Pediatrics",
+            "styleKey": "cFF1F4FD1"
+          },
+          "4:2": {
+            "r": 4,
+            "c": 2,
+            "value": "100",
+            "text": "100",
+            "styleKey": "cFF1F4FD1"
+          },
+          "4:3": {
+            "r": 4,
+            "c": 3,
+            "value": 9800,
+            "numFmt": "#,##0",
+            "text": "9,800",
+            "styleKey": "cFF1F4FD1"
+          },
+          "4:4": {
+            "r": 4,
+            "c": 4,
+            "value": {
+              "date": "2021-06-01T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Jun 1, 2021",
+            "styleKey": "cFF1F4FD1"
+          },
+          "4:5": {
+            "r": 4,
+            "c": 5,
+            "value": {
+              "date": "2031-05-31T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "May 31, 2031",
+            "styleKey": "cFF1F4FD1"
+          },
+          "4:6": {
+            "r": 4,
+            "c": 6,
+            "value": 48,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$48.00",
+            "styleKey": "cFF1F4FD1"
+          },
+          "4:7": {
+            "r": 4,
+            "c": 7,
+            "formula": "C4*F4",
+            "value": 470400,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$470,400"
+          },
+          "4:8": {
+            "r": 4,
+            "c": 8,
+            "formula": "G4/$G$10",
+            "value": 0.201406505892553,
+            "numFmt": "0.0%",
+            "text": "20.1%"
+          },
+          "5:1": {
+            "r": 5,
+            "c": 1,
+            "value": "Northwind Logistics",
+            "text": "Northwind Logistics",
+            "styleKey": "cFF1F4FD1"
+          },
+          "5:2": {
+            "r": 5,
+            "c": 2,
+            "value": "200",
+            "text": "200",
+            "styleKey": "cFF1F4FD1"
+          },
+          "5:3": {
+            "r": 5,
+            "c": 3,
+            "value": 12500,
+            "numFmt": "#,##0",
+            "text": "12,500",
+            "styleKey": "cFF1F4FD1"
+          },
+          "5:4": {
+            "r": 5,
+            "c": 4,
+            "value": {
+              "date": "2019-09-01T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Sep 1, 2019",
+            "styleKey": "cFF1F4FD1"
+          },
+          "5:5": {
+            "r": 5,
+            "c": 5,
+            "value": {
+              "date": "2028-08-31T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Aug 31, 2028",
+            "styleKey": "cFF1F4FD1"
+          },
+          "5:6": {
+            "r": 5,
+            "c": 6,
+            "value": 41.75,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$41.75",
+            "styleKey": "cFF1F4FD1"
+          },
+          "5:7": {
+            "r": 5,
+            "c": 7,
+            "formula": "C5*F5",
+            "value": 521875,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$521,875"
+          },
+          "5:8": {
+            "r": 5,
+            "c": 8,
+            "formula": "G5/$G$10",
+            "value": 0.223446046476778,
+            "numFmt": "0.0%",
+            "text": "22.3%"
+          },
+          "6:1": {
+            "r": 6,
+            "c": 1,
+            "value": "Meridian Wealth Partners",
+            "text": "Meridian Wealth Partners",
+            "styleKey": "cFF1F4FD1"
+          },
+          "6:2": {
+            "r": 6,
+            "c": 2,
+            "value": "300",
+            "text": "300",
+            "styleKey": "cFF1F4FD1"
+          },
+          "6:3": {
+            "r": 6,
+            "c": 3,
+            "value": 8600,
+            "numFmt": "#,##0",
+            "text": "8,600",
+            "styleKey": "cFF1F4FD1"
+          },
+          "6:4": {
+            "r": 6,
+            "c": 4,
+            "value": {
+              "date": "2020-04-01T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Apr 1, 2020",
+            "styleKey": "cFF1F4FD1"
+          },
+          "6:5": {
+            "r": 6,
+            "c": 5,
+            "value": {
+              "date": "2032-03-31T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Mar 31, 2032",
+            "styleKey": "cFF1F4FD1"
+          },
+          "6:6": {
+            "r": 6,
+            "c": 6,
+            "value": 49.5,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$49.50",
+            "styleKey": "cFF1F4FD1"
+          },
+          "6:7": {
+            "r": 6,
+            "c": 7,
+            "formula": "C6*F6",
+            "value": 425700,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$425,700"
+          },
+          "6:8": {
+            "r": 6,
+            "c": 8,
+            "formula": "G6/$G$10",
+            "value": 0.182267749911692,
+            "numFmt": "0.0%",
+            "text": "18.2%"
+          },
+          "7:1": {
+            "r": 7,
+            "c": 1,
+            "value": "Bayside Physical Therapy",
+            "text": "Bayside Physical Therapy",
+            "styleKey": "cFF1F4FD1"
+          },
+          "7:2": {
+            "r": 7,
+            "c": 2,
+            "value": "310",
+            "text": "310",
+            "styleKey": "cFF1F4FD1"
+          },
+          "7:3": {
+            "r": 7,
+            "c": 3,
+            "value": 5400,
+            "numFmt": "#,##0",
+            "text": "5,400",
+            "styleKey": "cFF1F4FD1"
+          },
+          "7:4": {
+            "r": 7,
+            "c": 4,
+            "value": {
+              "date": "2023-02-01T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Feb 1, 2023",
+            "styleKey": "cFF1F4FD1"
+          },
+          "7:5": {
+            "r": 7,
+            "c": 5,
+            "value": {
+              "date": "2030-01-31T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Jan 31, 2030",
+            "styleKey": "cFF1F4FD1"
+          },
+          "7:6": {
+            "r": 7,
+            "c": 6,
+            "value": 47,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$47.00",
+            "styleKey": "cFF1F4FD1"
+          },
+          "7:7": {
+            "r": 7,
+            "c": 7,
+            "formula": "C7*F7",
+            "value": 253800,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$253,800"
+          },
+          "7:8": {
+            "r": 7,
+            "c": 8,
+            "formula": "G7/$G$10",
+            "value": 0.108667030602742,
+            "numFmt": "0.0%",
+            "text": "10.9%"
+          },
+          "8:1": {
+            "r": 8,
+            "c": 1,
+            "value": "Pinecrest Software",
+            "text": "Pinecrest Software",
+            "styleKey": "cFF1F4FD1"
+          },
+          "8:2": {
+            "r": 8,
+            "c": 2,
+            "value": "400",
+            "text": "400",
+            "styleKey": "cFF1F4FD1"
+          },
+          "8:3": {
+            "r": 8,
+            "c": 3,
+            "value": 11200,
+            "numFmt": "#,##0",
+            "text": "11,200",
+            "styleKey": "cFF1F4FD1"
+          },
+          "8:4": {
+            "r": 8,
+            "c": 4,
+            "value": {
+              "date": "2022-07-01T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Jul 1, 2022",
+            "styleKey": "cFF1F4FD1"
+          },
+          "8:5": {
+            "r": 8,
+            "c": 5,
+            "value": {
+              "date": "2029-06-30T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Jun 30, 2029",
+            "styleKey": "cFF1F4FD1"
+          },
+          "8:6": {
+            "r": 8,
+            "c": 6,
+            "value": 43.25,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$43.25",
+            "styleKey": "cFF1F4FD1"
+          },
+          "8:7": {
+            "r": 8,
+            "c": 7,
+            "formula": "C8*F8",
+            "value": 484400,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$484,400"
+          },
+          "8:8": {
+            "r": 8,
+            "c": 8,
+            "formula": "G8/$G$10",
+            "value": 0.207400747139355,
+            "numFmt": "0.0%",
+            "text": "20.7%"
+          },
+          "9:1": {
+            "r": 9,
+            "c": 1,
+            "value": "Lumen Architecture",
+            "text": "Lumen Architecture",
+            "styleKey": "cFF1F4FD1"
+          },
+          "9:2": {
+            "r": 9,
+            "c": 2,
+            "value": "420",
+            "text": "420",
+            "styleKey": "cFF1F4FD1"
+          },
+          "9:3": {
+            "r": 9,
+            "c": 3,
+            "value": 3900,
+            "numFmt": "#,##0",
+            "text": "3,900",
+            "styleKey": "cFF1F4FD1"
+          },
+          "9:4": {
+            "r": 9,
+            "c": 4,
+            "value": {
+              "date": "2024-05-01T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "May 1, 2024",
+            "styleKey": "cFF1F4FD1"
+          },
+          "9:5": {
+            "r": 9,
+            "c": 5,
+            "value": {
+              "date": "2029-04-30T00:00:00.000Z"
+            },
+            "numFmt": "mmm d, yyyy",
+            "text": "Apr 30, 2029",
+            "styleKey": "cFF1F4FD1"
+          },
+          "9:6": {
+            "r": 9,
+            "c": 6,
+            "value": 46,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$46.00",
+            "styleKey": "cFF1F4FD1"
+          },
+          "9:7": {
+            "r": 9,
+            "c": 7,
+            "formula": "C9*F9",
+            "value": 179400,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$179,400"
+          },
+          "9:8": {
+            "r": 9,
+            "c": 8,
+            "formula": "G9/$G$10",
+            "value": 0.0768119199768794,
+            "numFmt": "0.0%",
+            "text": "7.7%"
+          },
+          "10:1": {
+            "r": 10,
+            "c": 1,
+            "value": "Total / weighted average",
+            "text": "Total / weighted average",
+            "styleKey": "b"
+          },
+          "10:3": {
+            "r": 10,
+            "c": 3,
+            "formula": "SUM(C4:C9)",
+            "value": 51400,
+            "numFmt": "#,##0",
+            "text": "51,400",
+            "styleKey": "b"
+          },
+          "10:6": {
+            "r": 10,
+            "c": 6,
+            "formula": "IFERROR(G10/C10,0)",
+            "value": 45.4392023346304,
+            "numFmt": "\"$\"#,##0.00_);(\"$\"#,##0.00)",
+            "text": "$45.44",
+            "styleKey": "b"
+          },
+          "10:7": {
+            "r": 10,
+            "c": 7,
+            "formula": "SUM(G4:G9)",
+            "value": 2335575,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,335,575",
+            "styleKey": "b"
+          },
+          "10:8": {
+            "r": 10,
+            "c": 8,
+            "formula": "SUM(H4:H9)",
+            "value": 1,
+            "numFmt": "0.0%",
+            "text": "100.0%",
+            "styleKey": "b"
+          },
+          "12:1": {
+            "r": 12,
+            "c": 1,
+            "value": "Rentable area (SF)",
+            "text": "Rentable area (SF)"
+          },
+          "12:3": {
+            "r": 12,
+            "c": 3,
+            "value": 62000,
+            "numFmt": "#,##0",
+            "text": "62,000",
+            "styleKey": "cFF1F4FD1"
+          },
+          "13:1": {
+            "r": 13,
+            "c": 1,
+            "value": "Occupancy",
+            "text": "Occupancy"
+          },
+          "13:3": {
+            "r": 13,
+            "c": 3,
+            "formula": "C10/C12",
+            "value": 0.829032258064516,
+            "numFmt": "0.0%",
+            "text": "82.9%"
+          },
+          "14:1": {
+            "r": 14,
+            "c": 1,
+            "value": "Vacant SF",
+            "text": "Vacant SF"
+          },
+          "14:3": {
+            "r": 14,
+            "c": 3,
+            "formula": "C12-C10",
+            "value": 10600,
+            "numFmt": "#,##0",
+            "text": "10,600"
+          }
+        },
+        "colWidths": {
+          "1": 28,
+          "2": 8,
+          "3": 12,
+          "4": 14,
+          "5": 14,
+          "6": 14,
+          "7": 15,
+          "8": 11
+        }
+      },
+      {
+        "name": "Cash Flow",
+        "rowCount": 22,
+        "colCount": 6,
+        "cells": {
+          "1:1": {
+            "r": 1,
+            "c": 1,
+            "value": "Annual Cash Flow",
+            "text": "Annual Cash Flow",
+            "styleKey": "b|cFF1F2A44"
+          },
+          "2:1": {
+            "r": 2,
+            "c": 1,
+            "value": "Years from closing",
+            "text": "Years from closing",
+            "styleKey": "i|cFF6B7280"
+          },
+          "3:1": {
+            "r": 3,
+            "c": 1,
+            "value": "Year",
+            "text": "Year",
+            "styleKey": "b"
+          },
+          "3:2": {
+            "r": 3,
+            "c": 2,
+            "value": 1,
+            "numFmt": "\"Year \"0",
+            "text": "Year 1",
+            "styleKey": "b"
+          },
+          "3:3": {
+            "r": 3,
+            "c": 3,
+            "value": 2,
+            "numFmt": "\"Year \"0",
+            "text": "Year 2",
+            "styleKey": "b"
+          },
+          "3:4": {
+            "r": 3,
+            "c": 4,
+            "value": 3,
+            "numFmt": "\"Year \"0",
+            "text": "Year 3",
+            "styleKey": "b"
+          },
+          "3:5": {
+            "r": 3,
+            "c": 5,
+            "value": 4,
+            "numFmt": "\"Year \"0",
+            "text": "Year 4",
+            "styleKey": "b"
+          },
+          "3:6": {
+            "r": 3,
+            "c": 6,
+            "value": 5,
+            "numFmt": "\"Year \"0",
+            "text": "Year 5",
+            "styleKey": "b"
+          },
+          "4:1": {
+            "r": 4,
+            "c": 1,
+            "value": "Year ending",
+            "text": "Year ending"
+          },
+          "4:2": {
+            "r": 4,
+            "c": 2,
+            "formula": "YEAR(Assumptions!$B$7)+B3",
+            "value": 2028,
+            "numFmt": "0",
+            "text": "2028"
+          },
+          "4:3": {
+            "r": 4,
+            "c": 3,
+            "formula": "YEAR(Assumptions!$B$7)+C3",
+            "value": 2029,
+            "numFmt": "0",
+            "text": "2029"
+          },
+          "4:4": {
+            "r": 4,
+            "c": 4,
+            "formula": "YEAR(Assumptions!$B$7)+D3",
+            "value": 2030,
+            "numFmt": "0",
+            "text": "2030"
+          },
+          "4:5": {
+            "r": 4,
+            "c": 5,
+            "formula": "YEAR(Assumptions!$B$7)+E3",
+            "value": 2031,
+            "numFmt": "0",
+            "text": "2031"
+          },
+          "4:6": {
+            "r": 4,
+            "c": 6,
+            "formula": "YEAR(Assumptions!$B$7)+F3",
+            "value": 2032,
+            "numFmt": "0",
+            "text": "2032"
+          },
+          "6:1": {
+            "r": 6,
+            "c": 1,
+            "value": "Gross potential rent",
+            "text": "Gross potential rent"
+          },
+          "6:2": {
+            "r": 6,
+            "c": 2,
+            "formula": "'Rent Roll'!$G$10*(1+Assumptions!$B$18)^(B$3-1)",
+            "value": 2335575,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,335,575"
+          },
+          "6:3": {
+            "r": 6,
+            "c": 3,
+            "formula": "'Rent Roll'!$G$10*(1+Assumptions!$B$18)^(C$3-1)",
+            "value": 2405642.25,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,405,642"
+          },
+          "6:4": {
+            "r": 6,
+            "c": 4,
+            "formula": "'Rent Roll'!$G$10*(1+Assumptions!$B$18)^(D$3-1)",
+            "value": 2477811.5175,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,477,812"
+          },
+          "6:5": {
+            "r": 6,
+            "c": 5,
+            "formula": "'Rent Roll'!$G$10*(1+Assumptions!$B$18)^(E$3-1)",
+            "value": 2552145.863025,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,552,146"
+          },
+          "6:6": {
+            "r": 6,
+            "c": 6,
+            "formula": "'Rent Roll'!$G$10*(1+Assumptions!$B$18)^(F$3-1)",
+            "value": 2628710.23891575,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,628,710"
+          },
+          "7:1": {
+            "r": 7,
+            "c": 1,
+            "value": "Vacancy & credit loss",
+            "text": "Vacancy & credit loss"
+          },
+          "7:2": {
+            "r": 7,
+            "c": 2,
+            "formula": "-B6*Assumptions!$B$19",
+            "value": -163490.25,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($163,490)"
+          },
+          "7:3": {
+            "r": 7,
+            "c": 3,
+            "formula": "-C6*Assumptions!$B$19",
+            "value": -168394.9575,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($168,395)"
+          },
+          "7:4": {
+            "r": 7,
+            "c": 4,
+            "formula": "-D6*Assumptions!$B$19",
+            "value": -173446.806225,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($173,447)"
+          },
+          "7:5": {
+            "r": 7,
+            "c": 5,
+            "formula": "-E6*Assumptions!$B$19",
+            "value": -178650.21041175,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($178,650)"
+          },
+          "7:6": {
+            "r": 7,
+            "c": 6,
+            "formula": "-F6*Assumptions!$B$19",
+            "value": -184009.716724103,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($184,010)"
+          },
+          "8:1": {
+            "r": 8,
+            "c": 1,
+            "value": "Effective gross income",
+            "text": "Effective gross income",
+            "styleKey": "b"
+          },
+          "8:2": {
+            "r": 8,
+            "c": 2,
+            "formula": "B6+B7",
+            "value": 2172084.75,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,172,085",
+            "styleKey": "b"
+          },
+          "8:3": {
+            "r": 8,
+            "c": 3,
+            "formula": "C6+C7",
+            "value": 2237247.2925,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,237,247",
+            "styleKey": "b"
+          },
+          "8:4": {
+            "r": 8,
+            "c": 4,
+            "formula": "D6+D7",
+            "value": 2304364.711275,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,304,365",
+            "styleKey": "b"
+          },
+          "8:5": {
+            "r": 8,
+            "c": 5,
+            "formula": "E6+E7",
+            "value": 2373495.65261325,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,373,496",
+            "styleKey": "b"
+          },
+          "8:6": {
+            "r": 8,
+            "c": 6,
+            "formula": "F6+F7",
+            "value": 2444700.52219165,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$2,444,701",
+            "styleKey": "b"
+          },
+          "10:1": {
+            "r": 10,
+            "c": 1,
+            "value": "Operating expenses",
+            "text": "Operating expenses"
+          },
+          "10:2": {
+            "r": 10,
+            "c": 2,
+            "formula": "-Assumptions!$B$20*'Rent Roll'!$C$12*(1+Assumptions!$B$21)^(B$3-1)",
+            "value": -682000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($682,000)"
+          },
+          "10:3": {
+            "r": 10,
+            "c": 3,
+            "formula": "-Assumptions!$B$20*'Rent Roll'!$C$12*(1+Assumptions!$B$21)^(C$3-1)",
+            "value": -699050,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($699,050)"
+          },
+          "10:4": {
+            "r": 10,
+            "c": 4,
+            "formula": "-Assumptions!$B$20*'Rent Roll'!$C$12*(1+Assumptions!$B$21)^(D$3-1)",
+            "value": -716526.25,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($716,526)"
+          },
+          "10:5": {
+            "r": 10,
+            "c": 5,
+            "formula": "-Assumptions!$B$20*'Rent Roll'!$C$12*(1+Assumptions!$B$21)^(E$3-1)",
+            "value": -734439.40625,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($734,439)"
+          },
+          "10:6": {
+            "r": 10,
+            "c": 6,
+            "formula": "-Assumptions!$B$20*'Rent Roll'!$C$12*(1+Assumptions!$B$21)^(F$3-1)",
+            "value": -752800.39140625,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($752,800)"
+          },
+          "11:1": {
+            "r": 11,
+            "c": 1,
+            "value": "Management fee",
+            "text": "Management fee"
+          },
+          "11:2": {
+            "r": 11,
+            "c": 2,
+            "formula": "-B8*Assumptions!$B$22",
+            "value": -65162.5425,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($65,163)"
+          },
+          "11:3": {
+            "r": 11,
+            "c": 3,
+            "formula": "-C8*Assumptions!$B$22",
+            "value": -67117.418775,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($67,117)"
+          },
+          "11:4": {
+            "r": 11,
+            "c": 4,
+            "formula": "-D8*Assumptions!$B$22",
+            "value": -69130.94133825,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($69,131)"
+          },
+          "11:5": {
+            "r": 11,
+            "c": 5,
+            "formula": "-E8*Assumptions!$B$22",
+            "value": -71204.8695783975,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($71,205)"
+          },
+          "11:6": {
+            "r": 11,
+            "c": 6,
+            "formula": "-F8*Assumptions!$B$22",
+            "value": -73341.0156657494,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($73,341)"
+          },
+          "12:1": {
+            "r": 12,
+            "c": 1,
+            "value": "Total operating expenses",
+            "text": "Total operating expenses",
+            "styleKey": "b"
+          },
+          "12:2": {
+            "r": 12,
+            "c": 2,
+            "formula": "B10+B11",
+            "value": -747162.5425,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($747,163)",
+            "styleKey": "b"
+          },
+          "12:3": {
+            "r": 12,
+            "c": 3,
+            "formula": "C10+C11",
+            "value": -766167.418775,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($766,167)",
+            "styleKey": "b"
+          },
+          "12:4": {
+            "r": 12,
+            "c": 4,
+            "formula": "D10+D11",
+            "value": -785657.19133825,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($785,657)",
+            "styleKey": "b"
+          },
+          "12:5": {
+            "r": 12,
+            "c": 5,
+            "formula": "E10+E11",
+            "value": -805644.275828397,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($805,644)",
+            "styleKey": "b"
+          },
+          "12:6": {
+            "r": 12,
+            "c": 6,
+            "formula": "F10+F11",
+            "value": -826141.407071999,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($826,141)",
+            "styleKey": "b"
+          },
+          "14:1": {
+            "r": 14,
+            "c": 1,
+            "value": "Net operating income",
+            "text": "Net operating income",
+            "styleKey": "b"
+          },
+          "14:2": {
+            "r": 14,
+            "c": 2,
+            "formula": "B8+B12",
+            "value": 1424922.2075,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,424,922",
+            "styleKey": "b"
+          },
+          "14:3": {
+            "r": 14,
+            "c": 3,
+            "formula": "C8+C12",
+            "value": 1471079.873725,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,471,080",
+            "styleKey": "b"
+          },
+          "14:4": {
+            "r": 14,
+            "c": 4,
+            "formula": "D8+D12",
+            "value": 1518707.51993675,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,518,708",
+            "styleKey": "b"
+          },
+          "14:5": {
+            "r": 14,
+            "c": 5,
+            "formula": "E8+E12",
+            "value": 1567851.37678485,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,567,851",
+            "styleKey": "b"
+          },
+          "14:6": {
+            "r": 14,
+            "c": 6,
+            "formula": "F8+F12",
+            "value": 1618559.11511965,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,618,559",
+            "styleKey": "b"
+          },
+          "15:1": {
+            "r": 15,
+            "c": 1,
+            "value": "Capital reserves",
+            "text": "Capital reserves"
+          },
+          "15:2": {
+            "r": 15,
+            "c": 2,
+            "formula": "-Assumptions!$B$23*'Rent Roll'!$C$12",
+            "value": -21700,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($21,700)"
+          },
+          "15:3": {
+            "r": 15,
+            "c": 3,
+            "formula": "-Assumptions!$B$23*'Rent Roll'!$C$12",
+            "value": -21700,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($21,700)"
+          },
+          "15:4": {
+            "r": 15,
+            "c": 4,
+            "formula": "-Assumptions!$B$23*'Rent Roll'!$C$12",
+            "value": -21700,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($21,700)"
+          },
+          "15:5": {
+            "r": 15,
+            "c": 5,
+            "formula": "-Assumptions!$B$23*'Rent Roll'!$C$12",
+            "value": -21700,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($21,700)"
+          },
+          "15:6": {
+            "r": 15,
+            "c": 6,
+            "formula": "-Assumptions!$B$23*'Rent Roll'!$C$12",
+            "value": -21700,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($21,700)"
+          },
+          "16:1": {
+            "r": 16,
+            "c": 1,
+            "value": "Cash flow before debt service",
+            "text": "Cash flow before debt service",
+            "styleKey": "b"
+          },
+          "16:2": {
+            "r": 16,
+            "c": 2,
+            "formula": "B14+B15",
+            "value": 1403222.2075,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,403,222",
+            "styleKey": "b"
+          },
+          "16:3": {
+            "r": 16,
+            "c": 3,
+            "formula": "C14+C15",
+            "value": 1449379.873725,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,449,380",
+            "styleKey": "b"
+          },
+          "16:4": {
+            "r": 16,
+            "c": 4,
+            "formula": "D14+D15",
+            "value": 1497007.51993675,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,497,008",
+            "styleKey": "b"
+          },
+          "16:5": {
+            "r": 16,
+            "c": 5,
+            "formula": "E14+E15",
+            "value": 1546151.37678485,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,546,151",
+            "styleKey": "b"
+          },
+          "16:6": {
+            "r": 16,
+            "c": 6,
+            "formula": "F14+F15",
+            "value": 1596859.11511965,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$1,596,859",
+            "styleKey": "b"
+          },
+          "17:1": {
+            "r": 17,
+            "c": 1,
+            "value": "Debt service",
+            "text": "Debt service"
+          },
+          "17:2": {
+            "r": 17,
+            "c": 2,
+            "formula": "-Assumptions!$B$15",
+            "value": -1068974.80170213,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($1,068,975)"
+          },
+          "17:3": {
+            "r": 17,
+            "c": 3,
+            "formula": "-Assumptions!$B$15",
+            "value": -1068974.80170213,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($1,068,975)"
+          },
+          "17:4": {
+            "r": 17,
+            "c": 4,
+            "formula": "-Assumptions!$B$15",
+            "value": -1068974.80170213,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($1,068,975)"
+          },
+          "17:5": {
+            "r": 17,
+            "c": 5,
+            "formula": "-Assumptions!$B$15",
+            "value": -1068974.80170213,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($1,068,975)"
+          },
+          "17:6": {
+            "r": 17,
+            "c": 6,
+            "formula": "-Assumptions!$B$15",
+            "value": -1068974.80170213,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($1,068,975)"
+          },
+          "18:1": {
+            "r": 18,
+            "c": 1,
+            "value": "Cash flow after debt service",
+            "text": "Cash flow after debt service",
+            "styleKey": "b"
+          },
+          "18:2": {
+            "r": 18,
+            "c": 2,
+            "formula": "B16+B17",
+            "value": 334247.405797869,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$334,247",
+            "styleKey": "b"
+          },
+          "18:3": {
+            "r": 18,
+            "c": 3,
+            "formula": "C16+C17",
+            "value": 380405.072022869,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$380,405",
+            "styleKey": "b"
+          },
+          "18:4": {
+            "r": 18,
+            "c": 4,
+            "formula": "D16+D17",
+            "value": 428032.718234619,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$428,033",
+            "styleKey": "b"
+          },
+          "18:5": {
+            "r": 18,
+            "c": 5,
+            "formula": "E16+E17",
+            "value": 477176.575082721,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$477,177",
+            "styleKey": "b"
+          },
+          "18:6": {
+            "r": 18,
+            "c": 6,
+            "formula": "F16+F17",
+            "value": 527884.313417517,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$527,884",
+            "styleKey": "b"
+          },
+          "20:1": {
+            "r": 20,
+            "c": 1,
+            "value": "Debt service coverage",
+            "text": "Debt service coverage"
+          },
+          "20:2": {
+            "r": 20,
+            "c": 2,
+            "formula": "B14/-B17",
+            "value": 1.33298016494972,
+            "numFmt": "0.00\"x\"",
+            "text": "1.33x"
+          },
+          "20:3": {
+            "r": 20,
+            "c": 3,
+            "formula": "C14/-C17",
+            "value": 1.37615954219182,
+            "numFmt": "0.00\"x\"",
+            "text": "1.38x"
+          },
+          "20:4": {
+            "r": 20,
+            "c": 4,
+            "formula": "D14/-D17",
+            "value": 1.42071405005853,
+            "numFmt": "0.00\"x\"",
+            "text": "1.42x"
+          },
+          "20:5": {
+            "r": 20,
+            "c": 5,
+            "formula": "E14/-E17",
+            "value": 1.46668693620126,
+            "numFmt": "0.00\"x\"",
+            "text": "1.47x"
+          },
+          "20:6": {
+            "r": 20,
+            "c": 6,
+            "formula": "F14/-F17",
+            "value": 1.5141227955443,
+            "numFmt": "0.00\"x\"",
+            "text": "1.51x"
+          },
+          "22:1": {
+            "r": 22,
+            "c": 1,
+            "value": "Chart: NOI and cash flow after debt service (below)",
+            "text": "Chart: NOI and cash flow after debt service (below)",
+            "styleKey": "i|cFF6B7280"
+          }
+        },
+        "colWidths": {
+          "1": 34,
+          "2": 14,
+          "3": 14,
+          "4": 14,
+          "5": 14,
+          "6": 14
+        },
+        "conditionalFormats": [
+          {
+            "ref": "B20:F20",
+            "text": "Cell value less than 1.25: bold, text #9C0006, fill #FFC7CE",
+            "sig": "w0gKsLCBvc4WrfZcXUESjc",
+            "xml": "<conditionalFormatting><cfRule type=\"cellIs\" dxfId=\"0\" priority=\"1\" operator=\"lessThan\"><formula>1.25</formula></cfRule></conditionalFormatting>",
+            "dxfs": [
+              "<dxf><font><b/><color rgb=\"FF9C0006\"/></font><fill><patternFill patternType=\"solid\"><bgColor rgb=\"FFFFC7CE\"/></patternFill></fill></dxf>"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "Returns",
+        "rowCount": 14,
+        "colCount": 7,
+        "cells": {
+          "1:1": {
+            "r": 1,
+            "c": 1,
+            "value": "Levered Returns",
+            "text": "Levered Returns",
+            "styleKey": "b|cFF1F2A44"
+          },
+          "2:1": {
+            "r": 2,
+            "c": 1,
+            "value": "Equity cash flows, exit at end of hold",
+            "text": "Equity cash flows, exit at end of hold",
+            "styleKey": "i|cFF6B7280"
+          },
+          "3:1": {
+            "r": 3,
+            "c": 1,
+            "value": "Year",
+            "text": "Year",
+            "styleKey": "b"
+          },
+          "3:2": {
+            "r": 3,
+            "c": 2,
+            "value": 0,
+            "numFmt": "\"Year \"0",
+            "text": "Year 0",
+            "styleKey": "b"
+          },
+          "3:3": {
+            "r": 3,
+            "c": 3,
+            "value": 1,
+            "numFmt": "\"Year \"0",
+            "text": "Year 1",
+            "styleKey": "b"
+          },
+          "3:4": {
+            "r": 3,
+            "c": 4,
+            "value": 2,
+            "numFmt": "\"Year \"0",
+            "text": "Year 2",
+            "styleKey": "b"
+          },
+          "3:5": {
+            "r": 3,
+            "c": 5,
+            "value": 3,
+            "numFmt": "\"Year \"0",
+            "text": "Year 3",
+            "styleKey": "b"
+          },
+          "3:6": {
+            "r": 3,
+            "c": 6,
+            "value": 4,
+            "numFmt": "\"Year \"0",
+            "text": "Year 4",
+            "styleKey": "b"
+          },
+          "3:7": {
+            "r": 3,
+            "c": 7,
+            "value": 5,
+            "numFmt": "\"Year \"0",
+            "text": "Year 5",
+            "styleKey": "b"
+          },
+          "4:1": {
+            "r": 4,
+            "c": 1,
+            "value": "Equity investment",
+            "text": "Equity investment"
+          },
+          "4:2": {
+            "r": 4,
+            "c": 2,
+            "formula": "-Assumptions!B35",
+            "value": -10290000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($10,290,000)"
+          },
+          "5:1": {
+            "r": 5,
+            "c": 1,
+            "value": "Cash flow after debt service",
+            "text": "Cash flow after debt service"
+          },
+          "5:3": {
+            "r": 5,
+            "c": 3,
+            "formula": "'Cash Flow'!B18",
+            "value": 334247.405797869,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$334,247"
+          },
+          "5:4": {
+            "r": 5,
+            "c": 4,
+            "formula": "'Cash Flow'!C18",
+            "value": 380405.072022869,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$380,405"
+          },
+          "5:5": {
+            "r": 5,
+            "c": 5,
+            "formula": "'Cash Flow'!D18",
+            "value": 428032.718234619,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$428,033"
+          },
+          "5:6": {
+            "r": 5,
+            "c": 6,
+            "formula": "'Cash Flow'!E18",
+            "value": 477176.575082721,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$477,177"
+          },
+          "5:7": {
+            "r": 5,
+            "c": 7,
+            "formula": "'Cash Flow'!F18",
+            "value": 527884.313417517,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$527,884"
+          },
+          "6:1": {
+            "r": 6,
+            "c": 1,
+            "value": "Gross sale price",
+            "text": "Gross sale price"
+          },
+          "6:7": {
+            "r": 6,
+            "c": 7,
+            "formula": "'Cash Flow'!F14*(1+Assumptions!B18)/Assumptions!B26",
+            "value": 26673854.2171718,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$26,673,854"
+          },
+          "7:1": {
+            "r": 7,
+            "c": 1,
+            "value": "Selling costs",
+            "text": "Selling costs"
+          },
+          "7:7": {
+            "r": 7,
+            "c": 7,
+            "formula": "-G6*Assumptions!B27",
+            "value": -400107.813257577,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($400,108)"
+          },
+          "8:1": {
+            "r": 8,
+            "c": 1,
+            "value": "Loan repayment",
+            "text": "Loan repayment"
+          },
+          "8:7": {
+            "r": 8,
+            "c": 7,
+            "formula": "FV(Assumptions!B13/12,Assumptions!B8*12,-Assumptions!B15/12,Assumptions!B12)",
+            "value": -13695786.7649844,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($13,695,787)"
+          },
+          "9:1": {
+            "r": 9,
+            "c": 1,
+            "value": "Levered cash flow",
+            "text": "Levered cash flow",
+            "styleKey": "b"
+          },
+          "9:2": {
+            "r": 9,
+            "c": 2,
+            "formula": "SUM(B4:B8)",
+            "value": -10290000,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($10,290,000)",
+            "styleKey": "b"
+          },
+          "9:3": {
+            "r": 9,
+            "c": 3,
+            "formula": "SUM(C4:C8)",
+            "value": 334247.405797869,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$334,247",
+            "styleKey": "b"
+          },
+          "9:4": {
+            "r": 9,
+            "c": 4,
+            "formula": "SUM(D4:D8)",
+            "value": 380405.072022869,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$380,405",
+            "styleKey": "b"
+          },
+          "9:5": {
+            "r": 9,
+            "c": 5,
+            "formula": "SUM(E4:E8)",
+            "value": 428032.718234619,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$428,033",
+            "styleKey": "b"
+          },
+          "9:6": {
+            "r": 9,
+            "c": 6,
+            "formula": "SUM(F4:F8)",
+            "value": 477176.575082721,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$477,177",
+            "styleKey": "b"
+          },
+          "9:7": {
+            "r": 9,
+            "c": 7,
+            "formula": "SUM(G4:G8)",
+            "value": 13105843.9523474,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "$13,105,844",
+            "styleKey": "b"
+          },
+          "11:1": {
+            "r": 11,
+            "c": 1,
+            "value": "Levered IRR",
+            "text": "Levered IRR"
+          },
+          "11:2": {
+            "r": 11,
+            "c": 2,
+            "formula": "IRR(B9:G9)",
+            "value": 0.0790070631052809,
+            "numFmt": "0.0%",
+            "text": "7.9%",
+            "styleKey": "b"
+          },
+          "12:1": {
+            "r": 12,
+            "c": 1,
+            "value": "NPV at discount rate",
+            "text": "NPV at discount rate"
+          },
+          "12:2": {
+            "r": 12,
+            "c": 2,
+            "formula": "NPV(Assumptions!B28,C9:G9)+B9",
+            "value": -476708.626972735,
+            "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+            "text": "($476,709)"
+          },
+          "13:1": {
+            "r": 13,
+            "c": 1,
+            "value": "Equity multiple",
+            "text": "Equity multiple"
+          },
+          "13:2": {
+            "r": 13,
+            "c": 2,
+            "formula": "SUM(C9:G9)/-B9",
+            "value": 1.4310695552464,
+            "numFmt": "0.00\"x\"",
+            "text": "1.43x"
+          },
+          "14:1": {
+            "r": 14,
+            "c": 1,
+            "value": "Average cash-on-cash",
+            "text": "Average cash-on-cash"
+          },
+          "14:2": {
+            "r": 14,
+            "c": 2,
+            "formula": "AVERAGE(C5:G5)/-B4",
+            "value": 0.0417443359486024,
+            "numFmt": "0.0%",
+            "text": "4.2%"
+          }
+        },
+        "colWidths": {
+          "1": 34,
+          "2": 14,
+          "3": 14,
+          "4": 14,
+          "5": 14,
+          "6": 14,
+          "7": 14
+        }
+      }
+    ],
+    "parts": {
+      "charts": 1,
+      "drawings": 1
+    }
+  }
+}

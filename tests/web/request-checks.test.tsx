@@ -4,6 +4,7 @@
  * sees, not an icon with a hover title (review of B3).
  */
 import { render, screen } from '@testing-library/react';
+import { KnownPeople } from '../../src/web/people';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { ChangeRequestSummary } from '../../src/shared/api/workspaces';
@@ -21,7 +22,9 @@ function show(checks: ChangeRequestSummary['checks']): void {
   render(
     <MemoryRouter>
       <SessionProvider userId="priya" account={null}>
-        <RequestsTab requests={[{ ...request, status: 'open', checks }]} totals={TOTALS} />
+        <KnownPeople users={bootstrap.users}>
+          <RequestsTab requests={[{ ...request, status: 'open', checks }]} totals={TOTALS} />
+        </KnownPeople>
       </SessionProvider>
     </MemoryRouter>,
   );

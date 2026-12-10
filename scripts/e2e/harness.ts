@@ -62,6 +62,8 @@ export function serverEnv({ port, data, demo }: ServerSetup): NodeJS.ProcessEnv 
     COUNTERSIGN_DATA: data,
     COUNTERSIGN_DIST: DIST,
     COUNTERSIGN_DEMO: demo ? 'true' : 'false',
+    // the webhook flow's listener runs on this machine
+    COUNTERSIGN_WEBHOOKS_ALLOW_PRIVATE: 'true',
     // where the browser opens it, so links the operator commands print point there too
     COUNTERSIGN_BASE_URL: `http://${HOST}:${port}`,
     NODE_OPTIONS: '--disable-warning=ExperimentalWarning',

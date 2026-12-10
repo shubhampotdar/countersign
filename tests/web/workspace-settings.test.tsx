@@ -4,6 +4,7 @@
  * changes them; anyone else reads them with the controls left out and the reason given.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { KnownPeople } from '../../src/web/people';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { Invitation } from '../../src/shared/api/invitations';
@@ -62,21 +63,23 @@ function open(
     [`${W}/members?cursor=next-1`]: MORE_MEMBERS,
     // the same path lists invitations (GET) and makes one (POST)
     [`${W}/invitations`]: (c: FakeCall) =>
-      c.method === 'POST' ? CREATED : { items: [INVITATION], nextCursor: null },
+      c.method === 'POST' ? CREATED : { items: [INVITATION], nextCursor: null, users: {} },
     ...answers,
   });
   render(
     <MemoryRouter initialEntries={[`/w/${workspace.id}/settings`]}>
       <SessionProvider userId="elena" account={null}>
-        <ToastProvider>
-          <Routes>
-            <Route path="/" element={<h1>Your workspaces</h1>} />
-            <Route
-              path="/w/:id/*"
-              element={<SettingsTab workspace={workspace} access={access} onSaved={onSaved} />}
-            />
-          </Routes>
-        </ToastProvider>
+        <KnownPeople users={bootstrap.users}>
+          <ToastProvider>
+            <Routes>
+              <Route path="/" element={<h1>Your workspaces</h1>} />
+              <Route
+                path="/w/:id/*"
+                element={<SettingsTab workspace={workspace} access={access} onSaved={onSaved} />}
+              />
+            </Routes>
+          </ToastProvider>
+        </KnownPeople>
       </SessionProvider>
     </MemoryRouter>,
   );
@@ -156,6 +159,27 @@ describe('workspace settings, as an owner', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(within(list).getByRole('heading', { name: 'Members' })),
     );
+  });
+
+  it('puts focus on the invitations heading once a withdrawn invitation is gone (review of B4)', async () => {
+    let withdrawn = false;
+    open(OWNER, {
+      [`${W}/invitations`]: () => ({
+        items: withdrawn ? [] : [INVITATION],
+        nextCursor: null,
+        users: {},
+      }),
+      [`/invitations/${INVITATION.id}`]: () => {
+        withdrawn = true;
+        return { ok: true };
+      },
+    });
+    const button = await screen.findByRole('button', {
+      name: `Withdraw the invitation to ${INVITATION.email}`,
+    });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Invitations'));
   });
 
   it("says plainly why the last owner can't be removed", async () => {

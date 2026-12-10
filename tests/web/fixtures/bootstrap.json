@@ -56,6 +56,7 @@
       "onlyOwnersMerge": false,
       "requiredChecks": [],
       "role": "editor",
+      "requiredCheckReporters": {},
       "files": 2,
       "openRequests": 4
     },
@@ -72,6 +73,7 @@
       "onlyOwnersMerge": false,
       "requiredChecks": [],
       "role": "editor",
+      "requiredCheckReporters": {},
       "files": 2,
       "openRequests": 9
     },
@@ -88,6 +90,7 @@
       "onlyOwnersMerge": false,
       "requiredChecks": [],
       "role": "editor",
+      "requiredCheckReporters": {},
       "files": 1,
       "openRequests": 3
     }
