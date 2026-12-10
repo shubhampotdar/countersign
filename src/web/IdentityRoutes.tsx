@@ -63,7 +63,7 @@ export function SignedInRoutes({ demo, app }: { demo: boolean; app: ReactElement
       <Route path="/forgot-password" element={<OnToNext />} />
       {/* a reset link opened while signed in sets that account's password and signs in as it */}
       <Route path="/reset-password" element={demo ? <OnToNext /> : <ResetPasswordPage />} />
-      <Route path="/invite" element={<InvitationPage />} />
+      {/* every other page, the invitation page included, has the app's top bar and its menus */}
       <Route path="*" element={app} />
     </Routes>
   );

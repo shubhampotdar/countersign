@@ -3,10 +3,19 @@
  * placed exactly and opened as a change request against what was sent, and
  * the lender's unstamped copy of the model, matched by content as a guess.
  */
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { json, type DraftJson } from '../api';
+import { api, json, type DraftJson, type PlacedCopyJson } from '../api';
 import { DEMO, assert, ok } from '../harness';
 import type { Ui } from '../ui';
+
+/** What the server makes of sample copy `name` returned to file `fileId`. */
+async function placed(fileId: number, name: string): Promise<PlacedCopyJson> {
+  const form = new FormData();
+  form.append('file', new Blob([readFileSync(path.join(DEMO, name))]), name);
+  const response = await api(`/files/${fileId}/place`, 'elena', { method: 'POST', body: form });
+  return (await response.json()) as PlacedCopyJson;
+}
 
 export async function returnedCopies(ui: Ui): Promise<void> {
   const { page } = ui;
@@ -18,6 +27,11 @@ export async function returnedCopies(ui: Ui): Promise<void> {
   await ui.waitText('This copy was downloaded from Main version 2 (Sent to tenant)');
   await ui.shot('23-returned-copy-recognised');
   ok('a stamped copy is placed exactly: “downloaded from Main version 2 (Sent to tenant)”');
+  const tenantCopy = await placed(2, 'Office Lease - tenant comments.docx');
+  assert(
+    tenantCopy.how === 'stamp' && tenantCopy.stamp?.verified === true,
+    'its stamp verifies: this installation signed it and nobody has changed it since',
+  );
   await ui.type('place-message', 'Tenant’s counsel comments, received 24 Nov');
   await ui.click('place-open');
   await page.waitForFunction(() => location.pathname.startsWith('/d/'));

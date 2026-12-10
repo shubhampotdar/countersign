@@ -103,8 +103,9 @@ migration of the same number has another name) has upgraded is refused rather th
 Migration 1 is the schema of the proof of concept exactly, so a database it made (schema version 2)
 is adopted as it is. An id the audit log can name is never given to a second row: SQLite would give
 a deleted row's id again, so the tables rows are deleted from (sessions, API tokens, invitations,
-reset links) have `AUTOINCREMENT` ids, people have random ones, and a test fails if code deletes
-from any other table with integer ids that the log can name.
+reset links) have `AUTOINCREMENT` ids, people have random ones, members are named by workspace and
+person, and a test fails if code deletes from any other table with integer ids that the log can
+name. The audit log's own ids are `AUTOINCREMENT` too.
 
 **File contents** are stored by the SHA-256 of their bytes (`data/blobs/ab/cdef...`). The database
 only ever refers to a hash. This makes versions immutable by construction, de-duplicates identical
@@ -208,8 +209,10 @@ satisfy.
 
 **Routes as data.** [`src/server/api/`](../src/server/api) has one module per record type
 (`workspaces.ts`, `files.ts`, `identity.ts`, `tokens.ts`, `invitations.ts`, ...), each a list of
-`route(endpoint, handler)` pairs. A handler receives its parameters, query and body already parsed
-and typed by the endpoint's schemas, and returns the response, or a `FileReply` for a download.
+`route(endpoint, permission, handler)` triples; the permission is described under
+[who may do what](#who-may-do-what). A handler receives its parameters, query and body already
+parsed and typed by the endpoint's schemas, and returns the response, or a `FileReply` for a
+download.
 [`route.ts`](../src/server/api/route.ts) mounts the list on Express, refusing two routes for the same
 method and path, and [`index.ts`](../src/server/api/index.ts) gathers every group in one table, which
 a test walks to prove each route is called.
@@ -237,7 +240,7 @@ session cookie; in demo mode only, the demo's visitor; otherwise nobody. Any oth
 for everything) or `session` (a person in a browser; tokens are refused, so a leaked token cannot
 make more tokens, end sessions or change a password). A public endpoint that changes something
 (setup, sign-in, accepting an invitation, reset links) refuses tokens as well.
-What a person may then do in a workspace is the policy's, which roles will add.
+What a person may then do is the policy's, below.
 
 **Accounts.** While no one is an administrator, `GET /api/instance` says `setupRequired` and the
 setup page creates the first; `countersign user create --admin` closes it too. Setup hashes the
@@ -287,8 +290,10 @@ needs no sign-in. A request without a session acts as the first sample person, a
 `POST /api/demo/sign-in {"userId"}` gives the browser a session as another one, which is how the
 menu of people works and how scripts and the browser suite become a sample person. The sample
 people are the ones the demo's seed made (`users.sample`), never inferred from a missing password.
-Setup, password sign-in, password changes and resets, invitations, API tokens and session lists
-answer 403 in the demo, and the demo's routes (`src/server/demo/`) are mounted only in it.
+Setup, password sign-in, password changes and resets, invitations, changes to members, API tokens
+and session lists answer 403 in the demo; the demo's routes (`src/server/demo/`) are mounted only
+in it, and the administrator's only outside it. The seed gives the sample people roles in each
+workspace.
 
 A database is the demo's or a real instance's for life: the seed marks the demo's
 ([`src/server/demo/data.ts`](../src/server/demo/data.ts), the `instance` table) and gives it the
@@ -299,7 +304,45 @@ sessions and tokens of anyone without a password ([security](security.md#demo-mo
 **Operator commands** ([`src/server/cli.ts`](../src/server/cli.ts)): `countersign serve`, `migrate`
 and `user list | create | reset-password | sign-out | set-role`, reading the same settings as the
 server. Only `serve` and `migrate` create a database; the others refuse a data folder without one,
-so a mistyped `COUNTERSIGN_DATA` is an error, not a new empty instance.
+so a mistyped `COUNTERSIGN_DATA` is an error, not a new empty instance. The user commands and the
+administrator's routes call the same functions
+([`admin.ts`](../src/server/auth/admin.ts)), so both are recorded in the audit log alike.
+
+### Who may do what
+
+**The policy** ([`policy.ts`](../src/server/auth/policy.ts)) is D8 as a table, each workspace action
+(`read`, `comment`, `review`, `contribute`, `merge`, `manage`, `administer`) and the roles that
+may do it, and one function, `can(actor, action, resource)`, with `decide` saying why not. The
+actor is a person, their instance role and their role in each workspace. The resource is the
+instance, or a workspace, or a draft or change request in one together with its author. Two rules
+sit beside the table: `contribute` on someone else's draft or change request needs what `manage`
+needs, and `merge` is owners' alone in a workspace that says so.
+
+**Each route declares its permission** ([`access.ts`](../src/server/api/access.ts)): public, signed
+in (about yourself), an instance action (`create-workspace`, `administer-instance`), or a workspace
+action on the thing its path names (`draftAt()`, `changeRequestAt()`, `versionAt('a', 'b')`...).
+The route layer's guard parses the path's parameters, finds each thing and its workspace, and asks
+the policy, all before the query or body is read. A non-member gets the 404 the workflow gives for
+a missing thing, in the same words; a member without the role gets 403 and the reason. The handler
+gets what was found (`ctx.found`) and the person as the policy sees them (`ctx.who()`), from which
+each page's `access` (your role and the actions it allows there) is made. Two tests hold this:
+[`roles.test.ts`](../tests/server/roles.test.ts) walks every route (each has a permission; each
+route under a workspace's things looks up the kind of thing its path names, and every id in the
+path), then calls every route in a workspace as each role, an outsider and an administrator through
+the real route layer with handlers that do nothing, against D8's table written out again.
+
+**Members** ([`members.ts`](../src/server/auth/members.ts)): the creator of a workspace owns it;
+others join by invitation (keeping the higher role if they were already in) or by an administrator
+claiming it. Demoting or removing the last owner is refused inside the transaction that would do
+it. Reviewers and the impact approver must be members who can review.
+
+**The audit log** ([`audit.ts`](../src/server/auth/audit.ts), table `audit_events`, migration 4) is
+written where each event happens: the account functions, which see the client, record sign-in,
+setup and passwords; handlers record the rest through `ctx.audit()`, which adds the person, the
+address and the request id (`Client.requestId`). Triggers make the table refuse `UPDATE` and
+`DELETE`; it names people and things by id and by their name then, without foreign keys, so nothing
+done later can stop an event being kept. Administrators page it newest first by id and export it as
+CSV, oldest first, in batches.
 
 ## Caching
 
@@ -347,7 +390,11 @@ findings ([`src/engine/checks`](../src/engine/checks)). Workbooks have three: no
 no formulas replaced by typed numbers, balance checks equal zero. Documents have two: no unfilled
 placeholders, section references are valid. They run in the server's process
 ([`workflow/checks.ts`](../src/server/workflow/checks.ts)) on every new head version; a check that
-throws counts as failed, and says so in its summary.
+throws counts as failed, and says so in its summary. A check that needs recalculated values on a
+file too costly to recalculate (D14) reports that it did not run (`not-run`), with the reason as its
+summary. Where a workspace requires checks to pass, a check that failed or did not run blocks the
+merge, and the blocker gives its reason; an owner who accepts a file that cannot be checked turns
+the requirement off for the workspace. Lists count both (`checks.failed`, `checks.notRun`).
 
 ## The web app
 

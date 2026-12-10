@@ -9,6 +9,9 @@ import { ConfirmDialog } from '../../src/web/components/ConfirmDialog';
 import { Modal } from '../../src/web/components/Modal';
 import { ErrorState } from '../../src/web/components/states';
 import { TabButton, TabList } from '../../src/web/components/ui';
+import { SessionProvider } from '../../src/web/session';
+import { fakeApi } from './fake-api';
+import bootstrap from './fixtures/bootstrap.json';
 
 type Tab = 'files' | 'requests' | 'activity';
 
@@ -118,11 +121,14 @@ describe('Modal', () => {
   });
 });
 
-/** Show an error as a page would, with a retry to count clicks on. */
+/** Show an error as a page of someone signed in would, with a retry to count clicks on. */
 const show = (error: ApiError, onRetry = vi.fn()): typeof onRetry => {
+  fakeApi({ '/bootstrap': bootstrap });
   render(
     <MemoryRouter>
-      <ErrorState error={error} onRetry={onRetry} />
+      <SessionProvider userId="ada" account={null}>
+        <ErrorState error={error} onRetry={onRetry} />
+      </SessionProvider>
     </MemoryRouter>,
   );
   return onRetry;

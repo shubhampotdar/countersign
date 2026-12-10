@@ -11,10 +11,14 @@ import type {
   InvitationCreated,
   InvitationLookup,
 } from '../../shared/api/invitations';
+import { invitationLink } from '../../shared/api/links';
+import type { WorkspaceRole } from '../../shared/api/members';
 import type { InvitationRow } from '../db/tables/invitations';
 import { HttpError } from '../errors';
 import { insertAccount } from './accounts';
+import { accountTarget, audit } from './audit';
 import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
+import { WORKSPACE_ACTIONS } from './policy';
 import { addressKey } from './rate-limit';
 import { hashSecret, newSecret } from './secrets';
 
@@ -62,12 +66,17 @@ export function createInvitation(
   });
   const row = core.db.invitations.get(id);
   if (!row) throw new Error(`Invitation ${id} was not stored`);
-  return { invitation: view(core, row), link: `${origin}/invite#${token}` };
+  return { invitation: view(core, row), link: invitationLink(origin, token) };
 }
 
 export function revokeInvitation(core: IdentityCore, id: number): void {
   if (!core.db.invitations.get(id)) throw new HttpError('not_found', 'Invitation not found');
   core.db.invitations.delete(id);
+}
+
+/** Whether `a` can do more than `b`: owner, editor, reviewer, viewer. */
+function outranks(a: WorkspaceRole, b: WorkspaceRole): boolean {
+  return WORKSPACE_ACTIONS.read.indexOf(a) < WORKSPACE_ACTIONS.read.indexOf(b);
 }
 
 /** The invitation a token names, if it can still be accepted; 404 otherwise. */
@@ -149,8 +158,23 @@ export async function acceptInvitation(
         { name: body.name ?? '', email: row.email, role: 'member' },
         passwordHash,
       );
-    core.db.members.put(row.workspaceId, userId, row.role);
+    // someone who joined another way since keeps the higher of the two roles
+    const before = core.db.members.roleOf(row.workspaceId, userId);
+    const role = before && outranks(before, row.role) ? before : row.role;
+    core.db.members.put(row.workspaceId, userId, role);
     core.db.invitations.delete(row.id);
+    if (!account)
+      audit(core.db, userId, client, {
+        action: 'account-created',
+        target: accountTarget(core.db, userId),
+        detail: { role: 'member', invitation: row.id },
+      });
+    audit(core.db, userId, client, {
+      action: 'invitation-accepted',
+      target: { type: 'invitation', id: row.id, label: row.email },
+      workspaceId: row.workspaceId,
+      detail: { role, invitedAs: row.role, invitedBy: row.invitedBy },
+    });
     return { userId, workspaceId: row.workspaceId, created: !account };
   });
 }

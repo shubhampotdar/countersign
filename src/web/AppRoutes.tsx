@@ -4,6 +4,7 @@
  */
 import { lazy, type ReactElement } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
+import { useCrumbs } from './crumbs';
 
 const HomePage = lazy(() => import('./pages/Home').then((m) => ({ default: m.HomePage })));
 const ComparePage = lazy(() =>
@@ -31,9 +32,13 @@ const MergePage = lazy(() =>
 const EvidencePage = lazy(() =>
   import('./pages/evidence/EvidencePage').then((m) => ({ default: m.EvidencePage })),
 );
+const InvitationPage = lazy(() =>
+  import('./pages/identity/InvitationPage').then((m) => ({ default: m.InvitationPage })),
+);
 const VersionPage = lazy(() => import('./pages/Version').then((m) => ({ default: m.VersionPage })));
 
 function NotFound(): ReactElement {
+  useCrumbs([{ label: 'Page not found' }]);
   return (
     <div className="page">
       <h1>Page not found</h1>
@@ -59,6 +64,7 @@ export function AppRoutes(): ReactElement {
       <Route path="/cr/:id/merge" element={<MergePage />} />
       <Route path="/cr/:id/evidence" element={<EvidencePage />} />
       <Route path="/v/:id" element={<VersionPage />} />
+      <Route path="/invite" element={<InvitationPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );

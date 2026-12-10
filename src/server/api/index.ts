@@ -3,7 +3,8 @@
  * route groups in this folder, and one error shape for every failure
  * (`ErrorBody` in src/shared/api/common.ts). Writes from other sites are
  * refused by each route once it knows how the request was authenticated
- * (D6, route.ts); the demo's routes exist only in the demo (D9).
+ * (D6, route.ts), and each route declares what it needs (D8, access.ts). The
+ * demo's routes exist only in the demo, and administration only outside it (D9).
  */
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { MulterError } from 'multer';
@@ -12,6 +13,7 @@ import { ERROR_STATUS, type ErrorBody } from '../../shared/api/common';
 import type { IdentityCore } from '../auth/core';
 import type { Gate } from '../auth/gate';
 import { demoRoutes } from '../demo/routes';
+import { adminRoutes } from './admin';
 import { engineRefusal, HttpError } from '../errors';
 import { errorFields, type Logger } from '../log';
 import type { Workflow } from '../workflow';
@@ -21,6 +23,7 @@ import { fileRoutes } from './files';
 import { identityRoutes } from './identity';
 import { instanceRoutes } from './instance';
 import { invitationRoutes } from './invitations';
+import { memberRoutes } from './members';
 import { mountRoutes, ResponseMismatch, type Route } from './route';
 import { sessionRoutes } from './sessions';
 import { tokenRoutes } from './tokens';
@@ -44,7 +47,7 @@ export interface ApiOptions {
   onRoute?: (endpoint: EndpointSpec) => void;
 }
 
-/** Every route of the API; the demo's only in the demo. */
+/** Every route of the API; the demo's only in the demo, administration only outside it. */
 export function apiRoutes(
   options: Pick<
     ApiOptions,
@@ -58,12 +61,15 @@ export function apiRoutes(
     ...sessionRoutes(identity),
     ...tokenRoutes(identity),
     ...invitationRoutes(identity),
+    ...memberRoutes(identity),
     ...workspaceRoutes(wf),
     ...fileRoutes(wf),
     ...draftRoutes(wf),
     ...versionRoutes(wf),
     ...changeRequestRoutes(wf, log),
-    ...(identity.settings.demo ? demoRoutes(wf, identity, options.examplesDir) : []),
+    ...(identity.settings.demo
+      ? demoRoutes(wf, identity, options.examplesDir)
+      : adminRoutes(identity)),
   ];
 }
 
@@ -114,11 +120,19 @@ function describeError(err: unknown, maxUploadBytes: number, exposeBugs: boolean
   };
 }
 
-export function apiRouter(options: ApiOptions): express.Router {
+/**
+ * The API's router. `routes` are every route of the API; a test may pass
+ * them with other handlers, to check what the route layer does before one runs.
+ */
+export function apiRouter(
+  options: ApiOptions,
+  routes: readonly Route[] = apiRoutes(options),
+): express.Router {
   const { log, maxUploadBytes, gate } = options;
   const router = express.Router();
-  mountRoutes(router, apiRoutes(options), {
+  mountRoutes(router, routes, {
     gate,
+    db: options.wf.db,
     maxUploadBytes,
     checkResponses: options.checkResponses,
     onRoute: options.onRoute,

@@ -4,8 +4,10 @@
  * every uploaded file goes through before it is stored.
  */
 import { engineFor, type FileKind, kindFromName } from '../../engine';
-import { HttpError, unreadableFile } from '../errors';
+import type { WorkspaceRole } from '../../shared/api/members';
 import type { WorkspaceSettingsBody } from '../../shared/api/workspaces';
+import { WORKSPACE_ACTIONS } from '../auth/policy';
+import { HttpError, unreadableFile } from '../errors';
 import type { FileRow } from '../db/tables/files';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import type { WorkflowCore } from './core';
@@ -44,11 +46,18 @@ export function createWorkspace(
   core: WorkflowCore,
   name: string,
   description: string,
-  opts: { requiredApprovals?: number; requireChecks?: boolean; owner?: string } = {},
+  opts: {
+    requiredApprovals?: number;
+    requireChecks?: boolean;
+    owner?: string;
+    /** more members and their roles (the seed's sample people) */
+    members?: Readonly<Record<string, WorkspaceRole>>;
+  } = {},
 ): WorkspaceRow {
   const { db, records } = core;
   const id = db.tx(() => {
     if (opts.owner) records.user(opts.owner);
+    for (const userId of Object.keys(opts.members ?? {})) records.user(userId);
     const created = db.workspaces.insert({
       name,
       description,
@@ -57,9 +66,31 @@ export function createWorkspace(
     });
     // the person who creates a workspace owns it (D8)
     if (opts.owner) db.members.put(created, opts.owner, 'owner');
+    for (const [userId, role] of Object.entries(opts.members ?? {}))
+      db.members.put(created, userId, role);
     return created;
   });
   return records.workspace(id);
+}
+
+/**
+ * Refuse a person who cannot review in this workspace (D8) as a reviewer or
+ * the impact approver: a member whose role allows reviewing.
+ */
+export function mustReview(
+  core: WorkflowCore,
+  workspaceId: number,
+  userId: string,
+  field: string,
+): void {
+  const user = core.records.user(userId);
+  const role = core.db.members.roleOf(workspaceId, userId);
+  if (!role || !WORKSPACE_ACTIONS.review.includes(role))
+    throw new HttpError(
+      'invalid_request',
+      `${user.name} cannot review in this workspace: only its owners, editors and reviewers can.`,
+      { fields: [{ path: field, message: 'cannot review in this workspace' }] },
+    );
 }
 
 /**
@@ -73,7 +104,7 @@ export function updateWorkspaceSettings(
 ): WorkspaceRow {
   const { db, records } = core;
   const current = records.workspace(id);
-  if (settings.impactApprover) records.user(settings.impactApprover);
+  if (settings.impactApprover) mustReview(core, id, settings.impactApprover, 'impactApprover');
   db.workspaces.setRules(id, {
     requiredApprovals: settings.requiredApprovals ?? current.requiredApprovals,
     requireChecks: settings.requireChecks ?? current.requireChecks,
@@ -84,6 +115,7 @@ export function updateWorkspaceSettings(
       settings.impactApprover === undefined
         ? current.impactApprover
         : settings.impactApprover || null,
+    onlyOwnersMerge: settings.onlyOwnersMerge ?? current.onlyOwnersMerge,
   });
   return records.workspace(id);
 }

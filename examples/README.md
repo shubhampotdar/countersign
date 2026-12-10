@@ -16,5 +16,6 @@ Workbooks and documents to upload or compare in the demo. The tour in
 | `Bayview Portfolio Model - IC refresh.xlsx` | The same model after four rounds of changes                                          |
 
 The stamps point at versions in the seeded database, and they match any freshly seeded one because
-the seed writes the same bytes every time. `npm run reset -- --write-examples` writes these files
-again; that is only needed after the seed changes.
+the seed writes the same bytes every time. A test fails when they no longer match what the seed
+writes, and `npm run examples` writes them again, from a demo seeded in a temporary folder, without
+touching `data/`.

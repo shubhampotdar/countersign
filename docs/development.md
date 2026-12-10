@@ -115,11 +115,14 @@ page. The server lists and serves them from this folder.
 Most of them carry a version stamp: the id and SHA-256 of the stored version they were downloaded
 from. They match a freshly seeded database because the seed writes the same bytes on every run. It
 runs on the story's clock rather than the wall clock ([`scripts/lib/story-clock.ts`](../scripts/lib/story-clock.ts)),
-so the dates that the libraries write inside each file do not change. The seed does not write
-`examples/` unless asked; after changing the seed, write them again with:
+so the dates that the libraries write inside each file do not change. A test
+([`tests/server/examples.test.ts`](../tests/server/examples.test.ts)) fails, naming the file, when
+any of them differs from what the seed writes now: after a change to the seed or to how the engine
+writes files, write them again with this. It seeds the demo in a temporary folder and leaves
+`data/` alone:
 
 ```bash
-npm run reset -- --write-examples
+npm run examples
 ```
 
 ## Scripts
@@ -130,6 +133,7 @@ npm run reset -- --write-examples
 | `npm start`                | Build the web app and run a real instance (`countersign serve`)   |
 | `npm run seed -- --real`   | Seed the demo's story as a real instance, with accounts           |
 | `npm run reset`            | Delete `data/` and seed the demo again                            |
+| `npm run examples`         | Write `examples/` again, from a demo seeded in a temporary folder |
 | `npm run dev`              | API with reload on port 4300, Vite with hot reload on port 5173   |
 | `npm run server`           | The server alone, with the settings in `COUNTERSIGN_*` variables  |
 | `npm run countersign -- …` | Operator commands: `serve`, `migrate`, `user` (see below)         |
@@ -159,6 +163,9 @@ The operator commands read the same settings as the server:
 | `countersign user reset-password <email>`           | End their sessions and API tokens, and print a link to choose a new password (24 hours, once) |
 | `countersign user sign-out <email>`                 | End their sessions and API tokens, without a reset                                            |
 | `countersign user set-role <email> <admin\|member>` | Make someone an administrator, or not; never the last administrator a member                  |
+
+What the user commands change is recorded in the audit log like an administrator's changes in the
+app, with no person and no address, since they run on the server itself.
 
 The server reads its settings from `COUNTERSIGN_` variables, listed with their defaults in
 [configuration](configuration.md) and `.env.example`; the port also falls back to `PORT`. The console tools in [`scripts/dev/`](../scripts/dev)

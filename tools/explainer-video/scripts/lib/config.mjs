@@ -26,7 +26,8 @@ export const APP_DIR = path.resolve(VIDEO, env.APP_DIR ?? '../..');
  */
 const APP_DEFAULT_PORT = 4300;
 export const PORT = Number(env.VIDEO_PORT ?? 4320);
-export const BASE = `http://localhost:${PORT}`;
+/** The server listens on 127.0.0.1; pages, API calls and the cookie all use that one address. */
+export const BASE = `http://127.0.0.1:${PORT}`;
 if (PORT === APP_DEFAULT_PORT) {
   throw new Error(`VIDEO_PORT must not be ${APP_DEFAULT_PORT}, the app's own default port.`);
 }

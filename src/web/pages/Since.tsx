@@ -12,7 +12,7 @@ import { ComparisonView } from '../components/ComparisonView';
 import { ImpactPanel } from '../components/Impact';
 import { KindChips } from '../components/Kinds';
 import { Person, Time } from '../components/ui';
-import { PageState } from '../components/states';
+import { PageState, ReloadFailed } from '../components/states';
 import type { Place } from '../components/xlsx-diff/items';
 import { useCrumbs } from '../crumbs';
 import { plural } from '../format';
@@ -49,8 +49,7 @@ export function SincePage(): ReactElement {
         ]
       : null,
   );
-  if (error || !data || !file)
-    return <PageState error={error} onRetry={reload} label="Comparing…" />;
+  if (!data || !file) return <PageState error={error} onRetry={reload} label="Comparing…" />;
   const { from, impact } = data;
   const pickDriver = (driver: DriverRef): void => {
     if (!driver.focus) return;
@@ -62,6 +61,7 @@ export function SincePage(): ReactElement {
   };
   return (
     <div className="page wide">
+      <ReloadFailed error={error} onRetry={reload} />
       <div className="ph" style={{ marginBottom: 12 }}>
         <div className="grow">
           <h1 data-testid="since-title">

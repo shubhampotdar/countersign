@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { KindKey } from '../kinds';
 import { Id, IdParam, UserId } from './common';
 import { endpoint } from './endpoint';
+import { WorkspaceAccess, WorkspaceRole } from './members';
 import { FileKind } from './engine';
 import {
   ActivityEvent,
@@ -24,6 +25,8 @@ import { DocxComparison, XlsxComparison } from './versions';
 export const WorkspaceSummary = WorkspaceRecord.extend({
   files: z.number().int().min(0),
   openRequests: z.number().int().min(0),
+  /** your role in it */
+  role: WorkspaceRole,
 });
 export type WorkspaceSummary = z.infer<typeof WorkspaceSummary>;
 
@@ -42,6 +45,7 @@ export type KindExample = z.infer<typeof KindExample>;
 export const Bootstrap = z.object({
   app: z.string(),
   users: z.array(User),
+  /** the workspaces you are a member of */
   workspaces: z.array(WorkspaceSummary),
   /** where files are kept, in words; to be replaced by the instance information */
   storage: z.string(),
@@ -78,13 +82,20 @@ export const ChangeRequestSummary = ChangeRequestRecord.extend({
   /** nothing blocks the merge (the impact rule is not checked in lists) */
   ready: z.boolean(),
   comments: z.number().int().min(0),
-  checks: z.object({ total: z.number().int().min(0), failed: z.number().int().min(0) }),
+  checks: z.object({
+    total: z.number().int().min(0),
+    failed: z.number().int().min(0),
+    /** checks that could not run on this file (D14) */
+    notRun: z.number().int().min(0),
+  }),
   reviewers: z.array(UserId),
   diff: DiffSummary,
 });
 export type ChangeRequestSummary = z.infer<typeof ChangeRequestSummary>;
 
 export const WorkspacePageData = z.object({
+  /** your role here and what it allows (members.ts) */
+  access: WorkspaceAccess,
   workspace: WorkspaceRecord,
   files: z.array(WorkspaceFile),
   /** newest first */
@@ -111,6 +122,8 @@ export const WorkspaceSettingsBody = z.strictObject({
   /** a move of more than this many basis points in a percentage key output needs `impactApprover`; null or 0 turns the rule off */
   impactBps: z.number().int().min(0).max(1_000_000).nullable().optional(),
   impactApprover: UserId.nullable().optional(),
+  /** only owners may merge, not editors */
+  onlyOwnersMerge: z.boolean().optional(),
 });
 export type WorkspaceSettingsBody = z.infer<typeof WorkspaceSettingsBody>;
 

@@ -6,6 +6,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { ApiError } from '../api/client';
+import { useHasSession } from '../session';
 
 export function Loading({ label = 'Loading…' }: { label?: string }): ReactElement {
   return (
@@ -24,6 +25,7 @@ export function Empty({ children, small }: { children: ReactNode; small?: boolea
 export function ErrorState({
   error,
   onRetry,
+  starting = false,
 }: {
   error: ApiError | string;
   /**
@@ -31,12 +33,22 @@ export function ErrorState({
    * session had ended (and the person has signed in again over the page)
    */
   onRetry?: () => void;
+  /**
+   * the app itself could not start: trying again is the only way forward, whatever the failure
+   * (a server mid-deploy can answer anything), and there is nowhere else to go
+   */
+  starting?: boolean;
 }): ReactElement {
   const message = typeof error === 'string' ? error : error.message;
   const retryable =
-    error instanceof ApiError &&
-    (error.reason === 'network' || error.reason === 'unreadable' || error.reason === 'signed-out');
-  const missing = error instanceof ApiError && error.status === 404;
+    starting ||
+    (error instanceof ApiError &&
+      (error.reason === 'network' ||
+        error.reason === 'unreadable' ||
+        error.reason === 'signed-out'));
+  // someone signed out has no workspaces to go to
+  const hasSession = useHasSession();
+  const missing = hasSession && !starting && error instanceof ApiError && error.status === 404;
   const requestId = error instanceof ApiError ? error.requestId : null;
   return (
     <div className="banner bad" role="alert">
@@ -62,6 +74,20 @@ export function ErrorState({
       ) : null}
     </div>
   );
+}
+
+/**
+ * A reload that failed while the page still shows what it loaded before: said above the page,
+ * which stays, so nothing the person was reading or typing disappears.
+ */
+export function ReloadFailed({
+  error,
+  onRetry,
+}: {
+  error: ApiError | null;
+  onRetry: () => void;
+}): ReactElement | null {
+  return error ? <ErrorState error={error} onRetry={onRetry} /> : null;
 }
 
 /** A whole page that is still loading or failed to: the page frame with one of the states above. */

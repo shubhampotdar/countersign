@@ -1,7 +1,7 @@
 /**
  * Finds the seeded change requests the video uses, and adds the one example the seed does not have, in the
  * private copy of the app only (VIDEO_PORT, work/data), through the app's own API (the call its document editor
- * makes). The people are the demo's fictional users; the API takes the acting user from the x-user-id header.
+ * makes). The people are the demo's fictional users; each call carries a demo session as that person.
  *
  *  - Lease change request "Landlord comments" on the Harbor Way lease, by Marcus Chen: words deleted and inserted
  *    in one paragraph, words inserted in another, a new paragraph and a removed paragraph. Reviewer: David Okafor.
@@ -13,11 +13,12 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASE, WORK } from './lib/config.mjs';
+import { cookieFor } from './lib/demo.mjs';
 
 async function call(p, user, init = {}) {
   const r = await fetch(`${BASE}/api${p}`, {
     ...init,
-    headers: { 'x-user-id': user, ...(init.headers ?? {}) },
+    headers: { cookie: await cookieFor(user), ...(init.headers ?? {}) },
   });
   if (!r.ok) throw new Error(`${init.method ?? 'GET'} ${p}: ${r.status} ${await r.text()}`);
   return r.json();

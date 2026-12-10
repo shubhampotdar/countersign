@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { IdParam, Ok, UserId } from './common';
 import { endpoint } from './endpoint';
+import { WorkspaceAccess } from './members';
 import { CellAddress, DiffCounts, ParagraphIndex, RowNumber, SheetName } from './engine';
 import {
   ChangeRequestRecord,
@@ -24,6 +25,8 @@ const MAX_CELL_INPUT = 32_767;
 const MAX_PARAGRAPH = 100_000;
 
 export const DraftPageData = z.object({
+  /** your role here and what it allows (members.ts) */
+  access: WorkspaceAccess,
   draft: DraftRecord,
   file: FileRecord,
   workspace: WorkspaceRecord,

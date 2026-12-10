@@ -5,6 +5,7 @@ import type { ChangeRequestPageData, ImpactRule } from '../../../../shared/api/c
 import { T } from '../../../../shared/glossary';
 import { Person } from '../../../components/ui';
 import { approvalCount, plural } from '../../../format';
+import { tallyChecks } from '../check-status';
 
 /** One condition of the merge box: a coloured icon, a headline and a line of detail. */
 export function Condition({
@@ -61,15 +62,37 @@ export function ReviewCondition({ data }: { data: ChangeRequestPageData }): Reac
   );
 }
 
+const CHECKS_RULE = 'Checks must pass before merging (workspace rule).';
+
+/** Only checks that all passed (or gave no verdict) let the merge through; anything else says why. */
 export function ChecksCondition({ data }: { data: ChangeRequestPageData }): ReactElement {
-  const failing = data.checks.filter((c) => c.status === 'failed').length;
-  const checksOk = data.checks.length > 0 && failing === 0;
+  const tally = tallyChecks(data.checks);
+  const checksOk = data.checks.length > 0 && tally.allPassing;
+  let title: string;
+  let detail: ReactNode = CHECKS_RULE;
+  if (checksOk) title = 'All checks passed';
+  else if (tally.failed > 0) title = `${plural(tally.failed, 'check')} failing`;
+  else if (tally.unsettled.length > 0) {
+    // a check that did not run has not passed: its own reason is what to act on
+    title = `${plural(tally.unsettled.length, 'check')} did not run`;
+    detail = (
+      <>
+        {tally.unsettled.map((check) => (
+          <div key={check.id}>
+            {check.name}: {check.summary}
+          </div>
+        ))}
+        {CHECKS_RULE}
+      </>
+    );
+  } else if (tally.running > 0) title = 'Checks are running';
+  else title = 'No checks have run';
   return (
     <Condition
       tone={checksOk ? 'ok' : 'bad'}
       icon={checksOk ? <Check size={16} /> : <XCircle size={16} />}
-      title={<b>{checksOk ? 'All checks passed' : `${plural(failing, 'check')} failing`}</b>}
-      detail="Checks must pass before merging (workspace rule)."
+      title={<b>{title}</b>}
+      detail={detail}
     />
   );
 }

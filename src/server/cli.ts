@@ -23,9 +23,10 @@ import type { z } from 'zod';
 import { Email, PersonName } from '../shared/api/common';
 import { fieldIssues } from '../shared/api/issues';
 import { InstanceRole } from '../shared/api/identity';
-import { createAccount, createPasswordReset, endAccess, setInstanceRole } from './auth/accounts';
+import { createUser, endUserAccess, resetPasswordLink, setUserRole } from './auth/admin';
+import { COMMAND_LINE } from './auth/audit';
 import type { IdentityCore } from './auth/core';
-import type { Config } from './config';
+import { appOrigin, type Config } from './config';
 import { Db } from './db';
 import { HttpError } from './errors';
 import {
@@ -58,11 +59,6 @@ const terminal: Output = {
   out: (line) => process.stdout.write(`${line}\n`),
   err: (line) => process.stderr.write(`${line}\n`),
 };
-
-/** Where links point: COUNTERSIGN_BASE_URL, or this machine on the configured port. */
-function origin(config: Config): string {
-  return config.baseUrl ?? `http://localhost:${config.port}`;
-}
 
 const CANNOT_OPEN = 'The data cannot be opened:';
 
@@ -201,11 +197,16 @@ async function runUser(argv: string[], io: Output): Promise<number> {
       const name = argument(PersonName, 'name', args[1]);
       return withIdentity(io, async (identity, config) => {
         const role = parsed.values.admin ? 'admin' : 'member';
-        const id = await createAccount(identity, { name, email, role, password: null });
+        const { link } = await createUser(
+          identity,
+          COMMAND_LINE,
+          { name, email, role },
+          appOrigin(config),
+        );
         io.out(
           `Created ${role} ${email}. Send them this link to choose a password (it works once, for 24 hours):`,
         );
-        io.out(createPasswordReset(identity, id, origin(config)));
+        io.out(link);
         return OK;
       });
     }
@@ -216,11 +217,11 @@ async function runUser(argv: string[], io: Output): Promise<number> {
         const account = findAccount(identity, email);
         // whoever knows the old password, or holds a token made with it, is out now, not when
         // the link is used
-        const access = endAccess(identity, account.id);
+        const reset = resetPasswordLink(identity, COMMAND_LINE, account.id, appOrigin(config));
         io.out(
-          `${ended(account.email, access)} A link for them to choose a new password (it works once, for 24 hours):`,
+          `${ended(account.email, reset.ended)} A link for them to choose a new password (it works once, for 24 hours):`,
         );
-        io.out(createPasswordReset(identity, account.id, origin(config)));
+        io.out(reset.link);
         return OK;
       });
     }
@@ -229,7 +230,7 @@ async function runUser(argv: string[], io: Output): Promise<number> {
       const email = argument(Email, 'address', args[0]);
       return withIdentity(io, (identity) => {
         const account = findAccount(identity, email);
-        io.out(ended(account.email, endAccess(identity, account.id)));
+        io.out(ended(account.email, endUserAccess(identity, COMMAND_LINE, account.id)));
         return OK;
       });
     }
@@ -239,7 +240,7 @@ async function runUser(argv: string[], io: Output): Promise<number> {
       const role = argument(InstanceRole, 'role', args[1]);
       return withIdentity(io, (identity) => {
         const account = findAccount(identity, email);
-        setInstanceRole(identity, account.id, role);
+        setUserRole(identity, COMMAND_LINE, account.id, role);
         io.out(`${account.email} is now ${role === 'admin' ? 'an administrator' : 'a member'}.`);
         return OK;
       });

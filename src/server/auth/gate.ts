@@ -49,7 +49,12 @@ export class Gate {
   }
 
   client(req: Request): Client {
-    return { address: req.ip ?? '', device: describeDevice(req.get('user-agent')) };
+    const requestId: unknown = req.res?.locals.requestId;
+    return {
+      address: req.ip ?? '',
+      device: describeDevice(req.get('user-agent')),
+      ...(typeof requestId === 'string' ? { requestId } : {}),
+    };
   }
 
   /**

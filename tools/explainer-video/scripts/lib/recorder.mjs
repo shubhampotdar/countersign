@@ -11,6 +11,7 @@
  *   at    when the step happens: fraction of its narration line (above 1 = into the pause after it)
  */
 import path from 'node:path';
+import { actInPage } from './demo.mjs';
 
 /** The browser window the app is recorded in, and its pixel density (screenshots are 2x for zooming). */
 export const VIEWPORT = { width: 1440, height: 810 };
@@ -182,11 +183,11 @@ export function createRecorder(page, { outDir, base }) {
     });
   }
 
-  /** Open a page of the app, as `user` if given (the demo has no passwords; it keeps the user locally). */
+  /** Open a page of the app, as `user` if given (the demo has no passwords: a demo session as them). */
   async function go(p, user) {
     if (user) {
       await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
-      await page.evaluate((u) => localStorage.setItem('countersign.user', u), user);
+      await actInPage(page, user);
     }
     await page.goto(`${base}${p}`, { waitUntil: 'networkidle0' });
     await settle(500);

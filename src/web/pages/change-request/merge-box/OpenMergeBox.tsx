@@ -5,7 +5,7 @@ import { AlertTriangle, Check, GitMerge } from 'lucide-react';
 import type { ChangeRequestPageData } from '../../../../shared/api/change-requests';
 import type { VersionView } from '../../../../shared/api/records';
 import { T } from '../../../../shared/glossary';
-import { request, type ApiError } from '../../../api/client';
+import { LONG_TIME_LIMIT_MS, request, type ApiError } from '../../../api/client';
 import { useAction } from '../../../api/hooks';
 import { InteractionNotice } from '../../../components/Interactions';
 import { useToast } from '../../../toast';
@@ -45,6 +45,8 @@ export function OpenMergeBox({
       async () => {
         const version = await request<VersionView>(`/change-requests/${cr.id}/merge`, {
           body: { resolutions: {} },
+          // a merge rebuilds a workbook, which can take a while on a large one
+          timeLimitMs: LONG_TIME_LIMIT_MS,
         });
         toast('ok', `Merged into ${T.main} as version ${version.number}`);
         reload();
@@ -58,7 +60,7 @@ export function OpenMergeBox({
     );
   const close = (): Promise<boolean> =>
     closing.run(async () => {
-      await request(`/change-requests/${cr.id}/close`, { body: {} });
+      await request(`/change-requests/${cr.id}/close`, { method: 'POST' });
       reload();
     });
   return (

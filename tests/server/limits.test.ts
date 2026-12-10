@@ -141,7 +141,7 @@ describe('password-reset links', () => {
       browser.call('POST', '/auth/password-reset', { json: { email: 'owner@example.com' } });
     for (let i = 0; i < 20; i++) expect((await ask()).status).toBe(409);
     expect((await ask()).status).toBe(429);
-    const token = createPasswordReset(services.identity, id, server.origin).split('#')[1];
+    const token = createPasswordReset(services.identity, id, server.origin).link.split('#')[1];
     const used = await browser.call('POST', '/auth/password-reset/complete', {
       json: { token, password: 'a chosen password' },
     });

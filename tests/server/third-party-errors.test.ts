@@ -52,7 +52,7 @@ describe('a check that crashes', () => {
       ['ana', 'Ana', 'Analyst'],
       ['vp', 'Vera', 'VP'],
     ]);
-    const ws = wf.createWorkspace('Deals', '');
+    const ws = wf.createWorkspace('Deals', '', { members: { ana: 'owner', vp: 'owner' } });
     const bytes = readFileSync('examples/Harbor Way Model - as sent.xlsx');
     const file = await wf.addFile(ws.id, 'Model.xlsx', bytes, 'ana');
     const draft = wf.startDraft(file.id, 'Edit', 'ana');

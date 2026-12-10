@@ -9,8 +9,8 @@ it. To report a vulnerability, see [SECURITY.md](../SECURITY.md). How each part 
 - There is no open sign-up. Setup, which makes the first administrator, is open only while the
   instance has no administrator: from a fresh installation until setup or
   `countersign user create --admin` makes one. After that, accounts come from invitations or from
-  an operator with `countersign user create`. `countersign user set-role` refuses to make the last
-  administrator a member.
+  an operator with `countersign user create` or an administrator in the app. Neither
+  `countersign user set-role` nor an administrator can make the last administrator a member.
 - Passwords are at least 10 characters, with no rules about which characters. They are hashed with
   scrypt (N = 2^17, r = 8, p = 1) and a random salt; the parameters are stored with each hash, and
   a hash made with weaker ones is replaced at the next sign-in.
@@ -22,8 +22,9 @@ it. To report a vulnerability, see [SECURITY.md](../SECURITY.md). How each part 
   and can see and revoke on the same page.
 - Setting a password from a reset link ends every session and every API token of that person, in
   the same transaction: whoever needed the link may be taking back an account someone else was
-  using. `countersign user reset-password` ends them at once, before it prints the link, and
-  `countersign user sign-out <email>` ends them without a reset.
+  using. `countersign user reset-password`, and an administrator making a reset link, end them at
+  once, before the link exists; `countersign user sign-out <email>`, and an administrator's "end
+  access", end them without a reset.
 - A reset link and an invitation link each work once, even when used twice at the same moment.
 
 ## Sessions
@@ -55,6 +56,50 @@ it. To report a vulnerability, see [SECURITY.md](../SECURITY.md). How each part 
   ignored, so a proxy in front that uses HTTP Basic authentication must not pass its
   `Authorization` header on.
 - A token can be given an expiry, shows when it was last used, and can be revoked at any time.
+
+## Who may do what
+
+- An instance has administrators and members. Administrators manage people, the instance's settings
+  and the audit log. Being one does not let them into a workspace: they must make themselves an
+  owner of it, which is recorded in the audit log.
+- In a workspace, people are owners, editors, reviewers or viewers. Everyone in it can read its
+  files, versions, diffs, change requests and evidence packs. Reviewers and up comment and review.
+  Editors and up upload files, start drafts, and open, close and reopen their own change requests.
+  Editors and owners merge, or owners alone when the workspace says so. Only owners act on other
+  people's drafts and change requests, lock and tag versions, choose key outputs, and manage
+  settings, rules, members and invitations. A workspace always keeps one owner.
+- Someone who is not a member gets the same 404, word for word, as for something that does not
+  exist, so nobody can find out which workspaces, files or change requests there are. A member
+  whose role does not allow something gets 403 and the reason. The home page lists only your
+  workspaces, and only the people you share one with.
+- Anyone signed in can create a workspace, and owns it, unless an administrator has set the
+  instance so only administrators can.
+- All of this is one table and one function,
+  [`src/server/auth/policy.ts`](../src/server/auth/policy.ts). Every route declares the action it
+  performs and the thing its path names; the check runs before the request's body is read. A test
+  walks every route and fails on one without a permission, or one that looks up the wrong kind of
+  thing. Another calls every route in a workspace as each role, an outsider and an administrator.
+- An API token has its owner's role, no more. Reviewers named on a change request, and a
+  workspace's impact approver, must be members who can review. Nobody can approve their own change
+  request.
+
+## The audit log
+
+- The audit log records security-relevant actions, apart from the activity people see on a file:
+  - setup, sign-in and failed sign-in (with the address tried);
+  - accounts made, instance roles, passwords changed and reset, reset links, and access ended;
+  - API tokens made and revoked;
+  - invitations made, withdrawn and accepted;
+  - workspaces created, their settings and rules, member roles and removals, and an administrator
+    making themselves an owner;
+  - merges, locked versions, instance settings, and each export of the log itself.
+- Each event says who, what, the target (named as it was then), when, the client's address and the
+  request's id, which is also in the server log. The command line on the server is recorded with no
+  person and no address.
+- It is append-only: the database refuses to change or delete an event, and its ids are never
+  given twice.
+- Administrators can read it, filter it by action, person, workspace and time, and export it as
+  CSV. Text that a spreadsheet would run as a formula is prefixed with an apostrophe.
 
 ## Limits on requests
 
@@ -139,8 +184,9 @@ turned on for real data:
   `npm run demo` and `npm run dev` turn it on, each on a data folder the demo's seed made, and so
   does the hosted demo's entry point; `npm start` and `countersign serve` never do.
 
-In demo mode, setup, password sign-in, password changes and resets, invitations, API tokens and
-session lists are turned off.
+In demo mode, setup, password sign-in, password changes and resets, invitations, changes to
+members, API tokens, session lists and instance administration are turned off. The sample people
+have roles, so the demo shows what each may do.
 
 ## What the operator must do
 

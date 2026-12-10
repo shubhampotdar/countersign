@@ -14,24 +14,45 @@ import {
 } from '../auth/invitations';
 import { pageOf } from './paging';
 import { OK, type Route, route } from './route';
+import { invitationAt, inWorkspace, PUBLIC, workspaceAt } from './access';
 
 export function invitationRoutes(core: IdentityCore): Route[] {
   return [
-    route(api.listInvitations, (ctx) => pageOf(listInvitations(core, ctx.params.id), ctx.query)),
-
-    route(api.createInvitation, (ctx) =>
-      createInvitation(core, ctx.actor(), ctx.params.id, ctx.body, ctx.origin),
+    route(api.listInvitations, inWorkspace('administer', workspaceAt()), (ctx) =>
+      pageOf(listInvitations(core, ctx.params.id), ctx.query),
     ),
 
-    route(api.revokeInvitation, (ctx) => {
+    route(api.createInvitation, inWorkspace('administer', workspaceAt()), (ctx) => {
+      const created = createInvitation(core, ctx.actor(), ctx.params.id, ctx.body, ctx.origin);
+      const { invitation } = created;
+      ctx.audit({
+        action: 'invitation-created',
+        target: { type: 'invitation', id: invitation.id, label: invitation.email },
+        workspaceId: invitation.workspaceId,
+        detail: { role: invitation.role, expiresAt: invitation.expiresAt },
+      });
+      return created;
+    }),
+
+    route(api.revokeInvitation, inWorkspace('administer', invitationAt()), (ctx) => {
       notInDemo(core, 'Invitations');
+      const [{ workspace }] = ctx.found;
+      const row = core.db.invitations.get(ctx.params.id);
       revokeInvitation(core, ctx.params.id);
+      ctx.audit({
+        action: 'invitation-revoked',
+        target: { type: 'invitation', id: ctx.params.id, label: row?.email ?? '' },
+        workspaceId: workspace.id,
+        detail: { role: row?.role ?? null },
+      });
       return OK;
     }),
 
-    route(api.lookUpInvitation, (ctx) => lookUpInvitation(core, ctx.body.token, ctx.client)),
+    route(api.lookUpInvitation, PUBLIC, (ctx) =>
+      lookUpInvitation(core, ctx.body.token, ctx.client),
+    ),
 
-    route(api.acceptInvitation, async (ctx) => {
+    route(api.acceptInvitation, PUBLIC, async (ctx) => {
       // only a person in the browser accepts: a token never changes who has access (D7)
       const signedIn = ctx.auth?.via === 'session' ? ctx.auth.user.id : null;
       const accepted = await acceptInvitation(core, ctx.body, signedIn, ctx.client);

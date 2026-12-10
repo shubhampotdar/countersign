@@ -9,7 +9,8 @@
  *   E2E_PORT=4311 npm run e2e     (a second run beside the first; its own folders)
  *
  * The flows run in this order against one server, each continuing from the
- * state the previous ones left (scripts/e2e/flows/).
+ * state the previous ones left (scripts/e2e/flows/). The last, identity, starts
+ * a second server on the next port with no demo and an empty data folder.
  */
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -18,10 +19,12 @@ import { compareTwoFiles } from './e2e/flows/compare';
 import { conflicts } from './e2e/flows/conflicts';
 import { documents } from './e2e/flows/documents';
 import { editorAndChecks } from './e2e/flows/editor-and-checks';
+import { identity } from './e2e/flows/identity';
 import { kindsOfChange } from './e2e/flows/kinds-of-change';
 import { outputDrivers } from './e2e/flows/output-drivers';
 import { outputsAndHistory } from './e2e/flows/outputs-and-history';
 import { returnedCopies } from './e2e/flows/returned-copies';
+import { sessionOf } from './e2e/api';
 import { structuralMerge } from './e2e/flows/structural-merge';
 import {
   RESULTS_FILE,
@@ -47,13 +50,15 @@ const FLOWS = [
   editorAndChecks,
   kindsOfChange,
   outputDrivers,
+  identity,
 ];
 
 async function main(): Promise<void> {
   const chrome = chromePath();
   prepare();
   await startServer();
-  const { browser, page } = await openBrowser(chrome);
+  // the browser starts as Marcus, the analyst; flows switch person from the top bar
+  const { browser, page } = await openBrowser(chrome, await sessionOf('marcus'));
   const ui = new Ui(page);
   for (const flow of FLOWS) await flow(ui);
   await browser.close();

@@ -1,6 +1,6 @@
 /**
- * Catches a page that fails while rendering, so the top bar stays usable and the person can go
- * elsewhere. Going elsewhere (a new `resetKey`) clears the failure.
+ * Catches a part of the app that fails while rendering, so the rest stays usable and the person
+ * can go elsewhere. Going elsewhere (a new `resetKey`) clears the failure.
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { ErrorState } from './states';
@@ -9,6 +9,8 @@ interface Props {
   /** the page being shown; when it changes, a failure is forgotten */
   resetKey: string;
   children: ReactNode;
+  /** shown instead of the failed part; by default, a page saying it could not be shown */
+  fallback?: ReactNode;
 }
 
 interface State {
@@ -37,6 +39,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   override render(): ReactNode {
     if (this.state.failedOn === null) return this.props.children;
+    if (this.props.fallback !== undefined) return this.props.fallback;
     return (
       <div className="page">
         <ErrorState error="This page could not be shown. Reload to try again; if it keeps happening, the details are in the browser console." />

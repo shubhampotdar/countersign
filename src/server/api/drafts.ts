@@ -7,11 +7,12 @@ import type { Impact } from '../../shared/api/records';
 import type { Workflow } from '../workflow';
 import { OK, type Route, route } from './route';
 import { usersById, versionView } from './views';
+import { accessTo, draftAt, inWorkspace } from './access';
 
 export function draftRoutes(wf: Workflow): Route[] {
   const { db } = wf;
   return [
-    route(api.getDraft, async ({ params }) => {
+    route(api.getDraft, inWorkspace('read', draftAt()), async ({ params, who, found }) => {
       const draft = wf.draft(params.id);
       const file = wf.file(draft.fileId);
       const { summary, counts } = await wf.diffSummary(draft.baseVersionId, draft.headVersionId);
@@ -33,6 +34,7 @@ export function draftRoutes(wf: Workflow): Route[] {
         };
       }
       return {
+        access: accessTo(who(), found[0]),
         impact,
         draft,
         file,
@@ -49,33 +51,42 @@ export function draftRoutes(wf: Workflow): Route[] {
       };
     }),
 
-    route(api.uploadDraftVersion, async ({ params, body, files: { file }, actor }) =>
-      versionView(
-        await wf.addDraftVersion(
-          params.id,
-          file.buffer,
-          body.message,
-          actor(),
-          'upload',
-          file.name,
+    route(
+      api.uploadDraftVersion,
+      inWorkspace('contribute', draftAt()),
+      async ({ params, body, files: { file }, actor }) =>
+        versionView(
+          await wf.addDraftVersion(
+            params.id,
+            file.buffer,
+            body.message,
+            actor(),
+            'upload',
+            file.name,
+          ),
         ),
-      ),
     ),
 
-    route(api.editWorkbookDraft, async ({ params, body, actor }) =>
-      versionView(await wf.editDraft(params.id, body.edits, body.message, actor())),
+    route(
+      api.editWorkbookDraft,
+      inWorkspace('contribute', draftAt()),
+      async ({ params, body, actor }) =>
+        versionView(await wf.editDraft(params.id, body.edits, body.message, actor())),
     ),
 
-    route(api.editDocumentDraft, async ({ params, body, actor }) =>
-      versionView(await wf.editDocDraft(params.id, body.blocks, body.message, actor())),
+    route(
+      api.editDocumentDraft,
+      inWorkspace('contribute', draftAt()),
+      async ({ params, body, actor }) =>
+        versionView(await wf.editDocDraft(params.id, body.blocks, body.message, actor())),
     ),
 
-    route(api.closeDraft, ({ params, actor }) => {
+    route(api.closeDraft, inWorkspace('contribute', draftAt()), ({ params, actor }) => {
       wf.closeDraft(params.id, actor());
       return OK;
     }),
 
-    route(api.openChangeRequest, ({ params, body, actor }) =>
+    route(api.openChangeRequest, inWorkspace('contribute', draftAt()), ({ params, body, actor }) =>
       wf.openChangeRequest(params.id, body.title, body.description, body.reviewers, actor()),
     ),
   ];

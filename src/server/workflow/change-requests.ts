@@ -9,6 +9,7 @@ import type { CommentRow } from '../db/tables/comments';
 import type { ReviewState } from '../db/tables/reviews';
 import { runChecks } from './checks';
 import type { WorkflowCore } from './core';
+import { mustReview } from './files';
 
 /** Shown in the activity feed for a new comment. */
 const COMMENT_EXCERPT_LENGTH = 140;
@@ -35,6 +36,7 @@ export async function openChangeRequest(
   const file = records.file(draft.fileId);
   const number = db.changeRequests.nextNumber(file.workspaceId);
   const invited = [...new Set(reviewers)].filter((r) => r !== actor);
+  for (const reviewer of invited) mustReview(core, file.workspaceId, reviewer, 'reviewers');
   const crId = db.tx(() => {
     const id = db.changeRequests.insert({
       number,
@@ -45,10 +47,7 @@ export async function openChangeRequest(
       description: description.trim(),
       authorId: actor,
     });
-    for (const reviewer of invited) {
-      records.user(reviewer);
-      db.reviewers.add(id, reviewer);
-    }
+    for (const reviewer of invited) db.reviewers.add(id, reviewer);
     records.event(
       'cr.opened',
       actor,
@@ -70,7 +69,7 @@ export function setReviewers(
 ): void {
   const { db, records } = core;
   const cr = records.cr(crId);
-  for (const reviewer of reviewers) records.user(reviewer);
+  for (const reviewer of reviewers) mustReview(core, cr.workspaceId, reviewer, 'reviewers');
   db.reviewers.clear(crId);
   for (const reviewer of new Set(reviewers))
     if (reviewer !== cr.authorId) db.reviewers.add(crId, reviewer);

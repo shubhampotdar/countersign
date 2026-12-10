@@ -186,6 +186,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, cwd = process.c
   };
 }
 
+/**
+ * Where links point: COUNTERSIGN_BASE_URL, or else the address the server listens on, so a link
+ * printed on the server opens the server that is running (and its cookie's host). An address that
+ * means every interface becomes this machine's loopback.
+ */
+export function appOrigin(config: Pick<Config, 'baseUrl' | 'host' | 'port'>): string {
+  if (config.baseUrl) return config.baseUrl;
+  const host = { '0.0.0.0': '127.0.0.1', '::': '::1' }[config.host] ?? config.host;
+  return `http://${isIP(host) === 6 ? `[${host}]` : host}:${config.port}`;
+}
+
 /** COUNTERSIGN_* variables that are not settings: most likely a typo, worth a warning. */
 export function unknownSettings(env: NodeJS.ProcessEnv = process.env): string[] {
   return Object.keys(env).filter(

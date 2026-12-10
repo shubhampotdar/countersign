@@ -3,8 +3,8 @@
  * and password) when the address has none, or adds the account to the workspace when it has one,
  * which needs signing in as that address first.
  */
-import type { ReactElement } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, type ReactElement } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { Me } from '../../../shared/api/identity';
 import {
   AcceptInvitationBody,
@@ -17,8 +17,9 @@ import { Time } from '../../components/ui';
 import { FormFailure } from '../../identity/fields';
 import { post, useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
-import { AuthFrame } from '../../shell/AuthFrame';
-import { AcceptForm } from './AcceptForm';
+import { useSession } from '../../session';
+import { AuthCard, AuthFrame } from '../../shell/AuthFrame';
+import { AcceptForm, arrivedToJoin } from './AcceptForm';
 import { useTokenLookup } from './useTokenLookup';
 
 function Offer({ invitation }: { invitation: InvitationLookup }): ReactElement {
@@ -45,13 +46,26 @@ function JoinAsSignedIn({
   me: Me;
 }): ReactElement {
   const { signedIn, signOut } = useIdentity();
+  const { refreshBoot } = useSession();
   const navigate = useNavigate();
+  const { pathname, state: arrival } = useLocation();
   const form = useCheckedForm(AcceptInvitationBody, { token }, async (body) => {
     const accepted = await post<InvitationAccepted>('/invitations/accept', body);
+    // the workspace just joined is not in the list the app loaded at sign-in
+    refreshBoot();
     navigate(`/w/${accepted.workspaceId}`, { replace: true });
     signedIn(accepted.me);
   });
-  if (me.email !== invitation.email) {
+  const sameAccount = me.email === invitation.email;
+  // just signed in on this page to join: join once, without a second click
+  const joinOnArrival = useRef(arrivedToJoin(arrival));
+  useEffect(() => {
+    if (!joinOnArrival.current) return;
+    joinOnArrival.current = false;
+    navigate(pathname, { replace: true, state: null });
+    if (sameAccount) form.submit();
+  });
+  if (!sameAccount) {
     return (
       <div className="stack">
         <p>
@@ -74,34 +88,27 @@ function JoinAsSignedIn({
   );
 }
 
-export function InvitationPage(): ReactElement {
+/** The invitation a link stands for, looked up by its token. */
+function Invitation({ frame: Frame }: { frame: typeof AuthFrame }): ReactElement {
   const { state } = useIdentity();
   const { token, lookup } = useTokenLookup<InvitationLookup>('/invitations/lookup');
-  if (state.status === 'demo') {
-    return (
-      <AuthFrame
-        title="Invitations are off in the demo"
-        intro="Everyone in the demo is one of the sample people. Pick one from the menu at the top right."
-      />
-    );
-  }
   if (lookup.status === 'loading') {
     return (
-      <AuthFrame title="Invitation">
+      <Frame title="Invitation">
         <Loading />
-      </AuthFrame>
+      </Frame>
     );
   }
   if (lookup.status === 'failed') {
     return (
-      <AuthFrame title="Invitation">
+      <Frame title="Invitation">
         <ErrorState error={lookup.error} />
-      </AuthFrame>
+      </Frame>
     );
   }
   if (lookup.status === 'gone') {
     return (
-      <AuthFrame
+      <Frame
         title="This invitation no longer works"
         intro="It has been used, withdrawn, or has expired. Ask the person who invited you to send a new one."
       />
@@ -109,13 +116,28 @@ export function InvitationPage(): ReactElement {
   }
   const invitation = lookup.found;
   return (
-    <AuthFrame title={`Join ${invitation.workspace.name}`}>
+    <Frame title={`Join ${invitation.workspace.name}`}>
       <Offer invitation={invitation} />
       {state.status === 'signed-in' ? (
         <JoinAsSignedIn token={token} invitation={invitation} me={state.me} />
       ) : (
         <AcceptForm token={token} invitation={invitation} />
       )}
-    </AuthFrame>
+    </Frame>
   );
+}
+
+export function InvitationPage(): ReactElement {
+  const { state } = useIdentity();
+  // the demo has no accounts to invite: nothing is looked up, the token is not even read
+  if (state.status === 'demo') {
+    return (
+      <AuthCard
+        title="Invitations are off in the demo"
+        intro="Everyone in the demo is one of the sample people. Pick one from the menu at the top right."
+      />
+    );
+  }
+  // signed in, the page has the app's top bar above it; signed out, the frame of the sign-in pages
+  return <Invitation frame={state.status === 'signed-in' ? AuthCard : AuthFrame} />;
 }

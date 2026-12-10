@@ -3,7 +3,8 @@
  * responses, and records what was asked. Responses in `fixtures/` were saved from a freshly seeded
  * demo.
  */
-import { vi } from 'vitest';
+import { afterEach, vi } from 'vitest';
+import { contractBreak } from './contract';
 
 /** What was sent to the fake server. */
 export interface FakeCall {
@@ -12,6 +13,8 @@ export interface FakeCall {
   method: string;
   /** the JSON body, parsed; undefined when there was none */
   body: unknown;
+  /** the request's headers, by lower-case name */
+  headers: Record<string, string>;
 }
 
 /**
@@ -37,7 +40,17 @@ function bodyOf(init: RequestInit | undefined): unknown {
 /** Stands for the release of an answer a test holds back, until the answer is asked for. */
 export const notYet = (): void => undefined;
 
-/** Replace `fetch` until the test ends. Unlisted paths answer 404 with the server's error shape. */
+/** Calls of the current test that the real server would refuse; any fails the test. */
+const breaks: string[] = [];
+afterEach(() => {
+  const found = breaks.splice(0);
+  if (found.length) throw new Error(`Calls the contract does not allow:\n${found.join('\n')}`);
+});
+
+/**
+ * Replace `fetch` until the test ends. Unlisted paths answer 404 with the server's error shape.
+ * Every call is checked against the contract (`contract.ts`).
+ */
 export function fakeApi(answers: Record<string, FakeAnswer>): FakeApi {
   const calls: FakeCall[] = [];
   vi.stubGlobal(
@@ -45,8 +58,11 @@ export function fakeApi(answers: Record<string, FakeAnswer>): FakeApi {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const path = url.replace(/^\/api/, '');
-      const call = { path, method: init?.method ?? 'GET', body: bodyOf(init) };
+      const headers = Object.fromEntries(new Headers(init?.headers).entries());
+      const call = { path, method: init?.method ?? 'GET', body: bodyOf(init), headers };
       calls.push(call);
+      const broken = contractBreak(call.method, path, call.body);
+      if (broken) breaks.push(broken);
       if (!(path in answers)) return Response.json({ error: 'Not found.' }, { status: 404 });
       const listed = answers[path];
       // a function in the table is always an answer maker; the table's type cannot say so

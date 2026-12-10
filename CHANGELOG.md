@@ -9,6 +9,10 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 ### Added
 
 - Sign-in. A new install asks for its first administrator, and after that people sign in with an email address and a password. Passwords can be changed and reset, people join by invitation, and a session that ends mid-work asks for the password again over the page without losing what was typed.
+- Roles in each workspace: owners, editors, reviewers and viewers. Viewers read. Reviewers also comment and review. Editors also draft, open change requests and merge. Owners also manage members, rules and settings, and a workspace can keep merging to its owners. Every request is checked against the role, and a workspace you are not in answers as if it did not exist.
+- Anyone signed in can create a workspace and becomes its owner. An administrator can keep that to administrators.
+- An audit log of who did what and when: sign-ins and failed sign-ins, accounts, roles, passwords, tokens, invitations, members, settings, merges, locked versions, and what an operator did from the command line. Entries cannot be changed or deleted. An administrator can filter the log and export it as CSV.
+- An administrator's API for accounts, instance settings and every workspace, including taking ownership of a workspace, which the audit log records.
 - API tokens for scripts, with read or write scope. A token cannot change who has access or what the rules are.
 - Limits on failed sign-ins and other attempts, and a check that refuses writes sent from another site. What the server defends against, and what it leaves to whoever runs it, is in [docs/security.md](docs/security.md).
 - A demo mode that serves the sample data without sign-in, started with `npm run demo`. A database is a demo or a real one for life, so the demo can never serve real data. `npm start` now runs a real instance.
@@ -29,7 +33,10 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
 - A workbook whose rows or cells leave out their references is refused rather than guessed at.
 - The application moved from `poc/` to the repository root: `src/`, `tests/`, `scripts/`, `examples/`, `deploy/` and `docs/`. Type checking and tests can run per area, and lint enforces what each area may import.
-- Seeding the sample data gives the same bytes on every run and no longer rewrites the sample files.
+- Seeding the sample data gives the same bytes on every run and no longer rewrites the sample files. `npm run examples` writes them again, and a test fails when they no longer match what the seed writes.
+- Every request the web app makes has a time limit. When a save runs out of time, the page says it may or may not have gone through instead of waiting for ever.
+- A page that fails to reload keeps what it was showing, with the error above it.
+- The browser tab's title names the page you are on.
 - The licence is GPL-3.0-only, the licence of HyperFormula, which the recalculation step depends on.
 
 ### Fixed
@@ -43,6 +50,7 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - One cell far from the rest of a sheet could hang a comparison or exhaust memory.
 - An upload whose name had accented or non-Latin characters came back garbled.
 - A dialog's error appeared behind the dialog, and a dialog could be closed while its action was still running.
+- The merge box could say every check had passed while one was still running.
 - Times in the future read "just now".
 - The server reported success and exited with 0 when its port was taken.
 

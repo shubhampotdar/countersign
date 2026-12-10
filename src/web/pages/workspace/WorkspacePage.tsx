@@ -5,7 +5,7 @@ import { Activity, FileStack, GitPullRequest, Settings, Upload } from 'lucide-re
 import type { WorkspacePageData } from '../../../shared/api/workspaces';
 import { T } from '../../../shared/glossary';
 import { useApi } from '../../api/hooks';
-import { PageState } from '../../components/states';
+import { PageState, ReloadFailed } from '../../components/states';
 import { EventLine } from '../../components/timeline/Timeline';
 import { TabButton, TabList } from '../../components/ui';
 import { useCrumbs } from '../../crumbs';
@@ -24,11 +24,12 @@ export function WorkspacePage(): ReactElement {
   const [tab, setTab] = useState<WorkspaceTab>(params.has('status') ? 'requests' : 'files');
   const [adding, setAdding] = useState(false);
   useCrumbs(data ? [{ label: data.workspace.name }] : null);
-  if (error || !data) return <PageState error={error} onRetry={reload} />;
+  if (!data) return <PageState error={error} onRetry={reload} />;
   const { workspace } = data;
   const openRequests = data.requests.filter((r) => r.status === 'open').length;
   return (
     <div className="page">
+      <ReloadFailed error={error} onRetry={reload} />
       <div className="ph">
         <div className="grow">
           <h1>{workspace.name}</h1>

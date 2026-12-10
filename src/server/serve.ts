@@ -10,7 +10,7 @@ import { accessSync, constants, mkdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { APP_NAME } from '../shared/glossary';
 import { createApp } from './app';
-import { type Config, ConfigError, loadConfig, unknownSettings } from './config';
+import { appOrigin, type Config, ConfigError, loadConfig, unknownSettings } from './config';
 import { DatabaseVersionError, MigrationError } from './db/migrate';
 import { createLogger, errorFields, type Logger } from './log';
 import { DatabaseKindError, openServices, type Services, startSweeping } from './services';
@@ -168,7 +168,7 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
   }
 
   log.info(`${APP_NAME} is running`, {
-    url: config.baseUrl ?? `http://localhost:${config.port}`,
+    url: appOrigin(config),
     listening: `${config.host}:${config.port}`,
     demo: config.demo,
   });

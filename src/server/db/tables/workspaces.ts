@@ -1,4 +1,5 @@
 /** Workspaces: a set of files and the rules for merging into them. */
+import type { WorkspaceRole } from '../../../shared/api/members';
 import type { Connection } from '../connection';
 import { FlagReader } from '../flags';
 import { timestamp } from '../time';
@@ -13,19 +14,29 @@ export interface WorkspaceRow {
   /** a move of more than this many basis points in a percentage key output needs `impact_approver` */
   impactBps: number | null;
   impactApprover: string | null;
+  /** only owners may merge, not editors (D8) */
+  onlyOwnersMerge: boolean;
   createdAt: string;
 }
 
 export type WorkspaceRules = Pick<
   WorkspaceRow,
-  'requiredApprovals' | 'requireChecks' | 'dismissStaleApprovals' | 'impactBps' | 'impactApprover'
+  | 'requiredApprovals'
+  | 'requireChecks'
+  | 'dismissStaleApprovals'
+  | 'impactBps'
+  | 'impactApprover'
+  | 'onlyOwnersMerge'
 >;
 
 export class Workspaces {
-  private readonly rows: FlagReader<WorkspaceRow, 'requireChecks' | 'dismissStaleApprovals'>;
+  private readonly rows: FlagReader<
+    WorkspaceRow,
+    'requireChecks' | 'dismissStaleApprovals' | 'onlyOwnersMerge'
+  >;
 
   constructor(private readonly sql: Connection) {
-    this.rows = new FlagReader(sql, ['requireChecks', 'dismissStaleApprovals']);
+    this.rows = new FlagReader(sql, ['requireChecks', 'dismissStaleApprovals', 'onlyOwnersMerge']);
   }
 
   get(id: number): WorkspaceRow | undefined {
@@ -34,6 +45,15 @@ export class Workspaces {
 
   all(): WorkspaceRow[] {
     return this.rows.all('SELECT * FROM workspaces ORDER BY id');
+  }
+
+  /** The workspaces `userId` is a member of, with their role there, oldest first. */
+  ofMember(userId: string): Array<WorkspaceRow & { role: WorkspaceRole }> {
+    return this.rows.all(
+      `SELECT w.*, m.role FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id
+       WHERE m.user_id = ? ORDER BY w.id`,
+      userId,
+    ) as Array<WorkspaceRow & { role: WorkspaceRole }>;
   }
 
   insert(w: {
@@ -54,12 +74,13 @@ export class Workspaces {
 
   setRules(id: number, rules: WorkspaceRules): void {
     this.sql.run(
-      'UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ? WHERE id = ?',
+      'UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ?, only_owners_merge = ? WHERE id = ?',
       rules.requiredApprovals,
       rules.requireChecks ? 1 : 0,
       rules.dismissStaleApprovals ? 1 : 0,
       rules.impactBps,
       rules.impactApprover,
+      rules.onlyOwnersMerge ? 1 : 0,
       id,
     );
   }

@@ -1,22 +1,38 @@
-/** A fresh install's first page: the person setting it up becomes its administrator. */
+/**
+ * A fresh install's first page: the person setting it up becomes its administrator. If someone
+ * else finished setup while this page was open, the server refuses (409) and the app asks the
+ * server again what it is, which sends the person to sign in, told why.
+ */
 import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MIN_PASSWORD_LENGTH } from '../../../shared/api/common';
 import { type Me, SetupBody } from '../../../shared/api/identity';
+import { toApiError } from '../../api/client';
 import { APP_NAME } from '../../../shared/glossary';
 import { FormFailure, PasswordField, TextField } from '../../identity/fields';
 import { post, useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
+import { useToast } from '../../toast';
 
 export function SetupPage(): ReactElement {
-  const { signedIn } = useIdentity();
+  const { signedIn, retry } = useIdentity();
+  const toast = useToast();
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const form = useCheckedForm(SetupBody, { name, email, password }, async (body) => {
-    const me = await post<Me>('/auth/setup', body);
+    let me: Me;
+    try {
+      me = await post<Me>('/auth/setup', body);
+    } catch (e) {
+      const error = toApiError(e);
+      if (error.status !== 409) throw error;
+      toast('info', error.message);
+      retry();
+      return;
+    }
     navigate('/', { replace: true });
     signedIn(me);
   });

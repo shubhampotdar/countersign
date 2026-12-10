@@ -80,7 +80,11 @@ export async function crSummary(wf: Workflow, cr: ChangeRequestRow): Promise<Cha
     // the impact rule is not checked in lists: it needs the merge computed
     ready: blockers.length === 0,
     comments: db.comments.count(cr.id),
-    checks: { total: checks.length, failed: checks.filter((c) => c.status === 'failed').length },
+    checks: {
+      total: checks.length,
+      failed: checks.filter((c) => c.status === 'failed').length,
+      notRun: checks.filter((c) => c.status === 'not-run').length,
+    },
     reviewers: db.reviewers.of(cr.id),
     // what kinds of change it contains (stored after the first diff, so this rarely parses a file)
     diff: await wf.diffSummary(draft.baseVersionId, draft.headVersionId),

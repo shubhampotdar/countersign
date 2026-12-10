@@ -1,7 +1,10 @@
 /**
- * The members of a workspace and their roles. Owners manage them; people
- * join through an invitation (invitations.ts). A workspace always keeps at
- * least one owner: removing or demoting the last one is refused with 409.
+ * The members of a workspace, their roles, and what each role may do there
+ * (D8). Owners manage members; people join through an invitation
+ * (invitations.ts), and an instance administrator can make themself an owner
+ * (admin.ts). A workspace always keeps at least one owner: removing or
+ * demoting the last one is refused with 409. Someone who is not a member gets
+ * 404 for everything in a workspace, as if it did not exist.
  */
 import { z } from 'zod';
 import { IdParam, Ok, PageQuery, Timestamp, UserId, page } from './common';
@@ -11,6 +14,43 @@ import { User } from './records';
 /** Owners run the workspace, editors change its files, reviewers review, viewers read. */
 export const WorkspaceRole = z.enum(['owner', 'editor', 'reviewer', 'viewer']);
 export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
+
+/**
+ * What a member may do (D8); the server's policy (src/server/auth/policy.ts)
+ * says which roles may do each.
+ * - `read`: files, versions, diffs, change requests, evidence (every role)
+ * - `comment`, `review`: comment; approve or request changes (reviewers and up)
+ * - `contribute`: upload files, start drafts, add versions to your own draft,
+ *   open, close and reopen your own change requests and set their reviewers
+ *   (editors and owners)
+ * - `merge`: merge when the rules are met (editors and owners, or owners only
+ *   when the workspace says so)
+ * - `manage`: what `contribute` allows on other people's drafts and change
+ *   requests; lock and tag versions; choose key outputs (owners)
+ * - `administer`: settings, review rules, members, invitations (owners)
+ */
+export const WorkspaceAction = z.enum([
+  'read',
+  'comment',
+  'review',
+  'contribute',
+  'merge',
+  'manage',
+  'administer',
+]);
+export type WorkspaceAction = z.infer<typeof WorkspaceAction>;
+
+/**
+ * Your place in a workspace, sent with its pages so controls you cannot use
+ * can be hidden: your role, and the actions it allows here. On a draft or a
+ * change request page, `contribute` is there only when it is yours or you
+ * may `manage`.
+ */
+export const WorkspaceAccess = z.object({
+  role: WorkspaceRole,
+  actions: z.array(WorkspaceAction),
+});
+export type WorkspaceAccess = z.infer<typeof WorkspaceAccess>;
 
 export const Member = z.object({
   /** `email` is null for a person without an account (a sample person) */

@@ -1,12 +1,13 @@
 /**
  * Accepting an invitation without being signed in: choose a name and password for a new account,
  * or, when the address has an account, sign in to it. Either way the person lands in the
- * workspace, signed in.
+ * workspace, signed in. Signing in is taken as done the moment it succeeds; joining then happens
+ * on the signed-in page, so if it fails the person sees why while signed in, as they are.
  */
 import { useState, type ReactElement } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { MIN_PASSWORD_LENGTH } from '../../../shared/api/common';
-import { SignInBody } from '../../../shared/api/identity';
+import { type Me, SignInBody } from '../../../shared/api/identity';
 import {
   AcceptInvitationBody,
   type InvitationAccepted,
@@ -15,6 +16,13 @@ import {
 import { FormFailure, PasswordField, TextField } from '../../identity/fields';
 import { post, useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
+
+/** What the invitation page is told after signing in: accept the invitation straight away. */
+export const JOIN_ON_ARRIVAL = { join: true } as const;
+
+export function arrivedToJoin(state: unknown): boolean {
+  return typeof state === 'object' && state !== null && 'join' in state && state.join === true;
+}
 
 /** A new account needs both, though accepting with an existing account needs neither. */
 const NewAccountBody = AcceptInvitationBody.required({ name: true, password: true });
@@ -71,12 +79,15 @@ function NewAccountForm({ token, email }: { token: string; email: string }): Rea
   );
 }
 
-function ExistingAccountForm({ token, email }: { token: string; email: string }): ReactElement {
-  const accepted = useAccepted();
+function ExistingAccountForm({ email }: { email: string }): ReactElement {
+  const { signedIn } = useIdentity();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [password, setPassword] = useState('');
   const form = useCheckedForm(SignInBody, { email, password }, async (body) => {
-    await post('/auth/sign-in', body);
-    accepted(await post<InvitationAccepted>('/invitations/accept', { token }));
+    const me = await post<Me>('/auth/sign-in', body);
+    navigate(pathname, { replace: true, state: JOIN_ON_ARRIVAL });
+    signedIn(me);
   });
   return (
     <form className="stack" onSubmit={form.onSubmit} noValidate>
@@ -114,7 +125,7 @@ export function AcceptForm({
   invitation: InvitationLookup;
 }): ReactElement {
   return invitation.accountExists ? (
-    <ExistingAccountForm token={token} email={invitation.email} />
+    <ExistingAccountForm email={invitation.email} />
   ) : (
     <NewAccountForm token={token} email={invitation.email} />
   );

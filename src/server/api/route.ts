@@ -2,11 +2,12 @@
  * Routes as data. Each route pairs an endpoint of the contract
  * (src/shared/api) with the function that handles it; `mountRoutes` turns
  * the list into Express routes that check every request against the
- * endpoint's schemas before the handler sees it. Who is asking is settled
- * first, and the endpoint's access checked, before any of the request is read
- * (an upload included). A handler receives its parameters, query and body
- * already parsed and typed, and returns what the endpoint's response schema
- * describes, or a `FileReply` for a download.
+ * endpoint's schemas before the handler sees it. Each route also
+ * declares what it needs (D8, access.ts). Who is asking is settled first, then
+ * the endpoint's access and the route's permission are checked, before the
+ * query or the body is read (an upload included). A handler receives its
+ * parameters, query and body already parsed and typed, and returns what the
+ * endpoint's response schema describes, or a `FileReply` for a download.
  */
 import express, {
   type NextFunction,
@@ -20,11 +21,15 @@ import type { z } from 'zod';
 import type { Ok } from '../../shared/api/common';
 import type { Body, EndpointSpec, Params, Query } from '../../shared/api/endpoint';
 import { fieldIssues, issueSummary } from '../../shared/api/issues';
+import { audit, type AuditEntry } from '../auth/audit';
 import type { Client } from '../auth/core';
 import { checkSameOrigin } from '../auth/cross-site';
 import { admit, type Auth, type Gate } from '../auth/gate';
+import { type Actor, decide } from '../auth/policy';
+import type { Db } from '../db';
 import { HttpError } from '../errors';
 import { safeFileName } from '../text';
+import { actorOf, findAll, type Found, type Permission, resourceOf } from './access';
 
 /** The text fields a multipart upload may carry besides its files. */
 const MAX_UPLOAD_FIELDS = 10;
@@ -63,6 +68,12 @@ export interface RouteContext<E extends EndpointSpec> {
   auth: Auth | null;
   /** the id of the person making the request; 401 on a public route when nobody is signed in */
   actor(): string;
+  /** the person making the request, as the policy sees them; 401 as `actor()` */
+  who(): Actor;
+  /** what the route's path points at, each with its workspace, as its permission found them */
+  found: Found[];
+  /** record a security-relevant event (D16) as done by this request's person, from its address */
+  audit(entry: AuditEntry): void;
   /** the caller's network address and browser */
   client: Client;
   /** where the app is opened, for links: COUNTERSIGN_BASE_URL or this request's origin */
@@ -81,16 +92,22 @@ type Result<E extends EndpointSpec> = E['response'] extends z.ZodType
 
 export interface Route {
   readonly endpoint: EndpointSpec;
+  /** what the route needs, checked before the handler runs (D8) */
+  readonly permission: Permission;
   /** declared as a method so a route of any endpoint fits in one list */
   handle(context: RouteContext<EndpointSpec>): unknown;
 }
 
-/** Pair an endpoint with its handler; the handler's types come from the endpoint. */
+/**
+ * Pair an endpoint with what it needs and its handler; the handler's types
+ * come from the endpoint.
+ */
 export function route<const E extends EndpointSpec>(
   endpoint: E,
+  permission: Permission,
   handle: (context: RouteContext<E>) => Result<E> | Promise<Result<E>>,
 ): Route {
-  return { endpoint, handle };
+  return { endpoint, permission, handle };
 }
 
 /** A route's response did not match its schema: a bug in the server, found by the tests. */
@@ -101,6 +118,8 @@ export class ResponseMismatch extends Error {
 export interface MountOptions {
   /** who is making each request */
   gate: Gate;
+  /** where the policy finds roles, and what each route's path points at */
+  db: Db;
   maxUploadBytes: number;
   /** check every JSON response against its schema (tests; it costs time on large pages) */
   checkResponses: boolean;
@@ -186,40 +205,83 @@ function checkResponse(endpoint: EndpointSpec, data: unknown): void {
     );
 }
 
-/** Who each request is from, as the guard found it. */
-const authOf = new WeakMap<Response, Auth | null>();
+/** What the guard settled about each request. */
+interface Guarded {
+  auth: Auth | null;
+  params: unknown;
+  found: Found[];
+}
+const guarded = new WeakMap<Response, Guarded>();
 
-/** Settle who is asking and refuse what the endpoint's access does not allow, before reading anything. */
-function guard(endpoint: EndpointSpec, gate: Gate): RequestHandler {
+/** Refuse what `permission` does not allow; what the path points at, when it allows it. */
+function authorize(permission: Permission, auth: Auth | null, params: unknown, db: Db): Found[] {
+  if (permission.kind === 'public') return [];
+  if (!auth) throw new HttpError('unauthenticated', 'Sign in to continue.');
+  if (permission.kind === 'signed-in') return [];
+  const actor = actorOf(db, auth.user.id);
+  if (permission.kind === 'instance') {
+    const workspaceCreation =
+      db.instance.setting('workspace-creation') === 'admins' ? 'admins' : 'anyone';
+    const refusal = decide(actor, permission.action, { type: 'instance', workspaceCreation });
+    if (refusal) throw new HttpError('forbidden', refusal.reason);
+    return [];
+  }
+  const things = findAll(permission.target, (params ?? {}) as Record<string, unknown>, db);
+  for (const thing of things) {
+    const refusal = decide(actor, permission.action, resourceOf(thing));
+    // to someone outside the workspace, it is not there
+    if (refusal?.hidden) throw new HttpError('not_found', permission.target.missing);
+    if (refusal) throw new HttpError('forbidden', refusal.reason);
+  }
+  return things;
+}
+
+/**
+ * Settle who is asking and refuse what the endpoint's access or the route's
+ * permission does not allow, before reading the query or the body.
+ */
+function guard(r: Route, gate: Gate, db: Db): RequestHandler {
+  const { endpoint } = r;
   return (req: Request, res: Response, next: NextFunction) => {
     res.locals.route = `${endpoint.method} /api${endpoint.path}`;
     const auth = gate.authenticate(req, res);
     if (auth) res.locals.userId = auth.user.id;
-    authOf.set(res, auth);
     // only what a token authenticated is exempt (D6), whatever the headers say
     if (auth?.via !== 'token') checkSameOrigin(req, gate.origin(req));
     admit(endpoint, auth);
+    const params = parse(endpoint.params, req.params);
+    const found = authorize(r.permission, auth, params, db);
+    guarded.set(res, { auth, params, found });
     next();
   };
 }
 
 function handlerFor(r: Route, options: MountOptions): RequestHandler {
   const { endpoint } = r;
-  const { gate } = options;
+  const { gate, db } = options;
   return async (req: Request, res: Response) => {
     options.onRoute?.(endpoint);
-    const auth = authOf.get(res) ?? null;
+    const { auth, params, found } = guarded.get(res) ?? {
+      auth: null,
+      params: undefined,
+      found: [],
+    };
+    const actor = (): string => {
+      if (!auth) throw new HttpError('unauthenticated', 'Sign in to continue.');
+      return auth.user.id;
+    };
+    const client = gate.client(req);
     const context: RouteContext<EndpointSpec> = {
-      params: parse(endpoint.params, req.params),
+      params,
       query: parse(endpoint.query, req.query),
       body: parse(endpoint.body, bodyOf(req)),
       files: uploadsOf(req),
       auth,
-      actor: () => {
-        if (!auth) throw new HttpError('unauthenticated', 'Sign in to continue.');
-        return auth.user.id;
-      },
-      client: gate.client(req),
+      actor,
+      who: () => actorOf(db, actor()),
+      found,
+      audit: (entry) => audit(db, auth?.user.id ?? null, client, entry),
+      client,
       origin: gate.origin(req),
       signIn: (userId) => gate.signIn(req, res, userId, auth),
       signOut: () => gate.signOut(req, res, auth),
@@ -280,7 +342,7 @@ export function mountRoutes(router: Router, routes: readonly Route[], options: M
     if (seen.has(key)) throw new Error(`Two routes for ${key}`);
     seen.add(key);
     // the guard names the route for the log before anything else can refuse the request
-    const handlers: RequestHandler[] = [guard(r.endpoint, options.gate)];
+    const handlers: RequestHandler[] = [guard(r, options.gate, options.db)];
     if (files?.length) handlers.push(readUpload(files, options.maxUploadBytes));
     else if (r.endpoint.body) handlers.push(readJson);
     handlers.push(handlerFor(r, options));

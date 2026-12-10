@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /** The pieces under the identity pages: the client's view of failures, form errors, safe paths. */
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, onSignedOut, request, setRequestHeader } from '../../src/web/api/client';
-import { sentence, serverFieldErrors } from '../../src/web/identity/form';
+import { ApiError, onSignedOut, request } from '../../src/web/api/client';
+import { z } from 'zod';
+import { schemaErrors, sentence, serverFieldErrors } from '../../src/web/identity/form';
 import { nextPath, signInFor, tokenFrom } from '../../src/web/identity/next';
 import { failing, fakeApi } from './fake-api';
 
@@ -33,28 +34,22 @@ describe('the API client', () => {
     const error = await request('/files/1').catch((e: unknown) => e);
     expect(error).toMatchObject({ reason: 'unreadable', status: 502, requestId: 'from-header' });
   });
-
-  it('sends the headers it is given, until told to stop', async () => {
-    const sent: (string | null)[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-        sent.push(new Headers(init?.headers).get('x-user-id'));
-        return Response.json({});
-      }),
-    );
-    setRequestHeader('x-user-id', 'marcus');
-    await request('/bootstrap');
-    setRequestHeader('x-user-id', null);
-    await request('/bootstrap');
-    expect(sent).toEqual(['marcus', null]);
-  });
 });
 
 describe('form errors', () => {
   it('reads as sentences', () => {
     expect(sentence('must be at least 10 characters')).toBe('Must be at least 10 characters.');
     expect(sentence('Already a sentence.')).toBe('Already a sentence.');
+  });
+
+  it('found before sending read the same as the server’s, not in zod’s words', () => {
+    const Body = z.strictObject({ name: z.string().max(3), tags: z.array(z.string()).max(1) });
+    const checked = Body.safeParse({ name: 'Grace', tags: ['a', 'b'] });
+    if (checked.success) throw new Error('the body should not pass');
+    expect(schemaErrors(checked.error)).toEqual({
+      name: 'Must be at most 3 characters.',
+      tags: 'Must have at most 1 item.',
+    });
   });
 
   it('come from the server’s fields, ignoring anything malformed', () => {

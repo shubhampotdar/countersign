@@ -11,7 +11,7 @@ import { T } from '../../../shared/glossary';
 import { downloadUrl, request } from '../../api/client';
 import { useAction, useApi } from '../../api/hooks';
 import { PlaceCopyModal } from '../../components/PlaceCopy';
-import { PageState } from '../../components/states';
+import { PageState, ReloadFailed } from '../../components/states';
 import { EventLine } from '../../components/timeline/Timeline';
 import { FileIcon, Person, TabButton, TabList, Time } from '../../components/ui';
 import type { NewKeyOutput } from '../../components/version-preview/preview';
@@ -53,11 +53,12 @@ export function FilePage(): ReactElement {
       await request(`/key-outputs/${outputId}`, { method: 'DELETE' });
       reload();
     });
-  if (error || !data) return <PageState error={error} onRetry={reload} />;
+  if (!data) return <PageState error={error} onRetry={reload} />;
   const { file, main } = data;
   const activeDrafts = data.drafts.filter((d) => d.status === 'active');
   return (
     <div className="page">
+      <ReloadFailed error={error} onRetry={reload} />
       <div className="ph">
         <FileIcon kind={file.kind} />
         <div className="grow">

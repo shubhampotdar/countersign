@@ -13,7 +13,7 @@ const APPROVAL_CHOICES = [1, 2, 3];
 interface RulesForm {
   requiredApprovals: number;
   requireChecks: boolean;
-  dismissStale: boolean;
+  dismissStaleApprovals: boolean;
   /** as typed; empty turns the impact rule off */
   impactBps: string;
   /** a user id; empty turns the impact rule off */
@@ -24,7 +24,7 @@ function rulesForm(workspace: WorkspaceRecord): RulesForm {
   return {
     requiredApprovals: workspace.requiredApprovals,
     requireChecks: Boolean(workspace.requireChecks),
-    dismissStale: Boolean(workspace.dismissStaleApprovals),
+    dismissStaleApprovals: Boolean(workspace.dismissStaleApprovals),
     impactBps: workspace.impactBps === null ? '' : String(workspace.impactBps),
     impactApprover: workspace.impactApprover ?? '',
   };
@@ -91,8 +91,8 @@ export function RulesCard({
         <label className="toggle">
           <input
             type="checkbox"
-            checked={form.dismissStale}
-            onChange={(e) => update({ dismissStale: e.target.checked })}
+            checked={form.dismissStaleApprovals}
+            onChange={(e) => update({ dismissStaleApprovals: e.target.checked })}
           />{' '}
           Dismiss approvals when a new version is added
         </label>

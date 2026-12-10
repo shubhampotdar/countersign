@@ -19,10 +19,19 @@ const SWITCH_ATTEMPTS = 4;
 const byTestId = (testId: string): string => `[data-testid="${testId}"]`;
 
 export class Ui {
-  constructor(readonly page: Page) {}
+  /** `base`: the server this page talks to, the run's main one unless another is given */
+  constructor(
+    readonly page: Page,
+    readonly base = BASE,
+  ) {}
 
   async go(appPath: string): Promise<void> {
-    await this.page.goto(`${BASE}${appPath}`, { waitUntil: 'networkidle0' });
+    await this.page.goto(`${this.base}${appPath}`, { waitUntil: 'networkidle0' });
+  }
+
+  /** Waits until the app's address is `appPath`. */
+  async at(appPath: string): Promise<void> {
+    await this.page.waitForFunction((wanted) => location.pathname === wanted, {}, appPath);
   }
 
   async shot(name: string, fullPage = false): Promise<void> {

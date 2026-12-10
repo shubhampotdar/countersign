@@ -24,6 +24,7 @@ import {
   requireTools,
 } from './lib/config.mjs';
 import { APP } from './app.mjs';
+import { cookieFor } from './lib/demo.mjs';
 import { FPS, VIEWPORT, createFrames, preparePage } from './lib/frames.mjs';
 
 const MEDIA = path.join(APP_DIR, 'docs/media');
@@ -58,7 +59,7 @@ async function approve(crId, users) {
   for (const user of users) {
     const r = await fetch(`${BASE}/api/change-requests/${crId}/reviews`, {
       method: 'POST',
-      headers: { 'x-user-id': user, 'content-type': 'application/json' },
+      headers: { cookie: await cookieFor(user), 'content-type': 'application/json' },
       body: JSON.stringify({ state: 'approved', body: '' }),
     });
     if (!r.ok) throw new Error(`approving #${crId} as ${user}: ${r.status} ${await r.text()}`);

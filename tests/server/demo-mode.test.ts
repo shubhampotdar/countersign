@@ -24,7 +24,9 @@ beforeAll(async () => {
     ['priya', 'Priya', 'Analyst'],
     ['marcus', 'Marcus', 'Associate'],
   ]);
-  workspaceId = services.wf.createWorkspace('Deals', '').id;
+  workspaceId = services.wf.createWorkspace('Deals', '', {
+    members: { priya: 'owner', marcus: 'owner' },
+  }).id;
   server = await startTestServer(services);
 });
 

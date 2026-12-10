@@ -40,6 +40,19 @@ export class Users {
     return this.sql.all<UserRow>(`SELECT ${PROFILE} FROM users ORDER BY rowid`);
   }
 
+  /** `userId` and everyone who shares a workspace with them, in the order they were added. */
+  colleaguesOf(userId: string): UserRow[] {
+    return this.sql.all<UserRow>(
+      `SELECT ${PROFILE} FROM users WHERE id = ? OR id IN (
+         SELECT theirs.user_id FROM workspace_members mine
+         JOIN workspace_members theirs ON theirs.workspace_id = mine.workspace_id
+         WHERE mine.user_id = ?)
+       ORDER BY rowid`,
+      userId,
+      userId,
+    );
+  }
+
   /** The first sample person: who the demo's visitor is until they choose. */
   firstSample(): UserRow | undefined {
     return this.sql.get<UserRow>(

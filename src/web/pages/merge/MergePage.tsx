@@ -10,11 +10,11 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, Info } from 'lucide-react';
 import type { ChangeRequestPageData } from '../../../shared/api/change-requests';
 import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
-import { request } from '../../api/client';
+import { LONG_TIME_LIMIT_MS, request } from '../../api/client';
 import { useAction, useApi } from '../../api/hooks';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { InteractionNotice } from '../../components/Interactions';
-import { ErrorState, PageState } from '../../components/states';
+import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { CUSTOM_CHOICE_PREFIX } from '../../format';
 import { useToast } from '../../toast';
@@ -43,7 +43,7 @@ export function MergePage(): ReactElement {
         ]
       : null,
   );
-  if (error || !page) return <PageState error={error} onRetry={reload} />;
+  if (!page) return <PageState error={error} onRetry={reload} />;
   if (!preview) {
     return <PageState error={previewError} onRetry={retry} label="Combining changes…" />;
   }
@@ -66,6 +66,8 @@ export function MergePage(): ReactElement {
     run(async () => {
       const version = await request<VersionView>(`/change-requests/${id}/merge`, {
         body: { resolutions },
+        // a merge rebuilds a workbook, which can take a while on a large one
+        timeLimitMs: LONG_TIME_LIMIT_MS,
       });
       toast('ok', `Merged into ${T.main} as version ${version.number}`);
       navigate(`/cr/${id}`);
@@ -87,6 +89,7 @@ export function MergePage(): ReactElement {
     footerNote = `Merging creates a new version of ${T.main} and closes the request.`;
   return (
     <div className="page" style={{ maxWidth: 1100 }}>
+      <ReloadFailed error={error} onRetry={reload} />
       <div className="ph">
         <div className="grow">
           <h1>Resolve conflicts</h1>

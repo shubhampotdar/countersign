@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ErrorBody } from '../../src/shared/api/common';
+import { makeXlsx, type Spec } from '../helpers';
 import {
   addPeople,
   openTestServices,
@@ -16,10 +17,20 @@ import {
 let services: TestServices;
 let server: TestServer;
 
+const RENT = (rent: number): Spec => ({ Model: [['Rent', rent]] });
+
 beforeAll(async () => {
   // the demo, so each request acts as its first sample person without signing in
   services = openTestServices({ demo: true });
   addPeople(services, [['ana', 'Ana', 'Analyst']]);
+  // workspace 1 and change request 1 are Ana's, so each refusal below is about the request, not access
+  const { wf } = services;
+  const workspace = wf.createWorkspace('Deals', '', { members: { ana: 'owner' } });
+  const file = await wf.addFile(workspace.id, 'Model.xlsx', await makeXlsx(RENT(100)), 'ana');
+  const draft = wf.startDraft(file.id, 'Rent', 'ana');
+  const edited = await makeXlsx(RENT(110));
+  await wf.addDraftVersion(draft.id, edited, 'Rent', 'ana', 'upload', 'Model.xlsx');
+  await wf.openChangeRequest(draft.id, 'Rent', '', [], 'ana');
   server = await startTestServer(services);
 });
 

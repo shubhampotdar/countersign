@@ -19,6 +19,7 @@
     "dev": "tsx scripts/dev.ts",
     "seed": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/seed.ts",
     "reset": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/seed.ts --force",
+    "examples": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx scripts/seed.ts --examples",
     "build": "vite build",
     "server": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/server/index.ts",
     "countersign": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/bin.ts",

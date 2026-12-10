@@ -6,7 +6,7 @@ This folder imports nothing but `zod` and the engine's browser types (`src/engin
 
 ## Finding a route's schemas
 
-Each file holds one group of endpoints: `identity.ts`, `sessions.ts`, `invitations.ts`, `members.ts`, `tokens.ts`, `notifications.ts`, `instance.ts`, and the groups that predate them (`workspaces.ts`, `files.ts`, `drafts.ts`, `versions.ts`, `change-requests.ts`, `evidence.ts`). `index.ts` exports each group as a namespace, so `api.identity.signIn` is the sign-in endpoint.
+Each file holds one group of endpoints: `identity.ts`, `sessions.ts`, `invitations.ts`, `members.ts`, `tokens.ts`, `notifications.ts`, `instance.ts`, and the groups that predate them (`workspaces.ts`, `files.ts`, `drafts.ts`, `versions.ts`, `change-requests.ts`, `evidence.ts`). `index.ts` exports each group as a namespace, so `api.identity.signIn` is the sign-in endpoint. `links.ts` (`api.links`) is not endpoints: it holds the paths of the invitation and password reset pages and the functions that build those links, which the server uses to make them and the web app to route them.
 
 Each endpoint is a constant made by `endpoint()` (in `endpoint.ts`), named for what it does in camelCase (`signIn`, `listMembers`, `getChangeRequest`). It holds everything about the route:
 

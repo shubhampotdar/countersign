@@ -9,6 +9,7 @@ import { HttpError, unreadableFile } from '../errors';
 import type { Workflow } from '../workflow';
 import { BUILT_IN_RUNNER } from '../workflow/checks';
 import { UNREADABLE } from '../workflow/files';
+import { accessTo, instance, inWorkspace, SIGNED_IN, workspaceAt } from './access';
 import { type Route, route, type UploadedFile } from './route';
 import { crSummary, eventView, usersById, versionView } from './views';
 
@@ -30,10 +31,11 @@ const STORAGE_DESCRIPTION = 'Local disk';
 export function workspaceRoutes(wf: Workflow): Route[] {
   const { db } = wf;
   return [
-    route(api.getBootstrap, () => ({
+    route(api.getBootstrap, SIGNED_IN, (ctx) => ({
       app: APP_NAME,
-      users: db.users.all(),
-      workspaces: db.workspaces.all().map((w) => ({
+      // only people you share a workspace with, and you
+      users: db.users.colleaguesOf(ctx.actor()),
+      workspaces: db.workspaces.ofMember(ctx.actor()).map((w) => ({
         ...w,
         files: db.files.countInWorkspace(w.id),
         openRequests: db.changeRequests.countOpenInWorkspace(w.id),
@@ -43,7 +45,7 @@ export function workspaceRoutes(wf: Workflow): Route[] {
       examples: wf.kindExamples(),
     })),
 
-    route(api.compareFiles, async ({ files: { a, b } }) => {
+    route(api.compareFiles, SIGNED_IN, async ({ files: { a, b } }) => {
       const kind = kindFromName(a.name);
       const kindB = kindFromName(b.name);
       if (!kind || !kindB)
@@ -73,7 +75,7 @@ export function workspaceRoutes(wf: Workflow): Route[] {
       return { kind, diff, before, after, ...extra, ms: Date.now() - started };
     }),
 
-    route(api.getWorkspace, async ({ params }) => {
+    route(api.getWorkspace, inWorkspace('read', workspaceAt()), async ({ params, who, found }) => {
       const workspace = wf.workspace(params.id);
       const files = db.files.inWorkspace(workspace.id).map((f) => ({
         ...f,
@@ -85,19 +87,44 @@ export function workspaceRoutes(wf: Workflow): Route[] {
       for (const cr of db.changeRequests.inWorkspace(workspace.id))
         requests.push(await crSummary(wf, cr));
       const activity = db.events.latestInWorkspace(workspace.id, ACTIVITY_LIMIT).map(eventView);
-      return { workspace, files, requests, activity, users: usersById(wf) };
+      return {
+        access: accessTo(who(), found[0]),
+        workspace,
+        files,
+        requests,
+        activity,
+        users: usersById(wf),
+      };
     }),
 
-    route(api.createWorkspace, ({ body, actor }) =>
-      wf.createWorkspace(body.name, body.description, { owner: actor() }),
-    ),
+    route(api.createWorkspace, instance('create-workspace'), (ctx) => {
+      const created = wf.createWorkspace(ctx.body.name, ctx.body.description, {
+        owner: ctx.actor(),
+      });
+      ctx.audit({
+        action: 'workspace-created',
+        target: { type: 'workspace', id: created.id, label: created.name },
+        workspaceId: created.id,
+      });
+      return created;
+    }),
 
-    route(api.updateWorkspaceSettings, ({ params, body }) =>
-      wf.updateWorkspaceSettings(params.id, body),
-    ),
+    route(api.updateWorkspaceSettings, inWorkspace('administer', workspaceAt()), (ctx) => {
+      const updated = wf.updateWorkspaceSettings(ctx.params.id, ctx.body);
+      ctx.audit({
+        action: 'workspace-settings-changed',
+        target: { type: 'workspace', id: updated.id, label: updated.name },
+        workspaceId: updated.id,
+        detail: { ...ctx.body },
+      });
+      return updated;
+    }),
 
-    route(api.addFile, ({ params, body, files: { file }, actor }) =>
-      wf.addFile(params.id, file.name, file.buffer, actor(), body.message || 'First version'),
+    route(
+      api.addFile,
+      inWorkspace('contribute', workspaceAt()),
+      ({ params, body, files: { file }, actor }) =>
+        wf.addFile(params.id, file.name, file.buffer, actor(), body.message || 'First version'),
     ),
   ];
 }

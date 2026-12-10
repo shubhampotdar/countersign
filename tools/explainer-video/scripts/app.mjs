@@ -3,7 +3,7 @@
  *
  *   node scripts/app.mjs snapshot   copy the app (APP_DIR) into work/app and build its web front end
  *   node scripts/app.mjs seed       wipe work/data and seed the demo data into it
- *   node scripts/app.mjs start      start the copy on VIDEO_PORT (default 4320) and wait until it answers
+ *   node scripts/app.mjs start      start the copy as the demo on VIDEO_PORT (default 4320), wait until it answers
  *   node scripts/app.mjs stop       stop it
  *
  * Why a copy: the app may be edited while a recording runs, and recording approves and merges change
@@ -49,6 +49,8 @@ const env = {
   ...process.env,
   PORT: String(PORT),
   COUNTERSIGN_DATA: DATA,
+  // the seeded data is a demo database, which the server opens only in demo mode
+  COUNTERSIGN_DEMO: 'true',
   NODE_OPTIONS: '--disable-warning=ExperimentalWarning', // node:sqlite warns on every start
 };
 

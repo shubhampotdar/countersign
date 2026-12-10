@@ -33,7 +33,7 @@ async function setup() {
     ['vp', 'Vera', 'VP'],
     ['pt', 'Pat', 'Partner'],
   ]);
-  const ws = w.createWorkspace('Test', '');
+  const ws = w.createWorkspace('Test', '', { members: { ana: 'owner', vp: 'owner', pt: 'owner' } });
   const buf = await makeXlsx(SPEC, { 'Rent Roll!D6': '0.00%', 'Assumptions!B4': '0.00%' });
   const f = await w.addFile(ws.id, 'Model.xlsx', buf, 'ana');
   return { w, ws, f };

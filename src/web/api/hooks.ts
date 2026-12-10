@@ -5,7 +5,14 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '../toast';
-import { type ApiError, isCancelled, onSignedIn, request, toApiError } from './client';
+import {
+  type ApiError,
+  isCancelled,
+  onMaybeChanged,
+  onSignedIn,
+  request,
+  toApiError,
+} from './client';
 
 export interface ApiState<T> {
   /** the response for this path; kept while a reload of the same path is in flight */
@@ -61,6 +68,8 @@ export function useApi<T>(path: string | null): ApiState<T> {
   // refused because the session had ended: load again once the person is signed back in
   const waitingForSignIn = forPath?.error?.reason === 'signed-out';
   useEffect(() => (waitingForSignIn ? onSignedIn(reload) : undefined), [waitingForSignIn, reload]);
+  // a change ran out of time: show what the server holds now, whether or not it was made
+  useEffect(() => (path === null ? undefined : onMaybeChanged(reload)), [path, reload]);
   // loading from the first render with a new path, not one render later when the request starts
   const loading = path !== null && forPath?.generation !== generation;
   return {
@@ -110,6 +119,9 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
         if (isCancelled(e)) return false;
         const error = toApiError(e);
         if (handled?.(error)) return false;
+        // a session that ended is taken in one place, the dialog over the page; a toast for it
+        // would sit under that dialog's backdrop
+        if (error.reason === 'signed-out') return false;
         if (!inDialog) toast('error', error.message);
         else if (mounted.current) setFailure(error);
         return false;

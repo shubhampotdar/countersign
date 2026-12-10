@@ -28,7 +28,7 @@ function ClosedBox({ crId, reload }: { crId: number; reload: () => void }): Reac
   const { busy, run } = useAction();
   const reopen = (): Promise<boolean> =>
     run(async () => {
-      await request(`/change-requests/${crId}/reopen`, { body: {} });
+      await request(`/change-requests/${crId}/reopen`, { method: 'POST' });
       reload();
     });
   return (

@@ -31,8 +31,17 @@ export interface MergePlan {
   conflicts: MergeConflict[];
   unresolved: MergeConflict[];
   stats: Record<string, number>;
+  /** what to know when a work budget made the merge coarser than usual (D14) */
+  notices: string[];
   /** null when Main has not moved */
   result: EngineMergeResult<AnyModel> | null;
+}
+
+/** The engine's notices on a merge result, read without assuming the result carries any. */
+function noticesOf(result: object): string[] {
+  return 'notices' in result && Array.isArray(result.notices)
+    ? result.notices.filter((notice): notice is string => typeof notice === 'string')
+    : [];
 }
 
 /** Three-way merge of the draft into Main, as a dry run. */
@@ -50,7 +59,17 @@ export async function computeMerge(
   const head = records.version(draft.headVersionId);
   const mainMoved = main.id !== base.id;
   if (!mainMoved) {
-    return { mainMoved, base, main, head, conflicts: [], unresolved: [], stats: {}, result: null };
+    return {
+      mainMoved,
+      base,
+      main,
+      head,
+      conflicts: [],
+      unresolved: [],
+      stats: {},
+      notices: [],
+      result: null,
+    };
   }
   const [baseModel, mainModel, headModel] = await Promise.all([
     models.get(file.kind, base.blob),
@@ -69,6 +88,7 @@ export async function computeMerge(
     conflicts: result.conflicts,
     unresolved: result.unresolved,
     stats: result.stats,
+    notices: noticesOf(result),
     result,
   };
 }

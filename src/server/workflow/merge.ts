@@ -95,7 +95,7 @@ async function writeAndCheck(
   return {
     buf: out.buffer,
     writer: out.writer,
-    notices: out.notices,
+    notices: [...plan.notices, ...out.notices],
     check: plan.result.selfCheck(written),
   };
 }

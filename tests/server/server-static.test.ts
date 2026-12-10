@@ -20,6 +20,7 @@ beforeAll(async () => {
   // the demo, so an API request acts as its first sample person without signing in
   services = openTestServices({ demo: true });
   addPeople(services, [['ana', 'Ana', 'Analyst']]);
+  services.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } });
   const dist = path.join(services.root, '.hidden-folder', 'app', 'dist', 'web');
   mkdirSync(path.join(dist, 'assets'), { recursive: true });
   writeFileSync(
@@ -50,8 +51,8 @@ describe('serving the web app', () => {
     expect(r.status).toBe(404);
     const body = await r.text();
     expect(body).not.toMatch(/\n\s+at /);
-    const bad = await fetch(`${server.api}/change-requests/1/comments`, {
-      method: 'POST',
+    const bad = await fetch(`${server.api}/workspaces/1/settings`, {
+      method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: '{not json',
     });

@@ -6,8 +6,8 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { readStamp } from '../../../src/engine';
-import { api, json, type ChangeRequestJson, type FileJson } from '../api';
-import { BASE, DATA, assert, ok } from '../harness';
+import { api, attempt, json, type ChangeRequestJson, type FileJson } from '../api';
+import { DATA, assert, ok, stampKey } from '../harness';
 import type { Ui } from '../ui';
 
 export async function cleanPath(ui: Ui): Promise<void> {
@@ -47,11 +47,12 @@ export async function cleanPath(ui: Ui): Promise<void> {
   const edited = Buffer.from(await sampleEdit.arrayBuffer());
   const editedPath = path.join(DATA, 'Harbor Way Model - edited.xlsx');
   writeFileSync(editedPath, edited);
-  const stamp = await readStamp(edited);
+  const stamp = await readStamp(edited, { secret: stampKey() });
   assert(
     stamp?.stamp.label.startsWith('Main version 4'),
     'the downloaded copy carries a version stamp (Main version 4)',
   );
+  assert(stamp?.verified === true, 'the stamp is signed with this installation’s key');
   await ui.upload('upload-input', editedPath);
   await ui.type('upload-message', 'Opex to the 2027 budget; reserves now grow with inflation');
   await ui.click('upload-submit');
@@ -103,9 +104,9 @@ export async function cleanPath(ui: Ui): Promise<void> {
     (await page.$('[data-testid="approve"]')) === null,
     'the author does not get an Approve button on their own request',
   );
-  const selfApprove = await fetch(`${BASE}/api/change-requests/${crId}/reviews`, {
+  const selfApprove = await attempt(`/change-requests/${crId}/reviews`, 'marcus', {
     method: 'POST',
-    headers: { 'x-user-id': 'marcus', 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ state: 'approved' }),
   });
   assert(selfApprove.status === 403, 'the server refuses self-approval (403)');

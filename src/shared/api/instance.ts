@@ -1,7 +1,8 @@
 /**
  * Facts about this installation that the web app needs before anyone signs
  * in: which version runs, whether it still needs its first administrator,
- * whether it is the demo, and whether it can send email.
+ * whether it is the demo, whether it can send email, and who may create a
+ * workspace.
  */
 import { z } from 'zod';
 import { endpoint } from './endpoint';
@@ -20,6 +21,8 @@ export const InstanceInfo = z.object({
   emailEnabled: z.boolean(),
   /** the largest file an upload may be */
   maxUploadBytes: z.number().int().positive(),
+  /** who may create a workspace: anyone signed in, or administrators only (admin.ts) */
+  workspaceCreation: z.enum(['anyone', 'admins']),
 });
 export type InstanceInfo = z.infer<typeof InstanceInfo>;
 

@@ -69,6 +69,7 @@ export async function runChecks(core: WorkflowCore, crId: number): Promise<void>
       versionId: head.id,
       passed: count('passed'),
       failed: count('failed'),
+      notRun: count('not-run'),
       total: outcomes.length,
     },
   );

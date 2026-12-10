@@ -35,7 +35,7 @@ describe('the demo’s stamp key', () => {
     services = openTestServices();
     addPeople(services, [['ana', 'Ana', 'Analyst']]);
     const { wf } = services;
-    const workspace = wf.createWorkspace('Deals', '');
+    const workspace = wf.createWorkspace('Deals', '', { members: { ana: 'owner' } });
     const file = await wf.addFile(workspace.id, 'Model.xlsx', MODEL, 'ana');
     const version = wf.version(wf.file(file.id).mainVersionId);
     const forged = await stampPackage(

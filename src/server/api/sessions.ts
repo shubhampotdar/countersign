@@ -9,16 +9,17 @@ import { listSessions } from '../auth/sessions';
 import { HttpError } from '../errors';
 import { pageOf } from './paging';
 import { OK, type Route, route } from './route';
+import { SIGNED_IN } from './access';
 
 export function sessionRoutes(core: IdentityCore): Route[] {
   return [
-    route(api.listSessions, (ctx) => {
+    route(api.listSessions, SIGNED_IN, (ctx) => {
       notInDemo(core, 'Session lists');
       const current = ctx.auth?.via === 'session' ? ctx.auth.sessionId : null;
       return pageOf(listSessions(core, ctx.actor(), current), ctx.query);
     }),
 
-    route(api.endSession, (ctx) => {
+    route(api.endSession, SIGNED_IN, (ctx) => {
       notInDemo(core, 'Session lists');
       if (ctx.auth?.via === 'session' && ctx.auth.sessionId === ctx.params.id) ctx.signOut();
       else if (!core.db.sessions.delete(ctx.params.id, ctx.actor()))
@@ -26,7 +27,7 @@ export function sessionRoutes(core: IdentityCore): Route[] {
       return OK;
     }),
 
-    route(api.endOtherSessions, (ctx) => {
+    route(api.endOtherSessions, SIGNED_IN, (ctx) => {
       notInDemo(core, 'Session lists');
       const current = ctx.auth?.via === 'session' ? ctx.auth.sessionId : null;
       return { ended: core.db.sessions.deleteAllOf(ctx.actor(), current) };

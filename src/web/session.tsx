@@ -14,7 +14,7 @@ import {
 } from 'react';
 import type { User, UsersById } from '../shared/api/records';
 import type { Bootstrap } from '../shared/api/workspaces';
-import { type ApiError, request, toApiError } from './api/client';
+import { type ApiError, onMaybeChanged, request, toApiError } from './api/client';
 
 interface Session {
   boot: Bootstrap | null;
@@ -33,6 +33,11 @@ export function useSession(): Session {
   const session = useContext(SessionContext);
   if (!session) throw new Error('useSession() is used outside <SessionProvider>');
   return session;
+}
+
+/** Whether someone is using the app (signed in, or acting in the demo), so it has pages to offer. */
+export function useHasSession(): boolean {
+  return useContext(SessionContext) !== null;
 }
 
 export function SessionProvider({
@@ -59,6 +64,8 @@ export function SessionProvider({
   }, []);
   // what a person can see depends on who they are
   useEffect(refreshBoot, [refreshBoot, userId]);
+  // a change that ran out of time may have added a workspace or a file the summary counts
+  useEffect(() => onMaybeChanged(refreshBoot), [refreshBoot]);
   const session = useMemo((): Session => {
     const users: UsersById = Object.fromEntries((boot?.users ?? []).map((u) => [u.id, u]));
     const me = users[userId] ?? account;

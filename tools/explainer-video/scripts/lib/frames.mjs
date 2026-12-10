@@ -8,6 +8,7 @@
  */
 import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { actInPage } from './demo.mjs';
 
 /** The browser window. GIFs are this size, so the app's text is shown at its real size. */
 export const VIEWPORT = { width: 1200, height: 720 };
@@ -148,10 +149,10 @@ export function createFrames(page, { outDir, base }) {
     await capture(FRAME);
   }
 
-  /** Open a page of the app as `user` (the demo keeps the user in local storage). */
+  /** Open a page of the app as `user` (a demo session, kept in the browser's cookie). */
   async function go(p, user) {
     await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
-    await page.evaluate((u) => localStorage.setItem('countersign.user', u), user);
+    await actInPage(page, user);
     await page.goto(`${base}${p}`, { waitUntil: 'networkidle0' });
     await settle(500);
   }

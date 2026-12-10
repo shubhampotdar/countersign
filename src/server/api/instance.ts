@@ -2,7 +2,9 @@
 import * as api from '../../shared/api/instance';
 import { APP_NAME } from '../../shared/glossary';
 import { setupRequired } from '../auth/accounts';
+import { instanceSettings } from '../auth/admin';
 import type { IdentityCore } from '../auth/core';
+import { PUBLIC } from './access';
 import { type Route, route } from './route';
 
 export interface InstanceFacts {
@@ -12,7 +14,7 @@ export interface InstanceFacts {
 
 export function instanceRoutes(core: IdentityCore, facts: InstanceFacts): Route[] {
   return [
-    route(api.getInstance, () => ({
+    route(api.getInstance, PUBLIC, () => ({
       name: APP_NAME,
       version: facts.version,
       // set by the release build; a server run from source does not know it
@@ -22,6 +24,7 @@ export function instanceRoutes(core: IdentityCore, facts: InstanceFacts): Route[
       // email arrives with notifications (D18)
       emailEnabled: false,
       maxUploadBytes: facts.maxUploadBytes,
+      workspaceCreation: instanceSettings(core).workspaceCreation,
     })),
   ];
 }

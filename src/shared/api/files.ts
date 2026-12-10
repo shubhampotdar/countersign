@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { OutputImpact as OutputImpactType } from '../../engine/browser';
 import { Id, IdParam, Ok, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
+import { WorkspaceAccess } from './members';
 import {
   ColumnNumber,
   ColumnParam,
@@ -60,6 +61,8 @@ export const KeyOutputValue = z.object({
 export type KeyOutputValue = z.infer<typeof KeyOutputValue>;
 
 export const FilePageData = z.object({
+  /** your role here and what it allows (members.ts) */
+  access: WorkspaceAccess,
   file: FileRecord,
   workspace: WorkspaceRecord,
   main: VersionView,

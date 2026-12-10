@@ -9,7 +9,7 @@ import type { ImpactRule } from '../../shared/api/change-requests';
 import type { Impact } from '../../shared/api/records';
 import type { MergeRow } from '../db/tables/merges';
 import type { ReviewRow } from '../db/tables/reviews';
-import { plural } from '../text';
+import { plural, sentence } from '../text';
 import { latestChecks } from './checks';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, refocusDrivers } from './key-outputs';
@@ -63,6 +63,9 @@ export function mergeBlockers(core: WorkflowCore, crId: number): MergeBlockers {
       blockers.push(
         `${plural(failed.length, 'check')} failed: ${failed.map((c) => c.name).join(', ')}.`,
       );
+    // a check that did not run has not passed; an owner who accepts that turns the rule off
+    for (const check of checks.filter((c) => c.status === 'not-run'))
+      blockers.push(`The check “${check.name}” did not run. ${sentence(check.summary)}`.trimEnd());
   }
   return { blockers, approvals, required: workspace.requiredApprovals };
 }

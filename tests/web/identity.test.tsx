@@ -6,35 +6,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import type { Me } from '../../src/shared/api/identity';
-import type { InstanceInfo } from '../../src/shared/api/instance';
 import { App } from '../../src/web/App';
 import { request } from '../../src/web/api/client';
+import { ADA, INSTANCE, PRIYA } from './instances';
 import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import workspace from './fixtures/workspaces-1.json';
-
-const INSTANCE: InstanceInfo = {
-  name: 'Countersign',
-  version: '1.0.0',
-  commit: null,
-  demo: false,
-  setupRequired: false,
-  emailEnabled: true,
-  maxUploadBytes: 50_000_000,
-};
-
-const ADA: Me = {
-  id: 'ada',
-  name: 'Ada Lovelace',
-  email: 'ada@example.com',
-  title: 'Controller',
-  team: 'Finance',
-  initials: 'AL',
-  color: '#2b55a3',
-  role: 'admin',
-  createdAt: '2026-12-10T09:30:00.000Z',
-};
 
 function openAt(path: string): void {
   render(
@@ -153,7 +130,7 @@ describe('a session that ends mid-work', () => {
     openAt('/');
     await screen.findByRole('heading', { name: 'Workspaces' });
     await act(async () => {
-      await request('/drafts/1/close', { body: {} }).catch(() => undefined);
+      await request('/drafts/1/close', { method: 'POST' }).catch(() => undefined);
     });
     const dialog = await screen.findByRole('dialog', { name: 'Your session has ended' });
     // the page is still there behind it
@@ -261,12 +238,11 @@ describe('links with a token', () => {
 
 describe('the demo', () => {
   it('needs no sign-in, says it is a demo, and signs in as the sample person picked', async () => {
-    const priya = { ...ADA, id: 'priya', name: 'Priya', email: null };
     const api = fakeApi({
       '/instance': { ...INSTANCE, demo: true },
-      '/me': priya,
+      '/me': PRIYA,
       '/demo/sign-in': (call: FakeCall) => ({
-        ...priya,
+        ...PRIYA,
         id: (call.body as { userId: string }).userId,
       }),
       '/bootstrap': bootstrap,
@@ -280,14 +256,22 @@ describe('the demo', () => {
     );
   });
 
-  it('acts through the x-user-id header on a server from before sign-in', async () => {
-    const api = fakeApi({ '/bootstrap': bootstrap });
-    localStorage.removeItem('countersign.user');
+  it('shows an error with Try again, never demo controls, when /instance is missing', async () => {
+    let instanceAnswers = 0;
+    const api = fakeApi({
+      '/instance': () => {
+        instanceAnswers += 1;
+        return instanceAnswers === 1 ? failing(404, 'No API route for GET /instance')() : INSTANCE;
+      },
+      '/me': failing(401, 'Sign in to continue.'),
+    });
     openAt('/');
-    await screen.findByTestId('demo-note');
-    fireEvent.click(await screen.findByTestId('user-switcher'));
-    fireEvent.click(screen.getByTestId('as-marcus'));
-    await waitFor(() => expect(localStorage.getItem('countersign.user')).toBe('marcus'));
-    expect(api.calls.some((c) => c.path === '/me')).toBe(false);
+    const failure = await screen.findByRole('alert');
+    expect(failure.textContent).toContain('No API route for GET /instance');
+    expect(screen.queryByTestId('demo-note')).toBeNull();
+    expect(screen.queryByTestId('user-switcher')).toBeNull();
+    fireEvent.click(within(failure).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeTruthy();
+    expect(api.calls.some((c) => c.headers['x-user-id'] !== undefined)).toBe(false);
   });
 });

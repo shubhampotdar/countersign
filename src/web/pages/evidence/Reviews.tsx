@@ -2,6 +2,7 @@
 import type { ReactElement } from 'react';
 import type { EvidencePack } from '../../../shared/api/evidence';
 import { resolutionText } from '../../components/timeline/resolutions';
+import { statusWords, verdictOf } from '../change-request/check-status';
 import { absTime } from '../../format';
 import { Sha, who, type ChangeRequestFacts } from './parts';
 
@@ -91,8 +92,10 @@ export function Checks({ checks }: { checks: EvidencePack['checks'] }): ReactEle
         {checks.map((check) => (
           <tr key={`${check.key}|${check.startedAt}`}>
             <td>{check.check}</td>
-            <td className={`ev-tight ${check.result === 'failed' ? 'warn-text' : ''}`}>
-              {check.result}
+            <td
+              className={`ev-tight ${['failed', 'other'].includes(verdictOf(check.result)) ? 'warn-text' : ''}`}
+            >
+              {statusWords(check.result)}
             </td>
             <td>
               {check.summary}

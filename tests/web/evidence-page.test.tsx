@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/web/App';
 import { fakeApi } from './fake-api';
+import { DEMO_INSTANCE, PRIYA } from './instances';
 import bootstrap from './fixtures/bootstrap.json';
 import evidence from './fixtures/change-requests-20-evidence.json';
 
@@ -12,6 +13,8 @@ describe('the evidence page', () => {
   it('links its breadcrumb to the workspace the change request is in', async () => {
     // request 20 is in the second workspace, Bayview
     fakeApi({
+      '/instance': DEMO_INSTANCE,
+      '/me': PRIYA,
       '/bootstrap': bootstrap,
       '/change-requests/20/evidence': evidence,
     });

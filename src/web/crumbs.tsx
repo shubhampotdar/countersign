@@ -1,6 +1,7 @@
 /**
  * The breadcrumb trail in the top bar. The shell owns the trail; each page
- * says where it is with `useCrumbs` once its data has loaded.
+ * says where it is with `useCrumbs` once its data has loaded. The trail also titles the browser
+ * tab, most specific first: "Q3 forecast · 120 Harbor Way · Countersign".
  */
 import {
   createContext,
@@ -10,6 +11,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { APP_NAME } from '../shared/glossary';
 
 export interface Crumb {
   label: string;
@@ -30,8 +32,16 @@ function useCrumbsContext(): CrumbsState {
   return context;
 }
 
+/** The browser tab's title for a page called `names`, most specific first. */
+export function tabTitle(...names: string[]): string {
+  return [...names, APP_NAME].join(' · ');
+}
+
 export function CrumbsProvider({ children }: { children: ReactNode }): ReactElement {
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
+  useEffect(() => {
+    document.title = tabTitle(...crumbs.map((c) => c.label).toReversed());
+  }, [crumbs]);
   return <CrumbsContext.Provider value={{ crumbs, setCrumbs }}>{children}</CrumbsContext.Provider>;
 }
 

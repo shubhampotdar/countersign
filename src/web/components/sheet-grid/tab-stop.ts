@@ -36,9 +36,7 @@ export function rowsToDraw(range: Range, keep: (number | undefined)[]): number[]
   for (const ri of keep) {
     if (ri !== undefined && ri >= 0 && ri < range.count) indexes.add(ri);
   }
-  // sorts a fresh copy; toSorted is not in the ES2022 library the app is built against
-  // oxlint-disable-next-line unicorn/no-array-sort
-  return [...indexes].sort((a, b) => a - b);
+  return [...indexes].toSorted((a, b) => a - b);
 }
 
 /** One drawn row, or the empty space standing for rows that are not drawn. */

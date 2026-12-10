@@ -26,7 +26,9 @@ import type { Me } from '../../src/shared/api/identity';
 import type { InvitationCreated } from '../../src/shared/api/invitations';
 import type { Session } from '../../src/shared/api/sessions';
 import type { TokenCreated } from '../../src/shared/api/tokens';
+import type { AdminUser, AdminWorkspace, AuditEvent } from '../../src/shared/api/admin';
 import type { Page } from '../../src/shared/api/common';
+import type { Member } from '../../src/shared/api/members';
 import {
   addPeople,
   ApiClient,
@@ -57,7 +59,9 @@ beforeAll(async () => {
     ['vp', 'Vera', 'Vice President'],
     ['pt', 'Pat', 'Partner'],
   ]);
-  workspaceId = services.wf.createWorkspace('Deals', 'Models and leases').id;
+  workspaceId = services.wf.createWorkspace('Deals', 'Models and leases', {
+    members: { ana: 'owner', vp: 'owner', pt: 'owner' },
+  }).id;
   server = await startTestServer(services, { examplesDir: EXAMPLES });
   for (const id of ['ana', 'vp', 'pt']) people[id] = await new ApiClient(server).demoSignIn(id);
 });
@@ -328,7 +332,9 @@ describe('every route of identity', () => {
   });
 
   it('invites someone, who accepts and joins', async () => {
-    const workspace = accounts.wf.createWorkspace('Deals', '');
+    const workspace = accounts.wf.createWorkspace('Deals', '', {
+      owner: accounts.db.users.byEmail('ada@example.com')?.id,
+    });
     const first = await okAs<InvitationCreated>(
       admin,
       'POST',
@@ -372,7 +378,7 @@ describe('every route of identity', () => {
         .status,
     ).toBe(409);
     const ben = accounts.db.users.byEmail('ben@example.com');
-    const link = createPasswordReset(accounts.identity, String(ben?.id), site.origin);
+    const { link } = createPasswordReset(accounts.identity, String(ben?.id), site.origin);
     const token = link.split('#')[1];
     expect(await okAs(stranger, 'POST', '/auth/password-reset/lookup', { token })).toMatchObject({
       email: 'ben@example.com',
@@ -381,6 +387,61 @@ describe('every route of identity', () => {
       token,
       password: 'a new password',
     });
+  });
+
+  it('administers people, settings and workspaces, whose members an owner manages', async () => {
+    const users = await okAs<Page<AdminUser>>(admin, 'GET', '/admin/users');
+    expect(users.items.map((u) => u.email)).toEqual(['ada@example.com', 'ben@example.com']);
+    const made = await okAs<{ user: AdminUser; link: string }>(admin, 'POST', '/admin/users', {
+      email: 'cy@example.com',
+      name: 'Cy Reviewer',
+    });
+    expect(made.user).toMatchObject({ role: 'member', canSignIn: false, workspaces: 0 });
+    expect(made.link).toMatch(new RegExp(`^${site.origin}/reset-password#[\\w-]{43}$`));
+    const cy = made.user.id;
+    expect(await okAs(admin, 'PATCH', `/admin/users/${cy}`, { role: 'admin' })).toMatchObject({
+      role: 'admin',
+    });
+    expect(await okAs(admin, 'POST', `/admin/users/${cy}/end-access`)).toEqual({
+      sessions: 0,
+      tokens: 0,
+    });
+    const reset = await okAs<{ link: string }>(admin, 'POST', `/admin/users/${cy}/password-reset`);
+    expect(reset.link).toContain('/reset-password#');
+
+    expect(await okAs(admin, 'GET', '/admin/settings')).toEqual({ workspaceCreation: 'anyone' });
+    await okAs(admin, 'PATCH', '/admin/settings', { workspaceCreation: 'admins' });
+    expect(await okAs(admin, 'GET', '/instance')).toMatchObject({ workspaceCreation: 'admins' });
+    await okAs(admin, 'PATCH', '/admin/settings', { workspaceCreation: 'anyone' });
+
+    const ben = String(accounts.db.users.byEmail('ben@example.com')?.id);
+    const bens = accounts.wf.createWorkspace('Ben’s deals', '', { owner: ben });
+    const listed = await okAs<Page<AdminWorkspace>>(admin, 'GET', '/admin/workspaces');
+    expect(listed.items.find((w) => w.id === bens.id)).toMatchObject({
+      owners: [{ id: ben }],
+      members: 1,
+      yourRole: null,
+    });
+    expect((await admin.call('GET', `/workspaces/${bens.id}/members`)).status).toBe(404);
+    expect(await okAs(admin, 'POST', `/admin/workspaces/${bens.id}/claim`)).toMatchObject({
+      role: 'owner',
+    });
+    const members = await okAs<Page<Member>>(admin, 'GET', `/workspaces/${bens.id}/members`);
+    expect(members.items.map((m) => [m.user.email, m.role])).toEqual([
+      ['ada@example.com', 'owner'],
+      ['ben@example.com', 'owner'],
+    ]);
+    await okAs(admin, 'PATCH', `/workspaces/${bens.id}/members/${ben}`, { role: 'viewer' });
+    await okAs(admin, 'DELETE', `/workspaces/${bens.id}/members/${ben}`);
+
+    const log = await okAs<Page<AuditEvent>>(admin, 'GET', '/admin/audit?limit=200');
+    expect(log.items.map((e) => e.action)).toEqual(
+      expect.arrayContaining(['workspace-claimed', 'member-role-changed', 'member-removed']),
+    );
+    const csv = await admin.call('GET', '/admin/audit/export?action=workspace-claimed');
+    expect(csv.status).toBe(200);
+    expect(csv.headers.get('content-type')).toMatch(/^text\/csv/);
+    expect(csv.bytes.toString('utf8').split('\r\n')[1]).toContain('workspace-claimed');
   });
 
   it('reached every route of the API, in the demo and outside it', () => {

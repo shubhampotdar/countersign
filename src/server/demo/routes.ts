@@ -17,6 +17,7 @@ import { addressKey } from '../auth/rate-limit';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { sampleEditDocx, sampleEditXlsx } from './sample-edits';
+import { draftAt, inWorkspace, PUBLIC, SIGNED_IN } from '../api/access';
 
 const DEMO_FILE = /\.(xlsx|docx)$/;
 
@@ -35,7 +36,7 @@ async function demoFiles(dir: string): Promise<string[]> {
 export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: string): Route[] {
   const { db } = identity;
   return [
-    route(api.demoSignIn, (ctx) => {
+    route(api.demoSignIn, PUBLIC, (ctx) => {
       identity.limits.demoSignIn.take(addressKey(ctx.client.address));
       // only the people the demo's seed made, never anyone just because they have no password
       const user =
@@ -45,9 +46,9 @@ export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: st
       return me(identity, user.id);
     }),
 
-    route(api.listDemoFiles, () => demoFiles(examplesDir)),
+    route(api.listDemoFiles, SIGNED_IN, () => demoFiles(examplesDir)),
 
-    route(api.downloadDemoFile, async ({ params }) => {
+    route(api.downloadDemoFile, SIGNED_IN, async ({ params }) => {
       // only names from the listing, so the path cannot leave the folder
       if (!(await demoFiles(examplesDir)).includes(params.name))
         throw new HttpError('not_found', 'No such sample file.');
@@ -56,7 +57,7 @@ export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: st
       return new FileReply(bytes, params.name, engineFor(kind).mime);
     }),
 
-    route(api.sampleEdit, async ({ params, query, actor }) => {
+    route(api.sampleEdit, inWorkspace('read', draftAt()), async ({ params, query, actor }) => {
       const draft = wf.draft(params.id);
       const file = wf.file(draft.fileId);
       const downloaded = await wf.stampedDownload(draft.headVersionId, actor());

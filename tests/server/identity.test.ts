@@ -11,6 +11,12 @@ import { Passwords } from '../../src/server/auth/passwords';
 import { ErrorBody } from '../../src/shared/api/common';
 import type { Me } from '../../src/shared/api/identity';
 import type { InvitationCreated } from '../../src/shared/api/invitations';
+import {
+  INVITATION_PATH,
+  invitationLink,
+  PASSWORD_RESET_PATH,
+  passwordResetLink,
+} from '../../src/shared/api/links';
 import type { TokenCreated } from '../../src/shared/api/tokens';
 import { tokenAdmits } from '../../src/server/auth/gate';
 import { loadConfig } from '../../src/server/config';
@@ -127,6 +133,8 @@ describe('the first administrator', () => {
   it('is made once, signed in at once, and setup is then refused', async () => {
     const me = await ok<Me>(admin, 'POST', '/auth/setup', ADMIN);
     expect(me.role).toBe('admin');
+    // an administrator is not a member of a workspace until made one; the tests below write to this one
+    services.db.members.put(workspaceId, me.id, 'owner');
     expect(await ok(admin, 'GET', '/instance')).toMatchObject({ setupRequired: false });
     const again = await new ApiClient(server).call('POST', '/auth/setup', {
       json: { ...ADMIN, email: 'eve@example.com' },
@@ -388,7 +396,7 @@ describe('API tokens', () => {
       expiresAt: null,
     });
     expect((await as(secret).call('GET', '/me')).status).toBe(200);
-    const link = createPasswordReset(services.identity, id, server.origin).split('#')[1];
+    const link = createPasswordReset(services.identity, id, server.origin).link.split('#')[1];
     await ok(new ApiClient(server), 'POST', '/auth/password-reset/complete', {
       token: link,
       password: 'the new password',
@@ -472,6 +480,19 @@ describe('invitations', () => {
   it('link to the app, with the token after # so no server log sees it', async () => {
     const created = await invite('new@example.com');
     expect(created.link).toMatch(new RegExp(`^${server.origin}/invite#[\\w-]{43}$`));
+    // the web app routes the same constant the server builds from
+    const { origin, pathname, hash } = new URL(String(created.link));
+    expect([origin, pathname]).toEqual([server.origin, INVITATION_PATH]);
+    expect(invitationLink(server.origin, hash.slice(1))).toBe(created.link);
+  });
+
+  it('are built from the contract, whatever the base URL ends with', () => {
+    expect(invitationLink('https://cs.example.com/', 'a-b_c')).toBe(
+      'https://cs.example.com/invite#a-b_c',
+    );
+    expect(passwordResetLink('http://127.0.0.1:4300', 'x')).toBe(
+      `http://127.0.0.1:4300${PASSWORD_RESET_PATH}#x`,
+    );
   });
 
   it('need the account signed in when the address has one', async () => {
@@ -537,7 +558,7 @@ describe('password-reset links', () => {
   it('work once, end every session, and sign the person in', async () => {
     const id = await account('Forgot Ful', 'forgot@example.com', 'forgotten password');
     const old = await signedIn('forgot@example.com', 'forgotten password');
-    const token = createPasswordReset(services.identity, id, server.origin).split('#')[1];
+    const token = createPasswordReset(services.identity, id, server.origin).link.split('#')[1];
     const browser = new ApiClient(server);
     await ok(browser, 'POST', '/auth/password-reset/complete', {
       token,
@@ -553,7 +574,7 @@ describe('password-reset links', () => {
 
   it('expire after a day', async () => {
     const id = String(services.db.users.byEmail('forgot@example.com')?.id);
-    const token = createPasswordReset(services.identity, id, server.origin).split('#')[1];
+    const token = createPasswordReset(services.identity, id, server.origin).link.split('#')[1];
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + DAY + 1000);
     const late = await new ApiClient(server).call('POST', '/auth/password-reset/lookup', {

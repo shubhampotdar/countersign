@@ -56,7 +56,7 @@ function refusal(reply: Reply): ErrorBody {
 beforeAll(async () => {
   services = openTestServices({ demo: true });
   addPeople(services, [['ana', 'Ana', 'Analyst']]);
-  workspaceId = services.wf.createWorkspace('Deals', '').id;
+  workspaceId = services.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } }).id;
   server = await startTestServer(services);
   client = new ApiClient(server);
   const book = await ok<FileRecord>('POST', `/workspaces/${workspaceId}/files`, {

@@ -11,7 +11,7 @@ import { useApi } from '../api/hooks';
 import { downloadUrl } from '../api/client';
 import { ComparisonView } from '../components/ComparisonView';
 import { Person, Time } from '../components/ui';
-import { Loading, PageState } from '../components/states';
+import { Loading, PageState, ReloadFailed } from '../components/states';
 import { VersionPreview } from '../components/version-preview/VersionPreview';
 import { useCrumbs } from '../crumbs';
 
@@ -38,7 +38,7 @@ export function VersionPage(): ReactElement {
         ]
       : null,
   );
-  if (error || !view || !file) return <PageState error={error} onRetry={reload} />;
+  if (!view || !file) return <PageState error={error} onRetry={reload} />;
   const { version } = view;
   let body: ReactElement;
   if (!compare) {
@@ -50,6 +50,7 @@ export function VersionPage(): ReactElement {
   }
   return (
     <div className={`page ${compare ? 'wide' : ''}`}>
+      <ReloadFailed error={error} onRetry={reload} />
       <div className="ph" style={{ marginBottom: 12 }}>
         <div className="grow">
           <h1>

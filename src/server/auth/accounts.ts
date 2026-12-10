@@ -5,8 +5,10 @@
  * administrator, accounts come from invitations or from an operator.
  */
 import type { Me, SetupBody, SignInBody, UpdateProfileBody } from '../../shared/api/identity';
+import { passwordResetLink } from '../../shared/api/links';
 import type { AccountRow } from '../db/tables/users';
 import { HttpError } from '../errors';
+import { accountTarget, audit } from './audit';
 import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
 import { colorFor, initialsOf } from './people';
 import { addressKey } from './rate-limit';
@@ -107,7 +109,13 @@ export async function setup(core: IdentityCore, body: SetupBody, client: Client)
   const passwordHash = await core.passwords.hash(body.password);
   return core.db.immediate(() => {
     if (!setupRequired(core)) throw alreadySetUp();
-    return insertAccount(core, { name: body.name, email: body.email, role: 'admin' }, passwordHash);
+    const id = insertAccount(
+      core,
+      { name: body.name, email: body.email, role: 'admin' },
+      passwordHash,
+    );
+    audit(core.db, id, client, { action: 'setup', target: accountTarget(core.db, id) });
+    return id;
   });
 }
 
@@ -130,8 +138,15 @@ export async function signIn(
   // always derive a key, against a decoy when there is no password, so how long the answer
   // takes says nothing about whether the address has an account
   const matches = await passwords.verify(body.password, stored);
-  if (!account || stored === null || !matches)
+  if (!account || stored === null || !matches) {
+    audit(db, null, client, {
+      action: 'sign-in-failed',
+      target: account ? accountTarget(db, account.id) : null,
+      detail: { email: body.email },
+    });
     throw new HttpError('unauthenticated', 'The email address or the password is not right.');
+  }
+  audit(db, account.id, client, { action: 'sign-in', target: accountTarget(db, account.id) });
   limits.signInByAccountAndAddress.clear(accountFromAddress);
   // an office behind one address signs in many times a morning: only failures count against it
   limits.signInByAccount.refund(body.email);
@@ -162,6 +177,7 @@ export async function changePassword(
   userId: string,
   keepSession: number | null,
   body: { currentPassword: string; newPassword: string },
+  client: Client,
 ): Promise<void> {
   notInDemo(core, 'Passwords');
   const { db, passwords, limits } = core;
@@ -173,17 +189,22 @@ export async function changePassword(
   limits.password.clear(userId);
   db.users.setPasswordHash(userId, await passwords.hash(body.newPassword));
   db.sessions.deleteAllOf(userId, keepSession);
+  audit(db, userId, client, { action: 'password-changed', target: accountTarget(db, userId) });
 }
 
-/** A one-time link to set a new password, for an operator or administrator to pass on. */
-export function createPasswordReset(core: IdentityCore, userId: string, origin: string): string {
+/**
+ * A one-time link to set a new password, for an operator or administrator to
+ * pass on (admin.ts records it).
+ */
+export function createPasswordReset(
+  core: IdentityCore,
+  userId: string,
+  origin: string,
+): { link: string; expiresAt: string } {
   const token = newSecret();
-  core.db.passwordResets.insert({
-    userId,
-    tokenHash: hashSecret(token),
-    expiresAt: isoIn(core, RESET_LIFETIME_MS),
-  });
-  return `${origin}/reset-password#${token}`;
+  const expiresAt = isoIn(core, RESET_LIFETIME_MS);
+  core.db.passwordResets.insert({ userId, tokenHash: hashSecret(token), expiresAt });
+  return { link: passwordResetLink(origin, token), expiresAt };
 }
 
 /** The reset a token names, if it still works; 404 otherwise. */
@@ -237,8 +258,13 @@ export async function completePasswordReset(
   const hash = await core.passwords.hash(body.password);
   db.tx(() => {
     db.users.setPasswordHash(userId, hash);
-    endAccess(core, userId);
+    const ended = endAccess(core, userId);
     db.passwordResets.deleteAllOf(userId);
+    audit(db, userId, client, {
+      action: 'password-reset',
+      target: accountTarget(db, userId),
+      detail: ended,
+    });
   });
   return userId;
 }

@@ -46,6 +46,8 @@ export const WorkspaceRecord = z.object({
   impactBps: z.number().int().nullable(),
   /** ...needs approval from this person */
   impactApprover: UserId.nullable(),
+  /** only owners may merge, not editors */
+  onlyOwnersMerge: z.boolean(),
   createdAt: Timestamp,
 });
 export type WorkspaceRecord = z.infer<typeof WorkspaceRecord>;
@@ -143,6 +145,7 @@ export const EventData = z.object({
   commentId: z.number().optional(),
   passed: z.number().optional(),
   failed: z.number().optional(),
+  notRun: z.number().optional(),
   total: z.number().optional(),
   tag: z.string().nullable().optional(),
   label: z.string().optional(),

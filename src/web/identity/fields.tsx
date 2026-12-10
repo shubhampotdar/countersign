@@ -1,4 +1,8 @@
-/** Labelled fields that name their own mistake, tied to the input for screen readers. */
+/**
+ * Labelled fields that name their own mistake, tied to the input for screen readers. A field is
+ * required unless marked `optional`, which its label says; the form's schema does the checking,
+ * so forms using these set `noValidate` and the browser only announces what is required.
+ */
 import { useId, useState, type ReactElement, type ReactNode } from 'react';
 import type { ApiError } from '../api/client';
 import { ErrorState } from '../components/states';
@@ -12,6 +16,7 @@ interface TextFieldProps {
   type?: 'text' | 'email' | 'password';
   autoComplete: string;
   readOnly?: boolean;
+  optional?: boolean;
   /** start here when the page opens */
   first?: boolean;
   testId?: string;
@@ -26,6 +31,7 @@ export function TextField({
   type = 'text',
   autoComplete,
   readOnly,
+  optional = false,
   first,
   testId,
 }: TextFieldProps): ReactElement {
@@ -35,7 +41,10 @@ export function TextField({
   const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ');
   return (
     <div className="field">
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id}>
+        {label}
+        {optional ? <span className="muted"> (optional)</span> : null}
+      </label>
       <input
         id={id}
         className="input"
@@ -44,6 +53,7 @@ export function TextField({
         onChange={(e) => onChange(e.target.value)}
         autoComplete={autoComplete}
         readOnly={readOnly}
+        required={!optional}
         // the one field a page is for, as a sign-in form's address
         // oxlint-disable-next-line jsx-a11y/no-autofocus
         autoFocus={first}

@@ -49,7 +49,7 @@ beforeAll(async () => {
   // the demo, so each request acts as its first sample person without signing in
   services = openTestServices({ demo: true });
   addPeople(services, [['ana', 'Ana', 'Analyst']]);
-  const workspace = services.wf.createWorkspace('Deals', '');
+  const workspace = services.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } });
   server = await startTestServer(services);
   const res = await fetch(`${server.api}/workspaces/${workspace.id}/files`, {
     method: 'POST',

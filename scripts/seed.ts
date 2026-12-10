@@ -14,6 +14,8 @@
  *   npm run seed                          (only if no database exists yet)
  *   npm run reset                         (wipe data/ and seed again)
  *   npm run reset -- --write-examples     (and write examples/ again)
+ *   npm run examples                      (only write examples/, from a demo seeded in a
+ *                                          temporary folder; data/ is not touched)
  *   COUNTERSIGN_DATA=data-real npm run seed -- --real
  *
  * Every run writes the same bytes (see lib/story-clock.ts), so the version stamps
@@ -24,7 +26,8 @@
  *   seed-portfolio.ts       the Bayview portfolio model, its purchase agreement, and the Fund II budget
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { applyEdits, applyParagraphEdits, parseDocx } from '../src/engine';
 import { loadConfig } from '../src/server/config';
@@ -41,14 +44,23 @@ import { StoryClock } from './lib/story-clock';
 import { seedPortfolio } from './seed-portfolio';
 
 const force = process.argv.includes('--force');
-const writeExamples = process.argv.includes('--write-examples');
+/** Only the sample files: seed a demo in a temporary folder, write them, and delete the folder. */
+const examplesOnly = process.argv.includes('--examples');
+const writeExamples = examplesOnly || process.argv.includes('--write-examples');
 const real = process.argv.includes('--real');
 if (real && writeExamples) {
   console.error('The sample files are stamped with the demo’s key: write them from the demo seed.');
   process.exit(2);
 }
-const EXAMPLES_DIR = path.resolve(process.cwd(), 'examples');
-const config = loadConfig();
+/** Where the sample files go: examples/, or `--examples-dir=<folder>` (the drift test's). */
+const EXAMPLES_DIR = path.resolve(
+  process.cwd(),
+  process.argv.find((arg) => arg.startsWith('--examples-dir='))?.split('=')[1] ?? 'examples',
+);
+const scratch = examplesOnly ? mkdtempSync(path.join(os.tmpdir(), 'countersign-examples-')) : null;
+if (scratch) process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
+// with --examples no setting from the environment applies, so every run writes the same bytes
+const config = scratch ? loadConfig({ COUNTERSIGN_DATA: scratch }) : loadConfig();
 if (existsSync(config.databaseFile) && !force) {
   console.log(
     writeExamples
@@ -105,6 +117,12 @@ for (const [id, name, title, team, initials, color] of PEOPLE) {
 const harborWay = await seedHarborWay(services, at);
 await seedPortfolio(services.wf, at);
 if (writeExamples) await writeExampleFiles(EXAMPLES_DIR, services, harborWay);
+if (examplesOnly) {
+  clock.release();
+  db.close();
+  console.log(`Wrote the sample files to ${path.relative(process.cwd(), EXAMPLES_DIR) || '.'}/.`);
+  process.exit(0);
+}
 await storeDiffSummaries(services);
 
 clock.release();

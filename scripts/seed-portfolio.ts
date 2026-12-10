@@ -37,7 +37,17 @@ async function seedBayview(wf: Workflow, at: SetClock): Promise<void> {
   const workspace = wf.createWorkspace(
     'Bayview Medical Portfolio',
     'Three medical office buildings, 164,000 SF, in San Francisco and Roseville. Underwriting model approved at IC on 27 October; closing March 2027.',
-    { requiredApprovals: 1, requireChecks: true },
+    {
+      requiredApprovals: 1,
+      requireChecks: true,
+      members: {
+        elena: 'owner',
+        sarah: 'owner',
+        priya: 'editor',
+        marcus: 'editor',
+        david: 'editor',
+      },
+    },
   );
   const v1 = baseConfig();
   const file = await wf.addFile(
@@ -478,7 +488,18 @@ async function seedFund(wf: Workflow, at: SetClock): Promise<void> {
   const fundWorkspace = wf.createWorkspace(
     'Fund II Asset Management',
     'Eight office properties across California. The 2026 operating budget against monthly actuals, for the quarterly board pack.',
-    { requiredApprovals: 1, requireChecks: true },
+    {
+      requiredApprovals: 1,
+      requireChecks: true,
+      // the partner reviews the board pack; counsel only reads it
+      members: {
+        elena: 'owner',
+        priya: 'editor',
+        marcus: 'editor',
+        sarah: 'reviewer',
+        david: 'viewer',
+      },
+    },
   );
   const f1 = baseFundConfig();
   const book = await wf.addFile(

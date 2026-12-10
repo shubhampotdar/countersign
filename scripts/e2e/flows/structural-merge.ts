@@ -5,8 +5,8 @@
  */
 import JSZip from 'jszip';
 import { parseXlsx } from '../../../src/engine';
-import { hasChart, json, rawVersion, type ChangeRequestJson, type FileJson } from '../api';
-import { BASE, assert } from '../harness';
+import { attempt, hasChart, json, rawVersion, type ChangeRequestJson, type FileJson } from '../api';
+import { assert } from '../harness';
 import { cellAt, findCell, sheetNamed } from '../models';
 import type { Ui } from '../ui';
 
@@ -43,9 +43,9 @@ export async function structuralMerge(ui: Ui): Promise<void> {
   await ui.click('approve');
   await ui.click('submit-review');
   await ui.waitText('Approved');
-  const refused = await fetch(`${BASE}/api/change-requests/3/merge`, {
+  const refused = await attempt('/change-requests/3/merge', 'elena', {
     method: 'POST',
-    headers: { 'x-user-id': 'elena', 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json' },
     body: '{}',
   });
   assert(

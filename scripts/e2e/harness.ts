@@ -10,10 +10,17 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { launch, type Browser, type Page } from 'puppeteer-core';
+import { DATABASE_FILE } from '../../src/server/db';
 
 export const PORT = portFrom(process.env.E2E_PORT, 4310);
-export const BASE = `http://localhost:${PORT}`;
+/**
+ * The address the server listens on by default, used for pages, API calls and the cookie alike: the
+ * Origin a page sends must match where it was loaded from, and "localhost" may resolve to ::1.
+ */
+export const HOST = '127.0.0.1';
+export const BASE = `http://${HOST}:${PORT}`;
 /** The run's own data folder, so it never touches the demo database in data/. */
 export const DATA = path.join(os.tmpdir(), `countersign-e2e-${PORT}`);
 /** Screenshots and the log of passed checks. */
@@ -37,13 +44,30 @@ const CHROME_PATHS = [
   '/usr/bin/chromium',
 ];
 
-const env = {
-  ...process.env,
-  PORT: String(PORT),
-  COUNTERSIGN_DATA: DATA,
-  COUNTERSIGN_DIST: DIST,
-  NODE_OPTIONS: '--disable-warning=ExperimentalWarning',
-};
+/** What a server of the run is started with: its port and data folder, and whether it runs the demo. */
+export interface ServerSetup {
+  port: number;
+  data: string;
+  demo: boolean;
+}
+
+/** The run's main server: the seeded demo, whose sample people sign in without a password. */
+const MAIN: ServerSetup = { port: PORT, data: DATA, demo: true };
+
+/** The environment the app's server and its operator commands run with. */
+export function serverEnv({ port, data, demo }: ServerSetup): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    PORT: String(port),
+    COUNTERSIGN_DATA: data,
+    COUNTERSIGN_DIST: DIST,
+    COUNTERSIGN_DEMO: demo ? 'true' : 'false',
+    // where the browser opens it, so links the operator commands print point there too
+    COUNTERSIGN_BASE_URL: `http://${HOST}:${port}`,
+    NODE_OPTIONS: '--disable-warning=ExperimentalWarning',
+  };
+}
+const env = serverEnv(MAIN);
 
 /** A TCP port from the environment, or the fallback when the variable is not set. */
 function portFrom(value: string | undefined, fallback: number): number {
@@ -85,7 +109,7 @@ export function resultsLog(): string {
 }
 
 // ------------------------------------------------------------------ data, build and server
-let server: ChildProcess | null = null;
+const servers: ChildProcess[] = [];
 let shuttingDown = false;
 
 /** Fresh data and screenshot folders, the demo data seeded into the data folder, a fresh web build. */
@@ -110,28 +134,61 @@ export function prepare(): void {
   }
 }
 
-/** Starts the app server, logging to the data folder, and waits until it answers. */
-export async function startServer(): Promise<void> {
-  const log = openSync(SERVER_LOG, 'a');
-  server = spawn('npx', ['tsx', 'src/server/index.ts'], { env, stdio: ['ignore', log, log] });
+/**
+ * Starts an app server (the main one unless told otherwise), logging to its data folder, and
+ * waits until it answers. Returns its address.
+ */
+export async function startServer(setup: ServerSetup = MAIN): Promise<string> {
+  mkdirSync(setup.data, { recursive: true });
+  const logFile = setup === MAIN ? SERVER_LOG : path.join(setup.data, 'server.log');
+  const log = openSync(logFile, 'a');
+  const server = spawn('npx', ['tsx', 'src/server/index.ts'], {
+    env: serverEnv(setup),
+    stdio: ['ignore', log, log],
+  });
+  servers.push(server);
   server.on('exit', (code, signal) => {
     if (!shuttingDown) {
-      console.error(`\nSERVER EXITED (code ${code}, signal ${signal}); see ${SERVER_LOG}`);
+      console.error(`\nSERVER EXITED (code ${code}, signal ${signal}); see ${logFile}`);
     }
   });
+  const base = `http://${HOST}:${setup.port}`;
   for (let i = 0; i < SERVER_POLLS; i++) {
     try {
-      await fetch(`${BASE}/api/bootstrap`);
-      break;
+      await fetch(`${base}/api/instance`);
+      return base;
     } catch {
       await sleep(SERVER_POLL_MS);
     }
   }
+  throw new Error(`the server on port ${setup.port} did not start; see ${logFile}`);
+}
+
+/** A second server for the run on the next port, on an empty data folder, without the demo. */
+export async function startFreshServer(): Promise<{ base: string; setup: ServerSetup }> {
+  const setup: ServerSetup = { port: PORT + 1, data: `${DATA}-fresh`, demo: false };
+  rmSync(setup.data, { recursive: true, force: true });
+  return { base: await startServer(setup), setup };
 }
 
 export function stopServer(): void {
   shuttingDown = true;
-  server?.kill();
+  for (const server of servers) server.kill();
+}
+
+/**
+ * The key the run's database signs download stamps with. The seed sets the demo's fixed public
+ * key, so the suite can check that a stamp verifies, as the server will when the copy comes back.
+ */
+export function stampKey(): string {
+  const db = new DatabaseSync(path.join(DATA, DATABASE_FILE), { readOnly: true });
+  try {
+    const row = db.prepare("SELECT value FROM instance_keys WHERE name = 'stamp-hmac'").get();
+    if (typeof row?.value !== 'string') throw new Error('the seeded database has no stamp key');
+    return row.value;
+  } finally {
+    db.close();
+  }
 }
 
 // ------------------------------------------------------------------ browser
@@ -141,26 +198,29 @@ export function chromePath(): string {
   return found;
 }
 
-/** Headless Chrome with one page, acting as Marcus unless a test has switched person. */
-export async function openBrowser(
-  executablePath: string,
-): Promise<{ browser: Browser; page: Page }> {
-  const browser = await launch({
-    executablePath,
-    headless: true,
-    defaultViewport: { width: 1440, height: 900, deviceScaleFactor: 1.5 },
-  });
-  const page = await browser.newPage();
+/** A page with the run's timeouts and error logging. */
+export function watched(page: Page): Page {
   page.setDefaultTimeout(DEFAULT_TIMEOUT_MS);
   page.setDefaultNavigationTimeout(DEFAULT_TIMEOUT_MS);
   page.on('pageerror', recordPageError);
   page.on('console', (message) => {
     if (message.type() === 'error') console.error('console error:', message.text());
   });
-  await page.evaluateOnNewDocument(() => {
-    if (!localStorage.getItem('countersign.user')) {
-      localStorage.setItem('countersign.user', 'marcus');
-    }
+  return page;
+}
+
+/** Headless Chrome with one page, signed in as the sample person whose session is `session`. */
+export async function openBrowser(
+  executablePath: string,
+  session: string,
+): Promise<{ browser: Browser; page: Page }> {
+  const browser = await launch({
+    executablePath,
+    headless: true,
+    defaultViewport: { width: 1440, height: 900, deviceScaleFactor: 1.5 },
   });
+  const page = watched(await browser.newPage());
+  const [name, value] = session.split('=');
+  await browser.setCookie({ name, value, domain: HOST, path: '/', httpOnly: true });
   return { browser, page };
 }

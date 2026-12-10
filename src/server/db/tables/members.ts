@@ -21,6 +21,51 @@ export class Members {
     );
   }
 
+  /** `userId`'s role in `workspaceId`; null when they are not a member. */
+  roleOf(workspaceId: number, userId: string): WorkspaceRole | null {
+    return this.get(workspaceId, userId)?.role ?? null;
+  }
+
+  /** Owners, editors, reviewers, viewers; each by name. */
+  inWorkspace(workspaceId: number): MemberRow[] {
+    return this.sql.all<MemberRow>(
+      `SELECT m.* FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?
+       ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'editor' THEN 1 WHEN 'reviewer' THEN 2 ELSE 3 END,
+                u.name COLLATE NOCASE, u.id`,
+      workspaceId,
+    );
+  }
+
+  count(workspaceId: number): number {
+    return this.sql.scalar(
+      'SELECT COUNT(*) AS n FROM workspace_members WHERE workspace_id = ?',
+      workspaceId,
+    );
+  }
+
+  countOwners(workspaceId: number): number {
+    return this.sql.scalar(
+      "SELECT COUNT(*) AS n FROM workspace_members WHERE workspace_id = ? AND role = 'owner'",
+      workspaceId,
+    );
+  }
+
+  /** How many workspaces `userId` is a member of. */
+  countOf(userId: string): number {
+    return this.sql.scalar('SELECT COUNT(*) AS n FROM workspace_members WHERE user_id = ?', userId);
+  }
+
+  /** Whether they were a member. */
+  remove(workspaceId: number, userId: string): boolean {
+    return (
+      this.sql.run(
+        'DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?',
+        workspaceId,
+        userId,
+      ).changes > 0
+    );
+  }
+
   /** Add a member, or change the role of one. */
   put(workspaceId: number, userId: string, role: WorkspaceRole): void {
     this.sql.run(

@@ -86,7 +86,7 @@ describe('first-run setup', () => {
 describe('a password-reset link', () => {
   it('works for one of two people using it at once; the other is told it does not work', async () => {
     const id = await createAccount(services.identity, { ...ADA, role: 'admin' });
-    const token = createPasswordReset(services.identity, id, server.origin).split('#')[1];
+    const token = createPasswordReset(services.identity, id, server.origin).link.split('#')[1];
     together(2);
     const browsers = [new ApiClient(server), new ApiClient(server)];
     const replies = await Promise.all(

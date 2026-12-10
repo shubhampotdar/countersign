@@ -106,7 +106,18 @@ export async function seedHarborWay(
   const ws = wf.createWorkspace(
     '120 Harbor Way Acquisition',
     'Medical office building, 62,000 SF, closing January 2027. Deal model and the Suite 410 lease with Brightline Dental.',
-    { requiredApprovals: 1, requireChecks: true },
+    {
+      requiredApprovals: 1,
+      requireChecks: true,
+      // the deal team edits; the VP, the partner and counsel (who locks the lease) own it
+      members: {
+        elena: 'owner',
+        sarah: 'owner',
+        david: 'owner',
+        priya: 'editor',
+        marcus: 'editor',
+      },
+    },
   );
   const model = await wf.addFile(
     ws.id,

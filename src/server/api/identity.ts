@@ -11,42 +11,45 @@ import {
   updateProfile,
 } from '../auth/accounts';
 import type { IdentityCore } from '../auth/core';
+import { PUBLIC, SIGNED_IN } from './access';
 import { OK, type Route, route } from './route';
 
 export function identityRoutes(core: IdentityCore): Route[] {
   return [
-    route(api.setup, async (ctx) => {
+    route(api.setup, PUBLIC, async (ctx) => {
       const userId = await setup(core, ctx.body, ctx.client);
       ctx.signIn(userId);
       return me(core, userId);
     }),
 
-    route(api.signIn, async (ctx) => {
+    route(api.signIn, PUBLIC, async (ctx) => {
       const userId = await signIn(core, ctx.body, ctx.client);
       ctx.signIn(userId);
       return me(core, userId);
     }),
 
-    route(api.signOut, (ctx) => {
+    route(api.signOut, PUBLIC, (ctx) => {
       ctx.signOut();
       return OK;
     }),
 
-    route(api.getMe, (ctx) => me(core, ctx.actor())),
+    route(api.getMe, SIGNED_IN, (ctx) => me(core, ctx.actor())),
 
-    route(api.updateProfile, (ctx) => updateProfile(core, ctx.actor(), ctx.body)),
+    route(api.updateProfile, SIGNED_IN, (ctx) => updateProfile(core, ctx.actor(), ctx.body)),
 
-    route(api.changePassword, async (ctx) => {
+    route(api.changePassword, SIGNED_IN, async (ctx) => {
       const current = ctx.auth?.via === 'session' ? ctx.auth.sessionId : null;
-      await changePassword(core, ctx.actor(), current, ctx.body);
+      await changePassword(core, ctx.actor(), current, ctx.body, ctx.client);
       return OK;
     }),
 
-    route(api.requestPasswordReset, (ctx) => requestPasswordReset(core, ctx.client)),
+    route(api.requestPasswordReset, PUBLIC, (ctx) => requestPasswordReset(core, ctx.client)),
 
-    route(api.lookUpPasswordReset, (ctx) => lookUpPasswordReset(core, ctx.body.token, ctx.client)),
+    route(api.lookUpPasswordReset, PUBLIC, (ctx) =>
+      lookUpPasswordReset(core, ctx.body.token, ctx.client),
+    ),
 
-    route(api.completePasswordReset, async (ctx) => {
+    route(api.completePasswordReset, PUBLIC, async (ctx) => {
       const userId = await completePasswordReset(core, ctx.body, ctx.client);
       ctx.signIn(userId);
       return me(core, userId);

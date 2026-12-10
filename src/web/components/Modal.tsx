@@ -4,8 +4,9 @@
  * `data-autofocus`, or on the first control, and returns to where it was when the dialog closes.
  * With `onSubmit`, the body and footer are one form: Enter in a field, or a footer button of type
  * "submit", submits it. While `busy` (its action is in flight) it cannot be closed, so what was
- * asked for never finishes behind a closed dialog. A `failure` shows inside it, above the footer:
- * a toast would sit under the backdrop, out of reach.
+ * asked for never finishes behind a closed dialog. A dialog that is not `dismissible` has no
+ * close button and ignores Escape and the backdrop: only its own buttons leave it. A `failure`
+ * shows inside it, above the footer: a toast would sit under the backdrop, out of reach.
  */
 import { useEffect, useId, useRef, type ReactElement, type ReactNode } from 'react';
 import { X } from 'lucide-react';
@@ -20,6 +21,7 @@ export function Modal({
   width,
   onSubmit,
   busy = false,
+  dismissible = true,
   failure = null,
 }: {
   title: ReactNode;
@@ -27,25 +29,32 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   width?: number;
-  onSubmit?: () => void;
+  /** called with the dialog's form, so a mistake can be found inside it */
+  onSubmit?: (form: HTMLFormElement) => void;
   busy?: boolean;
+  dismissible?: boolean;
   failure?: ApiError | null;
 }): ReactElement {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  /** set while the dialog goes away with its owner, the one time the browser may close it */
+  const leaving = useRef(false);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
+    leaving.current = false;
     const returnFocusTo = document.activeElement;
     dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => {
+      leaving.current = true;
       dialog.close();
       if (returnFocusTo instanceof HTMLElement) returnFocusTo.focus();
     };
   }, []);
+  const locked = busy || !dismissible;
   const close = (): void => {
-    if (!busy) onClose();
+    if (!locked) onClose();
   };
   const content = (
     <>
@@ -70,6 +79,14 @@ export function Modal({
         e.preventDefault();
         close();
       }}
+      onKeyDown={(e) => {
+        // a browser lets a second Escape close a dialog whatever cancel said; not this one now
+        if (e.key === 'Escape' && locked) e.preventDefault();
+      }}
+      onClose={(e) => {
+        // closed by the browser after all: open it again, since its owner still shows it
+        if (!leaving.current) e.currentTarget.showModal();
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
@@ -78,22 +95,26 @@ export function Modal({
         <h2 className="grow" id={titleId}>
           {title}
         </h2>
-        <button
-          type="button"
-          className="btn ghost sm"
-          onClick={close}
-          disabled={busy}
-          aria-label="Close"
-        >
-          <X size={16} />
-        </button>
+        {dismissible ? (
+          <button
+            type="button"
+            className="btn ghost sm"
+            onClick={close}
+            disabled={busy}
+            aria-label="Close"
+          >
+            <X size={16} />
+          </button>
+        ) : null}
       </div>
       {onSubmit ? (
         <form
           className="modal-form"
+          // a dialog's form is checked by its owner; the browser's own bubbles would come first
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            onSubmit();
+            onSubmit(e.currentTarget);
           }}
         >
           {content}

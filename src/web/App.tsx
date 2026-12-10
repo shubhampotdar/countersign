@@ -2,23 +2,22 @@
  * The app: who is using it decides which pages exist (identity), then the session, toasts and
  * breadcrumbs every page shares, the top bar, and the pages.
  */
-import { lazy, Suspense, useEffect, type ReactElement, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, type ReactElement, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { User } from '../shared/api/records';
 import { AppRoutes } from './AppRoutes';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { PageState } from './components/states';
+import { ErrorState, PageState } from './components/states';
 import { CrumbsProvider } from './crumbs';
 import { SignedInRoutes, SetupRoutes, SignedOutRoutes } from './IdentityRoutes';
-import { IdentityProvider, useIdentity } from './identity/IdentityProvider';
-import { SessionProvider, useSession } from './session';
+import { focusHeadingWhenDrawn } from './identity/focus-heading';
+import { type IdentityState, IdentityProvider, useIdentity } from './identity/IdentityProvider';
+// in the main bundle, not loaded on demand: it exists to save the work on the page, so it must
+// already be here when the session ends (a deploy may have replaced the files on the server)
+import { SessionEndedDialog } from './identity/SessionEndedDialog';
+import { SessionProvider } from './session';
 import { TopBar } from './shell/TopBar';
 import { ToastProvider } from './toast';
-
-// rarely needed, and it brings the form checks (zod) with it: loaded when a session ends
-const SessionEndedDialog = lazy(() =>
-  import('./identity/SessionEndedDialog').then((m) => ({ default: m.SessionEndedDialog })),
-);
 
 function Shell({ children }: { children: ReactNode }): ReactElement {
   const { pathname } = useLocation();
@@ -26,13 +25,11 @@ function Shell({ children }: { children: ReactNode }): ReactElement {
     window.scrollTo(0, 0);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new page starts at the top: the effect runs on navigation, which pathname stands for
   }, [pathname]);
-  const { userId } = useSession();
   return (
     <CrumbsProvider>
       <TopBar />
       <main>
-        {/* re-mount pages when the person changes so permissions refresh */}
-        <ErrorBoundary resetKey={pathname} key={userId}>
+        <ErrorBoundary resetKey={pathname}>
           <Suspense fallback={<PageState error={null} />}>{children}</Suspense>
         </ErrorBoundary>
       </main>
@@ -53,7 +50,9 @@ function SignedInApp({
   ended?: ReactElement | null;
 }): ReactElement {
   return (
-    <SessionProvider userId={userId} account={account}>
+    // keyed by person: when someone else signs in, nothing the previous person loaded survives
+    // (requests in flight are aborted as their pages unmount)
+    <SessionProvider key={userId} userId={userId} account={account}>
       <SignedInRoutes
         demo={demo}
         app={
@@ -62,18 +61,56 @@ function SignedInApp({
           </Shell>
         }
       />
-      {ended ? <Suspense fallback={null}>{ended}</Suspense> : null}
+      {ended ? (
+        <ErrorBoundary resetKey="session-ended" fallback={<SessionEndedFallback />}>
+          {ended}
+        </ErrorBoundary>
+      ) : null}
     </SessionProvider>
   );
 }
 
+/** If the dialog itself fails, the page under it stays, and this says what to do. */
+function SessionEndedFallback(): ReactElement {
+  return (
+    <div className="banner bad session-ended-fallback" role="alert">
+      Your session has ended. Copy anything you typed, then reload the page to sign in again.
+    </div>
+  );
+}
+
+/** Who is using the app, once that is known; null while the app asks the server. */
+function whoKey(state: IdentityState): string | null {
+  if (state.status === 'signed-in') return `signed-in:${state.me.id}`;
+  if (state.status === 'demo') return `demo:${state.actingAs}`;
+  return state.status === 'loading' ? null : state.status;
+}
+
+/** After the first page, a change of person moves the focus to the new page's heading. */
+function useFocusOnNewPerson(state: IdentityState): void {
+  const who = whoKey(state);
+  const before = useRef<string | null>(null);
+  useEffect(() => {
+    if (who === null) return;
+    const was = before.current;
+    before.current = who;
+    if (was === null || was === who) return;
+    return focusHeadingWhenDrawn();
+  }, [who]);
+}
+
 function Gate(): ReactElement {
   const { state, retry } = useIdentity();
+  useFocusOnNewPerson(state);
   switch (state.status) {
     case 'loading':
       return <PageState error={null} />;
     case 'failed':
-      return <PageState error={state.error} onRetry={retry} />;
+      return (
+        <div className="page">
+          <ErrorState error={state.error} onRetry={retry} starting />
+        </div>
+      );
     case 'setup':
       return <SetupRoutes />;
     case 'signed-out':
@@ -93,12 +130,16 @@ function Gate(): ReactElement {
 }
 
 export function App(): ReactElement {
+  const { pathname } = useLocation();
   return (
     <IdentityProvider>
       <ToastProvider>
-        <Suspense fallback={<PageState error={null} />}>
-          <Gate />
-        </Suspense>
+        {/* whatever fails below, the app shows why instead of an empty page */}
+        <ErrorBoundary resetKey={pathname}>
+          <Suspense fallback={<PageState error={null} />}>
+            <Gate />
+          </Suspense>
+        </ErrorBoundary>
       </ToastProvider>
     </IdentityProvider>
   );

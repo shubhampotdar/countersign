@@ -6,6 +6,7 @@
 export * from './common';
 export * from './endpoint';
 export * from './issues';
+export * as admin from './admin';
 export * as changeRequests from './change-requests';
 export * as demo from './demo';
 export * as drafts from './drafts';
@@ -15,6 +16,7 @@ export * as files from './files';
 export * as identity from './identity';
 export * as instance from './instance';
 export * as invitations from './invitations';
+export * as links from './links';
 export * as members from './members';
 export * as notifications from './notifications';
 export * as records from './records';

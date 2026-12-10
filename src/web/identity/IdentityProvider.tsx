@@ -19,7 +19,6 @@ import type { Me } from '../../shared/api/identity';
 import type { InstanceInfo } from '../../shared/api/instance';
 import { type ApiError, announceSignedIn, onSignedOut, request, toApiError } from '../api/client';
 import type * as ActingPerson from '../demo/acting-person';
-import { loadInstance } from './instance';
 
 type DemoModule = typeof ActingPerson;
 
@@ -55,12 +54,12 @@ export function useIdentity(): Identity {
 
 /** What the app is and who is signed in, from the server. */
 async function startingState(): Promise<{ state: IdentityState; demo: DemoModule | null }> {
-  const instance = await loadInstance();
+  const instance = await request<InstanceInfo>('/instance');
   if (instance.setupRequired) return { state: { status: 'setup', instance }, demo: null };
   if (instance.demo) {
     // the demo's code is loaded only when the server runs the demo (D9)
     const demo = await import('../demo/acting-person');
-    const actingAs = await demo.startActing(instance);
+    const actingAs = await demo.startActing();
     return { state: { status: 'demo', instance, actingAs }, demo };
   }
   try {
@@ -133,7 +132,7 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
   const actAs = useCallback(
     async (id: string) => {
       if (state.status !== 'demo' || !demo.current) return;
-      await demo.current.actAs(state.instance, id);
+      await demo.current.actAs(id);
       setState((was) => (was.status === 'demo' ? { ...was, actingAs: id } : was));
     },
     [state],

@@ -8,6 +8,7 @@ import { Connection } from './connection';
 import { migrate } from './migrate';
 import { MIGRATIONS } from './migrations';
 import { ApiTokens } from './tables/api-tokens';
+import { AuditEvents } from './tables/audit-events';
 import { ChangeRequests, Reviewers } from './tables/change-requests';
 import { CheckRuns } from './tables/check-runs';
 import { Comments } from './tables/comments';
@@ -54,6 +55,7 @@ export class Db {
   readonly invitations: Invitations;
   readonly instanceKeys: InstanceKeys;
   readonly instance: Instance;
+  readonly audit: AuditEvents;
 
   private constructor(private readonly sql: Connection) {
     this.users = new Users(sql);
@@ -64,6 +66,7 @@ export class Db {
     this.invitations = new Invitations(sql);
     this.instanceKeys = new InstanceKeys(sql);
     this.instance = new Instance(sql);
+    this.audit = new AuditEvents(sql);
     this.workspaces = new Workspaces(sql);
     this.files = new Files(sql);
     this.drafts = new Drafts(sql);

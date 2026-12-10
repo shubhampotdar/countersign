@@ -5,6 +5,10 @@
  * or an answer that is not the JSON the app expects. A 401 from any call is also passed to whoever
  * listens with `onSignedOut`, so a session that ends mid-work is noticed in one place; once the
  * person signs in again, `announceSignedIn` tells whatever failed meanwhile to load again.
+ *
+ * Every request has a time limit, so nothing waits for ever on a server that never answers. A
+ * change that runs out of time may still have been made: the person is told so, and whatever
+ * listens with `onMaybeChanged` loads again, so what is on screen is what the server now holds.
  */
 
 export type FailureReason =
@@ -16,6 +20,8 @@ export type FailureReason =
   | 'cancelled'
   /** no answer at all: offline, or the server is down */
   | 'network'
+  /** no answer within the request's time limit; a change may still have been made */
+  | 'timed-out'
   /** an answer the app cannot read: an HTML error page from a proxy, or broken JSON */
   | 'unreadable';
 
@@ -42,18 +48,18 @@ export interface RequestOptions {
   /** sent as multipart form data (file uploads) */
   form?: FormData;
   signal?: AbortSignal;
+  /** how long to wait for an answer; by default `READ_TIME_LIMIT_MS` or `WRITE_TIME_LIMIT_MS` */
+  timeLimitMs?: number;
 }
+
+/** Loading what a page shows. */
+export const READ_TIME_LIMIT_MS = 30_000;
+/** A change: saving, reviewing, closing. */
+export const WRITE_TIME_LIMIT_MS = 60_000;
+/** Work that is slow by nature: uploading a file, merging a workbook. */
+export const LONG_TIME_LIMIT_MS = 10 * 60_000;
 
 const SIGNED_OUT = 'Your session has ended. Sign in again to continue.';
-
-/** Headers added to every request, such as the person the demo acts as (D9). */
-const extraHeaders = new Map<string, string>();
-
-/** Send `value` as header `name` with every request from now on; null stops sending it. */
-export function setRequestHeader(name: string, value: string | null): void {
-  if (value === null) extraHeaders.delete(name);
-  else extraHeaders.set(name, value);
-}
 
 type SignedOutListener = (error: ApiError) => void;
 const signedOutListeners = new Set<SignedOutListener>();
@@ -75,6 +81,14 @@ export function onSignedIn(listener: () => void): () => void {
 /** Someone has just signed in: what was refused for want of a session can be asked for again. */
 export function announceSignedIn(): void {
   for (const listener of signedInListeners) listener();
+}
+
+const maybeChangedListeners = new Set<() => void>();
+
+/** Be told when a change ran out of time, so it may or may not have been made. */
+export function onMaybeChanged(listener: () => void): () => void {
+  maybeChangedListeners.add(listener);
+  return () => maybeChangedListeners.delete(listener);
 }
 const UNREACHABLE = 'The server could not be reached. Check your connection and try again.';
 
@@ -104,8 +118,32 @@ function serverExplanation(body: unknown): string | null {
   return null;
 }
 
+const TOO_SLOW_TO_READ = 'The server took too long to answer. Try again in a moment.';
+const TOO_SLOW_TO_CHANGE =
+  'The server took too long to answer, so this may or may not have gone through. The page has been loaded again: check it before trying again.';
+
+/** A request's own abort signal: the caller's, and the time limit's. */
+function limitedSignal(caller: AbortSignal | undefined, ms: number) {
+  const controller = new AbortController();
+  const stop = (): void => controller.abort();
+  caller?.addEventListener('abort', stop);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // rejects when the time is up, even if fetch ignores the abort
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      stop();
+      reject(new Error('time limit'));
+    }, ms);
+  });
+  const done = (): void => {
+    clearTimeout(timer);
+    caller?.removeEventListener('abort', stop);
+  };
+  return { signal: controller.signal, timedOut, done };
+}
+
 async function send(path: string, opts: RequestOptions): Promise<Response> {
-  const headers: Record<string, string> = Object.fromEntries(extraHeaders);
+  const headers: Record<string, string> = {};
   let body: BodyInit | undefined;
   if (opts.form) {
     body = opts.form;
@@ -113,16 +151,28 @@ async function send(path: string, opts: RequestOptions): Promise<Response> {
     headers['content-type'] = 'application/json';
     body = JSON.stringify(opts.body);
   }
+  const method = opts.method ?? (body ? 'POST' : 'GET');
+  const changes = method !== 'GET';
+  const limit = limitedSignal(
+    opts.signal,
+    opts.timeLimitMs ??
+      (opts.form ? LONG_TIME_LIMIT_MS : changes ? WRITE_TIME_LIMIT_MS : READ_TIME_LIMIT_MS),
+  );
   try {
-    return await fetch(`/api${path}`, {
-      method: opts.method ?? (body ? 'POST' : 'GET'),
-      headers,
-      body,
-      signal: opts.signal,
-    });
+    return await Promise.race([
+      fetch(`/api${path}`, { method, headers, body, signal: limit.signal }),
+      limit.timedOut,
+    ]);
   } catch {
     if (opts.signal?.aborted) throw new ApiError('The request was cancelled.', 'cancelled', 0);
+    if (limit.signal.aborted) {
+      if (!changes) throw new ApiError(TOO_SLOW_TO_READ, 'timed-out', 0);
+      for (const listener of maybeChangedListeners) listener();
+      throw new ApiError(TOO_SLOW_TO_CHANGE, 'timed-out', 0);
+    }
     throw new ApiError(UNREACHABLE, 'network', 0);
+  } finally {
+    limit.done();
   }
 }
 

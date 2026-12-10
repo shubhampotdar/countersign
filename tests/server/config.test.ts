@@ -7,7 +7,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ConfigError, loadConfig, SETTING_NAMES, unknownSettings } from '../../src/server/config';
+import {
+  appOrigin,
+  ConfigError,
+  loadConfig,
+  SETTING_NAMES,
+  unknownSettings,
+} from '../../src/server/config';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CWD = '/srv/countersign';
@@ -16,7 +22,18 @@ function attempt(): unknown {
   return loadConfig({ COUNTERSIGN_PORT: 'hunter2', COUNTERSIGN_LOG_LEVEL: 'loud' }, CWD);
 }
 
+const at = (host: string, baseUrl?: string) => appOrigin({ host, port: 4300, baseUrl });
+
 describe('configuration', () => {
+  it('points links at the base URL, or else at the address the server listens on', () => {
+    expect(at('127.0.0.1')).toBe('http://127.0.0.1:4300');
+    expect(at('0.0.0.0')).toBe('http://127.0.0.1:4300');
+    expect(at('::')).toBe('http://[::1]:4300');
+    expect(at('fd00::5')).toBe('http://[fd00::5]:4300');
+    expect(at('localhost')).toBe('http://localhost:4300');
+    expect(at('0.0.0.0', 'https://cs.example.com')).toBe('https://cs.example.com');
+  });
+
   it('has a default for every setting', () => {
     expect(loadConfig({}, CWD)).toEqual({
       dataDir: path.resolve(CWD, 'data'),

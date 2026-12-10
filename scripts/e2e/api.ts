@@ -1,6 +1,10 @@
 /**
  * Calls to the app's HTTP API, made as a given person, and the parts of each
  * response the end-to-end checks read. The types describe only those parts.
+ *
+ * The suite's server runs the demo, where becoming a sample person needs no
+ * password: `POST /api/demo/sign-in` sets a session cookie, which is kept per
+ * person and sent with each of that person's requests.
  */
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
@@ -65,6 +69,11 @@ export interface EvidenceJson {
   whatChanged: { cells: Array<{ cell: string; after: { value: string } }> };
 }
 
+export interface PlacedCopyJson {
+  how: 'stamp' | 'guess';
+  stamp: { verified: boolean } | null;
+}
+
 export interface SinceJson {
   crs: unknown[];
   impact: { rows: unknown[] };
@@ -84,16 +93,52 @@ export interface DiffJson {
   after: { sheets: Array<{ cells: Record<string, { formula?: string }> }> };
 }
 
+/** The session cookie's name over plain HTTP (over HTTPS it takes the `__Host-` prefix). */
+export const SESSION_COOKIE = 'countersign_session';
+
+/** `name=value` of the session cookie a response sets, or null when it sets none. */
+export function sessionFrom(response: Response): string | null {
+  const set = response.headers.getSetCookie().map((cookie) => cookie.split(';')[0]);
+  return set.find((pair) => pair.startsWith(`${SESSION_COOKIE}=`)) ?? null;
+}
+
+const sessions = new Map<string, string>();
+
+/** The session of sample person `user` (`name=value`), signed in once and then kept. */
+export async function sessionOf(user: string): Promise<string> {
+  const kept = sessions.get(user);
+  if (kept) return kept;
+  const response = await fetch(`${BASE}/api/demo/sign-in`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ userId: user }),
+  });
+  const session = response.ok ? sessionFrom(response) : null;
+  if (!session)
+    throw new Error(`demo sign-in as ${user}: ${response.status} ${await response.text()}`);
+  sessions.set(user, session);
+  return session;
+}
+
+/** A request to the API as `user`, whatever its answer. */
+export async function attempt(
+  apiPath: string,
+  user = 'elena',
+  init: RequestInit = {},
+): Promise<Response> {
+  return fetch(`${BASE}/api${apiPath}`, {
+    ...init,
+    headers: { cookie: await sessionOf(user), ...init.headers },
+  });
+}
+
 /** A request to the API as `user`; any status other than 2xx fails the run. */
 export async function api(
   apiPath: string,
   user = 'elena',
   init: RequestInit = {},
 ): Promise<Response> {
-  const response = await fetch(`${BASE}/api${apiPath}`, {
-    ...init,
-    headers: { 'x-user-id': user, ...init.headers },
-  });
+  const response = await attempt(apiPath, user, init);
   if (!response.ok) throw new Error(`${apiPath}: ${response.status} ${await response.text()}`);
   return response;
 }

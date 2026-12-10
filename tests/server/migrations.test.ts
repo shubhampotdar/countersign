@@ -214,16 +214,17 @@ describe('migrations', () => {
 
   it('lets nothing delete from a table whose integer ids could then be given again', () => {
     // SQLite gives a deleted row's id again unless the table is AUTOINCREMENT; tables nothing deletes
-    // from never do. Those the audit log never names may do either.
+    // from never do. Those the audit log never names may do either, and so may tables without an
+    // integer id (workspace_members, named by workspace and person).
     const NOT_NAMED = new Set(['key_outputs', 'cr_reviewers', 'diff_summaries']);
     const sql = new Connection(databaseFile());
     migrate(sql, MIGRATIONS);
-    const reused = sql
+    const withIds = sql
       .all<{ name: string; sql: string }>(
         "SELECT name, sql FROM sqlite_master WHERE type = 'table'",
       )
-      .filter((t) => /\bid INTEGER PRIMARY KEY\b/.test(t.sql) && !/AUTOINCREMENT/.test(t.sql))
-      .map((t) => t.name);
+      .filter((t) => /\bid INTEGER PRIMARY KEY\b/.test(t.sql));
+    const reused = withIds.filter((t) => !/AUTOINCREMENT/.test(t.sql)).map((t) => t.name);
     sql.close();
     const tables = path.resolve('src/server/db/tables');
     const deleted = new Set(
@@ -235,7 +236,10 @@ describe('migrations', () => {
     );
     expect(reused.filter((name) => deleted.has(name) && !NOT_NAMED.has(name))).toEqual([]);
     expect(
-      [...deleted].filter((name) => !reused.includes(name) && !NOT_NAMED.has(name)).toSorted(),
+      [...deleted]
+        .filter((name) => withIds.some((t) => t.name === name))
+        .filter((name) => !reused.includes(name) && !NOT_NAMED.has(name))
+        .toSorted(),
     ).toEqual(['api_tokens', 'invitations', 'password_resets', 'sessions']);
   });
 

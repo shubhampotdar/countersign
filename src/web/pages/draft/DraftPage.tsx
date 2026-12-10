@@ -11,7 +11,7 @@ import { downloadUrl, request } from '../../api/client';
 import { useAction, useApi } from '../../api/hooks';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ImpactPanel, changeLink } from '../../components/Impact';
-import { PageState } from '../../components/states';
+import { PageState, ReloadFailed } from '../../components/states';
 import { FileIcon, Person, Time } from '../../components/ui';
 import { useCrumbs } from '../../crumbs';
 import { useToast } from '../../toast';
@@ -37,20 +37,21 @@ export function DraftPage(): ReactElement {
         ]
       : null,
   );
-  if (error || !data) return <PageState error={error} onRetry={reload} />;
+  if (!data) return <PageState error={error} onRetry={reload} />;
   const { draft, file } = data;
   const active = draft.status === 'active';
   const hasChanges = draft.headVersionId !== draft.baseVersionId;
   const openCr = data.cr?.status === 'open' ? data.cr : null;
   const discard = async (): Promise<void> => {
     await discardAction.run(async () => {
-      await request(`/drafts/${draft.id}/close`, { body: {} });
+      await request(`/drafts/${draft.id}/close`, { method: 'POST' });
       toast('ok', 'Draft discarded');
       navigate(`/f/${file.id}`);
     });
   };
   return (
     <div className="page">
+      <ReloadFailed error={error} onRetry={reload} />
       <div className="ph">
         <FileIcon kind={file.kind} />
         <div className="grow">

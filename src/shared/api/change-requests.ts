@@ -10,6 +10,7 @@ import type {
 } from '../../engine/browser';
 import { Id, IdParam, Ok, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
+import { WorkspaceAccess } from './members';
 import {
   Anchor,
   CheckFinding,
@@ -46,7 +47,12 @@ export const ReviewerState = z.object({
 });
 export type ReviewerState = z.infer<typeof ReviewerState>;
 
-export const CheckStatus = z.enum(['running', 'passed', 'failed', 'neutral']);
+/**
+ * `not-run`: the check could not run on this file, for example because recalculating it would
+ * take too long (D14); its summary gives the reason. It has not passed: where checks must pass,
+ * it blocks the merge as a failure does.
+ */
+export const CheckStatus = z.enum(['running', 'passed', 'failed', 'neutral', 'not-run']);
 
 export const CheckRun = z.object({
   id: Id,
@@ -142,6 +148,8 @@ export const ImpactRule = z.object({
 export type ImpactRule = z.infer<typeof ImpactRule>;
 
 export const ChangeRequestPageData = z.object({
+  /** your role here and what it allows (members.ts) */
+  access: WorkspaceAccess,
   cr: ChangeRequestRecord,
   file: FileRecord,
   workspace: WorkspaceRecord,
@@ -218,6 +226,8 @@ export const MergePreview = z.object({
   approvals: z.number().int().min(0),
   required: z.number().int().min(0),
   rule: ImpactRule.nullable(),
+  /** only when a work budget made the merge coarser than usual: what to know before merging */
+  notices: z.array(z.string()).optional(),
 });
 export type MergePreview = z.infer<typeof MergePreview>;
 

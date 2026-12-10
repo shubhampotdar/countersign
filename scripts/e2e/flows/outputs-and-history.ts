@@ -10,6 +10,8 @@ import type { Ui } from '../ui';
 export async function outputsAndHistory(ui: Ui): Promise<void> {
   const { page } = ui;
   console.log('\nKey outputs, impact rule settings, locked versions, what changed since');
+  // key outputs and the workspace's rules are the owner's to change (PLAN D8)
+  await ui.switchUser('elena');
   await ui.go('/f/1');
   await page.waitForSelector('[data-testid="preview-grid"]');
   await ui.clickText('.sheet-tab', 'Returns');

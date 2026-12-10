@@ -9,7 +9,7 @@ import type { DraftPageData } from '../../../shared/api/drafts';
 import type { VersionModel } from '../../../shared/api/versions';
 import { T } from '../../../shared/glossary';
 import { useApi } from '../../api/hooks';
-import { ErrorState, PageState } from '../../components/states';
+import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { DocEditor } from './DocEditor';
 import { SheetEditor } from './SheetEditor';
@@ -32,8 +32,8 @@ export function EditorPage(): ReactElement {
         ]
       : null,
   );
-  if (error || !draft) return <PageState error={error} onRetry={reload} />;
-  if (viewError || !view) return <PageState error={viewError} onRetry={reloadView} />;
+  if (!draft) return <PageState error={error} onRetry={reload} />;
+  if (!view) return <PageState error={viewError} onRetry={reloadView} />;
   if (draft.draft.status !== 'active') {
     return (
       <div className="page">
@@ -41,6 +41,15 @@ export function EditorPage(): ReactElement {
       </div>
     );
   }
-  if (view.kind === 'xlsx') return <SheetEditor draft={draft} model={view.model} />;
-  return <DocEditor draft={draft} model={view.model} />;
+  // a failed reload must never take the editor, and the edits in it, off the screen
+  return (
+    <>
+      <ReloadFailed error={error ?? viewError} onRetry={error ? reload : reloadView} />
+      {view.kind === 'xlsx' ? (
+        <SheetEditor draft={draft} model={view.model} />
+      ) : (
+        <DocEditor draft={draft} model={view.model} />
+      )}
+    </>
+  );
 }

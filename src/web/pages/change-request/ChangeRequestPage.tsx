@@ -20,7 +20,7 @@ import { T } from '../../../shared/glossary';
 import { useApi } from '../../api/hooks';
 import { KindChips } from '../../components/Kinds';
 import { FileIcon, Person, StatusPill } from '../../components/ui';
-import { PageState } from '../../components/states';
+import { PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { plural } from '../../format';
 import { useSession } from '../../session';
@@ -43,7 +43,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
         ]
       : null,
   );
-  if (error || !data) return <PageState error={error} onRetry={reload} />;
+  if (!data) return <PageState error={error} onRetry={reload} />;
   const { cr } = data;
   const isAuthor = cr.authorId === userId;
   // the person looking has approved the version under review: show that instead of offering Approve again
@@ -56,6 +56,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
   };
   return (
     <div className={`page ${tab === 'changes' ? 'wide' : ''}`}>
+      <ReloadFailed error={error} onRetry={reload} />
       <div className="ph" style={{ marginBottom: 12 }}>
         <Header data={data} />
         <div className="actions">

@@ -1,10 +1,20 @@
-/** Where to go after signing in: the page that asked for it, if it is a page of this app. */
-export function nextPath(search: string): string {
+/**
+ * Where to go after signing in: the page that asked for it, if it is a page of this app. The
+ * address is resolved as the browser would resolve it, so whatever it drops or reads differently
+ * (tabs and line breaks, backslashes, "//host") cannot lead to another site.
+ */
+export function nextPath(search: string, origin = window.location.origin): string {
   const next = new URLSearchParams(search).get('next');
-  // only a path on this site: "//host" and "/\host" would leave it
-  return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\')
-    ? next
-    : '/';
+  if (!next?.startsWith('/')) return '/';
+  let url: URL;
+  try {
+    url = new URL(next, origin);
+  } catch {
+    return '/';
+  }
+  // "/.//host" resolves to the path "//host", which a link would read as another site
+  if (url.origin !== origin || url.pathname.startsWith('//')) return '/';
+  return url.pathname + url.search + url.hash;
 }
 
 /** The sign-in page, asked to come back to `path` afterwards. */

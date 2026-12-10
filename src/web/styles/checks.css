@@ -33,3 +33,10 @@
   color: var(--text-2);
   margin-top: 4px;
 }
+/* a check that neither passed nor failed (it did not run): its own state, said in words beside it */
+.check-ic.other {
+  color: var(--warn);
+}
+.tag.check-other {
+  border-style: dashed;
+}

@@ -8,6 +8,7 @@ import { HttpError } from '../errors';
 import type { Workflow } from '../workflow';
 import { OK, type Route, route } from './route';
 import { eventView, usersById, versionView } from './views';
+import { accessTo, fileAt, inWorkspace, keyOutputAt } from './access';
 
 /** Events shown in a file's activity feed. */
 const ACTIVITY_LIMIT = 40;
@@ -15,7 +16,7 @@ const ACTIVITY_LIMIT = 40;
 export function fileRoutes(wf: Workflow): Route[] {
   const { db } = wf;
   return [
-    route(api.getFile, async ({ params }) => {
+    route(api.getFile, inWorkspace('read', fileAt()), async ({ params, who, found }) => {
       const file = wf.file(params.id);
       const mainVersions = db.versions.mainOf(file.id);
       const versions = [];
@@ -40,6 +41,7 @@ export function fileRoutes(wf: Workflow): Route[] {
         };
       });
       return {
+        access: accessTo(who(), found[0]),
         file,
         workspace: wf.workspace(file.workspaceId),
         main: versionView(wf.version(file.mainVersionId)),
@@ -51,7 +53,7 @@ export function fileRoutes(wf: Workflow): Route[] {
       };
     }),
 
-    route(api.blame, ({ params, query }) => {
+    route(api.blame, inWorkspace('read', fileAt()), ({ params, query }) => {
       const file = wf.file(params.id);
       let anchor: Anchor;
       if (file.kind === 'xlsx') {
@@ -66,31 +68,37 @@ export function fileRoutes(wf: Workflow): Route[] {
       return wf.blame(file.id, anchor);
     }),
 
-    route(api.addKeyOutput, ({ params, body, actor }) => wf.addKeyOutput(params.id, body, actor())),
+    route(api.addKeyOutput, inWorkspace('manage', fileAt()), ({ params, body, actor }) =>
+      wf.addKeyOutput(params.id, body, actor()),
+    ),
 
-    route(api.removeKeyOutput, ({ params, actor }) => {
+    route(api.removeKeyOutput, inWorkspace('manage', keyOutputAt()), ({ params, actor }) => {
       wf.removeKeyOutput(params.id, actor());
       return OK;
     }),
 
-    route(api.placeCopy, ({ params, files: { file } }) =>
+    route(api.placeCopy, inWorkspace('contribute', fileAt()), ({ params, files: { file } }) =>
       wf.placeCopy(params.id, file.buffer, file.name),
     ),
 
-    route(api.draftFromCopy, async ({ params, body, actor }) => {
-      const out = await wf.draftFromCopy(
-        params.id,
-        body.token,
-        body.versionId,
-        body.name,
-        body.message,
-        body.originalName,
-        actor(),
-      );
-      return { draft: out.draft, version: versionView(out.version) };
-    }),
+    route(
+      api.draftFromCopy,
+      inWorkspace('contribute', fileAt()),
+      async ({ params, body, actor }) => {
+        const out = await wf.draftFromCopy(
+          params.id,
+          body.token,
+          body.versionId,
+          body.name,
+          body.message,
+          body.originalName,
+          actor(),
+        );
+        return { draft: out.draft, version: versionView(out.version) };
+      },
+    ),
 
-    route(api.startDraft, ({ params, body, actor }) =>
+    route(api.startDraft, inWorkspace('contribute', fileAt()), ({ params, body, actor }) =>
       wf.startDraft(params.id, body.name, actor()),
     ),
   ];

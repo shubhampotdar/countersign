@@ -1,24 +1,42 @@
 /** The checks run on the latest draft version, each with its findings linked to the place in the changes. */
 import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Loader2, MinusCircle, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import {
+  CheckCircle2,
+  CircleSlash,
+  Loader2,
+  MinusCircle,
+  RefreshCw,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
 import type { ChangeRequestPageData, CheckRun } from '../../../shared/api/change-requests';
-// the contract's engine group, by its namespace: a direct path to it reads as the engine itself
-import type { engine } from '../../../shared/api';
+import type { CheckFinding } from '../../../shared/api/engine';
 import { T } from '../../../shared/glossary';
 import { errorMessage, request } from '../../api/client';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
+import { statusWords, tallyChecks, verdictOf } from './check-status';
 
-function CheckIcon({ status }: { status: CheckRun['status'] }): ReactElement {
-  if (status === 'passed') return <CheckCircle2 className="check-ic passed" />;
-  if (status === 'failed') return <XCircle className="check-ic failed" />;
-  if (status === 'running') return <Loader2 className="check-ic running spin" />;
-  return <MinusCircle className="check-ic neutral" />;
+/** Each status has its own shape, and its words for screen readers: never colour alone. */
+function CheckIcon({ status }: { status: string }): ReactElement {
+  const label = { role: 'img', 'aria-label': statusWords(status) };
+  switch (verdictOf(status)) {
+    case 'passed':
+      return <CheckCircle2 className="check-ic passed" {...label} />;
+    case 'failed':
+      return <XCircle className="check-ic failed" {...label} />;
+    case 'running':
+      return <Loader2 className="check-ic running spin" {...label} />;
+    case 'neutral':
+      return <MinusCircle className="check-ic neutral" {...label} />;
+    case 'other':
+      return <CircleSlash className="check-ic other" {...label} />;
+  }
 }
 
 /** Where a finding is in the Changes view, when it names a cell or a paragraph. */
-function findingLink(crId: number, finding: engine.CheckFinding): string | null {
+function findingLink(crId: number, finding: CheckFinding): string | null {
   if (finding.sheet) {
     return `/cr/${crId}/changes?sheet=${encodeURIComponent(finding.sheet)}&addr=${finding.addr}`;
   }
@@ -27,17 +45,11 @@ function findingLink(crId: number, finding: engine.CheckFinding): string | null 
 }
 
 /** A check reports each place once, so where and what together name a finding. */
-function findingKey(finding: engine.CheckFinding): string {
+function findingKey(finding: CheckFinding): string {
   return `${finding.location}|${finding.message}`;
 }
 
-function Findings({
-  crId,
-  findings,
-}: {
-  crId: number;
-  findings: engine.CheckFinding[];
-}): ReactElement {
+function Findings({ crId, findings }: { crId: number; findings: CheckFinding[] }): ReactElement {
   return (
     <>
       {findings.map((finding) => {
@@ -61,6 +73,10 @@ function CheckRow({ crId, check }: { crId: number; check: CheckRun }): ReactElem
       <div className="grow">
         <div className="row" style={{ gap: 8 }}>
           <b>{check.name}</b>
+          {/* neither a pass nor a failure (a check that did not run): said in words */}
+          {verdictOf(check.status) === 'other' ? (
+            <span className="tag check-other">{statusWords(check.status)}</span>
+          ) : null}
           <span className="muted small">{check.summary}</span>
         </div>
         {findings.length > 0 ? (
@@ -91,10 +107,10 @@ export function ChecksCard({
 }): ReactElement {
   const toast = useToast();
   const { checks, cr } = data;
-  const failed = checks.filter((c) => c.status === 'failed').length;
+  const tally = tallyChecks(checks);
   const rerun = async (): Promise<void> => {
     try {
-      await request(`/change-requests/${cr.id}/rerun-checks`, { body: {} });
+      await request(`/change-requests/${cr.id}/rerun-checks`, { method: 'POST' });
       reload();
       toast('ok', 'Checks re-run');
     } catch (e) {
@@ -102,13 +118,11 @@ export function ChecksCard({
     }
   };
   let verdict: ReactElement | null = null;
-  if (checks.length > 0) {
-    verdict = failed ? (
-      <span className="tag bad">{failed} failing</span>
-    ) : (
-      <span className="tag ok">all passing</span>
-    );
-  }
+  if (tally.failed > 0) verdict = <span className="tag bad">{tally.failed} failing</span>;
+  else if (tally.unsettled.length > 0)
+    verdict = <span className="tag check-other">{tally.unsettled.length} did not run</span>;
+  else if (tally.running > 0) verdict = <span className="tag">running</span>;
+  else if (checks.length > 0) verdict = <span className="tag ok">all passing</span>;
   return (
     <div className="card" data-testid="checks-card">
       <div className="card-h">

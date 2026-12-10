@@ -12,6 +12,8 @@ export interface Client {
   address: string;
   /** the browser and system in a few words, or empty */
   device: string;
+  /** the request's id, for the audit log (D16) */
+  requestId?: string;
 }
 
 export interface IdentitySettings {

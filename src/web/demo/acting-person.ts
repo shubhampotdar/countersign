@@ -4,52 +4,14 @@
  * them (`POST /demo/sign-in`). This module is loaded only when the server says it runs the demo.
  */
 import type { Me } from '../../shared/api/identity';
-import type { InstanceInfo } from '../../shared/api/instance';
-import { request, setRequestHeader } from '../api/client';
-import { isServerBeforeSignIn } from '../identity/instance';
+import { request } from '../api/client';
 
-/**
- * A server from before sign-in acts as whoever the `x-user-id` header names, and this browser
- * remembers the choice. Goes with SERVER_BEFORE_SIGN_IN when Platform A2 lands.
- */
-const beforeSignIn = {
-  storageKey: 'countersign.user',
-  header: 'x-user-id',
-  /** the analyst who builds the model */
-  firstPerson: 'priya',
-  stored(): string {
-    try {
-      return localStorage.getItem(this.storageKey) ?? this.firstPerson;
-    } catch {
-      // storage can be unavailable (private browsing, blocked cookies); the default still works
-      return this.firstPerson;
-    }
-  },
-  actAs(id: string): void {
-    setRequestHeader(this.header, id);
-    try {
-      localStorage.setItem(this.storageKey, id);
-    } catch {
-      // not remembered across reloads, but this tab still acts as `id`
-    }
-  },
-};
-
-/** The person the demo acts as for this browser now; returns their id. */
-export async function startActing(instance: InstanceInfo): Promise<string> {
-  if (isServerBeforeSignIn(instance)) {
-    const id = beforeSignIn.stored();
-    beforeSignIn.actAs(id);
-    return id;
-  }
+/** The sample person the demo acts as for this browser now; returns their id. */
+export async function startActing(): Promise<string> {
   return (await request<Me>('/me')).id;
 }
 
 /** Act as sample person `id` from now on. */
-export async function actAs(instance: InstanceInfo, id: string): Promise<void> {
-  if (isServerBeforeSignIn(instance)) {
-    beforeSignIn.actAs(id);
-    return;
-  }
+export async function actAs(id: string): Promise<void> {
   await request<Me>('/demo/sign-in', { method: 'POST', body: { userId: id } });
 }

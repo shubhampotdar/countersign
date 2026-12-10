@@ -3,7 +3,10 @@ import type { CheckOutcome } from '../../../engine';
 import type { Connection } from '../connection';
 import { timestamp } from '../time';
 
-export type CheckStatus = 'running' | 'passed' | 'failed' | 'neutral';
+export type CheckStatus = 'running' | 'passed' | 'failed' | 'neutral' | 'not-run';
+
+/** How a check ended: what the engine reports, and any status this table stores. */
+export type CheckEnd = Omit<CheckOutcome, 'status'> & { status: Exclude<CheckStatus, 'running'> };
 
 export interface CheckRunRow {
   id: number;
@@ -36,7 +39,7 @@ export class CheckRuns {
     ).id;
   }
 
-  finish(id: number, outcome: CheckOutcome): void {
+  finish(id: number, outcome: CheckEnd): void {
     this.sql.run(
       'UPDATE check_runs SET status = ?, summary = ?, details = ?, completed_at = ? WHERE id = ?',
       outcome.status,

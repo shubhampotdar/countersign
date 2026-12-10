@@ -2,6 +2,8 @@
  * When a session ends mid-work (it timed out, or was ended from another browser), the page stays
  * as it was, unsaved typing included, and this asks the person to sign in again on top of it.
  * Whatever they were doing when it ended did not happen; once signed in they can do it again.
+ * The page is kept only for the same person: someone else signing in starts at Home, with nothing
+ * the previous person loaded.
  */
 import { useState, type ReactElement } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -23,7 +25,11 @@ export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
   const form = useCheckedForm(SignInBody, { email, password }, async (body) => {
     const again = await post<Me>('/auth/sign-in', body);
     signedIn(again);
-    toast('ok', 'Signed in again. Repeat your last step if it did not go through.');
+    if (again.id === me.id) {
+      toast('ok', 'Signed in again. Repeat your last step if it did not go through.');
+    } else {
+      navigate('/');
+    }
   });
   // leaving goes to the sign-in page, which brings the person back here afterwards
   const leave = (): void => {
@@ -32,7 +38,10 @@ export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
   return (
     <Modal
       title="Your session has ended"
+      // Escape, the backdrop or a stray click must not throw away the page underneath: only
+      // "Go to sign-in page" leaves
       onClose={leave}
+      dismissible={false}
       busy={form.busy}
       onSubmit={form.submit}
       footer={
