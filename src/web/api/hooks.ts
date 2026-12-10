@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EndpointSpec, ResponseBody } from '../../shared/api';
 import { useOptionalIdentity } from '../identity/IdentityProvider';
+import { focusIfLost } from '../components/focus-landing';
 import { useToast } from '../toast';
 import { urlOf, type CallInput, checkedResponse } from './call';
 import {
@@ -118,6 +119,14 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ApiError | null>(null);
   const mounted = useRef(true);
+  /** the control that started the action: disabled while busy, which drops focus in a browser */
+  const startedFrom = useRef<Element | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    // back where the person was, once that control can take focus again (Pause, now Turn on again)
+    focusIfLost(startedFrom.current);
+    startedFrom.current = null;
+  }, [busy]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -126,6 +135,7 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
   }, []);
   const run = useCallback(
     async (work: () => Promise<void>, handled?: (e: ApiError) => boolean) => {
+      startedFrom.current = document.activeElement;
       setBusy(true);
       setFailure(null);
       try {

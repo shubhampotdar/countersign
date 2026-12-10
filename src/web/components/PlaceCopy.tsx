@@ -11,8 +11,9 @@ import type { FileKind } from '../../engine/browser';
 import { getDraft } from '../../shared/api/drafts';
 import { draftFromCopy, placeCopy, type PlacedCopy } from '../../shared/api/files';
 import { call } from '../api/call';
+import { wayOut, type ConflictPlan } from '../api/conflicts';
 import { T } from '../../shared/glossary';
-import { conflictReason, type ApiError } from '../api/client';
+import { type ApiError } from '../api/client';
 import { useAction, useApi } from '../api/hooks';
 import { StampState } from './StampState';
 import { absTime } from '../format';
@@ -36,6 +37,22 @@ function openButtonText({ placed }: Examined, ownDraft: boolean): string {
   const from = placed.version.draftId ? 'its starting point' : `version ${placed.version.number}`;
   return `Open as a new draft from ${from}`;
 }
+
+/** Every refusal of opening a read copy sends the person back to choosing it, to be read afresh. */
+const ON_CONFLICT: ConflictPlan<'read-again'> = {
+  head_moved: 'read-again',
+  main_moved: 'read-again',
+  request_not_open: 'read-again',
+  draft_not_active: 'read-again',
+  copy_expired: 'read-again',
+  merge_blocked: 'read-again',
+  unresolved_conflicts: 'read-again',
+  self_check_failed: 'read-again',
+  already_exists: 'read-again',
+  unchanged: 'read-again',
+  webhook_inactive: 'read-again',
+  other: 'read-again',
+};
 
 export function PlaceCopyModal({
   fileId,
@@ -112,7 +129,8 @@ export function PlaceCopyModal({
   const tokenSpent = (error: ApiError): boolean => {
     // someone else's draft: the server's words stay shown, with their own draft offered
     if (error.status === FORBIDDEN && intoDraft) setRefused(true);
-    if (conflictReason(error) === 'copy_expired') {
+    // the copy expired, or the draft or file changed meanwhile: what was read is read again
+    if (wayOut(ON_CONFLICT, error) === 'read-again') {
       setExamined(null);
       setReading(null);
     }
@@ -284,15 +302,39 @@ function PlacedResult({
   );
 }
 
+/**
+ * Where a stamped copy came from. Only a stamp this installation signed, unchanged since, is
+ * presented as recognised; one it could not check is what the file says, and no more.
+ */
 function StampedOrigin({ placed }: { placed: PlacedCopy }): ReactElement {
   const { stamp } = placed;
+  const when = (
+    <>
+      {stamp?.downloadedAt ? <> on {absTime(stamp.downloadedAt)}</> : null}
+      {stamp?.downloadedBy ? <> by {stamp.downloadedBy}</> : null}
+    </>
+  );
+  if (!stamp?.verified) {
+    return (
+      <div className="notice" data-testid="place-origin">
+        <Fingerprint size={18} style={{ flex: 'none' }} />
+        <div>
+          <b>The stamp inside this copy says it was downloaded from {placed.version.label}</b>
+          {when}.
+          <div className="small mt-sm">
+            The stamp could not be checked, so the comparison is against that version as the file
+            claims.
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="verified">
+    <div className="verified" data-testid="place-origin">
       <Fingerprint size={18} style={{ flex: 'none' }} />
       <div>
         <b>This copy was downloaded from {placed.version.label}</b>
-        {stamp?.downloadedAt ? <> on {absTime(stamp.downloadedAt)}</> : null}
-        {stamp?.downloadedBy ? <> by {stamp.downloadedBy}</> : null}.
+        {when}.
         <div className="small mt-sm">
           Recognised from the version stamp inside the file, so the comparison is against what was
           sent.
@@ -308,7 +350,7 @@ const FORBIDDEN = 403;
 function GuessedOrigin({ placed, kind }: { placed: PlacedCopy; kind: FileKind }): ReactElement {
   const matched = Math.round((placed.similarity ?? 0) * PERCENT);
   return (
-    <div className="notice">
+    <div className="notice" data-testid="place-origin">
       <Search size={18} style={{ flex: 'none' }} />
       <div>
         <b>No version stamp in this file. Best guess: it is based on {placed.version.label}</b> (

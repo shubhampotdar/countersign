@@ -2,13 +2,17 @@
  * Other systems, on a real installation (API tokens are off in the demo): a webhook made in the
  * workspace's settings, its secret shown once, its deliveries reaching a listener this flow
  * starts on this machine with a signature the secret checks, and one sent again; a check
- * reported from outside with an API token, which the workspace requires before merging.
+ * reported from outside with an API token, which the workspace requires before merging. Then a
+ * webhook whose receiver never answers: it is held back, more events come than may wait, so the
+ * oldest are dropped and its row says so; turned off, it offers no test and no redelivery, and
+ * what was waiting reads as not sent.
  */
 import { createHmac } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { RENT_BOOK, rentWorkbook } from '../files';
 import { assert, ok, sleep } from '../harness';
+import type { ElementHandle } from 'puppeteer-core';
 import type { Ui } from '../ui';
 import {
   addFile,
@@ -26,6 +30,10 @@ const CHECK = 'Reconciliation';
 const DETAILS = 'https://ci.example.com/runs/7';
 const DELIVERY_WAIT_MS = 30_000;
 const POLL_MS = 250;
+/** the server's `MAX_PENDING_DELIVERIES` for one webhook, and a few events past it */
+const MAX_WAITING = 100;
+const MORE_THAN_MAY_WAIT = MAX_WAITING + 10;
+const OFF_WORDS = 'This webhook is turned off, so nothing is sent to it. Turn it on first.';
 
 interface Received {
   event: string;
@@ -55,6 +63,14 @@ async function listen(): Promise<{ server: Server; url: string; received: Receiv
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return { server, url: `http://127.0.0.1:${port}/countersign`, received };
+}
+
+/** A receiver that takes each delivery and never answers, so the server gives up on it. */
+async function silent(): Promise<{ server: Server; url: string }> {
+  const server = createServer(() => undefined);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return { server, url: `http://127.0.0.1:${port}/silent` };
 }
 
 /** The first delivery of `event` after the first `after` received, once it arrives. */
@@ -170,6 +186,105 @@ async function graceAsks(grace: Caller, workspaceId: number, reviewer: string): 
   return openRequest(grace, draftId, 'Ledger tie-out', [reviewer]);
 }
 
+/** The settings row of the webhook sending to `url`, as drawn now. */
+async function rowOf(as: Ui, url: string): Promise<ElementHandle<Element>> {
+  await rowSays(as, url, url);
+  for (const row of await as.page.$$('[data-testid="webhook"]'))
+    if (await row.evaluate((element, wanted) => element.textContent?.includes(wanted), url))
+      return row;
+  throw new Error(`no webhook row for ${url}`);
+}
+
+/** Waits until the row of the webhook sending to `url` holds `words`. */
+async function rowSays(as: Ui, url: string, words: string): Promise<void> {
+  await as.page.waitForFunction(
+    (wanted, said) =>
+      [...document.querySelectorAll('[data-testid="webhook"]')].some(
+        (row) => row.textContent?.includes(wanted) && row.textContent.includes(said),
+      ),
+    {},
+    url,
+    words,
+  );
+}
+
+/** Comments on `crId` by each caller in turn, until `count` are posted or all are refused. */
+async function comments(callers: Caller[], crId: number, count: number): Promise<number> {
+  let posted = 0;
+  for (const caller of callers) {
+    while (posted < count) {
+      try {
+        await sendJson(caller, `/change-requests/${crId}/comments`, { body: `Tick ${posted + 1}` });
+        posted++;
+      } catch (error) {
+        // the comment limit: the next person carries on
+        if (String(error).includes(': 429 ')) break;
+        throw error;
+      }
+    }
+  }
+  return posted;
+}
+
+async function heldBack(
+  ada: Ui,
+  callers: { asAda: Caller; asGrace: Caller },
+  workspaceId: number,
+  crId: number,
+): Promise<void> {
+  const { server, url } = await silent();
+  try {
+    await sendJson(callers.asAda, `/workspaces/${workspaceId}/webhooks`, {
+      url,
+      description: 'Slow robot',
+      events: ['comment.created'],
+    });
+    // one delivery is under way to a receiver that does not answer, the rest wait behind it
+    const posted = await comments([callers.asAda, callers.asGrace], crId, MORE_THAN_MAY_WAIT);
+    assert(posted > MAX_WAITING, `more events than may wait were made (${posted})`);
+    await settingsOf(ada, workspaceId);
+    await rowSays(ada, url, `${MAX_WAITING} deliveries were already waiting`);
+    const dropped = await (
+      await rowOf(ada, url)
+    ).$eval('[data-testid="webhook-dropped"]', (line) => line.textContent ?? '');
+    assert(
+      /\d+ events? (was|were) not sent, the first/.test(dropped),
+      'with more events than may wait, the webhook says how many were not sent, since when, and why',
+    );
+    // the webhooks are below the rules: the shot is of the row that says it
+    await (await rowOf(ada, url)).evaluate((row) => row.scrollIntoView({ block: 'center' }));
+    await ada.shot('56-webhook-dropped-events');
+
+    const pause = await (await rowOf(ada, url)).$('::-p-aria([name="Pause"][role="button"])');
+    await pause?.click();
+    await rowSays(ada, url, OFF_WORDS);
+    const row = await rowOf(ada, url);
+    const test = await row.$('::-p-aria([name="Send a test"][role="button"])');
+    assert(
+      await test?.evaluate((button) => (button as HTMLButtonElement).disabled),
+      'turned off, the webhook says so and why, and offers no test delivery',
+    );
+    const deliveries = await row.$('::-p-aria([name="Deliveries"][role="button"])');
+    await deliveries?.click();
+    await rowSays(ada, url, 'Not sent: the webhook was turned off.');
+    const again = await (
+      await rowOf(ada, url)
+    ).$$eval('[data-testid="delivery"] button', (buttons) =>
+      buttons
+        .filter((button) => button.textContent?.includes('Send again'))
+        .map((button) => (button as HTMLButtonElement).disabled),
+    );
+    assert(
+      again.length > 0 && again.every(Boolean),
+      'what was waiting reads as not sent, and none of it can be sent again while the webhook is off',
+    );
+    await ada.shot('57-webhook-turned-off', true);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 export interface Integrations {
   base: string;
   /** Ada, signed in, owner of `workspaceId` */
@@ -279,6 +394,8 @@ export async function integrations({
     await ada.waitText('sent again');
     await ada.shot('52-webhook-deliveries');
     ok('the webhook’s deliveries list each one, with the one sent again marked');
+
+    await heldBack(ada, { asAda, asGrace }, workspaceId, crId);
 
     await settingsOf(grace, workspaceId);
     assert(

@@ -1,25 +1,38 @@
 // @vitest-environment jsdom
 /**
  * What a role allows is read from the page's `access.actions`, never from the role's name, and
- * what it does not allow is said once per page in plain words.
+ * why not is said once per page in the server's own words (`access.refusals`).
  */
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { WorkspaceAccess } from '../../src/shared/api/members';
-import { can, mergeRefusal, missing } from '../../src/web/access';
+import { can, missing, refusal } from '../../src/web/access';
 import { App } from '../../src/web/App';
 import { RoleNote } from '../../src/web/components/RoleNote';
 import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import { ADA, INSTANCE } from './instances';
 
-const VIEWER: WorkspaceAccess = { role: 'viewer', actions: ['read'] };
-const REVIEWER: WorkspaceAccess = { role: 'reviewer', actions: ['read', 'comment', 'review'] };
+const COMMENT =
+  'You are a viewer in this workspace; only owners, editors and reviewers can comment.';
+const CHANGE =
+  'You are a viewer in this workspace; only its owners can change someone else’s draft or change request.';
+const VIEWER: WorkspaceAccess = {
+  role: 'viewer',
+  actions: ['read'],
+  refusals: { comment: COMMENT, review: COMMENT, contribute: CHANGE },
+};
+const REVIEWER: WorkspaceAccess = {
+  role: 'reviewer',
+  actions: ['read', 'comment', 'review'],
+  refusals: { contribute: 'You are a reviewer in this workspace; only its owners can merge here.' },
+};
 /** an owner whose page leaves out an action, as the server may: the actions decide */
 const OWNER_WITHOUT_MERGE: WorkspaceAccess = {
   role: 'owner',
   actions: ['read', 'comment', 'review', 'contribute', 'manage', 'administer'],
+  refusals: {},
 };
 
 describe('what a role allows', () => {
@@ -29,30 +42,20 @@ describe('what a role allows', () => {
     expect(missing(REVIEWER, ['comment', 'contribute', 'merge'])).toEqual(['contribute', 'merge']);
   });
 
-  it('says why merging is refused, naming the owners-only rule when the workspace has it', () => {
-    const editor: WorkspaceAccess = { role: 'editor', actions: ['read', 'contribute'] };
-    expect(mergeRefusal(editor, { onlyOwnersMerge: true })).toBe(
-      'Only owners can merge in this workspace, and you are an editor.',
-    );
-    expect(mergeRefusal(VIEWER, { onlyOwnersMerge: false })).toBe(
-      'You are a viewer in this workspace, which does not let you merge.',
-    );
-    expect(mergeRefusal(REVIEWER, { onlyOwnersMerge: false })).not.toBeNull();
-    expect(
-      mergeRefusal({ role: 'editor', actions: ['merge'] }, { onlyOwnersMerge: false }),
-    ).toBeNull();
+  it('says why not in the server’s words, and something even when it gave none', () => {
+    expect(refusal(VIEWER, 'contribute')).toBe(CHANGE);
+    expect(refusal(REVIEWER, 'review')).toBeNull();
+    expect(refusal(OWNER_WITHOUT_MERGE, 'merge')).toBe('You cannot do this here.');
   });
 });
 
 describe('the role note', () => {
-  it('lists what this role cannot do on the page, in one sentence', () => {
+  it('says the server’s reasons for what the page does not offer, each once', () => {
     render(<RoleNote access={VIEWER} relevant={['comment', 'review', 'contribute']} />);
-    expect(screen.getByTestId('role-note').textContent).toBe(
-      'You are a viewer in this workspace, so you cannot comment, review change requests or change files, drafts and change requests here.',
-    );
+    expect(screen.getByTestId('role-note').textContent).toBe(`${COMMENT} ${CHANGE}`);
   });
 
-  it('is not shown when the role allows everything the page offers', () => {
+  it('is not shown when everything the page offers is allowed', () => {
     render(<RoleNote access={REVIEWER} relevant={['comment', 'review']} />);
     expect(screen.queryByTestId('role-note')).toBeNull();
   });

@@ -8,10 +8,12 @@ import { useParams } from 'react-router-dom';
 import { getDraft } from '../../../shared/api/drafts';
 import { viewVersion } from '../../../shared/api/versions';
 import { T } from '../../../shared/glossary';
+import { refusal } from '../../access';
 import { useApi } from '../../api/hooks';
 import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { DocEditor } from './DocEditor';
+import { EditingRefused } from './EditingRefused';
 import { SheetEditor } from './SheetEditor';
 
 export function EditorPage(): ReactElement {
@@ -33,6 +35,9 @@ export function EditorPage(): ReactElement {
       : null,
   );
   if (!draft) return <PageState error={error} onRetry={reload} />;
+  // someone whose save the server would refuse is told why before editing, not after
+  const refused = refusal(draft.access, 'contribute');
+  if (refused) return <EditingRefused draftId={draft.draft.id} reason={refused} />;
   if (!view) return <PageState error={viewError} onRetry={reloadView} />;
   if (draft.draft.status !== 'active') {
     return (

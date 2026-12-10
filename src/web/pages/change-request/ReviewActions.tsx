@@ -1,0 +1,71 @@
+/**
+ * The header's review buttons. The person's own approval of the version under review replaces
+ * Approve; one the server does not count (they wrote part of the change) is said as such, with
+ * the server's reason, never with the green approved mark.
+ */
+import type { ReactElement } from 'react';
+import { Check, CheckCircle2, CircleAlert, XCircle } from 'lucide-react';
+import type { ReviewerState } from '../../../shared/api/change-requests';
+import type { ReviewState } from './ReviewModal';
+import { T } from '../../../shared/glossary';
+import { takeLostFocus } from '../../components/focus-landing';
+
+export function ReviewActions({
+  myApproval,
+  onReview,
+}: {
+  myApproval: ReviewerState | undefined;
+  onReview: (state: ReviewState) => void;
+}): ReactElement {
+  const version = myApproval?.versionNumber ? ` version ${myApproval.versionNumber}` : '';
+  return (
+    <div className="actions" style={{ marginLeft: 0 }}>
+      <button
+        type="button"
+        className="btn"
+        onClick={() => onReview('changes_requested')}
+        data-testid="request-changes"
+      >
+        <XCircle size={15} /> {T.requestChanges}
+      </button>
+      {myApproval && !myApproval.counts ? (
+        <span
+          className="you-approved not-counted"
+          data-testid="approval-not-counted"
+          // Approve goes once the approval is in: the mark in its place takes the focus it had
+          ref={takeLostFocus}
+          tabIndex={-1}
+        >
+          <CircleAlert size={15} aria-hidden />
+          <span>
+            Your approval of{version} does not count.
+            {myApproval.notCountedReason ? (
+              <span className="tiny"> {myApproval.notCountedReason}</span>
+            ) : null}
+          </span>
+        </span>
+      ) : myApproval ? (
+        <output
+          className="you-approved"
+          data-testid="you-approved"
+          title={`Your approval covers draft${version}`}
+          aria-label={`You approved${version}`}
+          // Approve goes once the approval is in: the mark in its place takes the focus it had
+          ref={takeLostFocus}
+          tabIndex={-1}
+        >
+          <CheckCircle2 size={15} aria-hidden /> You approved{version}
+        </output>
+      ) : (
+        <button
+          type="button"
+          className="btn ok"
+          onClick={() => onReview('approved')}
+          data-testid="approve"
+        >
+          <Check size={15} /> {T.approve}
+        </button>
+      )}
+    </div>
+  );
+}

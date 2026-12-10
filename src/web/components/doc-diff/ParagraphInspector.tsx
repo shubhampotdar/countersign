@@ -102,7 +102,7 @@ export function ParagraphInspector({
                 block: block.newIndex,
                 excerpt: after.blocks[block.newIndex]?.text.slice(0, ANCHOR_EXCERPT_CHARS),
               }}
-              onPosted={refresh}
+              onChanged={refresh}
               placeholder="Comment on this paragraph…"
             />
           ) : null}

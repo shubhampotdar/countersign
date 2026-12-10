@@ -1,10 +1,10 @@
 /**
- * What the signed-in person may do in a workspace, read from the page's `access.actions` (the
- * server works them out per page: on a draft or change request, `contribute` is there only when
- * it is yours or you may manage), and never from the role's name. The role is only named in the
- * words that say why something is not offered.
+ * What the signed-in person may do in a workspace, and why not, read from the page's `access`:
+ * the server decides both per page (policy.ts, the same decision its routes make), so on a draft
+ * or change request `contribute` is there only when it is yours or you may manage, and the reason
+ * is the server's own sentence. The web never works either out from the role's name.
  */
-import type { WorkspaceAccess, WorkspaceAction, WorkspaceRole } from '../shared/api/members';
+import type { WorkspaceAccess, WorkspaceAction } from '../shared/api/members';
 
 export function can(access: WorkspaceAccess, action: WorkspaceAction): boolean {
   return access.actions.includes(action);
@@ -18,37 +18,11 @@ export function missing(
   return wanted.filter((action) => !can(access, action));
 }
 
-const ARTICLE: Record<WorkspaceRole, string> = {
-  owner: 'an owner',
-  editor: 'an editor',
-  reviewer: 'a reviewer',
-  viewer: 'a viewer',
-};
+/** Said when a page's access leaves an action out without a reason (none is expected). */
+const NO_REASON = 'You cannot do this here.';
 
-/** "a viewer", for the sentences that say why. */
-export function roleWithArticle(role: WorkspaceRole): string {
-  return ARTICLE[role];
-}
-
-/** What each action lets someone do, as the end of "…so you cannot ___". */
-export const DOING: Record<WorkspaceAction, string> = {
-  read: 'see this workspace',
-  comment: 'comment',
-  review: 'review change requests',
-  contribute: 'change files, drafts and change requests',
-  merge: 'merge',
-  manage: 'lock versions or choose key outputs',
-  administer: 'change the settings and members of this workspace',
-};
-
-/** Why the merge button is not offered, or null when it is. */
-export function mergeRefusal(
-  access: WorkspaceAccess,
-  workspace: { onlyOwnersMerge: boolean },
-): string | null {
-  if (can(access, 'merge')) return null;
-  const role = ARTICLE[access.role];
-  if (workspace.onlyOwnersMerge)
-    return `Only owners can merge in this workspace, and you are ${role}.`;
-  return `You are ${role} in this workspace, which does not let you merge.`;
+/** Why `action` is not offered here, in the server's words; null when it is. */
+export function refusal(access: WorkspaceAccess, action: WorkspaceAction): string | null {
+  if (can(access, action)) return null;
+  return access.refusals[action] ?? NO_REASON;
 }

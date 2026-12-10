@@ -1,16 +1,42 @@
-/** Adding a version to a draft by uploading a copy edited in Excel or Word. */
+/**
+ * Adding a version to a draft by uploading a copy edited in Excel or Word. The upload is made on
+ * the version that was newest when the file was chosen. If another arrived first, the server
+ * refuses it (409): the chosen file is dropped, since it was edited from the older version, and
+ * the card names the newer one, who added it, and offers it to download and edit instead.
+ */
 import { useState, type ReactElement } from 'react';
-import { Upload, Wand2 } from 'lucide-react';
+import { Download, Upload, Wand2 } from 'lucide-react';
 import type { FileKind } from '../../../engine/browser';
 import { T } from '../../../shared/glossary';
 import { sampleEdit } from '../../../shared/api/demo';
 import { uploadDraftVersion } from '../../../shared/api/drafts';
-import { call, hrefOf } from '../../api/call';
+import { call, downloadUrl, hrefOf } from '../../api/call';
 import type { ApiError } from '../../api/client';
+import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useAction } from '../../api/hooks';
+import { useExpectedVersion } from '../../api/useExpectedVersion';
 import { FileDrop } from '../../components/FileDrop';
 import { Notices } from '../../components/Notices';
+import { Person, Time } from '../../components/ui';
+import { useInstance } from '../../identity/IdentityProvider';
 import { useToast } from '../../toast';
+import { useNewerVersion } from './useNewerVersion';
+
+/** Every refusal of an upload as out of date drops the chosen file and loads the draft again. */
+const ON_CONFLICT: ConflictPlan<'drop-the-file'> = {
+  head_moved: 'drop-the-file',
+  main_moved: 'drop-the-file',
+  request_not_open: 'drop-the-file',
+  draft_not_active: 'drop-the-file',
+  copy_expired: 'drop-the-file',
+  merge_blocked: 'drop-the-file',
+  unresolved_conflicts: 'drop-the-file',
+  self_check_failed: 'drop-the-file',
+  already_exists: 'drop-the-file',
+  unchanged: 'drop-the-file',
+  webhook_inactive: 'drop-the-file',
+  other: 'drop-the-file',
+};
 
 export function UploadCard({
   draftId,
@@ -29,26 +55,39 @@ export function UploadCard({
   const [message, setMessage] = useState('');
   /** what reading the last upload could not represent: stays until the next upload */
   const [notices, setNotices] = useState<readonly string[]>([]);
+  const instance = useInstance();
   const { busy, run } = useAction();
+  const expected = useExpectedVersion(headVersionId);
+  const arrived = useNewerVersion(draftId);
+  const choose = (chosen: File | null): void => {
+    setFile(chosen);
+    arrived.clear();
+    // a new file is a new start: it was edited from the version newest now
+    expected.end();
+    if (chosen) expected.begin();
+  };
   const submit = (chosen: File): Promise<boolean> =>
     run(async () => {
       const form = new FormData();
       form.append('file', chosen);
       form.append('message', message);
-      form.append('headVersionId', String(headVersionId));
+      form.append('headVersionId', String(expected.id));
       setNotices([]);
       const version = await call(uploadDraftVersion, { params: { id: draftId }, form });
       setNotices(version.notices);
       toast('ok', 'New version added to the draft');
       setFile(null);
+      expected.end();
       setMessage('');
       onDone();
-    }, newerArrived);
-  // refused as out of date (someone added a version, or the draft closed): the server's words
-  // say which; the page loads again to show it, and the chosen file stays to send again
-  const newerArrived = (error: ApiError): boolean => {
-    if (error.status !== 409) return false;
-    toast('error', error.message);
+    }, refused);
+  // refused as out of date (a newer version, or the draft closed): the chosen file was edited from
+  // a version that is no longer the newest, so it goes; the page loads again to show why
+  const refused = (error: ApiError): boolean => {
+    if (wayOut(ON_CONFLICT, error) === null) return false;
+    if (!arrived.learn(error)) toast('error', error.message);
+    setFile(null);
+    expected.end();
     onDone();
     return true;
   };
@@ -60,6 +99,20 @@ export function UploadCard({
       </div>
       <div className="card-b col" style={{ gap: 12 }}>
         <Notices notices={notices} />
+        {arrived.newer ? (
+          <div className="banner warn small" role="alert" data-testid="upload-newer">
+            <span>
+              Version {arrived.newer.number} was added by{' '}
+              <Person id={arrived.newer.authorId} withAvatar={false} />{' '}
+              <Time iso={arrived.newer.createdAt} /> while you were editing, so your file was not
+              uploaded: it would have replaced their changes. Make your changes on version{' '}
+              {arrived.newer.number} and upload that.
+            </span>
+            <a className="btn sm" href={downloadUrl(arrived.newer.id)}>
+              <Download size={13} aria-hidden /> Download version {arrived.newer.number}
+            </a>
+          </div>
+        ) : null}
         <div className="small muted">
           Download the latest version, edit it in {kind === 'xlsx' ? 'Excel' : 'Word'} as usual,
           then upload it here.
@@ -67,7 +120,7 @@ export function UploadCard({
         <FileDrop
           accept={kind === 'xlsx' ? '.xlsx' : '.docx'}
           inputTestId="upload-input"
-          onFiles={(files) => setFile(files[0] ?? null)}
+          onFiles={(files) => choose(files[0] ?? null)}
         >
           <Upload size={20} />
           <div className="mt-sm">
@@ -92,14 +145,17 @@ export function UploadCard({
           />
         </label>
         <div className="row">
-          <a
-            className="small row"
-            style={{ gap: 5 }}
-            href={hrefOf(sampleEdit, { params: { id: draftId } })}
-            title="Demo helper: a copy of the latest version with a few realistic edits, as if edited in Office"
-          >
-            <Wand2 size={13} /> Demo: download a sample edited copy
-          </a>
+          {/* the demo's server alone makes sample copies; elsewhere the address answers 404 */}
+          {instance?.demo ? (
+            <a
+              className="small row"
+              style={{ gap: 5 }}
+              href={hrefOf(sampleEdit, { params: { id: draftId } })}
+              title="Demo helper: a copy of the latest version with a few realistic edits, as if edited in Office"
+            >
+              <Wand2 size={13} /> Demo: download a sample edited copy
+            </a>
+          ) : null}
           <span className="grow" />
           <button
             type="button"

@@ -47,6 +47,22 @@ describe('the stamp of a returned copy', () => {
     expect(state.textContent).toMatch(/changed by hand or made before stamps were signed/);
   });
 
+  it('does not present a stamp it could not check as recognised', async () => {
+    await placed({ ...PLACED, how: 'stamp', stamp: { ...STAMP, verified: false } });
+    const origin = screen.getByTestId('place-origin');
+    // not the verified look, and no claim that the comparison is against what was sent
+    expect(origin.classList.contains('verified')).toBe(false);
+    expect(origin.textContent).not.toContain('so the comparison is against what was sent');
+    expect(origin.textContent).toContain('says it was downloaded from');
+  });
+
+  it('presents a checked stamp as recognised', async () => {
+    await placed({ ...PLACED, how: 'stamp', stamp: { ...STAMP, verified: true } });
+    const origin = screen.getByTestId('place-origin');
+    expect(origin.classList.contains('verified')).toBe(true);
+    expect(origin.textContent).toContain('so the comparison is against what was sent');
+  });
+
   it('names a stamp from another file, which was ignored', async () => {
     const state = await placed({
       ...PLACED,

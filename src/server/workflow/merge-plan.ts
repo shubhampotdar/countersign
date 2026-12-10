@@ -5,7 +5,7 @@
  * content hashes involved, so the change request page, the merge preview and
  * the merge itself compute each one once.
  */
-import type { MergeConflict, Resolutions } from '../../engine';
+import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { modelRef } from '../work/model-ref';
 import type { Interactions, MergeTimeCheck, WriterPlan } from '../../shared/api/change-requests';
 import type { VersionRow } from '../db/tables/versions';
@@ -103,6 +103,20 @@ export async function mergeChecks(
   for (const crash of crashed)
     core.log.error('A check crashed at merge time', { crId, check: crash.key, ...crash });
   return outcomes;
+}
+
+/**
+ * The self-check of the file a merge would write; null when nothing is written
+ * (Main has not moved: the draft's file becomes Main) or conflicts are undecided.
+ */
+export async function plannedSelfCheck(
+  core: WorkflowCore,
+  crId: number,
+  resolutions: Resolutions = {},
+): Promise<SelfCheckResult | null> {
+  const plan = await computeMerge(core, crId, resolutions);
+  if (!plan.key || plan.unresolved.length) return null;
+  return core.results.of('selfCheck', plan.key);
 }
 
 /** Which writer a merge would use, and any warning to show before merging; null while conflicts are undecided. */

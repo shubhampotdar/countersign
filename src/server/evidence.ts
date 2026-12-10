@@ -14,6 +14,7 @@ import type { EvidencePack } from '../shared/api/evidence';
 import type { Impact } from '../shared/api/records';
 import type { WorkspaceRow } from './db/tables/workspaces';
 import type { Workflow } from './workflow';
+import type { ReviewVerdict } from './workflow/approvals';
 import type { MergeDecision } from './workflow/merge';
 
 export const EVIDENCE_FORMAT = 'countersign.evidence/1';
@@ -111,6 +112,15 @@ export async function buildEvidence(
 
   const impact = await wf.crImpact(crId);
   const rule = cr.status === 'open' ? await wf.impactRule(crId) : null;
+  // which approvals counted: as kept with the merge, or, before one, as they stand now
+  const verdicts = new Map(
+    (merge
+      ? merge.approvals
+        ? (JSON.parse(merge.approvals) as ReviewVerdict[])
+        : []
+      : wf.reviewVerdicts(crId)
+    ).map((v) => [v.reviewId, v]),
+  );
   const reviews = db.reviews.ofChangeRequest(crId).map((r) => ({
     reviewer: person(r.userId),
     decision: r.state === 'approved' ? 'approved' : 'changes requested',
@@ -122,6 +132,8 @@ export async function buildEvidence(
     dismissed: r.dismissed,
     dismissedReason: r.dismissedReason ?? null,
     dismissedAt: r.dismissedAt ?? null,
+    countedAtMerge: verdicts.get(r.id)?.counts ?? null,
+    notCountedReason: verdicts.get(r.id)?.reason ?? null,
   }));
   const checks = db.checkRuns.ofChangeRequest(crId).map((c) => ({
     check: c.name,

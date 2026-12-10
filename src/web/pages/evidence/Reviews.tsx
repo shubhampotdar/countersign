@@ -43,6 +43,7 @@ export function Reviews({ pack }: { pack: EvidencePack }): ReactElement {
           {pack.reviews.map((review) => (
             <tr
               key={`${review.reviewer?.id ?? ''}|${review.at}`}
+              data-testid="evidence-review"
               className={review.dismissed ? 'dim' : ''}
             >
               <td>
@@ -51,6 +52,12 @@ export function Reviews({ pack }: { pack: EvidencePack }): ReactElement {
               </td>
               <td className="ev-tight">
                 {review.decision}
+                {/* the verdict kept with the merge, not today's */}
+                {review.countedAtMerge === false ? (
+                  <div className="tiny warn-text">
+                    did not count{review.notCountedReason ? `: ${review.notCountedReason}` : ''}
+                  </div>
+                ) : null}
                 {review.dismissed ? (
                   <div className="tiny warn-text">
                     dismissed {review.dismissedAt ? absTime(review.dismissedAt) : ''}:{' '}

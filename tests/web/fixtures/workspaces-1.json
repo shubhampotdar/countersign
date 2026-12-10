@@ -1,7 +1,8 @@
 {
   "access": {
     "role": "editor",
-    "actions": ["read", "comment", "review", "contribute", "merge"]
+    "actions": ["read", "comment", "review", "contribute", "merge"],
+    "refusals": {}
   },
   "workspace": {
     "id": 1,

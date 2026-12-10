@@ -5,6 +5,7 @@
  * once; only plain results go back to the request thread.
  */
 import {
+  type AnyModel,
   cone,
   dependents,
   engineFor,
@@ -39,21 +40,40 @@ export async function merge(ctx: WorkContext, args: MergeKey): Promise<MergeSumm
   };
 }
 
-/** The merged file for a merge whose conflicts are all decided. */
-async function written(ctx: WorkContext, key: MergeKey): Promise<WriteOutcome> {
-  return ctx.models.memo(
-    `write:${mergeId(key)}`,
-    async () => {
-      const result = await ctx.models.merged(key);
-      const [base, main, branch] = await Promise.all([
-        ctx.blobs.get(blobOf(key.base)),
-        ctx.blobs.get(blobOf(key.main)),
-        ctx.blobs.get(blobOf(key.head)),
-      ]);
-      return result.write({ base, main, branch }, { limits: ctx.limits });
-    },
-    (out) => out.buffer.length,
-  );
+/** Write the merged file for a merge whose conflicts are all decided; kept by `readBack`. */
+async function write(ctx: WorkContext, key: MergeKey): Promise<WriteOutcome> {
+  const result = await ctx.models.merged(key);
+  const [base, main, branch] = await Promise.all([
+    ctx.blobs.get(blobOf(key.base)),
+    ctx.blobs.get(blobOf(key.main)),
+    ctx.blobs.get(blobOf(key.head)),
+  ]);
+  return result.write({ base, main, branch }, { limits: ctx.limits });
+}
+
+/**
+ * The written file, read back from its bytes, and the self-check on it: one
+ * cache entry, so the writer's plan, the preview, the merge-time checks and the
+ * merge write and read the file once between them. (Kept apart, the small
+ * write was dropped from a full cache before the large read-back, and written
+ * again: 19 s at the cell limit.)
+ */
+async function readBack(
+  ctx: WorkContext,
+  key: MergeKey,
+): Promise<{ out: WriteOutcome; model: AnyModel; check: SelfCheckResult }> {
+  return ctx.models.memo(`write:${mergeId(key)}:read`, async () => {
+    const out = await write(ctx, key);
+    const result = await ctx.models.merged(key);
+    // check the bytes that will be stored, not the merge held in memory
+    const model = await engineFor(key.kind).parse(out.buffer, { limits: ctx.limits });
+    return { out, model, check: result.selfCheck(model) };
+  });
+}
+
+/** The self-check of the file a merge would write: a merge it fails is refused. */
+export async function selfCheck(ctx: WorkContext, args: MergeKey): Promise<SelfCheckResult> {
+  return (await readBack(ctx, args)).check;
 }
 
 /** Which writer a merge would use, and what to know about the file it would write. */
@@ -61,7 +81,7 @@ export async function plannedWrite(
   ctx: WorkContext,
   args: MergeKey,
 ): Promise<Pick<WriteOutcome, 'writer' | 'notices' | 'reason'>> {
-  const out = await written(ctx, args);
+  const { out } = await readBack(ctx, args);
   return { writer: out.writer, notices: out.notices, reason: out.reason };
 }
 
@@ -82,11 +102,7 @@ export async function writeMerge(
   notRecalculated: string[];
   check: SelfCheckResult;
 }> {
-  const result = await ctx.models.merged(args);
-  const out = await written(ctx, args);
-  // check the bytes that will be stored, not the merge held in memory
-  const model = await engineFor(args.kind).parse(out.buffer, { limits: ctx.limits });
-  const check = result.selfCheck(model);
+  const { out, model, check } = await readBack(ctx, args);
   const blob = check.ok ? await ctx.blobs.put(out.buffer) : null;
   if (blob) await ctx.models.memo(`model:${args.kind}:${blob}`, () => Promise.resolve(model));
   return {
@@ -116,10 +132,9 @@ export async function mergeChecks(
   const engine = engineFor(args.kind);
   const checks = engine.checks.filter((c) => MERGE_TIME_CHECKS.includes(c.key));
   if (!checks.length) return { outcomes: [], crashed: [] };
-  const out = await written(ctx, args);
-  const [base, head] = await Promise.all([
+  const [base, { model: head }] = await Promise.all([
     ctx.models.model(args.kind, args.main),
-    engine.parse(out.buffer, { limits: ctx.limits }),
+    readBack(ctx, args),
   ]);
   const diff = engine.diff(base as never, head as never);
   const crashed: Array<{ key: string } & ErrorInfo> = [];

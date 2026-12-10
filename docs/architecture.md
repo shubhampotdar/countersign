@@ -184,7 +184,7 @@ sequenceDiagram
     Workflow->>Store: the draft head becomes Main, byte for byte
   else Main has moved
     Workflow->>Engine: write merged file (patch Main's package, or rebuild)
-    Workflow->>Engine: parse the written bytes, self-check against both sides
+    Workflow->>Engine: parse the written bytes, self-check against both sides (kept with the write: the preview ran it already)
     alt self-check fails
       Workflow->>Store: record refused attempt, Main unchanged (409)
     end

@@ -232,7 +232,8 @@ async function draftFromPlaced(
     actor,
     'upload',
     records.draft(draftId).headVersionId,
-    { originalName },
+    // the copy was made from `v`: its marks are what it inherits
+    { originalName, descendsFrom: v.id },
   );
   records.event(
     'draft.from_copy',

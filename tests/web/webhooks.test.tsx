@@ -19,8 +19,16 @@ import { WORKSPACE_1 } from './fixtures/typed';
 const OWNER: WorkspaceAccess = {
   role: 'owner',
   actions: ['read', 'comment', 'review', 'contribute', 'merge', 'manage', 'administer'],
+  refusals: {},
 };
-const EDITOR: WorkspaceAccess = { role: 'editor', actions: ['read', 'comment', 'contribute'] };
+const EDITOR: WorkspaceAccess = {
+  role: 'editor',
+  actions: ['read', 'comment', 'contribute'],
+  refusals: {
+    administer:
+      'You are an editor in this workspace; only owners can change the settings and members of this workspace.',
+  },
+};
 const HOOK: Webhook = {
   id: 7,
   workspaceId: 1,
@@ -210,8 +218,11 @@ describe('webhooks', () => {
     });
     const row = await screen.findByTestId('webhook');
     expect(row.textContent).toContain('Turned off by the server');
+    expect(within(row).getByTestId('webhook-turned-off').childElementCount).toBe(1);
     expect(row.textContent).toContain(OFF.disabledReason);
     expect(row.textContent).not.toContain('paused');
+    // the test is sent once it is on: the advice never points at a button that is off
+    expect(row.textContent).toContain('turn it on again, then use “Send a test”');
     fireEvent.click(within(row).getByRole('button', { name: 'Turn on again' }));
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ active: true }),
@@ -241,7 +252,9 @@ describe('webhooks', () => {
       },
     });
     const dropped = await screen.findByTestId('webhook-dropped');
-    expect(dropped.textContent).toContain('3 events were not sent');
+    expect(dropped.textContent).toContain('3 events were not sent, the first');
+    // a banner lays out its children apart: the sentence is one of them, so it reads as one
+    expect(dropped.childElementCount).toBe(1);
     expect(dropped.textContent).toContain('100 deliveries were already waiting');
     expect(dropped.querySelector('time')?.getAttribute('datetime')).toBe(
       '2026-12-09T07:00:00.000Z',

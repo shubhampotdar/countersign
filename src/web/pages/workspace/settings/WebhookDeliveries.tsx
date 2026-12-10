@@ -17,7 +17,7 @@ import { MoreButton } from '../../../components/MoreButton';
 import { ErrorState } from '../../../components/states';
 import { Time } from '../../../components/ui';
 import { useToast } from '../../../toast';
-import { EVENT_WORDS, STATUS_TONE, STATUS_WORDS, refusedAsOff } from './webhook-words';
+import { EVENT_WORDS, STATUS_TONE, STATUS_WORDS, refusedAsStale } from './webhook-words';
 
 /** long enough for a delivery to a receiver that answers promptly */
 const SETTLE_MS = 2500;
@@ -77,7 +77,7 @@ export function WebhookDeliveries({
         loadAgain();
       },
       (error) => {
-        if (!refusedAsOff(error)) return false;
+        if (!refusedAsStale(error)) return false;
         toast('error', error.message);
         onRefusedAsOff();
         return true;

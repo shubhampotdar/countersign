@@ -22,6 +22,7 @@ export const AUDIT_WORDS: Record<AuditAction, string> = {
   'member-removed': 'Member removed',
   'workspace-claimed': 'Workspace claimed by an administrator',
   merged: 'Change request merged',
+  'merge-refused': 'Merge refused',
   'version-locked': 'Version locked',
   'instance-settings-changed': 'Instance settings changed',
   'audit-exported': 'Audit log exported',

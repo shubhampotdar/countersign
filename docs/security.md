@@ -168,7 +168,9 @@ The table, written from the policy itself:
   - invitations made, withdrawn and accepted;
   - workspaces created, their settings and rules, member roles and removals, and an administrator
     making themselves an owner;
-  - merges, locked versions, instance settings, and each export of the log itself.
+  - merges, and merges refused after someone asked for one (`merge-refused`, with the reason code
+    and the first three problems), locked versions, instance settings, and each export of the log
+    itself.
 - Each event says who, what, the target (named as it was then), when, the client's address and the
   request's id, which is also in the server log. The command line on the server is recorded with no
   person and no address.
@@ -240,8 +242,8 @@ Sign-in counts failures only (a success takes its attempt back), in windows of 1
 An IPv6 address counts by its /64, the block one subscriber is usually given; an IPv4 address on its
 own. Setup (10), password checks when you change yours (10), asking for a reset link (20), using
 reset links (20) and invitation links (30) in 15 minutes, invitations sent (50 an hour), workspaces created (20
-an hour per person) and comments, replies included (60 in 10 minutes per person, since each one notifies
-people and may call webhooks), have limits of their own. Asking for reset links and using them are counted apart, so a flood of requests
+an hour per person) comments, replies included (60 in 10 minutes per person, since each one notifies
+people and may call webhooks), and reviews (30 in 10 minutes per person, for the same reason), have limits of their own. Asking for reset links and using them are counted apart, so a flood of requests
 for links cannot stop a link from being used. Over a limit the answer is 429 with `Retry-After`.
 
 What an attacker can still do:
@@ -298,8 +300,10 @@ any address it liked in `X-Forwarded-For`, and a test holds the server to ignori
   IPv4 and IPv6 (private, loopback, link-local, the cloud metadata address, documentation,
   benchmarking, multicast and the rest), and for IPv6 only one in `2000::/3`. The ranges are one
   table, `SPECIAL_PURPOSE` in [`address.ts`](../src/server/webhooks/address.ts), with a test for
-  each. Nor may it use a URL with a user name or password. An IPv6 address that holds an IPv4 address (IPv4-compatible, IPv4-mapped,
-  IPv4-translated, NAT64 `64:ff9b::/96`) is judged as that IPv4 address; the tunnel and
+  each. Nor may it use a URL with a user name or password. An IPv6 address that holds an IPv4 address in the mapped form (`::ffff:a.b.c.d`) or NAT64
+  (`64:ff9b::/96`) is judged as that IPv4 address; the IPv4-compatible (`::a.b.c.d`) and
+  IPv4-translated (`::ffff:0:a.b.c.d`) forms lie outside `2000::/3` and are refused, whatever they
+  hold; the tunnel and
   translation ranges that can reach any IPv4 address through a gateway (Teredo `2001::/32`, 6to4
   `2002::/16`, local-use NAT64 `64:ff9b:1::/48`) are refused outright. The address is checked when
   it is saved, and again before every delivery, and the connection is made to the address that was

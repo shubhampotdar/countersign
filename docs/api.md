@@ -72,20 +72,20 @@ words:
 
 A 409 always carries a `reason`:
 
-| `reason`               | What to do                                                                        |
-| ---------------------- | --------------------------------------------------------------------------------- |
-| `head_moved`           | The draft has a newer version. Read it, then make your change again on top of it. |
-| `main_moved`           | Main changed since the merge was prepared. Preview the merge again.               |
-| `request_not_open`     | The change request is closed or merged.                                           |
-| `draft_not_active`     | The draft is merged or closed.                                                    |
-| `copy_expired`         | The copy's token was used already or has expired. Upload the copy again.          |
-| `merge_blocked`        | The rules refused the merge. `blockers` lists each reason.                        |
-| `unresolved_conflicts` | Both sides changed the same thing. `conflicts` lists the decisions needed.        |
-| `self_check_failed`    | The merged file failed its self-check. `residue` says what was found.             |
-| `already_exists`       | A name, account, membership, lock or open change request that exists already.     |
-| `unchanged`            | The file is identical to the draft's latest version.                              |
-| `webhook_inactive`     | The webhook is turned off. Turn it on before pinging or redelivering.             |
-| `other`                | Any other conflict. Read `error`.                                                 |
+| `reason`               | What to do                                                                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `head_moved`           | The draft has a newer version. Read it, then make your change again on top of it.                                                                                              |
+| `main_moved`           | Main changed since the merge was prepared. Preview the merge again.                                                                                                            |
+| `request_not_open`     | The change request is closed or merged.                                                                                                                                        |
+| `draft_not_active`     | The draft is merged or closed.                                                                                                                                                 |
+| `copy_expired`         | The copy's token was used already or has expired. Upload the copy again.                                                                                                       |
+| `merge_blocked`        | The rules refused the merge. `blockers` lists each reason.                                                                                                                     |
+| `unresolved_conflicts` | Both sides changed the same thing. `conflicts` lists the decisions needed.                                                                                                     |
+| `self_check_failed`    | The merged file failed its self-check. The message names the first three problems and what to do; `residue` has them all. The merge preview shows the same words as a blocker. |
+| `already_exists`       | A name, account, membership, lock or open change request that exists already.                                                                                                  |
+| `unchanged`            | The file is identical to the draft's latest version.                                                                                                                           |
+| `webhook_inactive`     | The webhook is turned off. Turn it on before pinging or redelivering.                                                                                                          |
+| `other`                | Any other conflict. Read `error`.                                                                                                                                              |
 
 ### Limits
 
@@ -224,6 +224,15 @@ curl -s -H "$AUTH" -H 'content-type: application/json' -d '{}' $API/change-reque
   "requestId": "38e034b85904f21c"
 }
 ```
+
+When Main has moved since the draft started, the merge writes a new file, and that file is read
+back and checked before anything is stored. On a large workbook this takes a while. The change
+request and `POST /api/change-requests/1/merge-preview` wait for it for 10 seconds from when they
+were asked, then answer with what is known: `checkingMergedFile` is `true`, and `blockers` says
+"Checking the merged file. Merging waits until this check is done." The work goes on in the
+background, and asking again shares it rather than starting it over. Ask again until
+`checkingMergedFile` is `false`. A merge request itself waits for the check, however long it
+takes.
 
 Once a reviewer approves the change request (`POST /api/change-requests/1/reviews` with the
 version they reviewed), the same merge request succeeds. The workspace's lists are paged as

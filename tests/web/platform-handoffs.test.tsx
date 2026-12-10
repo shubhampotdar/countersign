@@ -94,6 +94,7 @@ describe('notices from the engine', () => {
   it('come first on the merge page, before what the merge combined', async () => {
     const preview: MergePreview = {
       mainMoved: true,
+      checkingMergedFile: false,
       conflicts: [],
       unresolved: 0,
       stats: {},

@@ -58,7 +58,12 @@ describe('asking for review', () => {
       <MemoryRouter>
         <ToastProvider>
           <SessionProvider userId="priya" account={null}>
-            <AskReviewModal draft={DRAFT} file={FILE} onClose={() => undefined} />
+            <AskReviewModal
+              draft={DRAFT}
+              file={FILE}
+              onClose={() => undefined}
+              onStale={() => undefined}
+            />
           </SessionProvider>
         </ToastProvider>
       </MemoryRouter>,

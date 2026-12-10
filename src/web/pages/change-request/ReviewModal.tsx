@@ -3,14 +3,34 @@ import { useState, type ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import { T } from '../../../shared/glossary';
 import { review } from '../../../shared/api/change-requests';
-import type { ConflictReason } from '../../../shared/api/common';
 import { call } from '../../api/call';
-import { conflictReason } from '../../api/client';
+import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useAction } from '../../api/hooks';
+import { useExpectedVersion } from '../../api/useExpectedVersion';
+import { usePause } from '../../components/usePause';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
 
 export type ReviewState = 'approved' | 'changes_requested';
+
+/**
+ * A review refused because the request changed under it: the dialog keeps the server's words and
+ * offers only to see the request as it is now, never to send the same review again.
+ */
+const ON_CONFLICT: ConflictPlan<'newer' | 'load-again'> = {
+  head_moved: 'newer',
+  main_moved: 'load-again',
+  request_not_open: 'load-again',
+  draft_not_active: 'load-again',
+  copy_expired: 'load-again',
+  merge_blocked: 'load-again',
+  unresolved_conflicts: 'load-again',
+  self_check_failed: 'load-again',
+  already_exists: 'load-again',
+  unchanged: 'load-again',
+  webhook_inactive: 'load-again',
+  other: 'load-again',
+};
 
 export function ReviewModal({
   crId,
@@ -29,20 +49,25 @@ export function ReviewModal({
   const toast = useToast();
   const { busy, failure, run } = useAction({ inDialog: true });
   const [state, setState] = useState(initial);
+  // the review is of the version on screen when the dialog opened, even if the page loads again
+  const reviewed = useExpectedVersion(versionId, true);
+  // refused for coming too fast: the dialog says until when, and the button waits
+  const pause = usePause('review');
   const [body, setBody] = useState('');
   // refused as out of date (a newer draft version, or the request closed meanwhile): the server's
   // words say which, and the page is loaded again from here
-  const [outdated, setOutdated] = useState<ConflictReason | null>(null);
+  const [outdated, setOutdated] = useState<'newer' | 'load-again' | null>(null);
   const approving = state === 'approved';
   const submit = (): Promise<boolean> =>
     run(
       async () => {
-        await call(review, { params: { id: crId }, body: { state, body, versionId } });
+        await call(review, { params: { id: crId }, body: { state, body, versionId: reviewed.id } });
         toast('ok', approving ? 'Approved' : 'Changes requested');
         onDone();
       },
       (error) => {
-        if (error.status === 409) setOutdated(conflictReason(error) ?? 'other');
+        setOutdated(wayOut(ON_CONFLICT, error));
+        pause.notice(error);
         return false;
       },
     );
@@ -65,13 +90,14 @@ export function ReviewModal({
               onClick={onDone}
               data-testid="review-reload"
             >
-              {outdated === 'head_moved' ? 'Show the newer version' : 'Load the page again'}
+              {outdated === 'newer' ? 'Show the newer version' : 'Load the page again'}
             </button>
           ) : (
             <button
               type="submit"
               className={`btn ${approving ? 'ok' : 'primary'}`}
-              disabled={busy || (!approving && !body.trim())}
+              disabled={busy || pause.paused || (!approving && !body.trim())}
+              aria-describedby={pause.describedBy}
               data-testid="submit-review"
             >
               {approving ? (
@@ -116,6 +142,7 @@ export function ReviewModal({
         data-autofocus
         data-testid="review-body"
       />
+      {pause.note}
     </Modal>
   );
 }

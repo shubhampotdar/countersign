@@ -12,6 +12,14 @@ import type { Resolutions } from './decisions';
  */
 export const PREVIEW_PAUSE_MS = 400;
 
+/**
+ * While the server is still writing and checking the merged file (`checkingMergedFile`), Merge is
+ * held and the preview is asked for again. The server waits up to 10 s for the check before it
+ * answers, so asking again at once works as a long poll; this pause only keeps a fast answer from
+ * turning into a tight loop.
+ */
+export const ASK_AGAIN_MS = 500;
+
 export interface MergePreviewState {
   preview: MergePreview | null;
   error: ApiError | null;
@@ -30,6 +38,8 @@ export function useMergePreview(
   useEffect(() => {
     const controller = new AbortController();
     if (!requestId) return;
+    /** the next ask: after a pause in deciding, or again while the merged file is checked */
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = (): void => {
       asked.current = true;
       call(previewMerge, {
@@ -40,6 +50,7 @@ export function useMergePreview(
         .then((next) => {
           setPreview(next);
           setError(null);
+          if (next.checkingMergedFile) timer = setTimeout(ask, ASK_AGAIN_MS);
         })
         .catch((e: unknown) => {
           if (!isCancelled(e)) setError(toApiError(e));
@@ -47,9 +58,12 @@ export function useMergePreview(
     };
     if (!asked.current) {
       ask();
-      return () => controller.abort();
+      return () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
     }
-    const timer = setTimeout(ask, PREVIEW_PAUSE_MS);
+    timer = setTimeout(ask, PREVIEW_PAUSE_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();

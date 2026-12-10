@@ -15,7 +15,7 @@ import {
   type FileJson,
   type MergePreviewJson,
 } from '../api';
-import { assert } from '../harness';
+import { assert, ok } from '../harness';
 import { cellAt, findCell, sheetNamed } from '../models';
 import type { Ui } from '../ui';
 
@@ -23,6 +23,20 @@ import type { Ui } from '../ui';
 const DECIDED_RATE = '6.15%';
 // a recalculated IRR outside this band means the merged model did not recalculate sensibly
 const PLAUSIBLE_IRR = { min: 0.05, max: 0.3 };
+
+/** Presses Tab until focus is on the element `selector` finds, as someone without a mouse would. */
+async function tabTo(ui: Ui, selector: string): Promise<void> {
+  const MOST_TABS = 80;
+  for (let tabs = 0; tabs < MOST_TABS; tabs += 1) {
+    await ui.page.keyboard.press('Tab');
+    const there = await ui.page.evaluate(
+      (wanted) => document.activeElement?.matches(wanted) ?? false,
+      selector,
+    );
+    if (there) return;
+  }
+  assert(false, `${selector} can be reached with Tab`);
+}
 
 export async function conflicts(ui: Ui): Promise<void> {
   const { page } = ui;
@@ -41,14 +55,11 @@ export async function conflicts(ui: Ui): Promise<void> {
     conflictCards.length === 2,
     '2 conflicts: Coastal Title row deleted vs edited, interest rate changed on both sides',
   );
-  await conflictCards[0].$eval('[data-testid="option-delete"]', (button) =>
-    (button as HTMLElement).click(),
-  );
+  // decided and merged by keyboard alone (review of B5): Tab to each control, Space or Enter on it
+  await tabTo(ui, '[data-testid="option-delete"]');
+  await page.keyboard.press('Space');
   await ui.waitText('1 of 2 decided');
-  await conflictCards[1].$eval('[data-testid="custom-input"]', (input) => {
-    (input as HTMLInputElement).scrollIntoView({ block: 'center' });
-    (input as HTMLInputElement).focus();
-  });
+  await tabTo(ui, '[data-testid="custom-input"]');
   await page.keyboard.type(DECIDED_RATE);
   await ui.waitText('2 of 2 decided');
   await ui.waitText('Outputs after merging with these decisions');
@@ -70,8 +81,10 @@ export async function conflicts(ui: Ui): Promise<void> {
     `resolution screen shows outputs for the chosen decisions: IRR ${irr?.before.text} → ${irr?.after.text}`,
   );
   await ui.shot('16-conflicts-decided-with-live-outputs', true);
-  await ui.click('complete-merge');
+  await tabTo(ui, '[data-testid="complete-merge"]:not([disabled])');
+  await page.keyboard.press('Enter');
   await ui.waitText('Merged into Main as version');
+  ok('conflicts decided and the merge completed by keyboard alone');
   await page.waitForSelector('[data-testid="merge-verified"]');
   await ui.shot('17-conflicts-merged-and-verified', true);
 

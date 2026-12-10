@@ -371,6 +371,11 @@ table.sheet th.sel-col {
   background: #f0f1f4;
   color: var(--muted);
 }
+/* a formula not recalculated: its stored value may be out of date */
+.type-badge.stale {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
 /* the cell the keyboard is on; a click selects without showing this ring */
 table.sheet td:focus-visible {
   outline: 2px solid var(--brand);

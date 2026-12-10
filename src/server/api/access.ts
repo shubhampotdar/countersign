@@ -12,10 +12,10 @@ import type { WorkspaceAccess, WorkspaceAction } from '../../shared/api/members'
 import { actorOf } from '../auth/actor';
 import {
   type Actor,
-  allowedActions,
   decide,
   type InstanceAction,
   type Resource,
+  WORKSPACE_ACTIONS,
 } from '../auth/policy';
 import type { Db } from '../db';
 import type { WorkspaceRow } from '../db/tables/workspaces';
@@ -38,6 +38,8 @@ export type TargetKind =
 export interface Found {
   workspace: WorkspaceRow;
   authorId?: string;
+  /** a change request's: who opened it */
+  requestBy?: string;
 }
 
 /** How a route finds what it acts on, from its parsed path parameters. */
@@ -98,7 +100,8 @@ export const draftAt = lookup('draft', 'Draft not found', (id, db) => {
 });
 export const changeRequestAt = lookup('change-request', 'Change request not found', (id, db) => {
   const cr = db.changeRequests.get(id);
-  return cr && found(workspaceOf(db, cr.workspaceId), cr.authorId);
+  const thing = cr && found(workspaceOf(db, cr.workspaceId), cr.authorId);
+  return thing && { ...thing, requestBy: cr.authorId };
 });
 /**
  * A change request, whoever opened it: for what any editor may do to any
@@ -133,6 +136,7 @@ export function resourceOf(thing: Found): Extract<Resource, { type: 'workspace' 
     id: thing.workspace.id,
     onlyOwnersMerge: thing.workspace.onlyOwnersMerge,
     ...(thing.authorId === undefined ? {} : { authorId: thing.authorId }),
+    ...(thing.requestBy === undefined ? {} : { requestBy: thing.requestBy }),
   };
 }
 
@@ -167,10 +171,22 @@ export function findAll(t: Target, params: Record<string, unknown>, db: Db): Fou
   });
 }
 
-/** `access` on a page: your role in the workspace and what it lets you do there. */
+/**
+ * `access` on a page: your role in the workspace, what it lets you do there
+ * (to this draft or change request, when the page is one), and why not the
+ * rest, in the words the refusal itself uses: the page never works it out.
+ */
 export function accessTo(actor: Actor, thing: Found): WorkspaceAccess {
   const role = actor.roleIn(thing.workspace.id);
   // the guard has let only members this far
   if (!role) throw new HttpError('not_found', 'Workspace not found');
-  return { role, actions: allowedActions(actor, resourceOf(thing)) };
+  const resource = resourceOf(thing);
+  const actions: WorkspaceAction[] = [];
+  const refusals: WorkspaceAccess['refusals'] = {};
+  for (const action of Object.keys(WORKSPACE_ACTIONS) as WorkspaceAction[]) {
+    const refusal = decide(actor, action, resource);
+    if (refusal) refusals[action] = refusal.reason;
+    else actions.push(action);
+  }
+  return { role, actions, refusals };
 }

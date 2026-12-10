@@ -3,6 +3,7 @@
  * into them) and files (each with a line of Main versions), and the checks
  * every uploaded file goes through before it is stored.
  */
+import { recalcOnOpenNotices } from './recalc-on-open';
 import { stillAllowed } from '../work/request-context';
 import { Readable } from 'node:stream';
 import type { FileKind } from '../../engine';
@@ -218,7 +219,10 @@ export async function addFile(
       reason: 'already_exists',
     });
   const { blob, size } = await storeContent(core, kind, content);
-  const notices = await core.results.of('notices', { kind, blob });
+  const notices = [
+    ...(await core.results.of('notices', { kind, blob })),
+    ...(await recalcOnOpenNotices(core, kind, blob, null, false)),
+  ];
   const file = db.tx(() => {
     stillAllowed();
     // another upload of the same name may have finished while this one was read

@@ -47,6 +47,8 @@ export const AuditAction = z.enum([
   /** an administrator made themself an owner of a workspace */
   'workspace-claimed',
   'merged',
+  /** a merge someone asked for was refused: its reason code and first problems */
+  'merge-refused',
   'version-locked',
   'instance-settings-changed',
   'audit-exported',

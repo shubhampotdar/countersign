@@ -1,5 +1,5 @@
 /** Comment threads on a change request: one thread with its replies, and the box to start one. */
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { CheckCircle2, Grid3x3, MessageSquare, Pilcrow, RotateCcw } from 'lucide-react';
 import type { Anchor } from '../../engine/browser';
 import type { CommentAnchor } from '../../shared/api/engine';
@@ -13,12 +13,15 @@ import {
 import { useRest } from '../api/useRest';
 import { MoreButton } from './MoreButton';
 import { call } from '../api/call';
-import { errorMessage } from '../api/client';
+import { ApiError, errorMessage } from '../api/client';
+import { wayOut, type ConflictPlan } from '../api/conflicts';
 import { nameOf, usePeople } from '../people';
 import { MentionBox } from './mentions/MentionBox';
 import { MentionText, postedWords } from './mentions/MentionText';
 import { useToast } from '../toast';
-import { useCommentPause } from './useCommentPause';
+import { usePause } from './usePause';
+import { useKeptText } from './useKeptText';
+import { focusIfLost } from './focus-landing';
 import { Avatar, Time } from './ui';
 
 /** "Cash Flow!F12" or "Paragraph 14" (blocks are counted from 1 for people). */
@@ -27,6 +30,38 @@ function anchorLabel(anchor: Anchor | null): string | null {
   if (anchor.sheet) return `${anchor.sheet}!${anchor.addr ?? ''}`;
   if (anchor.block !== undefined) return `Paragraph ${anchor.block + 1}`;
   return null;
+}
+
+/**
+ * A comment refused with a 409 (the request closed or merged meanwhile, or anything else): the
+ * page loads again, so a request that takes no comments shows no box to type in.
+ */
+const ON_CONFLICT: ConflictPlan<'load-again'> = {
+  head_moved: 'load-again',
+  main_moved: 'load-again',
+  request_not_open: 'load-again',
+  draft_not_active: 'load-again',
+  copy_expired: 'load-again',
+  merge_blocked: 'load-again',
+  unresolved_conflicts: 'load-again',
+  self_check_failed: 'load-again',
+  already_exists: 'load-again',
+  unchanged: 'load-again',
+  webhook_inactive: 'load-again',
+  other: 'load-again',
+};
+
+function refusedAsStale(error: unknown): boolean {
+  return error instanceof ApiError && wayOut(ON_CONFLICT, error) === 'load-again';
+}
+
+/**
+ * After posting, the button that was pressed is disabled (the box is empty, or posting waits):
+ * focus goes back into the box, to write the next one or to see what was kept.
+ */
+function backToTheBox(box: HTMLElement | null): void {
+  // a render later: the button is disabled by then, and the browser has dropped focus
+  setTimeout(() => focusIfLost(box?.querySelector('textarea, input')));
 }
 
 export function ReplyBox({
@@ -39,9 +74,10 @@ export function ReplyBox({
   onChanged: () => void;
 }): ReactElement {
   const toast = useToast();
-  const [reply, setReply] = useState('');
+  const [reply, setReply] = useKeptText(`reply:${thread.id}`);
+  const box = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
-  const pause = useCommentPause();
+  const pause = usePause('comment');
   const send = async (): Promise<void> => {
     if (!reply.trim()) return;
     setBusy(true);
@@ -58,8 +94,10 @@ export function ReplyBox({
     } catch (e) {
       pause.notice(e);
       toast('error', errorMessage(e));
+      if (refusedAsStale(e)) onChanged();
     } finally {
       setBusy(false);
+      backToTheBox(box.current);
     }
   };
   const setResolved = async (resolved: boolean): Promise<void> => {
@@ -73,7 +111,7 @@ export function ReplyBox({
   // in a narrow column a one-line box saves room until someone starts typing
   const multiline = !compact || reply !== '';
   return (
-    <div className="reply" style={{ flexDirection: 'column', gap: 8 }}>
+    <div className="reply" style={{ flexDirection: 'column', gap: 8 }} ref={box}>
       {multiline ? (
         <MentionBox
           minHeight={56}
@@ -204,36 +242,40 @@ export function ThreadCard({
 export function NewComment({
   crId,
   anchor,
-  onPosted,
+  onChanged,
   placeholder = 'Leave a comment…',
 }: {
   crId: number;
   /** a cell or a paragraph; null for a general comment */
   anchor: CommentAnchor | null;
-  onPosted: () => void;
+  /** loads the page again: after a comment, or a refusal because the request changed */
+  onChanged: () => void;
   placeholder?: string;
 }): ReactElement {
   const toast = useToast();
-  const [body, setBody] = useState('');
+  const [body, setBody] = useKeptText(`comment:${crId}:${JSON.stringify(anchor)}`);
+  const box = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
-  const pause = useCommentPause();
+  const pause = usePause('comment');
   const post = async (): Promise<void> => {
     setBusy(true);
     try {
       const posted = await call(addComment, { params: { id: crId }, body: { body, anchor } });
       const said = postedWords('Comment added', body, posted.mentions);
       setBody('');
-      onPosted();
+      onChanged();
       toast(said === 'Comment added' ? 'ok' : 'info', said);
     } catch (e) {
       pause.notice(e);
       toast('error', errorMessage(e));
+      if (refusedAsStale(e)) onChanged();
     } finally {
       setBusy(false);
+      backToTheBox(box.current);
     }
   };
   return (
-    <div className="col" style={{ gap: 8 }}>
+    <div className="col" style={{ gap: 8 }} ref={box}>
       <MentionBox
         placeholder={placeholder}
         label="Comment"

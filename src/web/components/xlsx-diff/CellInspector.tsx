@@ -20,6 +20,7 @@ import { XLSX_KINDS } from '../../../shared/kinds';
 import { capitalize, plural } from '../../format';
 import { NewComment, ThreadCard } from '../Comments';
 import { a1, cellKey, type Selection } from '../sheet-grid/addresses';
+import { STALE_REASON } from '../sheet-grid/cell-look';
 import type { CellTrace } from './trace';
 import { TraceDetails } from './TraceDetails';
 
@@ -90,15 +91,20 @@ function StateBadge({
   change,
   structural,
   sheet,
+  stale,
 }: {
   change: CellChange | undefined;
   structural: { tone: string; label: string } | null;
   sheet: SheetDiff;
+  /** a formula the app could not compute: its value is the one Excel stored */
+  stale: boolean;
 }): ReactElement {
   if (change) return <TypeBadge change={change} />;
   if (structural)
     return <span className={`type-badge ${structural.tone}`}>{structural.label}</span>;
   if (sheet.status === 'added') return <span className="type-badge ins">New sheet</span>;
+  // unchanged here may only mean not recomputed: said as such, never as plainly unchanged
+  if (stale) return <span className="type-badge stale">Not recalculated</span>;
   return <span className="type-badge none">Unchanged</span>;
 }
 
@@ -173,8 +179,18 @@ export function CellInspector({
           </div>
           {change?.label ? <div className="muted small">{change.label}</div> : null}
         </div>
-        <StateBadge change={change} structural={structural} sheet={sheet} />
+        <StateBadge
+          change={change}
+          structural={structural}
+          sheet={sheet}
+          stale={afterCell?.stale === true}
+        />
       </div>
+      {afterCell?.stale ? (
+        <div className="banner warn small" data-testid="stale-note">
+          <span>{STALE_REASON}</span>
+        </div>
+      ) : null}
       {run ? (
         <div className="banner info small" data-testid="run-note">
           One of {plural(run.count, 'cell')} in {run.range} that changed the same way.
@@ -233,7 +249,7 @@ export function CellInspector({
             <NewComment
               crId={crId}
               anchor={anchor}
-              onPosted={refresh}
+              onChanged={refresh}
               placeholder={`Comment on ${addr}…`}
             />
           ) : null}

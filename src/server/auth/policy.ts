@@ -61,7 +61,12 @@ export type Resource =
        * else's needs what `manage` needs; undefined for anything else
        */
       authorId?: string;
+      /** for a change request, who opened it: nobody reviews their own */
+      requestBy?: string;
     };
+
+/** Nobody reviews their own change request, whatever their role. */
+export const OWN_REVIEW = 'You cannot approve or request changes on your own change request.';
 
 /** Why `can` said no: `hidden` is a 404, as if the thing were not there; otherwise a 403. */
 export interface Refusal {
@@ -140,8 +145,11 @@ export function decide(actor: Actor, action: Action, resource: Resource): Refusa
     throw new Error(`${action} is not done in a workspace`);
   const role = actor.roleIn(resource.id);
   if (!role) return { hidden: true, reason: 'not a member' };
-  if (rolesFor(action, resource, actor.id).includes(role)) return null;
-  return { hidden: false, reason: refuseInWorkspace(role, action, resource, actor.id) };
+  if (!rolesFor(action, resource, actor.id).includes(role))
+    return { hidden: false, reason: refuseInWorkspace(role, action, resource, actor.id) };
+  if (action === 'review' && resource.requestBy === actor.id)
+    return { hidden: false, reason: OWN_REVIEW };
+  return null;
 }
 
 /** The workspace actions `actor` may do in a workspace, or on one draft or change request in it. */

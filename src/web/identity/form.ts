@@ -6,6 +6,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { z } from 'zod';
 import { fieldIssues } from '../../shared/api/issues';
+import { focusIfLost } from '../components/focus-landing';
 import { type ApiError, toApiError } from '../api/client';
 
 /** What is wrong with each field, by its name, as a sentence. */
@@ -93,6 +94,7 @@ export function useCheckedForm<S extends z.ZodType>(
     }
     setErrors({});
     setFailure(null);
+    const startedFrom = document.activeElement;
     setBusy(true);
     try {
       await send(checked.data);
@@ -103,6 +105,9 @@ export function useCheckedForm<S extends z.ZodType>(
       else setFailure(error);
     } finally {
       setBusy(false);
+      // the submit button was disabled while sending, which drops focus: back on it to try again
+      // (a field to fix takes it first, above)
+      requestAnimationFrame(() => focusIfLost(startedFrom));
     }
   };
   return {

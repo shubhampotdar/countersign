@@ -132,7 +132,7 @@ export function SheetEditor({
         <button
           type="button"
           className="btn primary"
-          disabled={!editCount || busy}
+          disabled={!editCount || busy || head.stopped !== null}
           onClick={() => void save()}
           data-testid="save-edits"
         >
@@ -140,7 +140,7 @@ export function SheetEditor({
           {busy ? 'Saving…' : `Save ${editCount ? plural(editCount, 'change') : ''} as new version`}
         </button>
       </EditorHeader>
-      <DraftMoved draftId={draft.draft.id} newer={head.newer} />
+      <DraftMoved draftId={draft.draft.id} head={head} />
       <div className="banner info small mb">
         <Info size={15} /> Type a number, text, a date (2027-01-31) or a formula starting with =.
         Formulas are recalculated when you save. Inserting a row shifts references below it exactly

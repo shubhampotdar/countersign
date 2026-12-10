@@ -9,6 +9,7 @@ import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { ReviewerState } from '../../src/shared/api/change-requests';
+import { ReviewActions } from '../../src/web/pages/change-request/ReviewActions';
 import { Sidebar } from '../../src/web/pages/change-request/Sidebar';
 import { ReviewCondition } from '../../src/web/pages/change-request/merge-box/conditions';
 import { KnownPeople } from '../../src/web/people';
@@ -77,5 +78,20 @@ describe('an approval that does not count', () => {
     );
     expect(document.body.textContent).toContain(MISSING);
     expect(document.body.textContent).not.toContain('cannot approve their own');
+  });
+});
+
+describe('your own approval in the header', () => {
+  it('is not shown as approved when it does not count, and says why', () => {
+    show(<ReviewActions myApproval={NOT_COUNTED} onReview={() => undefined} />);
+    expect(screen.queryByTestId('you-approved')).toBeNull();
+    const mark = screen.getByTestId('approval-not-counted');
+    expect(mark.textContent).toContain('Your approval of version 2 does not count');
+    expect(mark.textContent).toContain(REASON);
+  });
+
+  it('is shown as approved when it counts', () => {
+    show(<ReviewActions myApproval={COUNTED} onReview={() => undefined} />);
+    expect(screen.getByTestId('you-approved').textContent).toContain('You approved version 2');
   });
 });

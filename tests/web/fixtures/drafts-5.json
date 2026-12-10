@@ -1,7 +1,8 @@
 {
   "access": {
     "role": "editor",
-    "actions": ["read", "comment", "review", "merge"]
+    "actions": ["read", "comment", "review", "merge"],
+    "refusals": {}
   },
   "impact": null,
   "draft": {

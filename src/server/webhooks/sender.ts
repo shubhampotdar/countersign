@@ -42,7 +42,7 @@ export const CONCURRENCY = 4;
 export const MAX_ANSWER_BYTES = 1024;
 const POLL_MS = 5_000;
 /** How long a webhook that timed out is held back: doubling with each failure in a row, to this. */
-const HOLD_MAX_MS = 60 * MINUTE_MS;
+export const HOLD_MAX_MS = 60 * MINUTE_MS;
 /** Deliveries are kept this long, then forgotten. */
 const KEEP_MS = 30 * 24 * 60 * MINUTE_MS;
 const PRUNE_EVERY_MS = MINUTE_MS;
@@ -244,13 +244,15 @@ export async function attempt(
       ? undefined
       : RETRY_AFTER_MS[tries - 1];
   db.tx(() => {
-    db.deliveries.attempted(delivery.id, {
+    // closed while it was in flight (the webhook was turned off): the outcome is not recorded
+    const recorded = db.deliveries.attempted(delivery.id, {
       status: result.ok ? 'delivered' : wait === undefined ? 'failed' : 'pending',
       responseStatus: result.responseStatus,
       error: result.error,
       durationMs: result.durationMs,
       next: wait === undefined ? null : new Date(now + wait).toISOString(),
     });
+    if (!recorded) return;
     // read again: a try of another of its deliveries may have counted since
     const current = db.webhooks.get(hook.id);
     if (!current) return;
@@ -298,12 +300,17 @@ class Lanes {
     while (this.sending.size < CONCURRENCY && !this.stopped) {
       const now = this.clock();
       const at = new Date(now).toISOString();
-      const delivery = this.db.deliveries.nextDue(at, [...this.sending.keys()], this.last);
+      // a wait that ends later than its own length from now is one the clock went back on: it is over
+      const waits = {
+        held: new Date(now + HOLD_MAX_MS).toISOString(),
+        retry: new Date(now + Math.max(...RETRY_AFTER_MS)).toISOString(),
+      };
+      const delivery = this.db.deliveries.nextDue(at, [...this.sending.keys()], this.last, waits);
       if (!delivery) break;
       // claimed for the length of one try, so another pass does not send it again meanwhile
       const timeoutMs = this.settings.timeoutMs ?? TIMEOUT_MS;
       const until = new Date(now + 2 * timeoutMs + MINUTE_MS).toISOString();
-      if (!this.db.deliveries.claim(delivery.id, at, until)) continue;
+      if (!this.db.deliveries.claim(delivery.id, at, until, waits.retry)) continue;
       this.last = delivery.createdBy;
       const key = this.db.instanceKeys.get('secret-box');
       const sent = attempt(this.db, delivery, key, this.settings, now, this.stopping.signal)

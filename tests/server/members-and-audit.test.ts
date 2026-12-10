@@ -121,15 +121,32 @@ describe('membership', () => {
 
   it('tells each page’s reader what they may do there', async () => {
     const page = await ok<WorkspacePageData>(as.view, 'GET', `/workspaces/${deals}`);
-    expect(page.access).toEqual({ role: 'viewer', actions: ['read'] });
+    expect(page.access).toMatchObject({ role: 'viewer', actions: ['read'] });
+    // and why not the rest, in the words the refusal uses
+    expect(Object.keys(page.access.refusals).toSorted()).toEqual([
+      'administer',
+      'comment',
+      'contribute',
+      'manage',
+      'merge',
+      'review',
+    ]);
+    expect(page.access.refusals.comment).toBe(
+      'You are a viewer in this workspace; only owners, editors and reviewers can comment.',
+    );
     const mine = await ok<ChangeRequestPageData>(as.ed, 'GET', `/change-requests/${crId}`);
-    expect(mine.access.actions).toEqual(['read', 'comment', 'review', 'contribute', 'merge']);
+    // nobody reviews their own change request
+    expect(mine.access.actions).toEqual(['read', 'comment', 'contribute', 'merge']);
+    expect(mine.access.refusals.review).toBe(
+      'You cannot approve or request changes on your own change request.',
+    );
     const theirs = await ok<ChangeRequestPageData>(as.ed, 'GET', `/change-requests/${ownersCr}`);
     expect(theirs.access.actions).toEqual(['read', 'comment', 'review', 'merge']);
     const draft = await ok<DraftPageData>(as.own, 'GET', `/drafts/${draftId}`);
     expect(draft.access).toEqual({
       role: 'owner',
       actions: ['read', 'comment', 'review', 'contribute', 'merge', 'manage', 'administer'],
+      refusals: {},
     });
   });
 

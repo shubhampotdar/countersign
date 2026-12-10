@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { WorkbookDiff, WorkbookModel } from '../../src/shared/api/engine';
 import { WorkbookPreview } from '../../src/web/components/version-preview/WorkbookPreview';
+import { CellInspector } from '../../src/web/components/xlsx-diff/CellInspector';
 import { XlsxDiffView } from '../../src/web/components/xlsx-diff/XlsxDiffView';
 import { ToastProvider } from '../../src/web/toast';
 import { fakeApi } from './fake-api';
@@ -94,5 +95,62 @@ describe('a diff’s cells that were not recalculated', () => {
     expect(fireEvent.keyDown(document.body, { key: 'p', ctrlKey: true })).toBe(true);
     expect(fireEvent.keyDown(document.body, { key: 'n', altKey: true })).toBe(true);
     expect(fireEvent.keyDown(document.body, { key: 'n' })).toBe(false);
+  });
+});
+
+/** A row or column that is where it was. */
+const SAME = (n: number): { old: number; new: number; status: 'same' } => ({
+  old: n,
+  new: n,
+  status: 'same',
+});
+
+describe('a stale cell in the cell details', () => {
+  const SHEET = {
+    status: 'unchanged' as const,
+    oldName: 'Inputs',
+    newName: 'Inputs',
+    rows: [SAME(1), SAME(2)],
+    cols: [SAME(1), SAME(2)],
+    changes: [],
+    runs: [],
+    structural: [],
+    counts: {
+      input: 0,
+      formula: 0,
+      recalc: 0,
+      format: 0,
+      hardcoded: 0,
+      rowsInserted: 0,
+      rowsDeleted: 0,
+      colsInserted: 0,
+      colsDeleted: 0,
+    },
+  };
+
+  it('says the value was not recalculated, not only that it is unchanged', () => {
+    render(
+      <MemoryRouter>
+        <ToastProvider>
+          <CellInspector
+            sheet={SHEET}
+            selected={{ r: 2, c: 2, side: 'new' }}
+            beforeSheet={MODEL.sheets[0]}
+            afterSheet={MODEL.sheets[0]}
+            change={undefined}
+            run={null}
+            trace={null}
+            onDriver={() => undefined}
+            threads={[]}
+          />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+    const inspector = screen.getByTestId('inspector');
+    expect(within(inspector).getByText('Not recalculated')).toBeTruthy();
+    expect(within(inspector).queryByText('Unchanged')).toBeNull();
+    expect(within(inspector).getByTestId('stale-note').textContent).toContain(
+      'value Excel last stored',
+    );
   });
 });

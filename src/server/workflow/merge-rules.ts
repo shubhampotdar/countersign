@@ -15,7 +15,9 @@ import { expectedChecks, latestChecks } from './checks';
 import { explainNotRun, staleBlocker, staleCells, staleReason, staleSummary } from './stale-cells';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact } from './key-outputs';
-import { computeMerge, mergeChecks } from './merge-plan';
+import { computeMerge, mergeChecks, plannedSelfCheck } from './merge-plan';
+import { inTime, STILL_RUNNING } from './in-time';
+import { selfCheckRefusal } from './refusals';
 
 export interface MergeBlockers {
   /** every reason the merge is not allowed yet, as sentences for the page */
@@ -234,15 +236,60 @@ export async function allBlockers(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
-): Promise<MergeBlockers & { rule: ImpactRule | null }> {
+  /** a page's deadline (a moment, in ms): past it, the merged file is said to be still in checking */
+  until?: number,
+): Promise<MergeBlockers & { rule: ImpactRule | null; checkingMergedFile: boolean }> {
   const base = mergeBlockers(core, crId);
   const isOpen = core.records.cr(crId).status === 'open';
   const rule = isOpen ? await impactRule(core, crId, resolutions) : null;
   const blockers = [...base.blockers];
-  // the checks on the file the merge would write, where checks are required
-  const workspace = core.records.workspace(core.records.cr(crId).workspaceId);
-  if (isOpen && workspace.requireChecks) {
-    const cr = core.records.cr(crId);
+  // the file the merge would write: written, read back, checked; slow at the cell limit
+  const merged = isOpen
+    ? await inTime(
+        mergedFileBlockers(core, crId, resolutions, base.blockers),
+        until,
+        core.log,
+        'Checking the merged file',
+      )
+    : [];
+  const checkingMergedFile = merged === STILL_RUNNING;
+  blockers.push(...(checkingMergedFile ? [CHECKING_MERGED_FILE] : merged));
+  if (rule && rule.triggered.length && !rule.satisfied) {
+    const moves = rule.triggered.map((t) => `${t.label} ${t.deltaText}`).join(', ');
+    blockers.push(
+      `${moves} moves more than ${rule.bps} bps, so ${rule.approverName} (${rule.approverTitle}) must approve.`,
+    );
+  }
+  return { ...base, blockers, rule, checkingMergedFile };
+}
+
+/**
+ * How long the change request page and the merge preview wait for the
+ * merged file, from when they were asked: well inside the web app's 30
+ * seconds for a page, with the work before it (the merge itself, the
+ * impact) cold at the cell limit.
+ */
+export const ANSWER_WITHIN_MS = 10_000;
+
+/** Said while the merged file is still being checked; merging waits for it. */
+export const CHECKING_MERGED_FILE =
+  'Checking the merged file. Merging waits until this check is done.';
+
+/**
+ * What stops the merge in the file it would write: the merge-time checks,
+ * where checks are required, and the self-check (a merge it fails is
+ * refused, so it is said before anyone clicks).
+ */
+async function mergedFileBlockers(
+  core: WorkflowCore,
+  crId: number,
+  resolutions: Resolutions,
+  said: readonly string[],
+): Promise<string[]> {
+  const blockers: string[] = [];
+  const cr = core.records.cr(crId);
+  const workspace = core.records.workspace(cr.workspaceId);
+  if (workspace.requireChecks) {
     const draft = core.records.draft(cr.draftId);
     const stale = staleCells(
       core.records.version(draft.baseVersionId),
@@ -254,7 +301,7 @@ export async function allBlockers(
       (c) => c.status === 'not-run' && explainNotRun(c, stale) !== c.summary,
     );
     if (stale && forStale.length) {
-      if (!blockers.some((b) => b.endsWith(staleReason(stale))))
+      if (!said.some((b) => b.endsWith(staleReason(stale))))
         blockers.push(staleBlocker(stale, forStale.length));
     }
     for (const check of merged) {
@@ -266,11 +313,8 @@ export async function allBlockers(
         );
     }
   }
-  if (rule && rule.triggered.length && !rule.satisfied) {
-    const moves = rule.triggered.map((t) => `${t.label} ${t.deltaText}`).join(', ');
-    blockers.push(
-      `${moves} moves more than ${rule.bps} bps, so ${rule.approverName} (${rule.approverTitle}) must approve.`,
-    );
-  }
-  return { ...base, blockers, rule };
+  const checked = await plannedSelfCheck(core, crId, resolutions);
+  if (checked && !checked.ok)
+    blockers.push(selfCheckRefusal(checked, core.records.file(cr.fileId).kind));
+  return blockers;
 }

@@ -36,7 +36,7 @@ import {
   STATUS_TONE,
   STATUS_WORDS,
   droppedWords,
-  refusedAsOff,
+  refusedAsStale,
 } from './webhook-words';
 
 /** How a receiver checks a delivery came from here: the scheme in the contract's own words. */
@@ -135,7 +135,7 @@ function WebhookRow({
   // turned off since the page loaded: the server's words, as a toast, and the row as it is now
   const act = (work: () => Promise<void>): Promise<boolean> =>
     acting.run(work, (error) => {
-      if (!refusedAsOff(error)) return false;
+      if (!refusedAsStale(error)) return false;
       toast('error', error.message);
       onChanged();
       return true;
@@ -232,22 +232,26 @@ function WebhookRow({
       )}
       {webhook.droppedCount > 0 ? (
         <div className="banner warn small" data-testid="webhook-dropped">
-          {droppedWords(webhook)}
-          {webhook.droppedSince ? (
-            <>
-              {' '}
-              since <Time iso={webhook.droppedSince} />
-            </>
-          ) : null}
-          , {DROPPED_WHY}. The count starts again once a delivery gets through with none waiting.
+          {/* one sentence in one element: a banner spaces its children apart */}
+          <span>
+            {droppedWords(webhook)}
+            {webhook.droppedSince ? (
+              <>
+                , the first <Time iso={webhook.droppedSince} />
+              </>
+            ) : null}
+            , {DROPPED_WHY}. The count starts again once a delivery gets through with none waiting.
+          </span>
         </div>
       ) : null}
       {webhook.disabledAt ? (
         <div className="banner warn small" data-testid="webhook-turned-off">
-          <b>Turned off by the server</b> <Time iso={webhook.disabledAt} />
-          {webhook.disabledReason ? <>: {webhook.disabledReason}</> : '.'} Nothing is sent until it
-          is turned on again; check the receiver answers first, with “Send a test” and its
-          deliveries.
+          <span>
+            <b>Turned off by the server</b> <Time iso={webhook.disabledAt} />
+            {webhook.disabledReason ? <>: {webhook.disabledReason}</> : '.'} Nothing is sent until
+            it is turned on again. Check the receiver is ready, turn it on again, then use “Send a
+            test” to see it answer.
+          </span>
         </div>
       ) : null}
       {showDeliveries ? (

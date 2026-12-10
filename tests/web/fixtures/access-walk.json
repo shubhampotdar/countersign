@@ -1,0 +1,232 @@
+[
+  {
+    "role": "owner",
+    "whose": "your own",
+    "thing": "draft",
+    "access": {
+      "role": "owner",
+      "actions": ["read", "comment", "review", "contribute", "merge", "manage", "administer"],
+      "refusals": {}
+    }
+  },
+  {
+    "role": "owner",
+    "whose": "your own",
+    "thing": "change request",
+    "access": {
+      "role": "owner",
+      "actions": ["read", "comment", "contribute", "merge", "manage", "administer"],
+      "refusals": {
+        "review": "You cannot approve or request changes on your own change request."
+      }
+    }
+  },
+  {
+    "role": "owner",
+    "whose": "someone else’s",
+    "thing": "draft",
+    "access": {
+      "role": "owner",
+      "actions": ["read", "comment", "review", "contribute", "merge", "manage", "administer"],
+      "refusals": {}
+    }
+  },
+  {
+    "role": "owner",
+    "whose": "someone else’s",
+    "thing": "change request",
+    "access": {
+      "role": "owner",
+      "actions": ["read", "comment", "review", "contribute", "merge", "manage", "administer"],
+      "refusals": {}
+    }
+  },
+  {
+    "role": "editor",
+    "whose": "your own",
+    "thing": "draft",
+    "access": {
+      "role": "editor",
+      "actions": ["read", "comment", "review", "contribute"],
+      "refusals": {
+        "merge": "You are an editor in this workspace; only its owners can merge here.",
+        "manage": "You are an editor in this workspace; only owners can do this.",
+        "administer": "You are an editor in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "editor",
+    "whose": "your own",
+    "thing": "change request",
+    "access": {
+      "role": "editor",
+      "actions": ["read", "comment", "contribute"],
+      "refusals": {
+        "review": "You cannot approve or request changes on your own change request.",
+        "merge": "You are an editor in this workspace; only its owners can merge here.",
+        "manage": "You are an editor in this workspace; only owners can do this.",
+        "administer": "You are an editor in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "editor",
+    "whose": "someone else’s",
+    "thing": "draft",
+    "access": {
+      "role": "editor",
+      "actions": ["read", "comment", "review"],
+      "refusals": {
+        "contribute": "You are an editor in this workspace; only its owners can change someone else’s draft or change request.",
+        "merge": "You are an editor in this workspace; only its owners can merge here.",
+        "manage": "You are an editor in this workspace; only owners can do this.",
+        "administer": "You are an editor in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "editor",
+    "whose": "someone else’s",
+    "thing": "change request",
+    "access": {
+      "role": "editor",
+      "actions": ["read", "comment", "review"],
+      "refusals": {
+        "contribute": "You are an editor in this workspace; only its owners can change someone else’s draft or change request.",
+        "merge": "You are an editor in this workspace; only its owners can merge here.",
+        "manage": "You are an editor in this workspace; only owners can do this.",
+        "administer": "You are an editor in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "reviewer",
+    "whose": "your own",
+    "thing": "draft",
+    "access": {
+      "role": "reviewer",
+      "actions": ["read", "comment", "review"],
+      "refusals": {
+        "contribute": "You are a reviewer in this workspace; only owners and editors can change files, drafts and change requests.",
+        "merge": "You are a reviewer in this workspace; only its owners can merge here.",
+        "manage": "You are a reviewer in this workspace; only owners can do this.",
+        "administer": "You are a reviewer in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "reviewer",
+    "whose": "your own",
+    "thing": "change request",
+    "access": {
+      "role": "reviewer",
+      "actions": ["read", "comment"],
+      "refusals": {
+        "review": "You cannot approve or request changes on your own change request.",
+        "contribute": "You are a reviewer in this workspace; only owners and editors can change files, drafts and change requests.",
+        "merge": "You are a reviewer in this workspace; only its owners can merge here.",
+        "manage": "You are a reviewer in this workspace; only owners can do this.",
+        "administer": "You are a reviewer in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "reviewer",
+    "whose": "someone else’s",
+    "thing": "draft",
+    "access": {
+      "role": "reviewer",
+      "actions": ["read", "comment", "review"],
+      "refusals": {
+        "contribute": "You are a reviewer in this workspace; only its owners can change someone else’s draft or change request.",
+        "merge": "You are a reviewer in this workspace; only its owners can merge here.",
+        "manage": "You are a reviewer in this workspace; only owners can do this.",
+        "administer": "You are a reviewer in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "reviewer",
+    "whose": "someone else’s",
+    "thing": "change request",
+    "access": {
+      "role": "reviewer",
+      "actions": ["read", "comment", "review"],
+      "refusals": {
+        "contribute": "You are a reviewer in this workspace; only its owners can change someone else’s draft or change request.",
+        "merge": "You are a reviewer in this workspace; only its owners can merge here.",
+        "manage": "You are a reviewer in this workspace; only owners can do this.",
+        "administer": "You are a reviewer in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "viewer",
+    "whose": "your own",
+    "thing": "draft",
+    "access": {
+      "role": "viewer",
+      "actions": ["read"],
+      "refusals": {
+        "comment": "You are a viewer in this workspace; only owners, editors and reviewers can comment.",
+        "review": "You are a viewer in this workspace; only owners, editors and reviewers can review change requests.",
+        "contribute": "You are a viewer in this workspace; only owners and editors can change files, drafts and change requests.",
+        "merge": "You are a viewer in this workspace; only its owners can merge here.",
+        "manage": "You are a viewer in this workspace; only owners can do this.",
+        "administer": "You are a viewer in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "viewer",
+    "whose": "your own",
+    "thing": "change request",
+    "access": {
+      "role": "viewer",
+      "actions": ["read"],
+      "refusals": {
+        "comment": "You are a viewer in this workspace; only owners, editors and reviewers can comment.",
+        "review": "You are a viewer in this workspace; only owners, editors and reviewers can review change requests.",
+        "contribute": "You are a viewer in this workspace; only owners and editors can change files, drafts and change requests.",
+        "merge": "You are a viewer in this workspace; only its owners can merge here.",
+        "manage": "You are a viewer in this workspace; only owners can do this.",
+        "administer": "You are a viewer in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "viewer",
+    "whose": "someone else’s",
+    "thing": "draft",
+    "access": {
+      "role": "viewer",
+      "actions": ["read"],
+      "refusals": {
+        "comment": "You are a viewer in this workspace; only owners, editors and reviewers can comment.",
+        "review": "You are a viewer in this workspace; only owners, editors and reviewers can review change requests.",
+        "contribute": "You are a viewer in this workspace; only its owners can change someone else’s draft or change request.",
+        "merge": "You are a viewer in this workspace; only its owners can merge here.",
+        "manage": "You are a viewer in this workspace; only owners can do this.",
+        "administer": "You are a viewer in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  },
+  {
+    "role": "viewer",
+    "whose": "someone else’s",
+    "thing": "change request",
+    "access": {
+      "role": "viewer",
+      "actions": ["read"],
+      "refusals": {
+        "comment": "You are a viewer in this workspace; only owners, editors and reviewers can comment.",
+        "review": "You are a viewer in this workspace; only owners, editors and reviewers can review change requests.",
+        "contribute": "You are a viewer in this workspace; only its owners can change someone else’s draft or change request.",
+        "merge": "You are a viewer in this workspace; only its owners can merge here.",
+        "manage": "You are a viewer in this workspace; only owners can do this.",
+        "administer": "You are a viewer in this workspace; only owners can change the settings and members of this workspace."
+      }
+    }
+  }
+]

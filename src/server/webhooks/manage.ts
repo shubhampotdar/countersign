@@ -145,8 +145,9 @@ export async function updateWebhook(
     // turned off: it sends nothing more, and what waits is closed as not sent
     if (body.active === false && row.active)
       db.deliveries.dropPending(id, 0, 'Not sent: the webhook was turned off.');
-    // turned on again, or pointed elsewhere: its failures so far no longer count
-    if (body.active === true || (body.url !== undefined && body.url !== row.url))
+    // turned on again, or pointed elsewhere: its failures so far no longer count (a PATCH that
+    // changes nothing changes nothing, and a hold-back runs out when it would have)
+    if ((body.active === true && !row.active) || (body.url !== undefined && body.url !== row.url))
       db.webhooks.clearFailures(id);
   });
   return webhookView(db, mustGet(db, id));

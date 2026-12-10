@@ -9,9 +9,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Info } from 'lucide-react';
 import { getChangeRequest, merge as mergeEndpoint } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
-import { mergeRefusal } from '../../access';
+import { refusal } from '../../access';
 import { call } from '../../api/call';
-import { LONG_TIME_LIMIT_MS, conflictReason, type ApiError } from '../../api/client';
+import { LONG_TIME_LIMIT_MS, type ApiError } from '../../api/client';
+import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { serverFieldErrors } from '../../identity/form';
 import { useAction, useApi } from '../../api/hooks';
 import { ImpactPanel, changeLink } from '../../components/Impact';
@@ -19,14 +20,40 @@ import { InteractionNotice } from '../../components/Interactions';
 import { Notices } from '../../components/Notices';
 import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
-import { CUSTOM_CHOICE_PREFIX } from '../../format';
+import { CUSTOM_CHOICE_PREFIX, plural } from '../../format';
 import { useToast } from '../../toast';
 import { ConflictCard } from './ConflictCard';
-import { combinedText, isDecided, type Resolutions } from './decisions';
+import {
+  combinedText,
+  decidedOn,
+  isDecided,
+  standingDecisions,
+  type Resolutions,
+} from './decisions';
 import { MergeFooter } from './MergeFooter';
 import { useMergePreview } from './useMergePreview';
 
 const DECISION_PATH = 'resolutions.';
+
+/**
+ * A merge refused because something moved under the preview is compared again, keeping the
+ * decisions whose conflicts did not change; any other refusal is said in the server's words and
+ * the page loads again, so it shows the request as it is and no stale "Complete merge" is left.
+ */
+const ON_CONFLICT: ConflictPlan<'compare-again' | 'load-again'> = {
+  head_moved: 'compare-again',
+  main_moved: 'compare-again',
+  unresolved_conflicts: 'compare-again',
+  request_not_open: 'load-again',
+  draft_not_active: 'load-again',
+  merge_blocked: 'load-again',
+  self_check_failed: 'load-again',
+  copy_expired: 'load-again',
+  already_exists: 'load-again',
+  unchanged: 'load-again',
+  webhook_inactive: 'load-again',
+  other: 'load-again',
+};
 
 /** The server's complaints about single decisions (a 400 on `resolutions.<conflict id>`), by id. */
 function decisionErrors(error: ApiError): Record<string, string> {
@@ -48,6 +75,8 @@ export function MergePage(): ReactElement {
   const { data: page, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
   const [resolutions, setResolutions] = useState<Resolutions>({});
   const [customText, setCustomText] = useState<Readonly<Record<string, string>>>({});
+  /** each decision's conflict as it was when the decision was made */
+  const [madeOn, setMadeOn] = useState<Readonly<Record<string, string>>>({});
   /** why the last merge was refused when Main (or the request) changed since this preview */
   const [moved, setMoved] = useState<string | null>(null);
   /** decisions the server refused, by conflict id, until another is chosen */
@@ -69,14 +98,19 @@ export function MergePage(): ReactElement {
     return <PageState error={previewError} onRetry={retry} label="Combining changes…" />;
   }
   const { conflicts } = preview;
-  const decided = conflicts.filter((c) => isDecided(resolutions[c.id])).length;
+  const { standing, dropped } = standingDecisions(resolutions, madeOn, conflicts);
+  const decided = conflicts.filter((c) => isDecided(standing[c.id])).length;
   const allDecided = decided === conflicts.length;
   // conflicts are what this page is for; anything else that blocks the merge is shown beside the button
-  const otherBlockers = preview.blockers.filter((b) => !/conflict/i.test(b));
+  // undecided conflicts are never among the blockers (the preview counts them apart), and a
+  // blocker may quote content that says "conflict": every one is shown
+  const otherBlockers = preview.blockers;
   const isDoc = page.file.kind === 'docx';
 
   const choose = (conflictId: string, choice: string): void => {
     setRefusedDecisions(({ [conflictId]: _dropped, ...rest }) => rest);
+    const conflict = conflicts.find((c) => c.id === conflictId);
+    if (conflict) setMadeOn((was) => ({ ...was, [conflictId]: decidedOn(conflict) }));
     setResolutions((current) =>
       current[conflictId] === choice ? current : { ...current, [conflictId]: choice },
     );
@@ -90,7 +124,7 @@ export function MergePage(): ReactElement {
       async () => {
         const version = await call(mergeEndpoint, {
           params: { id: page.cr.id },
-          body: { resolutions },
+          body: { resolutions: standing },
           // a merge rebuilds a workbook, which can take a while on a large one
           timeLimitMs: LONG_TIME_LIMIT_MS,
         });
@@ -104,12 +138,14 @@ export function MergePage(): ReactElement {
           setRefusedDecisions(onDecisions);
           return true;
         }
-        // the preview is out of date; comparing again keeps the decisions made so far
-        const reason = conflictReason(e);
-        if (reason !== 'main_moved' && reason !== 'head_moved' && reason !== 'unresolved_conflicts')
-          return false;
-        setMoved(e.message);
-        return true;
+        const way = wayOut(ON_CONFLICT, e);
+        if (way === 'compare-again') setMoved(e.message);
+        if (way === 'load-again') {
+          toast('error', e.message);
+          reload();
+          retry();
+        }
+        return way !== null;
       },
     );
   const compareAgain = (): void => {
@@ -128,7 +164,7 @@ export function MergePage(): ReactElement {
       </div>
     );
   }
-  const refused = mergeRefusal(page.access, page.workspace);
+  const refused = refusal(page.access, 'merge');
   let footerNote = '';
   if (refused) footerNote = refused;
   else if (otherBlockers.length) footerNote = otherBlockers.join(' ');
@@ -191,13 +227,23 @@ export function MergePage(): ReactElement {
           key={conflict.id}
           conflict={conflict}
           number={index + 1}
-          choice={resolutions[conflict.id]}
+          choice={standing[conflict.id]}
           customText={customText[conflict.id] ?? ''}
           onChoose={(choice) => choose(conflict.id, choice)}
           onCustom={(text) => typeCustom(conflict.id, text)}
           refusal={refusedDecisions[conflict.id]}
         />
       ))}
+      {dropped > 0 ? (
+        <div className="banner warn mb" role="alert" data-testid="decide-again">
+          <AlertTriangle size={16} />
+          <span>
+            {plural(dropped, 'conflict')} you had decided changed when {T.main} moved on, so{' '}
+            {dropped === 1 ? 'that decision was' : 'those decisions were'} dropped: look at{' '}
+            {dropped === 1 ? 'it' : 'them'} again and decide.
+          </span>
+        </div>
+      ) : null}
       {moved ? (
         <div className="banner warn mb" role="alert" data-testid="main-moved">
           <AlertTriangle size={16} />

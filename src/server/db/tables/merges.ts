@@ -34,6 +34,8 @@ export interface MergeRow {
   notRecalculated: string | null;
   /** JSON MergeTimeCheck[]: checks run on Main and the merged file */
   mergeChecks: string | null;
+  /** JSON: each review's verdict when the merge was recorded (ReviewVerdict[]); null before migration 10 */
+  approvals: string | null;
 }
 
 export type NewMerge = Omit<MergeRow, 'id' | 'createdAt'>;
@@ -49,8 +51,8 @@ export class Merges {
     this.sql.run(
       `INSERT INTO merges (cr_id, base_version_id, main_version_id, draft_version_id, merged_version_id, merged_by,
          created_at, ok, decisions, self_check, writer, notices, impact, interactions, lost,
-         not_recalculated, merge_checks)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         not_recalculated, merge_checks, approvals)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       m.crId,
       m.baseVersionId,
       m.mainVersionId,
@@ -68,6 +70,7 @@ export class Merges {
       m.lost,
       m.notRecalculated,
       m.mergeChecks,
+      m.approvals ?? null,
     );
   }
 

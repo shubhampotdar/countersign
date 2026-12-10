@@ -8,6 +8,7 @@
  * holds Main to it.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildEvidence } from '../../src/server/evidence';
 import { makeXlsx } from '../helpers';
 import { openTestServices, type TestServices } from './harness';
 
@@ -191,6 +192,98 @@ function covered(crId: number, draftId: number, merged: number, keepAcross: bool
     return versions.slice(from + 1, at + 1).every((v) => v.authorId === cr.authorId);
   });
 }
+
+describe('an approval by someone who may no longer review', () => {
+  it('stops counting when they leave the workspace or are made a viewer, and says why', async () => {
+    for (const change of ['removed', 'viewer'] as const) {
+      const { draftId, crId } = await changeRequest();
+      approve(crId, 'elena', draftId);
+      expect(counted(crId)).toBe(1);
+      if (change === 'removed') s.db.members.remove(workspaceId, 'elena');
+      else s.db.members.put(workspaceId, 'elena', 'viewer');
+      try {
+        expect(counted(crId)).toBe(0);
+        expect(s.wf.approvalsOf(crId).get('elena')).toMatchObject({
+          counts: false,
+          reason:
+            change === 'removed'
+              ? 'Elena is no longer a member of this workspace, so their approval does not count.'
+              : 'Elena may no longer review in this workspace, so their approval does not count.',
+        });
+        await expect(s.wf.merge(crId, {}, 'olga')).rejects.toThrow(/Needs 1 more approval/);
+      } finally {
+        s.db.members.put(workspaceId, 'elena', 'reviewer');
+      }
+      // back as a reviewer, the same approval counts again: it is worked out when asked
+      expect(counted(crId)).toBe(1);
+    }
+  });
+});
+
+describe('one open change request per draft', () => {
+  it('refuses to reopen one while another is open on the draft, or once the draft is merged', async () => {
+    const { draftId, crId: first } = await changeRequest();
+    s.wf.closeChangeRequest(first, 'marcus');
+    const second = (await s.wf.openChangeRequest(draftId, 'again', '', [], 'marcus')).id;
+    expect(() => s.wf.closeChangeRequest(first, 'marcus', true)).toThrow(
+      expect.objectContaining({ status: 409, extra: { reason: 'already_exists' } }),
+    );
+    approve(second, 'elena', draftId);
+    await s.wf.merge(second, {}, 'olga');
+    expect(() => s.wf.closeChangeRequest(first, 'marcus', true)).toThrow(
+      expect.objectContaining({ status: 409, extra: { reason: 'draft_not_active' } }),
+    );
+  });
+
+  it('is held by the database too', async () => {
+    const { draftId, crId: first } = await changeRequest();
+    s.wf.closeChangeRequest(first, 'marcus');
+    await s.wf.openChangeRequest(draftId, 'again', '', [], 'marcus');
+    expect(() => s.db.changeRequests.setStatus(first, 'open')).toThrow(/UNIQUE/);
+  });
+
+  it('refuses to merge a draft that is already merged, whatever the request says', async () => {
+    const { draftId, crId } = await changeRequest();
+    approve(crId, 'elena', draftId);
+    s.db.drafts.setStatus(draftId, 'merged');
+    await expect(s.wf.merge(crId, {}, 'olga')).rejects.toMatchObject({
+      status: 409,
+      extra: { reason: 'draft_not_active' },
+    });
+  });
+});
+
+describe('the evidence pack', () => {
+  it('says which approvals counted at the merge, and why the others did not, as they stood then', async () => {
+    const { draftId, crId } = await changeRequest();
+    await edit(draftId, 'olga'); // olga wrote part of it: her approval does not count
+    approve(crId, 'olga', draftId);
+    approve(crId, 'elena', draftId);
+    s.wf.review(crId, 'changes_requested', 'one thing', 'rafa', head(draftId));
+    approve(crId, 'rafa', draftId); // a later review replaces the earlier
+    await s.wf.merge(crId, {}, 'olga');
+    // what happens after the merge does not change what counted at it
+    s.db.members.put(workspaceId, 'elena', 'viewer');
+    try {
+      const pack = await buildEvidence(s.wf, crId, 'olga');
+      expect(
+        pack.reviews.map((r) => [r.reviewer?.id, r.decision, r.countedAtMerge, r.notCountedReason]),
+      ).toEqual([
+        [
+          'olga',
+          'approved',
+          false,
+          'Olga added a version to this draft, so their approval does not count.',
+        ],
+        ['elena', 'approved', true, null],
+        ['rafa', 'changes requested', null, null],
+        ['rafa', 'approved', true, null],
+      ]);
+    } finally {
+      s.db.members.put(workspaceId, 'elena', 'reviewer');
+    }
+  });
+});
 
 describe('generated sequences', () => {
   type Step =

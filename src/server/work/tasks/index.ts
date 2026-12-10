@@ -9,6 +9,7 @@ import type { Envelope } from '../protocol';
 import * as comparing from './comparing';
 import { refusalOf, type WorkContext } from './context';
 import * as files from './files';
+import * as marks from './marks';
 import * as merging from './merging';
 import * as outputs from './outputs';
 
@@ -16,6 +17,7 @@ export const TASKS = {
   validate: files.validate,
   modelJson: files.modelJson,
   notices: files.notices,
+  recalcOnOpen: files.recalcOnOpen,
   stamp: files.stamp,
   readCopy: files.readCopy,
   closest: files.closest,
@@ -32,11 +34,13 @@ export const TASKS = {
   merge: merging.merge,
   plannedWrite: merging.plannedWrite,
   writeMerge: merging.writeMerge,
+  selfCheck: merging.selfCheck,
   mergeChecks: merging.mergeChecks,
   interactions: merging.interactions,
   outputPositions: outputs.positions,
   outputImpact: outputs.impact,
   outline: files.outline,
+  marksOf: marks.marksOf,
 };
 
 /** A table of tasks: each a function of the worker's context and one argument. */

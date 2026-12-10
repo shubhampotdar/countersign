@@ -20,6 +20,7 @@ import { INSTANCE, PRIYA } from './instances';
 const OWNER = {
   role: 'owner',
   actions: ['read', 'comment', 'review', 'contribute', 'merge', 'manage', 'administer'],
+  refusals: {},
 };
 
 /** What `request` throws for `answer`. */
@@ -116,6 +117,7 @@ const MOVED =
 async function mergeRefused(answer: () => Response): Promise<FakeCall[]> {
   const preview: MergePreview = {
     mainMoved: true,
+    checkingMergedFile: false,
     conflicts: [],
     unresolved: 0,
     stats: {},

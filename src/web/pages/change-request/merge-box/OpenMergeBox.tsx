@@ -7,8 +7,9 @@ import {
   merge as mergeEndpoint,
   type ChangeRequestPageData,
 } from '../../../../shared/api/change-requests';
-import { can, mergeRefusal } from '../../../access';
+import { can, refusal } from '../../../access';
 import { call } from '../../../api/call';
+import { wayOut, type ConflictPlan } from '../../../api/conflicts';
 import { T } from '../../../../shared/glossary';
 import { LONG_TIME_LIMIT_MS, type ApiError } from '../../../api/client';
 import { useAction } from '../../../api/hooks';
@@ -30,6 +31,38 @@ function hasConflicts({ body }: ApiError): boolean {
   );
 }
 
+/** A merge refused for conflicts goes to the merge page to decide them; any other is loaded again. */
+const ON_MERGE_CONFLICT: ConflictPlan<'decide' | 'load-again'> = {
+  head_moved: 'load-again',
+  main_moved: 'load-again',
+  request_not_open: 'load-again',
+  draft_not_active: 'load-again',
+  copy_expired: 'load-again',
+  merge_blocked: 'load-again',
+  unresolved_conflicts: 'decide',
+  self_check_failed: 'load-again',
+  already_exists: 'load-again',
+  unchanged: 'load-again',
+  webhook_inactive: 'load-again',
+  other: 'load-again',
+};
+
+/** Closing refused (merged or closed meanwhile, or anything else): the page is loaded again. */
+const ON_CLOSE_CONFLICT: ConflictPlan<'load-again'> = {
+  head_moved: 'load-again',
+  main_moved: 'load-again',
+  request_not_open: 'load-again',
+  draft_not_active: 'load-again',
+  copy_expired: 'load-again',
+  merge_blocked: 'load-again',
+  unresolved_conflicts: 'load-again',
+  self_check_failed: 'load-again',
+  already_exists: 'load-again',
+  unchanged: 'load-again',
+  webhook_inactive: 'load-again',
+  other: 'load-again',
+};
+
 export function OpenMergeBox({
   data,
   reload,
@@ -44,7 +77,7 @@ export function OpenMergeBox({
   const busy = merging.busy || closing.busy;
   const { cr, rule, merge: mergeState } = data;
   const conflicts = mergeState.conflicts;
-  const refused = mergeRefusal(data.access, data.workspace);
+  const refused = refusal(data.access, 'merge');
   const otherBlockers = data.blockers.length > 0;
   const status = mainStatus(mergeState);
   const merge = (): Promise<boolean> =>
@@ -65,19 +98,34 @@ export function OpenMergeBox({
           navigate(`/cr/${cr.id}/merge`);
           return true;
         }
+        const way = wayOut(ON_MERGE_CONFLICT, e);
+        if (way === 'decide') {
+          toast('error', e.message);
+          navigate(`/cr/${cr.id}/merge`);
+        }
         // Main moved (or the request changed) since this page was loaded: say so, and load it
         // again so what is merged next is compared with Main as it is now
-        if (e.status !== 409) return false;
+        if (way === 'load-again') {
+          toast('error', e.message);
+          reload();
+        }
+        return way !== null;
+      },
+    );
+  const close = (): Promise<boolean> =>
+    closing.run(
+      async () => {
+        await call(closeChangeRequest, { params: { id: cr.id } });
+        reload();
+      },
+      (e) => {
+        // merged or closed meanwhile, or any other 409: the page as it is now shows what is left
+        if (wayOut(ON_CLOSE_CONFLICT, e) === null) return false;
         toast('error', e.message);
         reload();
         return true;
       },
     );
-  const close = (): Promise<boolean> =>
-    closing.run(async () => {
-      await call(closeChangeRequest, { params: { id: cr.id } });
-      reload();
-    });
   return (
     <div className="merge-box" data-testid="merge-box">
       <ReviewCondition data={data} />

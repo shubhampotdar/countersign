@@ -166,7 +166,15 @@ export function DraftPage(): ReactElement {
           </div>
         </div>
         {asking ? (
-          <AskReviewModal draft={draft} file={file} onClose={() => setAsking(false)} />
+          <AskReviewModal
+            draft={draft}
+            file={file}
+            onClose={() => setAsking(false)}
+            onStale={() => {
+              setAsking(false);
+              reload();
+            }}
+          />
         ) : null}
         {discarding ? (
           <ConfirmDialog

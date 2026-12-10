@@ -34,6 +34,35 @@ function overflow(): { by: number; culprit: string } {
   return { by, culprit };
 }
 
+/** The sheet-tab strip: where it ends, and whether tabs that do not fit can be scrolled to. */
+function sheetTabs(): { right: number; window: number; hidden: number; scrolls: boolean } | null {
+  const strip = document.querySelector<HTMLElement>('.sheet-tabs');
+  if (!strip) return null;
+  return {
+    right: strip.getBoundingClientRect().right,
+    window: document.documentElement.clientWidth,
+    hidden: strip.scrollWidth - strip.clientWidth,
+    scrolls: ['auto', 'scroll'].includes(getComputedStyle(strip).overflowX),
+  };
+}
+
+/** A workbook with many sheets at 768px: its tab strip stays in the window and scrolls (review of B5). */
+async function manySheets(ui: Ui): Promise<void> {
+  await ui.go('/cr/14/changes');
+  await ui.page.waitForSelector('.sheet-tabs', { visible: true });
+  const strip = await ui.page.evaluate(sheetTabs);
+  assert(strip !== null, 'request 14 shows its sheet tabs');
+  assert(
+    strip.right <= strip.window + 1,
+    `the sheet tabs end inside a 768px window (at ${Math.round(strip.right)}px)`,
+  );
+  assert(
+    strip.hidden <= 0 || strip.scrolls,
+    `sheet tabs that do not fit (${strip.hidden}px) can be scrolled to`,
+  );
+  ok(`at 768px the sheet tabs stay in the window${strip.hidden > 0 ? ', and scroll' : ''}`);
+}
+
 export async function tablet(ui: Ui): Promise<void> {
   console.log('\nTablet widths');
   const before = ui.page.viewport();
@@ -51,6 +80,7 @@ export async function tablet(ui: Ui): Promise<void> {
     await ui.page.setViewport({ width: 768, height: TABLET_HEIGHT });
     await ui.go('/cr/5/changes');
     await ui.shot('40-tablet-workbook-changes');
+    await manySheets(ui);
   } finally {
     if (before) await ui.page.setViewport(before);
   }

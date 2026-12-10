@@ -18,6 +18,7 @@ import { INSTANCE, PRIYA } from './instances';
 const OWNER = {
   role: 'owner',
   actions: ['read', 'comment', 'review', 'contribute', 'merge', 'manage', 'administer'],
+  refusals: {},
 };
 const ROWS: MergeConflict = {
   id: 'rowreplace|Rent Roll|4|6',
@@ -39,6 +40,7 @@ const LOST = 'Merging keeps everything: no part of either file is lost.';
 function openMerge(answer: () => Response): void {
   const preview: MergePreview = {
     mainMoved: true,
+    checkingMergedFile: false,
     conflicts: [ROWS],
     unresolved: 1,
     stats: {},

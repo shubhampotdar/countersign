@@ -134,3 +134,10 @@ table.sheet tr.r-del td.own-fill {
 .trace-box .driver .driver-where {
   margin-left: 17px;
 }
+
+/* an approval the server does not count: said in the warning colour, never the approved green */
+.you-approved.not-counted {
+  color: var(--warn);
+  font-weight: 500;
+  max-width: 420px;
+}

@@ -67,6 +67,17 @@ describe('where a webhook may point', () => {
     },
   );
 
+  // IPv4-compatible (::a.b.c.d, deprecated) and IPv4-translated (::ffff:0:a.b.c.d, SIIT) forms sit
+  // outside 2000::/3, so they are refused whatever IPv4 address they hold; mapped and NAT64 are judged by it
+  it.each([
+    ['IPv4-compatible, dotted', '::8.8.8.8'],
+    ['IPv4-compatible, hex', '::808:808'],
+    ['IPv4-translated, dotted', '::ffff:0:8.8.8.8'],
+    ['IPv4-translated, hex', '::ffff:0:808:808'],
+  ])('refuses the %s form of a public IPv4 address', (_form, address) => {
+    expect(isPrivateAddress(address)).toBe(true);
+  });
+
   it('allows only global unicast IPv6 addresses', () => {
     // outside 2000::/3: site-local, segment routing, and what is not yet given out
     for (const address of ['fec0::1', '5f00::1', '4000::1', '1::1', 'e000::1'])
@@ -96,7 +107,7 @@ describe('where a webhook may point', () => {
       'fe80::1%en0',
     ])
       expect(isPrivateAddress(address), address).toBe(true);
-    for (const address of ['::8.8.8.8', '::ffff:0:8.8.8.8', '64:ff9b::8.8.8.8', '2001:4860::8888'])
+    for (const address of ['::ffff:8.8.8.8', '64:ff9b::8.8.8.8', '2001:4860::8888'])
       expect(isPrivateAddress(address), address).toBe(false);
     for (const url of [
       'http://[::127.0.0.1]/',

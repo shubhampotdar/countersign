@@ -5,7 +5,7 @@
  * it was.
  */
 import { stillAllowed } from '../work/request-context';
-import { approvedBy } from './approvals';
+import { approvedBy, reviewVerdicts } from './approvals';
 import { modelRef } from '../work/model-ref';
 import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { HttpError } from '../errors';
@@ -19,6 +19,7 @@ import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import { computeMerge, interactions, mergeChecks, type MergePlan } from './merge-plan';
 import { allBlockers, mergeBlockers } from './merge-rules';
+import { isSelfCheckRefusal, selfCheckRefusal } from './refusals';
 
 function headMoved(): never {
   throw new HttpError(
@@ -111,8 +112,11 @@ export async function merge(
   // what the merge is of, fixed now: whatever arrives while it is prepared is not merged (below)
   const startHead = records.draft(cr.draftId).headVersionId;
   const startMain = records.file(cr.fileId).mainVersionId;
+  // a draft is merged once, whatever its requests say (a request no longer open says so itself)
+  if (cr.status === 'open' && records.draft(cr.draftId).status !== 'active') draftNotActive();
   const { blockers, rule } = await allBlockers(core, crId, resolutions);
-  if (blockers.length)
+  // the self-check's own refusal comes from writing, below, with its record and reason
+  if (blockers.some((blocker) => !isSelfCheckRefusal(blocker)))
     throw new HttpError('conflict', blockers.join(' '), {
       blockers,
       // a closed or merged request is its own conflict, not a rule to meet
@@ -129,10 +133,17 @@ export async function merge(
     );
   const file = records.file(cr.fileId);
   const draft = records.draft(cr.draftId);
-  const { blob, size, writer, notices, lost, notRecalculated, check } = await writeAndCheck(
-    core,
-    plan,
-  );
+  const { blob, size, writer, notices, lost, check, ...written } = await writeAndCheck(core, plan);
+  // the writer's list, and the marks of Main and the draft the merged file still carries
+  const notRecalculated =
+    plan.key && blob
+      ? await core.engine.run('marksOf', {
+          kind: file.kind,
+          blob,
+          parents: [modelRef(plan.main), modelRef(plan.head)],
+          written: written.notRecalculated,
+        })
+      : written.notRecalculated;
   // what the checks on the written file found, for the record (cached from the blockers above)
   const checkedAtMerge = await mergeChecks(core, crId, resolutions);
 
@@ -182,6 +193,8 @@ export async function merge(
       lost: JSON.stringify(lost),
       notRecalculated: JSON.stringify(notRecalculated),
       mergeChecks: JSON.stringify(checkedAtMerge),
+      // which approvals counted, as they stood when the merge was made: the evidence keeps this
+      approvals: versionId === null ? null : JSON.stringify(reviewVerdicts(core, crId)),
     });
   };
   const scope = { workspace: file.workspaceId, file: file.id, cr: crId };
@@ -192,11 +205,10 @@ export async function merge(
       residue: check.residue.slice(0, LOGGED_RESIDUE),
       writer,
     });
-    throw new HttpError(
-      'conflict',
-      `The merged file did not pass its self-check, so Main was not changed: ${check.residue[0]}`,
-      { residue: check.residue, reason: 'self_check_failed' },
-    );
+    throw new HttpError('conflict', selfCheckRefusal(check, file.kind), {
+      residue: check.residue,
+      reason: 'self_check_failed',
+    });
   }
 
   const found = file.kind === 'xlsx' ? await interactions(core, crId, resolutions) : null;
@@ -212,6 +224,7 @@ export async function merge(
       });
     // nor a version added to the draft since: approvals are of what was reviewed
     if (records.draft(draft.id).headVersionId !== plan.head.id) headMoved();
+    if (records.draft(draft.id).status !== 'active') draftNotActive();
     // and the rules again, as they stand now, approvals included
     const now = mergeBlockers(core, crId).blockers;
     if (rule?.applies && rule.triggered.length) {
@@ -265,4 +278,10 @@ export async function merge(
   });
   if (file.kind === 'xlsx') await reanchorOutputs(core, file.id, versionId);
   return records.version(versionId);
+}
+
+function draftNotActive(): never {
+  throw new HttpError('conflict', 'This draft has already been merged or closed.', {
+    reason: 'draft_not_active',
+  });
 }

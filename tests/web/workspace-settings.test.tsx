@@ -21,8 +21,16 @@ const W = `/workspaces/${workspace.id}`;
 const OWNER: WorkspaceAccess = {
   role: 'owner',
   actions: ['read', 'comment', 'review', 'contribute', 'merge', 'manage', 'administer'],
+  refusals: {},
 };
-const VIEWER: WorkspaceAccess = { role: 'viewer', actions: ['read'] };
+const VIEWER: WorkspaceAccess = {
+  role: 'viewer',
+  actions: ['read'],
+  refusals: {
+    administer:
+      'You are a viewer in this workspace; only owners can change the settings and members of this workspace.',
+  },
+};
 
 function member(id: string, name: string, role: Member['role']): Member {
   return {

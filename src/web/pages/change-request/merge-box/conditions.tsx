@@ -200,7 +200,7 @@ export function mainStatus(merge: ChangeRequestPageData['merge']): {
   const newer = plural(merge.mainVersionsSince, 'newer version');
   if (merge.conflicts) {
     return {
-      title: `${plural(merge.conflicts, 'conflict')} with ${T.main} need a decision`,
+      title: `${plural(merge.conflicts, 'conflict')} with ${T.main} ${merge.conflicts === 1 ? 'needs' : 'need'} a decision`,
       detail: `${T.main} changed some of the same cells or paragraphs after this draft started (${newer}). Everything else will be combined automatically.`,
     };
   }

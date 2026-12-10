@@ -162,10 +162,11 @@ export class Webhooks {
   }
 
   /** Its run of failures forgotten, and the server's turning it off with it. */
+  /** Start the count of failures again; a hold-back that has not run out stays. */
   clearFailures(id: number): void {
     this.sql.run(
       `UPDATE webhooks SET consecutive_failures = 0, failing_since = NULL, disabled_at = NULL,
-         disabled_reason = NULL, held_until = NULL WHERE id = ?`,
+         disabled_reason = NULL WHERE id = ?`,
       id,
     );
   }
@@ -248,34 +249,43 @@ export class WebhookDeliveries {
     now: string,
     busy: readonly string[],
     after: string,
+    /** waits ending later than these were set before the clock went back: they are over */
+    longest: { held: string; retry: string },
   ): (DeliveryRow & { createdBy: string }) | undefined {
     return this.sql.get<DeliveryRow & { createdBy: string }>(
       `SELECT d.*, w.created_by FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id
-       WHERE d.status = 'pending' AND d.next_attempt_at <= ? AND w.active = 1
-         AND (w.held_until IS NULL OR w.held_until <= ?)
+       WHERE d.status = 'pending' AND (d.next_attempt_at <= ? OR d.next_attempt_at > ?) AND w.active = 1
+         AND (w.held_until IS NULL OR w.held_until <= ? OR w.held_until > ?)
          AND w.created_by NOT IN (SELECT value FROM json_each(?))
        ORDER BY w.created_by <= ?, w.created_by, d.next_attempt_at, d.id LIMIT 1`,
       now,
+      longest.retry,
       now,
+      longest.held,
       JSON.stringify(busy),
       after,
     );
   }
 
   /** Take a delivery due at `now` for one try, so two senders never send it twice. */
-  claim(id: number, now: string, until: string): boolean {
+  claim(id: number, now: string, until: string, longest: string): boolean {
     return (
       this.sql.run(
         `UPDATE webhook_deliveries SET next_attempt_at = ?
-         WHERE id = ? AND status = 'pending' AND next_attempt_at <= ?`,
+         WHERE id = ? AND status = 'pending' AND (next_attempt_at <= ? OR next_attempt_at > ?)`,
         until,
         id,
         now,
+        longest,
       ).changes === 1
     );
   }
 
-  /** The outcome of one try; `next` is when to try again, or null for a final status. */
+  /**
+   * The outcome of one try; `next` is when to try again, or null for a final
+   * status. Written only while the delivery is still in flight (pending): one
+   * closed meanwhile (its webhook turned off) stays closed. Whether it was.
+   */
   attempted(
     id: number,
     outcome: {
@@ -285,17 +295,20 @@ export class WebhookDeliveries {
       durationMs: number;
       next: string | null;
     },
-  ): void {
-    this.sql.run(
-      `UPDATE webhook_deliveries SET status = ?, attempts = attempts + 1, response_status = ?,
-         error = ?, duration_ms = ?, last_attempt_at = ?, next_attempt_at = ? WHERE id = ?`,
-      outcome.status,
-      outcome.responseStatus,
-      outcome.error,
-      outcome.durationMs,
-      timestamp(),
-      outcome.next,
-      id,
+  ): boolean {
+    return (
+      this.sql.run(
+        `UPDATE webhook_deliveries SET status = ?, attempts = attempts + 1, response_status = ?,
+         error = ?, duration_ms = ?, last_attempt_at = ?, next_attempt_at = ?
+       WHERE id = ? AND status = 'pending'`,
+        outcome.status,
+        outcome.responseStatus,
+        outcome.error,
+        outcome.durationMs,
+        timestamp(),
+        outcome.next,
+        id,
+      ).changes === 1
     );
   }
 

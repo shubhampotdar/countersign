@@ -124,7 +124,7 @@ export function ConversationTab({
                 <NewComment
                   crId={cr.id}
                   anchor={null}
-                  onPosted={reload}
+                  onChanged={reload}
                   placeholder={
                     isAuthor
                       ? 'Add a note for reviewers…'

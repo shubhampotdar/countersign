@@ -81,11 +81,18 @@ export function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Where a conflict or decision is: "Assumptions!B13", "Rent Roll · Row 7", or a paragraph. */
+/**
+ * Where a conflict or decision is: "Assumptions!B13", "Rent Roll · Row 7", or a paragraph. An
+ * item (a note, a defined name, a rule) is located by an internal key such as "note:rent:1:2";
+ * only its sheet is said here, and the item is named by its label beside it.
+ */
 export function conflictPlace(c: { sheet: string; location: string }): string {
   if (c.sheet === 'Document') return c.location;
+  if (ITEM_KEY.test(c.location)) return c.sheet;
   return /^[A-Z]+\d+$/.test(c.location) ? `${c.sheet}!${c.location}` : `${c.sheet} · ${c.location}`;
 }
+
+const ITEM_KEY = /^[a-z][a-z-]*:/;
 
 /** A merge decision that types the final value is sent as this prefix followed by the text. */
 export const CUSTOM_CHOICE_PREFIX = 'custom:';

@@ -509,6 +509,29 @@
         ],
         "additionalProperties": false
       },
+      "Shape5d79dea5e3": {
+        "type": "object",
+        "properties": {
+          "role": { "type": "string", "enum": ["owner", "editor", "reviewer", "viewer"] },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["read", "comment", "review", "contribute", "merge", "manage", "administer"]
+            }
+          },
+          "refusals": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "enum": ["read", "comment", "review", "contribute", "merge", "manage", "administer"]
+            },
+            "additionalProperties": { "type": "string" }
+          }
+        },
+        "required": ["role", "actions", "refusals"],
+        "additionalProperties": false
+      },
       "Shape5dce7ea0de": {
         "type": "object",
         "properties": {
@@ -705,40 +728,6 @@
         },
         "required": ["webhook", "secret"],
         "additionalProperties": false
-      },
-      "Shape7d413a8857": {
-        "type": "string",
-        "enum": [
-          "setup",
-          "sign-in",
-          "sign-in-failed",
-          "account-created",
-          "role-changed",
-          "password-changed",
-          "password-reset-link",
-          "password-reset",
-          "access-ended",
-          "token-created",
-          "token-revoked",
-          "invitation-created",
-          "invitation-revoked",
-          "invitation-accepted",
-          "workspace-created",
-          "workspace-settings-changed",
-          "member-role-changed",
-          "member-removed",
-          "workspace-claimed",
-          "merged",
-          "version-locked",
-          "instance-settings-changed",
-          "audit-exported",
-          "webhook-created",
-          "webhook-changed",
-          "webhook-deleted",
-          "webhook-secret-replaced",
-          "webhook-disabled",
-          "webhook-deliveries-dropped"
-        ]
       },
       "Shape7da910d33c": {
         "type": "object",
@@ -1007,6 +996,41 @@
       "Shapea62d75ad2c": {
         "type": "array",
         "items": { "$ref": "#/components/schemas/Shapeb921d34827" }
+      },
+      "Shapea8895a278d": {
+        "type": "string",
+        "enum": [
+          "setup",
+          "sign-in",
+          "sign-in-failed",
+          "account-created",
+          "role-changed",
+          "password-changed",
+          "password-reset-link",
+          "password-reset",
+          "access-ended",
+          "token-created",
+          "token-revoked",
+          "invitation-created",
+          "invitation-revoked",
+          "invitation-accepted",
+          "workspace-created",
+          "workspace-settings-changed",
+          "member-role-changed",
+          "member-removed",
+          "workspace-claimed",
+          "merged",
+          "merge-refused",
+          "version-locked",
+          "instance-settings-changed",
+          "audit-exported",
+          "webhook-created",
+          "webhook-changed",
+          "webhook-deleted",
+          "webhook-secret-replaced",
+          "webhook-disabled",
+          "webhook-deliveries-dropped"
+        ]
       },
       "Shapea88c92ecc5": {
         "type": "object",
@@ -1379,7 +1403,7 @@
             "name": "action",
             "in": "query",
             "required": false,
-            "schema": { "$ref": "#/components/schemas/Shape7d413a8857" }
+            "schema": { "$ref": "#/components/schemas/Shapea8895a278d" }
           },
           {
             "name": "actor",
@@ -1439,7 +1463,7 @@
                               { "type": "null" }
                             ]
                           },
-                          "action": { "$ref": "#/components/schemas/Shape7d413a8857" },
+                          "action": { "$ref": "#/components/schemas/Shapea8895a278d" },
                           "target": {
                             "anyOf": [
                               {
@@ -1528,7 +1552,7 @@
             "name": "action",
             "in": "query",
             "required": false,
-            "schema": { "$ref": "#/components/schemas/Shape7d413a8857" }
+            "schema": { "$ref": "#/components/schemas/Shapea8895a278d" }
           },
           {
             "name": "actor",
@@ -2516,32 +2540,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "access": {
-                      "type": "object",
-                      "properties": {
-                        "role": {
-                          "type": "string",
-                          "enum": ["owner", "editor", "reviewer", "viewer"]
-                        },
-                        "actions": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "enum": [
-                              "read",
-                              "comment",
-                              "review",
-                              "contribute",
-                              "merge",
-                              "manage",
-                              "administer"
-                            ]
-                          }
-                        }
-                      },
-                      "required": ["role", "actions"],
-                      "additionalProperties": false
-                    },
+                    "access": { "$ref": "#/components/schemas/Shape5d79dea5e3" },
                     "cr": { "$ref": "#/components/schemas/Shape7479f7c880" },
                     "file": { "$ref": "#/components/schemas/Shape2a859ce250" },
                     "workspace": { "$ref": "#/components/schemas/Shape86ea799893" },
@@ -2670,6 +2669,7 @@
                     "approvals": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                     "required": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                     "blockers": { "type": "array", "items": { "type": "string" } },
+                    "checkingMergedFile": { "type": "boolean" },
                     "rule": { "$ref": "#/components/schemas/Shape6b828a33ed" },
                     "impact": { "$ref": "#/components/schemas/Shapee80110fb3a" },
                     "checks": {
@@ -2742,6 +2742,7 @@
                     "approvals",
                     "required",
                     "blockers",
+                    "checkingMergedFile",
                     "rule",
                     "impact",
                     "checks",
@@ -3457,7 +3458,9 @@
                           "matchesFinalDraft": { "type": "boolean" },
                           "dismissed": { "type": "boolean" },
                           "dismissedReason": { "type": ["string", "null"] },
-                          "dismissedAt": { "$ref": "#/components/schemas/Shape6389b99715" }
+                          "dismissedAt": { "$ref": "#/components/schemas/Shape6389b99715" },
+                          "countedAtMerge": { "type": ["boolean", "null"] },
+                          "notCountedReason": { "type": ["string", "null"] }
                         },
                         "required": [
                           "reviewer",
@@ -3469,7 +3472,9 @@
                           "matchesFinalDraft",
                           "dismissed",
                           "dismissedReason",
-                          "dismissedAt"
+                          "dismissedAt",
+                          "countedAtMerge",
+                          "notCountedReason"
                         ],
                         "additionalProperties": false
                       }
@@ -3852,6 +3857,7 @@
                       ]
                     },
                     "blockers": { "type": "array", "items": { "type": "string" } },
+                    "checkingMergedFile": { "type": "boolean" },
                     "approvals": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                     "required": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                     "rule": { "$ref": "#/components/schemas/Shape6b828a33ed" },
@@ -3867,6 +3873,7 @@
                     "writer",
                     "interactions",
                     "blockers",
+                    "checkingMergedFile",
                     "approvals",
                     "required",
                     "rule"
@@ -4524,32 +4531,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "access": {
-                      "type": "object",
-                      "properties": {
-                        "role": {
-                          "type": "string",
-                          "enum": ["owner", "editor", "reviewer", "viewer"]
-                        },
-                        "actions": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "enum": [
-                              "read",
-                              "comment",
-                              "review",
-                              "contribute",
-                              "merge",
-                              "manage",
-                              "administer"
-                            ]
-                          }
-                        }
-                      },
-                      "required": ["role", "actions"],
-                      "additionalProperties": false
-                    },
+                    "access": { "$ref": "#/components/schemas/Shape5d79dea5e3" },
                     "draft": { "$ref": "#/components/schemas/Shapea182680b6a" },
                     "file": { "$ref": "#/components/schemas/Shape2a859ce250" },
                     "workspace": { "$ref": "#/components/schemas/Shape86ea799893" },
@@ -5000,32 +4982,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "access": {
-                      "type": "object",
-                      "properties": {
-                        "role": {
-                          "type": "string",
-                          "enum": ["owner", "editor", "reviewer", "viewer"]
-                        },
-                        "actions": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "enum": [
-                              "read",
-                              "comment",
-                              "review",
-                              "contribute",
-                              "merge",
-                              "manage",
-                              "administer"
-                            ]
-                          }
-                        }
-                      },
-                      "required": ["role", "actions"],
-                      "additionalProperties": false
-                    },
+                    "access": { "$ref": "#/components/schemas/Shape5d79dea5e3" },
                     "file": { "$ref": "#/components/schemas/Shape2a859ce250" },
                     "workspace": { "$ref": "#/components/schemas/Shape86ea799893" },
                     "main": { "$ref": "#/components/schemas/Shape279620dad0" },
@@ -7446,32 +7403,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "access": {
-                      "type": "object",
-                      "properties": {
-                        "role": {
-                          "type": "string",
-                          "enum": ["owner", "editor", "reviewer", "viewer"]
-                        },
-                        "actions": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "enum": [
-                              "read",
-                              "comment",
-                              "review",
-                              "contribute",
-                              "merge",
-                              "manage",
-                              "administer"
-                            ]
-                          }
-                        }
-                      },
-                      "required": ["role", "actions"],
-                      "additionalProperties": false
-                    },
+                    "access": { "$ref": "#/components/schemas/Shape5d79dea5e3" },
                     "workspace": { "$ref": "#/components/schemas/Shape86ea799893" },
                     "files": { "$ref": "#/components/schemas/Shapef09530f257" },
                     "filesNextCursor": { "type": ["string", "null"] },

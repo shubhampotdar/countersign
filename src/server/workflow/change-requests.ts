@@ -2,6 +2,7 @@
  * Change requests (pull requests): opening one on a draft, reviewers,
  * reviews, comment threads, closing and reopening. Merging is in merge.ts.
  */
+import { OWN_REVIEW } from '../auth/policy';
 import { stillAllowed } from '../work/request-context';
 import type { Anchor, FileKind } from '../../engine';
 import { MAX_MENTIONS, mentionsIn } from '../../shared/api/common';
@@ -49,25 +50,27 @@ export async function openChangeRequest(
     .of(file.id)
     .filter((id) => mayReview(core, file.workspaceId, id));
   const invited = [...new Set([...reviewers, ...defaults])].filter((r) => r !== actor);
-  const crId = db.tx(() => {
-    const id = db.changeRequests.insert({
-      number,
-      workspaceId: file.workspaceId,
-      fileId: file.id,
-      draftId,
-      title: title.trim(),
-      description: description.trim(),
-      authorId: actor,
-    });
-    for (const reviewer of invited) db.reviewers.add(id, reviewer);
-    records.event(
-      'cr.opened',
-      actor,
-      { workspace: file.workspaceId, file: file.id, cr: id },
-      { title: title.trim(), reviewers: invited },
-    );
-    return id;
-  });
+  const crId = oneOpen(() =>
+    db.tx(() => {
+      const id = db.changeRequests.insert({
+        number,
+        workspaceId: file.workspaceId,
+        fileId: file.id,
+        draftId,
+        title: title.trim(),
+        description: description.trim(),
+        authorId: actor,
+      });
+      for (const reviewer of invited) db.reviewers.add(id, reviewer);
+      records.event(
+        'cr.opened',
+        actor,
+        { workspace: file.workspaceId, file: file.id, cr: id },
+        { title: title.trim(), reviewers: invited },
+      );
+      return id;
+    }),
+  );
   await runChecks(core, crId);
   return records.cr(crId);
 }
@@ -146,11 +149,7 @@ export function review(
     throw new HttpError('conflict', 'This change request is not open.', {
       reason: 'request_not_open',
     });
-  if (cr.authorId === actor)
-    throw new HttpError(
-      'forbidden',
-      'You cannot approve or request changes on your own change request.',
-    );
+  if (cr.authorId === actor) throw new HttpError('forbidden', OWN_REVIEW);
   if (state === 'changes_requested' && !body.trim())
     throw new HttpError('invalid_request', 'Say what needs to change.');
   const draft = records.draft(cr.draftId);
@@ -323,7 +322,14 @@ export function closeChangeRequest(
       throw new HttpError('conflict', 'The draft is no longer active.', {
         reason: 'draft_not_active',
       });
-    db.changeRequests.setStatus(crId, 'open');
+    // one open request per draft (the database holds it too): two could both merge it
+    if (records.openCrForDraft(cr.draftId))
+      throw new HttpError(
+        'conflict',
+        'Another change request is open on this draft. Close it before reopening this one.',
+        { reason: 'already_exists' },
+      );
+    oneOpen(() => db.changeRequests.setStatus(crId, 'open'));
     records.event('cr.reopened', actor, scope);
     return;
   }
@@ -333,4 +339,23 @@ export function closeChangeRequest(
     });
   db.changeRequests.setStatus(crId, 'closed');
   records.event('cr.closed', actor, scope);
+}
+
+/**
+ * A request opened or reopened while another was opened on the same draft:
+ * the database's index refuses the second, in the words the check above uses.
+ */
+function oneOpen<T>(write: () => T): T {
+  try {
+    return write();
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /UNIQUE constraint failed: change_requests\.draft_id/.test(error.message)
+    )
+      throw new HttpError('conflict', 'This draft already has an open change request.', {
+        reason: 'already_exists',
+      });
+    throw error;
+  }
 }

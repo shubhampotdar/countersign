@@ -10,6 +10,8 @@ import { openChangeRequest } from '../../../shared/api/drafts';
 import { listMembers } from '../../../shared/api/members';
 import type { DraftRecord, FileRecord } from '../../../shared/api/records';
 import { call } from '../../api/call';
+import type { ApiError } from '../../api/client';
+import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { T } from '../../../shared/glossary';
 import { useAction } from '../../api/hooks';
 import { usePages } from '../../api/usePages';
@@ -24,14 +26,33 @@ import { useToast } from '../../toast';
 /** Who the demo suggests as reviewer: General Counsel for documents, the VP for workbooks. */
 const SUGGESTED_REVIEWER: Record<FileKind, string> = { docx: 'david', xlsx: 'elena' };
 
+/** Any refusal of opening a request (one open already, the draft closed): the page loads again. */
+const ON_CONFLICT: ConflictPlan<'load-again'> = {
+  head_moved: 'load-again',
+  main_moved: 'load-again',
+  request_not_open: 'load-again',
+  draft_not_active: 'load-again',
+  copy_expired: 'load-again',
+  merge_blocked: 'load-again',
+  unresolved_conflicts: 'load-again',
+  self_check_failed: 'load-again',
+  already_exists: 'load-again',
+  unchanged: 'load-again',
+  webhook_inactive: 'load-again',
+  other: 'load-again',
+};
+
 export function AskReviewModal({
   draft,
   file,
   onClose,
+  onStale,
 }: {
   draft: DraftRecord;
   file: FileRecord;
   onClose: () => void;
+  /** refused because the draft changed meanwhile (a request opened, the draft closed): load it again */
+  onStale: () => void;
 }): ReactElement {
   const { userId } = useSession();
   const navigate = useNavigate();
@@ -57,7 +78,14 @@ export function AskReviewModal({
       });
       toast('ok', `${T.changeRequest} #${cr.number} opened`);
       navigate(`/cr/${cr.id}`);
-    });
+    }, stale);
+  // the draft page behind is out of date: the server's words, and the page as it is now
+  const stale = (error: ApiError): boolean => {
+    if (wayOut(ON_CONFLICT, error) === null) return false;
+    toast('error', error.message);
+    onStale();
+    return true;
+  };
   return (
     <Modal
       title={T.openChangeRequest}

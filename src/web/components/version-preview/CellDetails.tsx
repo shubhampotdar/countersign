@@ -1,8 +1,9 @@
 /** One cell of a read-only workbook: its value and formula, who changed it, making it a key output. */
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import { Gauge } from 'lucide-react';
 import type { SheetModel } from '../../../engine/browser';
 import { Blame } from '../Blame';
+import { focusIfLost, takeLostFocus } from '../focus-landing';
 import { a1, cellKey, type Selection } from '../sheet-grid/addresses';
 import type { NewKeyOutput } from './preview';
 
@@ -33,9 +34,16 @@ export function CellDetails({
   let outputAction: ReactElement | null = null;
   if (existing) {
     outputAction = (
-      <div className="tag ok" style={{ alignSelf: 'flex-start' }}>
+      // once made, this replaces the form: it takes the focus the form's button had
+      <output
+        className="tag ok"
+        style={{ alignSelf: 'flex-start' }}
+        ref={takeLostFocus}
+        tabIndex={-1}
+        aria-label={`Key output: ${existing.label}`}
+      >
         Key output: {existing.label}
-      </div>
+      </output>
     );
   } else if (onMakeOutput && cell) {
     outputAction = (
@@ -88,6 +96,8 @@ function MakeOutput({
         type="button"
         className="btn sm"
         style={{ alignSelf: 'flex-start' }}
+        // back after the form closes, with the focus its buttons had
+        ref={takeLostFocus}
         onClick={() => setOpen(true)}
         data-testid="make-output"
       >
@@ -109,11 +119,16 @@ function MakeOutputForm({
 }): ReactElement {
   const [label, setLabel] = useState(suggested);
   const [busy, setBusy] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
   const save = async (): Promise<void> => {
     setBusy(true);
-    // the form stays open after a failure, so the label can be corrected
+    // the form stays open after a failure, so the label can be corrected: back in its field, as
+    // the disabled button dropped focus
     if (await onSave(label)) onClose();
-    else setBusy(false);
+    else {
+      setBusy(false);
+      requestAnimationFrame(() => focusIfLost(field.current));
+    }
   };
   return (
     <div className="valbox col" style={{ gap: 8 }}>
@@ -124,6 +139,7 @@ function MakeOutputForm({
           // oxlint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
           className="input"
+          ref={field}
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           data-testid="output-label"

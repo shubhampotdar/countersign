@@ -187,15 +187,16 @@ function groupsOf(address: string): string[] | null {
 }
 
 /**
- * The IPv4 address an IPv6 address carries in its last 32 bits, for the
- * forms that reach it: IPv4-compatible (::a.b.c.d), IPv4-mapped
- * (::ffff:a.b.c.d), IPv4-translated (::ffff:0:a.b.c.d) and NAT64
- * (64:ff9b::a.b.c.d). Null for any other address.
+ * The IPv4 address an IPv6 address carries in its last 32 bits, for the two
+ * forms judged as that address: IPv4-mapped (::ffff:a.b.c.d, how a dual-stack
+ * lookup gives an IPv4 address) and NAT64 (64:ff9b::a.b.c.d). Null for any
+ * other address. IPv4-compatible (::a.b.c.d, deprecated) and IPv4-translated
+ * (::ffff:0:a.b.c.d) forms are not among them: outside 2000::/3, they are
+ * refused, whatever they hold.
  */
 function embeddedIpv4(groups: string[]): string | null {
   const head = groups.slice(0, 6).join(':');
-  if (!['0:0:0:0:0:0', '0:0:0:0:0:ffff', '0:0:0:0:ffff:0', '64:ff9b:0:0:0:0'].includes(head))
-    return null;
+  if (!['0:0:0:0:0:ffff', '64:ff9b:0:0:0:0'].includes(head)) return null;
   const [high, low] = groups.slice(6).map((group) => Number.parseInt(group, 16));
   return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
 }

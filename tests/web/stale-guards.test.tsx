@@ -3,10 +3,11 @@
  * A review and a new draft version each name the version they were made on, so the server can
  * refuse one made on a page that is out of date (409) instead of applying it to something newer.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { editDocumentDraft } from '../../src/shared/api/drafts';
-import { call } from '../../src/web/api/call';
+import { call, downloadUrl } from '../../src/web/api/call';
+import { KnownPeople } from '../../src/web/people';
 import { useAction } from '../../src/web/api/hooks';
 import { DraftMoved, useDraftHead } from '../../src/web/pages/editor/DraftMoved';
 import { describe, expect, it, vi } from 'vitest';
@@ -94,7 +95,7 @@ function Editing(): React.ReactElement {
       <button type="button" onClick={save}>
         Save
       </button>
-      <DraftMoved draftId={DRAFT_PAGE.draft.id} newer={head.newer} />
+      <DraftMoved draftId={DRAFT_PAGE.draft.id} head={head} />
     </>
   );
 }
@@ -123,17 +124,30 @@ describe('refused as out of date (409)', () => {
     expect(onDone).toHaveBeenCalled();
   });
 
-  it('an upload says why, loads the page again and keeps the chosen file', async () => {
+  it('an upload refused for a newer version drops the chosen file and names that version', async () => {
+    const newer = { ...DRAFT_PAGE.head, id: 77, number: 7, authorId: 'marcus' };
     fakeApi({
       '/bootstrap': bootstrap,
-      '/drafts/9/versions': failing(409, 'Someone added version 7 to this draft meanwhile.'),
+      [`/drafts/${DRAFT_PAGE.draft.id}`]: { ...DRAFT_PAGE, head: newer },
+      [`/drafts/${DRAFT_PAGE.draft.id}/versions`]: failing(
+        409,
+        'Another version was added to this draft meanwhile.',
+        { code: 'conflict', reason: 'head_moved' },
+      ),
     });
     const onDone = vi.fn();
     render(
       <MemoryRouter>
         <ToastProvider>
           <SessionProvider userId="priya" account={null}>
-            <UploadCard draftId={9} headVersionId={44} kind="xlsx" onDone={onDone} />
+            <KnownPeople users={bootstrap.users}>
+              <UploadCard
+                draftId={DRAFT_PAGE.draft.id}
+                headVersionId={44}
+                kind="xlsx"
+                onDone={onDone}
+              />
+            </KnownPeople>
           </SessionProvider>
         </ToastProvider>
       </MemoryRouter>,
@@ -141,16 +155,19 @@ describe('refused as out of date (409)', () => {
     fireEvent.change(screen.getByTestId('upload-input'), {
       target: { files: [new File(['x'], 'Model.xlsx')] },
     });
-    fireEvent.change(screen.getByTestId('upload-message'), { target: { value: 'New opex' } });
     fireEvent.click(screen.getByTestId('upload-submit'));
-    expect(
-      await screen.findByText('Someone added version 7 to this draft meanwhile.'),
-    ).toBeTruthy();
+    const moved = await screen.findByTestId('upload-newer');
+    expect(moved.textContent).toContain('Version 7');
+    expect(moved.textContent).toContain('Marcus Chen');
+    const download = within(moved).getByRole('link', { name: /Download version 7/ });
+    expect(download.getAttribute('href')).toBe(downloadUrl(77));
+    // nothing chosen any more: one click cannot put the old copy on top of version 7
+    expect(screen.queryByText('Model.xlsx')).toBeNull();
+    expect((screen.getByTestId('upload-submit') as HTMLButtonElement).disabled).toBe(true);
     expect(onDone).toHaveBeenCalled();
-    expect(screen.getByText('Model.xlsx')).toBeTruthy();
   });
 
-  it('an edit saved after someone else’s names their version and goes on top of it next time', async () => {
+  it('an edit refused for a newer version goes on top of it only when the person says so', async () => {
     const id = DRAFT_PAGE.draft.id;
     const newer = {
       ...DRAFT_PAGE.head,
@@ -161,9 +178,9 @@ describe('refused as out of date (409)', () => {
     const api = fakeApi({
       [`/drafts/${id}`]: { ...DRAFT_PAGE, head: newer },
       [`/drafts/${id}/doc-edits`]: () =>
-        ++saves === 1
-          ? failing(409, 'The draft moved.', { code: 'conflict', reason: 'head_moved' })()
-          : newer,
+        ++saves === 3
+          ? newer
+          : failing(409, 'The draft moved.', { code: 'conflict', reason: 'head_moved' })(),
     });
     render(
       <ToastProvider>
@@ -171,15 +188,22 @@ describe('refused as out of date (409)', () => {
       </ToastProvider>,
     );
     fireEvent.click(screen.getByText('Save'));
-    expect((await screen.findByTestId('draft-moved')).textContent).toContain(
-      `version ${newer.number}`,
-    );
+    const moved = await screen.findByTestId('draft-moved');
+    expect(moved.textContent).toContain(`version ${newer.number}`);
+    // saving again is still against the version the edits were made on
     fireEvent.click(screen.getByText('Save'));
     await waitFor(() => expect(saves).toBe(2));
+    fireEvent.click(
+      within(screen.getByTestId('draft-moved')).getByRole('button', {
+        name: `Put my edits on version ${newer.number}`,
+      }),
+    );
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(saves).toBe(3));
     const sentHeads = api.calls
       .filter((c) => c.path.endsWith('/doc-edits'))
       .map((c) => (c.body as { headVersionId: number }).headVersionId);
-    expect(sentHeads).toEqual([DRAFT_PAGE.head.id, newer.id]);
+    expect(sentHeads).toEqual([DRAFT_PAGE.head.id, DRAFT_PAGE.head.id, newer.id]);
   });
 
   it('an edit to a draft that closed meanwhile shows the server’s reason, not a newer version', async () => {
@@ -196,12 +220,21 @@ describe('refused as out of date (409)', () => {
       }),
     });
     render(
-      <ToastProvider>
-        <Editing />
-      </ToastProvider>,
+      <MemoryRouter>
+        <ToastProvider>
+          <Editing />
+        </ToastProvider>
+      </MemoryRouter>,
     );
     fireEvent.click(screen.getByText('Save'));
-    expect(await screen.findByText('This draft was closed.')).toBeTruthy();
+    // the editor stops: saving again would only be refused, so the way back is offered instead
+    const stopped = await screen.findByTestId('editor-stopped');
+    expect(stopped.textContent).toContain('This draft was closed.');
+    expect(
+      within(stopped)
+        .getByRole('link', { name: /Back to the draft/ })
+        .getAttribute('href'),
+    ).toBe(`/d/${id}`);
     expect(screen.queryByTestId('draft-moved')).toBeNull();
   });
 });

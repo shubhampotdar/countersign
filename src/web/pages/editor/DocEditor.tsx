@@ -67,14 +67,14 @@ export function DocEditor({
         <button
           type="button"
           className="btn primary"
-          disabled={!edits.size || busy}
+          disabled={!edits.size || busy || head.stopped !== null}
           onClick={() => void save()}
           data-testid="save-doc-edits"
         >
           <Save size={15} /> Save {edits.size ? plural(edits.size, 'paragraph') : ''} as new version
         </button>
       </EditorHeader>
-      <DraftMoved draftId={draft.draft.id} newer={head.newer} />
+      <DraftMoved draftId={draft.draft.id} head={head} />
       <div className="doc-layout" style={{ height: 'calc(100vh - 200px)' }}>
         <div className="pane">
           <DocView model={model} onSelect={setSelected} selected={selected} edited={edits} />

@@ -5,7 +5,7 @@
  * which offers the members of the change request's workspace (GET /people?workspace=); and when
  * the server notified nobody for one, the person posting is told.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, type RenderResult } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -59,8 +59,8 @@ const THREAD: CommentThread = {
   repliesNextCursor: null,
 };
 
-function onPage(element: ReactElement): void {
-  render(
+function onPage(element: ReactElement): RenderResult {
+  return render(
     <MemoryRouter>
       <ToastProvider>
         <SessionProvider userId="priya" account={null}>
@@ -116,7 +116,7 @@ describe('writing a mention', () => {
       '/people?q=pa&workspace=1': { items: [PAVEL], nextCursor: null },
       '/change-requests/5/comments': comment(['pavel']),
     });
-    onPage(<NewComment crId={5} anchor={null} onPosted={() => undefined} />);
+    onPage(<NewComment crId={5} anchor={null} onChanged={() => undefined} />);
     await mentionPavel();
     await waitFor(() =>
       expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ body: TEXT }),
@@ -130,7 +130,7 @@ describe('writing a mention', () => {
       '/people?q=pa&workspace=1': { items: [PAVEL], nextCursor: null },
       '/change-requests/5/comments': comment([]),
     });
-    onPage(<NewComment crId={5} anchor={null} onPosted={() => undefined} />);
+    onPage(<NewComment crId={5} anchor={null} onChanged={() => undefined} />);
     await mentionPavel();
     expect((await screen.findByText(/not notified/)).textContent).toMatch(
       /Pavel Novak was not notified/,
@@ -149,7 +149,7 @@ describe('a comment refused for coming too fast (429)', () => {
           { status: 429, headers: { 'retry-after': '120' } },
         ),
     });
-    onPage(<NewComment crId={5} anchor={null} onPosted={() => undefined} />);
+    onPage(<NewComment crId={5} anchor={null} onChanged={() => undefined} />);
     const box = screen.getByTestId('new-comment') as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'Rent looks high', selectionStart: 15 } });
     fireEvent.click(screen.getByTestId('post-comment'));
@@ -176,5 +176,32 @@ describe('a comment refused for coming too fast (429)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Reply/ }));
     expect(await screen.findByText(/You can comment again at/)).toBeTruthy();
     expect(box.value).toBe('Agreed');
+  });
+});
+
+describe('a comment refused for coming too fast, after the page loads again', () => {
+  it('still has the typed text and says when to comment again', async () => {
+    fakeApi({
+      '/bootstrap': bootstrap,
+      '/change-requests/5/comments': () =>
+        Response.json(
+          { error: 'Too many comments. Try again in 2 minutes.', code: 'rate_limited' },
+          { status: 429, headers: { 'retry-after': '120' } },
+        ),
+    });
+    const { unmount } = onPage(<NewComment crId={5} anchor={null} onChanged={() => undefined} />);
+    fireEvent.change(screen.getByTestId('new-comment'), {
+      target: { value: 'Rent looks high', selectionStart: 15 },
+    });
+    fireEvent.click(screen.getByTestId('post-comment'));
+    await screen.findByText(/You can comment again at/);
+    unmount();
+    onPage(<NewComment crId={5} anchor={null} onChanged={() => undefined} />);
+    expect((screen.getByTestId('new-comment') as HTMLTextAreaElement).value).toBe(
+      'Rent looks high',
+    );
+    expect(screen.getByText(/You can comment again at/)).toBeTruthy();
+    expect((screen.getByTestId('post-comment') as HTMLButtonElement).disabled).toBe(true);
+    sessionStorage.clear();
   });
 });

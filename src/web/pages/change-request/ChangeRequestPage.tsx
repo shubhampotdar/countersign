@@ -6,21 +6,11 @@
 import { useState, type ReactElement } from 'react';
 import { MentionScope } from '../../components/mentions/MentionScope';
 import { Link, useParams } from 'react-router-dom';
-import {
-  Check,
-  CheckCircle2,
-  Download,
-  FileCheck2,
-  FileDiff,
-  GitBranch,
-  MessageSquare,
-  XCircle,
-} from 'lucide-react';
+import { Download, FileCheck2, FileDiff, GitBranch, MessageSquare } from 'lucide-react';
 import {
   downloadRedline,
   getChangeRequest,
   type ChangeRequestPageData,
-  type ReviewerState,
   listThreads,
   listTimeline,
 } from '../../../shared/api/change-requests';
@@ -39,6 +29,8 @@ import { useSession } from '../../session';
 import { ChangesTab } from './ChangesTab';
 import { ConversationTab } from './ConversationTab';
 import { changeCount } from './counts';
+import { ReviewActions } from './ReviewActions';
+import { useAskAgainWhileChecking } from './useAskAgainWhileChecking';
 import { ReviewModal, type ReviewState } from './ReviewModal';
 import { KnownPeople } from '../../people';
 
@@ -67,6 +59,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
         ]
       : null,
   );
+  useAskAgainWhileChecking(data?.checkingMergedFile === true, reload);
   if (!data) return <PageState error={error} onRetry={reload} />;
   const { cr } = data;
   const isAuthor = cr.authorId === userId;
@@ -192,46 +185,6 @@ function Header({ data }: { data: ChangeRequestPageData }): ReactElement {
       <div className="cr-kinds">
         <KindChips kind={data.file.kind} counts={data.counts} testId="cr-kinds" />
       </div>
-    </div>
-  );
-}
-
-function ReviewActions({
-  myApproval,
-  onReview,
-}: {
-  myApproval: ReviewerState | undefined;
-  onReview: (state: ReviewState) => void;
-}): ReactElement {
-  return (
-    <div className="actions" style={{ marginLeft: 0 }}>
-      <button
-        type="button"
-        className="btn"
-        onClick={() => onReview('changes_requested')}
-        data-testid="request-changes"
-      >
-        <XCircle size={15} /> {T.requestChanges}
-      </button>
-      {myApproval ? (
-        <span
-          className="you-approved"
-          data-testid="you-approved"
-          title={`Your approval covers draft version ${myApproval.versionNumber}`}
-        >
-          <CheckCircle2 size={15} /> You approved
-          {myApproval.versionNumber ? ` version ${myApproval.versionNumber}` : ''}
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="btn ok"
-          onClick={() => onReview('approved')}
-          data-testid="approve"
-        >
-          <Check size={15} /> {T.approve}
-        </button>
-      )}
     </div>
   );
 }

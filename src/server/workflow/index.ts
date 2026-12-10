@@ -8,6 +8,7 @@
  * exposes the operations, which live one concern per file in this folder as
  * plain functions of that core.
  */
+import { ANSWER_WITHIN_MS } from './merge-rules';
 import type { FileKind } from '../../engine';
 import type { BlobStore } from '../blobs/blob-store';
 import type { Db } from '../db';
@@ -47,6 +48,12 @@ export class Workflow {
   readonly records: Records;
   readonly results: Results;
   private readonly core: WorkflowCore;
+
+  /**
+   * How long a page waits for the merged file to be written and checked,
+   * from when it was asked for; past it the page says the check is running.
+   */
+  answerWithinMs = ANSWER_WITHIN_MS;
 
   constructor(
     readonly db: Db,
@@ -123,6 +130,7 @@ export class Workflow {
 
   // merge rules and merging
   readonly approvalsOf = this.op(approvals.approvalsOf);
+  readonly reviewVerdicts = this.op(approvals.reviewVerdicts);
   readonly mergeBlockers = this.op(mergeRules.mergeBlockers);
   readonly allBlockers = this.op(mergeRules.allBlockers);
   readonly crImpact = this.op(mergeRules.crImpact);

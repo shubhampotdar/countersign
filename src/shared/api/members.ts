@@ -49,6 +49,11 @@ export type WorkspaceAction = z.infer<typeof WorkspaceAction>;
 export const WorkspaceAccess = z.object({
   role: WorkspaceRole,
   actions: z.array(WorkspaceAction),
+  /**
+   * For each action not in `actions`, why not: the server's own sentence, the
+   * one its 403 would give, for the same workspace, draft or change request
+   */
+  refusals: z.partialRecord(WorkspaceAction, z.string()),
 });
 export type WorkspaceAccess = z.infer<typeof WorkspaceAccess>;
 

@@ -48,6 +48,8 @@ export class RateLimit {
   take(key: string): void {
     const now = this.now();
     let window = this.windows.get(key);
+    // the clock went back: the window lasts its own length from now, no longer
+    if (window && window.endsAt - now > this.windowMs) window.endsAt = now + this.windowMs;
     if (!window || window.endsAt <= now) {
       this.windows.delete(key);
       // full: drop what has ended, and only then the live window that started first

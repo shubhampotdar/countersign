@@ -11,6 +11,7 @@
  * request's author. Nobody's approval counts for content they wrote: the one
  * who opened the request and everyone who added a version to its draft.
  */
+import { WORKSPACE_ACTIONS } from '../auth/policy';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import type { ReviewRow } from '../db/tables/reviews';
 import type { WorkflowCore } from './core';
@@ -44,6 +45,12 @@ export function approvalsOf(core: WorkflowCore, crId: number): Map<string, Appro
   const headAt = position.get(draft.headVersionId) ?? -1;
 
   const verdict = (review: ReviewRow): string | null => {
+    // only someone who may review in the workspace now: leaving, or becoming a viewer, ends it
+    const role = db.members.roleOf(cr.workspaceId, review.userId);
+    if (role === null)
+      return `${records.user(review.userId).name} is no longer a member of this workspace, so their approval does not count.`;
+    if (!WORKSPACE_ACTIONS.review.includes(role))
+      return `${records.user(review.userId).name} may no longer review in this workspace, so their approval does not count.`;
     if (writers.has(review.userId))
       return `${records.user(review.userId).name} ${review.userId === cr.authorId ? 'opened this change request' : 'added a version to this draft'}, so their approval does not count.`;
     // a dismissal stands, though the facts below say why when they can
@@ -85,4 +92,30 @@ export function countedApprovals(core: WorkflowCore, crId: number): number {
 /** Whether `userId`'s approval counts now. */
 export function approvedBy(core: WorkflowCore, crId: number, userId: string): boolean {
   return approvalsOf(core, crId).get(userId)?.counts ?? false;
+}
+
+/** A review's verdict as the evidence pack keeps it: null for a review that is not an approval. */
+export interface ReviewVerdict {
+  reviewId: number;
+  counts: boolean | null;
+  reason: string | null;
+}
+
+/**
+ * Every review of a change request and whether it counts now, for the merge
+ * record to keep: an approval a later review replaced does not.
+ */
+export function reviewVerdicts(core: WorkflowCore, crId: number): ReviewVerdict[] {
+  const latest = approvalsOf(core, crId);
+  return core.db.reviews.ofChangeRequest(crId).map((review) => {
+    if (review.state !== 'approved') return { reviewId: review.id, counts: null, reason: null };
+    const now = latest.get(review.userId);
+    if (now?.review.id !== review.id)
+      return {
+        reviewId: review.id,
+        counts: false,
+        reason: `A later review by ${core.records.user(review.userId).name} replaced it.`,
+      };
+    return { reviewId: review.id, counts: now.counts, reason: now.reason };
+  });
 }

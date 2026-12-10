@@ -175,6 +175,52 @@ describe('a webhook turned off', () => {
   });
 });
 
+describe('a webhook turned off while a delivery is in flight', () => {
+  it('keeps that delivery closed as not sent: the try that ends after does not reopen it', async () => {
+    const id = hook('own', '/own/hang/off');
+    const [delivery] = pings(id, 1);
+    const sending = sendDue(services.db, settings, services.log);
+    await expect.poll(() => arrivals.some((a) => a.path === '/own/hang/off')).toBe(true);
+    expect((await owner.call('PATCH', `/webhooks/${id}`, { json: { active: false } })).status).toBe(
+      200,
+    );
+    await sending;
+    expect(services.db.deliveries.get(delivery)).toMatchObject({
+      status: 'failed',
+      error: 'Not sent: the webhook was turned off.',
+    });
+    // on again: nothing waits, so nothing is sent
+    await owner.call('PATCH', `/webhooks/${id}`, { json: { active: true } });
+    expect(await sendDue(services.db, settings, services.log)).toBe(0);
+    services.db.webhooks.delete(id);
+  });
+});
+
+describe('a PATCH to a webhook', () => {
+  it('changes nothing when it changes nothing; turning it on again restarts the count, not a hold-back', async () => {
+    const id = hook('own', '/own/hang/patch');
+    pings(id, 1);
+    await sendDue(services.db, settings, services.log);
+    const held = services.db.webhooks.get(id);
+    expect(held?.consecutiveFailures).toBe(1);
+    expect(Date.parse(held?.heldUntil ?? '')).toBeGreaterThan(Date.now());
+    // already on: nothing changes
+    await owner.call('PATCH', `/webhooks/${id}`, { json: { active: true } });
+    expect(services.db.webhooks.get(id)).toMatchObject({
+      consecutiveFailures: 1,
+      heldUntil: held?.heldUntil,
+    });
+    // off, then on: the failures start again, the hold-back runs out when it would have
+    await owner.call('PATCH', `/webhooks/${id}`, { json: { active: false } });
+    await owner.call('PATCH', `/webhooks/${id}`, { json: { active: true } });
+    expect(services.db.webhooks.get(id)).toMatchObject({
+      consecutiveFailures: 0,
+      heldUntil: held?.heldUntil,
+    });
+    services.db.webhooks.delete(id);
+  });
+});
+
 describe('events dropped for a full queue', () => {
   it('are counted on the webhook, with when the first was, and audited once per run', async () => {
     const made = await owner.call('POST', `/workspaces/${workspaceId}/webhooks`, {

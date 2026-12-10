@@ -178,6 +178,13 @@ export const EvidencePack = z.object({
       dismissed: z.boolean(),
       dismissedReason: z.string().nullable(),
       dismissedAt: Timestamp.nullable(),
+      /**
+       * whether the approval counted at the merge (before one, now): null for a review that is not
+       * an approval, or for a merge recorded before this was kept
+       */
+      countedAtMerge: z.boolean().nullable(),
+      /** why it did not count, in the server's words */
+      notCountedReason: z.string().nullable(),
     }),
   ),
   checks: z.array(

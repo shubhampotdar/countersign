@@ -17,6 +17,7 @@ import {
   type Stamp,
   stampPackage,
   type StampReading,
+  RECALC_ON_OPEN_NOTICE,
 } from '../../../engine';
 import { readFile } from 'node:fs/promises';
 import { notRecalculatedNotice, staleCells } from '../../../engine/xlsx/recalc';
@@ -63,6 +64,20 @@ export async function notices(
   const stale = staleCells(book);
   if (stale.length) found.push(notRecalculatedNotice(stale));
   return found;
+}
+
+/**
+ * For a stored workbook that asks to be recalculated when it is opened (the
+ * engine's writes all do), the notice saying so; null otherwise. Whether to
+ * show it is the workflow's to decide (workflow/recalc-on-open.ts).
+ */
+export async function recalcOnOpen(
+  ctx: WorkContext,
+  args: { kind: FileKind; blob: string },
+): Promise<string | null> {
+  if (args.kind !== 'xlsx') return null;
+  const book = asWorkbook(await ctx.models.model('xlsx', args.blob));
+  return book.recalcOnOpen ? RECALC_ON_OPEN_NOTICE : null;
 }
 
 /** A stored file's model, as JSON for the browser. */

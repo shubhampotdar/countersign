@@ -29,6 +29,7 @@ import { outputsAndHistory } from './e2e/flows/outputs-and-history';
 import { realFiles } from './e2e/flows/real-files';
 import { tablet } from './e2e/flows/tablet';
 import { returnedCopies } from './e2e/flows/returned-copies';
+import { reviewRules } from './e2e/flows/review-rules';
 import { signIn } from './e2e/api';
 import { structuralMerge } from './e2e/flows/structural-merge';
 import {
@@ -60,6 +61,7 @@ const FLOWS = [
   collaboration,
   stalePages,
   tablet,
+  reviewRules,
   identity,
 ];
 
@@ -70,10 +72,17 @@ const FLOWS = [
  */
 const ONLY = process.env.E2E_ONLY?.split(',').map((name) => name.trim());
 
+/** "7 min 40 s": how long the run took, to keep an eye on as flows are added. */
+function minutesSince(started: number): string {
+  const seconds = Math.round((Date.now() - started) / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
 async function main(): Promise<void> {
   const flows = ONLY ? FLOWS.filter((flow) => ONLY.includes(flow.name)) : FLOWS;
   if (ONLY && flows.length !== ONLY.length)
     throw new Error(`E2E_ONLY names a flow there is not: ${ONLY.join(', ')}`);
+  const started = Date.now();
   const chrome = chromePath();
   prepare();
   await startServer();
@@ -83,7 +92,7 @@ async function main(): Promise<void> {
   for (const flow of flows) await flow(ui);
   await browser.close();
   console.log(
-    `\nAll ${passedCount()} end-to-end checks passed. Screenshots in ${path.relative(process.cwd(), SHOTS)}/.`,
+    `\nAll ${passedCount()} end-to-end checks passed in ${minutesSince(started)}. Screenshots in ${path.relative(process.cwd(), SHOTS)}/.`,
   );
   if (!ONLY) writeFileSync(RESULTS_FILE, resultsLog());
 }

@@ -93,6 +93,14 @@ export async function cleanPath(ui: Ui): Promise<void> {
   );
   await ui.click('post-comment');
   await page.waitForSelector('[data-testid="thread"]');
+  // the button goes disabled with the box emptied: focus goes back to the box, not to the page (review of B5)
+  const focusInBox = await page
+    .waitForFunction(() => document.activeElement?.matches('[data-testid="new-comment"]'), {
+      timeout: 3000,
+    })
+    .then(() => true)
+    .catch(() => false);
+  assert(focusInBox, 'after posting a comment, focus is back in the comment box');
   await ui.shot('08-diff-cell-comment');
   await ui.clickText('[data-testid="change-item"]', 'Capital reserves');
   await ui.waitText('BEFORE');

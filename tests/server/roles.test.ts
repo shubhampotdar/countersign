@@ -8,6 +8,7 @@
  * 403 and who gets the 404 of a thing that does not exist. The expectations
  * here are D8's table, written out again, not read from the policy.
  */
+import { OWN_REVIEW } from '../../src/server/auth/policy';
 import type { Server } from 'node:http';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -462,15 +463,22 @@ describe('the role matrix', () => {
         // what anyone gets for a thing that is not there
         const gone = await attempt('own', r.endpoint, fill(r.endpoint.path, whose, true));
         for (const [who, role] of PEOPLE_AND_ROLES) {
-          const want = expected(need, role, whose);
+          // nobody reviews their own change request (Ed wrote the own one, the owner the other)
+          const ownReview =
+            key(r.endpoint) === 'POST /change-requests/:id/reviews' &&
+            who === (whose === 'own' ? 'ed' : 'own');
+          const want = ownReview ? 403 : expected(need, role, whose);
           const got = await attempt(who, r.endpoint, path);
           const at = `${who} (${role ?? 'not a member'}) ${r.endpoint.method} ${path} [${whose}]`;
           if (got.outcome !== want)
             wrong.push(`${at}: wanted ${want}, got ${got.outcome} ${got.error ?? ''}`);
           else if (want === 404 && got.error !== gone.error)
             wrong.push(`${at}: 404 says “${got.error}”, but a missing one says “${gone.error}”`);
+          else if (ownReview && got.error !== OWN_REVIEW)
+            wrong.push(`${at}: 403 says “${got.error}”`);
           else if (
             want === 403 &&
+            !ownReview &&
             !got.error?.startsWith(`You are a${role === 'editor' ? 'n' : ''} ${role}`)
           )
             wrong.push(`${at}: 403 says “${got.error}”`);

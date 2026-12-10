@@ -6,6 +6,7 @@ import {
   type WebhookDelivery,
 } from '../../../../shared/api/webhooks';
 import type { ApiError } from '../../../api/client';
+import { wayOut, type ConflictPlan } from '../../../api/conflicts';
 import { plural } from '../../../format';
 
 export const EVENT_WORDS: Record<DeliveredEvent, string> = {
@@ -39,13 +40,27 @@ export const STATUS_TONE: Record<WebhookDelivery['status'], string> = {
  */
 export const OFF_WORDS = 'This webhook is turned off, so nothing is sent to it. Turn it on first.';
 
-/** A webhook whose ping or redelivery the server refused because it is off: shown as it is now. */
-export function refusedAsOff(error: ApiError): boolean {
-  return error.status === 409 && codeOf(error.body) === 'webhook_inactive';
-}
+/**
+ * A webhook action refused with a 409 (turned off meanwhile, by someone or by the server, or
+ * anything else): the webhook is shown as it is now, so no button is left that is refused again.
+ */
+const ON_CONFLICT: ConflictPlan<'load-again'> = {
+  head_moved: 'load-again',
+  main_moved: 'load-again',
+  request_not_open: 'load-again',
+  draft_not_active: 'load-again',
+  copy_expired: 'load-again',
+  merge_blocked: 'load-again',
+  unresolved_conflicts: 'load-again',
+  self_check_failed: 'load-again',
+  already_exists: 'load-again',
+  unchanged: 'load-again',
+  webhook_inactive: 'load-again',
+  other: 'load-again',
+};
 
-function codeOf(body: unknown): unknown {
-  return typeof body === 'object' && body !== null && 'code' in body ? body.code : undefined;
+export function refusedAsStale(error: ApiError): boolean {
+  return wayOut(ON_CONFLICT, error) === 'load-again';
 }
 
 /** "3 events were not sent": the start of the dropped-events line, before since when and why. */

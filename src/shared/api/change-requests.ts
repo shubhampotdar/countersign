@@ -209,6 +209,7 @@ export const ChangeRequestPageData = z.object({
   head: VersionView,
   main: VersionView,
   mergedVersion: VersionView.nullable(),
+  /** null when the request is not open, or while the merged file is still being checked */
   writerPlan: WriterPlan.nullable(),
   interactions: Interactions.nullable(),
   mergeRecord: MergeRecord.nullable(),
@@ -216,6 +217,11 @@ export const ChangeRequestPageData = z.object({
   approvals: z.number().int().min(0),
   required: z.number().int().min(0),
   blockers: z.array(z.string()),
+  /**
+   * the file the merge would write is still being written and checked: the
+   * blockers say so, merging is held, and asking again finds the answer
+   */
+  checkingMergedFile: z.boolean(),
   rule: ImpactRule.nullable(),
   impact: Impact.nullable(),
   checks: z.array(CheckRun),
@@ -294,6 +300,11 @@ export const MergePreview = z.object({
   writer: WriterPlan.nullable(),
   interactions: Interactions.nullable(),
   blockers: z.array(z.string()),
+  /**
+   * the file the merge would write is still being written and checked: the
+   * blockers say so, merging is held, and asking again finds the answer
+   */
+  checkingMergedFile: z.boolean(),
   approvals: z.number().int().min(0),
   required: z.number().int().min(0),
   rule: ImpactRule.nullable(),
@@ -395,6 +406,9 @@ export const downloadRedline = endpoint({
  * people and may call webhooks. Past it, 429 with Retry-After.
  */
 export const COMMENTS_PER_PERSON = { max: 60, minutes: 10 };
+
+/** Reviews one person may give in a while, for the same reason: each is on the timeline and notifies. */
+export const REVIEWS_PER_PERSON = { max: 30, minutes: 10 };
 
 export const addComment = endpoint({
   method: 'POST',
