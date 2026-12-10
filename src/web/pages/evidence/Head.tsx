@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import type { EvidencePack } from '../../../shared/api/evidence';
 import { absTime } from '../../format';
 import { who, type ChangeRequestFacts } from './parts';
+import { SignatureState } from './SignatureState';
 
 export function Head({ pack, cr }: { pack: EvidencePack; cr: ChangeRequestFacts }): ReactElement {
   return (
@@ -37,6 +38,7 @@ export function Head({ pack, cr }: { pack: EvidencePack; cr: ChangeRequestFacts 
         Generated {absTime(pack.generatedAt)} for {who(pack.generatedBy)} by {pack.generator}. File
         fingerprints are SHA-256 of the exact bytes.
       </div>
+      <SignatureState signature={pack.signature} />
     </div>
   );
 }

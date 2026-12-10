@@ -16,14 +16,14 @@ import { useSession } from '../session';
 import { useToast } from '../toast';
 
 /** Why this person may not create a workspace, or null when they may. */
-function creationRefusal(state: IdentityState): string | null {
+export function creationRefusal(state: IdentityState): string | null {
   if (state.status !== 'signed-in' && state.status !== 'demo') return null;
   if (state.instance.workspaceCreation === 'anyone') return null;
   if (state.status === 'signed-in' && state.me.role === 'admin') return null;
   return 'Only administrators can create workspaces here.';
 }
 
-function NewWorkspaceModal({ onClose }: { onClose: () => void }): ReactElement {
+export function NewWorkspaceModal({ onClose }: { onClose: () => void }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
   const { refreshBoot } = useSession();

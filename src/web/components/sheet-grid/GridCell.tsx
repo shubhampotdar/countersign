@@ -70,6 +70,7 @@ export const GridCell = memo(function GridCell({
     selected ? 'sel' : '',
     !useOld && inRange(layers.runRange, r, c) ? 'in-run' : '',
     ownFill ? 'own-fill' : '',
+    cell?.stale ? 'stale' : '',
   ].join(' ');
   return (
     <td
@@ -85,6 +86,7 @@ export const GridCell = memo(function GridCell({
       onClick={() => onSelect?.(at, 'pointer')}
     >
       {editedText ?? cell?.text ?? ''}
+      {cell?.stale ? <span className="sr-only"> (not recalculated)</span> : null}
       {hasMark ? (
         <span className="cmark">
           <span className="sr-only"> (has comments)</span>

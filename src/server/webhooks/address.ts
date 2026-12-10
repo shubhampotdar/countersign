@@ -30,7 +30,6 @@ for (const [address, prefix] of [
 for (const [address, prefix] of [
   ['::', 128], // unspecified
   ['::1', 128], // loopback
-  ['::ffff:0:0', 96], // IPv4-mapped: judged as IPv4 below
   ['64:ff9b::', 96], // NAT64
   ['100::', 64], // discard
   ['2001:db8::', 32], // documentation
@@ -42,11 +41,19 @@ for (const [address, prefix] of [
 
 /** Whether `address` (an IP address) is one a webhook may not reach. */
 export function isPrivateAddress(address: string): boolean {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  if (mapped) return blocked.check(mapped[1], 'ipv4');
   const family = isIP(address);
   if (family === 0) return true;
-  return blocked.check(address, family === 4 ? 'ipv4' : 'ipv6');
+  if (family === 4) return blocked.check(address, 'ipv4');
+  // an IPv4-mapped address, however written, is judged as the IPv4 address it is. (A BlockList
+  // already checks IPv4 against IPv6 rules in mapped form, so ::ffff:0:0/96 must not be a rule:
+  // it would refuse every IPv4 address.)
+  const canonical = new URL(`http://[${address}]`).hostname.slice(1, -1);
+  const mapped = /^::ffff:([\da-f]{1,4}):([\da-f]{1,4})$/.exec(canonical);
+  if (mapped) {
+    const [high, low] = [mapped[1], mapped[2]].map((h) => Number.parseInt(h, 16));
+    return blocked.check(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`, 'ipv4');
+  }
+  return blocked.check(address, 'ipv6');
 }
 
 /** Why a target was refused, in words for the owner and the delivery log. */

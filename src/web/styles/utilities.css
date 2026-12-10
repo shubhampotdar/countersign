@@ -106,3 +106,9 @@ fieldset.plain > legend {
   margin: 0;
   min-width: 0;
 }
+
+/* the good end of a state given in words (a verified stamp or signature) */
+.ok-text {
+  color: var(--ok);
+  font-weight: 600;
+}

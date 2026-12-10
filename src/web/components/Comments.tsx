@@ -13,7 +13,9 @@ import { useRest } from '../api/useRest';
 import { MoreButton } from './MoreButton';
 import { call } from '../api/call';
 import { errorMessage } from '../api/client';
-import { useSession } from '../session';
+import { nameOf, usePeople } from '../people';
+import { MentionBox } from './mentions/MentionBox';
+import { MentionText } from './mentions/MentionText';
 import { useToast } from '../toast';
 import { Avatar, Time } from './ui';
 
@@ -66,13 +68,12 @@ function ReplyBox({
   return (
     <div className="reply" style={{ flexDirection: 'column', gap: 8 }}>
       {multiline ? (
-        <textarea
-          className="textarea"
-          style={{ minHeight: 56 }}
+        <MentionBox
+          minHeight={56}
           placeholder="Reply…"
-          aria-label="Reply"
+          label="Reply"
           value={reply}
-          onChange={(e) => setReply(e.target.value)}
+          onChange={setReply}
         />
       ) : (
         <input
@@ -115,19 +116,19 @@ export function ThreadCard({
   onJump?: () => void;
   canWrite?: boolean;
 }): ReactElement {
-  const { users } = useSession();
+  const personOf = usePeople();
   const replies = useRest(
     listReplies,
     { params: { id: thread.id } },
     { items: thread.replies, nextCursor: thread.repliesNextCursor },
   );
   const label = anchorLabel(thread.anchor);
-  const author = users[thread.authorId];
+  const author = personOf(thread.authorId);
   return (
     <div className={`comment-card ${thread.resolved ? 'resolved' : ''}`} data-testid="thread">
       <div className="ch">
         <Avatar user={author} size="sm" />
-        <b>{author?.name ?? thread.authorId}</b>
+        <b>{nameOf(author)}</b>
         <span className="muted">
           <Time iso={thread.createdAt} />
         </span>
@@ -154,18 +155,22 @@ export function ThreadCard({
           </span>
         ) : null}
       </div>
-      <div className="cb">{thread.body}</div>
+      <div className="cb">
+        <MentionText text={thread.body} />
+      </div>
       {(replies.items ?? thread.replies).map((r) => (
         <div key={r.id} className="reply">
-          <Avatar user={users[r.authorId]} size="sm" />
+          <Avatar user={personOf(r.authorId)} size="sm" />
           <div className="grow">
             <div className="small">
-              <b>{users[r.authorId]?.name}</b>{' '}
+              <b>{nameOf(personOf(r.authorId))}</b>{' '}
               <span className="muted">
                 <Time iso={r.createdAt} />
               </span>
             </div>
-            <div className="body">{r.body}</div>
+            <div className="body">
+              <MentionText text={r.body} />
+            </div>
           </div>
         </div>
       ))}
@@ -210,13 +215,12 @@ export function NewComment({
   };
   return (
     <div className="col" style={{ gap: 8 }}>
-      <textarea
-        className="textarea"
+      <MentionBox
         placeholder={placeholder}
-        aria-label="Comment"
+        label="Comment"
         value={body}
-        onChange={(e) => setBody(e.target.value)}
-        data-testid="new-comment"
+        onChange={setBody}
+        testId="new-comment"
       />
       <div className="row">
         <span className="grow" />

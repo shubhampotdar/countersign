@@ -236,6 +236,13 @@ a test walks to prove each route is called.
 unexpected error is logged with its type and stack and answered with a generic message and the
 request id, so a person can quote the id and the operator find the line.
 
+**The OpenAPI document** is generated from the contract
+([`api/openapi.ts`](../src/server/api/openapi.ts)): every endpoint, its parameters and its
+schemas as JSON Schema, with long shapes used more than once written once under `components`. It is
+served at `/api/openapi.json` and kept in [`docs/api/openapi.json`](api/openapi.json) by
+`npm run openapi`; a test fails when that copy is stale, and another that the document describes
+every route the server mounts.
+
 **The log** is one JSON object per line on standard output: one line per request with its id, who
 made it, the route's pattern (never the URL), the status and the time taken.
 [Configuration](configuration.md#the-log) lists the fields.
@@ -432,6 +439,33 @@ file too costly to recalculate (D14) reports that it did not run (`not-run`), wi
 summary. Where a workspace requires checks to pass, a check that failed or did not run blocks the
 merge, and the blocker gives its reason; an owner who accepts a file that cannot be checked turns
 the requirement off for the workspace. Lists count both (`checks.failed`, `checks.notRun`).
+
+Other systems report checks too (D20): `POST /change-requests/:id/checks`, with an API token of an
+editor or owner, names a check and its result for the head version; a later report of the same name
+replaces it, and one for an older version is kept but no longer counts. **At merge time** the
+merged file is read back from the bytes written and compared with Main: "Nothing is lost in
+writing" runs on that pair. Its result, what the writer could not keep (`lost`) and the formulas
+written with their old values (`notRecalculated`) are kept in the merge record and the evidence
+pack, and where checks are required a failure blocks the merge.
+
+## Working together
+
+The workflow writes an event for everything that happens; two listeners turn events into work in
+the same transaction ([`background.ts`](../src/server/background.ts) starts them):
+
+- **Notifications** ([`notify/notifications.ts`](../src/server/notify/notifications.ts)): one row
+  per person per event (asked to review, a review, a comment, a reply, a mention, a merge, a close,
+  a check that failed or did not run), and an email queued in the outbox for those who want one.
+  A sender sends the outbox in the background, retrying failures.
+- **Webhooks** ([`webhooks/`](../src/server/webhooks)): one delivery per active webhook that wants
+  the event, its payload fixed when it is queued. A sender polls for due deliveries, claims each
+  for one try, posts it signed, and records the answer; a ping or a redelivery wakes it at once.
+
+Review rules (D21) live with the file and the workspace: a file's default reviewers are asked on
+every change request opened on it, and lose that place when they leave or become viewers. Lists of
+change requests are filtered by status, title words, author, reviewer and file, in one workspace or
+across all of yours. Each background part stops after requests have drained and before the database
+closes.
 
 ## The web app
 

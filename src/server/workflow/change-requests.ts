@@ -12,6 +12,7 @@ import type { ReviewState } from '../db/tables/reviews';
 import { runChecks } from './checks';
 import type { WorkflowCore } from './core';
 import { mustReview } from './files';
+import { WORKSPACE_ACTIONS } from '../auth/policy';
 
 /** Shown in the activity feed for a new comment. */
 const COMMENT_EXCERPT_LENGTH = 140;
@@ -42,8 +43,12 @@ export async function openChangeRequest(
   if (!title.trim()) throw new HttpError('invalid_request', 'Give the change request a title.');
   const file = records.file(draft.fileId);
   const number = db.changeRequests.nextNumber(file.workspaceId);
-  const invited = [...new Set(reviewers)].filter((r) => r !== actor);
-  for (const reviewer of invited) mustReview(core, file.workspaceId, reviewer, 'reviewers');
+  for (const reviewer of reviewers) mustReview(core, file.workspaceId, reviewer, 'reviewers');
+  // the file's default reviewers are asked too (D21), those who may still review
+  const defaults = db.defaultReviewers
+    .of(file.id)
+    .filter((id) => mayReview(core, file.workspaceId, id));
+  const invited = [...new Set([...reviewers, ...defaults])].filter((r) => r !== actor);
   const crId = db.tx(() => {
     const id = db.changeRequests.insert({
       number,
@@ -67,6 +72,39 @@ export async function openChangeRequest(
   return records.cr(crId);
 }
 
+/** Whether a person may be asked to review in a workspace. */
+function mayReview(core: WorkflowCore, workspaceId: number, userId: string): boolean {
+  const role = core.db.members.roleOf(workspaceId, userId);
+  return role !== null && WORKSPACE_ACTIONS.review.includes(role);
+}
+
+/**
+ * Choose who is asked to review every change request opened on a file from
+ * now on (D21). Each must be a member who may review.
+ */
+export function setDefaultReviewers(
+  core: WorkflowCore,
+  fileId: number,
+  reviewers: readonly string[],
+  actor: string,
+): string[] {
+  const { db, records } = core;
+  const file = records.file(fileId);
+  for (const [i, reviewer] of reviewers.entries())
+    mustReview(core, file.workspaceId, reviewer, `reviewers.${i}`);
+  db.tx(() => {
+    stillAllowed();
+    db.defaultReviewers.set(fileId, reviewers);
+    records.event(
+      'file.default_reviewers',
+      actor,
+      { workspace: file.workspaceId, file: fileId },
+      { reviewers: [...new Set(reviewers)] },
+    );
+  });
+  return db.defaultReviewers.of(fileId);
+}
+
 /** Replace the requested reviewers. The author cannot review their own request. */
 export function setReviewers(
   core: WorkflowCore,
@@ -77,15 +115,19 @@ export function setReviewers(
   const { db, records } = core;
   const cr = records.cr(crId);
   for (const reviewer of reviewers) mustReview(core, cr.workspaceId, reviewer, 'reviewers');
-  db.reviewers.clear(crId);
-  for (const reviewer of new Set(reviewers))
-    if (reviewer !== cr.authorId) db.reviewers.add(crId, reviewer);
-  records.event(
-    'cr.reviewers',
-    actor,
-    { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
-    { reviewers },
-  );
+  const before = new Set(db.reviewers.of(crId));
+  const after = [...new Set(reviewers)].filter((r) => r !== cr.authorId);
+  db.tx(() => {
+    db.reviewers.clear(crId);
+    for (const reviewer of after) db.reviewers.add(crId, reviewer);
+    records.event(
+      'cr.reviewers',
+      actor,
+      { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
+      // `users`: those newly asked, who alone are told
+      { reviewers: after, users: after.filter((r) => !before.has(r)) },
+    );
+  });
 }
 
 /** Approve or request changes. The review is bound to the exact bytes of the head version. */

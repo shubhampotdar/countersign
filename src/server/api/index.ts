@@ -17,6 +17,10 @@ import { addressKey } from '../auth/rate-limit';
 import type { Gate } from '../auth/gate';
 import { demoRoutes } from '../demo/routes';
 import { adminRoutes } from './admin';
+import { idleWebhooks, type WebhookControl } from '../background';
+import { checkRoutes } from './checks';
+import { notificationRoutes } from './notifications';
+import { webhookRoutes } from './webhooks';
 import { engineRefusal, HttpError } from '../errors';
 import { errorFields, type Logger } from '../log';
 import type { Workflow } from '../workflow';
@@ -37,6 +41,8 @@ const MEGABYTE = 1024 * 1024;
 
 export interface ApiOptions {
   wf: Workflow;
+  /** the webhook sender; idle by default */
+  webhooks?: WebhookControl;
   identity: IdentityCore;
   gate: Gate;
   log: Logger;
@@ -54,7 +60,7 @@ export interface ApiOptions {
 export function apiRoutes(
   options: Pick<
     ApiOptions,
-    'wf' | 'identity' | 'log' | 'examplesDir' | 'maxUploadBytes' | 'version'
+    'wf' | 'identity' | 'log' | 'examplesDir' | 'maxUploadBytes' | 'version' | 'webhooks'
   >,
 ): Route[] {
   const { wf, identity, log } = options;
@@ -70,9 +76,12 @@ export function apiRoutes(
     ...draftRoutes(wf),
     ...versionRoutes(wf),
     ...changeRequestRoutes(wf, log),
+    ...notificationRoutes(wf, identity),
+    ...checkRoutes(wf),
+    // the demo has no webhooks: nothing it does should reach another system
     ...(identity.settings.demo
       ? demoRoutes(wf, identity, options.examplesDir)
-      : adminRoutes(identity)),
+      : [...adminRoutes(identity), ...webhookRoutes(wf, options.webhooks ?? idleWebhooks())]),
   ];
 }
 

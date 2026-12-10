@@ -110,3 +110,105 @@
   background: var(--surface-2);
   font-weight: 600;
 }
+
+/* the first steps on an empty home page */
+.first-run-steps {
+  margin: 14px 0 16px;
+  padding-left: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.first-run-steps li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+/* the About page */
+.about-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.about-facts dt {
+  font-weight: 600;
+}
+.about-facts dd {
+  margin: 0;
+}
+.about-key {
+  word-break: break-all;
+  white-space: pre-wrap;
+  margin: 4px 0 0;
+}
+
+/* the keyboard shortcut sheet */
+.shortcut-group h3 {
+  margin: 12px 0 6px;
+  font-size: 13px;
+}
+.shortcut-group dl {
+  margin: 0;
+}
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 12px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+.shortcut-row dt {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.shortcut-row dd {
+  margin: 0;
+}
+kbd {
+  font: 12px var(--mono, monospace);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+  background: var(--surface-2);
+}
+
+/* the bell in the top bar, with the unread count */
+.bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: #fff;
+  padding: 6px;
+  border-radius: 6px;
+}
+.bell:hover,
+.bell:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+}
+.bell-count {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #d1242f;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* an unread notification */
+.notification.unread {
+  background: var(--surface-2);
+}
+.notification.unread a {
+  font-weight: 600;
+}

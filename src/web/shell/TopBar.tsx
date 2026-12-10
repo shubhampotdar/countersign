@@ -1,10 +1,11 @@
 /** The top bar: the app's name, the breadcrumb trail of the current page, and who is acting. */
 import { lazy, Suspense, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 import { APP_NAME } from '../../shared/glossary';
 import { useCrumbTrail } from '../crumbs';
 import { useIdentity } from '../identity/IdentityProvider';
+import { NotificationBell } from './NotificationBell';
 import { PersonMenu } from './PersonMenu';
 
 // loaded only when the server runs the demo (D9)
@@ -49,14 +50,40 @@ function Breadcrumbs(): ReactElement {
   );
 }
 
+/** The way to finding change requests across your workspaces. */
+function FindLink(): ReactElement {
+  return (
+    <Link
+      to="/search"
+      className="bell"
+      aria-label="Find change requests"
+      title="Find change requests"
+    >
+      <Search size={18} aria-hidden />
+    </Link>
+  );
+}
+
 function WhoIsActing(): ReactElement | null {
   const { state } = useIdentity();
-  if (state.status === 'signed-in') return <PersonMenu me={state.me} />;
+  if (state.status === 'signed-in') {
+    return (
+      <>
+        <FindLink />
+        <NotificationBell />
+        <PersonMenu me={state.me} />
+      </>
+    );
+  }
   if (state.status !== 'demo') return null;
   return (
-    <Suspense fallback={null}>
-      <DemoCorner />
-    </Suspense>
+    <>
+      <FindLink />
+      <NotificationBell />
+      <Suspense fallback={null}>
+        <DemoCorner />
+      </Suspense>
+    </>
   );
 }
 

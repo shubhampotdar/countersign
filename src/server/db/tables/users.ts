@@ -26,6 +26,8 @@ export interface AccountRow extends UserRow {
 }
 
 const PROFILE = 'id, name, title, team, initials, color';
+/** Ids looked up in one query, well under SQLite's limit on parameters. */
+const ID_BATCH = 500;
 const ACCOUNT = `${PROFILE}, email, role, created_at`;
 
 export class Users {
@@ -50,6 +52,60 @@ export class Users {
        ORDER BY rowid`,
       userId,
       userId,
+    );
+  }
+
+  /**
+   * A page of the people who share a workspace with `userId` (and them), by
+   * name: `limit` from `offset`, those whose name contains every word of `q`.
+   */
+  colleaguesPage(
+    userId: string,
+    words: readonly string[],
+    offset: number,
+    limit: number,
+  ): UserRow[] {
+    const named = words.map(() => "AND name LIKE ? ESCAPE '\\'").join(' ');
+    return this.sql.all<UserRow>(
+      `SELECT ${PROFILE} FROM users WHERE (id = ? OR id IN (
+         SELECT theirs.user_id FROM workspace_members mine
+         JOIN workspace_members theirs ON theirs.workspace_id = mine.workspace_id
+         WHERE mine.user_id = ?)) ${named}
+       ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?`,
+      userId,
+      userId,
+      ...words.map((w) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`),
+      limit,
+      offset,
+    );
+  }
+
+  /**
+   * Those of `ids` who are, or once acted as, someone in a workspace: the
+   * people a page of it may name.
+   */
+  ofWorkspaceAmong(workspaceId: number, ids: readonly string[]): UserRow[] {
+    const found: UserRow[] = [];
+    for (let i = 0; i < ids.length; i += ID_BATCH) {
+      const batch = ids.slice(i, i + ID_BATCH);
+      found.push(
+        ...this.sql.all<UserRow>(
+          `SELECT ${PROFILE} FROM users u WHERE u.id IN (${batch.map(() => '?').join(',')})
+           AND (EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = ? AND m.user_id = u.id)
+             OR EXISTS (SELECT 1 FROM events e WHERE e.workspace_id = ? AND e.actor_id = u.id))`,
+          ...batch,
+          workspaceId,
+          workspaceId,
+        ),
+      );
+    }
+    return found;
+  }
+
+  /** The demo's sample people, in the order they were made. */
+  samples(): UserRow[] {
+    return this.sql.all<UserRow>(
+      `SELECT ${PROFILE} FROM users WHERE sample = 1 AND password_hash IS NULL ORDER BY rowid`,
     );
   }
 

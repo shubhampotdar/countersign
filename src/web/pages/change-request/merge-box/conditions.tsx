@@ -1,11 +1,11 @@
 /** The conditions listed in the merge box: reviews, checks, the impact rule, and Main moving on. */
 import type { ReactElement, ReactNode } from 'react';
-import { AlertTriangle, Check, XCircle } from 'lucide-react';
+import { AlertTriangle, Check, Clock, XCircle } from 'lucide-react';
 import type { ChangeRequestPageData, ImpactRule } from '../../../../shared/api/change-requests';
 import { T } from '../../../../shared/glossary';
 import { Person } from '../../../components/ui';
 import { approvalCount, plural } from '../../../format';
-import { tallyChecks } from '../check-status';
+import { statusWords, tallyChecks } from '../check-status';
 
 /** One condition of the merge box: a coloured icon, a headline and a line of detail. */
 export function Condition({
@@ -93,6 +93,41 @@ export function ChecksCondition({ data }: { data: ChangeRequestPageData }): Reac
       icon={checksOk ? <Check size={16} /> : <XCircle size={16} />}
       title={<b>{title}</b>}
       detail={detail}
+    />
+  );
+}
+
+/**
+ * Checks the workspace requires by name that have not passed on the version under review: they
+ * keep the merge waiting, whether they failed, are still running or were never reported.
+ */
+export function ExpectedChecksCondition({
+  data,
+}: {
+  data: ChangeRequestPageData;
+}): ReactElement | null {
+  const { expectedChecks } = data;
+  if (expectedChecks.length === 0) return null;
+  const stateOf = (name: string): string => {
+    const run = data.checks.find((check) => check.name === name);
+    return run ? statusWords(run.status) : 'not reported yet on this version';
+  };
+  return (
+    <Condition
+      testId="expected-checks"
+      tone="warn"
+      icon={<Clock size={16} />}
+      title={<b>Waiting for {plural(expectedChecks.length, 'required check')}</b>}
+      detail={
+        <>
+          {expectedChecks.map((name) => (
+            <div key={name}>
+              {name}: {stateOf(name)}
+            </div>
+          ))}
+          The workspace requires these to pass on the version under review.
+        </>
+      }
     />
   );
 }

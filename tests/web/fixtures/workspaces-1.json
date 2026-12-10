@@ -1143,21 +1143,13 @@
     }
   ],
   "users": {
-    "priya": {
-      "id": "priya",
-      "name": "Priya Raman",
-      "title": "Analyst",
-      "team": "Acquisitions",
-      "initials": "PR",
-      "color": "#2563eb"
-    },
-    "marcus": {
-      "id": "marcus",
-      "name": "Marcus Chen",
-      "title": "Associate",
-      "team": "Acquisitions",
-      "initials": "MC",
-      "color": "#0d9488"
+    "david": {
+      "id": "david",
+      "name": "David Okafor",
+      "title": "General Counsel",
+      "team": "Legal",
+      "initials": "DO",
+      "color": "#c2410c"
     },
     "elena": {
       "id": "elena",
@@ -1167,13 +1159,21 @@
       "initials": "EV",
       "color": "#9333ea"
     },
-    "david": {
-      "id": "david",
-      "name": "David Okafor",
-      "title": "General Counsel",
-      "team": "Legal",
-      "initials": "DO",
-      "color": "#c2410c"
+    "marcus": {
+      "id": "marcus",
+      "name": "Marcus Chen",
+      "title": "Associate",
+      "team": "Acquisitions",
+      "initials": "MC",
+      "color": "#0d9488"
+    },
+    "priya": {
+      "id": "priya",
+      "name": "Priya Raman",
+      "title": "Analyst",
+      "team": "Acquisitions",
+      "initials": "PR",
+      "color": "#2563eb"
     },
     "sarah": {
       "id": "sarah",

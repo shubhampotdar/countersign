@@ -1,5 +1,6 @@
 /** The checks run on the latest draft version, each with its findings linked to the place in the changes. */
 import { useState, type ReactElement } from 'react';
+import { ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
   CheckCircle2,
@@ -21,6 +22,7 @@ import type { CheckFinding } from '../../../shared/api/engine';
 import { T } from '../../../shared/glossary';
 import { errorMessage } from '../../api/client';
 import { plural } from '../../format';
+import { nameOf, usePeople } from '../../people';
 import { useToast } from '../../toast';
 import { statusWords, tallyChecks, verdictOf } from './check-status';
 
@@ -70,6 +72,12 @@ function Findings({ crId, findings }: { crId: number; findings: CheckFinding[] }
   );
 }
 
+/** Who reported a check through the API: the person or service account whose token it used. */
+function ReportedBy({ id }: { id: string | null }): ReactElement {
+  const personOf = usePeople();
+  return <span>Reported by {id ? nameOf(personOf(id)) : 'another system'}</span>;
+}
+
 function CheckRow({ crId, check }: { crId: number; check: CheckRun }): ReactElement {
   const [open, setOpen] = useState(false);
   const findings = check.details;
@@ -85,6 +93,18 @@ function CheckRow({ crId, check }: { crId: number; check: CheckRun }): ReactElem
           ) : null}
           <span className="muted small">{check.summary}</span>
         </div>
+        {check.source === 'reported' ? (
+          <div className="tiny muted row" style={{ gap: 8 }}>
+            {/* reported through the API by another system, on someone's token */}
+            <ReportedBy id={check.reportedBy} />
+            {check.detailsUrl ? (
+              <a href={check.detailsUrl} target="_blank" rel="noopener noreferrer">
+                Details <ExternalLink size={11} aria-hidden />
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            ) : null}
+          </div>
+        ) : null}
         {findings.length > 0 ? (
           <>
             <button

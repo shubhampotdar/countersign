@@ -143,15 +143,15 @@ export class WebhookDeliveries {
     );
   }
 
-  /** Take a due delivery for one try, so two senders never send it twice. */
-  claim(id: number, until: string): boolean {
+  /** Take a delivery due at `now` for one try, so two senders never send it twice. */
+  claim(id: number, now: string, until: string): boolean {
     return (
       this.sql.run(
         `UPDATE webhook_deliveries SET next_attempt_at = ?
          WHERE id = ? AND status = 'pending' AND next_attempt_at <= ?`,
         until,
         id,
-        timestamp(),
+        now,
       ).changes === 1
     );
   }

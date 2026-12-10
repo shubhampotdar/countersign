@@ -12,14 +12,14 @@ import {
   lookUpInvitation,
   revokeInvitation,
 } from '../auth/invitations';
-import { pageOf } from './paging';
+import { offsetPage } from './paging';
 import { OK, type Route, route } from './route';
 import { invitationAt, inWorkspace, PUBLIC, workspaceAt } from './access';
 
 export function invitationRoutes(core: IdentityCore): Route[] {
   return [
     route(api.listInvitations, inWorkspace('administer', workspaceAt()), (ctx) =>
-      pageOf(listInvitations(core, ctx.params.id), ctx.query),
+      offsetPage(ctx.query, (offset, limit) => listInvitations(core, ctx.params.id, offset, limit)),
     ),
 
     route(api.createInvitation, inWorkspace('administer', workspaceAt()), (ctx) => {

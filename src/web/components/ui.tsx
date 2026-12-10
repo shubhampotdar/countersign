@@ -4,9 +4,9 @@ import { CircleDot, CircleSlash, FileSpreadsheet, FileText, GitMerge } from 'luc
 import type { FileKind } from '../../engine/browser';
 import type { RequestStatus, User } from '../../shared/api/records';
 import { absTime, relTime } from '../format';
-import { useSession } from '../session';
+import { nameOf, usePeople } from '../people';
 
-/** Shown for someone the demo does not know (a deleted or unseeded user). */
+/** Shown for someone no record on screen names (a removed account, say). */
 const UNKNOWN_AVATAR_COLOR = '#9aa3b2';
 
 export function Avatar({ user, size }: { user?: User | null; size?: 'sm' | 'lg' }): ReactElement {
@@ -36,12 +36,11 @@ export function Person({
   id: string;
   withAvatar?: boolean;
 }): ReactElement {
-  const { users } = useSession();
-  const user = users[id];
+  const user = usePeople()(id);
   return (
     <span className="row" style={{ gap: 6, display: 'inline-flex' }}>
       {withAvatar ? <Avatar user={user} size="sm" /> : null}
-      <b>{user?.name ?? id}</b>
+      <b>{nameOf(user)}</b>
     </span>
   );
 }

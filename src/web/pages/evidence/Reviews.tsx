@@ -5,6 +5,7 @@ import { resolutionText } from '../../components/timeline/resolutions';
 import { statusWords, verdictOf } from '../change-request/check-status';
 import { absTime } from '../../format';
 import { Sha, who, type ChangeRequestFacts } from './parts';
+import { conflictTitle } from '../merge/conflict-kinds';
 
 function rulesText(rules: EvidencePack['rules']): string {
   const checks = rules.checksMustPass ? 'must pass' : 'are advisory';
@@ -148,10 +149,16 @@ export function Conflicts({
         {conflicts.map((conflict) => (
           <tr key={`${conflict.location}|${conflict.problem}`}>
             <td>
-              {conflict.location}
-              {conflict.label ? <div className="tiny muted">{conflict.label}</div> : null}
+              {/* an item's location is its key, which is for the engine; its label names it */}
+              {conflict.kind === 'item' ? (conflict.label ?? '') : conflict.location}
+              {conflict.label && conflict.kind !== 'item' ? (
+                <div className="tiny muted">{conflict.label}</div>
+              ) : null}
             </td>
-            <td>{conflict.problem}</td>
+            <td>
+              <b>{conflictTitle(conflict.kind)}</b>
+              <div>{conflict.problem}</div>
+            </td>
             <td>{conflict.startingPoint}</td>
             <td>{conflict.main}</td>
             <td>{conflict.draft}</td>

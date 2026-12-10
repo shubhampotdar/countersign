@@ -26,13 +26,16 @@ export class Members {
     return this.get(workspaceId, userId)?.role ?? null;
   }
 
-  /** Owners, editors, reviewers, viewers; each by name. */
-  inWorkspace(workspaceId: number): MemberRow[] {
+  /** Owners, editors, reviewers, viewers; each by name. All of them, or `limit` from `offset`. */
+  inWorkspace(workspaceId: number, offset = 0, limit = -1): MemberRow[] {
     return this.sql.all<MemberRow>(
       `SELECT m.* FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ?
        ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'editor' THEN 1 WHEN 'reviewer' THEN 2 ELSE 3 END,
-                u.name COLLATE NOCASE, u.id`,
+                u.name COLLATE NOCASE, u.id
+       LIMIT ? OFFSET ?`,
       workspaceId,
+      limit,
+      offset,
     );
   }
 

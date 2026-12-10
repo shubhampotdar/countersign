@@ -50,6 +50,11 @@ export const AuditAction = z.enum([
   'version-locked',
   'instance-settings-changed',
   'audit-exported',
+  'webhook-created',
+  /** its address, events, description or whether it is active */
+  'webhook-changed',
+  'webhook-deleted',
+  'webhook-secret-replaced',
 ]);
 export type AuditAction = z.infer<typeof AuditAction>;
 
@@ -61,6 +66,7 @@ export const AuditTargetType = z.enum([
   'change-request',
   'version',
   'instance',
+  'webhook',
 ]);
 export type AuditTargetType = z.infer<typeof AuditTargetType>;
 

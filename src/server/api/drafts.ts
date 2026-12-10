@@ -7,7 +7,7 @@ import type { Impact } from '../../shared/api/records';
 import type { Workflow } from '../workflow';
 import { OK, type Route, route } from './route';
 import { EMBEDDED_PAGE_SIZE, FIRST_DESCENDING, keyFrom } from './pages';
-import { draftVersionsOf, usersById, versionView } from './views';
+import { draftVersionsOf, withUsers, versionView } from './views';
 import { accessTo, draftAt, inWorkspace } from './access';
 
 export function draftRoutes(wf: Workflow): Route[] {
@@ -34,7 +34,7 @@ export function draftRoutes(wf: Workflow): Route[] {
           note: null,
         };
       }
-      return {
+      return withUsers(wf, file.workspaceId, {
         access: accessTo(who(), found[0]),
         impact,
         draft,
@@ -50,8 +50,7 @@ export function draftRoutes(wf: Workflow): Route[] {
         counts,
         mainMoved: main.id !== draft.baseVersionId,
         mainVersion: versionView(main),
-        users: usersById(wf),
-      };
+      });
     }),
 
     route(

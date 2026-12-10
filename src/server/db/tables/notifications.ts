@@ -82,7 +82,7 @@ export class Notifications {
 
   markAllRead(userId: string): number {
     return this.sql.run(
-      'UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL',
+      `UPDATE notifications AS n SET read_at = ? WHERE n.user_id = ? AND n.read_at IS NULL AND ${STILL_MEMBER}`,
       timestamp(),
       userId,
     ).changes;

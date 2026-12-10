@@ -112,6 +112,7 @@ export function createApp(options: AppOptions): express.Express {
     noStore,
     apiRouter({
       wf: services.wf,
+      webhooks: services.webhooks,
       identity,
       gate,
       version: SERVER_VERSION,

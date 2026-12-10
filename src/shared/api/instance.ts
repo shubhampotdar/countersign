@@ -35,3 +35,19 @@ export const getInstance = endpoint({
   access: 'public',
   response: InstanceInfo,
 });
+
+/** An OpenAPI 3.1 document: its parts are described by the OpenAPI specification. */
+export const OpenApiDocument = z.looseObject({
+  openapi: z.literal('3.1.0'),
+  info: z.looseObject({ title: z.string(), version: z.string() }),
+  paths: z.record(z.string(), z.record(z.string(), z.unknown())),
+});
+export type OpenApiDocument = z.infer<typeof OpenApiDocument>;
+
+export const getOpenApi = endpoint({
+  method: 'GET',
+  path: '/openapi.json',
+  summary: 'This API described as an OpenAPI 3.1 document, generated from its contract',
+  access: 'public',
+  response: OpenApiDocument,
+});

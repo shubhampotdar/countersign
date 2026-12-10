@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { colLetters, columnNumber } from '../../src/web/components/sheet-grid/addresses';
 import { focusFromParams } from '../../src/web/pages/change-request/ChangesTab';
 import { changeCount } from '../../src/web/pages/change-request/counts';
+import { kindChips } from '../../src/shared/kinds';
 import { shiftedRow } from '../../src/web/pages/editor/sheet-edits';
 
 describe('links to a cell on the Changes tab', () => {
@@ -42,6 +43,20 @@ describe('links to a cell on the Changes tab', () => {
 });
 
 describe('changeCount', () => {
+  it('takes the server’s count of every change, items included, when it gives one', () => {
+    const counts = {
+      modified: 1,
+      inserted: 0,
+      deleted: 0,
+      moved: 0,
+      wordsAdded: 3,
+      wordsRemoved: 1,
+      items: 2,
+      changes: 3,
+    };
+    expect(changeCount(counts)).toBe(3);
+  });
+
   it('counts what someone changed in a workbook, leaving out recalculated cells', () => {
     const counts = {
       input: 2,
@@ -72,6 +87,13 @@ describe('changeCount', () => {
       wordsRemoved: 12,
     };
     expect(changeCount(counts)).toBe(7);
+  });
+});
+
+describe('kindChips', () => {
+  it('counts the other items changed (names, notes, headers) as a kind of their own', () => {
+    const chips = kindChips('docx', { modified: 1, items: 2 });
+    expect(chips.map((chip) => chip.text)).toEqual(['1 paragraph edited', '2 other items changed']);
   });
 });
 

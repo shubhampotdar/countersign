@@ -9,6 +9,20 @@ import { DEMO_INSTANCE, PRIYA } from './instances';
 import bootstrap from './fixtures/bootstrap.json';
 import evidence from './fixtures/change-requests-20-evidence.json';
 
+function openEvidence(instance: typeof DEMO_INSTANCE, pack: unknown = evidence): void {
+  fakeApi({
+    '/instance': instance,
+    '/me': PRIYA,
+    '/bootstrap': bootstrap,
+    '/change-requests/20/evidence': pack,
+  });
+  render(
+    <MemoryRouter initialEntries={['/cr/20/evidence']}>
+      <App />
+    </MemoryRouter>,
+  );
+}
+
 describe('the evidence page', () => {
   it('links its breadcrumb to the workspace the change request is in', async () => {
     // request 20 is in the second workspace, Bayview
@@ -26,5 +40,74 @@ describe('the evidence page', () => {
     const trail = within(await screen.findByRole('navigation', { name: 'Breadcrumb' }));
     const workspace = await trail.findByRole('link', { name: 'Bayview Medical Portfolio' });
     expect(workspace.getAttribute('href')).toBe('/w/2');
+  });
+
+  it('says it was signed by this installation, naming the key', async () => {
+    openEvidence({
+      ...DEMO_INSTANCE,
+      evidenceKey: { keyId: evidence.signature.keyId, publicKey: evidence.signature.publicKey },
+    });
+    const signed = await screen.findByTestId('evidence-signature');
+    expect(signed.textContent).toContain('Signed by this installation');
+    expect(signed.textContent).toContain(evidence.signature.keyId.slice(0, 15));
+    expect(signed.textContent).toContain('countersign verify-evidence');
+  });
+
+  it('warns when the key that signed it is not this installation’s', async () => {
+    openEvidence({ ...DEMO_INSTANCE, evidenceKey: { keyId: 'sha256:other', publicKey: 'x' } });
+    const signed = await screen.findByTestId('evidence-signature');
+    expect(signed.textContent).toContain('not this installation’s key');
+  });
+
+  it('lists item changes, the notices and the cells not recalculated under what changed', async () => {
+    const NOTICE = 'Charts are not compared.';
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        items: [
+          {
+            kind: 'definedName',
+            label: 'TaxRate',
+            change: 'changed',
+            before: '=Inputs!$B$4',
+            after: '=Inputs!$B$5',
+            sheet: null,
+          },
+        ],
+        notices: [NOTICE],
+        notRecalculated: ["'Rent Roll'!C4"],
+      },
+    });
+    const items = await screen.findByTestId('evidence-items');
+    expect(items.textContent).toContain('Defined name');
+    expect(items.textContent).toContain('TaxRate');
+    expect(items.textContent).not.toContain('definedName');
+    expect(screen.getByTestId('evidence-notices').textContent).toContain(NOTICE);
+    expect(screen.getByTestId('evidence-not-recalculated').textContent).toContain("'Rent Roll'!C4");
+  });
+
+  it('names each conflict’s kind, and an item by its label rather than its key', async () => {
+    const decidedBy = { id: 'priya', name: 'Priya Shah', title: 'Analyst' };
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      conflicts: [
+        {
+          kind: 'item',
+          location: 'name::TaxRate',
+          label: 'TaxRate',
+          problem: 'Both sides changed the defined name TaxRate differently.',
+          startingPoint: '0.21',
+          main: '0.25',
+          draft: '0.19',
+          decision: 'main',
+          decidedBy,
+          decidedAt: evidence.generatedAt,
+        },
+      ],
+    });
+    const table = await screen.findByTestId('evidence-conflicts');
+    expect(table.textContent).toContain('Both sides changed this differently');
+    expect(table.textContent).not.toContain('name::TaxRate');
   });
 });

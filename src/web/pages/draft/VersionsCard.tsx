@@ -7,7 +7,7 @@ import { downloadUrl } from '../../api/call';
 import { Empty } from '../../components/states';
 import { Avatar, Time } from '../../components/ui';
 import { fmtBytes } from '../../format';
-import { useSession } from '../../session';
+import { usePeople } from '../../people';
 
 export function VersionsCard({
   versions,
@@ -19,7 +19,7 @@ export function VersionsCard({
   /** the way to older versions, while there are more than those shown */
   more?: ReactNode;
 }): ReactElement {
-  const { users } = useSession();
+  const personOf = usePeople();
   return (
     <div className="card">
       <div className="card-h">
@@ -29,7 +29,7 @@ export function VersionsCard({
         {versions.length === 0 ? <Empty small>None yet</Empty> : null}
         {versions.map((v) => (
           <div key={v.id} className="list-item" style={{ alignItems: 'flex-start' }}>
-            <Avatar user={users[v.authorId]} size="sm" />
+            <Avatar user={personOf(v.authorId)} size="sm" />
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="small">
                 <b>Draft version {v.number}</b>{' '}

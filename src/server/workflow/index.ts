@@ -108,6 +108,7 @@ export class Workflow {
   // change requests, reviews and comments
   readonly openChangeRequest = this.op(changeRequests.openChangeRequest);
   readonly setReviewers = this.op(changeRequests.setReviewers);
+  readonly setDefaultReviewers = this.op(changeRequests.setDefaultReviewers);
   readonly review = this.op(changeRequests.review);
   readonly addComment = this.op(changeRequests.addComment);
   readonly resolveComment = this.op(changeRequests.resolveComment);
@@ -127,6 +128,7 @@ export class Workflow {
   readonly impactRule = this.op(mergeRules.impactRule);
   readonly computeMerge = this.op(mergePlan.computeMerge);
   readonly plannedWriter = this.op(mergePlan.plannedWriter);
+  readonly mergeChecks = this.op(mergePlan.mergeChecks);
   readonly interactions = this.op(mergePlan.interactions);
   readonly merge = this.op(merging.merge);
 

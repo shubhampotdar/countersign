@@ -2,7 +2,7 @@
  * The rules for merging into Main: approvals, checks, stale approvals, who may merge and sign-off
  * by impact. Owners change them; everyone else sees them with the controls disabled.
  */
-import { useState, type ReactElement } from 'react';
+import { useId, useState, type ReactElement } from 'react';
 import { listMembers } from '../../../shared/api/members';
 import type { User, WorkspaceRecord } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
@@ -11,7 +11,7 @@ import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { usePages } from '../../api/usePages';
 import { MoreButton } from '../../components/MoreButton';
-import { useSession } from '../../session';
+import { nameOf, usePeople } from '../../people';
 import { REVIEWING_ROLES } from './settings/roles';
 import { useToast } from '../../toast';
 
@@ -27,6 +27,20 @@ interface RulesForm {
   /** a user id; empty turns the impact rule off */
   impactApprover: string;
   onlyOwnersMerge: boolean;
+  /** as typed, one name per line */
+  requiredChecks: string;
+}
+
+/** The names typed, one per line: blank lines and surrounding spaces dropped, each name once. */
+function checkNames(typed: string): string[] {
+  return [
+    ...new Set(
+      typed
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 function rulesForm(workspace: WorkspaceRecord): RulesForm {
@@ -37,6 +51,7 @@ function rulesForm(workspace: WorkspaceRecord): RulesForm {
     impactBps: workspace.impactBps === null ? '' : String(workspace.impactBps),
     impactApprover: workspace.impactApprover ?? '',
     onlyOwnersMerge: workspace.onlyOwnersMerge,
+    requiredChecks: workspace.requiredChecks.join('\n'),
   };
 }
 
@@ -51,7 +66,7 @@ export function RulesCard({
   onSaved: () => void;
 }): ReactElement {
   const toast = useToast();
-  const { users } = useSession();
+  const personOf = usePeople();
   const [form, setForm] = useState(() => rulesForm(workspace));
   // the sign-off is an approval, so only the workspace's members who may review can give it
   const members = usePages(listMembers, { params: { id: workspace.id } });
@@ -63,11 +78,12 @@ export function RulesCard({
   if (chosen && members.items && !members.more && !approvers.some((u) => u.id === chosen)) {
     approvers.push({
       id: chosen,
-      name: `${users[chosen]?.name ?? 'Someone'} (may no longer review)`,
+      name: `${nameOf(personOf(chosen))} (may no longer review)`,
       title: '',
     });
   }
   const { busy, run } = useAction();
+  const requiredChecksHint = useId();
   const update = (change: Partial<RulesForm>): void =>
     setForm((current) => ({ ...current, ...change }));
   const save = (): Promise<boolean> =>
@@ -78,6 +94,7 @@ export function RulesCard({
           ...form,
           impactBps: form.impactBps === '' ? null : Number(form.impactBps),
           impactApprover: form.impactApprover || null,
+          requiredChecks: checkNames(form.requiredChecks),
         },
       });
       toast('ok', 'Rules saved');
@@ -135,6 +152,23 @@ export function RulesCard({
           />{' '}
           Only owners can merge (editors cannot)
         </label>
+        <div className="col" style={{ gap: 4 }}>
+          <label className="field">
+            Checks that must pass
+            <textarea
+              className="textarea"
+              rows={3}
+              value={form.requiredChecks}
+              onChange={(e) => update({ requiredChecks: e.target.value })}
+              placeholder={'Reconciliation\nModel lint'}
+              aria-describedby={requiredChecksHint}
+            />
+          </label>
+          <span id={requiredChecksHint} className="small muted">
+            One name per line, as the reporting system names it. Each must have passed on the
+            version under review before merging.
+          </span>
+        </div>
         <div className="hr" />
         <div className="bold">Sign-off by impact</div>
         <div className="small muted" style={{ marginTop: -8 }}>

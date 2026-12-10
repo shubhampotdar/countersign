@@ -25,4 +25,8 @@ export const AUDIT_WORDS: Record<AuditAction, string> = {
   'version-locked': 'Version locked',
   'instance-settings-changed': 'Instance settings changed',
   'audit-exported': 'Audit log exported',
+  'webhook-created': 'Webhook added',
+  'webhook-changed': 'Webhook changed',
+  'webhook-deleted': 'Webhook removed',
+  'webhook-secret-replaced': 'Webhook signing secret replaced',
 };

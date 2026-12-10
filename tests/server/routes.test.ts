@@ -128,6 +128,7 @@ let merged: VersionView;
 describe('every route', () => {
   it('shows the app shell and compares two files without storing them', async () => {
     await ok('GET', '/bootstrap');
+    expect(await ok('GET', '/openapi.json')).toMatchObject({ openapi: '3.1.0' });
     const form = upload('a', example(MODEL), MODEL);
     form.append('b', new Blob([new Uint8Array(example(MODEL_EDITED))]), MODEL_EDITED);
     const compared = await ok<{ kind: string }>('POST', '/compare', { form });
@@ -205,10 +206,47 @@ describe('every route', () => {
       json: { state: 'approved', versionId: page.draft.headVersionId },
       user: 'vp',
     });
+    // a check another system reports, and the reviewer told by notification
+    const reported = await ok<{ status: string }>('POST', `/change-requests/${cr.id}/checks`, {
+      json: { name: 'Lender model review', status: 'passed', summary: 'Matches the term sheet' },
+    });
+    expect(reported.status).toBe('passed');
+    const inbox = await ok<Page<{ id: number; type: string }>>('GET', '/me/notifications', {
+      user: 'vp',
+    });
+    expect(inbox.items.map((n) => n.type)).toContain('review_requested');
+    expect(await ok('GET', '/me/notifications/unread-count', { user: 'vp' })).toMatchObject({
+      unread: inbox.items.length,
+    });
+    await ok('PATCH', `/me/notifications/${inbox.items[0].id}`, {
+      json: { read: true },
+      user: 'vp',
+    });
+    await ok('POST', '/me/notifications/read-all', { user: 'vp' });
+    await ok('GET', '/me/notification-preferences', { user: 'vp' });
+    expect(
+      await ok('PATCH', '/me/notification-preferences', {
+        json: { email: { comment: false } },
+        user: 'vp',
+      }),
+    ).toMatchObject({ email: { comment: false, mention: true }, emailAvailable: false });
     await ok('POST', `/change-requests/${cr.id}/merge-preview`, { json: {} });
     merged = await ok('POST', `/change-requests/${cr.id}/merge`, { json: {}, user: 'vp' });
     expect(merged.draftId).toBeNull();
     await ok('GET', `/change-requests/${cr.id}/evidence`);
+  });
+
+  it('finds change requests and people, and sets a file’s default reviewers', async () => {
+    const found = await ok<Page<{ id: number; workspace: { id: number } }>>(
+      'GET',
+      '/change-requests?q=lender&status=merged',
+    );
+    expect(found.items.map((c) => [c.id, c.workspace.id])).toEqual([[cr.id, workspaceId]]);
+    const named = await ok<Page<{ id: string }>>('GET', '/people?q=ve');
+    expect(named.items.map((p) => p.id)).toEqual(['vp']);
+    expect(
+      await ok('PUT', `/files/${model.id}/default-reviewers`, { json: { reviewers: ['pt'] } }),
+    ).toEqual({ reviewers: ['pt'] });
   });
 
   it('looks back through the history of Main', async () => {
@@ -514,6 +552,58 @@ describe('every route of identity', () => {
     expect(csv.status).toBe(200);
     expect(csv.headers.get('content-type')).toMatch(/^text\/csv/);
     expect(csv.bytes.toString('utf8').split('\r\n')[1]).toContain('workspace-claimed');
+  });
+
+  it('makes a webhook, pings it, reads and resends its deliveries, and deletes it', async () => {
+    const ada = String(accounts.db.users.byEmail('ada@example.com')?.id);
+    const ws = accounts.wf.createWorkspace('Ada’s deals', '', { owner: ada });
+    // the sender is not running here: deliveries wait in the queue
+    accounts.webhooks.allowPrivate = true;
+    const made = await okAs<{ webhook: { id: number }; secret: string }>(
+      admin,
+      'POST',
+      `/workspaces/${ws.id}/webhooks`,
+      { url: 'http://127.0.0.1:9/hook', events: ['change_request.opened'] },
+    );
+    expect(made.secret).toMatch(/^whsec_[\w-]{43}$/);
+    const hook = made.webhook.id;
+    const listed = await okAs<{ items: Array<{ id: number }> }>(
+      admin,
+      'GET',
+      `/workspaces/${ws.id}/webhooks`,
+    );
+    expect(ids(listed.items)).toEqual([hook]);
+    expect(
+      await okAs(admin, 'PATCH', `/webhooks/${hook}`, { description: 'CI', active: false }),
+    ).toMatchObject({ description: 'CI', active: false });
+    const pinged = await okAs<{ id: number; event: string }>(
+      admin,
+      'POST',
+      `/webhooks/${hook}/ping`,
+    );
+    expect(pinged.event).toBe('ping');
+    const deliveries = await okAs<Page<{ id: number }>>(
+      admin,
+      'GET',
+      `/webhooks/${hook}/deliveries`,
+    );
+    expect(ids(deliveries.items)).toEqual([pinged.id]);
+    const detail = await okAs<{ payload: string }>(
+      admin,
+      'GET',
+      `/webhook-deliveries/${pinged.id}`,
+    );
+    expect(JSON.parse(detail.payload)).toMatchObject({ event: 'ping', deliveryId: pinged.id });
+    const again = await okAs<{ redeliveryOf: number }>(
+      admin,
+      'POST',
+      `/webhook-deliveries/${pinged.id}/redeliver`,
+    );
+    expect(again.redeliveryOf).toBe(pinged.id);
+    const replaced = await okAs<{ secret: string }>(admin, 'POST', `/webhooks/${hook}/secret`);
+    expect(replaced.secret).not.toBe(made.secret);
+    await okAs(admin, 'DELETE', `/webhooks/${hook}`);
+    accounts.webhooks.allowPrivate = false;
   });
 
   it('reached every route of the API, in the demo and outside it', () => {

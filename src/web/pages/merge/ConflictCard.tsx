@@ -4,23 +4,21 @@ import { Check, Grid3x3, Pilcrow } from 'lucide-react';
 import type { MergeConflict } from '../../../engine/browser';
 import { T } from '../../../shared/glossary';
 import { CUSTOM_CHOICE_PREFIX, conflictPlace } from '../../format';
+import { ItemConflictRow } from '../../components/item-changes/ItemRow';
+import { conflictTitle } from './conflict-kinds';
+import { ReplaceSides } from './ReplaceSides';
 import { DANGLING_REFERENCE_PREFIX, SideOption, type Side } from './SideOption';
 
-const KIND_TITLE: Record<MergeConflict['kind'], string> = {
-  cell: 'Both sides changed this cell',
-  'row-delete-edit': 'Row deleted on one side, edited on the other',
-  'col-delete-edit': 'Column deleted on one side, edited on the other',
-  'sheet-delete-edit': 'Sheet deleted on one side, edited on the other',
-  'sheet-rename': 'Sheet renamed differently on both sides',
-  'sheet-add-add': 'Both sides added a sheet with the same name',
-  paragraph: 'Both sides changed this paragraph',
-  'paragraph-delete-edit': 'Paragraph deleted on one side, edited on the other',
-  'row-replace': 'Both sides replaced these rows with different ones',
-  'col-replace': 'Both sides replaced these columns with different ones',
-  'paragraph-replace': 'Both sides replaced these paragraphs with different ones',
-  // a name, note, rule, header or the like: the conflict's own description says which
-  item: 'Both sides changed this differently',
-};
+const REPLACE_KINDS: ReadonlySet<MergeConflict['kind']> = new Set([
+  'row-replace',
+  'col-replace',
+  'paragraph-replace',
+]);
+
+/** A side's text, or null where that side has no such item. */
+function textOf(version: MergeConflict['base']): string | null {
+  return version?.exists ? version.text : null;
+}
 
 function CustomValue({
   conflict,
@@ -74,8 +72,11 @@ export function ConflictCard({
   customText,
   onChoose,
   onCustom,
+  refusal,
 }: {
   conflict: MergeConflict;
+  /** why the server would not take the decision made, until another is chosen */
+  refusal?: string;
   number: number;
   choice: string | undefined;
   customText: string;
@@ -95,6 +96,24 @@ export function ConflictCard({
     { key: 'branch', who: 'This draft', version: conflict.branch },
   ];
   const isCustom = choice?.startsWith(CUSTOM_CHOICE_PREFIX) ?? false;
+  const isReplace = REPLACE_KINDS.has(conflict.kind);
+  const isItem = conflict.kind === 'item';
+  const optionButtons = (
+    <div className="row" style={{ flexWrap: 'wrap' }}>
+      {conflict.options.map((option) => (
+        <button
+          type="button"
+          key={option.key}
+          className={`btn ${choice === option.key ? 'primary' : ''}`}
+          aria-pressed={choice === option.key}
+          onClick={() => onChoose(option.key)}
+          data-testid={`option-${option.key}`}
+        >
+          {choice === option.key ? <Check size={14} /> : null} {option.label}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className={`card conflict ${choice ? 'decided' : ''}`} data-testid="conflict">
       <div className="card-h">
@@ -104,7 +123,7 @@ export function ConflictCard({
           <b>
             {isDangling
               ? 'Formula points at something the other side deleted'
-              : KIND_TITLE[conflict.kind]}
+              : conflictTitle(conflict.kind)}
           </b>
           <div className="small muted">
             {conflictPlace(conflict)}
@@ -119,35 +138,41 @@ export function ConflictCard({
       </div>
       <div className="card-b col" style={{ gap: 12 }}>
         <div className="small">{conflict.description}</div>
-        <div className="cf-grid" style={isPara ? { gridTemplateColumns: '1fr' } : undefined}>
-          {sides.map((side) => (
-            <SideOption
-              key={side.key}
-              side={side}
-              isPara={isPara}
-              selectable={threeWay && side.version?.exists !== undefined}
-              chosen={choice === side.key}
-              onChoose={() => onChoose(side.key)}
-            />
-          ))}
-        </div>
-        {threeWay ? null : (
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            {conflict.options.map((option) => (
-              <button
-                type="button"
-                key={option.key}
-                className={`btn ${choice === option.key ? 'primary' : ''}`}
-                aria-pressed={choice === option.key}
-                onClick={() => onChoose(option.key)}
-                data-testid={`option-${option.key}`}
-              >
-                {choice === option.key ? <Check size={14} /> : null} {option.label}
-              </button>
-            ))}
+        {refusal ? (
+          <div className="field-error" role="alert">
+            {refusal}
           </div>
+        ) : null}
+        {isReplace ? (
+          <ReplaceSides conflict={conflict} choice={choice} onChoose={onChoose} />
+        ) : isItem ? (
+          <ItemConflictRow
+            label={conflict.label ?? 'This item'}
+            base={textOf(conflict.base)}
+            main={textOf(conflict.main)}
+            branch={textOf(conflict.branch)}
+            mainLabel={T.main}
+          >
+            <div className="mt">{optionButtons}</div>
+          </ItemConflictRow>
+        ) : (
+          <>
+            <div className="cf-grid" style={isPara ? { gridTemplateColumns: '1fr' } : undefined}>
+              {sides.map((side) => (
+                <SideOption
+                  key={side.key}
+                  side={side}
+                  isPara={isPara}
+                  selectable={threeWay && side.version?.exists !== undefined}
+                  chosen={choice === side.key}
+                  onChoose={() => onChoose(side.key)}
+                />
+              ))}
+            </div>
+            {threeWay ? null : optionButtons}
+          </>
         )}
-        {conflict.allowCustom ? (
+        {conflict.allowCustom && !isReplace ? (
           <CustomValue
             conflict={conflict}
             isPara={isPara}

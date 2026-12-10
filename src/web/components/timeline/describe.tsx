@@ -4,6 +4,8 @@ import { Lock, Tag } from 'lucide-react';
 import type { ActivityEvent, EventData, MergeWriter } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { plural } from '../../format';
+import { mentionsAsText } from '../mentions/MentionText';
+import { statusWords } from '../../pages/change-request/check-status';
 import { Person } from '../ui';
 
 /** How the merged file was written, when it was not a plain copy. */
@@ -123,7 +125,7 @@ export function describe(event: ActivityEvent): ReactNode {
     case 'cr.reply':
       return (
         <>
-          {who} replied: <i>“{data.excerpt}”</i>
+          {who} replied: <i>“{mentionsAsText(data.excerpt ?? '')}”</i>
         </>
       );
     case 'cr.approved':
@@ -149,6 +151,14 @@ export function describe(event: ActivityEvent): ReactNode {
       return (
         <>
           Checks ran on the latest version: <ChecksOutcome data={data} />
+        </>
+      );
+    case 'cr.check_reported':
+      // reported through the API: by the person or service account whose token it used
+      return (
+        <>
+          {event.actorId ? who : 'Another system'} reported {data.name}:{' '}
+          {statusWords(data.status ?? '').toLowerCase()}
         </>
       );
     case 'cr.merged':

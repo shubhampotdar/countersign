@@ -105,6 +105,7 @@ describe('refused as out of date (409)', () => {
       '/change-requests/5/reviews': failing(
         409,
         'There is a newer version of this draft. Look at it first.',
+        { code: 'conflict', reason: 'head_moved' },
       ),
     });
     const onDone = vi.fn();
@@ -117,6 +118,7 @@ describe('refused as out of date (409)', () => {
     expect(
       await screen.findByText('There is a newer version of this draft. Look at it first.'),
     ).toBeTruthy();
+    expect(screen.getByTestId('review-reload').textContent).toBe('Show the newer version');
     fireEvent.click(screen.getByTestId('review-reload'));
     expect(onDone).toHaveBeenCalled();
   });
@@ -159,7 +161,9 @@ describe('refused as out of date (409)', () => {
     const api = fakeApi({
       [`/drafts/${id}`]: { ...DRAFT_PAGE, head: newer },
       [`/drafts/${id}/doc-edits`]: () =>
-        ++saves === 1 ? failing(409, 'The draft moved.')() : newer,
+        ++saves === 1
+          ? failing(409, 'The draft moved.', { code: 'conflict', reason: 'head_moved' })()
+          : newer,
     });
     render(
       <ToastProvider>
@@ -178,11 +182,18 @@ describe('refused as out of date (409)', () => {
     expect(sentHeads).toEqual([DRAFT_PAGE.head.id, newer.id]);
   });
 
-  it('an edit refused while the draft’s newest version is unchanged shows the server’s reason', async () => {
+  it('an edit to a draft that closed meanwhile shows the server’s reason, not a newer version', async () => {
     const id = DRAFT_PAGE.draft.id;
     fakeApi({
-      [`/drafts/${id}`]: DRAFT_PAGE,
-      [`/drafts/${id}/doc-edits`]: failing(409, 'This draft was closed.'),
+      // the draft's head differs too: the reason, not a comparison of heads, decides what is said
+      [`/drafts/${id}`]: {
+        ...DRAFT_PAGE,
+        head: { ...DRAFT_PAGE.head, id: DRAFT_PAGE.head.id + 1 },
+      },
+      [`/drafts/${id}/doc-edits`]: failing(409, 'This draft was closed.', {
+        code: 'conflict',
+        reason: 'draft_not_active',
+      }),
     });
     render(
       <ToastProvider>

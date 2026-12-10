@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** Seam 6: kinds of change the app has no view for yet still show, as plain before-and-after rows. */
+/** Seam 6: kinds of change (in lists the app has no view for yet, such as sparklines) still show, as plain before-and-after rows. */
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { OtherChanges } from '../../src/web/components/other-changes/OtherChanges';
@@ -12,32 +12,32 @@ import {
 const diff = {
   sheets: [{ kind: 'sheet', label: 'Rent Roll', before: 'a', after: 'b' }],
   counts: { cell: 3 },
-  definedNames: [
+  sparklineGroups: [
     { kind: 'definedName', label: 'DiscountRate', before: '0.08', after: '0.075', scope: 'book' },
     { kind: 'definedName', label: 'ExitCap', before: null, after: '0.0625' },
   ],
-  dataValidations: [{ kind: 'data-validation', label: 'B4:B9' }, { nonsense: true }, 'text'],
+  slicers: [{ kind: 'data-validation', label: 'B4:B9' }, { nonsense: true }, 'text'],
 };
 
 describe('otherChanges', () => {
   it('reads every list the app does not already read, and skips items without a kind and label', () => {
     expect(otherChanges(diff, KNOWN_DIFF_PARTS.xlsx)).toEqual([
       {
-        id: 'definedNames:0',
+        id: 'sparklineGroups:0',
         kind: 'definedName',
         label: 'DiscountRate',
         before: '0.08',
         after: '0.075',
       },
       {
-        id: 'definedNames:1',
+        id: 'sparklineGroups:1',
         kind: 'definedName',
         label: 'ExitCap',
         before: null,
         after: '0.0625',
       },
       {
-        id: 'dataValidations:0',
+        id: 'slicers:0',
         kind: 'data-validation',
         label: 'B4:B9',
         before: null,
@@ -79,7 +79,7 @@ describe('OtherChanges', () => {
 
   it('keeps two items with the same kind and label apart (review of B1)', () => {
     const twice = {
-      dataValidations: [
+      slicers: [
         { kind: 'data-validation', label: 'B4:B9', after: 'Rent Roll' },
         { kind: 'data-validation', label: 'B4:B9', after: 'Assumptions' },
       ],

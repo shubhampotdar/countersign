@@ -7,7 +7,7 @@ import { MIME_TYPES } from '../file-kinds';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { FileReply, OK, RawJson, type Route, route } from './route';
-import { usersById, versionView } from './views';
+import { withUsers, versionView } from './views';
 import { fileAt, inWorkspace, versionAt } from './access';
 
 export function versionRoutes(wf: Workflow): Route[] {
@@ -67,15 +67,14 @@ export function versionRoutes(wf: Workflow): Route[] {
 
     route(api.changesSince, inWorkspace('read', fileAt()), async ({ params }) => {
       const since = await wf.changesSince(params.id, params.vid);
-      return {
+      return withUsers(wf, wf.file(since.to.fileId).workspaceId, {
         ...since,
         diff: new RawJson(since.diff),
         before: new RawJson(since.before),
         after: new RawJson(since.after),
         from: versionView(since.from),
         to: versionView(since.to),
-        users: usersById(wf),
-      };
+      });
     }),
   ];
 }

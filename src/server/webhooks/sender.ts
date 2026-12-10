@@ -162,10 +162,11 @@ export async function sendDue(
 ): Promise<number> {
   const key = db.instanceKeys.get('secret-box');
   let tried = 0;
-  for (const delivery of db.deliveries.due(new Date(now).toISOString(), BATCH)) {
+  const at = new Date(now).toISOString();
+  for (const delivery of db.deliveries.due(at, BATCH)) {
     // claimed for the length of one try, so a second pass does not send it again meanwhile
-    if (!db.deliveries.claim(delivery.id, new Date(now + 2 * TIMEOUT_MS + MINUTE_MS).toISOString()))
-      continue;
+    const until = new Date(now + 2 * TIMEOUT_MS + MINUTE_MS).toISOString();
+    if (!db.deliveries.claim(delivery.id, at, until)) continue;
     try {
       await attempt(db, delivery, key, settings, now);
     } catch (error) {

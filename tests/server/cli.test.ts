@@ -49,7 +49,7 @@ describe('countersign migrate', () => {
   it('applies every migration once, and says so', async () => {
     expect(await migrateCommand([], io)).toBe(0);
     expect(printed.out).toEqual([
-      'Applied migrations 1, 2, 3, 4, 5, 6. The database is up to date.',
+      'Applied migrations 1, 2, 3, 4, 5, 6, 7. The database is up to date.',
     ]);
     printed.out = [];
     expect(await migrateCommand([], io)).toBe(0);

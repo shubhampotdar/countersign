@@ -19,7 +19,7 @@ import {
   eventView,
   repliesOf,
   threads,
-  usersById,
+  withUsers,
   versionView,
 } from './views';
 import { accessTo, changeRequestAt, commentAt, inWorkspace } from './access';
@@ -81,6 +81,9 @@ function mergeRecord(wf: Workflow, crId: number): api.MergeRecord | null {
     writer: record.writer,
     notices: JSON.parse(record.notices ?? '[]'),
     selfCheck: JSON.parse(record.selfCheck ?? 'null'),
+    lost: JSON.parse(record.lost ?? '[]'),
+    notRecalculated: JSON.parse(record.notRecalculated ?? '[]'),
+    mergeChecks: JSON.parse(record.mergeChecks ?? '[]'),
   };
 }
 
@@ -144,7 +147,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             mainVersionsSince: db.versions.countMainAfter(file.id, base.number),
           };
         }
-        return {
+        return withUsers(wf, cr.workspaceId, {
           access: accessTo(who(), found[0]),
           cr,
           file,
@@ -188,8 +191,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             versions: db.versions.countInDraft(draft.id),
             timeline: db.events.countOfChangeRequest(cr.id),
           },
-          users: usersById(wf),
-        };
+        });
       },
     ),
 
@@ -203,15 +205,14 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const file = wf.file(cr.fileId);
         const from = wf.records.versionOf(file.id, query.from ?? draft.baseVersionId);
         const to = wf.records.versionOf(file.id, query.to ?? draft.headVersionId);
-        const extra = {
+        const extra = withUsers(wf, cr.workspaceId, {
           from: versionView(from),
           to: versionView(to),
           ...(({ items, nextCursor }) => ({
             threads: items.toReversed(),
             threadsNextCursor: nextCursor,
           }))(await threads(wf, log, cr.id, file.kind, draft.headVersionId)),
-          users: usersById(wf),
-        };
+        });
         const [before, after, compared] = await Promise.all([
           wf.modelJson(file.kind, from.blob),
           wf.modelJson(file.kind, to.blob),
@@ -320,6 +321,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       const chosen = body.resolutions;
       const plan = await wf.computeMerge(crId, chosen);
       const isWorkbook = wf.file(wf.cr(crId).fileId).kind === 'xlsx';
+      const checkedAtMerge = await wf.mergeChecks(crId, chosen);
       return {
         mainMoved: plan.mainMoved,
         conflicts: plan.conflicts,
@@ -330,6 +332,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         interactions: isWorkbook ? await wf.interactions(crId, chosen) : null,
         ...(await wf.allBlockers(crId, chosen)),
         ...(plan.notices.length ? { notices: plan.notices } : {}),
+        ...(checkedAtMerge.length ? { mergeChecks: checkedAtMerge } : {}),
       };
     }),
 

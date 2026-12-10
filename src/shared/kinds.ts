@@ -20,7 +20,8 @@ export type KindKey =
   | 'paraModified'
   | 'paraInserted'
   | 'paraDeleted'
-  | 'paraMoved';
+  | 'paraMoved'
+  | 'items';
 
 export interface KindDef {
   key: KindKey;
@@ -118,6 +119,13 @@ export const XLSX_KINDS: KindDef[] = [
     tone: 'recalc',
     help: 'Same formula, new result, because something it depends on changed.',
   },
+  {
+    key: 'items',
+    one: 'other item changed',
+    many: 'other items changed',
+    tone: 'sheet',
+    help: 'Something besides the cells or the text: a defined name, a note, a rule, a header or the like.',
+  },
 ];
 
 export const DOCX_KINDS: KindDef[] = [
@@ -149,6 +157,13 @@ export const DOCX_KINDS: KindDef[] = [
     tone: 'move',
     help: 'The same paragraph in a different place (any wording changes inside it are marked too).',
   },
+  {
+    key: 'items',
+    one: 'other item changed',
+    many: 'other items changed',
+    tone: 'sheet',
+    help: 'Something besides the cells or the text: a defined name, a note, a rule, a header or the like.',
+  },
 ];
 
 /**
@@ -172,7 +187,8 @@ export type DiffCountKey =
   | 'modified'
   | 'inserted'
   | 'deleted'
-  | 'moved';
+  | 'moved'
+  | 'items';
 
 export type DiffCountsLike = Partial<Record<DiffCountKey, number>>;
 
@@ -188,6 +204,7 @@ export function kindCounts(
       paraInserted: counts.inserted ?? 0,
       paraDeleted: counts.deleted ?? 0,
       paraMoved: counts.moved ?? 0,
+      items: counts.items ?? 0,
     };
   }
   // the engine counts a formula typed over as a formula change too; show it under its own kind only
@@ -205,6 +222,7 @@ export function kindCounts(
     sheetsAdded: counts.sheetsAdded ?? 0,
     sheetsRemoved: counts.sheetsRemoved ?? 0,
     sheetsRenamed: counts.sheetsRenamed ?? 0,
+    items: counts.items ?? 0,
   };
 }
 

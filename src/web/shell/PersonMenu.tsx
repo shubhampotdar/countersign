@@ -1,14 +1,16 @@
-/** The signed-in person's menu: who they are signed in as, their settings, administration, signing out. */
+/** The signed-in person's menu: who they are signed in as, their settings, administration, About, signing out. */
 import type { ReactElement } from 'react';
-import { LogOut, Settings, ShieldCheck } from 'lucide-react';
+import { Info, Keyboard, LogOut, Settings, ShieldCheck } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { Me } from '../../shared/api/identity';
 import { useIdentity } from '../identity/IdentityProvider';
 import { PersonButton } from './PersonButton';
+import { useShowShortcuts } from './Shortcuts';
 import { useMenu } from './useMenu';
 
 export function PersonMenu({ me }: { me: Me }): ReactElement {
   const { signOut } = useIdentity();
+  const showShortcuts = useShowShortcuts();
   const navigate = useNavigate();
   const { open, toggle, close, ref, buttonRef, menuId } = useMenu();
   return (
@@ -36,6 +38,21 @@ export function PersonMenu({ me }: { me: Me }): ReactElement {
               <span className="grow">Administration</span>
             </Link>
           ) : null}
+          <Link to="/about" className="menu-item" onClick={close}>
+            <Info size={16} />
+            <span className="grow">About this server</span>
+          </Link>
+          <button
+            type="button"
+            className="menu-item"
+            onClick={() => {
+              close();
+              showShortcuts();
+            }}
+          >
+            <Keyboard size={16} />
+            <span className="grow">Keyboard shortcuts</span>
+          </button>
           <button
             type="button"
             className="menu-item"

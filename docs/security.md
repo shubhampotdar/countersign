@@ -84,6 +84,22 @@ it. To report a vulnerability, see [SECURITY.md](../SECURITY.md). How each part 
   workspace's impact approver, must be members who can review. Nobody can approve their own change
   request.
 
+The table, written from the policy itself:
+
+<!-- policy-table:start (written by npm run docs:tables) -->
+
+| Action       | What it covers                                                                                                                                        | Owner | Editor | Reviewer | Viewer |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | :---: | :----: | :------: | :----: |
+| `read`       | See files, versions, diffs, drafts, change requests, comments and evidence packs                                                                      |  yes  |  yes   |   yes    |  yes   |
+| `comment`    | Comment and reply on change requests                                                                                                                  |  yes  |  yes   |   yes    |        |
+| `review`     | Approve or request changes; be asked to review                                                                                                        |  yes  |  yes   |   yes    |        |
+| `contribute` | Upload files; start drafts and add versions, open, close and reopen change requests (their own; owners anyone’s); report checks on any change request |  yes  |  yes   |          |        |
+| `merge`      | Merge a change request that meets the rules (owners only when the workspace says so)                                                                  |  yes  |  yes   |          |        |
+| `manage`     | Lock and tag versions, choose key outputs and default reviewers                                                                                       |  yes  |        |          |        |
+| `administer` | Change settings and rules, members, invitations and webhooks                                                                                          |  yes  |        |          |        |
+
+<!-- policy-table:end -->
+
 ## The audit log
 
 - The audit log records security-relevant actions, apart from the activity people see on a file:
@@ -186,6 +202,29 @@ What an attacker can still do:
 Behind a reverse proxy, set `COUNTERSIGN_TRUST_PROXY` to the number of proxies so the limits count
 the client's address rather than the proxy's. Leave it at `0` otherwise: a client could then name
 any address it liked in `X-Forwarded-For`, and a test holds the server to ignoring it.
+
+## Notifications, email and webhooks
+
+- A notification is shown only while its person is a member of its workspace: once they leave, the
+  ones from it are never listed, counted, marked or emailed, and nothing new from it reaches them.
+  Nobody is notified about something they did themselves.
+- Email goes over TLS: `smtps://`, or `smtp://` with STARTTLS required, except to a mail server on
+  the same machine (`localhost`, `127.0.0.1`, `::1`), such as a mail catcher in development.
+- A webhook is an owner's to make, change and delete, from a signed-in browser only; each change is
+  in the audit log. Its secret starts with `whsec_`, is shown once (when it is made or replaced),
+  and is kept encrypted with a key the instance makes for itself; the audit log never holds it.
+  Each delivery carries `X-Countersign-Signature: sha256=<HMAC of the body with the secret>`, so a
+  receiver can tell it came from this instance.
+- A webhook may not reach a private, loopback or link-local address (IPv4 or IPv6, including an
+  IPv4 address written as IPv6, and the cloud metadata address), nor a URL with a user name or
+  password. The address is checked when it is saved, and again before every delivery, and the
+  connection is made to the address that was checked, so a name that later resolves elsewhere
+  cannot redirect it. Redirects are not followed. `COUNTERSIGN_WEBHOOKS_ALLOW_PRIVATE=true` allows
+  private addresses, for a receiver on the same network.
+- A delivery that fails is tried again after 1, 5, 30, 120 and 360 minutes, then marked failed.
+  Webhooks do not run in demo mode.
+- Pages name only the people they refer to who are, or once acted, in their workspace; `GET
+/people` lists only people who share a workspace with the person asking.
 
 ## Demo mode
 

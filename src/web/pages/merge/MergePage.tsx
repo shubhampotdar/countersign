@@ -11,7 +11,8 @@ import { getChangeRequest, merge as mergeEndpoint } from '../../../shared/api/ch
 import { T } from '../../../shared/glossary';
 import { mergeRefusal } from '../../access';
 import { call } from '../../api/call';
-import { LONG_TIME_LIMIT_MS } from '../../api/client';
+import { LONG_TIME_LIMIT_MS, conflictReason, type ApiError } from '../../api/client';
+import { serverFieldErrors } from '../../identity/form';
 import { useAction, useApi } from '../../api/hooks';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { InteractionNotice } from '../../components/Interactions';
@@ -25,6 +26,20 @@ import { combinedText, isDecided, type Resolutions } from './decisions';
 import { MergeFooter } from './MergeFooter';
 import { useMergePreview } from './useMergePreview';
 
+const DECISION_PATH = 'resolutions.';
+
+/** The server's complaints about single decisions (a 400 on `resolutions.<conflict id>`), by id. */
+function decisionErrors(error: ApiError): Record<string, string> {
+  if (error.status !== 400) return {};
+  return Object.fromEntries(
+    Object.entries(serverFieldErrors(error)).flatMap(([path, message]) =>
+      message && path.startsWith(DECISION_PATH)
+        ? [[path.slice(DECISION_PATH.length), message]]
+        : [],
+    ),
+  );
+}
+
 export function MergePage(): ReactElement {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -35,6 +50,8 @@ export function MergePage(): ReactElement {
   const [customText, setCustomText] = useState<Readonly<Record<string, string>>>({});
   /** why the last merge was refused when Main (or the request) changed since this preview */
   const [moved, setMoved] = useState<string | null>(null);
+  /** decisions the server refused, by conflict id, until another is chosen */
+  const [refusedDecisions, setRefusedDecisions] = useState<Readonly<Record<string, string>>>({});
   const { preview, error: previewError } = useMergePreview(id, resolutions);
   // the same decisions as a new object, so the preview is asked for again
   const retry = (): void => setResolutions((current) => ({ ...current }));
@@ -58,10 +75,12 @@ export function MergePage(): ReactElement {
   const otherBlockers = preview.blockers.filter((b) => !/conflict/i.test(b));
   const isDoc = page.file.kind === 'docx';
 
-  const choose = (conflictId: string, choice: string): void =>
+  const choose = (conflictId: string, choice: string): void => {
+    setRefusedDecisions(({ [conflictId]: _dropped, ...rest }) => rest);
     setResolutions((current) =>
       current[conflictId] === choice ? current : { ...current, [conflictId]: choice },
     );
+  };
   const typeCustom = (conflictId: string, text: string): void => {
     setCustomText((current) => ({ ...current, [conflictId]: text }));
     choose(conflictId, `${CUSTOM_CHOICE_PREFIX}${text}`);
@@ -79,8 +98,16 @@ export function MergePage(): ReactElement {
         navigate(`/cr/${id}`);
       },
       (e) => {
+        // a decision the server would not take: said on its own conflict
+        const onDecisions = decisionErrors(e);
+        if (Object.keys(onDecisions).length) {
+          setRefusedDecisions(onDecisions);
+          return true;
+        }
         // the preview is out of date; comparing again keeps the decisions made so far
-        if (e.status !== 409) return false;
+        const reason = conflictReason(e);
+        if (reason !== 'main_moved' && reason !== 'head_moved' && reason !== 'unresolved_conflicts')
+          return false;
         setMoved(e.message);
         return true;
       },
@@ -168,6 +195,7 @@ export function MergePage(): ReactElement {
           customText={customText[conflict.id] ?? ''}
           onChoose={(choice) => choose(conflict.id, choice)}
           onCustom={(text) => typeCustom(conflict.id, text)}
+          refusal={refusedDecisions[conflict.id]}
         />
       ))}
       {moved ? (
@@ -188,6 +216,7 @@ export function MergePage(): ReactElement {
         decided={decided}
         total={conflicts.length}
         note={footerNote}
+        notices={preview.notices ?? []}
         // a preview that failed to update may not reflect the latest decisions
         canMerge={allDecided && otherBlockers.length === 0 && !previewError && !refused && !moved}
         busy={busy}

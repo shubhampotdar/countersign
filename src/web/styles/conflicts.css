@@ -60,3 +60,44 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+
+/* a replace conflict: each side's lines as a block to pick, next to each other */
+.replace-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.replace-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+  font: inherit;
+}
+.replace-side.chosen {
+  border-color: var(--brand-2);
+  box-shadow: 0 0 0 1px var(--brand-2);
+}
+.replace-lines {
+  margin: 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 800px) {
+  .replace-sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* notices beside the merge button: what merging simplifies or cannot keep */
+.merge-notices {
+  margin: 0;
+  padding-left: 30px;
+  border-bottom: 1px solid var(--border);
+  color: #8a5a00;
+}

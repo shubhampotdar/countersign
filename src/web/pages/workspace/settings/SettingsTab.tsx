@@ -1,6 +1,6 @@
 /**
  * A workspace's settings tab: the rules for merging, its members, and (for its owners) the
- * invitations. Every control is offered only when the page's access allows `administer`.
+ * invitations and webhooks. Every control is offered only when the page's access allows `administer`.
  */
 import type { ReactElement } from 'react';
 import type { WorkspaceAccess } from '../../../../shared/api/members';
@@ -10,6 +10,7 @@ import { RoleNote } from '../../../components/RoleNote';
 import { RulesCard } from '../RulesCard';
 import { InvitationsCard } from './InvitationsCard';
 import { MembersCard } from './MembersCard';
+import { WebhooksCard } from './WebhooksCard';
 
 export function SettingsTab({
   workspace,
@@ -27,6 +28,7 @@ export function SettingsTab({
       <RulesCard workspace={workspace} editable={administers} onSaved={onSaved} />
       <MembersCard workspaceId={workspace.id} canChange={administers} onAccessChanged={onSaved} />
       {administers ? <InvitationsCard workspaceId={workspace.id} /> : null}
+      {administers ? <WebhooksCard workspaceId={workspace.id} /> : null}
     </div>
   );
 }

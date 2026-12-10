@@ -7,6 +7,7 @@ import type { VersionView } from '../../shared/api/records';
 import { compareVersions, viewVersion } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
+import { Notices } from '../components/Notices';
 import { downloadUrl } from '../api/call';
 import { ComparisonView } from '../components/ComparisonView';
 import { Person, Time } from '../components/ui';
@@ -85,6 +86,8 @@ export function VersionPage(): ReactElement {
           </a>
         </div>
       </div>
+      {/* a comparison's own notices already include its versions' */}
+      {compare ? null : <Notices notices={version.notices} className="mb" />}
       {body}
     </div>
   );

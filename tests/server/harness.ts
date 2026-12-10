@@ -24,6 +24,9 @@ import { openIdentity, type Services } from '../../src/server/services';
 import { InlineWork } from '../../src/server/work/inline';
 import type { EngineWork } from '../../src/server/work/engine-work';
 import { EnginePool, type PoolSettings } from '../../src/server/work/pool';
+import { idleWebhooks } from '../../src/server/background';
+import { startNotifying } from '../../src/server/notify/notifications';
+import { startDispatching } from '../../src/server/webhooks/dispatch';
 import { Workflow } from '../../src/server/workflow';
 
 export interface TestServices extends Services {
@@ -83,16 +86,26 @@ export function openTestServices(
         log,
       )
     : new InlineWork(workerSettings);
+  const wf = new Workflow(db, blobs, log, engine);
+  const webhooks = idleWebhooks();
+  // as the server does: notifications written and deliveries queued with each event; nothing sent
+  const listen = wf.records.listen.bind(wf.records);
+  const stopListening = [
+    startNotifying(db, listen, { email: settings.email === true, origin: 'http://localhost' }, log),
+    startDispatching(db, listen, null, () => webhooks.wake(), log),
+  ];
   return {
     db,
     blobs,
     engine,
-    wf: new Workflow(db, blobs, log, engine),
+    wf,
     identity,
+    webhooks,
     log,
     lines,
     root,
     close: () => {
+      for (const stop of stopListening) stop();
       db.close();
       rmSync(root, { recursive: true, force: true });
       return engine.close();

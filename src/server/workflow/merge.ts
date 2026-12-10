@@ -15,7 +15,7 @@ import { plural } from '../text';
 import { type Comparison, compareVersions } from './comparisons';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
-import { computeMerge, interactions, type MergePlan } from './merge-plan';
+import { computeMerge, interactions, mergeChecks, type MergePlan } from './merge-plan';
 import { allBlockers, mergeBlockers, reviewState } from './merge-rules';
 
 function headMoved(): never {
@@ -43,6 +43,10 @@ interface WrittenMerge {
   size: number;
   writer: MergeWriter;
   notices: string[];
+  /** parts the writer dropped, as "1 chart" */
+  lost: string[];
+  /** cells written with their old value */
+  notRecalculated: string[];
   check: SelfCheckResult & { note?: string };
 }
 
@@ -77,6 +81,8 @@ async function writeAndCheck(core: WorkflowCore, plan: MergePlan): Promise<Writt
       writer: 'copy',
       // the merged file is the draft's: what it could not represent, it cannot here
       notices: JSON.parse(plan.head.notices ?? '[]'),
+      lost: [],
+      notRecalculated: JSON.parse(plan.head.notRecalculated ?? '[]'),
       check: {
         ok: true,
         confirmed: { fromMain: 0, fromDraft: changeCount(diff), decisions: 0 },
@@ -118,7 +124,12 @@ export async function merge(
     );
   const file = records.file(cr.fileId);
   const draft = records.draft(cr.draftId);
-  const { blob, size, writer, notices, check } = await writeAndCheck(core, plan);
+  const { blob, size, writer, notices, lost, notRecalculated, check } = await writeAndCheck(
+    core,
+    plan,
+  );
+  // what the checks on the written file found, for the record (cached from the blockers above)
+  const checkedAtMerge = await mergeChecks(core, crId, resolutions);
 
   let impact: Impact | null = null;
   if (blob && file.kind === 'xlsx' && keyOutputs(core, file.id).length) {
@@ -158,6 +169,9 @@ export async function merge(
       notices: JSON.stringify(notices),
       impact: impact ? JSON.stringify(impact) : null,
       interactions: found ? JSON.stringify(found) : null,
+      lost: JSON.stringify(lost),
+      notRecalculated: JSON.stringify(notRecalculated),
+      mergeChecks: JSON.stringify(checkedAtMerge),
     });
   };
   const scope = { workspace: file.workspaceId, file: file.id, cr: crId };
@@ -212,6 +226,7 @@ export async function merge(
       source: 'merge',
       writeMode: writer,
       notices: JSON.stringify(notices),
+      notRecalculated: JSON.stringify(notRecalculated),
     });
     db.files.setMainVersion(file.id, id);
     db.changeRequests.markMerged(crId, actor, id);

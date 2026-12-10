@@ -39,6 +39,7 @@ import { ChangesTab } from './ChangesTab';
 import { ConversationTab } from './ConversationTab';
 import { changeCount } from './counts';
 import { ReviewModal, type ReviewState } from './ReviewModal';
+import { KnownPeople } from '../../people';
 
 export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }): ReactElement {
   const { id } = useParams();
@@ -77,79 +78,82 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
     reload();
   };
   return (
-    <div className={`page ${tab === 'changes' ? 'wide' : ''}`}>
-      <ReloadFailed error={error} onRetry={reload} />
-      <div className="ph" style={{ marginBottom: 12 }}>
-        <Header data={data} />
-        <div className="actions">
-          {data.file.kind === 'docx' ? (
-            <a
-              className="btn"
-              href={hrefOf(downloadRedline, { params: { id: cr.id } })}
-              data-testid="redline-button"
-              title="Word document with these changes as tracked changes"
-            >
-              <Download size={15} /> Redline (.docx)
-            </a>
+    // the people this page's data names, for every name shown on it
+    <KnownPeople users={data.users}>
+      <div className={`page ${tab === 'changes' ? 'wide' : ''}`}>
+        <ReloadFailed error={error} onRetry={reload} />
+        <div className="ph" style={{ marginBottom: 12 }}>
+          <Header data={data} />
+          <div className="actions">
+            {data.file.kind === 'docx' ? (
+              <a
+                className="btn"
+                href={hrefOf(downloadRedline, { params: { id: cr.id } })}
+                data-testid="redline-button"
+                title="Word document with these changes as tracked changes"
+              >
+                <Download size={15} /> Redline (.docx)
+              </a>
+            ) : null}
+            <Link className="btn" to={`/cr/${cr.id}/evidence`} data-testid="evidence-button">
+              <FileCheck2 size={15} /> Evidence pack
+            </Link>
+          </div>
+          {cr.status === 'open' && !isAuthor && can(data.access, 'review') ? (
+            <ReviewActions myApproval={myApproval} onReview={setReviewing} />
           ) : null}
-          <Link className="btn" to={`/cr/${cr.id}/evidence`} data-testid="evidence-button">
-            <FileCheck2 size={15} /> Evidence pack
-          </Link>
         </div>
-        {cr.status === 'open' && !isAuthor && can(data.access, 'review') ? (
-          <ReviewActions myApproval={myApproval} onReview={setReviewing} />
+        {cr.status === 'open' ? (
+          <RoleNote access={data.access} relevant={['comment', 'review', 'contribute', 'merge']} />
+        ) : null}
+        <nav className="tabs" aria-label="Change request views">
+          <Link
+            to={`/cr/${cr.id}`}
+            className={`tab ${tab === 'conversation' ? 'active' : ''}`}
+            aria-current={tab === 'conversation' ? 'page' : undefined}
+          >
+            <MessageSquare size={15} /> Conversation{' '}
+            <span className="count">{data.totals.threads}</span>
+          </Link>
+          <Link
+            to={`/cr/${cr.id}/changes`}
+            className={`tab ${tab === 'changes' ? 'active' : ''}`}
+            aria-current={tab === 'changes' ? 'page' : undefined}
+            data-testid="tab-changes"
+          >
+            <FileDiff size={15} /> Changes <span className="count">{changeCount(data.counts)}</span>
+          </Link>
+          <span className="grow" />
+          <span
+            className="small muted ellipsis"
+            style={{ alignSelf: 'center', maxWidth: '55%' }}
+            title={data.summary}
+          >
+            {data.summary}
+          </span>
+        </nav>
+        {tab === 'conversation' ? (
+          <ConversationTab
+            data={data}
+            reload={reload}
+            isAuthor={isAuthor}
+            timeline={timeline}
+            threads={threads}
+          />
+        ) : (
+          <ChangesTab data={data} reload={reload} />
+        )}
+        {reviewing ? (
+          <ReviewModal
+            crId={cr.id}
+            versionId={data.head.id}
+            initial={reviewing}
+            onClose={() => setReviewing(null)}
+            onDone={reviewDone}
+          />
         ) : null}
       </div>
-      {cr.status === 'open' ? (
-        <RoleNote access={data.access} relevant={['comment', 'review', 'contribute', 'merge']} />
-      ) : null}
-      <nav className="tabs" aria-label="Change request views">
-        <Link
-          to={`/cr/${cr.id}`}
-          className={`tab ${tab === 'conversation' ? 'active' : ''}`}
-          aria-current={tab === 'conversation' ? 'page' : undefined}
-        >
-          <MessageSquare size={15} /> Conversation{' '}
-          <span className="count">{data.totals.threads}</span>
-        </Link>
-        <Link
-          to={`/cr/${cr.id}/changes`}
-          className={`tab ${tab === 'changes' ? 'active' : ''}`}
-          aria-current={tab === 'changes' ? 'page' : undefined}
-          data-testid="tab-changes"
-        >
-          <FileDiff size={15} /> Changes <span className="count">{changeCount(data.counts)}</span>
-        </Link>
-        <span className="grow" />
-        <span
-          className="small muted ellipsis"
-          style={{ alignSelf: 'center', maxWidth: '55%' }}
-          title={data.summary}
-        >
-          {data.summary}
-        </span>
-      </nav>
-      {tab === 'conversation' ? (
-        <ConversationTab
-          data={data}
-          reload={reload}
-          isAuthor={isAuthor}
-          timeline={timeline}
-          threads={threads}
-        />
-      ) : (
-        <ChangesTab data={data} reload={reload} />
-      )}
-      {reviewing ? (
-        <ReviewModal
-          crId={cr.id}
-          versionId={data.head.id}
-          initial={reviewing}
-          onClose={() => setReviewing(null)}
-          onDone={reviewDone}
-        />
-      ) : null}
-    </div>
+    </KnownPeople>
   );
 }
 

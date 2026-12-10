@@ -14,6 +14,7 @@ import { appOrigin, type Config, ConfigError, loadConfig, unknownSettings } from
 import { DatabaseVersionError, MigrationError } from './db/migrate';
 import { createLogger, errorFields, type Logger } from './log';
 import { startCollecting } from './blobs/collect';
+import { startBackground } from './background';
 import { DatabaseKindError, openServices, type Services, startSweeping } from './services';
 
 /** Why the server cannot start, in words for the operator. */
@@ -162,6 +163,8 @@ export function stopServing(
   services: Pick<Services, 'engine' | 'close'>,
   deadlineMs: number,
   log: Logger,
+  /** stopped once no request is left, so whatever they did is still notified, before the database closes */
+  stopBackground: () => void = () => undefined,
 ): Promise<void> {
   return new Promise((resolve) => {
     let serverClosed = false;
@@ -184,6 +187,7 @@ export function stopServing(
     deadline.unref();
     server.close(() => {
       serverClosed = true;
+      stopBackground();
       services
         .close()
         .catch((e: unknown) => log.error('Closing the engine failed', errorFields(e)))
@@ -210,9 +214,11 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
   const server = createServer(createApp({ config, services, log, draining: () => draining }));
   const stopSweeping = startSweeping(identity, log);
   const stopCollecting = startCollecting(services.db, services.blobs, log);
+  const stopBackground = startBackground(services, config, log);
   try {
     await listen(server, config);
   } catch (e) {
+    stopBackground();
     stopSweeping();
     stopCollecting();
     await services.close();
@@ -247,7 +253,9 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
       log.info('Shutting down', { signal, deadlineMs: config.shutdownMs });
       stopSweeping();
       stopCollecting();
-      void stopServing(server, services, config.shutdownMs, log).then(() => resolve(0));
+      void stopServing(server, services, config.shutdownMs, log, stopBackground).then(() =>
+        resolve(0),
+      );
     }
     process.once('SIGTERM', onTerm);
     process.once('SIGINT', onInt);

@@ -9,6 +9,7 @@ import { call, hrefOf } from '../../api/call';
 import type { ApiError } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { FileDrop } from '../../components/FileDrop';
+import { Notices } from '../../components/Notices';
 import { useToast } from '../../toast';
 
 export function UploadCard({
@@ -26,6 +27,8 @@ export function UploadCard({
   const toast = useToast();
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState('');
+  /** what reading the last upload could not represent: stays until the next upload */
+  const [notices, setNotices] = useState<readonly string[]>([]);
   const { busy, run } = useAction();
   const submit = (chosen: File): Promise<boolean> =>
     run(async () => {
@@ -33,7 +36,9 @@ export function UploadCard({
       form.append('file', chosen);
       form.append('message', message);
       form.append('headVersionId', String(headVersionId));
-      await call(uploadDraftVersion, { params: { id: draftId }, form });
+      setNotices([]);
+      const version = await call(uploadDraftVersion, { params: { id: draftId }, form });
+      setNotices(version.notices);
       toast('ok', 'New version added to the draft');
       setFile(null);
       setMessage('');
@@ -54,6 +59,7 @@ export function UploadCard({
         <h3 className="grow">{T.addVersion}</h3>
       </div>
       <div className="card-b col" style={{ gap: 12 }}>
+        <Notices notices={notices} />
         <div className="small muted">
           Download the latest version, edit it in {kind === 'xlsx' ? 'Excel' : 'Word'} as usual,
           then upload it here.

@@ -43,6 +43,7 @@ const EVENT_ICONS: Record<string, EventIcon> = {
   'cr.changes_requested': { node: <XCircle size={ICON_SIZE} />, tone: 'bad' },
   'cr.approvals_dismissed': { node: <BadgeX size={ICON_SIZE} /> },
   'cr.checks': { node: <ShieldCheck size={ICON_SIZE} /> },
+  'cr.check_reported': { node: <ShieldCheck size={ICON_SIZE} /> },
   'cr.merged': { node: <GitMerge size={ICON_SIZE} />, tone: 'merged' },
   'cr.closed': { node: <CircleSlash size={ICON_SIZE} />, tone: 'bad' },
   'cr.reopened': { node: <RotateCcw size={ICON_SIZE} /> },

@@ -7,11 +7,12 @@ import { APP_NAME } from '../../shared/glossary';
 import { HttpError } from '../errors';
 import { kindFromName } from '../file-kinds';
 import type { IdentityCore } from '../auth/core';
+import type { ChangeRequestSearch } from '../db/tables/change-requests';
 import type { Workflow } from '../workflow';
 import { BUILT_IN_RUNNER } from '../workflow/checks';
 import { accessTo, instance, inWorkspace, SIGNED_IN, workspaceAt } from './access';
 import { RawJson, type Route, route } from './route';
-import { crSummary, eventView, usersById, versionView } from './views';
+import { crSummary, eventView, withUsers, versionView } from './views';
 import {
   EMBEDDED_PAGE_SIZE,
   FIRST_ASCENDING,
@@ -53,11 +54,16 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
       }),
     );
 
-  /** A page of a workspace's change requests, newest first. */
-  const requestsOf = (workspaceId: number, before: number, limit: number) =>
-    mapPage(
-      pageOf(db.changeRequests.pageInWorkspace(workspaceId, before, limit + 1), limit, (c) => c.id),
-      (cr) => crSummary(wf, cr),
+  /** A page of the change requests `search` wants, newest first. */
+  const requestsOf = (search: ChangeRequestSearch, query: api.ChangeRequestFilter) =>
+    pageOf(
+      db.changeRequests.search(
+        { ...search, ...filterOf(query) },
+        keyFrom(query.cursor, FIRST_DESCENDING),
+        query.limit + 1,
+      ),
+      query.limit,
+      (c) => c.id,
     );
 
   return [
@@ -65,8 +71,10 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
       const workspaces = await workspacesOf(ctx.actor(), FIRST_ASCENDING, EMBEDDED_PAGE_SIZE);
       return {
         app: APP_NAME,
-        // only people you share a workspace with, and you
-        users: db.users.colleaguesOf(ctx.actor()),
+        // you, and in the demo the people you may become; others come with the pages that name them
+        users: db.instance.isDemo()
+          ? db.users.samples()
+          : [db.users.get(ctx.actor())].filter((u) => u !== undefined),
         workspaces: workspaces.items,
         workspacesNextCursor: workspaces.nextCursor,
         storage: STORAGE_DESCRIPTION,
@@ -87,7 +95,18 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
       api.listWorkspaceChangeRequests,
       inWorkspace('read', workspaceAt()),
       ({ params, query }) =>
-        requestsOf(params.id, keyFrom(query.cursor, FIRST_DESCENDING), query.limit),
+        mapPage(requestsOf({ workspaceId: params.id }, query), (cr) => crSummary(wf, cr)),
+    ),
+
+    // only workspaces the person is a member of, so a workspace they left is never searched
+    route(api.searchChangeRequests, SIGNED_IN, ({ query, actor }) =>
+      mapPage(
+        requestsOf({ memberId: actor(), workspaceId: query.workspace }, query),
+        async (cr) => ({
+          ...(await crSummary(wf, cr)),
+          workspace: { id: cr.workspaceId, name: wf.workspace(cr.workspaceId).name },
+        }),
+      ),
     ),
 
     route(api.compareFiles, SIGNED_IN, async ({ files: { a, b } }) => {
@@ -123,9 +142,12 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
     route(api.getWorkspace, inWorkspace('read', workspaceAt()), async ({ params, who, found }) => {
       const workspace = wf.workspace(params.id);
       const files = await filesOf(workspace.id, FIRST_ASCENDING, EMBEDDED_PAGE_SIZE);
-      const requests = await requestsOf(workspace.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
+      const requests = await mapPage(
+        requestsOf({ workspaceId: workspace.id }, { limit: EMBEDDED_PAGE_SIZE }),
+        (cr) => crSummary(wf, cr),
+      );
       const activity = db.events.latestInWorkspace(workspace.id, ACTIVITY_LIMIT).map(eventView);
-      return {
+      return withUsers(wf, workspace.id, {
         access: accessTo(who(), found[0]),
         workspace,
         files: files.items,
@@ -139,8 +161,7 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
           closedRequests: closed,
         }))(db.changeRequests.countByStatus(workspace.id)),
         activity,
-        users: usersById(wf),
-      };
+      });
     }),
 
     route(api.createWorkspace, instance('create-workspace'), (ctx) => {
@@ -185,3 +206,17 @@ function auditedSettings(
     if (value !== undefined) detail[key] = Array.isArray(value) ? value.join(', ') : value;
   return detail;
 }
+
+/** The filter of a change request list, as the database searches it. */
+function filterOf(query: api.ChangeRequestFilter): ChangeRequestSearch {
+  return {
+    status: query.status,
+    words: query.q?.split(/\s+/).filter(Boolean).slice(0, MAX_SEARCH_WORDS),
+    authorId: query.author,
+    reviewerId: query.reviewer,
+    fileId: query.file,
+  };
+}
+
+/** Words of a title search past this many are not used. */
+const MAX_SEARCH_WORDS = 10;

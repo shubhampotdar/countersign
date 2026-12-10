@@ -35,6 +35,25 @@ export interface ChangeRequestWithCounts {
   counts: string;
 }
 
+/** Which change requests a search wants; every field left out matches all. */
+export interface ChangeRequestSearch {
+  /** only workspaces this person is a member of */
+  memberId?: string;
+  workspaceId?: number;
+  status?: ChangeRequestStatus;
+  /** words that must all appear in the title, in any case */
+  words?: readonly string[];
+  authorId?: string;
+  /** someone asked to review it */
+  reviewerId?: string;
+  fileId?: number;
+}
+
+/** A LIKE pattern matching `word` anywhere, with its own % and _ taken literally. */
+function containing(word: string): string {
+  return `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
 export class ChangeRequests {
   constructor(private readonly sql: Connection) {}
 
@@ -49,6 +68,45 @@ export class ChangeRequests {
       'SELECT * FROM change_requests WHERE workspace_id = ? AND id < ? ORDER BY id DESC LIMIT ?',
       workspaceId,
       before,
+      limit,
+    );
+  }
+
+  /** A page of the change requests `search` wants, newest first: `limit` of them before `before`. */
+  search(search: ChangeRequestSearch, before: number, limit: number): ChangeRequestRow[] {
+    const where = ['id < ?'];
+    const args: Array<string | number> = [before];
+    if (search.memberId !== undefined) {
+      where.push('workspace_id IN (SELECT workspace_id FROM workspace_members WHERE user_id = ?)');
+      args.push(search.memberId);
+    }
+    if (search.workspaceId !== undefined) {
+      where.push('workspace_id = ?');
+      args.push(search.workspaceId);
+    }
+    if (search.status !== undefined) {
+      where.push('status = ?');
+      args.push(search.status);
+    }
+    for (const word of search.words ?? []) {
+      where.push("title LIKE ? ESCAPE '\\'");
+      args.push(containing(word));
+    }
+    if (search.authorId !== undefined) {
+      where.push('author_id = ?');
+      args.push(search.authorId);
+    }
+    if (search.reviewerId !== undefined) {
+      where.push('id IN (SELECT cr_id FROM cr_reviewers WHERE user_id = ?)');
+      args.push(search.reviewerId);
+    }
+    if (search.fileId !== undefined) {
+      where.push('file_id = ?');
+      args.push(search.fileId);
+    }
+    return this.sql.all<ChangeRequestRow>(
+      `SELECT * FROM change_requests WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ?`,
+      ...args,
       limit,
     );
   }

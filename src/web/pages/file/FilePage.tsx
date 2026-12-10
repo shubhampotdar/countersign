@@ -29,6 +29,7 @@ import type { NewKeyOutput } from '../../components/version-preview/preview';
 import { VersionPreview } from '../../components/version-preview/VersionPreview';
 import { useCrumbs } from '../../crumbs';
 import { useToast } from '../../toast';
+import { DefaultReviewers } from './DefaultReviewers';
 import { DraftsTab } from './DraftsTab';
 import { HistoryTab } from './HistoryTab';
 import { LockedVersions } from './LockedVersions';
@@ -36,6 +37,7 @@ import { LockVersionModal } from './LockVersionModal';
 import { OutputsTab } from './OutputsTab';
 import { StartDraftModal } from './StartDraftModal';
 import { VersionTag } from './VersionTag';
+import { KnownPeople } from '../../people';
 
 type FileTab = 'preview' | 'history' | 'drafts' | 'activity' | 'outputs';
 
@@ -82,140 +84,150 @@ export function FilePage(): ReactElement {
   const versionItems = versions.items ?? data.versions;
   const draftItems = drafts.items ?? data.drafts;
   return (
-    <div className="page">
-      <ReloadFailed error={error} onRetry={reload} />
-      <div className="ph">
-        <FileIcon kind={file.kind} />
-        <div className="grow">
-          <h1>{file.name}</h1>
-          <div className="sub">
-            <span className="tag main">
-              {T.main} · version {main.number}
-            </span>
-            <VersionTag version={main} />
-            <span>
-              updated <Time iso={main.createdAt} /> by{' '}
-              <Person id={main.authorId} withAvatar={false} />
-            </span>
+    // the people this page's data names, for every name shown on it
+    <KnownPeople users={data.users}>
+      <div className="page">
+        <ReloadFailed error={error} onRetry={reload} />
+        <div className="ph">
+          <FileIcon kind={file.kind} />
+          <div className="grow">
+            <h1>{file.name}</h1>
+            <div className="sub">
+              <span className="tag main">
+                {T.main} · version {main.number}
+              </span>
+              <VersionTag version={main} />
+              <span>
+                updated <Time iso={main.createdAt} /> by{' '}
+                <Person id={main.authorId} withAvatar={false} />
+              </span>
+            </div>
+          </div>
+          <div className="actions">
+            <a className="btn" href={downloadUrl(main.id)}>
+              <Download size={15} /> Download
+            </a>
+            {contributes ? (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setPlacing(true)}
+                  data-testid="place-copy"
+                >
+                  <FileInput size={15} /> Upload a returned copy
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => setStarting(true)}
+                  data-testid="start-draft"
+                >
+                  <GitBranch size={15} /> {T.startDraft}
+                </button>
+              </>
+            ) : null}
           </div>
         </div>
-        <div className="actions">
-          <a className="btn" href={downloadUrl(main.id)}>
-            <Download size={15} /> Download
-          </a>
-          {contributes ? (
-            <>
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setPlacing(true)}
-                data-testid="place-copy"
-              >
-                <FileInput size={15} /> Upload a returned copy
-              </button>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => setStarting(true)}
-                data-testid="start-draft"
-              >
-                <GitBranch size={15} /> {T.startDraft}
-              </button>
-            </>
-          ) : null}
+        <div className="banner info small mb">
+          <GitBranch size={16} />
+          <div>
+            {T.main} is the agreed version and is protected. To change it, start a draft, make your
+            edits, and ask for review. Approved changes are merged into {T.main}.
+          </div>
         </div>
-      </div>
-      <div className="banner info small mb">
-        <GitBranch size={16} />
-        <div>
-          {T.main} is the agreed version and is protected. To change it, start a draft, make your
-          edits, and ask for review. Approved changes are merged into {T.main}.
-        </div>
-      </div>
-      <RoleNote access={data.access} relevant={['contribute', 'manage']} />
-      <LockedVersions data={data} versions={versionItems} />
-      <TabList label="File views">
-        <TabButton tab="preview" current={tab} onSelect={setTab}>
-          <FileSearch size={15} /> {T.main}
-        </TabButton>
-        <TabButton tab="history" current={tab} onSelect={setTab} testId="tab-history">
-          <History size={15} /> Version history{' '}
-          <span className="count">{data.totals.versions}</span>
-        </TabButton>
-        <TabButton tab="drafts" current={tab} onSelect={setTab}>
-          <GitBranch size={15} /> {T.drafts}{' '}
-          <span className="count">{data.totals.activeDrafts}</span>
-        </TabButton>
-        {file.kind === 'xlsx' ? (
-          <TabButton tab="outputs" current={tab} onSelect={setTab} testId="tab-outputs">
-            <Gauge size={15} /> Key outputs <span className="count">{data.keyOutputs.length}</span>
+        <RoleNote access={data.access} relevant={['contribute', 'manage']} />
+        <LockedVersions data={data} versions={versionItems} />
+        <DefaultReviewers
+          fileId={file.id}
+          reviewers={data.defaultReviewers}
+          manages={manages}
+          onChanged={reload}
+        />
+        <TabList label="File views">
+          <TabButton tab="preview" current={tab} onSelect={setTab}>
+            <FileSearch size={15} /> {T.main}
           </TabButton>
-        ) : null}
-        <TabButton tab="activity" current={tab} onSelect={setTab}>
-          <Activity size={15} /> Activity
-        </TabButton>
-      </TabList>
-      {tab === 'preview' ? (
-        <VersionPreview
-          versionId={main.id}
-          fileId={file.id}
-          blame
-          onMakeOutput={file.kind === 'xlsx' && manages ? makeOutput : undefined}
-          outputs={data.keyOutputs}
-        />
-      ) : null}
-      {tab === 'outputs' ? (
-        <OutputsTab
-          mainNumber={main.number}
-          outputs={data.keyOutputs}
-          onRemove={manages ? removeOutput : undefined}
-        />
-      ) : null}
-      {tab === 'history' ? (
-        <>
-          <HistoryTab
-            data={data}
-            versions={versionItems}
-            onLock={manages ? setLocking : undefined}
+          <TabButton tab="history" current={tab} onSelect={setTab} testId="tab-history">
+            <History size={15} /> Version history{' '}
+            <span className="count">{data.totals.versions}</span>
+          </TabButton>
+          <TabButton tab="drafts" current={tab} onSelect={setTab}>
+            <GitBranch size={15} /> {T.drafts}{' '}
+            <span className="count">{data.totals.activeDrafts}</span>
+          </TabButton>
+          {file.kind === 'xlsx' ? (
+            <TabButton tab="outputs" current={tab} onSelect={setTab} testId="tab-outputs">
+              <Gauge size={15} /> Key outputs{' '}
+              <span className="count">{data.keyOutputs.length}</span>
+            </TabButton>
+          ) : null}
+          <TabButton tab="activity" current={tab} onSelect={setTab}>
+            <Activity size={15} /> Activity
+          </TabButton>
+        </TabList>
+        {tab === 'preview' ? (
+          <VersionPreview
+            versionId={main.id}
+            fileId={file.id}
+            blame
+            onMakeOutput={file.kind === 'xlsx' && manages ? makeOutput : undefined}
+            outputs={data.keyOutputs}
           />
-          <MoreButton more={versions.more} busy={versions.loadingMore} error={versions.error} />
-        </>
-      ) : null}
-      {tab === 'drafts' ? (
-        <>
-          <DraftsTab drafts={draftItems} />
-          <MoreButton more={drafts.more} busy={drafts.loadingMore} error={drafts.error} />
-        </>
-      ) : null}
-      {tab === 'activity' ? (
-        <div className="card">
-          <div className="card-b">
-            {data.activity.map((event) => (
-              <EventLine key={event.id} e={event} showContext />
-            ))}
+        ) : null}
+        {tab === 'outputs' ? (
+          <OutputsTab
+            mainNumber={main.number}
+            outputs={data.keyOutputs}
+            onRemove={manages ? removeOutput : undefined}
+          />
+        ) : null}
+        {tab === 'history' ? (
+          <>
+            <HistoryTab
+              data={data}
+              versions={versionItems}
+              onLock={manages ? setLocking : undefined}
+            />
+            <MoreButton more={versions.more} busy={versions.loadingMore} error={versions.error} />
+          </>
+        ) : null}
+        {tab === 'drafts' ? (
+          <>
+            <DraftsTab drafts={draftItems} />
+            <MoreButton more={drafts.more} busy={drafts.loadingMore} error={drafts.error} />
+          </>
+        ) : null}
+        {tab === 'activity' ? (
+          <div className="card">
+            <div className="card-b">
+              {data.activity.map((event) => (
+                <EventLine key={event.id} e={event} showContext />
+              ))}
+            </div>
           </div>
-        </div>
-      ) : null}
-      {starting ? (
-        <StartDraftModal
-          fileId={file.id}
-          mainNumber={main.number}
-          onClose={() => setStarting(false)}
-        />
-      ) : null}
-      {placing ? (
-        <PlaceCopyModal fileId={file.id} kind={file.kind} onClose={() => setPlacing(false)} />
-      ) : null}
-      {locking ? (
-        <LockVersionModal
-          version={locking}
-          onClose={() => setLocking(null)}
-          onDone={() => {
-            setLocking(null);
-            reload();
-          }}
-        />
-      ) : null}
-    </div>
+        ) : null}
+        {starting ? (
+          <StartDraftModal
+            fileId={file.id}
+            mainNumber={main.number}
+            onClose={() => setStarting(false)}
+          />
+        ) : null}
+        {placing ? (
+          <PlaceCopyModal fileId={file.id} kind={file.kind} onClose={() => setPlacing(false)} />
+        ) : null}
+        {locking ? (
+          <LockVersionModal
+            version={locking}
+            onClose={() => setLocking(null)}
+            onDone={() => {
+              setLocking(null);
+              reload();
+            }}
+          />
+        ) : null}
+      </div>
+    </KnownPeople>
   );
 }

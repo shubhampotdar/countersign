@@ -10,6 +10,7 @@ import type { CommentRecord, CommentReply, CommentThread } from '../../shared/ap
 import type { ActivityEvent, UsersById, VersionView } from '../../shared/api/records';
 import type { ChangeRequestSummary } from '../../shared/api/workspaces';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
+import { RawJson } from './route';
 import type { CommentRow } from '../db/tables/comments';
 import type { EventRow } from '../db/tables/events';
 import type { VersionRow } from '../db/tables/versions';
@@ -63,9 +64,35 @@ export function commentView(c: CommentRow): CommentRecord {
   };
 }
 
-/** Every user by id, for pages that show names and avatars. */
-export function usersById(wf: Workflow): UsersById {
-  return Object.fromEntries(wf.db.users.all().map((u) => [u.id, u]));
+/** Every short string in a page, outside the files' own contents, which are not walked. */
+function stringsIn(value: unknown, into: Set<string>, depth = 0): void {
+  if (typeof value === 'string') {
+    if (value.length <= MAX_USER_ID) into.add(value);
+  } else if (
+    value !== null &&
+    typeof value === 'object' &&
+    !(value instanceof RawJson) &&
+    depth < 16
+  )
+    for (const v of Array.isArray(value) ? value : Object.values(value))
+      stringsIn(v, into, depth + 1);
+}
+const MAX_USER_ID = 64;
+
+/**
+ * A page with the people it names, by id, for names and avatars: those of its
+ * strings that are the id of someone who is, or once acted, in its workspace.
+ * Nobody else on the instance is named.
+ */
+export function withUsers<T extends object>(
+  wf: Workflow,
+  workspaceId: number,
+  page: T,
+): T & { users: UsersById } {
+  const strings = new Set<string>();
+  stringsIn(page, strings);
+  const users = wf.db.users.ofWorkspaceAmong(workspaceId, [...strings]);
+  return { ...page, users: Object.fromEntries(users.map((u) => [u.id, u])) };
 }
 
 /** A change request as listed on a workspace page. */

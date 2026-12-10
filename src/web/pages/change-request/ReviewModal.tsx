@@ -3,7 +3,9 @@ import { useState, type ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import { T } from '../../../shared/glossary';
 import { review } from '../../../shared/api/change-requests';
+import type { ConflictReason } from '../../../shared/api/common';
 import { call } from '../../api/call';
+import { conflictReason } from '../../api/client';
 import { useAction } from '../../api/hooks';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
@@ -30,7 +32,7 @@ export function ReviewModal({
   const [body, setBody] = useState('');
   // refused as out of date (a newer draft version, or the request closed meanwhile): the server's
   // words say which, and the page is loaded again from here
-  const [outdated, setOutdated] = useState(false);
+  const [outdated, setOutdated] = useState<ConflictReason | null>(null);
   const approving = state === 'approved';
   const submit = (): Promise<boolean> =>
     run(
@@ -40,7 +42,7 @@ export function ReviewModal({
         onDone();
       },
       (error) => {
-        if (error.status === 409) setOutdated(true);
+        if (error.status === 409) setOutdated(conflictReason(error) ?? 'other');
         return false;
       },
     );
@@ -63,7 +65,7 @@ export function ReviewModal({
               onClick={onDone}
               data-testid="review-reload"
             >
-              Load the page again
+              {outdated === 'head_moved' ? 'Show the newer version' : 'Load the page again'}
             </button>
           ) : (
             <button

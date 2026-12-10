@@ -39,7 +39,9 @@
     "format:check": "prettier . --check",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
     "e2e": "tsx scripts/e2e.ts",
-    "bench:bar": "tsx benchmarks/engine/bar.ts"
+    "bench:bar": "tsx benchmarks/engine/bar.ts",
+    "openapi": "tsx scripts/openapi.ts",
+    "docs:tables": "tsx scripts/docs-tables.ts"
   },
   "engines": {
     "node": ">=22.13"

@@ -10,6 +10,7 @@
  * change that runs out of time may still have been made: the person is told so, and whatever
  * listens with `onMaybeChanged` loads again, so what is on screen is what the server now holds.
  */
+import { ConflictReason } from '../../shared/api/common';
 
 export type FailureReason =
   /** the server refused with an explanation (`{ error }`), kept in the message */
@@ -229,6 +230,13 @@ function plainWords(status: number, retryAfter: number | null): string | null {
     default:
       return null;
   }
+}
+
+/** Which conflict a 409 is (`reason` in its body), to act on without reading its words. */
+export function conflictReason(error: ApiError): ConflictReason | null {
+  if (error.status !== 409 || typeof error.body !== 'object' || error.body === null) return null;
+  const parsed = ConflictReason.safeParse((error.body as { reason?: unknown }).reason);
+  return parsed.success ? parsed.data : null;
 }
 
 async function failure(res: Response): Promise<ApiError> {

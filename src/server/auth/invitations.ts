@@ -37,9 +37,15 @@ function workspaceOf(core: IdentityCore, id: number): { id: number; name: string
   return workspace;
 }
 
-export function listInvitations(core: IdentityCore, workspaceId: number): Invitation[] {
+/** A workspace's invitations, newest first: `limit` from `offset`. */
+export function listInvitations(
+  core: IdentityCore,
+  workspaceId: number,
+  offset: number,
+  limit: number,
+): Invitation[] {
   workspaceOf(core, workspaceId);
-  return core.db.invitations.ofWorkspace(workspaceId).map((row) => view(core, row));
+  return core.db.invitations.ofWorkspace(workspaceId, offset, limit).map((row) => view(core, row));
 }
 
 /** Without email the link is returned, once, for the inviter to pass on. */

@@ -15,7 +15,10 @@ import {
 import type { CommentThread, KeyOutputPlacement } from '../../../shared/api/change-requests';
 import type { KindKey } from '../../../shared/kinds';
 import { plural } from '../../format';
-import { a1, cellKey, type CellRange, type Selection } from '../sheet-grid/addresses';
+import { a1, cellKey, parseA1, type CellRange, type Selection } from '../sheet-grid/addresses';
+import { ItemSections } from '../item-changes/ItemSections';
+import { NotRecalculated } from './NotRecalculated';
+import { workbookItemSections, type ItemChange } from '../item-changes/item-kinds';
 import { Grid } from '../sheet-grid/Grid';
 import { CellInspector } from './CellInspector';
 import { ChangeGroup } from './ChangeList';
@@ -66,6 +69,7 @@ export function XlsxDiffView({
   const sheets = diff.sheets;
   const items = useMemo(() => changeItems(diff), [diff]);
   const others = useMemo(() => otherChanges(diff, KNOWN_DIFF_PARTS.xlsx), [diff]);
+  const itemSections = useMemo(() => workbookItemSections(diff), [diff]);
   const [active, setActive] = useState<ReadonlySet<KindKey>>(new Set());
   const [showRecalc, setShowRecalc] = useState(true);
   const [recalcOpen, setRecalcOpen] = useState<ReadonlySet<number>>(new Set());
@@ -124,10 +128,16 @@ export function XlsxDiffView({
       <div className="col" style={{ gap: 10 }}>
         <Notices notices={diff.notices} />
         <div className="empty">This workbook has no sheets.</div>
+        <NotRecalculated cells={diff.notRecalculated} />
+        <ItemSections sections={itemSections} />
       </div>
     );
   }
 
+  const showItem = (item: ItemChange): void => {
+    const cell = 'address' in item && item.sheet ? parseA1(item.address ?? '') : null;
+    if (cell && 'sheet' in item && item.sheet) nav.goTo({ sheet: item.sheet, ...cell });
+  };
   const toggleKind = (kind: KindKey): void => {
     const next = new Set(active);
     if (next.has(kind)) next.delete(kind);
@@ -241,6 +251,8 @@ export function XlsxDiffView({
           </div>
         </div>
       </div>
+      <NotRecalculated cells={diff.notRecalculated} onShow={nav.goTo} />
+      <ItemSections sections={itemSections} onPlace={showItem} />
     </div>
   );
 }

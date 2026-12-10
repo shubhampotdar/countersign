@@ -56,6 +56,15 @@ async function seed(owner: string, name: string): Promise<Record<string, number>
     { email: `${name.toLowerCase()}@example.com`, role: 'viewer' },
     'http://x',
   ).invitation;
+  const webhook = services.db.webhooks.insert({
+    workspaceId: ws.id,
+    url: `https://${name.toLowerCase()}.example.com/hook`,
+    description: `${name} hook`,
+    events: '["file.created"]',
+    active: true,
+    secret: 'sealed',
+    createdBy: owner,
+  });
   return {
     workspaces: ws.id,
     files: file.id,
@@ -66,6 +75,8 @@ async function seed(owner: string, name: string): Promise<Record<string, number>
     comments: comment.id,
     'key-outputs': output.id,
     invitations: invitation.id,
+    webhooks: webhook,
+    'webhook-deliveries': services.db.deliveries.queue({ webhookId: webhook, event: 'ping' }),
   };
 }
 

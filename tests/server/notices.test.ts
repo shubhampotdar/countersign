@@ -84,6 +84,26 @@ it('carries text a document holds that is not compared, from upload to evidence'
   expect(found.record).toEqual(expect.arrayContaining([notice]));
 });
 
+/** The engine's sentence on a document that arrived with tracked changes. */
+const isTracked = (n: string) => /tracked changes \(1 insertion and 1 deletion, by .*Lee/.test(n);
+
+it('says once that a document arrived with tracked changes, from upload to evidence', async () => {
+  const tracked =
+    p('Intro') +
+    '<w:p><w:ins w:id="1" w:author="Lee"><w:r><w:t>Added by Lee</w:t></w:r></w:ins></w:p>' +
+    '<w:p><w:del w:id="2" w:author="Kim"><w:r><w:delText>Cut by Kim</w:delText></w:r></w:del></w:p>';
+  const file = await s.wf.addFile(wsId, 'Tracked.docx', await docOf(tracked), 'ana');
+  // the engine puts it in DocModel.notices; the server must not add it a second time
+  expect(file.notices.filter(isTracked)).toHaveLength(1);
+  const found = await throughMerge(file.id, (id) =>
+    s.wf.editDocDraft(id, [{ index: 0, text: 'Intro, reworded' }], 'edit', 'ana'),
+  );
+  expect(found.version.notices.filter(isTracked)).toHaveLength(1);
+  expect(found.evidence.whatChanged.notices.filter(isTracked)).toHaveLength(1);
+  for (const list of [found.diff.notices ?? [], found.record, found.evidence.merge?.notices ?? []])
+    expect((list as string[]).filter(isTracked).length).toBeLessThanOrEqual(1);
+});
+
 it('carries formulas that could not be recalculated, naming the cells in the evidence', async () => {
   const book = await makeXlsx({ S: [[5, '=INDIRECT("A1")*2']] });
   const file = await s.wf.addFile(wsId, 'Book.xlsx', book, 'ana');
@@ -94,8 +114,9 @@ it('carries formulas that could not be recalculated, naming the cells in the evi
   expect(found.version.notices).toEqual([notice]);
   expect(found.evidence.whatChanged.notices).toEqual([notice]);
   expect(found.evidence.merge?.notices).toEqual([notice]);
-  // a written file does not keep the marks, so a diff of stored files lists no cells (engine track)
-  expect(found.evidence.whatChanged.notRecalculated).toEqual(found.diff.notRecalculated ?? []);
+  // the file read back does not know them; the writer said which, and the version kept it
+  expect(found.evidence.whatChanged.notRecalculated).toEqual(['S!B1']);
+  expect(JSON.parse(s.wf.version(found.version.id).notRecalculated ?? '[]')).toEqual(['S!B1']);
 });
 
 const event = (data: Record<string, number>) => ({

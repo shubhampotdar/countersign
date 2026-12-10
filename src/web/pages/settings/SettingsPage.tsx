@@ -1,11 +1,12 @@
 /**
- * Your settings: profile, password, sessions and API tokens, one section per address
+ * Your settings: profile, password, notifications, sessions and API tokens, one section per address
  * (`/settings/password`). The demo's sample people have no accounts, so it has none of these.
  */
 import type { ReactElement } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
 import { useCrumbs } from '../../crumbs';
 import { useIdentity } from '../../identity/IdentityProvider';
+import { NotificationsSection } from './NotificationsSection';
 import { PasswordSection } from './PasswordSection';
 import { ProfileSection } from './ProfileSection';
 import { SessionsSection } from './SessionsSection';
@@ -14,6 +15,7 @@ import { TokensSection } from './TokensSection';
 const SECTIONS = {
   profile: 'Profile',
   password: 'Password',
+  notifications: 'Notifications',
   sessions: 'Sessions',
   tokens: 'API tokens',
 } as const;
@@ -61,6 +63,7 @@ export function SettingsPage(): ReactElement {
         <section className="card grow" aria-label={section ? SECTIONS[section] : 'Not found'}>
           {section === 'profile' ? <ProfileSection me={me} /> : null}
           {section === 'password' ? <PasswordSection /> : null}
+          {section === 'notifications' ? <NotificationsSection /> : null}
           {section === 'sessions' ? <SessionsSection /> : null}
           {section === 'tokens' ? <TokensSection /> : null}
           {section === null ? <div className="card-b">There is no such section.</div> : null}

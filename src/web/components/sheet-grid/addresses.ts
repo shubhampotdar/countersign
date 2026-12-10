@@ -22,6 +22,12 @@ export function columnNumber(letters: string): number {
   return col;
 }
 
+/** "B4", "$B$4" or the first cell of "B4:C9" → row and column; null for anything else. */
+export function parseA1(address: string): { r: number; c: number } | null {
+  const match = /^\$?([A-Z]+)\$?(\d+)(?::|$)/.exec(address);
+  return match ? { r: Number(match[2]), c: columnNumber(match[1]) } : null;
+}
+
 /** A1-style address of a cell. */
 export function a1(r: number, c: number): string {
   return `${colLetters(c)}${r}`;

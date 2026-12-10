@@ -136,6 +136,8 @@ export interface WrittenFile {
   size: number;
   writer: 'patch' | 'rebuild' | 'upload';
   notices: string[];
+  /** cells written with their old value: the file read back does not know them */
+  notRecalculated: string[];
 }
 
 /** Store bytes a writer made, keeping their model, which also checks them. */
@@ -162,6 +164,7 @@ export async function editCells(
     ...(await storeWritten(ctx, 'xlsx', out.buffer)),
     writer: out.writer,
     notices: out.notices,
+    notRecalculated: out.notRecalculated ?? [],
   };
 }
 
@@ -174,7 +177,12 @@ export async function editParagraphs(
   const out = await refusingWith('The edits could not be applied to the document.', () =>
     applyParagraphEdits(source, args.blocks, { limits: ctx.limits }),
   );
-  return { ...(await storeWritten(ctx, 'docx', out)), writer: 'upload', notices: [] };
+  return {
+    ...(await storeWritten(ctx, 'docx', out)),
+    writer: 'upload',
+    notices: [],
+    notRecalculated: [],
+  };
 }
 
 /** A Word redline (tracked changes) from one stored document to another. */

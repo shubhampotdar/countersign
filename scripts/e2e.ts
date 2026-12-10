@@ -24,6 +24,7 @@ import { kindsOfChange } from './e2e/flows/kinds-of-change';
 import { outputDrivers } from './e2e/flows/output-drivers';
 import { outputsAndHistory } from './e2e/flows/outputs-and-history';
 import { realFiles } from './e2e/flows/real-files';
+import { tablet } from './e2e/flows/tablet';
 import { returnedCopies } from './e2e/flows/returned-copies';
 import { sessionOf } from './e2e/api';
 import { structuralMerge } from './e2e/flows/structural-merge';
@@ -52,6 +53,7 @@ const FLOWS = [
   kindsOfChange,
   outputDrivers,
   realFiles,
+  tablet,
   identity,
 ];
 

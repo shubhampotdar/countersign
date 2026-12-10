@@ -24,6 +24,7 @@ import { AskReviewModal } from './AskReviewModal';
 import { ChangesCard, ClosedRequestBanner } from './ChangesCard';
 import { UploadCard } from './UploadCard';
 import { VersionsCard } from './VersionsCard';
+import { KnownPeople } from '../../people';
 
 export function DraftPage(): ReactElement {
   const { id } = useParams();
@@ -62,118 +63,125 @@ export function DraftPage(): ReactElement {
     });
   };
   return (
-    <div className="page">
-      <ReloadFailed error={error} onRetry={reload} />
-      <div className="ph">
-        <FileIcon kind={file.kind} />
-        <div className="grow">
-          <div className="title-row">
-            <h1>{draft.name}</h1>
-            <span className="pill draft">
-              <GitBranch size={13} /> {T.draft}
-              {active ? '' : ` · ${draft.status}`}
-            </span>
+    // the people this page's data names, for every name shown on it
+    <KnownPeople users={data.users}>
+      <div className="page">
+        <ReloadFailed error={error} onRetry={reload} />
+        <div className="ph">
+          <FileIcon kind={file.kind} />
+          <div className="grow">
+            <div className="title-row">
+              <h1>{draft.name}</h1>
+              <span className="pill draft">
+                <GitBranch size={13} /> {T.draft}
+                {active ? '' : ` · ${draft.status}`}
+              </span>
+            </div>
+            <div className="sub">
+              <span>
+                Draft of <Link to={`/f/${file.id}`}>{file.name}</Link>
+              </span>
+              ·
+              <span>
+                started by <Person id={draft.createdBy} withAvatar={false} />{' '}
+                <Time iso={draft.createdAt} /> from {T.main} version {data.base.number}
+              </span>
+            </div>
           </div>
-          <div className="sub">
-            <span>
-              Draft of <Link to={`/f/${file.id}`}>{file.name}</Link>
-            </span>
-            ·
-            <span>
-              started by <Person id={draft.createdBy} withAvatar={false} />{' '}
-              <Time iso={draft.createdAt} /> from {T.main} version {data.base.number}
-            </span>
+          <div className="actions">
+            <a className="btn" href={downloadUrl(data.head.id)} data-testid="download-latest">
+              <Download size={15} /> Download latest
+            </a>
+            {changeable ? (
+              <Link className="btn" to={`/d/${draft.id}/edit`} data-testid="edit-in-browser">
+                <PencilLine size={15} /> Edit in browser
+              </Link>
+            ) : null}
+            {changeable && !openCr ? (
+              <button
+                type="button"
+                className="btn primary"
+                disabled={!hasChanges}
+                onClick={() => setAsking(true)}
+                title={hasChanges ? '' : 'Add a version first'}
+                data-testid="ask-review"
+              >
+                <GitPullRequest size={15} /> {T.openChangeRequest}
+              </button>
+            ) : null}
+            {openCr ? (
+              <Link className="btn primary" to={`/cr/${openCr.id}`}>
+                <GitPullRequest size={15} /> View {T.changeRequest.toLowerCase()} #{openCr.number}
+              </Link>
+            ) : null}
           </div>
         </div>
-        <div className="actions">
-          <a className="btn" href={downloadUrl(data.head.id)} data-testid="download-latest">
-            <Download size={15} /> Download latest
-          </a>
-          {changeable ? (
-            <Link className="btn" to={`/d/${draft.id}/edit`} data-testid="edit-in-browser">
-              <PencilLine size={15} /> Edit in browser
-            </Link>
-          ) : null}
-          {changeable && !openCr ? (
-            <button
-              type="button"
-              className="btn primary"
-              disabled={!hasChanges}
-              onClick={() => setAsking(true)}
-              title={hasChanges ? '' : 'Add a version first'}
-              data-testid="ask-review"
-            >
-              <GitPullRequest size={15} /> {T.openChangeRequest}
-            </button>
-          ) : null}
-          {openCr ? (
-            <Link className="btn primary" to={`/cr/${openCr.id}`}>
-              <GitPullRequest size={15} /> View {T.changeRequest.toLowerCase()} #{openCr.number}
-            </Link>
-          ) : null}
-        </div>
-      </div>
 
-      {active ? <RoleNote access={data.access} relevant={['contribute']} /> : null}
-      {data.cr && data.cr.status !== 'open' ? <ClosedRequestBanner cr={data.cr} /> : null}
-      {active && data.mainMoved ? (
-        <div className="banner warn mb">
-          <Info size={16} />
-          <div>
-            {T.main} has moved on since this draft started (now version {data.mainVersion.number}).
-            That is fine: when this is merged, both sets of changes are combined, and anything that
-            clashes is shown for a decision.
+        {active ? <RoleNote access={data.access} relevant={['contribute']} /> : null}
+        {data.cr && data.cr.status !== 'open' ? <ClosedRequestBanner cr={data.cr} /> : null}
+        {active && data.mainMoved ? (
+          <div className="banner warn mb">
+            <Info size={16} />
+            <div>
+              {T.main} has moved on since this draft started (now version {data.mainVersion.number}
+              ). That is fine: when this is merged, both sets of changes are combined, and anything
+              that clashes is shown for a decision.
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      <div className="grid-2">
-        <div className="col gap-lg">
-          <ImpactPanel
-            impact={data.impact}
-            linkFor={data.cr ? changeLink(data.cr.id) : undefined}
-          />
-          <ChangesCard data={data} hasChanges={hasChanges} />
-          {changeable ? (
-            <UploadCard
-              draftId={draft.id}
-              headVersionId={data.head.id}
-              kind={file.kind}
-              onDone={reload}
+        <div className="grid-2">
+          <div className="col gap-lg">
+            <ImpactPanel
+              impact={data.impact}
+              linkFor={data.cr ? changeLink(data.cr.id) : undefined}
             />
-          ) : null}
+            <ChangesCard data={data} hasChanges={hasChanges} />
+            {changeable ? (
+              <UploadCard
+                draftId={draft.id}
+                headVersionId={data.head.id}
+                kind={file.kind}
+                onDone={reload}
+              />
+            ) : null}
+          </div>
+          <div className="col">
+            <VersionsCard
+              versions={versions.items ?? data.versions}
+              base={data.base}
+              more={
+                <MoreButton
+                  more={versions.more}
+                  busy={versions.loadingMore}
+                  error={versions.error}
+                />
+              }
+            />
+            {changeable && !openCr ? (
+              <button type="button" className="btn danger sm" onClick={() => setDiscarding(true)}>
+                <Trash2 size={13} /> Discard draft
+              </button>
+            ) : null}
+          </div>
         </div>
-        <div className="col">
-          <VersionsCard
-            versions={versions.items ?? data.versions}
-            base={data.base}
-            more={
-              <MoreButton more={versions.more} busy={versions.loadingMore} error={versions.error} />
-            }
-          />
-          {changeable && !openCr ? (
-            <button type="button" className="btn danger sm" onClick={() => setDiscarding(true)}>
-              <Trash2 size={13} /> Discard draft
-            </button>
-          ) : null}
-        </div>
+        {asking ? (
+          <AskReviewModal draft={draft} file={file} onClose={() => setAsking(false)} />
+        ) : null}
+        {discarding ? (
+          <ConfirmDialog
+            title="Discard this draft?"
+            confirmLabel="Discard draft"
+            busy={discardAction.busy}
+            failure={discardAction.failure}
+            onConfirm={() => void discard()}
+            onCancel={() => setDiscarding(false)}
+            testId="confirm-discard"
+          >
+            Its versions stay in the history, but it can no longer be merged.
+          </ConfirmDialog>
+        ) : null}
       </div>
-      {asking ? (
-        <AskReviewModal draft={draft} file={file} onClose={() => setAsking(false)} />
-      ) : null}
-      {discarding ? (
-        <ConfirmDialog
-          title="Discard this draft?"
-          confirmLabel="Discard draft"
-          busy={discardAction.busy}
-          failure={discardAction.failure}
-          onConfirm={() => void discard()}
-          onCancel={() => setDiscarding(false)}
-          testId="confirm-discard"
-        >
-          Its versions stay in the history, but it can no longer be merged.
-        </ConfirmDialog>
-      ) : null}
-    </div>
+    </KnownPeople>
   );
 }

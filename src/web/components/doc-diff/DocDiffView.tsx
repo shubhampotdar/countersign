@@ -7,6 +7,8 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { BlockDiff, DocDiff, DocModel } from '../../../engine/browser';
 import type { CommentThread } from '../../../shared/api/change-requests';
 import { Notices } from '../Notices';
+import { ItemSections } from '../item-changes/ItemSections';
+import { docItemSections, type ItemChange } from '../item-changes/item-kinds';
 import { OtherChanges } from '../other-changes/OtherChanges';
 import { KNOWN_DIFF_PARTS, otherChanges } from '../other-changes/other-changes';
 import { scrollWithin } from '../sheet-grid/scroll';
@@ -47,6 +49,7 @@ export function DocDiffView({
   const [scrollRequest, setScrollRequest] = useState<{ index: number } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const others = useMemo(() => otherChanges(diff, KNOWN_DIFF_PARTS.docx), [diff]);
+  const itemSections = useMemo(() => docItemSections(diff), [diff]);
   const threadMap = threadsByBlock(threads);
   const threadsOn = (block: BlockDiff): CommentThread[] =>
     block.newIndex === null ? [] : (threadMap.get(block.newIndex) ?? []);
@@ -83,6 +86,14 @@ export function DocDiffView({
   const step = (direction: 1 | -1): void => {
     if (!changed.length) return;
     select(changed[stepIndex(position, direction, changed.length)].index);
+  };
+  // a note's paragraph: in the later version, or the earlier one when the note was removed
+  const showItem = (item: ItemChange): void => {
+    if (!('block' in item) || item.block === undefined) return;
+    const index = diff.blocks.findIndex((b) =>
+      item.change === 'removed' ? b.oldIndex === item.block : b.newIndex === item.block,
+    );
+    if (index >= 0) select(index);
   };
   const selectedBlock = selected === null ? null : diff.blocks[selected];
   const items = pageItems(diff.blocks, onlyChanges, expanded, (b) => threadsOn(b).length > 0);
@@ -191,6 +202,7 @@ export function DocDiffView({
           </div>
         </div>
       </div>
+      <ItemSections sections={itemSections} onPlace={showItem} />
     </div>
   );
 }

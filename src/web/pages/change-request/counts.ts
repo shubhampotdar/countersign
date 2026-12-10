@@ -11,11 +11,16 @@ export function isWorkbookCounts(
 }
 
 /**
- * The number on the Changes tab: changes someone made. Recalculated cells are
- * left out (they follow from the others), and so are formulas typed over,
- * which the formula count already includes.
+ * The number on the Changes tab: changes someone made. The server counts them
+ * (`changes`, items such as defined names and headers included); counts from
+ * the engine alone are summed here, leaving out recalculated cells (they follow
+ * from the others) and formulas typed over, which the formula count already
+ * includes.
  */
-export function changeCount(counts: WorkbookCounts | DocumentCounts): number {
+export function changeCount(
+  counts: (WorkbookCounts | DocumentCounts) & { changes?: number },
+): number {
+  if (typeof counts.changes === 'number') return counts.changes;
   if (isWorkbookCounts(counts)) {
     return (
       counts.input +

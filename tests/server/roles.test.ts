@@ -45,6 +45,8 @@ const THINGS: Record<string, TargetKind> = {
   comments: 'comment',
   'key-outputs': 'key-output',
   invitations: 'invitation',
+  webhooks: 'webhook',
+  'webhook-deliveries': 'delivery',
 };
 
 /** Path parameters a route in a workspace leaves to its handler, and why that is safe. */
@@ -125,6 +127,17 @@ describe('the route walk', () => {
  */
 type Need = WorkspaceRole | 'own' | 'merge';
 const NEEDS: Record<string, Need> = {
+  'PUT /files/:id/default-reviewers': 'owner',
+  'POST /change-requests/:id/checks': 'editor',
+  'GET /workspaces/:id/webhooks': 'owner',
+  'POST /workspaces/:id/webhooks': 'owner',
+  'PATCH /webhooks/:id': 'owner',
+  'DELETE /webhooks/:id': 'owner',
+  'POST /webhooks/:id/secret': 'owner',
+  'POST /webhooks/:id/ping': 'owner',
+  'GET /webhooks/:id/deliveries': 'owner',
+  'GET /webhook-deliveries/:id': 'owner',
+  'POST /webhook-deliveries/:id/redeliver': 'owner',
   'GET /workspaces/:id': 'viewer',
   'GET /workspaces/:id/files': 'viewer',
   'GET /workspaces/:id/change-requests': 'viewer',
@@ -222,6 +235,8 @@ describe('the role matrix', () => {
     comment: 0,
     keyOutput: 0,
     invitation: 0,
+    webhook: 0,
+    delivery: 0,
   };
 
   beforeAll(async () => {
@@ -273,6 +288,16 @@ describe('the role matrix', () => {
       { email: 'new@example.com', role: 'viewer' },
       'http://x',
     ).invitation.id;
+    ids.webhook = db.webhooks.insert({
+      workspaceId: ws.id,
+      url: 'http://127.0.0.1:9/hook',
+      description: '',
+      events: '["file.created"]',
+      active: true,
+      secret: 'sealed',
+      createdBy: 'own',
+    });
+    ids.delivery = db.deliveries.queue({ webhookId: ids.webhook, event: 'ping' });
 
     // every route, through the real route layer; those in a workspace with handlers that do nothing
     const stubbed = apiRoutes({
@@ -358,6 +383,10 @@ describe('the role matrix', () => {
           return String(ids.keyOutput);
         case 'invitations':
           return String(ids.invitation);
+        case 'webhooks':
+          return String(ids.webhook);
+        case 'webhook-deliveries':
+          return String(ids.delivery);
         default:
           throw new Error(`no id for :${name} in ${path}`);
       }

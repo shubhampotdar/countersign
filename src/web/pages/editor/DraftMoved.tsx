@@ -7,7 +7,7 @@ import { useState, type ReactElement } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { getDraft, type DraftPageData } from '../../../shared/api/drafts';
 import type { VersionView } from '../../../shared/api/records';
-import type { ApiError } from '../../api/client';
+import { conflictReason, type ApiError } from '../../api/client';
 import { call } from '../../api/call';
 import { useToast } from '../../toast';
 
@@ -24,14 +24,10 @@ export function useDraftHead(draft: DraftPageData): DraftHead {
   const toast = useToast();
   const [newer, setNewer] = useState<VersionView | null>(null);
   const moved = (error: ApiError): boolean => {
-    if (error.status !== 409) return false;
-    const before = newer?.id ?? draft.head.id;
-    // a 409 also comes for a draft that closed meanwhile: only a newer version is named as one
+    // only a newer version is named as one; a draft that closed meanwhile is said in the server's words
+    if (conflictReason(error) !== 'head_moved') return false;
     void call(getDraft, { params: { id: draft.draft.id } })
-      .then((fresh) => {
-        if (fresh.head.id === before) toast('error', error.message);
-        else setNewer(fresh.head);
-      })
+      .then((fresh) => setNewer(fresh.head))
       .catch(() => toast('error', error.message));
     return true;
   };

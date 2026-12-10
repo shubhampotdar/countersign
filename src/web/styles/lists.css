@@ -45,3 +45,71 @@
   justify-content: space-between;
   align-items: center;
 }
+
+/* the events a webhook is sent for */
+.webhook-events {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 4px 16px;
+}
+.webhook-events legend {
+  margin-bottom: 6px;
+}
+.webhook-deliveries {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+}
+
+/* a mention in a comment, and the people offered while writing one */
+.mention {
+  color: var(--brand-2);
+  font-weight: 600;
+}
+.mention-box {
+  position: relative;
+}
+.mention-list {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  top: 100%;
+  min-width: 260px;
+  margin: 2px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+}
+.mention-list [role='option'] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.mention-list [role='option'][aria-selected='true'] {
+  background: var(--surface-2);
+}
+
+/* a file's default reviewers, each a removable chip */
+.reviewer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.reviewer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}

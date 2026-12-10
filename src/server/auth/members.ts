@@ -23,8 +23,16 @@ export function memberView(db: Db, row: MemberRow): Member {
   };
 }
 
-export function listMembers(core: IdentityCore, workspaceId: number): Member[] {
-  return core.db.members.inWorkspace(workspaceId).map((row) => memberView(core.db, row));
+/** A workspace's members, owners first: `limit` from `offset`. */
+export function listMembers(
+  core: IdentityCore,
+  workspaceId: number,
+  offset: number,
+  limit: number,
+): Member[] {
+  return core.db.members
+    .inWorkspace(workspaceId, offset, limit)
+    .map((row) => memberView(core.db, row));
 }
 
 function notAMember(): HttpError {
@@ -55,6 +63,8 @@ export function changeMemberRole(
     if (current.role === 'owner' && db.members.countOwners(workspaceId) === 1)
       throw onlyOwner(db, userId);
     db.members.put(workspaceId, userId, role);
+    // a viewer cannot review, so is no longer asked by default (D21)
+    if (role === 'viewer') db.defaultReviewers.removeFromWorkspace(workspaceId, userId);
     audit(db, doer.userId, doer.client, {
       action: 'member-role-changed',
       target: accountTarget(db, userId),
@@ -82,6 +92,7 @@ export function removeMember(
     if (current.role === 'owner' && db.members.countOwners(workspaceId) === 1)
       throw onlyOwner(db, userId);
     db.members.remove(workspaceId, userId);
+    db.defaultReviewers.removeFromWorkspace(workspaceId, userId);
     audit(db, doer.userId, doer.client, {
       action: 'member-removed',
       target: accountTarget(db, userId),

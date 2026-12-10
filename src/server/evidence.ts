@@ -8,6 +8,7 @@ import { createPublicKey } from 'node:crypto';
 import type { OutputImpact, SelfCheckResult } from '../engine';
 import { publicKeyId, signEvidence } from '../engine/evidence';
 import { APP_NAME } from '../shared/glossary';
+import type { MergeTimeCheck } from '../shared/api/change-requests';
 import type { EvidencePack } from '../shared/api/evidence';
 import type { Impact } from '../shared/api/records';
 import type { WorkspaceRow } from './db/tables/workspaces';
@@ -183,6 +184,9 @@ export async function buildEvidence(
       ...changes,
       // and what writing the final draft could not recalculate, which a diff of stored files cannot see
       notices: [...new Set([...changes.notices, ...JSON.parse(head.notices ?? '[]')])],
+      notRecalculated: [
+        ...new Set([...changes.notRecalculated, ...JSON.parse(head.notRecalculated ?? '[]')]),
+      ],
     },
     keyOutputImpact: outputImpactSection(impact),
     rules: {
@@ -220,6 +224,14 @@ export async function buildEvidence(
           by: person(merge.mergedBy),
           writer: WRITER_DESCRIPTIONS[merge.writer ?? ''] ?? WRITER_DESCRIPTIONS.rebuild,
           notices: JSON.parse(merge.notices ?? '[]'),
+          lost: JSON.parse(merge.lost ?? '[]'),
+          notRecalculated: JSON.parse(merge.notRecalculated ?? '[]'),
+          checksAtMerge: (JSON.parse(merge.mergeChecks ?? '[]') as MergeTimeCheck[]).map((c) => ({
+            check: c.name,
+            key: c.key,
+            result: c.status,
+            summary: c.summary,
+          })),
           selfCheck: JSON.parse(merge.selfCheck ?? 'null'),
           refusedAttempts: failedMerges.map((m) => {
             const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');

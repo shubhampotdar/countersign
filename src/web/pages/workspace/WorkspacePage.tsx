@@ -21,6 +21,7 @@ import { AddFileModal } from './AddFileModal';
 import { FilesTab } from './FilesTab';
 import { RequestsTab } from './RequestsTab';
 import { SettingsTab } from './settings/SettingsTab';
+import { KnownPeople } from '../../people';
 
 type WorkspaceTab = 'files' | 'requests' | 'activity' | 'settings';
 
@@ -48,78 +49,81 @@ export function WorkspacePage(): ReactElement {
   const fileItems = files.items ?? data.files;
   const requestItems = requests.items ?? data.requests;
   return (
-    <div className="page">
-      <ReloadFailed error={error} onRetry={reload} />
-      <div className="ph">
-        <div className="grow">
-          <h1>{workspace.name}</h1>
-          <div className="sub">{workspace.description}</div>
+    // the people this page's data names, for every name shown on it
+    <KnownPeople users={data.users}>
+      <div className="page">
+        <ReloadFailed error={error} onRetry={reload} />
+        <div className="ph">
+          <div className="grow">
+            <h1>{workspace.name}</h1>
+            <div className="sub">{workspace.description}</div>
+          </div>
+          {can(data.access, 'contribute') ? (
+            <div className="actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setAdding(true)}
+                data-testid="add-file"
+              >
+                <Upload size={15} /> Add a file
+              </button>
+            </div>
+          ) : null}
         </div>
-        {can(data.access, 'contribute') ? (
-          <div className="actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setAdding(true)}
-              data-testid="add-file"
-            >
-              <Upload size={15} /> Add a file
-            </button>
+        {tab === 'settings' ? null : (
+          <RoleNote access={data.access} relevant={['comment', 'review', 'contribute']} />
+        )}
+        <TabList label="Workspace views">
+          <TabButton tab="files" current={tab} onSelect={setTab}>
+            <FileStack size={15} /> Files <span className="count">{data.totals.files}</span>
+          </TabButton>
+          <TabButton tab="requests" current={tab} onSelect={setTab} testId="tab-requests">
+            <GitPullRequest size={15} /> {T.changeRequests}{' '}
+            <span className="count">{data.totals.openRequests}</span>
+          </TabButton>
+          <TabButton tab="activity" current={tab} onSelect={setTab}>
+            <Activity size={15} /> Activity
+          </TabButton>
+          <TabButton tab="settings" current={tab} onSelect={setTab} testId="tab-settings">
+            <Settings size={15} /> Settings
+          </TabButton>
+        </TabList>
+        {tab === 'files' ? (
+          <>
+            <FilesTab files={fileItems} />
+            <MoreButton more={files.more} busy={files.loadingMore} error={files.error} />
+          </>
+        ) : null}
+        {tab === 'requests' ? (
+          <>
+            <RequestsTab requests={requestItems} totals={data.totals} />
+            <MoreButton more={requests.more} busy={requests.loadingMore} error={requests.error} />
+          </>
+        ) : null}
+        {tab === 'activity' ? (
+          <div className="card">
+            <div className="card-b col" style={{ gap: 2 }}>
+              {data.activity.map((event) => (
+                <EventLine key={event.id} e={event} showContext />
+              ))}
+            </div>
           </div>
         ) : null}
+        {tab === 'settings' ? (
+          <SettingsTab workspace={workspace} access={data.access} onSaved={reload} />
+        ) : null}
+        {adding ? (
+          <AddFileModal
+            workspaceId={workspace.id}
+            onClose={() => setAdding(false)}
+            onDone={() => {
+              setAdding(false);
+              reload();
+            }}
+          />
+        ) : null}
       </div>
-      {tab === 'settings' ? null : (
-        <RoleNote access={data.access} relevant={['comment', 'review', 'contribute']} />
-      )}
-      <TabList label="Workspace views">
-        <TabButton tab="files" current={tab} onSelect={setTab}>
-          <FileStack size={15} /> Files <span className="count">{data.totals.files}</span>
-        </TabButton>
-        <TabButton tab="requests" current={tab} onSelect={setTab} testId="tab-requests">
-          <GitPullRequest size={15} /> {T.changeRequests}{' '}
-          <span className="count">{data.totals.openRequests}</span>
-        </TabButton>
-        <TabButton tab="activity" current={tab} onSelect={setTab}>
-          <Activity size={15} /> Activity
-        </TabButton>
-        <TabButton tab="settings" current={tab} onSelect={setTab} testId="tab-settings">
-          <Settings size={15} /> Settings
-        </TabButton>
-      </TabList>
-      {tab === 'files' ? (
-        <>
-          <FilesTab files={fileItems} />
-          <MoreButton more={files.more} busy={files.loadingMore} error={files.error} />
-        </>
-      ) : null}
-      {tab === 'requests' ? (
-        <>
-          <RequestsTab requests={requestItems} totals={data.totals} />
-          <MoreButton more={requests.more} busy={requests.loadingMore} error={requests.error} />
-        </>
-      ) : null}
-      {tab === 'activity' ? (
-        <div className="card">
-          <div className="card-b col" style={{ gap: 2 }}>
-            {data.activity.map((event) => (
-              <EventLine key={event.id} e={event} showContext />
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {tab === 'settings' ? (
-        <SettingsTab workspace={workspace} access={data.access} onSaved={reload} />
-      ) : null}
-      {adding ? (
-        <AddFileModal
-          workspaceId={workspace.id}
-          onClose={() => setAdding(false)}
-          onDone={() => {
-            setAdding(false);
-            reload();
-          }}
-        />
-      ) : null}
-    </div>
+    </KnownPeople>
   );
 }

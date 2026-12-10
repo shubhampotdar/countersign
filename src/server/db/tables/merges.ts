@@ -28,6 +28,12 @@ export interface MergeRow {
   impact: string | null;
   /** JSON Interactions */
   interactions: string | null;
+  /** JSON string[]: parts the writer dropped, as "1 chart" */
+  lost: string | null;
+  /** JSON string[]: cells written with their old value, as 'S'!B4 */
+  notRecalculated: string | null;
+  /** JSON MergeTimeCheck[]: checks run on Main and the merged file */
+  mergeChecks: string | null;
 }
 
 export type NewMerge = Omit<MergeRow, 'id' | 'createdAt'>;
@@ -42,8 +48,9 @@ export class Merges {
   insert(m: NewMerge): void {
     this.sql.run(
       `INSERT INTO merges (cr_id, base_version_id, main_version_id, draft_version_id, merged_version_id, merged_by,
-         created_at, ok, decisions, self_check, writer, notices, impact, interactions)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         created_at, ok, decisions, self_check, writer, notices, impact, interactions, lost,
+         not_recalculated, merge_checks)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       m.crId,
       m.baseVersionId,
       m.mainVersionId,
@@ -58,6 +65,9 @@ export class Merges {
       m.notices,
       m.impact,
       m.interactions,
+      m.lost,
+      m.notRecalculated,
+      m.mergeChecks,
     );
   }
 

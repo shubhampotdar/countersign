@@ -16,6 +16,7 @@ import { InteractionNotice } from '../../../components/Interactions';
 import { useToast } from '../../../toast';
 import {
   ChecksCondition,
+  ExpectedChecksCondition,
   Condition,
   ReviewCondition,
   RuleCondition,
@@ -81,6 +82,7 @@ export function OpenMergeBox({
     <div className="merge-box" data-testid="merge-box">
       <ReviewCondition data={data} />
       {data.requireChecks ? <ChecksCondition data={data} /> : null}
+      <ExpectedChecksCondition data={data} />
       {rule?.applies && rule.triggered.length > 0 ? <RuleCondition rule={rule} /> : null}
       {data.interactions ? (
         <div className="mb-row">

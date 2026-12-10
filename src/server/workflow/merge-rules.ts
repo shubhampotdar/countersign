@@ -13,7 +13,7 @@ import { plural, sentence } from '../text';
 import { expectedChecks, latestChecks } from './checks';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact } from './key-outputs';
-import { computeMerge } from './merge-plan';
+import { computeMerge, mergeChecks } from './merge-plan';
 
 export interface MergeBlockers {
   /** every reason the merge is not allowed yet, as sentences for the page */
@@ -231,6 +231,17 @@ export async function allBlockers(
   const isOpen = core.records.cr(crId).status === 'open';
   const rule = isOpen ? await impactRule(core, crId, resolutions) : null;
   const blockers = [...base.blockers];
+  // the checks on the file the merge would write, where checks are required
+  const workspace = core.records.workspace(core.records.cr(crId).workspaceId);
+  if (isOpen && workspace.requireChecks)
+    for (const check of await mergeChecks(core, crId, resolutions)) {
+      if (check.status === 'failed')
+        blockers.push(`The check “${check.name}” failed when merged: ${sentence(check.summary)}`);
+      if (check.status === 'not-run')
+        blockers.push(
+          `The check “${check.name}” did not run when merged. ${sentence(check.summary)}`.trimEnd(),
+        );
+    }
   if (rule && rule.triggered.length && !rule.satisfied) {
     const moves = rule.triggered.map((t) => `${t.label} ${t.deltaText}`).join(', ');
     blockers.push(

@@ -4,6 +4,10 @@
  * shown item by item with a generic row: what kind, which item, before and after.
  */
 
+import { DOC_ITEM_LISTS, WORKBOOK_ITEM_LISTS } from '../item-changes/item-kinds';
+
+export { kindName } from '../item-changes/item-kinds';
+
 /** The least every item of a new kind carries, whatever else it holds. */
 export interface OtherChange {
   /** where on the diff it came from (list name and position), which no other item shares */
@@ -19,8 +23,8 @@ export interface OtherChange {
 
 /** The parts of each diff the app reads itself, which are never shown generically. */
 export const KNOWN_DIFF_PARTS: Readonly<Record<'xlsx' | 'docx', readonly string[]>> = {
-  xlsx: ['sheets', 'counts', 'summary', 'notices'],
-  docx: ['blocks', 'counts', 'summary', 'notices'],
+  xlsx: ['sheets', 'counts', 'summary', 'notices', 'notRecalculated', ...WORKBOOK_ITEM_LISTS],
+  docx: ['blocks', 'counts', 'summary', 'notices', ...DOC_ITEM_LISTS],
 };
 
 function isTextOrNone(value: unknown): value is string | null | undefined {
@@ -45,14 +49,4 @@ export function otherChanges(diff: object, known: readonly string[]): OtherChang
     if (known.includes(part) || !Array.isArray(value)) return [];
     return value.flatMap((item: unknown, i) => asOtherChange(item, `${part}:${i}`) ?? []);
   });
-}
-
-/** "definedName" or "defined-name" → "Defined name". */
-export function kindName(kind: string): string {
-  const words = kind
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/[-_]+/g, ' ')
-    .trim()
-    .toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }

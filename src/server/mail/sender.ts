@@ -6,6 +6,8 @@
  * the class of the error.
  */
 import { createTransport, type Transporter } from 'nodemailer';
+import type SMTPTransport from 'nodemailer/lib/smtp-transport';
+import { isLoopback } from '../config';
 import type { Db } from '../db';
 import type { EmailRow } from '../db/tables/email-outbox';
 import type { Logger } from '../log';
@@ -30,22 +32,29 @@ export type Send = (message: {
   text: string;
 }) => Promise<void>;
 
-export function smtpSend(settings: MailSettings): Send {
-  const url = new URL(settings.smtpUrl);
+/** How to reach the SMTP server of `smtpUrl`. */
+export function transportOptions(smtpUrl: string): SMTPTransport.Options {
+  const url = new URL(smtpUrl);
   const secure = url.protocol === 'smtps:';
-  const transport: Transporter = createTransport({
-    host: url.hostname,
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  return {
+    host,
     port: url.port ? Number(url.port) : secure ? 465 : 587,
     secure,
-    // without smtps, STARTTLS is required: the email carries sign-in links
-    requireTLS: !secure,
+    // without smtps, STARTTLS is required, as the email carries sign-in links; a relay on this
+    // machine is reached without leaving it, so it may go without
+    requireTLS: !secure && !isLoopback(host),
     auth: url.username
       ? { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) }
       : undefined,
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,
     socketTimeout: 20_000,
-  });
+  };
+}
+
+export function smtpSend(settings: MailSettings): Send {
+  const transport: Transporter = createTransport(transportOptions(settings.smtpUrl));
   return async (message) => {
     await transport.sendMail(message);
   };

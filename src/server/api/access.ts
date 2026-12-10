@@ -93,6 +93,13 @@ export const changeRequestAt = lookup('change-request', 'Change request not foun
   const cr = db.changeRequests.get(id);
   return cr && found(workspaceOf(db, cr.workspaceId), cr.authorId);
 });
+/**
+ * A change request, whoever opened it: for what any editor may do to any
+ * request, such as report a check on it.
+ */
+export const anyChangeRequestAt = lookup('change-request', 'Change request not found', (id, db) =>
+  found(workspaceOf(db, db.changeRequests.get(id)?.workspaceId)),
+);
 export const versionAt = lookup('version', 'Version not found', (id, db) =>
   found(fileWorkspace(db, db.versions.get(id)?.fileId)),
 );

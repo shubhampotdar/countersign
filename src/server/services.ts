@@ -12,6 +12,7 @@ import type { EngineWork } from './work/engine-work';
 import { InlineWork } from './work/inline';
 import { EnginePool } from './work/pool';
 import { Workflow } from './workflow';
+import { idleWebhooks, type WebhookControl } from './background';
 
 /** How often ended sessions and reset links are deleted. */
 const SWEEP_EVERY_MS = 60 * 60 * 1000;
@@ -25,6 +26,8 @@ export interface Services {
   identity: IdentityCore;
   /** where engine work runs: worker threads in the server, the calling thread in scripts */
   engine: EngineWork;
+  /** the webhook sender, as routes need it; idle until the server starts it (background.ts) */
+  webhooks: WebhookControl;
   /** Stop the engine's workers, then close the database. */
   close(): Promise<void>;
 }
@@ -65,6 +68,8 @@ type OpenConfig = Pick<
   | 'cacheBytes'
   | 'modelCacheBytes'
   | 'workerHeapMb'
+  | 'email'
+  | 'webhooksAllowPrivate'
 >;
 
 /**
@@ -158,7 +163,8 @@ export function openServices(
     blobs,
     engine,
     wf: new Workflow(db, blobs, log, engine, config.cacheBytes),
-    identity: openIdentity(db, { sessionIdleMs, sessionMaxMs, demo }),
+    identity: openIdentity(db, { sessionIdleMs, sessionMaxMs, demo, email: config.email !== null }),
+    webhooks: idleWebhooks(config.webhooksAllowPrivate),
     close: async () => {
       await engine.close();
       db.close();

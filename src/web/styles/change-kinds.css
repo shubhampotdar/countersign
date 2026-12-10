@@ -299,3 +299,37 @@ table.sheet td.in-run {
 .other-value.after {
   background: var(--ins);
 }
+
+/* an item change (defined name, note, header …): before above after, changed words marked */
+.item-sides {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.item-side {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 8px;
+}
+.item-side-label {
+  color: var(--muted);
+}
+.item-text {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.item-text del {
+  background: var(--del-bg, #ffe1e1);
+  text-decoration: line-through;
+}
+.item-text ins {
+  background: var(--ins-bg, #d9f5df);
+  text-decoration: none;
+}
+.tag.item-added {
+  color: var(--ok);
+}
+.tag.item-removed {
+  color: #a1281b;
+}

@@ -6,6 +6,7 @@ export function MergeFooter({
   decided,
   total,
   note,
+  notices,
   canMerge,
   busy,
   onMerge,
@@ -14,12 +15,25 @@ export function MergeFooter({
   total: number;
   /** what still blocks the merge, or what merging will do */
   note: string;
+  /** what the merge simplifies or cannot keep, repeated here where the decision to merge is made */
+  notices: readonly string[];
   canMerge: boolean;
   busy: boolean;
   onMerge: () => void;
 }): ReactElement {
   return (
-    <div className="card" style={{ position: 'sticky', bottom: 12, boxShadow: 'var(--shadow-lg)' }}>
+    <div
+      className="card"
+      style={{ position: 'sticky', bottom: 12, boxShadow: 'var(--shadow-lg)' }}
+      data-testid="merge-footer"
+    >
+      {notices.length ? (
+        <ul className="card-b merge-notices small" aria-label="Before you merge">
+          {notices.map((notice) => (
+            <li key={notice}>{notice}</li>
+          ))}
+        </ul>
+      ) : null}
       <div className="card-b row">
         {decided === total ? (
           <CheckCircle2 size={18} color="var(--ok)" />

@@ -88,3 +88,66 @@ code.sha {
   word-break: break-all;
   color: var(--text-2);
 }
+
+/* who signed the pack: kept in print, where it matters most */
+.ev-signature {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+/* a key fingerprint is long and has no spaces: it wraps anywhere rather than overflow the page */
+.ev-key {
+  word-break: break-all;
+}
+
+/*
+ * The printed record (or PDF): the pack alone, every section in full, nothing cut at the page
+ * edge, headings kept with what follows, table headers repeated on each page, and the colours
+ * that mark a change kept, since they carry meaning.
+ */
+@media print {
+  @page {
+    margin: 16mm 14mm;
+  }
+  .ev {
+    border: none;
+    padding: 0;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .ev-head {
+    break-after: avoid;
+  }
+  .ev-section h2 {
+    break-after: avoid;
+  }
+  .ev-table thead {
+    display: table-header-group;
+  }
+  .ev-table tr,
+  .ev-signature,
+  .ev-list li {
+    break-inside: avoid;
+  }
+  .ev-table td,
+  .ev-p,
+  code {
+    overflow-wrap: anywhere;
+  }
+  .ev a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
+
+/* what the comparison did not cover: never folded away, on screen or on paper */
+.ev-notices {
+  border-left: 3px solid #d4a72c;
+  background: #fff8e1;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}

@@ -15,6 +15,7 @@ import { ImpactPanel, changeLink } from '../../components/Impact';
 import { Conversation } from '../../components/timeline/Timeline';
 import { Avatar, Person, Time } from '../../components/ui';
 import { useSession } from '../../session';
+import { usePeople } from '../../people';
 import { ChecksCard } from './ChecksCard';
 import { MergeBox } from './merge-box/MergeBox';
 import { Sidebar } from './Sidebar';
@@ -50,7 +51,8 @@ export function ConversationTab({
   threads: Rest<CommentThread>;
 }): ReactElement {
   const navigate = useNavigate();
-  const { users, me } = useSession();
+  const { me } = useSession();
+  const personOf = usePeople();
   const { cr } = data;
   // a comment in the timeline is shown with its thread, so earlier events come with earlier threads
   const earlier =
@@ -78,7 +80,7 @@ export function ConversationTab({
           linkFor={changeLink(cr.id)}
         />
         <div className="tl-item" style={{ paddingTop: 0 }}>
-          <Avatar user={users[cr.authorId]} size="lg" />
+          <Avatar user={personOf(cr.authorId)} size="lg" />
           <div className="comment-card grow" style={{ marginTop: 0 }}>
             <div className="ch">
               <Person id={cr.authorId} withAvatar={false} />{' '}

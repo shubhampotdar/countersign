@@ -32,6 +32,7 @@ export const TASKS = {
   merge: merging.merge,
   plannedWrite: merging.plannedWrite,
   writeMerge: merging.writeMerge,
+  mergeChecks: merging.mergeChecks,
   interactions: merging.interactions,
   outputPositions: outputs.positions,
   outputImpact: outputs.impact,

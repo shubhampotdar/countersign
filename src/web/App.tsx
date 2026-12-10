@@ -16,6 +16,7 @@ import { type IdentityState, IdentityProvider, useIdentity } from './identity/Id
 // already be here when the session ends (a deploy may have replaced the files on the server)
 import { SessionEndedDialog } from './identity/SessionEndedDialog';
 import { SessionProvider } from './session';
+import { ShortcutsProvider } from './shell/Shortcuts';
 import { TopBar } from './shell/TopBar';
 import { ToastProvider } from './toast';
 
@@ -26,14 +27,16 @@ function Shell({ children }: { children: ReactNode }): ReactElement {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new page starts at the top: the effect runs on navigation, which pathname stands for
   }, [pathname]);
   return (
-    <CrumbsProvider>
-      <TopBar />
-      <main>
-        <ErrorBoundary resetKey={pathname}>
-          <Suspense fallback={<PageState error={null} />}>{children}</Suspense>
-        </ErrorBoundary>
-      </main>
-    </CrumbsProvider>
+    <ShortcutsProvider>
+      <CrumbsProvider>
+        <TopBar />
+        <main>
+          <ErrorBoundary resetKey={pathname}>
+            <Suspense fallback={<PageState error={null} />}>{children}</Suspense>
+          </ErrorBoundary>
+        </main>
+      </CrumbsProvider>
+    </ShortcutsProvider>
   );
 }
 

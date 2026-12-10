@@ -5,6 +5,7 @@ import { setupRequired } from '../auth/accounts';
 import { instanceSettings } from '../auth/admin';
 import type { IdentityCore } from '../auth/core';
 import { evidenceKey } from '../evidence';
+import { openApiDocument } from './openapi';
 import { PUBLIC } from './access';
 import { type Route, route } from './route';
 
@@ -14,6 +15,8 @@ export interface InstanceFacts {
 }
 
 export function instanceRoutes(core: IdentityCore, facts: InstanceFacts): Route[] {
+  // made once: it changes only with the contract
+  const document = openApiDocument(facts.version);
   return [
     route(api.getInstance, PUBLIC, () => ({
       name: APP_NAME,
@@ -27,5 +30,7 @@ export function instanceRoutes(core: IdentityCore, facts: InstanceFacts): Route[
       workspaceCreation: instanceSettings(core).workspaceCreation,
       evidenceKey: evidenceKey(core.db),
     })),
+
+    route(api.getOpenApi, PUBLIC, () => document),
   ];
 }

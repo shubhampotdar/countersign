@@ -1,5 +1,6 @@
 /** How the merge went (writer, self-check, refused attempts) and the audit trail. */
 import type { ReactElement } from 'react';
+import { mentionsAsText } from '../../components/mentions/MentionText';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { SelfCheck } from '../../../shared/api/engine';
 import type { EvidencePack } from '../../../shared/api/evidence';
@@ -46,8 +47,8 @@ function eventName(event: string): string {
 
 /** A comment's words, a quoted excerpt, or a version's message, whichever the event carries. */
 function eventDetail(data: EventData): string {
-  if (data.body) return `: “${data.body}”`;
-  if (data.excerpt) return `: “${data.excerpt}”`;
+  if (data.body) return `: “${mentionsAsText(data.body)}”`;
+  if (data.excerpt) return `: “${mentionsAsText(data.excerpt)}”`;
   if (data.message) return `: ${data.message}`;
   return '';
 }

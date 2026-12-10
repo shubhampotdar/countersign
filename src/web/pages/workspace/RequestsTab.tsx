@@ -96,7 +96,14 @@ function ChecksStatus({ checks }: { checks: ChangeRequestSummary['checks'] }): R
   );
 }
 
-function RequestRow({ request }: { request: ChangeRequestSummary }): ReactElement {
+/** One change request in a list; a search across workspaces also names its workspace. */
+export function RequestRow({
+  request,
+  workspaceName,
+}: {
+  request: ChangeRequestSummary;
+  workspaceName?: string;
+}): ReactElement {
   const counts = request.diff.counts;
   return (
     <div className="list-item" data-testid="request-row">
@@ -106,6 +113,7 @@ function RequestRow({ request }: { request: ChangeRequestSummary }): ReactElemen
           {request.title}
         </Link>
         <div className="small muted mt-sm row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {workspaceName ? <span>{workspaceName} ·</span> : null}
           <span>#{request.number}</span>·<FileIcon kind={request.file.kind} small />
           <span>{request.file.name}</span>·
           <span>

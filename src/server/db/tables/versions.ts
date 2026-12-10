@@ -33,6 +33,8 @@ export interface VersionRow {
   writeMode: WriteMode | null;
   /** JSON string[] */
   notices: string | null;
+  /** JSON string[]: cells the writer could not recalculate, which the file read back does not know */
+  notRecalculated: string | null;
 }
 
 export type NewVersion = Pick<
@@ -42,7 +44,13 @@ export type NewVersion = Pick<
   Partial<
     Pick<
       VersionRow,
-      'parentId' | 'mergeParentId' | 'changeRequestId' | 'originalName' | 'writeMode' | 'notices'
+      | 'parentId'
+      | 'mergeParentId'
+      | 'changeRequestId'
+      | 'originalName'
+      | 'writeMode'
+      | 'notices'
+      | 'notRecalculated'
     >
   >;
 
@@ -169,8 +177,8 @@ export class Versions {
   insert(v: NewVersion): number {
     return this.sql.run(
       `INSERT INTO versions (file_id, draft_id, number, blob, size, parent_id, merge_parent_id, message, author_id,
-         created_at, change_request_id, source, original_name, write_mode, notices)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         created_at, change_request_id, source, original_name, write_mode, notices, not_recalculated)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       v.fileId,
       v.draftId,
       v.number,
@@ -186,6 +194,7 @@ export class Versions {
       v.originalName ?? null,
       v.writeMode ?? null,
       v.notices ?? null,
+      v.notRecalculated ?? null,
     ).id;
   }
 

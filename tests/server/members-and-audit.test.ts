@@ -104,7 +104,13 @@ describe('membership', () => {
   it('shows each person only their workspaces, and only the people in them', async () => {
     const boot = await ok<Bootstrap>(as.view, 'GET', '/bootstrap');
     expect(boot.workspaces.map((w) => [w.name, w.role])).toEqual([['Deals', 'viewer']]);
-    expect(boot.users.map((u) => u.id).toSorted()).toEqual(['ed', 'own', 'rev', 'view']);
+    // you; the others come with the pages that name them (and members with GET /people)
+    expect(boot.users.map((u) => u.id)).toEqual(['view']);
+    const page = await ok<WorkspacePageData>(as.view, 'GET', `/workspaces/${deals}`);
+    const named = Object.keys(page.users).toSorted();
+    expect(named).toEqual(expect.arrayContaining(['ed', 'own']));
+    expect(named).not.toContain('out');
+    for (const id of named) expect(JSON.stringify({ ...page, users: {} })).toContain(`"${id}"`);
     const theirs = await ok<Bootstrap>(as.out, 'GET', '/bootstrap');
     expect(theirs.workspaces.map((w) => w.name)).toEqual(['Elsewhere']);
     expect(theirs.users.map((u) => u.id)).toEqual(['out']);

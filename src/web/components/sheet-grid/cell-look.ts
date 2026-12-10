@@ -67,10 +67,15 @@ export function changeClass(
   return `c-${change.type}`;
 }
 
+/** Why a cell is marked not recalculated, on hover. */
+export const STALE_REASON =
+  'Not recalculated: this is the value Excel last stored. The app cannot compute this formula, so a change may have left it out of date.';
+
 export function cellTitle(
   change: CellChange | undefined,
   cell: CellModel | undefined,
 ): string | undefined {
+  if (cell?.stale) return cell.formula ? `${STALE_REASON}\n=${cell.formula}` : STALE_REASON;
   if (change?.before) {
     const formula = change.before.formula ? `  (=${change.before.formula})` : '';
     return `Before: ${change.before.text}${formula}`;

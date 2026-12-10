@@ -1,0 +1,124 @@
+/**
+ * "Nothing is lost in writing" (xlsx.nothing-lost) also runs at merge time:
+ * base is Main's version, head is the merged file read back from the bytes
+ * the writer made. The merge preview shows it, a failure blocks where checks
+ * are required, and what the writer lost or could not recalculate is kept in
+ * the merge record and the evidence pack.
+ */
+import { afterEach, expect, it } from 'vitest';
+import { buildEvidence } from '../../src/server/evidence';
+import type { EngineWork } from '../../src/server/work/engine-work';
+import { Workflow } from '../../src/server/workflow';
+import { makeXlsx } from '../helpers';
+import { addPeople, openTestServices, type TestServices } from './harness';
+
+let s: TestServices;
+afterEach(() => s.close());
+
+type Patch = (name: string, value: Record<string, unknown>) => Record<string, unknown>;
+
+/** The engine, with some task results changed. */
+function patched(engine: EngineWork, patch: Patch): EngineWork {
+  return {
+    ready: () => engine.ready(),
+    close: () => engine.close(),
+    destroy: () => engine.destroy(),
+    run: (async (name: string, args: unknown) =>
+      patch(
+        name,
+        (await engine.run(name as never, args as never)) as Record<string, unknown>,
+      )) as EngineWork['run'],
+  };
+}
+
+/** Two approved changes to different cells; the first merged, so the second is written by merging. */
+async function secondOfTwo(patch: Patch = (_n, v) => v, requireChecks = true) {
+  s = openTestServices();
+  const wf = new Workflow(s.db, s.blobs, s.log, patched(s.engine, patch));
+  addPeople(s, [
+    ['ana', 'Ana', 'Analyst'],
+    ['vp', 'Vera', 'VP'],
+  ]);
+  const ws = wf.createWorkspace('T', '', {
+    members: { ana: 'owner', vp: 'owner' },
+    requireChecks,
+  });
+  const book = await makeXlsx({
+    S: [
+      ['Rent', 100],
+      ['Vacancy', 0.05],
+    ],
+  });
+  const file = await wf.addFile(ws.id, 'Model.xlsx', book, 'ana');
+  const crs = [];
+  for (const [addr, input] of [
+    ['B1', '110'],
+    ['B2', '0.07'],
+  ]) {
+    const draft = wf.startDraft(file.id, addr, 'ana');
+    await wf.editDraft(draft.id, [{ kind: 'set', sheet: 'S', addr, input }], addr, 'ana');
+    const cr = await wf.openChangeRequest(draft.id, addr, '', ['vp'], 'ana');
+    wf.review(cr.id, 'approved', '', 'vp');
+    crs.push(cr);
+  }
+  await wf.merge(crs[0].id, {}, 'vp');
+  return { wf, cr: crs[1] };
+}
+
+const FAILED = {
+  key: 'xlsx.nothing-lost',
+  name: 'Nothing is lost in writing',
+  status: 'failed',
+  summary: 'This version does not have 1 chart that the version before has.',
+  findings: [],
+};
+
+it('runs on Main and the written merge, and records that it passed', async () => {
+  const { wf, cr } = await secondOfTwo();
+  expect((await wf.mergeChecks(cr.id)).map((c) => [c.key, c.status])).toEqual([
+    ['xlsx.nothing-lost', 'passed'],
+  ]);
+  expect((await wf.allBlockers(cr.id)).blockers).toEqual([]);
+  await wf.merge(cr.id, {}, 'vp');
+  const record = s.db.merges.latest(cr.id);
+  expect(JSON.parse(record?.mergeChecks ?? '[]')).toEqual([
+    expect.objectContaining({ key: 'xlsx.nothing-lost', status: 'passed' }),
+  ]);
+  const pack = await buildEvidence(wf, cr.id, 'vp');
+  expect(pack.merge).toMatchObject({ lost: [], notRecalculated: [] });
+  expect(pack.merge?.checksAtMerge).toEqual([
+    expect.objectContaining({ check: 'Nothing is lost in writing', result: 'passed' }),
+  ]);
+});
+
+/** The merge-time check fails. */
+const fail: Patch = (name, v) => (name === 'mergeChecks' ? { ...v, outcomes: [FAILED] } : v);
+
+it('blocks the merge when it fails and checks are required', async () => {
+  const { wf, cr } = await secondOfTwo(fail);
+  expect((await wf.allBlockers(cr.id)).blockers).toEqual([
+    expect.stringMatching(/Nothing is lost in writing.*failed when merged.*1 chart/),
+  ]);
+  await expect(wf.merge(cr.id, {}, 'vp')).rejects.toMatchObject({
+    status: 409,
+    extra: { reason: 'merge_blocked' },
+  });
+});
+
+it('does not block when checks are not required, and keeps what was lost', async () => {
+  const lossy: Patch = (name, v) => {
+    if (name === 'mergeChecks') return { ...v, outcomes: [FAILED] };
+    if (name === 'writeMerge') return { ...v, lost: ['1 chart'], notRecalculated: ['S!C1'] };
+    return v;
+  };
+  const { wf, cr } = await secondOfTwo(lossy, false);
+  await wf.merge(cr.id, {}, 'vp');
+  const record = s.db.merges.latest(cr.id);
+  expect(JSON.parse(record?.lost ?? '[]')).toEqual(['1 chart']);
+  expect(JSON.parse(record?.notRecalculated ?? '[]')).toEqual(['S!C1']);
+  const pack = await buildEvidence(wf, cr.id, 'vp');
+  expect(pack.merge).toMatchObject({ lost: ['1 chart'], notRecalculated: ['S!C1'] });
+  expect(pack.merge?.checksAtMerge).toEqual([
+    expect.objectContaining({ result: 'failed', summary: FAILED.summary }),
+  ]);
+});

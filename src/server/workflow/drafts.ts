@@ -19,6 +19,8 @@ import { type Content, type StoredContent, storeContent } from './files';
 export interface WriteInfo {
   writer: WriteMode;
   notices: string[];
+  /** cells written with their old value: the file read back does not know them */
+  notRecalculated?: string[];
 }
 
 export function startDraft(
@@ -139,6 +141,7 @@ export async function addStoredVersion(
       originalName: originalName ?? null,
       writeMode: write?.writer ?? 'upload',
       notices: JSON.stringify([...new Set([...read, ...(write?.notices ?? [])])]),
+      notRecalculated: JSON.stringify(write?.notRecalculated ?? []),
     });
     db.drafts.setHead(draftId, id);
     if (cr) {

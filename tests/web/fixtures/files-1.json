@@ -1,0 +1,1185 @@
+{
+  "access": {
+    "role": "editor",
+    "actions": ["read", "comment", "review", "contribute", "merge"]
+  },
+  "file": {
+    "id": 1,
+    "workspaceId": 1,
+    "name": "Harbor Way Acquisition Model.xlsx",
+    "kind": "xlsx",
+    "createdBy": "priya",
+    "createdAt": "2026-11-12T17:05:00.000Z",
+    "mainVersionId": 14
+  },
+  "workspace": {
+    "id": 1,
+    "name": "120 Harbor Way Acquisition",
+    "description": "Medical office building, 62,000 SF, closing January 2027. Deal model and the Suite 410 lease with Brightline Dental.",
+    "requiredApprovals": 1,
+    "requireChecks": true,
+    "dismissStaleApprovals": true,
+    "impactBps": 50,
+    "impactApprover": "sarah",
+    "createdAt": "2026-11-12T17:05:00.000Z",
+    "onlyOwnersMerge": false,
+    "requiredChecks": []
+  },
+  "main": {
+    "id": 14,
+    "fileId": 1,
+    "number": 4,
+    "draftId": null,
+    "message": "Merged change request #8: Remove Coastal Title Co. (early termination at closing)",
+    "authorId": "elena",
+    "createdAt": "2026-11-20T23:25:00.000Z",
+    "changeRequestId": 8,
+    "source": "merge",
+    "tag": null,
+    "size": 15162,
+    "originalName": null,
+    "writeMode": "copy",
+    "notices": [],
+    "locked": false,
+    "lockedBy": null,
+    "lockedAt": null,
+    "sha256": "55fcc3e2cc74435bc8c78388130739212798c59b6705ed7447923bb29af30281"
+  },
+  "versions": [
+    {
+      "id": 14,
+      "fileId": 1,
+      "number": 4,
+      "draftId": null,
+      "message": "Merged change request #8: Remove Coastal Title Co. (early termination at closing)",
+      "authorId": "elena",
+      "createdAt": "2026-11-20T23:25:00.000Z",
+      "changeRequestId": 8,
+      "source": "merge",
+      "tag": null,
+      "size": 15162,
+      "originalName": null,
+      "writeMode": "copy",
+      "notices": [],
+      "locked": false,
+      "lockedBy": null,
+      "lockedAt": null,
+      "sha256": "55fcc3e2cc74435bc8c78388130739212798c59b6705ed7447923bb29af30281",
+      "cr": {
+        "id": 8,
+        "number": 8,
+        "title": "Remove Coastal Title Co. (early termination at closing)",
+        "authorId": "marcus"
+      },
+      "changes": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 0,
+          "formula": 0,
+          "recalc": 72,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 1,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 1
+        },
+        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted"
+      }
+    },
+    {
+      "id": 12,
+      "fileId": 1,
+      "number": 3,
+      "draftId": null,
+      "message": "Merged change request #7: Lender term sheet: 6.10% fixed",
+      "authorId": "elena",
+      "createdAt": "2026-11-19T18:10:00.000Z",
+      "changeRequestId": 7,
+      "source": "merge",
+      "tag": null,
+      "size": 14971,
+      "originalName": null,
+      "writeMode": "copy",
+      "notices": [],
+      "locked": false,
+      "lockedBy": null,
+      "lockedAt": null,
+      "sha256": "c99843d0f7a961f311b73470a5791b4384ed24aa3428db6fc9e5fcf709884a8d",
+      "cr": {
+        "id": 7,
+        "number": 7,
+        "title": "Lender term sheet: 6.10% fixed",
+        "authorId": "marcus"
+      },
+      "changes": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 2,
+          "formula": 0,
+          "recalc": 31,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated"
+      }
+    },
+    {
+      "id": 4,
+      "fileId": 1,
+      "number": 2,
+      "draftId": null,
+      "message": "Merged change request #1: Meridian Wealth renewal: 5 years at $49.50/SF",
+      "authorId": "elena",
+      "createdAt": "2026-11-12T22:20:00.000Z",
+      "changeRequestId": 1,
+      "source": "merge",
+      "tag": "IC version",
+      "size": 14920,
+      "originalName": null,
+      "writeMode": "copy",
+      "notices": [],
+      "locked": true,
+      "lockedBy": "elena",
+      "lockedAt": "2026-11-13T16:30:00.000Z",
+      "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a",
+      "cr": {
+        "id": 1,
+        "number": 1,
+        "title": "Meridian Wealth renewal: 5 years at $49.50/SF",
+        "authorId": "priya"
+      },
+      "changes": {
+        "kind": "xlsx",
+        "counts": {
+          "input": 2,
+          "formula": 0,
+          "recalc": 71,
+          "format": 0,
+          "hardcoded": 0,
+          "rowsInserted": 0,
+          "rowsDeleted": 0,
+          "colsInserted": 0,
+          "colsDeleted": 0,
+          "sheetsAdded": 0,
+          "sheetsRemoved": 0,
+          "sheetsRenamed": 0,
+          "sheetsChanged": 3,
+          "items": 0,
+          "changes": 2
+        },
+        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated"
+      }
+    },
+    {
+      "id": 1,
+      "fileId": 1,
+      "number": 1,
+      "draftId": null,
+      "message": "Model as presented at investment committee",
+      "authorId": "priya",
+      "createdAt": "2026-11-12T17:05:00.000Z",
+      "changeRequestId": null,
+      "source": "initial",
+      "tag": null,
+      "size": 15520,
+      "originalName": "Harbor Way Acquisition Model.xlsx",
+      "writeMode": null,
+      "notices": [],
+      "locked": false,
+      "lockedBy": null,
+      "lockedAt": null,
+      "sha256": "df05af5b996c88e691286837f283df56992565df927b8d0d7d27f20f342e9b65",
+      "cr": null,
+      "changes": null
+    }
+  ],
+  "versionsNextCursor": null,
+  "drafts": [
+    {
+      "id": 8,
+      "fileId": 1,
+      "name": "Coastal Title termination",
+      "createdBy": "marcus",
+      "createdAt": "2026-11-20T22:00:00.000Z",
+      "baseVersionId": 12,
+      "headVersionId": 13,
+      "status": "merged",
+      "head": {
+        "id": 13,
+        "fileId": 1,
+        "number": 1,
+        "draftId": 8,
+        "message": "Coastal Title is exercising its early termination option at closing",
+        "authorId": "marcus",
+        "createdAt": "2026-11-20T22:30:00.000Z",
+        "changeRequestId": null,
+        "source": "upload",
+        "tag": null,
+        "size": 15162,
+        "originalName": "Harbor Way Acquisition Model.xlsx",
+        "writeMode": "upload",
+        "notices": [],
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "55fcc3e2cc74435bc8c78388130739212798c59b6705ed7447923bb29af30281"
+      },
+      "base": {
+        "id": 12,
+        "fileId": 1,
+        "number": 3,
+        "draftId": null,
+        "message": "Merged change request #7: Lender term sheet: 6.10% fixed",
+        "authorId": "elena",
+        "createdAt": "2026-11-19T18:10:00.000Z",
+        "changeRequestId": 7,
+        "source": "merge",
+        "tag": null,
+        "size": 14971,
+        "originalName": null,
+        "writeMode": "copy",
+        "notices": [],
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "c99843d0f7a961f311b73470a5791b4384ed24aa3428db6fc9e5fcf709884a8d"
+      },
+      "versions": 1,
+      "cr": {
+        "id": 8,
+        "number": 8,
+        "title": "Remove Coastal Title Co. (early termination at closing)",
+        "status": "merged"
+      }
+    },
+    {
+      "id": 7,
+      "fileId": 1,
+      "name": "Lender term sheet",
+      "createdBy": "marcus",
+      "createdAt": "2026-11-19T17:00:00.000Z",
+      "baseVersionId": 4,
+      "headVersionId": 11,
+      "status": "merged",
+      "head": {
+        "id": 11,
+        "fileId": 1,
+        "number": 1,
+        "draftId": 7,
+        "message": "Rate from the signed Bank of the Pacific term sheet",
+        "authorId": "marcus",
+        "createdAt": "2026-11-19T17:20:00.000Z",
+        "changeRequestId": null,
+        "source": "editor",
+        "tag": null,
+        "size": 14971,
+        "originalName": null,
+        "writeMode": "patch",
+        "notices": [],
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "c99843d0f7a961f311b73470a5791b4384ed24aa3428db6fc9e5fcf709884a8d"
+      },
+      "base": {
+        "id": 4,
+        "fileId": 1,
+        "number": 2,
+        "draftId": null,
+        "message": "Merged change request #1: Meridian Wealth renewal: 5 years at $49.50/SF",
+        "authorId": "elena",
+        "createdAt": "2026-11-12T22:20:00.000Z",
+        "changeRequestId": 1,
+        "source": "merge",
+        "tag": "IC version",
+        "size": 14920,
+        "originalName": null,
+        "writeMode": "copy",
+        "notices": [],
+        "locked": true,
+        "lockedBy": "elena",
+        "lockedAt": "2026-11-13T16:30:00.000Z",
+        "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a"
+      },
+      "versions": 1,
+      "cr": {
+        "id": 7,
+        "number": 7,
+        "title": "Lender term sheet: 6.10% fixed",
+        "status": "merged"
+      }
+    },
+    {
+      "id": 4,
+      "fileId": 1,
+      "name": "Refinance case",
+      "createdBy": "priya",
+      "createdAt": "2026-11-17T17:30:00.000Z",
+      "baseVersionId": 4,
+      "headVersionId": 8,
+      "status": "active",
+      "head": {
+        "id": 8,
+        "fileId": 1,
+        "number": 1,
+        "draftId": 4,
+        "message": "Refi terms from the Pacific Western quote; Coastal Title renewal at $46.00",
+        "authorId": "priya",
+        "createdAt": "2026-11-17T18:15:00.000Z",
+        "changeRequestId": null,
+        "source": "upload",
+        "tag": null,
+        "size": 14912,
+        "originalName": "Harbor Way Acquisition Model.xlsx",
+        "writeMode": "upload",
+        "notices": [],
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "7a62f0942ab7c30878cf498ed30d02d1f7bcd0e2bbba1cdcc5f087fcfa9ee57b"
+      },
+      "base": {
+        "id": 4,
+        "fileId": 1,
+        "number": 2,
+        "draftId": null,
+        "message": "Merged change request #1: Meridian Wealth renewal: 5 years at $49.50/SF",
+        "authorId": "elena",
+        "createdAt": "2026-11-12T22:20:00.000Z",
+        "changeRequestId": 1,
+        "source": "merge",
+        "tag": "IC version",
+        "size": 14920,
+        "originalName": null,
+        "writeMode": "copy",
+        "notices": [],
+        "locked": true,
+        "lockedBy": "elena",
+        "lockedAt": "2026-11-13T16:30:00.000Z",
+        "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a"
+      },
+      "versions": 1,
+      "cr": {
+        "id": 4,
+        "number": 4,
+        "title": "Refinance case: 6.25% rate at 65% LTV",
+        "status": "open"
+      }
+    },
+    {
+      "id": 3,
+      "fileId": 1,
+      "name": "Brightline Dental lease",
+      "createdBy": "marcus",
+      "createdAt": "2026-11-16T18:00:00.000Z",
+      "baseVersionId": 4,
+      "headVersionId": 7,
+      "status": "active",
+      "head": {
+        "id": 7,
+        "fileId": 1,
+        "number": 1,
+        "draftId": 3,
+        "message": "Added Brightline Dental (Suite 410) from the signed LOI; vacancy down to 5.5%",
+        "authorId": "marcus",
+        "createdAt": "2026-11-16T18:45:00.000Z",
+        "changeRequestId": null,
+        "source": "upload",
+        "tag": null,
+        "size": 15291,
+        "originalName": "Harbor Way Acquisition Model.xlsx",
+        "writeMode": "upload",
+        "notices": [],
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "8defabb4ccc20acef35309bb53d01966024ead5189a2362c0ed71e0457f12fc2"
+      },
+      "base": {
+        "id": 4,
+        "fileId": 1,
+        "number": 2,
+        "draftId": null,
+        "message": "Merged change request #1: Meridian Wealth renewal: 5 years at $49.50/SF",
+        "authorId": "elena",
+        "createdAt": "2026-11-12T22:20:00.000Z",
+        "changeRequestId": 1,
+        "source": "merge",
+        "tag": "IC version",
+        "size": 14920,
+        "originalName": null,
+        "writeMode": "copy",
+        "notices": [],
+        "locked": true,
+        "lockedBy": "elena",
+        "lockedAt": "2026-11-13T16:30:00.000Z",
+        "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a"
+      },
+      "versions": 1,
+      "cr": {
+        "id": 3,
+        "number": 3,
+        "title": "Add Brightline Dental (Suite 410) and reduce vacancy to 5.5%",
+        "status": "open"
+      }
+    },
+    {
+      "id": 1,
+      "fileId": 1,
+      "name": "Meridian renewal",
+      "createdBy": "priya",
+      "createdAt": "2026-11-12T18:30:00.000Z",
+      "baseVersionId": 1,
+      "headVersionId": 3,
+      "status": "merged",
+      "head": {
+        "id": 3,
+        "fileId": 1,
+        "number": 1,
+        "draftId": 1,
+        "message": "Meridian renewal per signed LOI (5 years from April 2027)",
+        "authorId": "priya",
+        "createdAt": "2026-11-12T19:05:00.000Z",
+        "changeRequestId": null,
+        "source": "upload",
+        "tag": null,
+        "size": 14920,
+        "originalName": "Harbor Way Acquisition Model.xlsx",
+        "writeMode": "upload",
+        "notices": [],
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "9dbdeff056b241b8671b35e7332c66cacc9366887dc36d94ef0e7d865d4ced3a"
+      },
+      "base": {
+        "id": 1,
+        "fileId": 1,
+        "number": 1,
+        "draftId": null,
+        "message": "Model as presented at investment committee",
+        "authorId": "priya",
+        "createdAt": "2026-11-12T17:05:00.000Z",
+        "changeRequestId": null,
+        "source": "initial",
+        "tag": null,
+        "size": 15520,
+        "originalName": "Harbor Way Acquisition Model.xlsx",
+        "writeMode": null,
+        "notices": [],
+        "locked": false,
+        "lockedBy": null,
+        "lockedAt": null,
+        "sha256": "df05af5b996c88e691286837f283df56992565df927b8d0d7d27f20f342e9b65"
+      },
+      "versions": 1,
+      "cr": {
+        "id": 1,
+        "number": 1,
+        "title": "Meridian Wealth renewal: 5 years at $49.50/SF",
+        "status": "merged"
+      }
+    }
+  ],
+  "draftsNextCursor": null,
+  "activity": [
+    {
+      "id": 55,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.merged",
+      "actorId": "elena",
+      "data": {
+        "versionId": 14,
+        "number": 4,
+        "mainMoved": false,
+        "conflictsResolved": 0,
+        "writer": "copy",
+        "resolutions": []
+      },
+      "createdAt": "2026-11-20T23:25:00.000Z"
+    },
+    {
+      "id": 54,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.merge_verified",
+      "actorId": null,
+      "data": {
+        "confirmed": {
+          "fromMain": 0,
+          "fromDraft": 1,
+          "decisions": 0
+        },
+        "writer": "copy",
+        "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
+        "notices": []
+      },
+      "createdAt": "2026-11-20T23:25:00.000Z"
+    },
+    {
+      "id": 53,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.approved",
+      "actorId": "elena",
+      "data": {
+        "body": "Approved; we will revisit vacancy in the Brightline request.",
+        "versionId": 13
+      },
+      "createdAt": "2026-11-20T23:20:00.000Z"
+    },
+    {
+      "id": 52,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.comment",
+      "actorId": "priya",
+      "data": {
+        "commentId": 7,
+        "parentId": null,
+        "excerpt": "This drops occupancy to about 83%. Should vacancy stay at 7% given the bigger vacant block?",
+        "anchor": null,
+        "users": []
+      },
+      "createdAt": "2026-11-20T23:00:00.000Z"
+    },
+    {
+      "id": 51,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": {
+        "versionId": 13,
+        "passed": 4,
+        "failed": 0,
+        "notRun": 0,
+        "total": 4
+      },
+      "createdAt": "2026-11-20T22:35:00.000Z"
+    },
+    {
+      "id": 50,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 8,
+      "type": "cr.opened",
+      "actorId": "marcus",
+      "data": {
+        "title": "Remove Coastal Title Co. (early termination at closing)",
+        "reviewers": ["elena", "priya"]
+      },
+      "createdAt": "2026-11-20T22:35:00.000Z"
+    },
+    {
+      "id": 49,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "marcus",
+      "data": {
+        "draftId": 8,
+        "name": "Coastal Title termination"
+      },
+      "createdAt": "2026-11-20T22:00:00.000Z"
+    },
+    {
+      "id": 48,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.merged",
+      "actorId": "elena",
+      "data": {
+        "versionId": 12,
+        "number": 3,
+        "mainMoved": false,
+        "conflictsResolved": 0,
+        "writer": "copy",
+        "resolutions": []
+      },
+      "createdAt": "2026-11-19T18:10:00.000Z"
+    },
+    {
+      "id": 47,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.merge_verified",
+      "actorId": null,
+      "data": {
+        "confirmed": {
+          "fromMain": 0,
+          "fromDraft": 2,
+          "decisions": 0
+        },
+        "writer": "copy",
+        "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
+        "notices": []
+      },
+      "createdAt": "2026-11-19T18:10:00.000Z"
+    },
+    {
+      "id": 46,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.approved",
+      "actorId": "elena",
+      "data": {
+        "body": "",
+        "versionId": 11
+      },
+      "createdAt": "2026-11-19T18:05:00.000Z"
+    },
+    {
+      "id": 45,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": {
+        "versionId": 11,
+        "passed": 4,
+        "failed": 0,
+        "notRun": 0,
+        "total": 4
+      },
+      "createdAt": "2026-11-19T17:25:00.000Z"
+    },
+    {
+      "id": 44,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 7,
+      "type": "cr.opened",
+      "actorId": "marcus",
+      "data": {
+        "title": "Lender term sheet: 6.10% fixed",
+        "reviewers": ["elena"]
+      },
+      "createdAt": "2026-11-19T17:25:00.000Z"
+    },
+    {
+      "id": 43,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "marcus",
+      "data": {
+        "draftId": 7,
+        "name": "Lender term sheet"
+      },
+      "createdAt": "2026-11-19T17:00:00.000Z"
+    },
+    {
+      "id": 34,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 4,
+      "type": "cr.approved",
+      "actorId": "elena",
+      "data": {
+        "body": "Approved. Merge once the lender term sheet lands.",
+        "versionId": 8
+      },
+      "createdAt": "2026-11-18T17:00:00.000Z"
+    },
+    {
+      "id": 33,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 4,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": {
+        "versionId": 8,
+        "passed": 4,
+        "failed": 0,
+        "notRun": 0,
+        "total": 4
+      },
+      "createdAt": "2026-11-17T18:20:00.000Z"
+    },
+    {
+      "id": 32,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 4,
+      "type": "cr.opened",
+      "actorId": "priya",
+      "data": {
+        "title": "Refinance case: 6.25% rate at 65% LTV",
+        "reviewers": ["elena"]
+      },
+      "createdAt": "2026-11-17T18:20:00.000Z"
+    },
+    {
+      "id": 31,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "priya",
+      "data": {
+        "draftId": 4,
+        "name": "Refinance case"
+      },
+      "createdAt": "2026-11-17T17:30:00.000Z"
+    },
+    {
+      "id": 30,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 3,
+      "type": "cr.reply",
+      "actorId": "marcus",
+      "data": {
+        "commentId": 5,
+        "parentId": 4,
+        "excerpt": "Fair point. I left it at 5.5% because both roll-overs have renewal notices in hand. Happy to discuss before IC.",
+        "anchor": null,
+        "users": []
+      },
+      "createdAt": "2026-11-16T23:30:00.000Z"
+    },
+    {
+      "id": 29,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 3,
+      "type": "cr.comment",
+      "actorId": "elena",
+      "data": {
+        "commentId": 4,
+        "parentId": null,
+        "excerpt": "5.5% feels aggressive for a medical building with two roll-overs in year 2. Can we see 6.0%?",
+        "anchor": {
+          "sheet": "Assumptions",
+          "addr": "B19",
+          "r": 19,
+          "c": 2
+        },
+        "users": []
+      },
+      "createdAt": "2026-11-16T23:10:00.000Z"
+    },
+    {
+      "id": 28,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 3,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": {
+        "versionId": 7,
+        "passed": 4,
+        "failed": 0,
+        "notRun": 0,
+        "total": 4
+      },
+      "createdAt": "2026-11-16T18:50:00.000Z"
+    },
+    {
+      "id": 27,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 3,
+      "type": "cr.opened",
+      "actorId": "marcus",
+      "data": {
+        "title": "Add Brightline Dental (Suite 410) and reduce vacancy to 5.5%",
+        "reviewers": ["elena"]
+      },
+      "createdAt": "2026-11-16T18:50:00.000Z"
+    },
+    {
+      "id": 26,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "marcus",
+      "data": {
+        "draftId": 3,
+        "name": "Brightline Dental lease"
+      },
+      "createdAt": "2026-11-16T18:00:00.000Z"
+    },
+    {
+      "id": 17,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "version.locked",
+      "actorId": "elena",
+      "data": {
+        "versionId": 4,
+        "number": 2,
+        "tag": "IC version"
+      },
+      "createdAt": "2026-11-13T16:30:00.000Z"
+    },
+    {
+      "id": 16,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 1,
+      "type": "cr.merged",
+      "actorId": "elena",
+      "data": {
+        "versionId": 4,
+        "number": 2,
+        "mainMoved": false,
+        "conflictsResolved": 0,
+        "writer": "copy",
+        "resolutions": []
+      },
+      "createdAt": "2026-11-12T22:20:00.000Z"
+    },
+    {
+      "id": 15,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 1,
+      "type": "cr.merge_verified",
+      "actorId": null,
+      "data": {
+        "confirmed": {
+          "fromMain": 0,
+          "fromDraft": 2,
+          "decisions": 0
+        },
+        "writer": "copy",
+        "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
+        "notices": []
+      },
+      "createdAt": "2026-11-12T22:20:00.000Z"
+    },
+    {
+      "id": 14,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 1,
+      "type": "cr.approved",
+      "actorId": "elena",
+      "data": {
+        "body": "Matches the LOI. Approved.",
+        "versionId": 3
+      },
+      "createdAt": "2026-11-12T22:15:00.000Z"
+    },
+    {
+      "id": 13,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 1,
+      "type": "cr.thread_resolved",
+      "actorId": "elena",
+      "data": {
+        "commentId": 1
+      },
+      "createdAt": "2026-11-12T22:15:00.000Z"
+    },
+    {
+      "id": 12,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 1,
+      "type": "cr.reply",
+      "actorId": "priya",
+      "data": {
+        "commentId": 2,
+        "parentId": 1,
+        "excerpt": "Starting rent: 3% bumps thereafter, same as the rest of the roll.",
+        "anchor": null,
+        "users": []
+      },
+      "createdAt": "2026-11-12T22:02:00.000Z"
+    },
+    {
+      "id": 11,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 1,
+      "type": "cr.comment",
+      "actorId": "elena",
+      "data": {
+        "commentId": 1,
+        "parentId": null,
+        "excerpt": "Is $49.50 the starting rent or the average over the term?",
+        "anchor": {
+          "sheet": "Rent Roll",
+          "addr": "F7",
+          "r": 7,
+          "c": 6
+        },
+        "users": []
+      },
+      "createdAt": "2026-11-12T21:40:00.000Z"
+    },
+    {
+      "id": 10,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 1,
+      "type": "cr.checks",
+      "actorId": null,
+      "data": {
+        "versionId": 3,
+        "passed": 4,
+        "failed": 0,
+        "notRun": 0,
+        "total": 4
+      },
+      "createdAt": "2026-11-12T19:10:00.000Z"
+    },
+    {
+      "id": 9,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": 1,
+      "type": "cr.opened",
+      "actorId": "priya",
+      "data": {
+        "title": "Meridian Wealth renewal: 5 years at $49.50/SF",
+        "reviewers": ["elena"]
+      },
+      "createdAt": "2026-11-12T19:10:00.000Z"
+    },
+    {
+      "id": 8,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "draft.started",
+      "actorId": "priya",
+      "data": {
+        "draftId": 1,
+        "name": "Meridian renewal"
+      },
+      "createdAt": "2026-11-12T18:30:00.000Z"
+    },
+    {
+      "id": 7,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "file.key_output_added",
+      "actorId": "priya",
+      "data": {
+        "label": "Year-1 debt service coverage",
+        "sheet": "Cash Flow",
+        "addr": "B20"
+      },
+      "createdAt": "2026-11-12T17:20:00.000Z"
+    },
+    {
+      "id": 6,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "file.key_output_added",
+      "actorId": "priya",
+      "data": {
+        "label": "Year-1 NOI",
+        "sheet": "Cash Flow",
+        "addr": "B14"
+      },
+      "createdAt": "2026-11-12T17:20:00.000Z"
+    },
+    {
+      "id": 5,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "file.key_output_added",
+      "actorId": "priya",
+      "data": {
+        "label": "NPV at discount rate",
+        "sheet": "Returns",
+        "addr": "B12"
+      },
+      "createdAt": "2026-11-12T17:20:00.000Z"
+    },
+    {
+      "id": 4,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "file.key_output_added",
+      "actorId": "priya",
+      "data": {
+        "label": "Equity multiple",
+        "sheet": "Returns",
+        "addr": "B13"
+      },
+      "createdAt": "2026-11-12T17:20:00.000Z"
+    },
+    {
+      "id": 3,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "file.key_output_added",
+      "actorId": "priya",
+      "data": {
+        "label": "Levered IRR",
+        "sheet": "Returns",
+        "addr": "B11"
+      },
+      "createdAt": "2026-11-12T17:20:00.000Z"
+    },
+    {
+      "id": 1,
+      "workspaceId": 1,
+      "fileId": 1,
+      "crId": null,
+      "type": "file.added",
+      "actorId": "priya",
+      "data": {
+        "name": "Harbor Way Acquisition Model.xlsx",
+        "versionId": 1
+      },
+      "createdAt": "2026-11-12T17:05:00.000Z"
+    }
+  ],
+  "keyOutputs": [
+    {
+      "id": 1,
+      "label": "Levered IRR",
+      "kind": "percent",
+      "reading": {
+        "sheet": "Returns",
+        "r": 11,
+        "c": 2,
+        "addr": "B11",
+        "value": 0.079007063105,
+        "numFmt": "0.0%",
+        "text": "7.9%"
+      }
+    },
+    {
+      "id": 2,
+      "label": "Equity multiple",
+      "kind": "multiple",
+      "reading": {
+        "sheet": "Returns",
+        "r": 13,
+        "c": 2,
+        "addr": "B13",
+        "value": 1.4310695552,
+        "numFmt": "0.00\"x\"",
+        "text": "1.43x"
+      }
+    },
+    {
+      "id": 3,
+      "label": "NPV at discount rate",
+      "kind": "currency",
+      "reading": {
+        "sheet": "Returns",
+        "r": 12,
+        "c": 2,
+        "addr": "B12",
+        "value": -476708.62697,
+        "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+        "text": "($476,709)"
+      }
+    },
+    {
+      "id": 4,
+      "label": "Year-1 NOI",
+      "kind": "currency",
+      "reading": {
+        "sheet": "Cash Flow",
+        "r": 14,
+        "c": 2,
+        "addr": "B14",
+        "value": 1424922.2075,
+        "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
+        "text": "$1,424,922"
+      }
+    },
+    {
+      "id": 5,
+      "label": "Year-1 debt service coverage",
+      "kind": "multiple",
+      "reading": {
+        "sheet": "Cash Flow",
+        "r": 20,
+        "c": 2,
+        "addr": "B20",
+        "value": 1.3329801649,
+        "numFmt": "0.00\"x\"",
+        "text": "1.33x"
+      }
+    }
+  ],
+  "defaultReviewers": [],
+  "totals": {
+    "versions": 4,
+    "drafts": 5,
+    "activeDrafts": 2
+  },
+  "users": {
+    "elena": {
+      "id": "elena",
+      "name": "Elena Vasquez",
+      "title": "Vice President",
+      "team": "Acquisitions",
+      "initials": "EV",
+      "color": "#9333ea"
+    },
+    "marcus": {
+      "id": "marcus",
+      "name": "Marcus Chen",
+      "title": "Associate",
+      "team": "Acquisitions",
+      "initials": "MC",
+      "color": "#0d9488"
+    },
+    "priya": {
+      "id": "priya",
+      "name": "Priya Raman",
+      "title": "Analyst",
+      "team": "Acquisitions",
+      "initials": "PR",
+      "color": "#2563eb"
+    },
+    "sarah": {
+      "id": "sarah",
+      "name": "Sarah Whitfield",
+      "title": "Managing Partner",
+      "team": "Investment Committee",
+      "initials": "SW",
+      "color": "#b45309"
+    }
+  }
+}

@@ -9,8 +9,9 @@ import type { FileKind } from '../../engine/browser';
 import { draftFromCopy, placeCopy, type PlacedCopy } from '../../shared/api/files';
 import { call } from '../api/call';
 import { T } from '../../shared/glossary';
-import type { ApiError } from '../api/client';
+import { conflictReason, type ApiError } from '../api/client';
 import { useAction } from '../api/hooks';
+import { StampState } from './StampState';
 import { absTime } from '../format';
 import { useToast } from '../toast';
 import { FileDrop } from './FileDrop';
@@ -80,7 +81,7 @@ export function PlaceCopyModal({
   // the hold on a read copy works once, for an hour: past that, the server's words say so and the
   // copy is chosen and read again
   const tokenSpent = (error: ApiError): boolean => {
-    if (error.status === 409 || error.status === 410) {
+    if (conflictReason(error) === 'copy_expired') {
       setExamined(null);
       setReading(null);
     }
@@ -190,6 +191,7 @@ function PlacedResult({
       ) : (
         <GuessedOrigin placed={placed} kind={kind} />
       )}
+      <StampState placed={placed} />
       <div className="valbox">
         <div className="tiny muted bold">COMPARED WITH {version.label.toUpperCase()}</div>
         <div className="v" data-testid="place-summary">
@@ -250,8 +252,8 @@ function StampedOrigin({ placed }: { placed: PlacedCopy }): ReactElement {
         {stamp?.downloadedAt ? <> on {absTime(stamp.downloadedAt)}</> : null}
         {stamp?.downloadedBy ? <> by {stamp.downloadedBy}</> : null}.
         <div className="small mt-sm">
-          Recognised from the version stamp inside the file, so the comparison is against exactly
-          what was sent.
+          Recognised from the version stamp inside the file, so the comparison is against what was
+          sent.
         </div>
       </div>
     </div>
@@ -269,9 +271,6 @@ function GuessedOrigin({ placed, kind }: { placed: PlacedCopy; kind: FileKind })
         <b>No version stamp in this file. Best guess: it is based on {placed.version.label}</b> (
         {matched}% of its {kind === 'xlsx' ? 'cells' : 'paragraphs'} match).
         <div className="small mt-sm">
-          {placed.foreignStamp
-            ? `It carries a stamp from another file (“${placed.foreignStamp.fileName}”), so it was matched by content instead. `
-            : ''}
           This is a guess from the content; check the changes before asking for review.
         </div>
       </div>

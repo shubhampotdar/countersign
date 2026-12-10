@@ -13,6 +13,7 @@ import { Time } from '../ui';
 import { describe } from './describe';
 import { ICON_SIZE, iconFor } from './icons';
 import { ResolutionLine } from './resolutions';
+import { MentionText } from '../mentions/MentionText';
 
 function EventMeta({ event }: { event: ActivityEvent }): ReactElement {
   return (
@@ -66,7 +67,9 @@ function ReviewWithNote({ event, body }: { event: ActivityEvent; body: string })
       <div className="tl-body">
         {describe(event)} <EventMeta event={event} />
         <div className="comment-card">
-          <div className="cb">{body}</div>
+          <div className="cb">
+            <MentionText text={body} />
+          </div>
         </div>
       </div>
     </div>

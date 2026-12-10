@@ -16,7 +16,7 @@ import { useRest } from '../../api/useRest';
 import { MoreButton } from '../../components/MoreButton';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { ImpactPanel, changeLink } from '../../components/Impact';
-import { columnNumber } from '../../components/sheet-grid/addresses';
+import { parseA1 } from '../../components/sheet-grid/addresses';
 import { ErrorState, Loading } from '../../components/states';
 import type { Place } from '../../components/xlsx-diff/items';
 import { XlsxDiffView } from '../../components/xlsx-diff/XlsxDiffView';
@@ -27,11 +27,8 @@ export function focusFromParams(params: URLSearchParams): Required<Place> | null
   if (!sheet) return null;
   let r = Number(params.get('r'));
   let c = Number(params.get('c'));
-  const match = /^([A-Z]+)(\d+)$/.exec(params.get('addr') ?? '');
-  if (match) {
-    r = Number(match[2]);
-    c = columnNumber(match[1]);
-  }
+  const cell = parseA1(params.get('addr') ?? '');
+  if (cell) ({ r, c } = cell);
   return { sheet, r, c, side: params.get('side') === 'old' ? 'old' : 'new' };
 }
 

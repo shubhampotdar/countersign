@@ -73,6 +73,19 @@ export const CheckRun = z.object({
 });
 export type CheckRun = z.infer<typeof CheckRun>;
 
+/**
+ * A built-in check run at merge time on Main's version (base) and the merged
+ * file read back from the written bytes (head): "Nothing is lost in writing".
+ */
+export const MergeTimeCheck = z.object({
+  key: z.string(),
+  name: z.string(),
+  status: CheckStatus,
+  summary: z.string(),
+  findings: z.array(CheckFinding),
+});
+export type MergeTimeCheck = z.infer<typeof MergeTimeCheck>;
+
 /** Changes that do not overlap but meet in the formulas, so the merged numbers are new. */
 export const Interactions = z.object({
   pairs: z.array(Interaction),
@@ -90,6 +103,12 @@ export const MergeRecord = z.object({
   writer: MergeWriter.nullable(),
   notices: z.array(z.string()),
   selfCheck: SelfCheck.nullable(),
+  /** parts the writer dropped, as "1 chart" (absent from merges recorded before it was kept) */
+  lost: z.array(z.string()).optional(),
+  /** cells written with their old value, which may be out of date */
+  notRecalculated: z.array(z.string()).optional(),
+  /** checks run on Main and the merged file */
+  mergeChecks: z.array(MergeTimeCheck).optional(),
 });
 export type MergeRecord = z.infer<typeof MergeRecord>;
 
@@ -261,6 +280,12 @@ export const MergePreview = z.object({
   rule: ImpactRule.nullable(),
   /** only when a work budget made the merge coarser than usual: what to know before merging */
   notices: z.array(z.string()).optional(),
+  /**
+   * checks run on Main and the file the merge would write; only when Main
+   * moved and every conflict is decided (otherwise the merged file is the
+   * draft's, which its own checks covered)
+   */
+  mergeChecks: z.array(MergeTimeCheck).optional(),
 });
 export type MergePreview = z.infer<typeof MergePreview>;
 

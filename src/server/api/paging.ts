@@ -24,3 +24,18 @@ export function pageOf<T>(items: readonly T[], query: PageQuery): Page<T> {
     nextCursor: end < items.length ? Buffer.from(String(end)).toString('base64url') : null,
   };
 }
+
+/** A page read from the database by position: `read` returns up to `limit` rows from `offset`. */
+export function offsetPage<T>(
+  query: PageQuery,
+  read: (offset: number, limit: number) => T[],
+): Page<T> {
+  const start = query.cursor === undefined ? 0 : decode(query.cursor);
+  // one more than asked, to know whether there is a next page
+  const rows = read(start, query.limit + 1);
+  const end = start + query.limit;
+  return {
+    items: rows.slice(0, query.limit),
+    nextCursor: rows.length > query.limit ? Buffer.from(String(end)).toString('base64url') : null,
+  };
+}

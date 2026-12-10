@@ -7,7 +7,7 @@ import * as api from '../../shared/api/files';
 import { HttpError } from '../errors';
 import type { Workflow } from '../workflow';
 import { OK, type Route, route } from './route';
-import { eventView, usersById, versionView } from './views';
+import { eventView, withUsers, versionView } from './views';
 import { EMBEDDED_PAGE_SIZE, FIRST_DESCENDING, keyFrom, mapPage, pageOf } from './pages';
 import { accessTo, fileAt, inWorkspace, keyOutputAt } from './access';
 
@@ -65,7 +65,7 @@ export function fileRoutes(wf: Workflow): Route[] {
       const file = wf.file(params.id);
       const versions = await versionsOf(file.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
       const drafts = await draftsOf(file.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
-      return {
+      return withUsers(wf, file.workspaceId, {
         access: accessTo(who(), found[0]),
         file,
         workspace: wf.workspace(file.workspaceId),
@@ -82,8 +82,7 @@ export function fileRoutes(wf: Workflow): Route[] {
           drafts: db.drafts.countOfFile(file.id),
           activeDrafts: db.drafts.countActive(file.id),
         },
-        users: usersById(wf),
-      };
+      });
     }),
 
     route(api.blame, inWorkspace('read', fileAt()), ({ params, query }) => {
@@ -136,5 +135,22 @@ export function fileRoutes(wf: Workflow): Route[] {
     route(api.startDraft, inWorkspace('contribute', fileAt()), ({ params, body, actor }) =>
       wf.startDraft(params.id, body.name, actor()),
     ),
+
+    // a review rule (D21): owners set it, and it is audited
+    route(api.setDefaultReviewers, inWorkspace('manage', fileAt()), (ctx) => {
+      const reviewers = wf.setDefaultReviewers(ctx.params.id, ctx.body.reviewers, ctx.actor());
+      const file = wf.file(ctx.params.id);
+      ctx.audit({
+        action: 'workspace-settings-changed',
+        target: {
+          type: 'workspace',
+          id: file.workspaceId,
+          label: wf.workspace(file.workspaceId).name,
+        },
+        workspaceId: file.workspaceId,
+        detail: { file: file.name, defaultReviewers: reviewers.join(', ') },
+      });
+      return { reviewers };
+    }),
   ];
 }

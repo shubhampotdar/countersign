@@ -7,6 +7,7 @@ import { APP_NAME, APP_TAGLINE, T } from '../../shared/glossary';
 import { DOCX_KINDS, XLSX_KINDS, type KindDef } from '../../shared/kinds';
 import { useRest } from '../api/useRest';
 import { MoreButton } from '../components/MoreButton';
+import { FirstRun } from './FirstRun';
 import { PageState } from '../components/states';
 import { useCrumbs } from '../crumbs';
 import { capitalize } from '../format';
@@ -48,6 +49,7 @@ export function HomePage(): ReactElement {
         <ArrowRight size={18} color="var(--brand-2)" />
       </Link>
       <div className="col" style={{ gap: 14 }}>
+        {workspaces.items?.length === 0 && !workspaces.more ? <FirstRun /> : null}
         {(workspaces.items ?? []).map((w) => (
           <Link key={w.id} to={`/w/${w.id}`} className="card ws-card" data-testid="workspace-card">
             <div className="row" style={{ alignItems: 'flex-start' }}>
@@ -84,7 +86,7 @@ export function HomePage(): ReactElement {
       </div>
       <div className="footer-note">
         Storage: {boot.storage} · Checks: {boot.runner} · Everything runs locally; no data leaves
-        this machine.
+        this machine. <Link to="/about">About this server</Link>
       </div>
     </div>
   );

@@ -214,6 +214,16 @@ export const EvidencePack = z.object({
       by: Person,
       writer: z.string(),
       notices: z.array(z.string()),
+      /** parts the writer dropped, as "1 chart" */
+      lost: z.array(z.string()).optional(),
+      /** cells written with their old value, which may be out of date */
+      notRecalculated: z.array(z.string()).optional(),
+      /** checks run on Main and the merged file read back */
+      checksAtMerge: z
+        .array(
+          z.object({ check: z.string(), key: z.string(), result: z.string(), summary: z.string() }),
+        )
+        .optional(),
       selfCheck: SelfCheck.nullable(),
       refusedAttempts: z.array(
         z.object({ at: Timestamp, by: Person, residue: z.array(z.string()) }),

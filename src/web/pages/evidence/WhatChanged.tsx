@@ -1,7 +1,43 @@
 /** What the request changes: cells, rows, columns and sheets, or paragraphs; and the key outputs. */
 import type { ReactElement } from 'react';
-import type { EvidencePack, EvidenceStructuralChange } from '../../../shared/api/evidence';
+import type {
+  EvidenceItemChange,
+  EvidencePack,
+  EvidenceStructuralChange,
+} from '../../../shared/api/evidence';
+import { itemKindName } from '../../components/item-changes/item-kinds';
 import type { KeyOutputImpact } from './parts';
+
+/** Defined names, notes, rules, headers and the like, one row each. */
+function ItemTable({ items }: { items: EvidenceItemChange[] }): ReactElement | null {
+  if (items.length === 0) return null;
+  return (
+    <table className="ev-table" data-testid="evidence-items">
+      <thead>
+        <tr>
+          <th>What</th>
+          <th>Change</th>
+          <th>Before</th>
+          <th>After</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item) => (
+          <tr key={`${item.kind}|${item.sheet ?? ''}|${item.label}`}>
+            <td>
+              <div className="tiny muted">{itemKindName(item.kind)}</div>
+              {item.sheet ? `${item.sheet}: ` : ''}
+              {item.label}
+            </td>
+            <td>{item.change}</td>
+            <td className="mono">{item.before ?? '(none)'}</td>
+            <td className="mono">{item.after ?? '(none)'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 /** "row insert on “Model” at row 14: Total opex". */
 function structuralText(change: EvidenceStructuralChange): string {
@@ -19,6 +55,17 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
   const structural = changed.structural ?? [];
   return (
     <>
+      {changed.notices.length ? (
+        <div className="ev-notices" data-testid="evidence-notices">
+          <b>What the comparison did not cover.</b> What was reviewed is no more than this record
+          shows:
+          <ul className="ev-list">
+            {changed.notices.map((notice) => (
+              <li key={notice}>{notice}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <p className="ev-p">
         <b>{changed.summary}</b>
         {changed.recalculatedCells
@@ -93,6 +140,14 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
             ))}
           </tbody>
         </table>
+      ) : null}
+      <ItemTable items={changed.items} />
+      {changed.notRecalculated.length ? (
+        <p className="ev-p" data-testid="evidence-not-recalculated">
+          <b>Not recalculated.</b> The app could not compute these formulas, so their values are the
+          ones Excel last stored and may be out of date:{' '}
+          <span className="mono">{changed.notRecalculated.join(', ')}</span>.
+        </p>
       ) : null}
     </>
   );

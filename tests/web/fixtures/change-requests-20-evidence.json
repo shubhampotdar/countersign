@@ -1,6 +1,6 @@
 {
   "format": "countersign.evidence/1",
-  "generatedAt": "2026-12-10T03:13:05.689Z",
+  "generatedAt": "2026-12-10T03:46:49.722Z",
   "generatedBy": {
     "id": "priya",
     "name": "Priya Raman",
@@ -194,6 +194,9 @@
     },
     "writer": "Main had not moved: the final draft version became Main unchanged",
     "notices": [],
+    "lost": [],
+    "notRecalculated": [],
+    "checksAtMerge": [],
     "selfCheck": {
       "ok": true,
       "confirmed": {
@@ -285,8 +288,8 @@
   "signature": {
     "algorithm": "Ed25519",
     "canonicalization": "RFC 8785, without the signature field",
-    "keyId": "sha256:2cc1bb987cce453ea66a37dbdc0b8a26480134b68e8edd3c0f15b1f7b7e15fd6",
-    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAA0xOBlgRYxOWpfWFQy0ifvJc/x+M7C4M/pYpDMbfYX0=\n-----END PUBLIC KEY-----\n",
-    "value": "x1dohh0NTbY0PnmMiDGkq9YXGAg71DfcpgVQJz6kyokvOL3TBPkSO0vJgrE9CwFKgyPb9i9M0BYhH246TD6CAw=="
+    "keyId": "sha256:c5e3803a77758e58ba52b99a4f451c674a6008add2b30f0900b4c73d6c76737c",
+    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAoCBKzXhw67NOWUGoN91jlDxywxJcdaof/2jStZ+/BV4=\n-----END PUBLIC KEY-----\n",
+    "value": "7aHFkanhOpCF5DfkqubeWYAE6KK/GvrkSu3B38n8Zbrg5VZyutOpJgUrqrluY5Z8RrNnAcYToVchkQrTKYHaAg=="
   }
 }

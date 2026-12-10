@@ -6,7 +6,7 @@
  * the merge itself compute each one once.
  */
 import type { MergeConflict, Resolutions } from '../../engine';
-import type { Interactions, WriterPlan } from '../../shared/api/change-requests';
+import type { Interactions, MergeTimeCheck, WriterPlan } from '../../shared/api/change-requests';
 import type { VersionRow } from '../db/tables/versions';
 import { HttpError } from '../errors';
 import type { MergeKey } from '../work/tasks/context';
@@ -85,6 +85,24 @@ function offered(conflict: MergeConflict, decision: string): boolean {
 
 /** A decision with this prefix carries text a person typed (the engine's convention). */
 const CUSTOM_PREFIX = 'custom:';
+
+/**
+ * The merge-time checks ("Nothing is lost in writing") on Main and the file
+ * this merge would write. None when Main has not moved, as the merged file is
+ * then the draft's own, or while a conflict is undecided.
+ */
+export async function mergeChecks(
+  core: WorkflowCore,
+  crId: number,
+  resolutions: Resolutions = {},
+): Promise<MergeTimeCheck[]> {
+  const plan = await computeMerge(core, crId, resolutions);
+  if (!plan.key || plan.unresolved.length) return [];
+  const { outcomes, crashed } = await core.results.of('mergeChecks', plan.key);
+  for (const crash of crashed)
+    core.log.error('A check crashed at merge time', { crId, check: crash.key, ...crash });
+  return outcomes;
+}
 
 /** Which writer a merge would use, and any warning to show before merging; null while conflicts are undecided. */
 export async function plannedWriter(

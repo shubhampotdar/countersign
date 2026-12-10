@@ -55,8 +55,9 @@ export function noticesFor(db: Db, event: WorkflowEvent): Notice[] {
   switch (event.type) {
     case 'cr.opened':
     case 'cr.reviewers':
+      // a change of reviewers tells only those newly asked
       return people(
-        event.data.reviewers ?? [],
+        (event.type === 'cr.reviewers' ? event.data.users : event.data.reviewers) ?? [],
         'review_requested',
         `${actorName} asked you to review ${t}.`,
       );

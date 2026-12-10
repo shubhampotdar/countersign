@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DriverRef, SheetDiff } from '../../../engine/browser';
 import type { KindKey } from '../../../shared/kinds';
 import type { Selection } from '../sheet-grid/addresses';
+import { isTyping } from '../../keyboard';
 import {
   itemAt,
   navigableItems,
@@ -19,11 +20,6 @@ import {
 /** Keys that step through the changes, as in other review tools. */
 const NEXT_KEYS = new Set(['j', 'n']);
 const PREVIOUS_KEYS = new Set(['k', 'p']);
-
-function isTyping(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
-}
 
 /** Added and removed sheets are shown whole; there is no cell to select on them. */
 function showsWholeSheet(sheet: SheetDiff): boolean {
@@ -44,6 +40,8 @@ export interface ChangeNavigation {
   openDriver: (driver: DriverRef) => void;
   selectCell: (selection: Selection) => void;
   showSheet: (sheetIndex: number) => void;
+  /** a cell named elsewhere (an item change's place), on the later version */
+  goTo: (place: Place) => void;
   clearCurrent: () => void;
 }
 
@@ -154,5 +152,6 @@ export function useChangeNavigation({
       setSelected(null);
     },
     clearCurrent: () => setCurrent(null),
+    goTo: (place) => arrive({ ...place, side: place.side ?? 'new' }),
   };
 }

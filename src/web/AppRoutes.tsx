@@ -8,6 +8,13 @@ import { INVITATION_PATH } from '../shared/api/links';
 import { useCrumbs } from './crumbs';
 
 const HomePage = lazy(() => import('./pages/Home').then((m) => ({ default: m.HomePage })));
+const NotificationsPage = lazy(() =>
+  import('./pages/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage })),
+);
+const SearchPage = lazy(() =>
+  import('./pages/search/SearchPage').then((m) => ({ default: m.SearchPage })),
+);
+const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
 const ComparePage = lazy(() =>
   import('./pages/compare/ComparePage').then((m) => ({ default: m.ComparePage })),
 );
@@ -62,6 +69,9 @@ export function AppRoutes(): ReactElement {
       <Route path="/" element={<HomePage />} />
       <Route path="/w/:id" element={<WorkspacePage />} />
       <Route path="/compare" element={<ComparePage />} />
+      <Route path="/about" element={<AboutPage />} />
+      <Route path="/notifications" element={<NotificationsPage />} />
+      <Route path="/search" element={<SearchPage />} />
       <Route path="/f/:id" element={<FilePage />} />
       <Route path="/f/:id/since/:vid" element={<SincePage />} />
       <Route path="/d/:id" element={<DraftPage />} />

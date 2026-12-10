@@ -25,11 +25,13 @@ export class Invitations {
     return this.sql.get<InvitationRow>('SELECT * FROM invitations WHERE token_hash = ?', hash);
   }
 
-  /** Newest first. */
-  ofWorkspace(workspaceId: number): InvitationRow[] {
+  /** Newest first: `limit` from `offset`. */
+  ofWorkspace(workspaceId: number, offset: number, limit: number): InvitationRow[] {
     return this.sql.all<InvitationRow>(
-      'SELECT * FROM invitations WHERE workspace_id = ? ORDER BY id DESC',
+      'SELECT * FROM invitations WHERE workspace_id = ? ORDER BY id DESC LIMIT ? OFFSET ?',
       workspaceId,
+      limit,
+      offset,
     );
   }
 

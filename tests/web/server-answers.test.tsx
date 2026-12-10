@@ -12,7 +12,7 @@ import { ApiError, request } from '../../src/web/api/client';
 import { ErrorState } from '../../src/web/components/states';
 import { OpenMergeBox } from '../../src/web/pages/change-request/merge-box/OpenMergeBox';
 import { ToastProvider } from '../../src/web/toast';
-import { failing, fakeApi } from './fake-api';
+import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import { INSTANCE, PRIYA } from './instances';
@@ -109,48 +109,64 @@ describe('merging when Main has changed', () => {
   });
 });
 
+const MOVED =
+  'Main has changed since this merge was prepared: another change was merged into this file. Look at the change request again and merge.';
+
+/** The merge page, its merge answered with `answer`; resolves once the merge was asked for. */
+async function mergeRefused(answer: () => Response): Promise<FakeCall[]> {
+  const preview: MergePreview = {
+    mainMoved: true,
+    conflicts: [],
+    unresolved: 0,
+    stats: {},
+    impact: null,
+    writer: null,
+    interactions: null,
+    blockers: [],
+    approvals: 1,
+    required: 1,
+    rule: null,
+    notices: [],
+  };
+  const api = fakeApi({
+    '/instance': INSTANCE,
+    '/me': PRIYA,
+    '/bootstrap': bootstrap,
+    '/change-requests/5': { ...crFixture, access: OWNER },
+    '/change-requests/5/merge-preview': preview,
+    '/change-requests/5/merge': answer,
+  });
+  render(
+    <MemoryRouter initialEntries={['/cr/5/merge']}>
+      <ToastProvider>
+        <App />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+  fireEvent.click(await screen.findByTestId('complete-merge'));
+  return api.calls;
+}
 describe('the merge page when Main has changed', () => {
   it('says why, and compares again with the new Main when asked', async () => {
-    const MOVED =
-      'Main has changed since this merge was prepared: another change was merged into this file. Look at the change request again and merge.';
-    const preview: MergePreview = {
-      mainMoved: true,
-      conflicts: [],
-      unresolved: 0,
-      stats: {},
-      impact: null,
-      writer: null,
-      interactions: null,
-      blockers: [],
-      approvals: 1,
-      required: 1,
-      rule: null,
-      notices: [],
-    };
-    const api = fakeApi({
-      '/instance': INSTANCE,
-      '/me': PRIYA,
-      '/bootstrap': bootstrap,
-      '/change-requests/5': { ...crFixture, access: OWNER },
-      '/change-requests/5/merge-preview': preview,
-      '/change-requests/5/merge': failing(409, MOVED, { code: 'conflict' }),
-    });
-    render(
-      <MemoryRouter initialEntries={['/cr/5/merge']}>
-        <ToastProvider>
-          <App />
-        </ToastProvider>
-      </MemoryRouter>,
+    const calls = await mergeRefused(
+      failing(409, MOVED, { code: 'conflict', reason: 'main_moved' }),
     );
-    fireEvent.click(await screen.findByTestId('complete-merge'));
     const moved = await screen.findByTestId('main-moved');
     expect(moved.textContent).toContain(MOVED);
     const previews = (): number =>
-      api.calls.filter((c) => c.path === '/change-requests/5/merge-preview').length;
+      calls.filter((c) => c.path === '/change-requests/5/merge-preview').length;
     const before = previews();
     fireEvent.click(within(moved).getByRole('button', { name: 'Compare again' }));
     await waitFor(() => expect(previews()).toBeGreaterThan(before));
     await waitFor(() => expect(screen.queryByTestId('main-moved')).toBeNull());
+  });
+
+  it('says a merge the rules refuse, without offering to compare again (reason merge_blocked)', async () => {
+    await mergeRefused(
+      failing(409, 'Needs one more approval.', { code: 'conflict', reason: 'merge_blocked' }),
+    );
+    expect(await screen.findByText('Needs one more approval.')).toBeTruthy();
+    expect(screen.queryByTestId('main-moved')).toBeNull();
   });
 });
 

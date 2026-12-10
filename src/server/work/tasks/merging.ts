@@ -13,7 +13,9 @@ import {
   type SelfCheckResult,
   type WriteOutcome,
 } from '../../../engine';
-import type { Interactions } from '../../../shared/api/change-requests';
+import type { Interactions, MergeTimeCheck } from '../../../shared/api/change-requests';
+import { errorInfo } from '../../log';
+import type { ErrorInfo } from '../protocol';
 import { asWorkbook, type MergeKey, mergeId, type WorkContext } from './context';
 import { locate, type OutputSpec } from './outputs';
 
@@ -75,6 +77,8 @@ export async function writeMerge(
   size: number;
   writer: WriteOutcome['writer'];
   notices: string[];
+  lost: string[];
+  notRecalculated: string[];
   check: SelfCheckResult;
 }> {
   const result = await ctx.models.merged(args);
@@ -84,7 +88,51 @@ export async function writeMerge(
   const check = result.selfCheck(model);
   const blob = check.ok ? await ctx.blobs.put(out.buffer) : null;
   if (blob) await ctx.models.memo(`model:${args.kind}:${blob}`, () => Promise.resolve(model));
-  return { blob, size: out.buffer.length, writer: out.writer, notices: out.notices, check };
+  return {
+    blob,
+    size: out.buffer.length,
+    writer: out.writer,
+    notices: out.notices,
+    lost: out.lost ?? [],
+    notRecalculated: out.notRecalculated ?? [],
+    check,
+  };
+}
+
+/**
+ * Built-in checks that are about the writing itself, so they run at merge
+ * time too: on Main's version and the merged file read back from the bytes
+ * the writer made. The rest look at what the draft changed, which the
+ * change request's own checks covered.
+ */
+export const MERGE_TIME_CHECKS: readonly string[] = ['xlsx.nothing-lost'];
+
+/** Run the merge-time checks on Main and the file this merge writes; a check that throws has failed. */
+export async function mergeChecks(
+  ctx: WorkContext,
+  args: MergeKey,
+): Promise<{ outcomes: MergeTimeCheck[]; crashed: Array<{ key: string } & ErrorInfo> }> {
+  const engine = engineFor(args.kind);
+  const checks = engine.checks.filter((c) => MERGE_TIME_CHECKS.includes(c.key));
+  if (!checks.length) return { outcomes: [], crashed: [] };
+  const out = await written(ctx, args);
+  const [base, head] = await Promise.all([
+    ctx.models.model(args.kind, args.main),
+    engine.parse(out.buffer, { limits: ctx.limits }),
+  ]);
+  const diff = engine.diff(base as never, head as never);
+  const crashed: Array<{ key: string } & ErrorInfo> = [];
+  const outcomes = checks.map((check): MergeTimeCheck => {
+    try {
+      const found = check.run({ kind: args.kind, base, head, diff } as never);
+      return { key: check.key, name: check.name, ...found };
+    } catch (error) {
+      crashed.push({ key: check.key, ...errorInfo(error) });
+      const summary = 'The check could not finish.';
+      return { key: check.key, name: check.name, status: 'failed', summary, findings: [] };
+    }
+  });
+  return { outcomes, crashed };
 }
 
 /**

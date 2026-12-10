@@ -6,6 +6,7 @@ import { instanceKeys } from './003-instance-keys';
 import { audit } from './004-audit';
 import { indexes } from './005-indexes';
 import { workingTogether } from './006-working-together';
+import { whatWritingLost } from './007-what-writing-lost';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -14,4 +15,5 @@ export const MIGRATIONS: readonly Migration[] = [
   audit,
   indexes,
   workingTogether,
+  whatWritingLost,
 ];
