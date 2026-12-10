@@ -5,7 +5,7 @@
  * keeps pointing at the same number as the model changes shape. Following
  * them is engine work (work/tasks/outputs.ts); this is the record keeping.
  */
-import { stillAllowed } from '../work/request-context';
+import { stillAllowed, settle } from '../work/request-context';
 import type { OutputImpact } from '../../engine';
 import { colToLetters } from '../../engine/xlsx/a1';
 import { HttpError } from '../errors';
@@ -52,25 +52,29 @@ export async function addKeyOutput(
   const { sheets } = await core.results.of('outline', { kind: 'xlsx', blob: main.blob });
   if (!sheets.includes(o.sheet))
     throw new HttpError('invalid_request', `No sheet named ${o.sheet}`);
-  stillAllowed();
-  const id = db.keyOutputs.insert({
-    fileId,
-    label,
-    sheet: o.sheet,
-    r: o.r,
-    c: o.c,
-    versionId: main.id,
-    createdBy: actor,
+  // one write: the key output, its event and the answer
+  return db.immediate(() => {
+    stillAllowed();
+    const id = db.keyOutputs.insert({
+      fileId,
+      label,
+      sheet: o.sheet,
+      r: o.r,
+      c: o.c,
+      versionId: main.id,
+      createdBy: actor,
+    });
+    records.event(
+      'file.key_output_added',
+      actor,
+      { workspace: file.workspaceId, file: fileId },
+      { label, sheet: o.sheet, addr: `${colToLetters(o.c)}${o.r}` },
+    );
+    const added = db.keyOutputs.get(id);
+    if (!added) throw new Error(`Key output ${id} was not stored`);
+    settle(added);
+    return added;
   });
-  records.event(
-    'file.key_output_added',
-    actor,
-    { workspace: file.workspaceId, file: fileId },
-    { label, sheet: o.sheet, addr: `${colToLetters(o.c)}${o.r}` },
-  );
-  const added = db.keyOutputs.get(id);
-  if (!added) throw new Error(`Key output ${id} was not stored`);
-  return added;
 }
 
 export function removeKeyOutput(core: WorkflowCore, id: number, actor: string): void {

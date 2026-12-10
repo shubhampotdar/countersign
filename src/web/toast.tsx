@@ -29,8 +29,23 @@ export function useToast(): ShowToast {
   return useContext(ToastContext);
 }
 
-export function ToastProvider({ children }: { children: ReactNode }): ReactElement {
+/**
+ * `owner`: whose toasts these are. When another person starts using the app, what was said to
+ * the last one goes, without drawing the page underneath afresh (which would lose its focus).
+ */
+export function ToastProvider({
+  children,
+  owner = '',
+}: {
+  children: ReactNode;
+  owner?: string;
+}): ReactElement {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [shownTo, setShownTo] = useState(owner);
+  if (shownTo !== owner) {
+    setShownTo(owner);
+    setToasts([]);
+  }
   const nextId = useRef(0);
   const show = useCallback<ShowToast>((kind, text) => {
     nextId.current += 1;

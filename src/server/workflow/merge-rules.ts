@@ -7,7 +7,7 @@
 import type { OutputImpact, Resolutions } from '../../engine';
 import { modelRef } from '../work/model-ref';
 import type { ImpactRule } from '../../shared/api/change-requests';
-import type { Impact } from '../../shared/api/records';
+import type { Impact, Refusal } from '../../shared/api/records';
 import type { MergeRow } from '../db/tables/merges';
 import { plural, sentence } from '../text';
 import { approvalsOf, approvedBy } from './approvals';
@@ -38,6 +38,7 @@ export type BlockerKind =
   | 'self_check_failed'
   | 'checking_merged_file'
   | 'merged_file_unchecked'
+  | 'merge_refused'
   | 'impact_rule';
 
 /** One reason a merge is not allowed yet: its kind, and the sentence for the page. */
@@ -141,6 +142,8 @@ export async function crImpact(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
+  /** for a read: the merge cannot be worked out, so the draft's own changes are shown */
+  refused?: Refusal,
 ): Promise<Impact | null> {
   const { records } = core;
   const cr = records.cr(crId);
@@ -150,6 +153,7 @@ export async function crImpact(
     const recorded = core.db.merges.succeeded(crId);
     if (recorded?.impact) return backfillDrivers(core, recorded, JSON.parse(recorded.impact));
   }
+  if (refused) return draftImpact(core, crId);
   const plan = await computeMerge(core, crId, resolutions);
   const base = { blob: modelRef(plan.base) };
   const head = { blob: modelRef(plan.head) };
@@ -189,6 +193,25 @@ export async function crImpact(
 }
 
 /**
+ * Starting point -> draft, for a request whose merge cannot be worked out:
+ * comparing the draft is within the limits on files, merging may not be.
+ */
+async function draftImpact(core: WorkflowCore, crId: number): Promise<Impact> {
+  const { records } = core;
+  const cr = records.cr(crId);
+  const draft = records.draft(cr.draftId);
+  const base = records.version(draft.baseVersionId);
+  const head = records.version(draft.headVersionId);
+  return {
+    mode: 'draft',
+    from: `Starting point (Main v${base.number})`,
+    to: 'this draft',
+    rows: await outputImpact(core, cr.fileId, { blob: modelRef(base) }, { blob: modelRef(head) }),
+    note: "The merge with Main could not be worked out, so these are the draft's own changes.",
+  };
+}
+
+/**
  * Merge records written before outputs were traced to their drivers have
  * moved outputs without drivers. Trace them now (Main before the merge ->
  * Main after it) and point the drivers at the draft's own versions, which is
@@ -224,6 +247,8 @@ export async function impactRule(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
+  /** for a read: the merge cannot be worked out, so the rule is judged on the draft's own changes */
+  refused?: Refusal,
 ): Promise<ImpactRule | null> {
   const { records } = core;
   const cr = records.cr(crId);
@@ -231,7 +256,7 @@ export async function impactRule(
   const limit = workspace.impactBps;
   if (!limit || !workspace.impactApprover) return null;
   const approver = records.user(workspace.impactApprover);
-  const impact = await crImpact(core, crId, resolutions);
+  const impact = await crImpact(core, crId, resolutions, refused);
   if (!impact)
     return {
       bps: limit,
@@ -242,7 +267,7 @@ export async function impactRule(
       applies: false,
     };
   const rows = [...impact.rows];
-  if (impact.mode === 'draft') {
+  if (impact.mode === 'draft' && !refused) {
     // conflicts undecided: also look at the merge with Main's values kept, and take the larger move
     const plan = await computeMerge(core, crId, resolutions);
     if (plan.key)
@@ -286,36 +311,40 @@ export async function allBlockers(
   resolutions: Resolutions = {},
   /** a page's deadline (a moment, in ms): past it, the merged file is said to be still in checking */
   until?: number,
+  /** for a read: why the merge cannot be worked out, said first; nothing that needs it is asked */
+  refused?: Refusal,
 ): Promise<MergeBlockers & { rule: ImpactRule | null; checkingMergedFile: boolean }> {
   const base = mergeBlockers(core, crId);
   const isOpen = core.records.cr(crId).status === 'open';
-  const rule = isOpen ? await impactRule(core, crId, resolutions) : null;
+  const rule = isOpen ? await impactRule(core, crId, resolutions, refused) : null;
   const said: Said[] = base.blockers.map((text, i) => ({ text, kind: base.kinds[i] }));
+  if (refused && isOpen) said.unshift({ kind: 'merge_refused', text: refused.message });
   // the file the merge would write: written, read back, checked; slow at the cell limit
-  const merged = isOpen
-    ? await inTime(
-        // a page's ask: the merged-file work of decisions it no longer shows is dropped
-        until === undefined
-          ? mergedFileBlockers(core, crId, resolutions, base.blockers)
-          : asNewestDecisions(core, crId, resolutions, () =>
-              mergedFileBlockers(core, crId, resolutions, base.blockers),
-            ),
-        until,
-        core.log,
-        'Checking the merged file',
-      ).catch((error: unknown): Said[] => {
-        // what the asker got wrong (a decision the conflict does not offer) is still refused
-        if (error instanceof HttpError && !SERVER_SIDE.has(error.code)) throw error;
-        // a worker stopped in it, or it failed: not a pass. Said, so the page still answers; the
-        // next ask checks again, since nothing failed is kept
-        core.log.warn('Checking the merged file failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        // the server's own words first, when it refused (a file too large to work on, a busy server)
-        const why = error instanceof HttpError ? `${error.message} ` : '';
-        return [{ kind: 'merged_file_unchecked', text: `${why}${MERGED_FILE_UNCHECKED}` }];
-      })
-    : [];
+  const merged =
+    isOpen && !refused
+      ? await inTime(
+          // a page's ask: the merged-file work of decisions it no longer shows is dropped
+          until === undefined
+            ? mergedFileBlockers(core, crId, resolutions, base.blockers)
+            : asNewestDecisions(core, crId, resolutions, () =>
+                mergedFileBlockers(core, crId, resolutions, base.blockers),
+              ),
+          until,
+          core.log,
+          'Checking the merged file',
+        ).catch((error: unknown): Said[] => {
+          // what the asker got wrong (a decision the conflict does not offer) is still refused
+          if (error instanceof HttpError && !SERVER_SIDE.has(error.code)) throw error;
+          // a worker stopped in it, or it failed: not a pass. Said, so the page still answers; the
+          // next ask checks again, since nothing failed is kept
+          core.log.warn('Checking the merged file failed', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          // the server's own words first, when it refused (a file too large to work on, a busy server)
+          const why = error instanceof HttpError ? `${error.message} ` : '';
+          return [{ kind: 'merged_file_unchecked', text: `${why}${MERGED_FILE_UNCHECKED}` }];
+        })
+      : [];
   const checkingMergedFile = merged === STILL_RUNNING;
   said.push(
     ...(checkingMergedFile

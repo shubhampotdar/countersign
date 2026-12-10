@@ -15,6 +15,7 @@ import {
 import type { User, UsersById } from '../shared/api/records';
 import { getBootstrap, type Bootstrap } from '../shared/api/workspaces';
 import { call } from './api/call';
+import { keepFor } from './kept';
 import { type ApiError, onMaybeChanged, toApiError } from './api/client';
 
 interface Session {
@@ -51,6 +52,8 @@ export function SessionProvider({
   account: User | null;
   children: ReactNode;
 }): ReactElement {
+  // what is kept in the browser from here on is this person's (the provider is keyed by person)
+  useState(() => keepFor(userId));
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [bootError, setBootError] = useState<ApiError | null>(null);
   const refreshBoot = useCallback(() => {

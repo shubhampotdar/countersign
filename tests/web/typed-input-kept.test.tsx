@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Guard R: what a person typed is theirs until they send it or throw it away. For every input
- * that is sent, and every way the sending can fail (each 409 reason, 401, 403, 429, 500, a time
+ * that is sent, and every way the sending can fail (each 409 reason, typed input not read, 401, 403, 429, 500, a time
  * limit, a dropped connection), afterwards: the text is still there, it is still there when the
  * page is drawn again from scratch (a reload), tied to the thing it was typed about, and focus is
  * on something a person can use, never `<body>` or a disabled control.
@@ -19,6 +19,7 @@ import { MentionScope } from '../../src/web/components/mentions/MentionScope';
 import { ReviewModal } from '../../src/web/pages/change-request/ReviewModal';
 import { AskReviewModal } from '../../src/web/pages/draft/AskReviewModal';
 import { SessionProvider } from '../../src/web/session';
+import { keepFor } from '../../src/web/kept';
 import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi, notYet, type FakeAnswer } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
@@ -27,7 +28,11 @@ import { browserLikeFocus } from './focus';
 import { INSTANCE, PRIYA } from './instances';
 
 browserLikeFocus();
-beforeEach(() => sessionStorage.clear());
+// what is typed is kept for the person signed in: Priya, as the App would set it
+beforeEach(() => {
+  sessionStorage.clear();
+  keepFor('priya');
+});
 afterEach(() => vi.useRealTimers());
 
 const realSetTimeout = globalThis.setTimeout;
@@ -55,6 +60,16 @@ const FAILURES: { name: string; answer: FakeAnswer }[] = [
     name: `409 ${reason}`,
     answer: failing(409, 'Refused: something changed.', { code: 'conflict', reason }),
   })),
+  // typed input the engine will not read (a date it will not guess): its words end with what to
+  // type, and what was typed stays to correct (beside the cell in the editor: typed-refusal.test)
+  {
+    name: '400 typed input not read',
+    answer: failing(
+      400,
+      'Cannot set Inputs!B2: “3/4/2024” could be 2024-03-04 or 2024-04-03, and a date is not guessed: type it as 2024-03-04 or 2024-04-03.',
+      { code: 'invalid_request' },
+    ),
+  },
   { name: '401', answer: failing(401, 'You were signed out.', { code: 'unauthenticated' }) },
   { name: '403', answer: failing(403, 'You may not do that here.', { code: 'forbidden' }) },
   { name: '429', answer: failing(429, 'Too many requests. Try again in a minute.') },

@@ -234,11 +234,15 @@ async function heldBack(
 ): Promise<void> {
   const { server, url } = await silent();
   try {
-    await sendJson(callers.asAda, `/workspaces/${workspaceId}/webhooks`, {
-      url,
-      description: 'Slow robot',
-      events: ['comment.created'],
-    });
+    const { webhook: made } = await sendJson<{ webhook: { id: number } }>(
+      callers.asAda,
+      `/workspaces/${workspaceId}/webhooks`,
+      {
+        url,
+        description: 'Slow robot',
+        events: ['comment.created'],
+      },
+    );
     // one delivery is under way to a receiver that does not answer, the rest wait behind it
     const posted = await comments([callers.asAda, callers.asGrace], crId, MORE_THAN_MAY_WAIT);
     assert(posted > MAX_WAITING, `more events than may wait were made (${posted})`);
@@ -279,6 +283,30 @@ async function heldBack(
       'what was waiting reads as not sent, and none of it can be sent again while the webhook is off',
     );
     await ada.shot('57-webhook-turned-off', true);
+
+    // turned off in another tab while this one still shows it on: the test is refused
+    // (`webhook_inactive`), and the row says why and is shown as it is now
+    await (
+      await rowOf(ada, url)
+    ).$eval('::-p-aria([name="Resume"][role="button"])', (b) => (b as HTMLButtonElement).click());
+    await rowSays(ada, url, 'Pause');
+    const { items } = await getJson<{ items: { id: number; revision: number }[] }>(
+      callers.asAda,
+      `/workspaces/${workspaceId}/webhooks`,
+    );
+    const revision = items.find((w) => w.id === made.id)?.revision;
+    await sendJson(callers.asAda, `/webhooks/${made.id}`, { active: false, revision }, 'PATCH');
+    const stale = await (await rowOf(ada, url)).$('::-p-aria([name="Send a test"][role="button"])');
+    await stale?.click();
+    await rowSays(ada, url, OFF_WORDS);
+    const after = await rowOf(ada, url);
+    assert(
+      await after.$eval(
+        '::-p-aria([name="Send a test"][role="button"])',
+        (b) => (b as HTMLButtonElement).disabled,
+      ),
+      'a test asked for on a webhook turned off in another tab is refused (webhook_inactive): the row says why, and offers no test',
+    );
   } finally {
     server.closeAllConnections();
     server.close();

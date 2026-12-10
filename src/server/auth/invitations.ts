@@ -21,6 +21,7 @@ import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
 import { WORKSPACE_ACTIONS } from './policy';
 import { addressKey } from './rate-limit';
 import { queueEmail } from '../mail/outbox';
+import { settle } from '../work/request-context';
 import { hashSecret, newSecret } from './secrets';
 
 export const INVITATION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
@@ -194,6 +195,9 @@ export async function acceptInvitation(
       workspaceId: row.workspaceId,
       detail: { role, invitedAs: row.role, invitedBy: row.invitedBy },
     });
-    return { userId, workspaceId: row.workspaceId, created: !account };
+    const accepted = { userId, workspaceId: row.workspaceId, created: !account };
+    // the session and the answer go with it (api/invitations.ts)
+    settle(accepted);
+    return accepted;
   });
 }

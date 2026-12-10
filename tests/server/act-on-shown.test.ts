@@ -499,3 +499,129 @@ it('says on a closed request’s page why it cannot be reopened, and which reque
   // the open one has nothing to point at
   expect((await page(second.id)).openRequestId).toBeNull();
 });
+
+describe('a webhook’s revision', () => {
+  it('stays the same after a change that changes nothing, and moves after one that does', async () => {
+    const id = webhook();
+    const at = s.db.webhooks.get(id)?.revision;
+    const same = await as.ana.call('PATCH', `/webhooks/${id}`, {
+      json: { description: '', revision: at },
+    });
+    expect(same.status).toBe(200);
+    expect((same.json as { revision: number }).revision).toBe(at);
+    const changed = await as.ana.call('PATCH', `/webhooks/${id}`, {
+      json: { description: 'CI', revision: at },
+    });
+    expect((changed.json as { revision: number }).revision).toBe((at ?? 0) + 1);
+  });
+
+  it('is the new one in the answer to replacing the secret, and the next change can name it', async () => {
+    const id = webhook();
+    const at = s.db.webhooks.get(id)?.revision;
+    const replaced = await as.ana.call('POST', `/webhooks/${id}/secret`, {
+      json: { revision: at },
+    });
+    const now = (replaced.json as { webhook: { revision: number } }).webhook.revision;
+    expect(now).toBe((at ?? 0) + 1);
+    expect(now).toBe(s.db.webhooks.get(id)?.revision);
+    const next = await as.ana.call('PATCH', `/webhooks/${id}`, {
+      json: { description: 'CI', revision: now },
+    });
+    expect(next.status).toBe(200);
+  });
+});
+
+/**
+ * The rules form takes the newest rules after a `changed_since_shown`: one read gives
+ * each value with what the next change names (the web track's rebase).
+ */
+/** Refused because what the person was shown changed. */
+const refused = (reply: Reply) => {
+  expect(reply.status, JSON.stringify(reply.json)).toBe(409);
+  expect(reply.json).toMatchObject({ reason: 'changed_since_shown' });
+};
+
+describe('after changed since shown, one read gives the current value to make the change on', () => {
+  it('workspace settings: GET /workspaces/:id has them and settingsRevision', async () => {
+    const stale = s.wf.workspace(workspaceId).settingsRevision;
+    s.wf.updateWorkspaceSettings(workspaceId, { requireChecks: true });
+    refused(
+      await as.ana.call('PATCH', `/workspaces/${workspaceId}/settings`, {
+        json: { settingsRevision: stale, onlyOwnersMerge: true },
+      }),
+    );
+    const { workspace } = (await as.ana.call('GET', `/workspaces/${workspaceId}`)).json as {
+      workspace: { requireChecks: boolean; settingsRevision: number };
+    };
+    expect(workspace.requireChecks).toBe(true);
+    const rebased = await as.ana.call('PATCH', `/workspaces/${workspaceId}/settings`, {
+      json: { settingsRevision: workspace.settingsRevision, onlyOwnersMerge: true },
+    });
+    expect(rebased.status, JSON.stringify(rebased.json)).toBe(200);
+    s.wf.updateWorkspaceSettings(workspaceId, { requireChecks: false, onlyOwnersMerge: false });
+  });
+
+  it('a file’s default reviewers: GET /files/:id has defaultReviewers', async () => {
+    const file = await s.wf.addFile(
+      workspaceId,
+      `Rules ${++n}.xlsx`,
+      await makeXlsx({ S: [[1]] }),
+      'ana',
+    );
+    const put = (shownReviewers: string[], reviewers: string[]) =>
+      as.ana.call('PUT', `/files/${file.id}/default-reviewers`, {
+        json: { shownReviewers, reviewers },
+      });
+    expect((await put([], ['vp'])).status).toBe(200);
+    refused(await put([], ['ana']));
+    const { defaultReviewers } = (await as.ana.call('GET', `/files/${file.id}`)).json as {
+      defaultReviewers: string[];
+    };
+    expect(defaultReviewers).toEqual(['vp']);
+    expect((await put(defaultReviewers, [...defaultReviewers, 'ana'])).status).toBe(200);
+  });
+
+  it('a change request’s reviewers: GET /change-requests/:id has askedReviewers', async () => {
+    const { cr } = await approvedRequest();
+    const shownThen = s.db.reviewers.of(cr.id);
+    const put = (shownReviewers: string[], reviewers: string[]) =>
+      as.ana.call('PUT', `/change-requests/${cr.id}/reviewers`, {
+        json: { shownReviewers, reviewers },
+      });
+    // someone else changes them: vp asked, or no longer asked
+    const theirs = shownThen.includes('vp')
+      ? shownThen.filter((id) => id !== 'vp')
+      : [...shownThen, 'vp'];
+    expect((await put(shownThen, theirs)).status).toBe(200);
+    refused(await put(shownThen, shownThen));
+    const { askedReviewers: now, reviewers } = (
+      await as.ana.call('GET', `/change-requests/${cr.id}`)
+    ).json as { askedReviewers: string[]; reviewers: Array<{ userId: string }> };
+    expect(now.toSorted()).toEqual(theirs.toSorted());
+    // the reviewer rows also name whoever reviewed without being asked: not the list to send
+    expect(reviewers.map((r) => r.userId)).toContain('vp');
+    expect((await put(now, now)).status).toBe(200);
+  });
+
+  it('a webhook: GET /workspaces/:id/webhooks has every one (at most 20) with its revision', async () => {
+    const id = webhook();
+    const stale = s.db.webhooks.get(id)?.revision;
+    await as.vp.call('PATCH', `/webhooks/${id}`, {
+      json: { description: 'theirs', revision: stale },
+    });
+    refused(
+      await as.ana.call('PATCH', `/webhooks/${id}`, {
+        json: { active: false, revision: stale },
+      }),
+    );
+    const { items } = (await as.ana.call('GET', `/workspaces/${workspaceId}/webhooks`)).json as {
+      items: Array<{ id: number; description: string; revision: number }>;
+    };
+    const current = items.find((w) => w.id === id);
+    expect(current?.description).toBe('theirs');
+    const rebased = await as.ana.call('PATCH', `/webhooks/${id}`, {
+      json: { active: false, revision: current?.revision },
+    });
+    expect(rebased.status, JSON.stringify(rebased.json)).toBe(200);
+  });
+});

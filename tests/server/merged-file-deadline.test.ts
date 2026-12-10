@@ -57,6 +57,14 @@ async function asked(method: string, url: string, json?: unknown) {
   return { took: Date.now() - started, json: reply.json as Record<string, unknown> };
 }
 
+/** A promise to hold work on, and what lets it go. */
+class Gate {
+  letGo: () => void = () => undefined;
+  readonly held = new Promise<void>((resolve) => {
+    this.letGo = resolve;
+  });
+}
+
 afterAll(async () => {
   vi.restoreAllMocks();
   await server.close();
@@ -274,5 +282,74 @@ it(
       async () => expect((await preview('3')).json).toMatchObject({ checkingMergedFile: false }),
       { timeout: SELF_CHECK_MS * 2, interval: 200 },
     );
+  },
+);
+
+it(
+  'never cancels a merge in flight when a newer preview asks with other decisions',
+  { timeout: 20_000 },
+  async () => {
+    const { wf } = services;
+    vi.restoreAllMocks();
+    wf.answerWithinMs = DEADLINE_MS;
+    const ws = wf.createWorkspace('In flight', '', { members: { ana: 'owner', vp: 'owner' } });
+    const file = await wf.addFile(ws.id, 'Five.xlsx', await makeXlsx({ S: [[1, 2]] }), 'ana');
+    const crs = [];
+    for (const input of ['10', '20']) {
+      const draft = wf.startDraft(file.id, input, 'ana');
+      await wf.editDraft(draft.id, [{ kind: 'set', sheet: 'S', addr: 'A1', input }], input, 'ana');
+      const made = await wf.openChangeRequest(draft.id, input, '', ['vp'], 'ana');
+      wf.review(made.id, 'approved', '', 'vp', wf.draft(made.draftId).headVersionId);
+      crs.push(made);
+    }
+    await wf.merge(crs[0].id, {}, 'vp');
+    const cr = crs[1];
+    const [conflict] = (await wf.computeMerge(cr.id, {})).conflicts;
+    const decide = (value: string) => ({ [conflict.id]: `custom:${value}` });
+
+    // every self-check is held until let go, and stops if what waits for it is cancelled
+    const run = services.engine.run.bind(services.engine);
+    const gate = new Gate();
+    const { held, letGo } = gate;
+    const dropped: boolean[] = [];
+    vi.spyOn(services.engine, 'run').mockImplementation((async (name: string, args: unknown) => {
+      if (name === 'selfCheck') {
+        const signal = currentRequest()?.signal;
+        await Promise.race([
+          held,
+          new Promise<never>((_, reject) =>
+            signal?.addEventListener('abort', () => {
+              dropped.push(true);
+              reject(new Error('dropped'));
+            }),
+          ),
+        ]);
+      }
+      return run(name as never, args as never);
+    }) as typeof services.engine.run);
+
+    // the page shows decision 7, and the merge goes ahead with it, sharing the page's work
+    await asked('POST', `/change-requests/${cr.id}/merge-preview`, { resolutions: decide('7') });
+    const shownIds = {
+      mainVersionId: wf.file(file.id).mainVersionId,
+      draftVersionId: wf.draft(cr.draftId).headVersionId,
+    };
+    const merging = ana.call('POST', `/change-requests/${cr.id}/merge`, {
+      json: { resolutions: decide('7'), ...shownIds },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // meanwhile, in another tab, someone previews decision 8: the newest decisions now
+    await asked('POST', `/change-requests/${cr.id}/merge-preview`, { resolutions: decide('8') });
+    letGo();
+    const merged = await merging;
+    expect(merged.status, JSON.stringify(merged.json)).toBe(200);
+    expect(wf.cr(cr.id).status).toBe('merged');
+    // what was merged is the merge's decision, not the newer preview's
+    const event = services.db.events.ofChangeRequest(cr.id).find((e) => e.type === 'cr.merged');
+    const { resolutions } = JSON.parse(event?.data ?? '{}') as {
+      resolutions: { choice: string }[];
+    };
+    expect(resolutions.map((r) => r.choice)).toEqual(['custom:7']);
+    expect(dropped).toEqual([]);
   },
 );

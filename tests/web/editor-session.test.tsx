@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/web/App';
 import { UploadCard } from '../../src/web/pages/draft/UploadCard';
+import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
@@ -121,7 +122,9 @@ function card(): void {
   render(
     <MemoryRouter>
       <ToastProvider>
-        <UploadCard draftId={5} headVersionId={9} kind="docx" onDone={() => undefined} />
+        <SessionProvider userId="priya" account={null}>
+          <UploadCard draftId={5} headVersionId={9} kind="docx" onDone={() => undefined} />
+        </SessionProvider>
       </ToastProvider>
     </MemoryRouter>,
   );

@@ -23,6 +23,7 @@ import { useAction, useApi } from '../../api/hooks';
 import { useRest } from '../../api/useRest';
 import { MoreButton } from '../../components/MoreButton';
 import { PlaceCopyModal } from '../../components/PlaceCopy';
+import { readHeld } from '../../components/held-copy';
 import { PageState, ReloadFailed } from '../../components/states';
 import { EventLine } from '../../components/timeline/Timeline';
 import { FileIcon, Person, TabButton, TabList, Time } from '../../components/ui';
@@ -49,7 +50,8 @@ export function FilePage(): ReactElement {
   const [tab, setTab] = useState<FileTab>('preview');
   const [starting, setStarting] = useState(false);
   const [locking, setLocking] = useState<VersionView | null>(null);
-  const [placing, setPlacing] = useState(false);
+  // a returned copy read before the page loaded again is taken up where it was
+  const [placing, setPlacing] = useState(() => id !== undefined && readHeld(Number(id)) !== null);
   const toast = useToast();
   const { run } = useAction();
   const listInput = id ? { params: { id } } : null;
@@ -162,7 +164,10 @@ export function FilePage(): ReactElement {
           {file.kind === 'xlsx' ? (
             <TabButton tab="outputs" current={tab} onSelect={setTab} testId="tab-outputs">
               <Gauge size={15} /> Key outputs{' '}
-              <span className="count">{data.keyOutputs.length}</span>
+              {/* none counted when Main could not be read for them: there may be some */}
+              {data.keyOutputsRefusal ? null : (
+                <span className="count">{data.keyOutputs.length}</span>
+              )}
             </TabButton>
           ) : null}
           <TabButton tab="activity" current={tab} onSelect={setTab}>
@@ -174,7 +179,9 @@ export function FilePage(): ReactElement {
             versionId={main.id}
             fileId={file.id}
             blame
-            onMakeOutput={file.kind === 'xlsx' && manages ? makeOutput : undefined}
+            onMakeOutput={
+              file.kind === 'xlsx' && manages && !data.keyOutputsRefusal ? makeOutput : undefined
+            }
             outputs={data.keyOutputs}
           />
         ) : null}
@@ -182,7 +189,8 @@ export function FilePage(): ReactElement {
           <OutputsTab
             mainNumber={main.number}
             outputs={data.keyOutputs}
-            onRemove={manages ? removeOutput : undefined}
+            refusal={data.keyOutputsRefusal}
+            onRemove={manages && !data.keyOutputsRefusal ? removeOutput : undefined}
           />
         ) : null}
         {tab === 'history' ? (

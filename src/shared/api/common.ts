@@ -167,6 +167,10 @@ export type ConflictReason = z.infer<typeof ConflictReason>;
 export const IDEMPOTENCY_HEADER = 'Idempotency-Key';
 export const IDEMPOTENCY_KEY = { min: 16, max: 128 } as const;
 export const IDEMPOTENCY_HOURS = 24;
+/** Printable ASCII without spaces, as a client makes one (a UUID, random bytes in base64url). */
+export const IDEMPOTENCY_KEY_SHAPE = new RegExp(
+  `^[\\x21-\\x7e]{${IDEMPOTENCY_KEY.min},${IDEMPOTENCY_KEY.max}}$`,
+);
 
 /** A revision a pinned write names (workspace settings, a webhook): counted up from 1. */
 export const Revision = z.number().int().positive().max(MAX_ID);

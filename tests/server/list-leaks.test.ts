@@ -65,6 +65,15 @@ async function seed(owner: string, name: string): Promise<Record<string, number>
     secret: 'sealed',
     createdBy: owner,
   });
+  // an answer kept for the owner's write, under a key only they used
+  const now = Date.now();
+  services.db.idempotency.begin(owner, `${owner}-kept-answer-key`, 'h', now, now + 3.6e6);
+  services.db.idempotency.finish(
+    owner,
+    `${owner}-kept-answer-key`,
+    200,
+    JSON.stringify({ name: `${name} answer` }),
+  );
   return {
     workspaces: ws.id,
     files: file.id,
@@ -121,6 +130,8 @@ function fill(path: string): string | null {
     if (param === 'vid' || param === 'a') return String(ids.main);
     if (param === 'b') return String(ids.versions);
     if (param === 'userId') return 'ana';
+    // someone else's key: the answer kept for it is theirs
+    if (param === 'key') return 'bob-kept-answer-key';
     unfilled = true;
     return '';
   });

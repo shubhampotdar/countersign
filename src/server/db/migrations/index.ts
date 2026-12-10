@@ -11,6 +11,7 @@ import { webhookLimits } from './008-webhook-limits';
 import { webhookTurns } from './009-webhook-turns';
 import { oneOpenRequest } from './010-one-open-request';
 import { whatWasShown } from './011-what-was-shown';
+import { claimsNameTheirStart } from './012-claims-name-their-start';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -24,4 +25,5 @@ export const MIGRATIONS: readonly Migration[] = [
   webhookTurns,
   oneOpenRequest,
   whatWasShown,
+  claimsNameTheirStart,
 ];

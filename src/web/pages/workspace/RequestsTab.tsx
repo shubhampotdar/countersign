@@ -126,6 +126,12 @@ export function RequestRow({
             <KindChips kind={request.file.kind} counts={counts} compact testId="row-kinds" />
           </div>
         ) : null}
+        {/* no counts because it could not be compared, not because nothing changed */}
+        {request.diff.refusal ? (
+          <div className="small muted mt-sm" data-testid="row-refused">
+            {request.diff.refusal.message}
+          </div>
+        ) : null}
       </div>
       <div className="row small muted" style={{ gap: 12 }}>
         <ChecksStatus checks={request.checks} />

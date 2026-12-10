@@ -48,31 +48,48 @@ export function webhookRoutes(wf: Workflow, control: WebhookControl): Route[] {
       }),
     ),
 
-    route(api.createWebhook, inWorkspace('administer', workspaceAt()), async (ctx) => {
-      const made = await createWebhook(db, control, ctx.params.id, ctx.body, ctx.actor());
-      ctx.audit({
-        action: 'webhook-created',
-        target: target(made.webhook),
-        workspaceId: ctx.params.id,
-        detail: { events: made.webhook.events.join(', ') },
-      });
-      return made;
-    }),
+    route(
+      api.createWebhook,
+      inWorkspace('administer', workspaceAt()),
+      async (ctx) => {
+        // on the audit log in the transaction that makes it
+        ctx.onCommit((made: api.WebhookWithSecret) => {
+          ctx.audit({
+            action: 'webhook-created',
+            target: target(made.webhook),
+            workspaceId: ctx.params.id,
+            detail: { events: made.webhook.events.join(', ') },
+          });
+          return made;
+        });
+        await createWebhook(db, control, ctx.params.id, ctx.body, ctx.actor());
+        return ctx.committed();
+      },
+      { writes: 'settles' },
+    ),
 
-    route(api.updateWebhook, inWorkspace('administer', webhookAt()), async (ctx) => {
-      const changed = await updateWebhook(db, control, ctx.params.id, ctx.body);
-      ctx.audit({
-        action: 'webhook-changed',
-        target: target(changed),
-        workspaceId: changed.workspaceId,
-        detail: {
-          fields: Object.keys(ctx.body)
-            .filter((field) => field !== 'revision')
-            .join(', '),
-        },
-      });
-      return changed;
-    }),
+    route(
+      api.updateWebhook,
+      inWorkspace('administer', webhookAt()),
+      async (ctx) => {
+        ctx.onCommit((changed: api.Webhook) => {
+          ctx.audit({
+            action: 'webhook-changed',
+            target: target(changed),
+            workspaceId: changed.workspaceId,
+            detail: {
+              fields: Object.keys(ctx.body)
+                .filter((field) => field !== 'revision')
+                .join(', '),
+            },
+          });
+          return changed;
+        });
+        await updateWebhook(db, control, ctx.params.id, ctx.body);
+        return ctx.committed();
+      },
+      { writes: 'settles' },
+    ),
 
     route(api.deleteWebhook, inWorkspace('administer', webhookAt()), (ctx) => {
       const row = db.webhooks.get(ctx.params.id);

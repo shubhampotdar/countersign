@@ -14,6 +14,7 @@ export * as drafts from './drafts';
 export * as engine from './engine';
 export * as evidence from './evidence';
 export * as files from './files';
+export * as idempotency from './idempotency';
 export * as identity from './identity';
 export * as instance from './instance';
 export * as invitations from './invitations';

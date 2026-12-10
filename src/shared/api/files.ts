@@ -23,6 +23,7 @@ import {
   DraftRecord,
   DraftStatus,
   FileRecord,
+  Refusal,
   RequestStatus,
   User,
   peoplePage,
@@ -77,6 +78,8 @@ export const FilePageData = z.object({
   draftsNextCursor: NextCursor,
   activity: z.array(ActivityEvent),
   keyOutputs: z.array(KeyOutputValue),
+  /** set when Main could not be read for its key outputs (a limit lowered below it, work that stopped): `keyOutputs` is then empty */
+  keyOutputsRefusal: Refusal.nullable(),
   /** whole counts, for what the page shows as numbers */
   totals: z.object({
     versions: z.number().int().min(0),

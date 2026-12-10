@@ -16,6 +16,7 @@ import type { WorkspaceRow } from './db/tables/workspaces';
 import type { Workflow } from './workflow';
 import type { ReviewVerdict } from './workflow/approvals';
 import type { MergeDecision } from './workflow/merge';
+import { attempt, CHANGES_NOT_CHECKED, MERGE_NOT_CHECKED, valueOr } from './workflow/read-refusals';
 
 export const EVIDENCE_FORMAT = 'countersign.evidence/1';
 
@@ -104,14 +105,46 @@ export async function buildEvidence(
   const failedMerges = db.merges.refused(crId);
 
   // what changed: starting point -> final draft version
-  const changes = await wf.results.of('evidenceChanges', {
-    kind: file.kind,
-    base: modelRef(base),
-    head: modelRef(head),
-  });
+  // a read never fails because an act would be refused: what the engine cannot do is said
+  const compared = await attempt(wf.log, 'Comparing for the evidence', CHANGES_NOT_CHECKED, () =>
+    wf.results.of('evidenceChanges', {
+      kind: file.kind,
+      base: modelRef(base),
+      head: modelRef(head),
+    }),
+  );
+  // what was reviewed is no more than this pack says: a comparison not made says why
+  const changes = compared.ok
+    ? compared.value
+    : {
+        summary: compared.refusal.message,
+        items: [],
+        notices: [compared.refusal.message],
+        notRecalculated: [],
+      };
 
-  const impact = await wf.crImpact(crId);
-  const rule = cr.status === 'open' ? await wf.impactRule(crId) : null;
+  const planned =
+    cr.status === 'merged'
+      ? null
+      : await attempt(wf.log, 'Working out the merge', MERGE_NOT_CHECKED, () =>
+          wf.computeMerge(crId),
+        );
+  const refused = planned && !planned.ok ? planned.refusal : undefined;
+  const impact = valueOr(
+    await attempt(wf.log, 'Working out the impact', MERGE_NOT_CHECKED, () =>
+      wf.crImpact(crId, {}, refused),
+    ),
+    null,
+  );
+  const rule =
+    cr.status === 'open'
+      ? valueOr(
+          await attempt(wf.log, 'Judging the impact rule', MERGE_NOT_CHECKED, () =>
+            wf.impactRule(crId, {}, refused),
+          ),
+          null,
+        )
+      : null;
   // which approvals counted: as kept with the merge, or, before one, as they stand now
   const verdicts = new Map(
     (merge

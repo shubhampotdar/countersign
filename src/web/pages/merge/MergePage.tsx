@@ -15,7 +15,11 @@ import {
 import { T } from '../../../shared/glossary';
 import { refusal } from '../../access';
 import { call } from '../../api/call';
-import { LONG_TIME_LIMIT_MS, type ApiError } from '../../api/client';
+import type { ConflictReason } from '../../../shared/api/common';
+import { conflictReason, errorCode, LONG_TIME_LIMIT_MS, type ApiError } from '../../api/client';
+import { useRefusedHere } from '../../components/useRefusedHere';
+import { MERGE_WORKED_OUT } from '../change-request/loading-words';
+import { customValueRefusal } from '../../typed-refusal';
 import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { serverFieldErrors } from '../../identity/form';
 import { useAction, useApi } from '../../api/hooks';
@@ -85,6 +89,13 @@ const versionsOf = (preview: PreviewVersions): PreviewVersions => ({
 const sameVersions = (a: PreviewVersions, b: PreviewVersions): boolean =>
   a.mainVersionId === b.mainVersionId && a.draftVersionId === b.draftVersionId;
 
+/** What moved, in the words for the decisions it dropped. */
+function movedWords(reason: ConflictReason | null): string {
+  if (reason === 'head_moved') return 'when the draft got a newer version';
+  if (reason === 'main_moved') return `when ${T.main} moved on`;
+  return 'meanwhile';
+}
+
 export function MergePage(): ReactElement {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -100,7 +111,12 @@ export function MergePage(): ReactElement {
    * words, and the versions that preview was worked out on. Until a preview of newer versions
    * comes, Merge is held.
    */
-  const [moved, setMoved] = useState<{ words: string; on: PreviewVersions } | null>(null);
+  const [moved, setMoved] = useState<{
+    words: string;
+    on: PreviewVersions;
+    /** what moved: said in the words for the decisions it dropped */
+    reason: ConflictReason | null;
+  } | null>(null);
   /** after such a refusal, focus lands on what to look at again once the new preview is in */
   const landing = useRef(false);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -108,6 +124,11 @@ export function MergePage(): ReactElement {
   const [refusedDecisions, setRefusedDecisions] = useState<Readonly<Record<string, string>>>({});
   const { preview, error: previewError, askAgain: retry } = useMergePreview(id, resolutions);
   const stale = moved !== null && preview !== null && sameVersions(preview, moved.on);
+  // a refusal of the merge stays beside the button, and holds it while the same would be refused
+  const refusedHere = useRefusedHere(
+    JSON.stringify({ resolutions, on: preview ? versionsOf(preview) : null }),
+    'merge-refused-here',
+  );
   useEffect(() => {
     if (!landing.current || moved === null || preview === null || stale) return;
     landing.current = false;
@@ -125,9 +146,29 @@ export function MergePage(): ReactElement {
         ]
       : null,
   );
-  if (!page) return <PageState error={error} onRetry={reload} />;
+  if (!page) return <PageState error={error} onRetry={reload} slowly={MERGE_WORKED_OUT} />;
+  // too large to merge at once: asking again is refused the same, so no retry; the files can
+  // still be compared and reviewed on the request's own page
+  if (previewError && errorCode(previewError) === 'too_large') {
+    return (
+      <div className="page">
+        <div className="banner warn" role="alert" data-testid="merge-too-large">
+          <div>
+            {previewError.message} <Link to={`/cr/${page.cr.id}`}>Back to the changes</Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (!preview) {
-    return <PageState error={previewError} onRetry={retry} label="Combining changes…" />;
+    return (
+      <PageState
+        error={previewError}
+        onRetry={retry}
+        label="Combining changes…"
+        slowly={MERGE_WORKED_OUT}
+      />
+    );
   }
   const { conflicts } = preview;
   const { standing, dropped } = standingDecisions(resolutions, madeOn, conflicts);
@@ -140,6 +181,8 @@ export function MergePage(): ReactElement {
   const isDoc = page.file.kind === 'docx';
 
   const choose = (conflictId: string, choice: string): void => {
+    // decided again on the newest comparison: what moved has been dealt with
+    if (!stale) setMoved(null);
     setRefusedDecisions(({ [conflictId]: _dropped, ...rest }) => rest);
     const conflict = conflicts.find((c) => c.id === conflictId);
     if (conflict) setMadeOn((was) => ({ ...was, [conflictId]: decidedOn(conflict) }));
@@ -151,8 +194,9 @@ export function MergePage(): ReactElement {
     setCustomText((current) => ({ ...current, [conflictId]: text }));
     choose(conflictId, `${CUSTOM_CHOICE_PREFIX}${text}`);
   };
-  const merge = (): Promise<boolean> =>
-    run(
+  const merge = (): Promise<boolean> => {
+    refusedHere.clear();
+    return run(
       async () => {
         const version = await call(mergeEndpoint, {
           params: { id: page.cr.id },
@@ -176,27 +220,50 @@ export function MergePage(): ReactElement {
           setRefusedDecisions(onDecisions);
           return true;
         }
+        // a value typed to decide a conflict that the engine would not read: said on that conflict,
+        // with what was typed kept in its box to correct
+        const typedWrong = customValueRefusal(e);
+        const onConflict =
+          typedWrong &&
+          conflicts.find((c) => c.sheet === typedWrong.sheet && c.location === typedWrong.addr);
+        if (typedWrong && onConflict) {
+          setRefusedDecisions({ [onConflict.id]: typedWrong.words });
+          return true;
+        }
+        // too large to merge at once: refused before any work, with what to do instead
+        if (errorCode(e) === 'too_large') {
+          refusedHere.say(e);
+          return true;
+        }
         const way = wayOut(ON_CONFLICT, e);
         if (way === 'compare-again') {
           // compared again at once: decisions on unchanged sides stand, the rest are named
-          setMoved({ words: e.message, on: versionsOf(preview) });
+          setMoved({ words: e.message, on: versionsOf(preview), reason: conflictReason(e) });
           landing.current = true;
           reload();
           retry();
         }
         if (way === 'load-again') {
-          toast('error', e.message);
+          // said beside the button, not only in a toast that goes (a self-check's problems and
+          // its way through are in the words)
+          refusedHere.say(e);
           reload();
           retry();
         }
         return way !== null;
       },
     );
+  };
 
   if (page.cr.status !== 'open') {
     return (
       <div className="page">
-        <div className="banner info" tabIndex={-1} ref={takeLostFocus}>
+        <div
+          className="banner info"
+          tabIndex={-1}
+          ref={takeLostFocus}
+          data-testid="request-not-open"
+        >
           <Info size={16} /> This change request is {page.cr.status}.{' '}
           <Link to={`/cr/${id}`}>Back</Link>
         </div>
@@ -284,7 +351,8 @@ export function MergePage(): ReactElement {
         >
           <AlertTriangle size={16} />
           <span>
-            {plural(dropped.length, 'conflict')} you had decided changed when {T.main} moved on (
+            {plural(dropped.length, 'conflict')} you had decided changed{' '}
+            {movedWords(moved?.reason ?? null)} (
             {dropped.map((c) => c.label ?? conflictPlace(c)).join(', ')}), so{' '}
             {dropped.length === 1 ? 'that decision was' : 'those decisions were'} dropped: look at{' '}
             {dropped.length === 1 ? 'it' : 'them'} again and decide.
@@ -313,13 +381,23 @@ export function MergePage(): ReactElement {
           <ErrorState error={previewError} onRetry={retry} />
         </div>
       ) : null}
+      {refusedHere.banner}
       <MergeFooter
         decided={decided}
         total={conflicts.length}
         note={footerNote}
         notices={preview.notices ?? []}
         // a preview that failed to update may not reflect the latest decisions
-        canMerge={allDecided && blockers.length === 0 && !previewError && !refused && !stale}
+        canMerge={
+          allDecided &&
+          blockers.length === 0 &&
+          !previewError &&
+          !refused &&
+          !stale &&
+          !refusedHere.holds &&
+          // a decision refused as it stands would be refused again, until it is changed
+          Object.keys(refusedDecisions).length === 0
+        }
         busy={busy}
         stillWorking={stillWorking}
         onMerge={() => void merge()}

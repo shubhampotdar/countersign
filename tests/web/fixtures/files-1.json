@@ -93,7 +93,8 @@
           "items": 0,
           "changes": 1
         },
-        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted"
+        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted",
+        "refusal": null
       }
     },
     {
@@ -140,7 +141,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated"
+        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated",
+        "refusal": null
       }
     },
     {
@@ -187,7 +189,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated"
+        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated",
+        "refusal": null
       }
     },
     {
@@ -1145,6 +1148,7 @@
       }
     }
   ],
+  "keyOutputsRefusal": null,
   "defaultReviewers": [],
   "totals": {
     "versions": 4,

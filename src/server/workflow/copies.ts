@@ -5,7 +5,7 @@
  * exactly which version it started from; without one, the closest version by
  * content is offered as a stated guess.
  */
-import { stillAllowed } from '../work/request-context';
+import { stillAllowed, settle } from '../work/request-context';
 import { modelRef } from '../work/model-ref';
 import type { Stamp } from '../../engine';
 import { HttpError } from '../errors';
@@ -16,7 +16,7 @@ import { hashToken } from '../db/tables/placed-copies';
 import type { DraftRow } from '../db/tables/drafts';
 import type { VersionRow } from '../db/tables/versions';
 import type { WorkflowCore } from './core';
-import { addStoredVersion, startDraft } from './drafts';
+import { addStoredVersion, type NewDraft } from './drafts';
 import { checkName, type Content, stage } from './files';
 /** Similarity is shown to three decimals. */
 const SIMILARITY_DECIMALS = 3;
@@ -117,54 +117,59 @@ export async function placeCopy(
   const main = records.version(file.mainVersionId);
   // not the content hash, which versions, evidence and stamps show: random, kept only hashed
   const token = newSecret();
-  stillAllowed();
-  db.placedCopies.add(
-    hashToken(token),
-    // what it would be added to, as it is now: opened later, it is added only if still so
-    {
-      userId: actor,
-      fileId,
-      blob,
-      draftHeadId: draft?.status === 'active' ? draft.headVersionId : null,
-    },
-    Date.now() + COPY_TOKEN_MINUTES * 60_000,
-  );
-  return {
-    token,
-    how: match.how,
-    similarity: match.similarity ?? null,
-    stamp: match.stamp
-      ? {
-          downloadedAt: match.stamp.downloadedAt,
-          downloadedBy: match.stamp.downloadedBy ?? null,
-          verified: match.verified ?? false,
-        }
-      : null,
-    foreignStamp: stamp && !match.stamp ? { fileName: stamp.fileName, label: stamp.label } : null,
-    version: {
-      id: v.id,
-      number: v.number,
-      draftId: v.draftId,
-      tag: v.tag,
-      locked: v.locked,
-      createdAt: v.createdAt,
-      label: records.versionLabel(v),
-    },
-    draft: draft
-      ? {
-          id: draft.id,
-          name: draft.name,
-          status: draft.status,
-          baseVersionId: draft.baseVersionId,
-        }
-      : null,
-    isCurrentMain: v.id === main.id,
-    mainNumber: main.number,
-    summary: diff.summary,
-    unchanged: diff.summary === 'No changes',
-    suggestion,
-    originalName,
-  };
+  // one write: the candidate, and the answer that names it
+  return db.immediate(() => {
+    stillAllowed();
+    db.placedCopies.add(
+      hashToken(token),
+      // what it would be added to, as it is now: opened later, it is added only if still so
+      {
+        userId: actor,
+        fileId,
+        blob,
+        draftHeadId: draft?.status === 'active' ? draft.headVersionId : null,
+      },
+      Date.now() + COPY_TOKEN_MINUTES * 60_000,
+    );
+    const placed = {
+      token,
+      how: match.how,
+      similarity: match.similarity ?? null,
+      stamp: match.stamp
+        ? {
+            downloadedAt: match.stamp.downloadedAt,
+            downloadedBy: match.stamp.downloadedBy ?? null,
+            verified: match.verified ?? false,
+          }
+        : null,
+      foreignStamp: stamp && !match.stamp ? { fileName: stamp.fileName, label: stamp.label } : null,
+      version: {
+        id: v.id,
+        number: v.number,
+        draftId: v.draftId,
+        tag: v.tag,
+        locked: v.locked,
+        createdAt: v.createdAt,
+        label: records.versionLabel(v),
+      },
+      draft: draft
+        ? {
+            id: draft.id,
+            name: draft.name,
+            status: draft.status,
+            baseVersionId: draft.baseVersionId,
+          }
+        : null,
+      isCurrentMain: v.id === main.id,
+      mainNumber: main.number,
+      summary: diff.summary,
+      unchanged: diff.summary === 'No changes',
+      suggestion,
+      originalName,
+    };
+    settle(placed);
+    return placed;
+  });
 }
 
 /**
@@ -186,28 +191,31 @@ export async function draftFromCopy(
   const file = records.file(fileId);
   // one answer for every token that does not work, whatever the reason
   const tokenHash = hashToken(token);
-  const placed = db.placedCopies.use(tokenHash, actor, fileId, Date.now());
+  const placed = db.placedCopies.peek(tokenHash, actor, fileId, Date.now());
   const blob = placed?.blob;
-  if (!placed || !blob || !(await blobs.has(blob)))
-    // one answer for every bad token: used, expired or never issued
-    throw new HttpError('conflict', 'Upload the copy again.', { reason: 'copy_expired' });
-  try {
-    return await draftFromPlaced(
-      core,
-      file.id,
-      blob,
-      versionId,
-      name,
-      message,
-      originalName,
-      actor,
-      placed.draftHeadId,
-    );
-  } catch (e) {
-    // nothing was made from it: it may be tried again
-    db.placedCopies.unuse(tokenHash);
-    throw e;
-  }
+  if (!placed || !blob || !(await blobs.has(blob))) expired();
+  // the token is used by the write that drafts from it, in its transaction: a request that
+  // fails before it leaves the token to try again, and of two at once, one drafts
+  const takeToken = (): void => {
+    if (!db.placedCopies.use(tokenHash, actor, fileId, Date.now())) expired();
+  };
+  return draftFromPlaced(
+    core,
+    file.id,
+    blob,
+    versionId,
+    name,
+    message,
+    originalName,
+    actor,
+    placed.draftHeadId,
+    takeToken,
+  );
+}
+
+/** One answer for every bad token: used, expired or never issued. */
+function expired(): never {
+  throw new HttpError('conflict', 'Upload the copy again.', { reason: 'copy_expired' });
 }
 
 async function draftFromPlaced(
@@ -221,13 +229,15 @@ async function draftFromPlaced(
   actor: string,
   /** the draft's newest version when the copy was placed into it */
   shownHead: number | null,
+  /** in the writing transaction */
+  takeToken: () => void,
 ): Promise<{ draft: DraftRow; version: VersionRow }> {
   const { records, blobs } = core;
   const file = records.file(fileId);
   const v = records.versionOf(fileId, versionId);
   const stored = { blob, size: await blobs.size(blob) };
   const sourceDraft = v.draftId ? records.draft(v.draftId) : null;
-  let draftId: number;
+  let into: number | NewDraft;
   if (sourceDraft?.status === 'active') {
     // a version added since the copy was placed: adding it on top would undo that one
     if (shownHead !== null && sourceDraft.headVersionId !== shownHead)
@@ -236,32 +246,45 @@ async function draftFromPlaced(
         'A version was added to the draft since you placed this copy, so it was not added. Place the copy again to see what it changes now.',
         { reason: 'head_moved' },
       );
-    draftId = sourceDraft.id;
+    into = sourceDraft.id;
   } else {
-    const base = sourceDraft ? sourceDraft.baseVersionId : v.id;
-    draftId = startDraft(core, fileId, name || `Returned copy: ${originalName}`, actor, base).id;
+    // a new draft, started by the same write that adds the copy to it
+    const baseVersionId = sourceDraft ? sourceDraft.baseVersionId : v.id;
+    into = { fileId, name: name || `Returned copy: ${originalName}`, baseVersionId };
   }
-  const version = await addStoredVersion(
+  let made: { draft: DraftRow; version: VersionRow } | undefined;
+  await addStoredVersion(
     core,
-    draftId,
+    into,
     stored,
     message || `Returned copy of ${records.versionLabel(v)}`,
     actor,
     'upload',
-    records.draft(draftId).headVersionId,
-    // the copy was made from `v`: its marks are what it inherits
-    { originalName, descendsFrom: v.id },
-  );
-  records.event(
-    'draft.from_copy',
-    actor,
-    { workspace: file.workspaceId, file: fileId },
+    typeof into === 'number' ? records.draft(into).headVersionId : into.baseVersionId,
     {
-      draftId,
-      name: records.draft(draftId).name,
-      matchText: records.versionLabel(v),
-      versionId: v.id,
+      originalName,
+      // the copy was made from `v`: its marks are what it inherits
+      descendsFrom: v.id,
+      alsoInWrite: (version) => {
+        takeToken();
+        const { draftId } = version;
+        if (draftId === null) throw new Error('A returned copy was added outside a draft');
+        records.event(
+          'draft.from_copy',
+          actor,
+          { workspace: file.workspaceId, file: fileId },
+          {
+            draftId,
+            name: records.draft(draftId).name,
+            matchText: records.versionLabel(v),
+            versionId: v.id,
+          },
+        );
+        made = { draft: records.draft(draftId), version };
+        return made;
+      },
     },
   );
-  return { draft: records.draft(draftId), version };
+  if (!made) throw new Error('The copy was added without its draft');
+  return made;
 }

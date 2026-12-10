@@ -5,7 +5,7 @@
  * person removes them: by saving, or by discarding them.
  */
 import type { FileKind } from '../../../shared/api/engine';
-import { keptStorage } from '../../components/useKeptText';
+import { KEPT, readKept, writeKept } from '../../kept';
 
 export interface KeptEdits<E> {
   kind: FileKind;
@@ -17,14 +17,12 @@ export interface KeptEdits<E> {
   message: string;
 }
 
-const keyOf = (draftId: number): string => `editor:${draftId}`;
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
 /** The edits kept for a draft's `kind` of file; null when there are none (or they are unreadable). */
 export function readKeptEdits<E>(draftId: number, kind: FileKind): KeptEdits<E> | null {
-  const text = keptStorage.read(keyOf(draftId));
+  const text = readKept(KEPT.editor(draftId));
   if (!text) return null;
   try {
     const kept: unknown = JSON.parse(text);
@@ -47,5 +45,5 @@ export function readKeptEdits<E>(draftId: number, kind: FileKind): KeptEdits<E> 
 
 /** Keeps the edits, or forgets them (null) once saved or discarded. */
 export function keepEdits<E>(draftId: number, kept: KeptEdits<E> | null): void {
-  keptStorage.write(keyOf(draftId), kept ? JSON.stringify(kept) : '');
+  writeKept(KEPT.editor(draftId), kept ? JSON.stringify(kept) : '');
 }

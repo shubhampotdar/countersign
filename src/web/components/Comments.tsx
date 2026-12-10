@@ -21,7 +21,9 @@ import { MentionText, postedWords } from './mentions/MentionText';
 import { useToast } from '../toast';
 import { usePause } from './usePause';
 import { useKeptText } from './useKeptText';
+import { KEPT } from '../kept';
 import { focusIfLost } from './focus-landing';
+import { useRefusedHere } from './useRefusedHere';
 import { Avatar, Time } from './ui';
 
 /** "Cash Flow!F12" or "Paragraph 14" (blocks are counted from 1 for people). */
@@ -61,6 +63,19 @@ function refusedAsStale(error: unknown): boolean {
  * After posting, the button that was pressed is disabled (the box is empty, or posting waits):
  * focus goes back into the box, to write the next one or to see what was kept.
  */
+/**
+ * A comment the server refused for the state of the request (409) is said under its box, where
+ * it stays until the text changes; anything else (no connection, too many at once) in a toast.
+ */
+function sayRefused(
+  error: unknown,
+  sayHere: (error: ApiError) => void,
+  toast: (kind: 'error', text: string) => void,
+): void {
+  if (error instanceof ApiError && error.status === 409) sayHere(error);
+  else toast('error', errorMessage(error));
+}
+
 function backToTheBox(box: HTMLElement | null): void {
   // a render later: the button is disabled by then, and the browser has dropped focus
   setTimeout(() => focusIfLost(box?.querySelector('textarea, input')));
@@ -76,12 +91,14 @@ export function ReplyBox({
   onChanged: () => void;
 }): ReactElement {
   const toast = useToast();
-  const [reply, setReply] = useKeptText(`reply:${thread.id}`);
+  const [reply, setReply] = useKeptText(KEPT.reply(thread.id));
   const box = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const pause = usePause('comment');
+  const refusedHere = useRefusedHere(reply, 'reply-refused-here');
   const send = async (): Promise<void> => {
     if (!reply.trim()) return;
+    refusedHere.clear();
     setBusy(true);
     try {
       const posted = await call(addComment, {
@@ -95,7 +112,7 @@ export function ReplyBox({
       onChanged();
     } catch (e) {
       pause.notice(e);
-      toast('error', errorMessage(e));
+      sayRefused(e, refusedHere.say, toast);
       if (refusedAsStale(e)) onChanged();
     } finally {
       setBusy(false);
@@ -114,6 +131,7 @@ export function ReplyBox({
   const multiline = !compact || reply !== '';
   return (
     <div className="reply" style={{ flexDirection: 'column', gap: 8 }} ref={box}>
+      {refusedHere.banner}
       {multiline ? (
         <MentionBox
           minHeight={56}
@@ -255,11 +273,13 @@ export function NewComment({
   placeholder?: string;
 }): ReactElement {
   const toast = useToast();
-  const [body, setBody] = useKeptText(`comment:${crId}:${JSON.stringify(anchor)}`);
+  const [body, setBody] = useKeptText(KEPT.comment(crId, anchor));
   const box = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const pause = usePause('comment');
+  const refusedHere = useRefusedHere(body, 'comment-refused-here');
   const post = async (): Promise<void> => {
+    refusedHere.clear();
     setBusy(true);
     try {
       const posted = await call(addComment, { params: { id: crId }, body: { body, anchor } });
@@ -269,7 +289,7 @@ export function NewComment({
       toast(said === 'Comment added' ? 'ok' : 'info', said);
     } catch (e) {
       pause.notice(e);
-      toast('error', errorMessage(e));
+      sayRefused(e, refusedHere.say, toast);
       if (refusedAsStale(e)) onChanged();
     } finally {
       setBusy(false);
@@ -278,6 +298,7 @@ export function NewComment({
   };
   return (
     <div className="col" style={{ gap: 8 }} ref={box}>
+      {refusedHere.banner}
       <MentionBox
         placeholder={placeholder}
         label="Comment"

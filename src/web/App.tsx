@@ -22,8 +22,16 @@ import { ToastProvider } from './toast';
 
 function Shell({ children }: { children: ReactNode }): ReactElement {
   const { pathname } = useLocation();
+  const first = useRef(true);
   useEffect(() => {
     window.scrollTo(0, 0);
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    // a move that took away the control focus was on (a save leaving the editor) leaves focus
+    // nowhere: the new page's heading takes it, so the keyboard does not start from the top
+    return focusHeadingWhenDrawn({ onlyIfLost: true });
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new page starts at the top: the effect runs on navigation, which pathname stands for
   }, [pathname]);
   return (
@@ -132,18 +140,30 @@ function Gate(): ReactElement {
   }
 }
 
+/** Toasts belong to the person they were said to: when someone else uses the app, they go. */
+function PersonsToasts({ children }: { children: ReactNode }): ReactElement {
+  const { state } = useIdentity();
+  const person =
+    state.status === 'signed-in'
+      ? state.me.id
+      : state.status === 'demo'
+        ? state.actingAs
+        : 'nobody';
+  return <ToastProvider owner={person}>{children}</ToastProvider>;
+}
+
 export function App(): ReactElement {
   const { pathname } = useLocation();
   return (
     <IdentityProvider>
-      <ToastProvider>
+      <PersonsToasts>
         {/* whatever fails below, the app shows why instead of an empty page */}
         <ErrorBoundary resetKey={pathname}>
           <Suspense fallback={<PageState error={null} />}>
             <Gate />
           </Suspense>
         </ErrorBoundary>
-      </ToastProvider>
+      </PersonsToasts>
     </IdentityProvider>
   );
 }

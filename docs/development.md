@@ -242,12 +242,18 @@ every kind of change. It checks each merged file by reading it back, and writes 
 log of passed checks to `test-results/e2e-4310/`. It reads `examples/` but does not write it, and it
 leaves the local demo's `data/` and `dist/` alone.
 
-Set `E2E_PORT` to run a second suite beside the first. Every folder a run writes is named after
-its port: the data in `countersign-e2e-<port>` under the system's temporary folder, the build in
-`dist-e2e/<port>/`, the results in `test-results/e2e-<port>/`.
+The suite uses three ports: `E2E_PORT` for the demo, the next for a fresh installation (setup and
+sign-in), and the one after for a server whose merge budget is a few cells
+(`COUNTERSIGN_LIMIT_MERGE_CELLS`), started only for the flow that merges over it. All three
+listen on 127.0.0.1 only. If one is taken, the run stops and names it; it never stops a program it
+did not start.
+
+Set `E2E_PORT` to run a second suite beside the first, three ports along. Every folder a run
+writes is named after its port: the data in `countersign-e2e-<port>` under the system's temporary
+folder, the build in `dist-e2e/<port>/`, the results in `test-results/e2e-<port>/`.
 
 ```bash
-E2E_PORT=4311 npm run e2e
+E2E_PORT=4313 npm run e2e
 ```
 
 CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs the typecheck, lint, format

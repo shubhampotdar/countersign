@@ -12,6 +12,7 @@ import {
   DraftRecord,
   FileRecord,
   Impact,
+  Refusal,
   peoplePage,
   UsersById,
   VersionView,
@@ -40,6 +41,9 @@ export const DraftPageData = z.object({
   cr: ChangeRequestRecord.nullable(),
   summary: z.string(),
   counts: DiffCounts.nullable(),
+  /** set when the draft could not be compared with its starting point: `summary` is its message, `counts` null */
+  changesRefusal: Refusal.nullable(),
+  /** null when there are no key outputs, or when the draft's changes could not be worked out */
   impact: Impact.nullable(),
   /** Main has new versions since the draft started */
   mainMoved: z.boolean(),

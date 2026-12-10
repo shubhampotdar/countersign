@@ -12,10 +12,15 @@ import type { CommentAnchor } from '../../src/shared/api/engine';
 import { NewComment } from '../../src/web/components/Comments';
 import { MentionScope } from '../../src/web/components/mentions/MentionScope';
 import { ReviewModal } from '../../src/web/pages/change-request/ReviewModal';
+import { keepFor } from '../../src/web/kept';
 import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi } from './fake-api';
 
-beforeEach(() => sessionStorage.clear());
+// what is typed is kept for the person signed in: Priya, as the App would set it
+beforeEach(() => {
+  sessionStorage.clear();
+  keepFor('priya');
+});
 
 /** B1 or B3 on the Rent sheet. */
 const cellAt = (addr: 'B1' | 'B3'): CommentAnchor => ({

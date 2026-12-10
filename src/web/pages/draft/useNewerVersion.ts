@@ -5,30 +5,35 @@
  */
 import { useState } from 'react';
 import { getDraft } from '../../../shared/api/drafts';
-import type { VersionView } from '../../../shared/api/records';
+import type { UsersById, VersionView } from '../../../shared/api/records';
 import { call } from '../../api/call';
 import { conflictReason, type ApiError } from '../../api/client';
-import { useToast } from '../../toast';
 
 export interface NewerVersion {
   /** the version that arrived, once a refusal named one; null before, and once dealt with */
   newer: VersionView | null;
+  /** the draft's people as read with it: its author may be missing from the page's own */
+  people: UsersById;
   /** for useAction's `handled`: true for a refusal because a newer version arrived */
   learn: (error: ApiError) => boolean;
   clear: () => void;
 }
 
 export function useNewerVersion(draftId: number): NewerVersion {
-  const toast = useToast();
   const [newer, setNewer] = useState<VersionView | null>(null);
+  const [people, setPeople] = useState<UsersById>({});
   const learn = (error: ApiError): boolean => {
     // only a newer version is named as one; a draft that closed meanwhile is said in the server's words
     if (conflictReason(error) !== 'head_moved') return false;
-    toast('error', error.message);
+    // no toast: the page names the version, who added it and what to do, where the server's
+    // general advice (make the change again) would contradict it
     void call(getDraft, { params: { id: draftId } })
-      .then((fresh) => setNewer(fresh.head))
+      .then((fresh) => {
+        setPeople(fresh.users);
+        setNewer(fresh.head);
+      })
       .catch(() => undefined);
     return true;
   };
-  return { newer, learn, clear: () => setNewer(null) };
+  return { newer, people, learn, clear: () => setNewer(null) };
 }

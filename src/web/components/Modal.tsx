@@ -64,7 +64,12 @@ export function Modal({
         {failure ? (
           // a refusal that disabled or removed the button that sent it: focus lands on its words, unless
           // a way on offered with them took it
-          <div key={failure.requestId ?? failure.message} tabIndex={-1} ref={takeFocusLeftLost}>
+          <div
+            key={failure.requestId ?? failure.message}
+            tabIndex={-1}
+            ref={takeFocusLeftLost}
+            data-testid="dialog-failure"
+          >
             <ErrorState error={failure} />
           </div>
         ) : null}

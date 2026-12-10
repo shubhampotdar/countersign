@@ -1,19 +1,24 @@
 // @vitest-environment jsdom
 /**
- * Edits in the editor are thrown away only by the person. A save that runs out of time makes every
- * page load again, and someone else may have saved a version meanwhile: the editor stays on the
- * version the edits were made on, with the edits, and offers to put them on the newer one. Leaving
- * the editor and coming back finds them too, with the version they were made on.
+ * Edits in the editor are thrown away only by the person. A save whose answer is lost is not
+ * guessed at: the server is asked what became of it (must 1 of the fourth look). Done, the editor
+ * leaves as after its own answer; nothing written, the edits stay with "save again"; no word, the
+ * editor says it cannot tell and offers to check again, never that nothing was saved or that
+ * someone else saved. The attempt is kept with the edits, so a reload during "Still saving" asks
+ * the same question. A newer version of the person's own is said to be theirs, and while the last
+ * save's outcome is unknown, comparing it comes before putting the edits on it. Leaving the editor
+ * and coming back finds the edits too, with the version they were made on.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { keepFor } from '../../src/web/kept';
 import type { WorkbookModel } from '../../src/engine/browser';
 import { App } from '../../src/web/App';
 import { WRITE_TIME_LIMIT_MS } from '../../src/web/api/client';
 import { ASK_AGAIN_MOST_MS } from '../../src/web/api/useAskAgain';
 import { ToastProvider } from '../../src/web/toast';
-import { fakeApi, notYet, type FakeCall } from './fake-api';
+import { failing, fakeApi, type FakeAnswer, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
@@ -45,8 +50,18 @@ const BOOK: WorkbookModel = {
 const SHEET_VIEW = { kind: 'xlsx', version: OLD, model: BOOK };
 
 layOutGrids({ viewPx: 400, rows: 15 });
-beforeEach(() => sessionStorage.clear());
-afterEach(() => vi.useRealTimers());
+/** the key of every attempt here, so the question about it has a known address */
+const KEY = 'attempt-0001-of-the-test';
+const OUTCOME = `/idempotency/${KEY}`;
+beforeEach(() => {
+  sessionStorage.clear();
+  keepFor(PRIYA.id);
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(KEY);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const realSetTimeout = globalThis.setTimeout;
 const realWait = (ms: number): Promise<void> =>
@@ -67,12 +82,18 @@ interface Opened {
   unmount: () => void;
 }
 
-/**
- * The editor on `kind`'s draft. `saveHeld`: the save never answers, and someone else's version is
- * the draft's newest from the moment it was sent.
- */
-function openEditor(kind: 'docx' | 'xlsx', saveHeld: boolean): Opened {
-  let someoneSaved = false;
+/** How the server treats the save: answers it, or never gets an answer back to the browser. */
+interface Server {
+  saveAnswers: boolean;
+  /** what the save is answered with instead, when given */
+  save?: FakeAnswer;
+  /** what GET /idempotency/:key says, asked each time; a throw is "cannot be reached" */
+  outcome?: () => unknown;
+  /** the draft's newest version as the page loads it */
+  head?: () => typeof OLD;
+}
+
+function openEditor(kind: 'docx' | 'xlsx', server: Server): Opened {
   const file = { ...draft.file, kind };
   const save = `/drafts/${DRAFT_ID}/${kind === 'docx' ? 'doc-edits' : 'edits'}`;
   const api = fakeApi({
@@ -83,15 +104,12 @@ function openEditor(kind: 'docx' | 'xlsx', saveHeld: boolean): Opened {
       ...draft,
       file,
       access: MAY_EDIT,
-      head: someoneSaved ? NEWER : OLD,
+      head: server.head?.() ?? OLD,
     }),
     [`/versions/${OLD.id}/view`]: kind === 'docx' ? DOC_VIEW : SHEET_VIEW,
     [`/versions/${NEWER.id}/view`]: kind === 'docx' ? { ...DOC_VIEW, version: NEWER } : SHEET_VIEW,
-    [save]: () => {
-      if (!saveHeld) return OLD;
-      someoneSaved = true;
-      return new Promise(() => notYet);
-    },
+    [save]: server.save ?? (() => (server.saveAnswers ? OLD : dropped())),
+    [OUTCOME]: () => (server.outcome ?? dropped)(),
   });
   const { unmount } = render(
     <MemoryRouter initialEntries={[`/d/${DRAFT_ID}/edit`]}>
@@ -102,6 +120,10 @@ function openEditor(kind: 'docx' | 'xlsx', saveHeld: boolean): Opened {
   );
   return { calls: api.calls, unmount };
 }
+
+const dropped = (): never => {
+  throw new TypeError('Failed to fetch');
+};
 
 async function editParagraph(): Promise<void> {
   await until(() => screen.queryByText('The rent is 100.') !== null);
@@ -117,50 +139,139 @@ async function editCell(): Promise<void> {
   fireEvent.keyDown(bar, { key: 'Enter' });
 }
 
-/** The save is sent, and runs out of time while someone else saves a version. */
-async function saveRunsOutOfTime(testId: string): Promise<void> {
+/** The save is sent; its answer never arrives, and the app asks about it until it gives up. */
+async function saveAnswerLost(testId: string): Promise<void> {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   fireEvent.click(screen.getByTestId(testId));
   await act(async () => {
-    // asked again with the same key for twice the time limit, then given up on
-    await vi.advanceTimersByTimeAsync(2 * WRITE_TIME_LIMIT_MS + ASK_AGAIN_MOST_MS);
+    await vi.advanceTimersByTimeAsync(2 * WRITE_TIME_LIMIT_MS + 8 * ASK_AGAIN_MOST_MS);
   });
-  await until(() => screen.queryByTestId('draft-moved') !== null);
 }
 
-const viewedNewer = (calls: FakeCall[]): boolean =>
-  calls.some((c) => c.path === `/versions/${NEWER.id}/view`);
+const saves = (calls: FakeCall[]): FakeCall[] =>
+  calls.filter((c) => c.method === 'POST' && /\/(doc-)?edits$/.test(c.path));
+const said = (): string => document.body.textContent ?? '';
+const DONE = { state: 'done', status: 201, body: NEWER_OWN() };
+function NEWER_OWN(): typeof OLD {
+  return { ...NEWER, authorId: PRIYA.id };
+}
 
-describe('edits in the editor', () => {
-  it('in a document stay through a save that runs out of time, with the newer version offered', async () => {
-    const { calls } = openEditor('docx', true);
+describe('edits in the editor, when the answer to a save is lost', () => {
+  it('in a document: the server cannot be asked either, so the editor says it cannot tell, keeps the edits, and never blames anyone', async () => {
+    // the reviewer's probe: every answer to the save dropped, and the version made is Priya's own
+    let made = false;
+    const { calls } = openEditor('docx', {
+      saveAnswers: false,
+      head: () => (made ? NEWER_OWN() : OLD),
+    });
     await editParagraph();
-    await saveRunsOutOfTime('save-doc-edits');
+    made = true;
+    await saveAnswerLost('save-doc-edits');
+    await until(() => screen.queryByTestId('save-unknown') !== null);
+    expect(screen.getByTestId('save-unknown').textContent).toMatch(/cannot tell/);
+    expect(said()).not.toMatch(/Someone saved|nothing was saved|Nothing was saved/);
     expect((screen.getByTestId('para-editor') as HTMLTextAreaElement).value).toBe(
       'The rent is 120.',
     );
-    expect(screen.getByTestId('draft-moved').textContent).toContain(
-      `Put my edits on version ${NEWER.number}`,
-    );
-    expect(viewedNewer(calls)).toBe(false);
+    // the save is sent once: asking about it is not sending it again
+    expect(saves(calls)).toHaveLength(1);
+    expect((screen.getByTestId('save-doc-edits') as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('in a workbook stay through a save that runs out of time, with the newer version offered', async () => {
-    const { calls } = openEditor('xlsx', true);
+  it('in a workbook: the server says it was done, so the editor leaves as after its own answer', async () => {
+    const { calls } = openEditor('xlsx', { saveAnswers: false, outcome: () => DONE });
     await editCell();
-    await saveRunsOutOfTime('save-edits');
-    expect(drawnCell(1, 1).textContent).toContain('4242');
-    expect(screen.getByTestId('draft-moved').textContent).toContain(
-      `Put my edits on version ${NEWER.number}`,
-    );
-    expect(viewedNewer(calls)).toBe(false);
+    await saveAnswerLost('save-edits');
+    await until(() => screen.queryByTestId('save-edits') === null);
+    expect(screen.queryByTestId('save-edits')).toBeNull();
+    expect(saves(calls)).toHaveLength(1);
   });
 
+  it('nothing was written under its key: the edits stay, said plainly, and saving again is offered', async () => {
+    const { calls } = openEditor('docx', {
+      saveAnswers: false,
+      outcome: () => ({ state: 'none' }),
+    });
+    await editParagraph();
+    await saveAnswerLost('save-doc-edits');
+    await until(() => screen.queryByTestId('save-not-made') !== null);
+    expect(screen.getByTestId('save-not-made').textContent).toContain('did not go through');
+    expect((screen.getByTestId('save-doc-edits') as HTMLButtonElement).disabled).toBe(false);
+    expect(saves(calls)).toHaveLength(1);
+  });
+
+  it('“Check again” asks once more, and a done answer then leaves the editor', async () => {
+    let known = false;
+    openEditor('docx', {
+      saveAnswers: false,
+      outcome: () => (known ? DONE : dropped()),
+    });
+    await editParagraph();
+    await saveAnswerLost('save-doc-edits');
+    await until(() => screen.queryByTestId('save-unknown') !== null);
+    known = true;
+    fireEvent.click(screen.getByRole('button', { name: /Check again/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * ASK_AGAIN_MOST_MS);
+    });
+    await until(() => screen.queryByTestId('save-doc-edits') === null);
+    expect(screen.queryByTestId('save-doc-edits')).toBeNull();
+  });
+
+  it('a reload during “Still saving” asks the same question, about the same key', async () => {
+    let known = false;
+    const first = openEditor('docx', {
+      saveAnswers: false,
+      outcome: () => (known ? DONE : { state: 'running' }),
+    });
+    await editParagraph();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(screen.getByTestId('save-doc-edits'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MOST_MS);
+    });
+    first.unmount();
+    known = true;
+    const { calls } = openEditor('docx', { saveAnswers: false, outcome: () => DONE });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * ASK_AGAIN_MOST_MS);
+    });
+    await until(() => calls.some((c) => c.path === OUTCOME));
+    await until(() => screen.queryByTestId('save-doc-edits') === null);
+    // nothing sent again after the reload: the question was asked instead
+    expect(saves(calls)).toHaveLength(0);
+  });
+
+  it('a newer version of the person’s own, with the last save’s outcome unknown: says “You saved”, and comparing comes first', async () => {
+    const first = openEditor('docx', { saveAnswers: false });
+    await editParagraph();
+    await saveAnswerLost('save-doc-edits');
+    await until(() => screen.queryByTestId('save-unknown') !== null);
+    first.unmount();
+    // opened again: the draft's newest is Priya's own, and the server still cannot be asked
+    openEditor('docx', { saveAnswers: false, head: NEWER_OWN });
+    // the kept attempt is asked about first
+    await until(() => screen.queryByTestId('save-checking') !== null);
+    expect(screen.queryByTestId('draft-moved')).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * WRITE_TIME_LIMIT_MS + 8 * ASK_AGAIN_MOST_MS);
+    });
+    await until(() => screen.queryByTestId('draft-moved') !== null);
+    const moved = screen.getByTestId('draft-moved');
+    expect(moved.textContent).toContain(`You saved version ${NEWER.number}`);
+    expect(moved.textContent).toContain('may already hold these edits');
+    expect(moved.textContent).not.toMatch(/Someone|nothing was saved/);
+    expect(screen.getByTestId('see-newer').className).toContain('primary');
+    expect(screen.getByTestId('put-on-newer').className).not.toContain('primary');
+  });
+});
+
+describe('edits in the editor', () => {
   it('are there on coming back to the editor, and are saved on the version they were made on', async () => {
-    const first = openEditor('docx', false);
+    const first = openEditor('docx', { saveAnswers: true });
     await editParagraph();
     first.unmount();
-    const { calls } = openEditor('docx', false);
+    const { calls } = openEditor('docx', { saveAnswers: true });
     await until(() => screen.queryByText('The rent is 120.', { exact: false }) !== null);
     fireEvent.click(screen.getByTestId('save-doc-edits'));
     await until(() => calls.some((c) => c.path.endsWith('/doc-edits')));
@@ -173,7 +284,7 @@ describe('edits in the editor', () => {
   });
 
   it('are gone once saved', async () => {
-    const first = openEditor('docx', false);
+    const first = openEditor('docx', { saveAnswers: true });
     await editParagraph();
     fireEvent.click(screen.getByTestId('save-doc-edits'));
     await until(() => first.calls.some((c) => c.path.endsWith('/doc-edits')));
@@ -181,8 +292,76 @@ describe('edits in the editor', () => {
       await realWait(20);
     });
     first.unmount();
-    openEditor('docx', false);
+    openEditor('docx', { saveAnswers: true });
     await until(() => screen.queryByText('The rent is 100.') !== null);
     expect(screen.queryByText('The rent is 120.', { exact: false })).toBeNull();
   });
+});
+
+describe('a save refused because someone else saved a version meanwhile', () => {
+  const MOVED =
+    'Another version was added to this draft since you started, so this was not saved. Open the newest version and make the change again.';
+
+  it.each([
+    ['docx', 'save-doc-edits'],
+    ['xlsx', 'save-edits'],
+  ] as const)(
+    'in a %s: said once, in the editor’s words, and Save is held until the edits are put on it',
+    async (kind, testId) => {
+      let moved = false;
+      openEditor(kind, {
+        saveAnswers: false,
+        head: () => (moved ? { ...NEWER, authorId: 'elena' } : OLD),
+        save: () => {
+          moved = true;
+          return failing(409, MOVED, { code: 'conflict', reason: 'head_moved' })();
+        },
+      });
+      await (kind === 'docx' ? editParagraph() : editCell());
+      fireEvent.click(screen.getByTestId(testId));
+      await until(() => screen.queryByTestId('put-on-newer') !== null);
+      // the banner names who and what to do; the server's general advice to make the change again
+      // would contradict it, so it is not said as well
+      expect(said()).not.toContain('make the change again');
+      expect((screen.getByTestId(testId) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByTestId('put-on-newer'));
+      await until(() => !(screen.getByTestId(testId) as HTMLButtonElement).disabled);
+      expect((screen.getByTestId(testId) as HTMLButtonElement).disabled).toBe(false);
+    },
+  );
+});
+
+describe('the document editor by keyboard', () => {
+  it('Enter on a paragraph takes the focus to its wording, to type there', async () => {
+    openEditor('docx', { saveAnswers: true });
+    await until(() => screen.queryByText('The rent is 100.') !== null);
+    const paragraph = screen
+      .getByText('The rent is 100.')
+      .closest('[role="button"]') as HTMLElement;
+    paragraph.focus();
+    fireEvent.keyDown(paragraph, { key: 'Enter' });
+    await until(() => screen.queryByTestId('para-editor') !== null);
+    expect(document.activeElement).toBe(screen.getByTestId('para-editor'));
+  });
+});
+
+describe('after a save takes the editor away', () => {
+  it.each([
+    ['docx', 'save-doc-edits'],
+    ['xlsx', 'save-edits'],
+  ] as const)(
+    'in a %s, focus lands on the draft page’s heading, not <body>',
+    async (kind, testId) => {
+      openEditor(kind, { saveAnswers: true });
+      await (kind === 'docx' ? editParagraph() : editCell());
+      const save = screen.getByTestId(testId);
+      save.focus();
+      fireEvent.click(save);
+      await until(
+        () => screen.queryByTestId(testId) === null && document.querySelector('h1') !== null,
+      );
+      await until(() => document.activeElement?.tagName === 'H1');
+      expect(document.activeElement?.tagName).toBe('H1');
+    },
+  );
 });

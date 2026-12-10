@@ -98,8 +98,15 @@ export class Webhooks {
   ): boolean {
     return (
       this.sql.run(
-        `UPDATE webhooks SET url = ?, description = ?, events = ?, active = ?, revision = revision + 1
+        // a change that changes nothing leaves the revision: what was shown is still so
+        `UPDATE webhooks SET url = ?, description = ?, events = ?, active = ?,
+           revision = revision + (url IS NOT ? OR description IS NOT ? OR events IS NOT ?
+             OR active IS NOT ?)
          WHERE id = ? AND (? IS NULL OR revision = ?)`,
+        w.url,
+        w.description,
+        w.events,
+        w.active ? 1 : 0,
         w.url,
         w.description,
         w.events,

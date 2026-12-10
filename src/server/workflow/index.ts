@@ -58,7 +58,7 @@ export class Workflow {
   constructor(
     readonly db: Db,
     readonly blobs: BlobStore,
-    private readonly log: Logger,
+    readonly log: Logger,
     readonly engine: EngineWork,
     cacheBytes = DEFAULT_CACHE_BYTES,
   ) {
@@ -125,6 +125,7 @@ export class Workflow {
 
   // checks
   readonly runChecks = this.op(checks.runChecks);
+  readonly rerunChecks = this.op(checks.rerunChecks);
   readonly latestChecks = this.op(checks.latestChecks);
   readonly reportCheck = this.op(checks.reportCheck);
   readonly expectedChecks = this.op(checks.expectedChecks);

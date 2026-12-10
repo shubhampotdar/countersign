@@ -102,7 +102,7 @@ function Reviewers({ now }: { now: string[] }): ReactElement {
 }
 
 describe("a file's default reviewers", () => {
-  it('name the list shown; refused as changed, show the list as it is now', async () => {
+  it('name the list shown; refused as changed, show the newest list with the change waiting on it', async () => {
     const api = fakeApi({ '/bootstrap': bootstrap, '/files/1/default-reviewers': CHANGED });
     render(
       <Shell>
@@ -115,7 +115,10 @@ describe("a file's default reviewers", () => {
     expect(await screen.findByText(new RegExp(WORDS))).toBeTruthy();
     const card = screen.getByTestId('default-reviewers');
     await waitFor(() => expect(card.textContent).toContain(filePage.users.sarah.name));
-    expect(card.textContent).toContain(filePage.users.marcus.name);
+    // the person's removal waits on the newest list, unsaved, beside what changed (rules-rebase.test.tsx)
+    expect(screen.getByTestId('reviewers-changed-underneath').textContent).toContain(
+      'not saved yet',
+    );
     const sent = api.calls.find((c: FakeCall) => c.path === '/files/1/default-reviewers')?.body;
     expect(sent).toEqual({ reviewers: ['elena'], shownReviewers: ['elena', 'marcus'] });
   });

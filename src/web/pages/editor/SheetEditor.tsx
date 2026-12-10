@@ -8,12 +8,16 @@ import { editWorkbookDraft } from '../../../shared/api/drafts';
 import type { VersionView } from '../../../shared/api/records';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
-import { cellKey, plainAxis, type Selection } from '../../components/sheet-grid/addresses';
+import { cellKey, parseA1, plainAxis, type Selection } from '../../components/sheet-grid/addresses';
+import type { ApiError } from '../../api/client';
+import { typedRefusal } from '../../typed-refusal';
 import { Grid } from '../../components/sheet-grid/Grid';
 import type { SelectedBy } from '../../components/sheet-grid/GridCell';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
+import { useSaveAttempt } from './save-attempt';
+import { useSession } from '../../session';
 import { EditorHeader } from './EditorHeader';
 import { FormulaBar } from './FormulaBar';
 import { keepEdits, readKeptEdits } from './kept-edits';
@@ -57,6 +61,14 @@ export function SheetEditor({
     return found?.openedOn === version.id ? found : null;
   });
   const head = useDraftHead(draft, kept?.savingOn ?? version.id);
+  const { userId } = useSession();
+  const saved = (): void => {
+    keepEdits(draft.draft.id, null);
+    toast('ok', 'Saved as a new draft version');
+    navigate(`/d/${draft.draft.id}`);
+  };
+  // a save whose answer was lost is asked about, here or after a reload, never guessed
+  const attempt = useSaveAttempt(draft.draft.id, saved);
   const [sheets, setSheets] = useState<SheetModel[]>(() =>
     replayRows(copySheets(model), kept?.edits.rowEdits ?? []),
   );
@@ -68,6 +80,20 @@ export function SheetEditor({
   const [rowEdits, setRowEdits] = useState<RowEdit[]>(() => kept?.edits.rowEdits ?? []);
   const [text, setText] = useState('');
   const [message, setMessage] = useState(() => kept?.message ?? '');
+  /**
+   * an input the server would not read, in its words: said beside the cell until what was typed
+   * there changes, and Save is held meanwhile (it would be refused the same way)
+   */
+  const [refusedInput, setRefusedInput] = useState<{
+    sheet: string;
+    key: string;
+    input: string;
+    words: string;
+  } | null>(null);
+  const refusedNow =
+    refusedInput && typed[refusedInput.sheet]?.[refusedInput.key] === refusedInput.input
+      ? refusedInput
+      : null;
   const sheet = sheets[sheetIndex];
   const sheetTyped = typed[sheet.name];
   const editedMap = useMemo(() => new Map(Object.entries(sheetTyped ?? {})), [sheetTyped]);
@@ -124,22 +150,45 @@ export function SheetEditor({
     setRowEdits([]);
     setSheets(copySheets(model));
   };
-  const save = (): Promise<boolean> =>
-    run(async () => {
-      await call(editWorkbookDraft, {
-        params: { id: draft.draft.id },
-        onStillWorking,
-        body: {
-          edits: cellEdits(typed, rowEdits),
-          message,
-          // what was edited: if another version arrived since, the server refuses (409)
-          headVersionId: head.headVersionId,
-        },
-      });
-      keepEdits(draft.draft.id, null);
-      toast('ok', 'Saved as a new draft version');
-      navigate(`/d/${draft.draft.id}`);
-    }, head.moved);
+  // the server would not read what was typed into one cell: that cell is selected, with what was
+  // typed in the formula bar to correct, and every other edit kept
+  const refusedTyping = (error: ApiError): boolean => {
+    const refused = typedRefusal(error);
+    const at = refused ? parseA1(refused.addr) : null;
+    const index = refused ? sheets.findIndex((s) => s.name === refused.sheet) : -1;
+    if (!refused || !at || index < 0) return false;
+    const key = cellKey(at.r, at.c);
+    const input = typed[refused.sheet]?.[key];
+    if (input === undefined) return false;
+    setRefusedInput({ sheet: refused.sheet, key, input, words: refused.words });
+    setSheetIndex(index);
+    const selection: Selection = { r: at.r, c: at.c, side: 'new' };
+    setSelected(selection);
+    setTypingAt(selection);
+    setText(input);
+    return true;
+  };
+  const save = (): Promise<boolean> => {
+    const key = attempt.begin(head.headVersionId);
+    return run(
+      async () => {
+        await call(editWorkbookDraft, {
+          params: { id: draft.draft.id },
+          onStillWorking,
+          idempotencyKey: key,
+          body: {
+            edits: cellEdits(typed, rowEdits),
+            message,
+            // what was edited: if another version arrived since, the server refuses (409)
+            headVersionId: head.headVersionId,
+          },
+        });
+        attempt.end();
+        saved();
+      },
+      (error) => attempt.failed(error) || head.moved(error) || refusedTyping(error),
+    );
+  };
   const editing = version.draftId
     ? `draft version ${version.number}`
     : `Main version ${version.number} (no draft versions yet)`;
@@ -163,23 +212,40 @@ export function SheetEditor({
         <button
           type="button"
           className="btn primary"
-          disabled={!editCount || busy || head.stopped !== null}
+          // held while the last save's outcome is being asked for, or cannot be told
+          disabled={
+            !editCount ||
+            busy ||
+            head.stopped !== null ||
+            // based on a version that is no longer the newest: refused again until put on it
+            head.newer !== null ||
+            refusedNow !== null ||
+            attempt.outcome.state === 'checking' ||
+            attempt.outcome.state === 'unknown'
+          }
           onClick={() => void save()}
           data-testid="save-edits"
         >
           <Save size={15} />{' '}
-          {busy
-            ? stillWorking
+          {busy || attempt.outcome.state === 'checking'
+            ? stillWorking || attempt.outcome.state === 'checking'
               ? 'Still saving…'
               : 'Saving…'
             : `Save ${editCount ? plural(editCount, 'change') : ''} as new version`}
         </button>
       </EditorHeader>
-      <DraftMoved draftId={draft.draft.id} head={head} />
+      <DraftMoved
+        draftId={draft.draft.id}
+        head={head}
+        me={userId}
+        outcome={attempt.outcome}
+        onCheckAgain={attempt.checkAgain}
+      />
       <div className="banner info small mb">
-        <Info size={15} /> Type a number, text, a date (2027-01-31) or a formula starting with =.
-        Formulas are recalculated when you save. Inserting a row shifts references below it exactly
-        as Excel does.
+        <Info size={15} /> Type a number, text, a date (2027-01-31), a time (9:30) or a formula
+        starting with =. To keep something as text, put an apostrophe first. Formulas are
+        recalculated when you save. Inserting a row shifts references below it exactly as Excel
+        does.
       </div>
       <div
         className="diff-layout no-side"
@@ -196,7 +262,19 @@ export function SheetEditor({
               if (selected) setText(inputFor(selected.r, selected.c));
             }}
             onShiftRows={shiftRows}
+            describedBy={refusedNow ? 'cell-refused' : undefined}
           />
+          {refusedNow ? (
+            <div
+              className="banner warn small"
+              role="alert"
+              id="cell-refused"
+              data-testid="cell-refused"
+            >
+              {refusedNow.words} What you typed is kept here, and your other edits are unchanged:
+              correct it, press Enter, then save.
+            </div>
+          ) : null}
           <Grid
             rows={rows}
             cols={cols}

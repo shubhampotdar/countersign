@@ -349,6 +349,16 @@ any address it liked in `X-Forwarded-For`, and a test holds the server to ignori
   workspace with the person asking; with `workspace`, only that workspace's current members (404
   to anyone outside it), and with `can=review` too, only those who may review.
 
+## What a mark does not protect against
+
+The marks on a workbook (cells "not recalculated") and its version stamp guard against accident:
+a value nobody recalculated being taken for one that was, or a returned copy losing track of the
+version it came from. They do not hold against someone who edits the file's XML by hand. Remove
+the request to recalculate on opening, or the stamp, and the marks go: such a file cannot be told
+from one Excel recalculated and saved, and whoever edits the package could as easily type the
+number itself. The defence against that is the rest of the workflow: a reviewer reads the change,
+an approval counts only for the bytes that were reviewed, and the audit log records who did what.
+
 ## Demo mode
 
 `COUNTERSIGN_DEMO=true` turns off accounts: anyone who can reach the server can act as any sample

@@ -2,16 +2,33 @@
  * What a page or panel shows while its data loads, when loading failed, and when there is nothing
  * to list. Every page uses these, so the three states look and read the same everywhere.
  */
-import type { ReactElement, ReactNode } from 'react';
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import { ApiError } from '../api/client';
 import { useHasSession } from '../session';
 
-export function Loading({ label = 'Loading…' }: { label?: string }): ReactElement {
+/** After this long, loading says it is still going, and why when the page knows. */
+export const LOADING_SLOW_MS = 3000;
+
+export function Loading({
+  label = 'Loading…',
+  slowly,
+}: {
+  label?: string;
+  /** why this can take long, said once it has */
+  slowly?: string;
+}): ReactElement {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), LOADING_SLOW_MS);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <output className="empty row center">
-      <Loader2 size={16} className="spin" /> {label}
+      <Loader2 size={16} className="spin" />{' '}
+      {slow && label === 'Loading…' ? 'Still loading…' : label}
+      {slow && slowly ? <span className="muted"> {slowly}</span> : null}
     </output>
   );
 }
@@ -107,10 +124,12 @@ export function PageState({
   error,
   onRetry,
   label,
+  slowly,
 }: {
   error: ApiError | null;
   onRetry?: () => void;
   label?: string;
+  slowly?: string;
 }): ReactElement {
   return (
     <div className="page">
@@ -118,7 +137,7 @@ export function PageState({
         // every page loaded this way shows something in a workspace (or the list of them)
         <ErrorState error={error} onRetry={onRetry} mayBeHidden />
       ) : (
-        <Loading label={label} />
+        <Loading label={label} slowly={slowly} />
       )}
     </div>
   );

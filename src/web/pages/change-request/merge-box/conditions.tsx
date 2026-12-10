@@ -2,6 +2,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { AlertTriangle, Check, Clock, XCircle } from 'lucide-react';
 import type { ChangeRequestPageData, ImpactRule } from '../../../../shared/api/change-requests';
+import type { Refusal } from '../../../../shared/api/records';
 import { T } from '../../../../shared/glossary';
 import { Person } from '../../../components/ui';
 import { approvalCount, plural } from '../../../format';
@@ -214,4 +215,49 @@ export function mainStatus(merge: ChangeRequestPageData['merge']): {
     title: `${T.main} has not changed since this draft started`,
     detail: 'The draft will become the new version of Main as it is.',
   };
+}
+
+const CANNOT_TITLE: Record<Refusal['kind'], string> = {
+  too_large: 'Too large to merge at once',
+  unreadable: 'A file could not be read to merge it',
+  not_checked: 'The merge could not be worked out this time',
+};
+
+/**
+ * The merge of this request cannot be worked out: why, in the server's words, which say what to
+ * do instead. Work that stopped may finish if asked again; the others would be refused the same.
+ */
+export function MergeCannot({
+  refusal,
+  onAskAgain,
+}: {
+  refusal: Refusal;
+  onAskAgain: () => void;
+}): ReactElement {
+  return (
+    <Condition
+      testId="merge-refusal"
+      tone="bad"
+      icon={<AlertTriangle size={16} />}
+      title={<b>{CANNOT_TITLE[refusal.kind]}</b>}
+      detail={
+        <>
+          {refusal.message}
+          {refusal.kind === 'not_checked' ? (
+            <>
+              {' '}
+              <button
+                type="button"
+                className="btn sm"
+                onClick={onAskAgain}
+                data-testid="merge-ask-again"
+              >
+                Ask again
+              </button>
+            </>
+          ) : null}
+        </>
+      }
+    />
+  );
 }

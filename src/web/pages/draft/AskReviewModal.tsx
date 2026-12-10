@@ -17,12 +17,14 @@ import { useAction } from '../../api/hooks';
 import { usePages } from '../../api/usePages';
 import { Modal } from '../../components/Modal';
 import { useKeptText } from '../../components/useKeptText';
+import { KEPT } from '../../kept';
 import { ErrorState } from '../../components/states';
 import { Avatar } from '../../components/ui';
 import { useSession } from '../../session';
 import { MoreButton } from '../../components/MoreButton';
 import { REVIEWING_ROLES } from '../workspace/settings/roles';
 import { useToast } from '../../toast';
+import { useRefusedHere } from '../../components/useRefusedHere';
 
 /** Who the demo suggests as reviewer: General Counsel for documents, the VP for workbooks. */
 const SUGGESTED_REVIEWER: Record<FileKind, string> = { docx: 'david', xlsx: 'elena' };
@@ -61,7 +63,7 @@ export function AskReviewModal({
   const navigate = useNavigate();
   const toast = useToast();
   // kept for this draft until the request opens: a refusal or a reload does not lose them
-  const [title, setTitle] = useKeptText(`ask-review:${draft.id}:title`);
+  const [title, setTitle] = useKeptText(KEPT.askReviewTitle(draft.id));
   // the draft's name to start from, once: a title the person cleared stays cleared
   const started = useRef(title !== '');
   useEffect(() => {
@@ -69,7 +71,7 @@ export function AskReviewModal({
     started.current = true;
     setTitle(draft.name);
   }, [draft.name, setTitle]);
-  const [description, setDescription] = useKeptText(`ask-review:${draft.id}:description`);
+  const [description, setDescription] = useKeptText(KEPT.askReviewDescription(draft.id));
   const members = usePages(listMembers, { params: { id: file.workspaceId } });
   const others = (members.items ?? [])
     .filter((m) => REVIEWING_ROLES.has(m.role) && m.user.id !== userId)
@@ -81,8 +83,13 @@ export function AskReviewModal({
   const toggleReviewer = (reviewerId: string, on: boolean): void =>
     setPicked(on ? [...reviewers, reviewerId] : reviewers.filter((r) => r !== reviewerId));
   const { busy, failure, run } = useAction({ inDialog: true });
-  const submit = (): Promise<boolean> =>
-    run(async () => {
+  const refusedHere = useRefusedHere(
+    JSON.stringify({ title, description, reviewers }),
+    'ask-review-refused-here',
+  );
+  const submit = (): Promise<boolean> => {
+    refusedHere.clear();
+    return run(async () => {
       const cr = await call(openChangeRequest, {
         params: { id: draft.id },
         body: { title, description, reviewers },
@@ -92,10 +99,12 @@ export function AskReviewModal({
       toast('ok', `${T.changeRequest} #${cr.number} opened`);
       navigate(`/cr/${cr.id}`);
     }, stale);
-  // the draft page behind is out of date: the server's words, and the page as it is now
+  };
+  // the draft page behind is out of date: the server's words stay here, beside the button, and
+  // the page behind loads again to show it as it is now
   const stale = (error: ApiError): boolean => {
     if (wayOut(ON_CONFLICT, error) === null) return false;
-    toast('error', error.message);
+    refusedHere.say(error);
     onStale();
     return true;
   };
@@ -115,7 +124,7 @@ export function AskReviewModal({
           <button
             type="submit"
             className="btn primary"
-            disabled={!title.trim() || busy}
+            disabled={!title.trim() || busy || refusedHere.holds}
             data-testid="open-cr"
           >
             <GitPullRequest size={15} /> Open {T.changeRequest.toLowerCase()}
@@ -161,6 +170,7 @@ export function AskReviewModal({
           <MoreButton more={members.more} busy={members.loadingMore} />
         </div>
       </fieldset>
+      {refusedHere.banner}
       <div className="small muted">
         Checks run automatically when the request opens and on every new version.
       </div>

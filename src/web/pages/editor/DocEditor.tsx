@@ -1,5 +1,5 @@
 /** Editing a document in the browser: the wording of its paragraphs, with formatting kept. */
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Save, Undo2 } from 'lucide-react';
 import type { DocModel } from '../../../engine/browser';
@@ -12,6 +12,8 @@ import { DocView } from '../../components/doc-diff/DocView';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
+import { useSaveAttempt } from './save-attempt';
+import { useSession } from '../../session';
 import { EditorHeader } from './EditorHeader';
 import { keepEdits, readKeptEdits } from './kept-edits';
 
@@ -38,6 +40,20 @@ export function DocEditor({
     return found?.openedOn === version.id ? found : null;
   });
   const [selected, setSelected] = useState<number | null>(null);
+  /**
+   * each paragraph chosen, by pointer or key, takes the focus to its wording, as the sheet editor's
+   * cell takes it to the formula bar: otherwise typing goes nowhere, and the box is past every
+   * other paragraph in the Tab order
+   */
+  const [chosen, setChosen] = useState(0);
+  const wording = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (chosen) wording.current?.focus();
+  }, [chosen]);
+  const choose = (index: number): void => {
+    setSelected(index);
+    setChosen((n) => n + 1);
+  };
   const [edits, setEdits] = useState<ReadonlyMap<number, string>>(
     () => new Map(kept?.edits.blocks ?? []),
   );
@@ -59,6 +75,14 @@ export function DocEditor({
     });
   const { busy, run, stillWorking, onStillWorking } = useAction();
   const head = useDraftHead(draft, kept?.savingOn ?? version.id);
+  const { userId } = useSession();
+  const saved = (): void => {
+    keepEdits(draft.draft.id, null);
+    toast('ok', 'Saved as a new draft version');
+    navigate(`/d/${draft.draft.id}`);
+  };
+  // a save whose answer was lost is asked about, here or after a reload, never guessed
+  const attempt = useSaveAttempt(draft.draft.id, saved);
   const savingOn = head.headVersionId;
   // every edit is kept at once, so nothing but the person (saving or undoing) loses it
   useEffect(() => {
@@ -75,22 +99,27 @@ export function DocEditor({
         : null,
     );
   }, [draft.draft.id, version.id, savingOn, edits, message]);
-  const save = (): Promise<boolean> =>
-    run(async () => {
-      await call(editDocumentDraft, {
-        params: { id: draft.draft.id },
-        onStillWorking,
-        body: {
-          blocks: [...edits.entries()].map(([index, text]) => ({ index, text })),
-          message,
-          // what was edited: if another version arrived since, the server refuses (409)
-          headVersionId: head.headVersionId,
-        },
-      });
-      keepEdits(draft.draft.id, null);
-      toast('ok', 'Saved as a new draft version');
-      navigate(`/d/${draft.draft.id}`);
-    }, head.moved);
+  const save = (): Promise<boolean> => {
+    const key = attempt.begin(head.headVersionId);
+    return run(
+      async () => {
+        await call(editDocumentDraft, {
+          params: { id: draft.draft.id },
+          onStillWorking,
+          idempotencyKey: key,
+          body: {
+            blocks: [...edits.entries()].map(([index, text]) => ({ index, text })),
+            message,
+            // what was edited: if another version arrived since, the server refuses (409)
+            headVersionId: head.headVersionId,
+          },
+        });
+        attempt.end();
+        saved();
+      },
+      (error) => attempt.failed(error) || head.moved(error),
+    );
+  };
   return (
     <div className="page wide">
       <EditorHeader
@@ -102,22 +131,37 @@ export function DocEditor({
         <button
           type="button"
           className="btn primary"
-          disabled={!edits.size || busy || head.stopped !== null}
+          // held while the last save's outcome is being asked for, or cannot be told
+          disabled={
+            !edits.size ||
+            busy ||
+            head.stopped !== null ||
+            // based on a version that is no longer the newest: refused again until put on it
+            head.newer !== null ||
+            attempt.outcome.state === 'checking' ||
+            attempt.outcome.state === 'unknown'
+          }
           onClick={() => void save()}
           data-testid="save-doc-edits"
         >
           <Save size={15} />{' '}
-          {busy
-            ? stillWorking
+          {busy || attempt.outcome.state === 'checking'
+            ? stillWorking || attempt.outcome.state === 'checking'
               ? 'Still saving…'
               : 'Saving…'
             : `Save ${edits.size ? plural(edits.size, 'paragraph') : ''} as new version`}
         </button>
       </EditorHeader>
-      <DraftMoved draftId={draft.draft.id} head={head} />
+      <DraftMoved
+        draftId={draft.draft.id}
+        head={head}
+        me={userId}
+        outcome={attempt.outcome}
+        onCheckAgain={attempt.checkAgain}
+      />
       <div className="doc-layout" style={{ height: 'calc(100vh - 200px)' }}>
         <div className="pane">
-          <DocView model={model} onSelect={setSelected} selected={selected} edited={edits} />
+          <DocView model={model} onSelect={choose} selected={selected} edited={edits} />
         </div>
         <div className="pane">
           <div className="pane-h">Paragraph {selected === null ? '' : selected + 1}</div>
@@ -129,6 +173,7 @@ export function DocEditor({
             ) : (
               <>
                 <textarea
+                  ref={wording}
                   className="textarea"
                   style={{ minHeight: 260, fontFamily: 'Georgia, serif', fontSize: 14 }}
                   value={current}

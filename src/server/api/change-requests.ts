@@ -3,6 +3,7 @@
  * the evidence pack, comments, reviews, reviewers, checks, the merge preview
  * and the merge itself, closing and reopening.
  */
+import type { VersionRow } from '../db/tables/versions';
 import * as api from '../../shared/api/change-requests';
 import { modelRef } from '../work/model-ref';
 import * as evidenceApi from '../../shared/api/evidence';
@@ -16,6 +17,12 @@ import type { Logger } from '../log';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { inTime as within, STILL_RUNNING } from '../workflow/in-time';
+import {
+  attempt,
+  CHANGES_NOT_CHECKED,
+  MERGE_NOT_CHECKED,
+  valueOr,
+} from '../workflow/read-refusals';
 import { FileReply, OK, RawJson, type Route, route } from './route';
 import {
   commentView,
@@ -169,31 +176,74 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const file = wf.file(cr.fileId);
         const workspace = wf.workspace(cr.workspaceId);
         const isOpen = cr.status === 'open';
-        const ruleNow = isOpen ? await wf.impactRule(cr.id) : null;
-        const reviewers = reviewerRows(wf, cr, ruleNow);
-        const impact = await wf.crImpact(cr.id);
-        const timeline = await timelineOf(cr.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
         const head = wf.version(draft.headVersionId);
         const base = wf.version(draft.baseVersionId);
         const main = wf.version(file.mainVersionId);
-        const diff = await wf.compareVersions(base.id, head.id);
+        // a read never fails because an act would be refused: what the engine cannot do for
+        // this request (a merge over its budget, a file over a lowered limit, work that
+        // stopped) is said where that work would show, and the rest of the page answers
+        const planned =
+          cr.status === 'merged'
+            ? null
+            : await attempt(log, 'Working out the merge', MERGE_NOT_CHECKED, () =>
+                wf.computeMerge(cr.id),
+              );
+        const plan = planned?.ok ? planned.value : null;
+        const refused = planned && !planned.ok ? planned.refusal : undefined;
+        const ruleNow = isOpen
+          ? valueOr(
+              await attempt(log, 'Judging the impact rule', MERGE_NOT_CHECKED, () =>
+                wf.impactRule(cr.id, {}, refused),
+              ),
+              null,
+            )
+          : null;
+        const reviewers = reviewerRows(wf, cr, ruleNow);
+        const impact = valueOr(
+          await attempt(log, 'Working out the impact', MERGE_NOT_CHECKED, () =>
+            wf.crImpact(cr.id, {}, refused),
+          ),
+          null,
+        );
+        const timeline = await timelineOf(cr.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
+        const compared = await attempt(log, 'Comparing the draft', CHANGES_NOT_CHECKED, () =>
+          wf.compareVersions(base.id, head.id),
+        );
         let merge = { mainMoved: main.id !== base.id, conflicts: 0, mainVersionsSince: 0 };
-        if (isOpen) {
-          const plan = await wf.computeMerge(cr.id);
+        if (isOpen)
           merge = {
-            mainMoved: plan.mainMoved,
-            conflicts: plan.conflicts.length,
+            mainMoved: plan?.mainMoved ?? merge.mainMoved,
+            conflicts: plan?.conflicts.length ?? 0,
             mainVersionsSince: db.versions.countMainAfter(file.id, base.number),
           };
-        }
-        const interactions = isOpen && file.kind === 'xlsx' ? await wf.interactions(cr.id) : null;
+        const interactions =
+          isOpen && plan && file.kind === 'xlsx'
+            ? valueOr(
+                await attempt(log, 'Finding interactions', MERGE_NOT_CHECKED, () =>
+                  wf.interactions(cr.id),
+                ),
+                null,
+              )
+            : null;
         // last: the merged file, the slowest, is waited for only until the deadline, and a
         // worker still busy with it after the answer holds up nothing this page needed
-        const { blockers, approvals, required, rule, checkingMergedFile } = await wf.allBlockers(
-          cr.id,
-          {},
-          until,
+        const blocking = await attempt(
+          log,
+          'Finding what blocks the merge',
+          MERGE_NOT_CHECKED,
+          () => wf.allBlockers(cr.id, {}, until, refused),
         );
+        // the merge cannot be offered: said first among what blocks it, and beside the action
+        const mergeRefusal = isOpen ? (refused ?? (blocking.ok ? null : blocking.refusal)) : null;
+        const { blockers, approvals, required, rule, checkingMergedFile } = blocking.ok
+          ? blocking.value
+          : {
+              ...wf.mergeBlockers(cr.id),
+              rule: null,
+              checkingMergedFile: false,
+            };
+        if (mergeRefusal && blockers[0] !== mergeRefusal.message)
+          blockers.unshift(mergeRefusal.message);
         const access = accessTo(who(), found[0]);
         // closed, and allowed to reopen it by role: whether it can be, now
         const reopening =
@@ -214,14 +264,24 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           head: versionView(head),
           main: versionView(main),
           mergedVersion: cr.mergeVersionId ? versionView(wf.version(cr.mergeVersionId)) : null,
-          writerPlan: isOpen ? await inTime(wf.plannedWriter(cr.id), until) : null,
+          writerPlan:
+            isOpen && plan && !mergeRefusal
+              ? valueOr(
+                  await attempt(log, 'Planning the writer', MERGE_NOT_CHECKED, () =>
+                    inTime(wf.plannedWriter(cr.id), until),
+                  ),
+                  null,
+                )
+              : null,
           interactions,
           mergeRecord: mergeRecord(wf, cr.id),
           reviewers,
+          askedReviewers: wf.db.reviewers.of(cr.id),
           approvals,
           required,
           blockers,
           checkingMergedFile,
+          mergeRefusal,
           rule,
           impact,
           checks: wf.latestChecks(cr.id, head.id),
@@ -235,8 +295,9 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             versions: items.toReversed(),
             versionsNextCursor: nextCursor,
           }))(draftVersionsOf(wf, draft.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE)),
-          summary: diff.summary,
-          counts: diff.counts,
+          summary: compared.ok ? compared.value.summary : compared.refusal.message,
+          counts: compared.ok ? compared.value.counts : null,
+          changesRefusal: compared.ok ? null : compared.refusal,
           merge,
           ...(({ items, nextCursor }) => ({
             threads: items.toReversed(),
@@ -271,11 +332,27 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             threadsNextCursor: nextCursor,
           }))(await threads(wf, log, cr.id, file.kind, draft.headVersionId)),
         });
-        const [before, after, compared] = await Promise.all([
-          wf.modelJson(file.kind, modelRef(from)),
-          wf.modelJson(file.kind, modelRef(to)),
-          wf.compareVersions(from.id, to.id),
-        ]);
+        const worked = await attempt(
+          log,
+          'Comparing for the Changes view',
+          CHANGES_NOT_CHECKED,
+          () =>
+            Promise.all([
+              wf.modelJson(file.kind, modelRef(from)),
+              wf.modelJson(file.kind, modelRef(to)),
+              wf.compareVersions(from.id, to.id),
+            ]),
+        );
+        // what stopped the comparison, in place of it: the threads are as ever
+        if (!worked.ok)
+          return {
+            kind: 'refused' as const,
+            fileKind: file.kind,
+            refusal: worked.refusal,
+            ...extra,
+            outputs: null,
+          };
+        const [before, after, compared] = worked.value;
         const raw = {
           diff: new RawJson(compared.json),
           before: new RawJson(before),
@@ -283,10 +360,14 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         };
         if (file.kind === 'docx') return { kind: 'docx' as const, ...raw, outputs: null, ...extra };
         // key outputs in both versions, so the cell details can say which outputs an edited cell feeds
-        const [inBefore, inAfter] = await Promise.all([
-          wf.outputPositions(file.id, { blob: modelRef(from) }),
-          wf.outputPositions(file.id, { blob: modelRef(to) }),
-        ]);
+        const placed = await attempt(log, 'Placing the key outputs', CHANGES_NOT_CHECKED, () =>
+          Promise.all([
+            wf.outputPositions(file.id, { blob: modelRef(from) }),
+            wf.outputPositions(file.id, { blob: modelRef(to) }),
+          ]),
+        );
+        // the diff shows without them: they only say which outputs an edited cell feeds
+        const [inBefore, inAfter] = placed.ok ? placed.value : [[], []];
         const outputs = inAfter.map((o, i) => ({
           id: o.id,
           label: o.label,
@@ -336,18 +417,19 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     route(
       api.addComment,
       inWorkspace('comment', changeRequestAt()),
-      async ({ params, body, actor }) => {
+      async ({ params, body, actor, onCommit, committed }) => {
         comments.take(actor());
-        return commentView(
-          await wf.addComment(
-            params.id,
-            body.body,
-            body.anchor ?? null,
-            body.parentId ?? null,
-            actor(),
-          ),
+        onCommit(commentView);
+        await wf.addComment(
+          params.id,
+          body.body,
+          body.anchor ?? null,
+          body.parentId ?? null,
+          actor(),
         );
+        return committed();
       },
+      { writes: 'settles' },
     ),
 
     // resolving is the default; { resolved: false } reopens the thread
@@ -371,55 +453,79 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       },
     ),
 
-    route(api.rerunChecks, inWorkspace('contribute', changeRequestAt()), async ({ params }) => {
-      await wf.runChecks(params.id);
-      return OK;
-    }),
+    route(
+      api.rerunChecks,
+      inWorkspace('contribute', changeRequestAt()),
+      async ({ params, onCommit, committed }) => {
+        onCommit(() => OK);
+        await wf.rerunChecks(params.id);
+        return committed();
+      },
+      { writes: 'settles' },
+    ),
 
     // what merging with these conflict decisions would do, without merging
-    route(api.previewMerge, inWorkspace('merge', changeRequestAt()), async ({ params, body }) => {
-      const until = Date.now() + wf.answerWithinMs;
-      const crId = params.id;
-      const chosen = body.resolutions;
-      const plan = await wf.computeMerge(crId, chosen);
-      const isWorkbook = wf.file(wf.cr(crId).fileId).kind === 'xlsx';
-      const impact = await wf.crImpact(crId, chosen);
-      const interactions = isWorkbook ? await wf.interactions(crId, chosen) : null;
-      // last: the merged file, waited for only until the deadline
-      const { blockers, approvals, required, rule, checkingMergedFile } = await wf.allBlockers(
-        crId,
-        chosen,
-        until,
-      );
-      const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen), until)) ?? [];
-      return {
-        mainVersionId: plan.main.id,
-        draftVersionId: plan.head.id,
-        mainMoved: plan.mainMoved,
-        conflicts: plan.conflicts,
-        unresolved: plan.unresolved.length,
-        stats: plan.stats,
-        impact,
-        writer:
-          plan.unresolved.length === 0 ? await inTime(wf.plannedWriter(crId, chosen), until) : null,
-        interactions,
-        blockers,
-        approvals,
-        required,
-        rule,
-        checkingMergedFile,
-        ...(plan.notices.length ? { notices: plan.notices } : {}),
-        ...(checkedAtMerge.length ? { mergeChecks: checkedAtMerge } : {}),
-      };
-    }),
+    // stores nothing: what a merge would do is worked out, and kept only in memory
+    route(
+      api.previewMerge,
+      inWorkspace('merge', changeRequestAt()),
+      async ({ params, body }) => {
+        const until = Date.now() + wf.answerWithinMs;
+        const crId = params.id;
+        const chosen = body.resolutions;
+        const plan = await wf.computeMerge(crId, chosen);
+        const isWorkbook = wf.file(wf.cr(crId).fileId).kind === 'xlsx';
+        const impact = await wf.crImpact(crId, chosen);
+        const interactions = isWorkbook ? await wf.interactions(crId, chosen) : null;
+        // last: the merged file, waited for only until the deadline
+        const { blockers, approvals, required, rule, checkingMergedFile } = await wf.allBlockers(
+          crId,
+          chosen,
+          until,
+        );
+        const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen), until)) ?? [];
+        return {
+          mainVersionId: plan.main.id,
+          draftVersionId: plan.head.id,
+          mainMoved: plan.mainMoved,
+          conflicts: plan.conflicts,
+          unresolved: plan.unresolved.length,
+          stats: plan.stats,
+          impact,
+          writer:
+            plan.unresolved.length === 0
+              ? await inTime(wf.plannedWriter(crId, chosen), until)
+              : null,
+          interactions,
+          blockers,
+          approvals,
+          required,
+          rule,
+          checkingMergedFile,
+          ...(plan.notices.length ? { notices: plan.notices } : {}),
+          ...(checkedAtMerge.length ? { mergeChecks: checkedAtMerge } : {}),
+        };
+      },
+      { writes: 'nothing' },
+    ),
 
     route(
       api.merge,
       inWorkspace('merge', changeRequestAt()),
       async (ctx) => {
-        let merged;
+        // the merge, its place on the audit log and its answer commit together
+        ctx.onCommit((merged: VersionRow) => {
+          const cr = wf.cr(ctx.params.id);
+          ctx.audit({
+            action: 'merged',
+            target: { type: 'change-request', id: cr.id, label: `#${cr.number} ${cr.title}` },
+            workspaceId: cr.workspaceId,
+            detail: { file: cr.fileId, version: merged.number, author: cr.authorId },
+          });
+          return versionView(merged);
+        });
         try {
-          merged = await wf.merge(ctx.params.id, ctx.body.resolutions, ctx.actor(), {
+          await wf.merge(ctx.params.id, ctx.body.resolutions, ctx.actor(), {
             mainVersionId: ctx.body.mainVersionId,
             draftVersionId: ctx.body.draftVersionId,
           });
@@ -428,14 +534,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           if (error instanceof HttpError) auditRefusal(wf, ctx, error);
           throw error;
         }
-        const cr = wf.cr(ctx.params.id);
-        ctx.audit({
-          action: 'merged',
-          target: { type: 'change-request', id: cr.id, label: `#${cr.number} ${cr.title}` },
-          workspaceId: cr.workspaceId,
-          detail: { file: cr.fileId, version: merged.number, author: cr.authorId },
-        });
-        return versionView(merged);
+        return ctx.committed();
       },
       // refused by who may merge, before any of the above: on the record too
       {

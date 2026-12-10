@@ -5,10 +5,10 @@
  * Each is started from a focused control, as a keyboard user would, and afterwards focus is on
  * something live: never the page itself, a control that went, or one that is disabled.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeRequestPageData, MergePreview } from '../../src/shared/api/change-requests';
 import { ConflictReason } from '../../src/shared/api/common';
 import { editDocumentDraft } from '../../src/shared/api/drafts';
@@ -72,6 +72,12 @@ const NO_CONFLICTS: MergePreview = {
 };
 
 /** A refusal that says the request or its draft is no longer open: the page, loaded again, shows it closed. */
+/** refusals the merge page answers by comparing again, saying what moved */
+const COMPARED_AGAIN: ReadonlySet<ConflictReason> = new Set([
+  'head_moved',
+  'main_moved',
+  'unresolved_conflicts',
+]);
 const closes = (reason: ConflictReason): boolean =>
   reason === 'request_not_open' || reason === 'draft_not_active';
 
@@ -109,7 +115,13 @@ function Editing(): ReactElement {
       <button type="button" disabled={head.stopped !== null} onClick={save}>
         Save
       </button>
-      <DraftMoved draftId={DRAFT_ID} head={head} />
+      <DraftMoved
+        draftId={DRAFT_ID}
+        head={head}
+        me="priya"
+        outcome={{ state: 'none' }}
+        onCheckAgain={() => undefined}
+      />
     </>
   );
 }
@@ -126,6 +138,17 @@ interface Page {
   act: () => Promise<void>;
   /** what must hold once refused for `reason`: the way on, and no stale button */
   after: (reason: ConflictReason, spy: ReturnType<typeof vi.fn>) => Promise<void>;
+  /**
+   * where the refusal stays once a toast would have gone (a test id), beside the action or where
+   * the way on is; null only when the way on is another page, which the refusal led to
+   */
+  stays: (reason: ConflictReason) => string | null;
+  /**
+   * refusals the page says in its own words, where it stays, rather than the server's: a newer
+   * version named, with who added it and what to do, where the server's general advice (make the
+   * change again) would contradict the editor's (put your edits on it)
+   */
+  ownWords?: (reason: ConflictReason) => boolean;
 }
 
 const disabled = (element: HTMLElement | null): boolean =>
@@ -134,6 +157,8 @@ const disabled = (element: HTMLElement | null): boolean =>
 const PAGES: Page[] = [
   {
     name: 'an upload',
+    stays: (reason) => (reason === 'head_moved' ? 'upload-newer' : 'upload-refused'),
+    ownWords: (reason) => reason === 'head_moved',
     path: `/drafts/${DRAFT_ID}/versions`,
     answers: { [`/drafts/${DRAFT_ID}`]: { ...DRAFT_PAGE, head: { ...DRAFT_PAGE.head, id: 99 } } },
     draw: (spy) => (
@@ -153,6 +178,7 @@ const PAGES: Page[] = [
   },
   {
     name: 'a review',
+    stays: () => 'dialog-failure',
     path: '/change-requests/5/reviews',
     draw: (spy) => (
       <ReviewModal crId={5} versionId={41} initial="approved" onClose={spy} onDone={spy} />
@@ -167,6 +193,8 @@ const PAGES: Page[] = [
   },
   {
     name: 'an editor’s save',
+    stays: (reason) => (reason === 'head_moved' ? 'draft-moved' : 'editor-stopped'),
+    ownWords: (reason) => reason === 'head_moved',
     path: `/drafts/${DRAFT_ID}/doc-edits`,
     answers: { [`/drafts/${DRAFT_ID}`]: { ...DRAFT_PAGE, head: { ...DRAFT_PAGE.head, id: 99 } } },
     draw: () => <Editing />,
@@ -185,6 +213,7 @@ const PAGES: Page[] = [
   },
   {
     name: 'a merge from the change request',
+    stays: (reason) => (reason === 'unresolved_conflicts' ? null : 'merge-refused-here'),
     path: '/change-requests/5/merge',
     draw: (spy) => (
       <OpenMergeBox
@@ -211,6 +240,7 @@ const PAGES: Page[] = [
   },
   {
     name: 'closing the change request',
+    stays: () => 'close-refused-here',
     path: '/change-requests/5/close',
     draw: (spy) => (
       <OpenMergeBox
@@ -234,6 +264,7 @@ const PAGES: Page[] = [
   },
   {
     name: 'asking for review',
+    stays: () => 'ask-review-refused-here',
     path: `/drafts/28/change-request`,
     answers: { '/workspaces/3/members': { items: [], nextCursor: null } },
     draw: (spy) => (
@@ -255,6 +286,7 @@ const PAGES: Page[] = [
   },
   {
     name: 'opening a returned copy as a draft',
+    stays: () => 'dialog-failure',
     path: '/files/2/place/draft',
     answers: { '/files/2/place': PLACED },
     draw: (spy) => (
@@ -279,6 +311,7 @@ const PAGES: Page[] = [
   },
   {
     name: 'a comment',
+    stays: () => 'comment-refused-here',
     path: '/change-requests/5/comments',
     draw: (spy) => (
       <MentionScope workspaceId={1}>
@@ -298,6 +331,10 @@ const PAGES: Page[] = [
   },
   {
     name: 'the merge page',
+    stays: (reason) => {
+      if (closes(reason)) return 'request-not-open';
+      return COMPARED_AGAIN.has(reason) ? 'main-moved' : 'merge-refused-here';
+    },
     path: '/change-requests/5/merge',
     at: '/cr/5/merge',
     answers: (reason) => {
@@ -336,6 +373,7 @@ const PAGES: Page[] = [
   },
   {
     name: 'reopening the change request',
+    stays: () => 'reopen-refused-here',
     path: '/change-requests/5/reopen',
     draw: (spy) => (
       <MergeBox
@@ -385,6 +423,9 @@ const DRAFT: DraftRecord = {
  */
 const askedAgain = (page: Page): boolean => endpointFor('POST', page.path)?.idempotent === true;
 
+/** longer than any toast stays up */
+const TOAST_GONE_MS = 8000;
+
 const CASES = PAGES.flatMap((page) =>
   ConflictReason.options
     .filter((reason) => reason !== 'in_progress' || !askedAgain(page))
@@ -392,6 +433,13 @@ const CASES = PAGES.flatMap((page) =>
 );
 
 describe('refused with a 409', () => {
+  // a clock that runs, and can be moved on past the time a toast stays up
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it.each(CASES)('$label', async ({ page, reason }) => {
     fakeApi({
       '/bootstrap': bootstrap,
@@ -401,7 +449,10 @@ describe('refused with a 409', () => {
     const spy = vi.fn();
     render(shell(page.draw(spy), page.at));
     await page.act();
-    expect(await screen.findByText(wordsFor(reason), { exact: false })).toBeTruthy();
+    const own = page.ownWords?.(reason) === true ? page.stays(reason) : null;
+    if (own === null)
+      expect(await screen.findByText(wordsFor(reason), { exact: false })).toBeTruthy();
+    else expect(await screen.findByTestId(own)).toBeTruthy();
     await page.after(reason, spy);
     // guard T: focus is on something live
     await waitFor(() => {
@@ -410,5 +461,66 @@ describe('refused with a 409', () => {
       expect(focused?.isConnected, 'focus is on a control that went').toBe(true);
       expect(focused?.matches(':disabled'), 'focus is on a disabled control').toBe(false);
     });
+    // the refusal stays on the page once any toast has gone, not only in that toast
+    await act(() => vi.advanceTimersByTimeAsync(TOAST_GONE_MS));
+    const where = page.stays(reason);
+    if (where !== null) {
+      const stayed = screen.queryByTestId(where);
+      expect(stayed, `not said at ${where}`).not.toBeNull();
+      expect(stayed?.closest('.toasts'), 'said only in a toast').toBeNull();
+    }
   });
+});
+
+/**
+ * A main action refused for its size (413 `too_large`: a merge over the engine's budget, an
+ * upload over the limit) is refused before any work, with words saying what to do instead. Like a
+ * 409, it stays beside the action after any toast has gone, and the action is held: sending the
+ * same again would be refused the same way.
+ */
+const TOO_LARGE = 'This merge is too large to do at once. Merge the sheets in two change requests.';
+const SIZED: { page: Page; stays: string; held: () => HTMLElement | null }[] = [
+  {
+    page: PAGES.find((p) => p.name === 'a merge from the change request') as Page,
+    stays: 'merge-refused-here',
+    held: () => screen.queryByTestId('merge-button'),
+  },
+  {
+    page: PAGES.find((p) => p.name === 'the merge page') as Page,
+    stays: 'merge-refused-here',
+    held: () => screen.queryByTestId('complete-merge'),
+  },
+  {
+    page: PAGES.find((p) => p.name === 'an upload') as Page,
+    stays: 'upload-refused',
+    held: () => screen.queryByTestId('upload-submit'),
+  },
+];
+
+describe('refused as too large (413)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(SIZED.map((s) => ({ ...s, label: s.page.name })))(
+    '$label',
+    async ({ page, stays, held }) => {
+      fakeApi({
+        '/bootstrap': bootstrap,
+        ...(typeof page.answers === 'function' ? page.answers('other') : page.answers),
+        [page.path]: failing(413, TOO_LARGE, { code: 'too_large' }),
+      });
+      render(shell(page.draw(vi.fn()), page.at));
+      await page.act();
+      await screen.findByTestId(stays);
+      await act(() => vi.advanceTimersByTimeAsync(TOAST_GONE_MS));
+      const stayed = screen.getByTestId(stays);
+      expect(stayed.textContent).toContain(TOO_LARGE);
+      expect(stayed.closest('.toasts')).toBeNull();
+      expect(disabled(held())).toBe(true);
+    },
+  );
 });

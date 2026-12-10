@@ -10,6 +10,7 @@ import { T } from '../../../shared/glossary';
 import { can } from '../../access';
 import { call } from '../../api/call';
 import { conflictReason } from '../../api/client';
+import { Notices } from '../../components/Notices';
 import { RoleNote } from '../../components/RoleNote';
 import { takeLostFocus } from '../../components/focus-landing';
 import { downloadUrl } from '../../api/call';
@@ -37,6 +38,8 @@ export function DraftPage(): ReactElement {
     data ? { items: data.versions, nextCursor: data.versionsNextCursor } : null,
   );
   const [asking, setAsking] = useState(false);
+  /** an upload refused because the draft closed meanwhile, in the server's words */
+  const [uploadRefused, setUploadRefused] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const toast = useToast();
   const navigate = useNavigate();
@@ -139,10 +142,15 @@ export function DraftPage(): ReactElement {
             ref={takeLostFocus}
           >
             <Info size={16} />
-            <div>This draft is {draft.status}: nothing more can be added to it.</div>
+            <div>
+              {uploadRefused ? `${uploadRefused} Your file was not uploaded. ` : ''}This draft is{' '}
+              {draft.status}: nothing more can be added to it.
+            </div>
           </div>
         )}
         {data.cr && data.cr.status !== 'open' ? <ClosedRequestBanner cr={data.cr} /> : null}
+        {/* what the newest version's file says of itself (values that may be out of date) */}
+        <Notices notices={data.head.notices} className="mb" />
         {active && data.mainMoved ? (
           <div className="banner warn mb">
             <Info size={16} />
@@ -167,6 +175,7 @@ export function DraftPage(): ReactElement {
                 headVersionId={data.head.id}
                 kind={file.kind}
                 onDone={reload}
+                onDraftClosed={setUploadRefused}
               />
             ) : null}
           </div>
@@ -194,10 +203,8 @@ export function DraftPage(): ReactElement {
             draft={draft}
             file={file}
             onClose={() => setAsking(false)}
-            onStale={() => {
-              setAsking(false);
-              reload();
-            }}
+            // the dialog stays open, saying why it was refused; the page behind shows what changed
+            onStale={reload}
           />
         ) : null}
         {discarding ? (

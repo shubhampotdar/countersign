@@ -8,6 +8,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, openSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
+import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -49,24 +50,29 @@ export interface ServerSetup {
   port: number;
   data: string;
   demo: boolean;
+  /** settings this server alone runs with (a lowered limit) */
+  env?: Readonly<Record<string, string>>;
 }
 
 /** The run's main server: the seeded demo, whose sample people sign in without a password. */
 const MAIN: ServerSetup = { port: PORT, data: DATA, demo: true };
 
 /** The environment the app's server and its operator commands run with. */
-export function serverEnv({ port, data, demo }: ServerSetup): NodeJS.ProcessEnv {
+export function serverEnv({ port, data, demo, env: own = {} }: ServerSetup): NodeJS.ProcessEnv {
   return {
     ...process.env,
     PORT: String(port),
     COUNTERSIGN_DATA: data,
     COUNTERSIGN_DIST: DIST,
     COUNTERSIGN_DEMO: demo ? 'true' : 'false',
+    // this machine only, whatever the environment the suite was started from says
+    COUNTERSIGN_HOST: HOST,
     // the webhook flow's listener runs on this machine
     COUNTERSIGN_WEBHOOKS_ALLOW_PRIVATE: 'true',
     // where the browser opens it, so links the operator commands print point there too
     COUNTERSIGN_BASE_URL: `http://${HOST}:${port}`,
     NODE_OPTIONS: '--disable-warning=ExperimentalWarning',
+    ...own,
   };
 }
 const env = serverEnv(MAIN);
@@ -140,7 +146,22 @@ export function prepare(): void {
  * Starts an app server (the main one unless told otherwise), logging to its data folder, and
  * waits until it answers. Returns its address.
  */
+/** Whether nothing listens on `port` here: found by listening on it for a moment. */
+function portFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = createServer();
+    probe.once('error', () => resolve(false));
+    probe.listen(port, HOST, () => probe.close(() => resolve(true)));
+  });
+}
+
 export async function startServer(setup: ServerSetup = MAIN): Promise<string> {
+  // a server already there would answer for ours; it is not this run's to stop
+  if (!(await portFree(setup.port))) {
+    throw new Error(
+      `Port ${setup.port} is in use by another program, and the suite needs it (it uses E2E_PORT and the two ports after it). Stop that program, or set E2E_PORT to a port with the two after it free.`,
+    );
+  }
   mkdirSync(setup.data, { recursive: true });
   const logFile = setup === MAIN ? SERVER_LOG : path.join(setup.data, 'server.log');
   const log = openSync(logFile, 'a');
@@ -171,6 +192,31 @@ export async function startFreshServer(): Promise<{ base: string; setup: ServerS
   const setup: ServerSetup = { port: PORT + 1, data: `${DATA}-fresh`, demo: false };
   rmSync(setup.data, { recursive: true, force: true });
   return { base: await startServer(setup), setup };
+}
+
+/** How many cells a merge may work on, on the small-budget server: less than any sample file. */
+export const SMALL_MERGE_BUDGET = 20;
+
+/**
+ * A third server on the port after that, with the demo's data and a merge budget smaller than
+ * any sample file, so every merge on it is refused as too large. Its own, so no other flow's
+ * merges are touched.
+ */
+export async function startSmallBudgetServer(): Promise<string> {
+  const setup: ServerSetup = {
+    port: PORT + 2,
+    data: `${DATA}-small-budget`,
+    demo: true,
+    env: { COUNTERSIGN_LIMIT_MERGE_CELLS: String(SMALL_MERGE_BUDGET) },
+  };
+  rmSync(setup.data, { recursive: true, force: true });
+  mkdirSync(setup.data, { recursive: true });
+  const seed = spawnSync('npx', ['tsx', 'scripts/seed.ts', '--force'], {
+    stdio: 'inherit',
+    env: serverEnv(setup),
+  });
+  if (seed.status !== 0) throw new Error('seeding the small-budget server failed');
+  return startServer(setup);
 }
 
 export function stopServer(): void {

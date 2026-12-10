@@ -15,6 +15,7 @@ import {
   Anchor,
   CheckFinding,
   CommentAnchor,
+  FileKind,
   Interaction,
   MergeConflict,
   Pos,
@@ -28,6 +29,7 @@ import {
   Impact,
   MergeWriter,
   peoplePage,
+  Refusal,
   UsersById,
   VersionView,
   WorkspaceRecord,
@@ -218,7 +220,13 @@ export const ChangeRequestPageData = z.object({
   writerPlan: WriterPlan.nullable(),
   interactions: Interactions.nullable(),
   mergeRecord: MergeRecord.nullable(),
+  /** everyone with a review to show: those asked, those who reviewed anyway, and the rule's approver */
   reviewers: z.array(ReviewerState),
+  /**
+   * who is asked to review: the list `PUT /change-requests/:id/reviewers` replaces, to send as
+   * its `shownReviewers`
+   */
+  askedReviewers: z.array(UserId),
   approvals: z.number().int().min(0),
   required: z.number().int().min(0),
   blockers: z.array(z.string()),
@@ -227,7 +235,18 @@ export const ChangeRequestPageData = z.object({
    * blockers say so, merging is held, and asking again finds the answer
    */
   checkingMergedFile: z.boolean(),
+  /**
+   * set when the merge of an open request cannot be worked out: over the
+   * merge budget (`too_large`), a file the engine refuses, or work that
+   * stopped (`not_checked`, asking again tries again). Merging is not
+   * possible: its message is also `blockers[0]`. `writerPlan` and
+   * `interactions` are then null and `merge.conflicts` 0, and `impact` is
+   * the draft's own changes; the rest of the page is as ever. The preview
+   * and the merge answer the refusal itself (413 `too_large` for the budget).
+   */
+  mergeRefusal: Refusal.nullable(),
   rule: ImpactRule.nullable(),
+  /** null when there are no key outputs, or when even the draft's own changes could not be worked out */
   impact: Impact.nullable(),
   checks: z.array(CheckRun),
   requireChecks: z.boolean(),
@@ -241,10 +260,20 @@ export const ChangeRequestPageData = z.object({
   versions: z.array(VersionView),
   /** earlier versions: `GET /drafts/:id/versions?cursor=` */
   versionsNextCursor: NextCursor,
+  /** what the draft changes; `changesRefusal.message` when it could not be compared */
   summary: z.string(),
-  counts: z.custom<WorkbookDiffType['counts'] | DocDiffType['counts']>(
-    (value) => typeof value === 'object' && value !== null,
-  ),
+  /** null only when `changesRefusal` is set */
+  counts: z
+    .custom<WorkbookDiffType['counts'] | DocDiffType['counts']>(
+      (value) => typeof value === 'object' && value !== null,
+    )
+    .nullable(),
+  /**
+   * set when the draft could not be compared with its starting point (a
+   * limit on files lowered below it, work that stopped): `summary` is its
+   * message and `counts` null
+   */
+  changesRefusal: Refusal.nullable(),
   merge: z.object({
     mainMoved: z.boolean(),
     conflicts: z.number().int().min(0),
@@ -284,9 +313,21 @@ const DiffExtra = {
   threadsNextCursor: NextCursor,
   users: UsersById,
 };
+/**
+ * The Changes view when the two versions could not be compared (a limit on
+ * files lowered below them, work that stopped): what stopped it, in place of
+ * the diff. The threads are as ever.
+ */
+export const RefusedComparison = z.object({
+  kind: z.literal('refused'),
+  fileKind: FileKind,
+  refusal: Refusal,
+  ...DiffExtra,
+});
 export const ChangeRequestDiff = z.discriminatedUnion('kind', [
   XlsxComparison.extend(DiffExtra),
   DocxComparison.extend(DiffExtra),
+  RefusedComparison,
 ]);
 export type ChangeRequestDiff = z.infer<typeof ChangeRequestDiff>;
 

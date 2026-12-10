@@ -4,7 +4,7 @@
  * engine. Every check is recorded as running first, then with its outcome,
  * per version, so the page shows the checks of what is being reviewed.
  */
-import { stillAllowed } from '../work/request-context';
+import { afterCommit, settle, stillAllowed } from '../work/request-context';
 import { modelRef } from '../work/model-ref';
 import { writersOf } from './approvals';
 import { explainOutcome, staleCells } from './stale-cells';
@@ -17,7 +17,55 @@ import type { CheckRunRow } from '../db/tables/check-runs';
 /** The runner recorded for the built-in checks. */
 export const BUILT_IN_RUNNER = 'In-process runner';
 
+/**
+ * The checks of a change request's newest version, after the write that made
+ * it: they cannot change that write's answer. Checks that could not finish
+ * (a worker that died, a server too busy) are recorded as not run, which has
+ * not passed, so merging waits until they are run again.
+ */
+export function checksAfterCommit(core: WorkflowCore, crId: number): Promise<void> {
+  return afterCommit(
+    core.log,
+    'running the checks',
+    () => runChecks(core, crId),
+    () => checksNotRun(core, crId),
+  );
+}
+
+/** Every built-in check left running on the change request, recorded as not run. */
+export function checksNotRun(core: WorkflowCore, crId: number): void {
+  for (const run of core.db.checkRuns.ofChangeRequest(crId))
+    if (run.status === 'running' && run.runner === BUILT_IN_RUNNER)
+      core.db.checkRuns.finish(run.id, {
+        status: 'not-run',
+        summary: 'This check could not run. Run the checks again.',
+        findings: [],
+      });
+}
+
 export async function runChecks(core: WorkflowCore, crId: number): Promise<void> {
+  await finishChecks(core, await startChecks(core, crId));
+}
+
+/**
+ * Run the checks again, as a person asks: they are started in one write,
+ * which settles the request, then run after it; checks that could not run are
+ * recorded as not run.
+ */
+export async function rerunChecks(core: WorkflowCore, crId: number): Promise<void> {
+  const started = await startChecks(core, crId);
+  await afterCommit(
+    core.log,
+    'running the checks',
+    () => finishChecks(core, started),
+    () => checksNotRun(core, crId),
+  );
+}
+
+type Started = Awaited<ReturnType<typeof startChecks>>;
+
+/** A run of each built-in check on the draft's newest version, started in one write. */
+async function startChecks(core: WorkflowCore, crId: number) {
   const { db, records } = core;
   const cr = records.cr(crId);
   const draft = records.draft(cr.draftId);
@@ -25,15 +73,27 @@ export async function runChecks(core: WorkflowCore, crId: number): Promise<void>
   const head = records.version(draft.headVersionId);
   const base = records.version(draft.baseVersionId);
   const checks = await core.results.of('checkList', { kind: file.kind });
-  const runIds = checks.map((check) =>
-    db.checkRuns.start({
-      crId,
-      versionId: head.id,
-      key: check.key,
-      name: check.name,
-      runner: BUILT_IN_RUNNER,
-    }),
-  );
+  const runIds = db.immediate(() => {
+    stillAllowed();
+    const ids = checks.map((check) =>
+      db.checkRuns.start({
+        crId,
+        versionId: head.id,
+        key: check.key,
+        name: check.name,
+        runner: BUILT_IN_RUNNER,
+      }),
+    );
+    settle(ids);
+    return ids;
+  });
+  return { crId, file, head, base, runIds };
+}
+
+/** Work the started checks out, and record what each found in one write. */
+async function finishChecks(core: WorkflowCore, started: Started): Promise<void> {
+  const { db, records } = core;
+  const { crId, file, head, base, runIds } = started;
   // a check that throws has failed; what it threw can quote the file, so the log has its class only
   const { outcomes, crashed } = await core.results.of('checks', {
     kind: file.kind,
@@ -44,21 +104,23 @@ export async function runChecks(core: WorkflowCore, crId: number): Promise<void>
     core.log.error('A check crashed', { crId, check: crash.key, ...crash });
   // one outcome per check, in the order of the engine's list
   const stale = staleCells(base, head);
-  for (const [i, outcome] of outcomes.entries())
-    db.checkRuns.finish(runIds[i], explainOutcome(outcome, stale));
   const count = (status: string): number => outcomes.filter((o) => o.status === status).length;
-  records.event(
-    'cr.checks',
-    null,
-    { workspace: file.workspaceId, file: file.id, cr: crId },
-    {
-      versionId: head.id,
-      passed: count('passed'),
-      failed: count('failed'),
-      notRun: count('not-run'),
-      total: outcomes.length,
-    },
-  );
+  db.tx(() => {
+    for (const [i, outcome] of outcomes.entries())
+      db.checkRuns.finish(runIds[i], explainOutcome(outcome, stale));
+    records.event(
+      'cr.checks',
+      null,
+      { workspace: file.workspaceId, file: file.id, cr: crId },
+      {
+        versionId: head.id,
+        passed: count('passed'),
+        failed: count('failed'),
+        notRun: count('not-run'),
+        total: outcomes.length,
+      },
+    );
+  });
 }
 
 /**
@@ -146,37 +208,41 @@ export async function reportCheck(
         fields: [{ path: 'name', message: 'is the name of a built-in check' }],
       },
     );
-  stillAllowed();
-  if (
-    records.cr(crId).status !== 'open' ||
-    (records.draft(draft.id).headVersionId !== draft.headVersionId &&
-      report.versionId === undefined)
-  )
-    throw new HttpError(
-      'conflict',
-      'This change request changed while the check was recorded; report it again.',
-      { reason: records.cr(crId).status === 'open' ? 'head_moved' : 'request_not_open' },
-    );
-  const id = db.checkRuns.report({
-    crId,
-    versionId: version.id,
-    key: reportedKey(report.name),
-    name: report.name,
-    status: report.status,
-    summary: report.summary,
-    detailsUrl: report.detailsUrl,
-    reportedBy: actor,
+  // one write: the report, its event and the answer
+  return db.immediate(() => {
+    stillAllowed();
+    if (
+      records.cr(crId).status !== 'open' ||
+      (records.draft(draft.id).headVersionId !== draft.headVersionId &&
+        report.versionId === undefined)
+    )
+      throw new HttpError(
+        'conflict',
+        'This change request changed while the check was recorded; report it again.',
+        { reason: records.cr(crId).status === 'open' ? 'head_moved' : 'request_not_open' },
+      );
+    const id = db.checkRuns.report({
+      crId,
+      versionId: version.id,
+      key: reportedKey(report.name),
+      name: report.name,
+      status: report.status,
+      summary: report.summary,
+      detailsUrl: report.detailsUrl,
+      reportedBy: actor,
+    });
+    if (report.status !== 'running')
+      records.event(
+        'cr.check_reported',
+        actor,
+        { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
+        { name: report.name, status: report.status, versionId: version.id },
+      );
+    const run = latestChecks(core, crId, version.id).find((c) => c.id === id);
+    if (!run) throw new Error('A reported check was not stored');
+    settle(run);
+    return run;
   });
-  if (report.status !== 'running')
-    records.event(
-      'cr.check_reported',
-      actor,
-      { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
-      { name: report.name, status: report.status, versionId: version.id },
-    );
-  const run = latestChecks(core, crId, version.id).find((c) => c.id === id);
-  if (!run) throw new Error('A reported check was not stored');
-  return run;
 }
 
 /**

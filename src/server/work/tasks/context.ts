@@ -107,7 +107,8 @@ export class ModelStore {
         this.model(kind, key.main),
         this.model(kind, key.head),
       ]);
-      return engineFor(kind).merge(base, main, head, key.resolutions);
+      // the merge budget (COUNTERSIGN_LIMIT_MERGE_CELLS) is checked before any work
+      return engineFor(kind).merge(base, main, head, key.resolutions, { limits: this.limits });
     });
   }
 

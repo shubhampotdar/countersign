@@ -18,6 +18,8 @@ import { refusal } from '../../src/web/access';
 import { RoleNote } from '../../src/web/components/RoleNote';
 import { CrumbsProvider } from '../../src/web/crumbs';
 import { EditorPage } from '../../src/web/pages/editor/EditorPage';
+import { KnownPeople } from '../../src/web/people';
+import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
 import { fakeApi } from './fake-api';
 import walk from './fixtures/access-walk.json';
@@ -56,9 +58,13 @@ describe('the editor', () => {
         <MemoryRouter initialEntries={[`/d/${DRAFT_PAGE.draft.id}/edit`]}>
           <CrumbsProvider>
             <ToastProvider>
-              <Routes>
-                <Route path="/d/:id/edit" element={<EditorPage />} />
-              </Routes>
+              <SessionProvider userId="priya" account={null}>
+                <KnownPeople users={bootstrap.users}>
+                  <Routes>
+                    <Route path="/d/:id/edit" element={<EditorPage />} />
+                  </Routes>
+                </KnownPeople>
+              </SessionProvider>
             </ToastProvider>
           </CrumbsProvider>
         </MemoryRouter>,

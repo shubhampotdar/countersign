@@ -34,7 +34,7 @@ export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
   });
   // leaving goes to the sign-in page, which brings the person back here afterwards
   const leave = (): void => {
-    void signOut().then(() => navigate(signInFor(pathname + search)));
+    void signOut({ ended: true }).then(() => navigate(signInFor(pathname + search, me.id)));
   };
   return (
     <Modal

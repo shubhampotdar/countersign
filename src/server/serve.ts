@@ -210,6 +210,9 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
     log.warn('Ignoring an environment variable that is not a setting', { variable: name });
   const services = servicesOrFail(config, log);
   const { wf, identity } = services;
+  // a write still claimed by the process before this one never committed: its key is free again
+  const abandoned = services.db.idempotency.releaseAbandoned();
+  if (abandoned) log.info('Let go of Idempotency-Key claims left by the last run', { abandoned });
   let draining = false;
   const server = createServer(createApp({ config, services, log, draining: () => draining }));
   const stopSweeping = startSweeping(identity, log);

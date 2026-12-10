@@ -59,12 +59,21 @@ export function invitationRoutes(core: IdentityCore): Route[] {
       lookUpInvitation(core, ctx.body.token, ctx.client),
     ),
 
-    route(api.acceptInvitation, PUBLIC, async (ctx) => {
-      // only a person in the browser accepts: a token never changes who has access (D7)
-      const signedIn = ctx.auth?.via === 'session' ? ctx.auth.user.id : null;
-      const accepted = await acceptInvitation(core, ctx.body, signedIn, ctx.client);
-      if (accepted.created) ctx.signIn(accepted.userId);
-      return { me: me(core, accepted.userId), workspaceId: accepted.workspaceId };
-    }),
+    route(
+      api.acceptInvitation,
+      PUBLIC,
+      async (ctx) => {
+        // only a person in the browser accepts: a token never changes who has access (D7)
+        const signedIn = ctx.auth?.via === 'session' ? ctx.auth.user.id : null;
+        // a new account's session goes in the write that makes it
+        ctx.onCommit((accepted: { userId: string; workspaceId: number; created: boolean }) => {
+          if (accepted.created) ctx.signIn(accepted.userId);
+          return { me: me(core, accepted.userId), workspaceId: accepted.workspaceId };
+        });
+        await acceptInvitation(core, ctx.body, signedIn, ctx.client);
+        return ctx.committed();
+      },
+      { writes: 'settles' },
+    ),
   ];
 }

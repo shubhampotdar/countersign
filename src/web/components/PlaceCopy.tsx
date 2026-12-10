@@ -4,7 +4,7 @@
  * a draft still open goes back into it, but only its author and the workspace's owners may add to
  * someone else's draft: anyone else starts their own from that draft's starting point.
  */
-import { useState, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileInput, Fingerprint, GitBranch, Search, Upload } from 'lucide-react';
 import type { FileKind } from '../../engine/browser';
@@ -16,15 +16,17 @@ import { T } from '../../shared/glossary';
 import { type ApiError } from '../api/client';
 import { useAction, useApi } from '../api/hooks';
 import { StampState } from './StampState';
-import { absTime } from '../format';
+import { absTime, clockTime } from '../format';
 import { useToast } from '../toast';
 import { FileDrop } from './FileDrop';
+import { holdUntil, readHeld, stillHeld, writeHeld } from './held-copy';
 import { Modal } from './Modal';
 
-/** The file that was examined and what the server made of it. */
+/** The file that was examined, what the server made of it, and until when the server holds it. */
 interface Examined {
-  file: File;
+  fileName: string;
   placed: PlacedCopy;
+  until: number;
 }
 
 const START_OWN = 'Start your own draft with this file';
@@ -73,11 +75,33 @@ export function PlaceCopyModal({
 }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
+  // a copy read before the page loaded again, with what was typed about it
+  const [kept] = useState(() => readHeld(fileId));
   const [reading, setReading] = useState<File | null>(null);
-  const [examined, setExamined] = useState<Examined | null>(null);
+  const [examined, setExamined] = useState<Examined | null>(() =>
+    kept && stillHeld(kept, Date.now())
+      ? { fileName: kept.fileName, placed: kept.placed, until: kept.until }
+      : null,
+  );
+  /** the name of a copy the server no longer holds, to say so and ask for it again */
+  const [lapsed, setLapsed] = useState<string | null>(() =>
+    kept && !stillHeld(kept, Date.now()) ? kept.fileName : null,
+  );
   const { busy, failure, run, stillWorking, onStillWorking } = useAction({ inDialog: true });
-  const [name, setName] = useState('');
-  const [message, setMessage] = useState('');
+  const [name, setName] = useState(kept?.name ?? '');
+  const [message, setMessage] = useState(kept?.message ?? '');
+  // kept as it changes, so a reload finds the copy and the typing as they are now
+  useEffect(() => {
+    if (examined) writeHeld(fileId, { ...examined, name, message });
+    else if (lapsed !== null)
+      writeHeld(fileId, { fileName: lapsed, placed: null, until: 0, name, message });
+    else writeHeld(fileId, null);
+  }, [fileId, examined, lapsed, name, message]);
+  const close = (): void => {
+    // cancelling throws the copy and the typing away
+    writeHeld(fileId, null);
+    onClose();
+  };
   // the server refused to add to the draft the copy came from
   const [refused, setRefused] = useState(false);
   // whose the draft the copy came from is, when that decides whether it can go back into it
@@ -98,8 +122,10 @@ export function PlaceCopyModal({
     form.append('file', file);
     const read = await run(async () => {
       const placed = await call(placeCopy, { params: { id: fileId }, form });
-      setExamined({ file, placed });
-      setName(`Returned copy: ${file.name.replace(/\.(xlsx|docx)$/i, '')}`);
+      setExamined({ fileName: file.name, placed, until: holdUntil(Date.now()) });
+      setLapsed(null);
+      // a name typed for the copy before it had to be chosen again is kept
+      setName((typed) => typed || `Returned copy: ${file.name.replace(/\.(xlsx|docx)$/i, '')}`);
     });
     if (!read) setReading(null);
   };
@@ -120,9 +146,10 @@ export function PlaceCopyModal({
           versionId,
           name,
           message,
-          originalName: examined.file.name,
+          originalName: examined.fileName,
         },
       });
+      writeHeld(fileId, null);
       toast('ok', `Opened as draft “${opened.draft.name}”`);
       navigate(`/d/${opened.draft.id}`);
     }, tokenSpent);
@@ -134,6 +161,7 @@ export function PlaceCopyModal({
     if (error.status === FORBIDDEN && intoDraft) setRefused(true);
     // the copy expired, or the draft or file changed meanwhile: what was read is read again
     if (wayOut(ON_CONFLICT, error) === 'read-again') {
+      setLapsed(examined?.fileName ?? null);
       setExamined(null);
       setReading(null);
     }
@@ -144,14 +172,14 @@ export function PlaceCopyModal({
   return (
     <Modal
       title="Upload a returned copy"
-      onClose={onClose}
+      onClose={close}
       busy={busy}
       failure={failure}
       width={640}
       footer={
         canOpen ? (
           <>
-            <button type="button" className="btn" onClick={onClose} disabled={busy}>
+            <button type="button" className="btn" onClick={close} disabled={busy}>
               Cancel
             </button>
             <button
@@ -170,6 +198,8 @@ export function PlaceCopyModal({
     >
       {examined ? (
         <PlacedResult
+          fileName={examined.fileName}
+          until={examined.until}
           placed={examined.placed}
           kind={kind}
           name={name}
@@ -179,9 +209,25 @@ export function PlaceCopyModal({
           ownDraft={ownDraft}
         />
       ) : (
-        <ChooseCopy kind={kind} busy={busy} reading={reading} onFile={examine} />
+        <>
+          {lapsed === null ? null : <Lapsed fileName={lapsed} message={message} />}
+          <ChooseCopy kind={kind} busy={busy} reading={reading} onFile={examine} />
+        </>
       )}
     </Modal>
+  );
+}
+
+/** A copy the server no longer holds: said so, with the note kept for when it is chosen again. */
+function Lapsed({ fileName, message }: { fileName: string; message: string }): ReactElement {
+  return (
+    <div className="banner warn small mb" role="alert" data-testid="place-lapsed">
+      <div>
+        The server no longer holds “{fileName}”: it keeps a returned copy for an hour after reading
+        it, and only until a draft is made from it. Choose the file again to go on.
+        {message ? <> Your note is kept: “{message}”.</> : null}
+      </div>
+    </div>
   );
 }
 
@@ -222,6 +268,8 @@ function ChooseCopy({
 }
 
 function PlacedResult({
+  fileName,
+  until,
   placed,
   kind,
   name,
@@ -230,6 +278,9 @@ function PlacedResult({
   onMessage,
   ownDraft,
 }: {
+  fileName: string;
+  /** when the server stops holding it */
+  until: number;
   placed: PlacedCopy;
   kind: FileKind;
   name: string;
@@ -243,6 +294,9 @@ function PlacedResult({
   const asksForName = !placed.unchanged && (ownDraft || placed.suggestion !== 'add-to-draft');
   return (
     <div className="col" style={{ gap: 12 }} data-testid="place-result">
+      <div className="small muted" data-testid="place-file">
+        “{fileName}”, held by the server until {clockTime(new Date(until))}
+      </div>
       {placed.how === 'stamp' ? (
         <StampedOrigin placed={placed} />
       ) : (
@@ -353,12 +407,28 @@ const FORBIDDEN = 403;
 
 function GuessedOrigin({ placed, kind }: { placed: PlacedCopy; kind: FileKind }): ReactElement {
   const matched = Math.round((placed.similarity ?? 0) * PERCENT);
+  const unit = kind === 'xlsx' ? 'cells' : 'paragraphs';
+  // a stamp from another file is a stamp all the same: the file is not said to have none
+  const why = placed.foreignStamp
+    ? 'Its version stamp is from another file, so it was matched by its content.'
+    : 'No version stamp in this file.';
   return (
     <div className="notice" data-testid="place-origin">
       <Search size={18} style={{ flex: 'none' }} />
       <div>
-        <b>No version stamp in this file. Best guess: it is based on {placed.version.label}</b> (
-        {matched}% of its {kind === 'xlsx' ? 'cells' : 'paragraphs'} match).
+        {matched === 0 ? (
+          // nothing in common: a guess would only be the newest version, named as if it were found
+          <b>
+            {why} None of its {unit} match any version of this file: it may be a different document.
+          </b>
+        ) : (
+          <>
+            <b>
+              {why} Best guess: it is based on {placed.version.label}
+            </b>{' '}
+            ({matched}% of its {unit} match).
+          </>
+        )}
         <div className="small mt-sm">
           This is a guess from the content; check the changes before asking for review.
         </div>

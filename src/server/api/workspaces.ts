@@ -120,35 +120,41 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
       ),
     ),
 
-    route(api.compareFiles, SIGNED_IN, async ({ files: { a, b } }) => {
-      const kind = kindFromName(a.name);
-      const kindB = kindFromName(b.name);
-      if (!kind || !kindB)
-        throw new HttpError(
-          'invalid_request',
-          'Only .xlsx workbooks and .docx documents can be compared.',
-        );
-      if (kind !== kindB)
-        throw new HttpError(
-          'invalid_request',
-          'Compare two workbooks or two documents, not one of each.',
-        );
-      const started = Date.now();
-      const extra = {
-        names: { a: a.name, b: b.name },
-        sizes: { a: a.size, b: b.size },
-      };
-      // nothing is stored: the two files are read where they were staged, and discarded after
-      const out = await wf.engine.run('compareUploads', { kind, a, b });
-      const raw = {
-        diff: new RawJson(out.diff),
-        before: new RawJson(out.before),
-        after: new RawJson(out.after),
-      };
-      const ms = Date.now() - started;
-      if (kind === 'xlsx') return { kind, ...raw, ...extra, ms };
-      return { kind, ...raw, ...extra, ms };
-    }),
+    // stores nothing: two uploads compared, then let go
+    route(
+      api.compareFiles,
+      SIGNED_IN,
+      async ({ files: { a, b } }) => {
+        const kind = kindFromName(a.name);
+        const kindB = kindFromName(b.name);
+        if (!kind || !kindB)
+          throw new HttpError(
+            'invalid_request',
+            'Only .xlsx workbooks and .docx documents can be compared.',
+          );
+        if (kind !== kindB)
+          throw new HttpError(
+            'invalid_request',
+            'Compare two workbooks or two documents, not one of each.',
+          );
+        const started = Date.now();
+        const extra = {
+          names: { a: a.name, b: b.name },
+          sizes: { a: a.size, b: b.size },
+        };
+        // nothing is stored: the two files are read where they were staged, and discarded after
+        const out = await wf.engine.run('compareUploads', { kind, a, b });
+        const raw = {
+          diff: new RawJson(out.diff),
+          before: new RawJson(out.before),
+          after: new RawJson(out.after),
+        };
+        const ms = Date.now() - started;
+        if (kind === 'xlsx') return { kind, ...raw, ...extra, ms };
+        return { kind, ...raw, ...extra, ms };
+      },
+      { writes: 'nothing' },
+    ),
 
     route(api.getWorkspace, inWorkspace('read', workspaceAt()), async ({ params, who, found }) => {
       const workspace = wf.workspace(params.id);
@@ -203,8 +209,11 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
     route(
       api.addFile,
       inWorkspace('contribute', workspaceAt()),
-      ({ params, body, files: { file }, actor }) =>
-        wf.addFile(params.id, file.name, file, actor(), body.message || 'First version'),
+      async ({ params, body, files: { file }, actor, onCommit, committed }) => {
+        onCommit((added) => added);
+        await wf.addFile(params.id, file.name, file, actor(), body.message || 'First version');
+        return committed();
+      },
     ),
   ];
 }

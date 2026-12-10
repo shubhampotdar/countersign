@@ -76,4 +76,23 @@ describe('the stamp of a returned copy', () => {
     const state = await placed(PLACED);
     expect(state.textContent).toContain('No stamp');
   });
+
+  it('with a stamp from another file, does not say the file has no stamp', async () => {
+    await placed({
+      ...PLACED,
+      similarity: 0.8,
+      foreignStamp: { fileName: 'Other model.xlsx', label: 'Main version 2' },
+    });
+    const origin = screen.getByTestId('place-origin');
+    expect(origin.textContent).not.toContain('No version stamp');
+    expect(origin.textContent).toContain('stamp is from another file');
+    expect(origin.textContent).toContain('80% of its cells match');
+  });
+
+  it('when nothing matches, says it may be another document rather than offering a best guess', async () => {
+    await placed({ ...PLACED, similarity: 0.001 });
+    const origin = screen.getByTestId('place-origin');
+    expect(origin.textContent).not.toContain('Best guess');
+    expect(origin.textContent).toContain('None of its cells match');
+  });
 });

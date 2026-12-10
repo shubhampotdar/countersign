@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import type { InstanceInfo } from '../../src/shared/api/instance';
 import { InstanceContext } from '../../src/web/identity/IdentityProvider';
 import { UploadCard } from '../../src/web/pages/draft/UploadCard';
+import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
 import { DEMO_INSTANCE, INSTANCE } from './instances';
 
@@ -17,7 +18,9 @@ function card(instance: InstanceInfo): void {
     <MemoryRouter>
       <ToastProvider>
         <InstanceContext.Provider value={instance}>
-          <UploadCard draftId={3} headVersionId={41} kind="xlsx" onDone={() => undefined} />
+          <SessionProvider userId="priya" account={null}>
+            <UploadCard draftId={3} headVersionId={41} kind="xlsx" onDone={() => undefined} />
+          </SessionProvider>
         </InstanceContext.Provider>
       </ToastProvider>
     </MemoryRouter>,

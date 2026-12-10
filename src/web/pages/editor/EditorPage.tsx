@@ -12,6 +12,7 @@ import { refusal } from '../../access';
 import { useApi } from '../../api/hooks';
 import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
+import { KnownPeople } from '../../people';
 import { DocEditor } from './DocEditor';
 import { EditingRefused } from './EditingRefused';
 import { readKeptEdits } from './kept-edits';
@@ -51,15 +52,16 @@ export function EditorPage(): ReactElement {
       </div>
     );
   }
-  // a failed reload must never take the editor, and the edits in it, off the screen
+  // a failed reload must never take the editor, and the edits in it, off the screen; the
+  // draft's people name whoever saved a newer version
   return (
-    <>
+    <KnownPeople users={draft.users}>
       <ReloadFailed error={error ?? viewError} onRetry={error ? reload : reloadView} />
       {view.kind === 'xlsx' ? (
         <SheetEditor draft={draft} version={view.version} model={view.model} />
       ) : (
         <DocEditor draft={draft} version={view.version} model={view.model} />
       )}
-    </>
+    </KnownPeople>
   );
 }

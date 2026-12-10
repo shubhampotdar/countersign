@@ -7,10 +7,13 @@
  * person signs in again, `announceSignedIn` tells whatever failed meanwhile to load again.
  *
  * Every request has a time limit, so nothing waits for ever on a server that never answers. A
- * change that runs out of time may still have been made: the person is told so, and whatever
- * listens with `onMaybeChanged` loads again, so what is on screen is what the server now holds.
+ * change that runs out of time may still have been made. One with an idempotency key is then
+ * asked about (what became of the key) rather than sent again; any other is said to be unknown,
+ * and whatever listens with `onMaybeChanged` loads again, so what is on screen is what the server
+ * now holds.
  */
-import { ConflictReason, IDEMPOTENCY_HEADER } from '../../shared/api/common';
+import { ConflictReason, ErrorCode, IDEMPOTENCY_HEADER } from '../../shared/api/common';
+import { KeyOutcome } from '../../shared/api/idempotency';
 import { askAgainGap } from './useAskAgain';
 
 export type FailureReason =
@@ -25,7 +28,11 @@ export type FailureReason =
   /** no answer within the request's time limit; a change may still have been made */
   | 'timed-out'
   /** an answer the app cannot read: an HTML error page from a proxy, or broken JSON */
-  | 'unreadable';
+  | 'unreadable'
+  /** a write with a key whose answer was lost: the server says nothing was written under it */
+  | 'not-made'
+  /** a write with a key whose answer was lost, and the server could not say what became of it */
+  | 'outcome-unknown';
 
 export class ApiError extends Error {
   constructor(
@@ -56,7 +63,7 @@ export interface RequestOptions {
   timeLimitMs?: number;
   /**
    * For a request that stores a version or merges: one key per attempt the person started. With
-   * it, a lost answer is asked for again with the same key, which gets the first outcome.
+   * it, a lost answer is asked about (`askOutcome`) rather than the write sent again.
    */
   idempotencyKey?: string;
   /** told when the outcome is not known yet and is being asked for again ("Still saving") */
@@ -64,9 +71,9 @@ export interface RequestOptions {
 }
 
 /**
- * A request with a key is asked again at most this many times, and for at most twice its own
- * time limit, before the app says it does not know: a server that answers nothing is not waited
- * on for minutes behind "Still saving".
+ * A lost answer is asked about at most this many times, and for at most twice the write's own
+ * time limit, before the app says it cannot tell: a server that answers nothing is not waited on
+ * for minutes behind "Still saving".
  */
 export const ASK_AGAIN_ROUNDS = 6;
 
@@ -263,6 +270,13 @@ export function conflictReason(error: ApiError): ConflictReason | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** The error's `code` in its body (`too_large`, `forbidden`…), to act on without reading its words. */
+export function errorCode(error: ApiError): ErrorCode | null {
+  if (typeof error.body !== 'object' || error.body === null) return null;
+  const parsed = ErrorCode.safeParse((error.body as { code?: unknown }).code);
+  return parsed.success ? parsed.data : null;
+}
+
 async function failure(res: Response): Promise<ApiError> {
   const read = await readJson(res).catch(() => null);
   const body = read?.json ?? null;
@@ -306,27 +320,79 @@ const outcomeUnknown = (e: unknown): boolean =>
   e instanceof ApiError &&
   (e.reason === 'timed-out' || e.reason === 'network' || conflictReason(e) === 'in_progress');
 
+export const NOT_MADE = 'This did not go through: nothing was changed. You can send it again.';
+export const CANNOT_TELL =
+  'The app cannot tell whether this went through: the server has not said. Nothing you entered is lost. Check again in a moment before sending it again.';
+
+/**
+ * What became of a write sent with `key`, as the server keeps it; null when the server could not
+ * be asked (no answer, or one the app cannot read).
+ */
+export async function askOutcome(key: string, signal?: AbortSignal): Promise<KeyOutcome | null> {
+  try {
+    const answer = await requestOnce<unknown>(`/idempotency/${encodeURIComponent(key)}`, {
+      signal,
+    });
+    const parsed = KeyOutcome.safeParse(answer);
+    return parsed.success ? parsed.data : null;
+  } catch (e) {
+    // a cancelled request, or a session that ended, is for the caller; anything else is "cannot ask"
+    if (e instanceof ApiError && (e.reason === 'cancelled' || e.reason === 'signed-out')) throw e;
+    return null;
+  }
+}
+
+/** A write's answer, from what the server kept of it: its body, or the refusal it was. */
+function answerOf<T>(outcome: Extract<KeyOutcome, { state: 'done' }>): T {
+  if (outcome.status >= 200 && outcome.status < 300) return outcome.body as T;
+  throw new ApiError(
+    serverExplanation(outcome.body) ?? NOT_MADE,
+    'refused',
+    outcome.status,
+    outcome.body,
+  );
+}
+
+/**
+ * After a write's answer was lost: asks what became of its key, after gaps that grow, until the
+ * server says it was done (its answer is the write's) or nothing was written (`not-made`). While
+ * it is still running, or the server cannot be asked, the person is told "Still saving"; past
+ * `ASK_AGAIN_ROUNDS` or `budgetMs` the app says it cannot tell (`outcome-unknown`).
+ */
+export async function untilKnown<T>(
+  key: string,
+  opts: Pick<RequestOptions, 'signal' | 'onStillWorking'> & { budgetMs: number },
+): Promise<T> {
+  const giveUpAt = Date.now() + opts.budgetMs;
+  for (let round = 0; ; round += 1) {
+    opts.onStillWorking?.();
+    await pause(askAgainGap(round), opts.signal);
+    const outcome = await askOutcome(key, opts.signal);
+    if (outcome?.state === 'done') return answerOf<T>(outcome);
+    if (outcome?.state === 'none') throw new ApiError(NOT_MADE, 'not-made', 0);
+    if (round + 1 >= ASK_AGAIN_ROUNDS || Date.now() >= giveUpAt) {
+      throw new ApiError(CANNOT_TELL, 'outcome-unknown', 0);
+    }
+  }
+}
+
 /**
  * Call `/api<path>` and return its JSON. A request with a body defaults to POST. One with an
- * idempotency key whose outcome is not known is asked again with the same key, after gaps that
- * grow, until the server gives its outcome; past `ASK_AGAIN_ROUNDS` the app says it does not
- * know, and pages load again to show what is there.
+ * idempotency key whose answer was lost is not sent again: the server is asked what became of
+ * the key (`untilKnown`), and the page shows what it says, loading nothing again meanwhile.
  */
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
-  if (!opts.idempotencyKey) return requestOnce<T>(path, opts);
-  const giveUpAt = Date.now() + 2 * timeLimitOf(opts);
-  for (let round = 0; ; round += 1) {
-    try {
-      return await requestOnce<T>(path, opts);
-    } catch (e) {
-      if (!outcomeUnknown(e) || opts.signal?.aborted) throw e;
-      if (round >= ASK_AGAIN_ROUNDS || Date.now() >= giveUpAt) {
-        for (const listener of maybeChangedListeners) listener();
-        throw new ApiError(TOO_SLOW_TO_CHANGE, 'timed-out', 0);
-      }
-      opts.onStillWorking?.();
-      await pause(askAgainGap(round), opts.signal);
-    }
+  const key = opts.idempotencyKey;
+  if (!key) return requestOnce<T>(path, opts);
+  try {
+    return await requestOnce<T>(path, opts);
+  } catch (e) {
+    if (!outcomeUnknown(e) || opts.signal?.aborted) throw e;
+    return untilKnown<T>(key, {
+      signal: opts.signal,
+      onStillWorking: opts.onStillWorking,
+      budgetMs: 2 * timeLimitOf(opts),
+    });
   }
 }
 

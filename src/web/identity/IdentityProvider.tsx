@@ -18,6 +18,7 @@ import {
 import { getMe, signOut as signOutEndpoint, type Me } from '../../shared/api/identity';
 import { getInstance, type InstanceInfo } from '../../shared/api/instance';
 import { call } from '../api/call';
+import { forgetKept, keepFor } from '../kept';
 import { type ApiError, announceSignedIn, onSignedOut, toApiError } from '../api/client';
 import type * as ActingPerson from '../demo/acting-person';
 
@@ -28,7 +29,15 @@ export type IdentityState =
   | { status: 'failed'; error: ApiError }
   /** a fresh install: only the setup page can be shown */
   | { status: 'setup'; instance: InstanceInfo }
-  | { status: 'signed-out'; instance: InstanceInfo }
+  | {
+      status: 'signed-out';
+      instance: InstanceInfo;
+      /**
+       * how it came about: the person signed out (the next person starts afresh), or their
+       * session ended and they left the page (signing in again brings them back to it)
+       */
+      after?: { by: 'sign-out' } | { by: 'session-ended'; person: string };
+    }
   | { status: 'signed-in'; instance: InstanceInfo; me: Me; sessionEnded: boolean }
   /** the demo: no accounts, requests act as one of the sample people */
   | { status: 'demo'; instance: InstanceInfo; actingAs: string };
@@ -37,8 +46,12 @@ export interface Identity {
   state: IdentityState;
   /** after setup, sign-in, a password reset or an accepted invitation: `me` is signed in */
   signedIn: (me: Me) => void;
-  /** end this browser's session; resolves once the app shows the sign-in page */
-  signOut: () => Promise<void>;
+  /**
+   * end this browser's session; resolves once the app shows the sign-in page. `ended`: the
+   * session had already ended and the person is leaving the page, so what they kept stays theirs
+   * and signing in again brings them back to it
+   */
+  signOut: (opts?: { ended?: boolean }) => Promise<void>;
   /** the demo only: act as another sample person */
   actAs: (id: string) => Promise<void>;
   /** ask the server again after it could not be reached */
@@ -139,13 +152,26 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
     );
   }, []);
 
-  const signOut = useCallback(async () => {
-    // the session ends on the server even if this browser cannot hear back; show sign-in anyway
-    await call(signOutEndpoint).catch(() => undefined);
-    setState((was) =>
-      was.status === 'signed-in' ? { status: 'signed-out', instance: was.instance } : was,
-    );
-  }, []);
+  const signOut = useCallback(
+    async ({ ended = false }: { ended?: boolean } = {}) => {
+      // the session ends on the server even if this browser cannot hear back; show sign-in anyway
+      await call(signOutEndpoint).catch(() => undefined);
+      // signing out takes what the person kept in this browser with them; a session that merely
+      // ended keeps it for them (it is theirs alone, read only while they are signed in)
+      if (state.status === 'signed-in' && !ended) forgetKept(state.me.id);
+      keepFor(null);
+      setState((was) =>
+        was.status === 'signed-in'
+          ? {
+              status: 'signed-out',
+              instance: was.instance,
+              after: ended ? { by: 'session-ended', person: was.me.id } : { by: 'sign-out' },
+            }
+          : was,
+      );
+    },
+    [state],
+  );
 
   const actAs = useCallback(
     async (id: string) => {

@@ -106,7 +106,21 @@ changed since, so nobody acts on a state they never saw:
 | A webhook                                                 | `revision` from the webhook                           | `changed_since_shown`      |
 | Replacing a webhook's secret                              | `revision` from the webhook                           | `changed_since_shown`      |
 
-A refused write changes nothing. The other writes name nothing, for these reasons:
+A refused write changes nothing. To make the change on what is there now, one read gives the
+current value and what to name next time:
+
+| After a refusal of           | Read                            | Name next time                                                  |
+| ---------------------------- | ------------------------------- | --------------------------------------------------------------- |
+| A change request's reviewers | `GET /change-requests/{id}`     | `askedReviewers` as `shownReviewers`                            |
+| A file's default reviewers   | `GET /files/{id}`               | `defaultReviewers` as `shownReviewers`                          |
+| Workspace settings           | `GET /workspaces/{id}`          | `workspace.settingsRevision`                                    |
+| A webhook, or its secret     | `GET /workspaces/{id}/webhooks` | the webhook's `revision` (all of them, at most 20)              |
+| A save, upload or review     | `GET /drafts/{id}`              | `head.id`; `head.authorId` says whose it is, `users` their name |
+
+A change request's `reviewers` also lists people who reviewed without being asked and the rule's
+approver, so send `askedReviewers`, not those.
+
+The other writes name nothing, for these reasons:
 
 - Closing or reopening a change request, and closing a draft: refused by status when it is already
   done (`request_not_open`, `draft_not_active`), or, to reopen, when another request is open on
@@ -130,9 +144,25 @@ lost (a timeout, a dropped connection), send the same request with the same key:
 - the same key with a different request (another route, body or file) is refused with 422
   `key_reused`.
 
+To find out what happened without sending the write again, ask
+`GET /api/idempotency/{key}` (the key encoded for a path, as `encodeURIComponent` does). It
+answers for your own keys only:
+
+- `{ "state": "done", "status": 200, "body": … }`: the change was made; `body` is its answer, as
+  asking again would give it;
+- `{ "state": "running" }`: the first request is still being worked on; ask again shortly;
+- `{ "state": "none" }`: nothing was written under this key, so sending the write again with it
+  is safe. Another person's key, a key never sent and an expired one all answer this.
+
+A client that lost an answer should ask here first, and send the write again only on `none`: a
+large upload is then sent once more at most, and a save is never made twice.
+
 Only a success is remembered: a refused or failed request asked again runs again, as things are
-then. Keys are kept for 24 hours, apart for each person. Without the header, a request
-behaves as it always did.
+then. A success is kept in the same transaction as the change it made, so once a change has been
+made, asking again with its key always gets its answer, even if the first answer never arrived or
+something after the change failed. A request cut short when the server stopped made no change, so
+its key is free again once the server is back. Keys are kept for 24 hours, apart for each person.
+Without the header, a request behaves as it always did.
 
 ### Limits
 
@@ -146,6 +176,33 @@ The limits are per person or per address, so one script cannot slow everyone els
 Past any of them the answer is 429 with `Retry-After`; wait that many seconds and try again. When
 the whole server is busy, the answer is 503 with `Retry-After`. [Security](security.md#limits-on-attempts)
 lists the limits on signing in.
+
+### Reads say what cannot be done
+
+A read never fails because an act would be refused. Some change requests are beyond what the engine
+can do: their merge is over the merge budget, a file is over a limit lowered since it was stored, or
+the work stopped (a worker stopped, or a task ran out of time). Reading such a request still answers
+200: its page, its Changes view, its timeline, threads and evidence, and its list entry. Where
+the work would have shown, the answer carries a `Refusal`, `{ kind, message }`:
+
+| `kind`        | Means                                                                       |
+| ------------- | --------------------------------------------------------------------------- |
+| `too_large`   | Over a limit; this holds until the files change. `message` says what to do. |
+| `unreadable`  | The engine refused one of the files as invalid.                             |
+| `not_checked` | The work stopped. Asking again tries again.                                 |
+
+| Read                                 | Where it is said                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `GET /change-requests/{id}`          | `mergeRefusal` (also `blockers[0]`; merging is not possible) and `changesRefusal` (`summary` is its message) |
+| `GET /change-requests/{id}/diff`     | `kind: "refused"`, with `fileKind` and `refusal` in place of the diff                                        |
+| Lists, `GET /drafts/{id}`, versions  | `refusal` on the change summary (`counts` is null); `changesRefusal` on the draft                            |
+| `GET /files/{id}`                    | `keyOutputsRefusal`, with `keyOutputs` empty                                                                 |
+| `GET /change-requests/{id}/evidence` | `whatChanged.summary` and `whatChanged.notices`                                                              |
+
+When the merge cannot be worked out but the draft can still be compared (a merge over its budget),
+the page still shows the draft's changes, and the key-output impact falls back to the draft's own
+changes. The acts answer the refusal itself: `POST .../merge-preview` and `POST .../merge` answer
+413 `too_large` for a merge over its budget.
 
 ## A worked example
 

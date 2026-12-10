@@ -71,6 +71,14 @@ export function ChangesTab({
   const canComment = data.cr.status === 'open' && can(data.access, 'comment');
   // the people the comparison and every page of comments name
   const people = { ...diff.users, ...threads.users };
+  if (diff.kind === 'refused') {
+    // the two versions could not be compared: what stopped it, in place of the comparison
+    return (
+      <output className="banner warn" data-testid="changes-refused">
+        <div>{diff.refusal.message} Comments on the request are on its Conversation tab.</div>
+      </output>
+    );
+  }
   if (diff.kind === 'docx') {
     const block = params.get('block');
     return (

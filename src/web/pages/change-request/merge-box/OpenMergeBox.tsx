@@ -11,14 +11,16 @@ import { can, refusal } from '../../../access';
 import { call } from '../../../api/call';
 import { wayOut, type ConflictPlan } from '../../../api/conflicts';
 import { T } from '../../../../shared/glossary';
-import { LONG_TIME_LIMIT_MS, type ApiError } from '../../../api/client';
+import { errorCode, LONG_TIME_LIMIT_MS, type ApiError } from '../../../api/client';
 import { useAction } from '../../../api/hooks';
+import { useRefusedHere } from '../../../components/useRefusedHere';
 import { InteractionNotice } from '../../../components/Interactions';
 import { useToast } from '../../../toast';
 import {
   ChecksCondition,
   ExpectedChecksCondition,
   Condition,
+  MergeCannot,
   ReviewCondition,
   RuleCondition,
   mainStatus,
@@ -82,10 +84,20 @@ export function OpenMergeBox({
   const { cr, rule, merge: mergeState } = data;
   const conflicts = mergeState.conflicts;
   const refused = refusal(data.access, 'merge');
-  const otherBlockers = data.blockers.length > 0;
+  // the merge could not be worked out: said in its own place (it is also the first blocker)
+  const cannot = data.mergeRefusal;
+  const blockers = cannot ? data.blockers.filter((b) => b !== cannot.message) : data.blockers;
+  const otherBlockers = blockers.length > 0;
   const status = mainStatus(mergeState);
-  const merge = (): Promise<boolean> =>
-    merging.run(
+  // a refused merge or close stays in the box, beside its button, held while it would be again
+  const mergeRefused = useRefusedHere(
+    JSON.stringify({ main: data.main.id, head: data.head.id }),
+    'merge-refused-here',
+  );
+  const closeRefused = useRefusedHere(cr.status, 'close-refused-here');
+  const merge = (): Promise<boolean> => {
+    mergeRefused.clear();
+    return merging.run(
       async () => {
         const version = await call(mergeEndpoint, {
           params: { id: cr.id },
@@ -104,6 +116,11 @@ export function OpenMergeBox({
           navigate(`/cr/${cr.id}/merge`);
           return true;
         }
+        // too large to merge at once: refused before any work, with what to do instead
+        if (errorCode(e) === 'too_large') {
+          mergeRefused.say(e);
+          return true;
+        }
         const way = wayOut(ON_MERGE_CONFLICT, e);
         if (way === 'decide') {
           toast('error', e.message);
@@ -112,14 +129,16 @@ export function OpenMergeBox({
         // Main moved (or the request changed) since this page was loaded: say so, and load it
         // again so what is merged next is compared with Main as it is now
         if (way === 'load-again') {
-          toast('error', e.message);
+          mergeRefused.say(e);
           reload();
         }
         return way !== null;
       },
     );
-  const close = (): Promise<boolean> =>
-    closing.run(
+  };
+  const close = (): Promise<boolean> => {
+    closeRefused.clear();
+    return closing.run(
       async () => {
         await call(closeChangeRequest, { params: { id: cr.id } });
         reload();
@@ -127,11 +146,12 @@ export function OpenMergeBox({
       (e) => {
         // merged or closed meanwhile, or any other 409: the page as it is now shows what is left
         if (wayOut(ON_CLOSE_CONFLICT, e) === null) return false;
-        toast('error', e.message);
+        closeRefused.say(e);
         reload();
         return true;
       },
     );
+  };
   return (
     <div className="merge-box" data-testid="merge-box">
       <ReviewCondition data={data} />
@@ -155,14 +175,20 @@ export function OpenMergeBox({
           detail={data.writerPlan.notices.join(' ')}
         />
       ) : null}
-      <Condition
-        tone={conflicts ? 'warn' : 'ok'}
-        icon={conflicts ? <AlertTriangle size={16} /> : <Check size={16} />}
-        title={<b data-testid="merge-status">{status.title}</b>}
-        detail={status.detail}
-      />
+      {cannot ? (
+        <MergeCannot refusal={cannot} onAskAgain={reload} />
+      ) : (
+        <Condition
+          tone={conflicts ? 'warn' : 'ok'}
+          icon={conflicts ? <AlertTriangle size={16} /> : <Check size={16} />}
+          title={<b data-testid="merge-status">{status.title}</b>}
+          detail={status.detail}
+        />
+      )}
+      {mergeRefused.banner}
+      {closeRefused.banner}
       <div className="mb-row" style={{ background: 'var(--surface-2)' }}>
-        {conflicts && !refused ? (
+        {cannot ? null : conflicts && !refused ? (
           <Link className="btn merge" to={`/cr/${cr.id}/merge`} data-testid="resolve-conflicts">
             <GitMerge size={15} /> Resolve conflicts{otherBlockers ? '' : ' and merge'}
           </Link>
@@ -170,7 +196,7 @@ export function OpenMergeBox({
           <button
             type="button"
             className="btn merge"
-            disabled={otherBlockers || busy || refused !== null}
+            disabled={otherBlockers || busy || refused !== null || mergeRefused.holds}
             aria-describedby={refused ? 'merge-refused' : undefined}
             onClick={() => void merge()}
             data-testid="merge-button"
@@ -185,7 +211,7 @@ export function OpenMergeBox({
               {refused}{' '}
             </span>
           ) : null}
-          {otherBlockers ? data.blockers.join(' ') : ''}
+          {otherBlockers ? blockers.join(' ') : ''}
         </span>
         {can(data.access, 'contribute') ? (
           <button

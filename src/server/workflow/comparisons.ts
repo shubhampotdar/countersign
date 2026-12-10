@@ -11,6 +11,7 @@ import { HttpError } from '../errors';
 import type { DiffSummary } from '../../shared/api/records';
 import type { KindExample } from '../../shared/api/workspaces';
 import type { DiffCountsWithItems } from '../work/tasks/comparing';
+import { attempt, CHANGES_NOT_CHECKED } from './read-refusals';
 import type { WorkflowCore } from './core';
 
 /**
@@ -58,7 +59,11 @@ export async function compareVersions(
   return found;
 }
 
-/** Counts and summary of what changed between two versions; read from the database when known. */
+/**
+ * Counts and summary of what changed between two versions; read from the
+ * database when known. Lists and pages read it, so a comparison the engine
+ * cannot make is said (`refusal`), never thrown.
+ */
 export async function diffSummary(
   core: WorkflowCore,
   fromId: number,
@@ -68,11 +73,16 @@ export async function diffSummary(
   const a = records.version(fromId);
   const b = records.version(toId);
   const kind = records.file(a.fileId).kind;
-  if (a.blob === b.blob) return { kind, counts: null, summary: 'No changes yet' };
+  if (a.blob === b.blob) return { kind, counts: null, summary: 'No changes yet', refusal: null };
   const stored = db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION);
-  if (stored) return { kind, counts: JSON.parse(stored.counts), summary: stored.summary };
-  const found = await compareVersions(core, fromId, toId);
-  return { kind, counts: { ...found.counts }, summary: found.summary };
+  if (stored)
+    return { kind, counts: JSON.parse(stored.counts), summary: stored.summary, refusal: null };
+  const found = await attempt(core.log, 'Comparing for a list', CHANGES_NOT_CHECKED, () =>
+    compareVersions(core, fromId, toId),
+  );
+  if (!found.ok)
+    return { kind, counts: null, summary: found.refusal.message, refusal: found.refusal };
+  return { kind, counts: { ...found.value.counts }, summary: found.value.summary, refusal: null };
 }
 
 /** Follow a comment's anchor from the version it was written on to a later one. */

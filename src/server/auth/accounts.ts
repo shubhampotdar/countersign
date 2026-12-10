@@ -13,6 +13,7 @@ import { type Client, type IdentityCore, isoIn, notInDemo } from './core';
 import { colorFor, initialsOf } from './people';
 import { addressKey } from './rate-limit';
 import { queueEmail } from '../mail/outbox';
+import { settle } from '../work/request-context';
 import { hashSecret, newSecret, newUserId } from './secrets';
 
 /** How long a password-reset link works. */
@@ -117,6 +118,8 @@ export async function setup(core: IdentityCore, body: SetupBody, client: Client)
       passwordHash,
     );
     audit(core.db, id, client, { action: 'setup', target: accountTarget(core.db, id) });
+    // the session and the answer go with it (identity.ts)
+    settle(id);
     return id;
   });
 }
@@ -148,14 +151,20 @@ export async function signIn(
     });
     throw new HttpError('unauthenticated', 'The email address or the password is not right.');
   }
-  audit(db, account.id, client, { action: 'sign-in', target: accountTarget(db, account.id) });
   limits.signInByAccountAndAddress.clear(accountFromAddress);
   // an office behind one address signs in many times a morning: only failures count against it
   limits.signInByAccount.refund(body.email);
   limits.signInByAddress.refund(address);
-  if (passwords.isOutdated(stored))
-    db.users.setPasswordHash(account.id, await passwords.hash(body.password));
-  return account.id;
+  const rehashed = passwords.isOutdated(stored) ? await passwords.hash(body.password) : null;
+  // one write: the sign-in on the record, the session and its answer (identity.ts)
+  return db.immediate(() => {
+    audit(db, account.id, client, { action: 'sign-in', target: accountTarget(db, account.id) });
+    // a password changed while this one was hashed again stays as it was changed
+    if (rehashed && db.users.passwordHash(account.id) === stored)
+      db.users.setPasswordHash(account.id, rehashed);
+    settle(account.id);
+    return account.id;
+  });
 }
 
 export function updateProfile(core: IdentityCore, userId: string, body: UpdateProfileBody): Me {
@@ -189,9 +198,13 @@ export async function changePassword(
       fields: [{ path: 'currentPassword', message: 'is not right' }],
     });
   limits.password.clear(userId);
-  db.users.setPasswordHash(userId, await passwords.hash(body.newPassword));
-  db.sessions.deleteAllOf(userId, keepSession);
-  audit(db, userId, client, { action: 'password-changed', target: accountTarget(db, userId) });
+  const hash = await passwords.hash(body.newPassword);
+  db.immediate(() => {
+    db.users.setPasswordHash(userId, hash);
+    db.sessions.deleteAllOf(userId, keepSession);
+    audit(db, userId, client, { action: 'password-changed', target: accountTarget(db, userId) });
+    settle(userId);
+  });
 }
 
 /**
@@ -239,8 +252,10 @@ export function lookUpPasswordReset(
 }
 
 /**
- * Set the new password. The link is used up before the password is hashed,
- * so of two people using it together one succeeds and the other gets 404.
+ * Set the new password. The link is checked, the password hashed, then the
+ * link used up in the write that sets it, so of two people using it together
+ * one succeeds and the other gets 404, and a link is never used up by a
+ * request that set nothing.
  * Every session and API token of the person ends, and every other reset
  * link: whoever had the old password, or a token made with it, is out.
  */
@@ -251,14 +266,14 @@ export async function completePasswordReset(
 ): Promise<string> {
   notInDemo(core, 'Passwords');
   const { db } = core;
-  core.limits.resetLinks.take(addressKey(client.address));
-  const userId = db.passwordResets.claim(
-    hashSecret(body.token),
-    new Date(core.now()).toISOString(),
-  );
-  if (!userId) throw resetGone();
+  findReset(core, body.token, client);
   const hash = await core.passwords.hash(body.password);
-  db.tx(() => {
+  return db.immediate(() => {
+    const userId = db.passwordResets.claim(
+      hashSecret(body.token),
+      new Date(core.now()).toISOString(),
+    );
+    if (!userId) throw resetGone();
     db.users.setPasswordHash(userId, hash);
     const ended = endAccess(core, userId);
     db.passwordResets.deleteAllOf(userId);
@@ -267,8 +282,9 @@ export async function completePasswordReset(
       target: accountTarget(db, userId),
       detail: ended,
     });
+    settle(userId);
+    return userId;
   });
-  return userId;
 }
 
 /**

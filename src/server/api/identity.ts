@@ -16,17 +16,28 @@ import { OK, type Route, route } from './route';
 
 export function identityRoutes(core: IdentityCore): Route[] {
   return [
-    route(api.setup, PUBLIC, async (ctx) => {
-      const userId = await setup(core, ctx.body, ctx.client);
-      ctx.signIn(userId);
-      return me(core, userId);
-    }),
+    // the account, its session and the answer: one write
+    route(
+      api.setup,
+      PUBLIC,
+      async (ctx) => {
+        ctx.onCommit((userId: string) => signedInAs(ctx, userId));
+        await setup(core, ctx.body, ctx.client);
+        return ctx.committed();
+      },
+      { writes: 'settles' },
+    ),
 
-    route(api.signIn, PUBLIC, async (ctx) => {
-      const userId = await signIn(core, ctx.body, ctx.client);
-      ctx.signIn(userId);
-      return me(core, userId);
-    }),
+    route(
+      api.signIn,
+      PUBLIC,
+      async (ctx) => {
+        ctx.onCommit((userId: string) => signedInAs(ctx, userId));
+        await signIn(core, ctx.body, ctx.client);
+        return ctx.committed();
+      },
+      { writes: 'settles' },
+    ),
 
     route(api.signOut, PUBLIC, (ctx) => {
       ctx.signOut();
@@ -37,11 +48,17 @@ export function identityRoutes(core: IdentityCore): Route[] {
 
     route(api.updateProfile, SIGNED_IN, (ctx) => updateProfile(core, ctx.actor(), ctx.body)),
 
-    route(api.changePassword, SIGNED_IN, async (ctx) => {
-      const current = ctx.auth?.via === 'session' ? ctx.auth.sessionId : null;
-      await changePassword(core, ctx.actor(), current, ctx.body, ctx.client);
-      return OK;
-    }),
+    route(
+      api.changePassword,
+      SIGNED_IN,
+      async (ctx) => {
+        const current = ctx.auth?.via === 'session' ? ctx.auth.sessionId : null;
+        ctx.onCommit(() => OK);
+        await changePassword(core, ctx.actor(), current, ctx.body, ctx.client);
+        return ctx.committed();
+      },
+      { writes: 'settles' },
+    ),
 
     route(api.requestPasswordReset, PUBLIC, (ctx) => {
       requestPasswordReset(core, ctx.client, ctx.body.email, ctx.origin);
@@ -52,10 +69,21 @@ export function identityRoutes(core: IdentityCore): Route[] {
       lookUpPasswordReset(core, ctx.body.token, ctx.client),
     ),
 
-    route(api.completePasswordReset, PUBLIC, async (ctx) => {
-      const userId = await completePasswordReset(core, ctx.body, ctx.client);
-      ctx.signIn(userId);
-      return me(core, userId);
-    }),
+    route(
+      api.completePasswordReset,
+      PUBLIC,
+      async (ctx) => {
+        ctx.onCommit((userId: string) => signedInAs(ctx, userId));
+        await completePasswordReset(core, ctx.body, ctx.client);
+        return ctx.committed();
+      },
+      { writes: 'settles' },
+    ),
   ];
+
+  /** In the write that lets the person in: their session, and who they are. */
+  function signedInAs(ctx: { signIn(userId: string): void }, userId: string) {
+    ctx.signIn(userId);
+    return me(core, userId);
+  }
 }

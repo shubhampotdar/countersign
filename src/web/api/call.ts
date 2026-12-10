@@ -31,7 +31,13 @@ type BodyInput<E extends EndpointSpec> = E['files'] extends readonly string[]
 export type CallInput<E extends EndpointSpec> = ParamsInput<E> &
   QueryInput<E> &
   BodyInput<E> &
-  Pick<RequestOptions, 'signal' | 'timeLimitMs' | 'onStillWorking'>;
+  Pick<RequestOptions, 'signal' | 'timeLimitMs' | 'onStillWorking'> & {
+    /**
+     * the key of this attempt, for a page that keeps it (to ask what became of it after a
+     * reload); a new one for each call otherwise
+     */
+    idempotencyKey?: string;
+  };
 
 /** The input is optional for an endpoint that needs none. */
 type InputArgs<E extends EndpointSpec> =
@@ -75,7 +81,7 @@ export async function callWith<E extends EndpointSpec>(
   endpoint: E,
   input: CallInput<E>,
 ): Promise<ResponseBody<E>> {
-  const { body, form, signal, timeLimitMs, onStillWorking }: RequestOptions = input;
+  const { body, form, signal, timeLimitMs, onStillWorking, idempotencyKey }: RequestOptions = input;
   const url = urlOf(endpoint, input);
   const options: RequestOptions = {
     method: endpoint.method,
@@ -84,7 +90,7 @@ export async function callWith<E extends EndpointSpec>(
     signal,
     timeLimitMs,
     // each call is one attempt the person started: asking again within it keeps the key
-    idempotencyKey: endpoint.idempotent ? crypto.randomUUID() : undefined,
+    idempotencyKey: endpoint.idempotent ? (idempotencyKey ?? crypto.randomUUID()) : undefined,
     onStillWorking,
   };
   if (endpoint.response === 'file') return (await requestBlob(url, options)) as ResponseBody<E>;

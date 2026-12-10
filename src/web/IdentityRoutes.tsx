@@ -6,7 +6,8 @@
 import { lazy, type ReactElement } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { INVITATION_PATH, PASSWORD_RESET_PATH } from '../shared/api/links';
-import { nextPath, signInFor } from './identity/next';
+import { useIdentity } from './identity/IdentityProvider';
+import { nextFor, signInFor } from './identity/next';
 
 const SetupPage = lazy(() =>
   import('./pages/identity/SetupPage').then((m) => ({ default: m.SetupPage })),
@@ -26,12 +27,22 @@ const InvitationPage = lazy(() =>
 
 function ToSignIn(): ReactElement {
   const { pathname, search } = useLocation();
-  return <Navigate to={signInFor(pathname + search)} replace />;
+  const { state } = useIdentity();
+  const after = state.status === 'signed-out' ? state.after : undefined;
+  // after a sign-out the next person starts afresh: the last person's page is not theirs to open
+  if (after?.by === 'sign-out') return <Navigate to="/sign-in" replace />;
+  const person = after?.by === 'session-ended' ? after.person : undefined;
+  return <Navigate to={signInFor(pathname + search, person)} replace />;
 }
 
 function OnToNext(): ReactElement {
   const { search } = useLocation();
-  return <Navigate to={nextPath(search)} replace />;
+  const { state } = useIdentity();
+  const me =
+    state.status === 'signed-in' ? state.me.id : state.status === 'demo' ? state.actingAs : '';
+  // a page left open by someone else is not opened for this person: home, saying why
+  const next = nextFor(search, me);
+  return <Navigate to={next.path} replace state={next.notice ? { notice: next.notice } : null} />;
 }
 
 export function SetupRoutes(): ReactElement {

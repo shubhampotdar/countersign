@@ -226,8 +226,24 @@ export const ActivityEvent = z.object({
 export type ActivityEvent = z.infer<typeof ActivityEvent>;
 
 /**
+ * What a read could not work out, said instead of failing the read: the
+ * page answers, and says this where the work would have shown.
+ *  - `too_large`: over a limit (the merge budget, a limit on files, the
+ *    time or memory one task may take); it holds until the files change, and
+ *    `message` says what to do instead.
+ *  - `unreadable`: the engine refused one of the files as invalid.
+ *  - `not_checked`: the work stopped (a worker stopped, the server was busy);
+ *    asking again tries again.
+ */
+export const Refusal = z.object({
+  kind: z.enum(['too_large', 'unreadable', 'not_checked']),
+  message: z.string(),
+});
+export type Refusal = z.infer<typeof Refusal>;
+
+/**
  * What changed between two versions, as stored for lists (counts are null
- * when nothing did). `counts.items` is how many other items changed: defined
+ * when nothing did, or when `refusal` says they could not be compared). `counts.items` is how many other items changed: defined
  * names, notes, validation and formatting rules, sheet order and visibility,
  * headers, footers and notes; `counts.changes` is every change, items included.
  */
@@ -235,6 +251,8 @@ export const DiffSummary = z.object({
   kind: FileKind,
   counts: DiffCounts.nullable(),
   summary: z.string(),
+  /** set when the two could not be compared: `counts` is then null and `summary` is its message */
+  refusal: Refusal.nullable(),
 });
 export type DiffSummary = z.infer<typeof DiffSummary>;
 

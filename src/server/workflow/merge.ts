@@ -4,7 +4,7 @@
  * that fails the check is recorded as a refused attempt and Main is left as
  * it was.
  */
-import { stillAllowed } from '../work/request-context';
+import { afterCommit, settle, stillAllowed } from '../work/request-context';
 import { approvedBy, reviewVerdicts } from './approvals';
 import { modelRef } from '../work/model-ref';
 import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
@@ -300,9 +300,16 @@ export async function merge(
         choice: c.resolution,
       })),
     });
+    // the answer, and its record, go with the merge
+    settle(records.version(id));
     return id;
   });
-  if (file.kind === 'xlsx') await reanchorOutputs(core, file.id, versionId);
+  // the key outputs follow the merged version; if they cannot now, the next merge moves them,
+  // and they are found from the version they are anchored on meanwhile
+  if (file.kind === 'xlsx')
+    await afterCommit(core.log, 'moving key outputs to the merged version', () =>
+      reanchorOutputs(core, file.id, versionId),
+    );
   return records.version(versionId);
 }
 

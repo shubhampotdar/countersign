@@ -128,7 +128,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "1 paragraph changed, 1 removed (+16 / −34 words)"
+        "summary": "1 paragraph changed, 1 removed (+16 / −34 words)",
+        "refusal": null
       }
     },
     {
@@ -181,7 +182,8 @@
           "items": 0,
           "changes": 1
         },
-        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted"
+        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted",
+        "refusal": null
       }
     },
     {
@@ -234,7 +236,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated"
+        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated",
+        "refusal": null
       }
     },
     {
@@ -280,7 +283,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "1 paragraph changed, 1 added (+80 / −0 words)"
+        "summary": "1 paragraph changed, 1 added (+80 / −0 words)",
+        "refusal": null
       }
     },
     {
@@ -326,7 +330,8 @@
           "items": 0,
           "changes": 3
         },
-        "summary": "3 paragraphs changed (+8 / −7 words)"
+        "summary": "3 paragraphs changed (+8 / −7 words)",
+        "refusal": null
       }
     },
     {
@@ -379,7 +384,8 @@
           "items": 0,
           "changes": 4
         },
-        "summary": "87 cells changed on 4 sheets: 4 inputs, 83 recalculated"
+        "summary": "87 cells changed on 4 sheets: 4 inputs, 83 recalculated",
+        "refusal": null
       }
     },
     {
@@ -432,7 +438,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "74 cells changed on 4 sheets: 1 input, 73 recalculated; 1 row inserted"
+        "summary": "74 cells changed on 4 sheets: 1 input, 73 recalculated; 1 row inserted",
+        "refusal": null
       }
     },
     {
@@ -478,7 +485,8 @@
           "items": 0,
           "changes": 3
         },
-        "summary": "3 paragraphs changed (+14 / −3 words)"
+        "summary": "3 paragraphs changed (+14 / −3 words)",
+        "refusal": null
       }
     },
     {
@@ -531,7 +539,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated"
+        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated",
+        "refusal": null
       }
     }
   ],

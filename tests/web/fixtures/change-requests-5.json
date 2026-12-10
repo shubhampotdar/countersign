@@ -119,6 +119,7 @@
   "writerPlan": null,
   "interactions": null,
   "mergeRecord": null,
+  "askedReviewers": ["david"],
   "reviewers": [
     {
       "userId": "david",
@@ -138,6 +139,7 @@
   "required": 1,
   "blockers": [],
   "checkingMergedFile": false,
+  "mergeRefusal": null,
   "rule": {
     "bps": 50,
     "approver": "sarah",
@@ -260,6 +262,7 @@
     "items": 0,
     "changes": 3
   },
+  "changesRefusal": null,
   "merge": {
     "mainMoved": true,
     "conflicts": 2,

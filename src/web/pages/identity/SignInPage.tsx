@@ -1,23 +1,22 @@
 /** Signing in with an email address and password. */
 import { useState, type ReactElement } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { SignInBody, signIn } from '../../../shared/api/identity';
 import { call } from '../../api/call';
 import { FormFailure, PasswordField, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
-import { nextPath } from '../../identity/next';
 import { AuthFrame } from '../../shell/AuthFrame';
 
 export function SignInPage(): ReactElement {
   const { signedIn } = useIdentity();
-  const navigate = useNavigate();
-  const { search } = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const form = useCheckedForm(SignInBody, { email, password }, async (body) => {
     const me = await call(signIn, { body });
-    navigate(nextPath(search), { replace: true });
+    // on to the page asked for, or home with why (OnToNext, IdentityRoutes.tsx, as the sign-in
+    // page becomes a signed-in person's): the notice goes with the page, since toasts belong to
+    // the person signed out a moment ago
     signedIn(me);
   });
   return (

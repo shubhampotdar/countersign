@@ -6,7 +6,7 @@
  */
 import { lineage, marksFor } from './lineage';
 import { recalcOnOpenNotices } from './recalc-on-open';
-import { stillAllowed } from '../work/request-context';
+import { settle, stillAllowed } from '../work/request-context';
 import { actorOf } from '../auth/actor';
 import { decide } from '../auth/policy';
 import type { CellEdit, ParagraphEdit } from '../../engine';
@@ -15,7 +15,7 @@ import type { EventScope } from '../db/tables/events';
 import type { VersionRow, WriteMode } from '../db/tables/versions';
 import { HttpError } from '../errors';
 import { plural } from '../text';
-import { runChecks } from './checks';
+import { checksAfterCommit } from './checks';
 import type { WorkflowCore } from './core';
 import { type Content, type StoredContent, storeContent } from './files';
 
@@ -96,6 +96,13 @@ function moved(): never {
   );
 }
 
+/** A draft started by the write that adds its first version. */
+export interface NewDraft {
+  fileId: number;
+  name: string;
+  baseVersionId: number;
+}
+
 /**
  * Add a file already stored and checked to a draft as its next version, on
  * top of `expectedHead`: if another version arrived since the bytes were
@@ -103,7 +110,8 @@ function moved(): never {
  */
 export async function addStoredVersion(
   core: WorkflowCore,
-  draftId: number,
+  /** the draft, or the one to start for it, in the same transaction */
+  into: number | NewDraft,
   { blob, size }: StoredContent,
   message: string,
   actor: string,
@@ -113,16 +121,24 @@ export async function addStoredVersion(
     originalName,
     write,
     descendsFrom,
+    alsoInWrite,
   }: {
     originalName?: string;
     write?: WriteInfo;
     /** the version the bytes were made from, when not the draft's head (a returned copy) */
     descendsFrom?: number;
+    /**
+     * More of the same write, last in its transaction: what it returns is the
+     * request's answer (`settle`). Without it, the answer is the version.
+     */
+    alsoInWrite?: (version: VersionRow) => unknown;
   } = {},
 ): Promise<VersionRow> {
   const { db, records } = core;
   let crId: number | null = null;
-  const kind = records.file(records.draft(draftId).fileId).kind;
+  const kind = records.file(
+    typeof into === 'number' ? records.draft(into).fileId : into.fileId,
+  ).kind;
   const named = records.version(descendsFrom ?? expectedHead);
   // an upload descends from the version the route names and from the one its stamp names; the
   // engine's own write, from the head it was written on
@@ -136,6 +152,10 @@ export async function addStoredVersion(
   const version = db.tx(() => {
     // read, checked and written in one transaction: nothing can come between
     stillAllowed();
+    const draftId =
+      typeof into === 'number'
+        ? into
+        : startDraft(core, into.fileId, into.name, actor, into.baseVersionId).id;
     const draft = startingHead(core, draftId, expectedHead);
     mayAddVersion(core, draft, actor);
     const file = records.file(draft.fileId);
@@ -177,9 +197,11 @@ export async function addStoredVersion(
       if (records.workspace(file.workspaceId).dismissStaleApprovals || actor !== cr.authorId)
         dismissApprovals(core, cr.id, scope, number);
     }
-    return records.version(id);
+    const added = records.version(id);
+    settle(alsoInWrite ? alsoInWrite(added) : added);
+    return added;
   });
-  if (crId !== null) await runChecks(core, crId);
+  if (crId !== null) await checksAfterCommit(core, crId);
   return version;
 }
 

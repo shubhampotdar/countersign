@@ -7,13 +7,13 @@
 import { useEffect, useId, useState, type ReactElement } from 'react';
 import { toApiError } from '../api/client';
 import { clockTime } from '../format';
-import { keptStorage } from './useKeptText';
+import { KEPT, readKept, writeKept } from '../kept';
 
 /** What is paused: the verb said in "You can … again at", and where its end is kept. */
 type Paused = 'comment' | 'review';
 
 function keptPause(what: Paused): Date | null {
-  const at = new Date(keptStorage.read(`${what}-pause-until`));
+  const at = new Date(readKept(KEPT.pause(what)));
   return at.getTime() > Date.now() ? at : null;
 }
 
@@ -39,7 +39,7 @@ export function usePause(what: Paused): Pause {
     const error = toApiError(e);
     if (error.status !== 429 || error.retryAfterSeconds === null) return;
     const at = new Date(Date.now() + error.retryAfterSeconds * 1000);
-    keptStorage.write(`${what}-pause-until`, at.toISOString());
+    writeKept(KEPT.pause(what), at.toISOString());
     setUntil(at);
   };
   return {

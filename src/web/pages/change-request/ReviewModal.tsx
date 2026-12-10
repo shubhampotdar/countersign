@@ -9,6 +9,7 @@ import { useAction } from '../../api/hooks';
 import { useExpectedVersion } from '../../api/useExpectedVersion';
 import { usePause } from '../../components/usePause';
 import { useKeptText } from '../../components/useKeptText';
+import { KEPT } from '../../kept';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
 import { takeLostFocus } from '../../components/focus-landing';
@@ -58,7 +59,7 @@ export function ReviewModal({
   // refused for coming too fast: the dialog says until when, and the button waits
   const pause = usePause('review');
   // kept per request until sent: a refusal that closes the dialog (a newer version) loses nothing
-  const [body, setBody] = useKeptText(`review:${crId}`);
+  const [body, setBody] = useKeptText(KEPT.review(crId));
   // refused as out of date (a newer draft version, or the request closed meanwhile): the server's
   // words say which, and the page is loaded again from here
   const [outdated, setOutdated] = useState<'newer' | 'load-again' | null>(null);

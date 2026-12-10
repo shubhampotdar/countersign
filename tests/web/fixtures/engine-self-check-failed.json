@@ -1,0 +1,12 @@
+{
+  "writer": "rebuild",
+  "lost": [
+    "1 Excel table",
+    "The draft’s change to the Excel table “Table1” (xl/tables/table1.xml) is not in the merged file (the file was rebuilt): Main’s is kept."
+  ],
+  "ok": false,
+  "wayThrough": "Inserting or deleting columns on “S1” cannot be merged by Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file instead.",
+  "residue": [
+    "Excel would repair the merged file on opening: S1: S1!C5: Table1[Amt] names no table of the workbook"
+  ]
+}

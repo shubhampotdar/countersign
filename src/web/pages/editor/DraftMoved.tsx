@@ -1,18 +1,23 @@
 /**
  * Saving edits names the draft version they were made on: the one shown when the editor opened.
- * When someone else saved a version in the meantime the server refuses (409) and saves nothing:
- * the edits stay on screen, the newer version is named, and they go on top of it only when the
- * person says so. Until then a save is still made on the version they were made on.
+ * When a newer version was saved in the meantime the server refuses (409) and saves nothing: the
+ * edits stay on screen, the newer version is named by who saved it (the person themself, in this
+ * window or another, or someone else), and the edits go on top of it only when the person says
+ * so. Until then a save is still made on the version they were made on. What became of a save
+ * whose answer was lost is said here too (save-attempt.ts), and never guessed.
  */
 import { useState, type ReactElement } from 'react';
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ArrowLeft, ExternalLink, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { DraftPageData } from '../../../shared/api/drafts';
-import type { VersionView } from '../../../shared/api/records';
+import type { UsersById, VersionView } from '../../../shared/api/records';
 import type { ApiError } from '../../api/client';
 import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useExpectedVersion } from '../../api/useExpectedVersion';
 import { takeLostFocus } from '../../components/focus-landing';
+import { Person } from '../../components/ui';
+import { KnownPeople } from '../../people';
+import type { SaveOutcome } from './save-attempt';
 import { useNewerVersion } from '../draft/useNewerVersion';
 
 /**
@@ -42,6 +47,10 @@ export interface DraftHead {
   headVersionId: number;
   /** the version that arrived while the person was editing, once a save was refused for it */
   newer: VersionView | null;
+  /** a save was refused for it (rather than the page showing it on loading) */
+  refused: boolean;
+  /** the people read with the newer version, to name its author */
+  people: UsersById;
   /** for useAction's `handled`: takes a 409 by learning the draft's newest version */
   moved: (error: ApiError) => boolean;
   /** the person chose to put their edits on the newer version */
@@ -56,12 +65,15 @@ export function useDraftHead(draft: DraftPageData, savingOn: number): DraftHead 
   const learnt = useNewerVersion(draft.draft.id);
   const { learn, clear } = learnt;
   // a newer version the draft already shows (the page loaded again, or the edits were kept from
-  // before it) is offered the same way as one a refused save named
-  const newer = learnt.newer ?? (draft.head.id === expected.id ? null : draft.head);
+  // before it) is offered the same way as one a refused save named. Newer only: once the edits are
+  // put on a version the page has not loaded, the page's own head is the older one (ids only grow)
+  const newer = learnt.newer ?? (draft.head.id > expected.id ? draft.head : null);
   const [stopped, setStopped] = useState<string | null>(null);
   return {
     headVersionId: expected.id,
     newer,
+    refused: learnt.newer !== null,
+    people: learnt.people,
     stopped,
     moved: (error) => {
       const way = wayOut(ON_CONFLICT, error);
@@ -77,12 +89,67 @@ export function useDraftHead(draft: DraftPageData, savingOn: number): DraftHead 
   };
 }
 
+/** What became of the last save, when it is not simply "saved". */
+function OutcomeNotice({
+  outcome,
+  onCheckAgain,
+}: {
+  outcome: SaveOutcome;
+  onCheckAgain: () => void;
+}): ReactElement | null {
+  if (outcome.state === 'checking') {
+    return (
+      <output className="banner info mb" data-testid="save-checking">
+        Still saving: asking the server whether your last save went through…
+      </output>
+    );
+  }
+  if (outcome.state === 'not-made') {
+    return (
+      <div
+        className="banner warn mb"
+        role="alert"
+        data-testid="save-not-made"
+        tabIndex={-1}
+        ref={takeLostFocus}
+      >
+        Your last save did not go through, so nothing was saved. Your edits are still here: save
+        again when you are ready.
+      </div>
+    );
+  }
+  if (outcome.state === 'unknown') {
+    return (
+      <div
+        className="banner warn mb"
+        role="alert"
+        data-testid="save-unknown"
+        tabIndex={-1}
+        ref={takeLostFocus}
+      >
+        <div className="grow">{outcome.words}</div>
+        <button type="button" className="btn sm primary" onClick={onCheckAgain}>
+          <RefreshCw size={13} /> Check again
+        </button>
+      </div>
+    );
+  }
+  return null;
+}
+
 export function DraftMoved({
   draftId,
   head,
+  me,
+  outcome,
+  onCheckAgain,
 }: {
   draftId: number;
-  head: Pick<DraftHead, 'newer' | 'putOnNewer' | 'stopped'>;
+  head: Pick<DraftHead, 'newer' | 'putOnNewer' | 'stopped' | 'refused' | 'people'>;
+  /** who is editing: a newer version of their own is said to be theirs */
+  me: string;
+  outcome: SaveOutcome;
+  onCheckAgain: () => void;
 }): ReactElement | null {
   const { newer, stopped } = head;
   if (stopped) {
@@ -101,26 +168,68 @@ export function DraftMoved({
       </div>
     );
   }
-  if (!newer) return null;
-  return (
-    <div
-      className="banner warn mb"
-      role="alert"
-      data-testid="draft-moved"
-      tabIndex={-1}
-      ref={takeLostFocus}
+  const notice = <OutcomeNotice outcome={outcome} onCheckAgain={onCheckAgain} />;
+  // while the server is asked about the last save, its answer settles what to say
+  if (!newer || outcome.state === 'checking') return notice;
+  const mine = newer.authorId === me;
+  // their own newer version, and their last save's outcome not known: it may hold these edits
+  const compareFirst = mine && outcome.state === 'unknown';
+  const see = (
+    <a
+      className={`btn sm${compareFirst ? ' primary' : ''}`}
+      href={`/d/${draftId}`}
+      target="_blank"
+      rel="noreferrer"
+      data-testid="see-newer"
     >
-      <div className="grow">
-        Someone saved version {newer.number} of this draft while you were editing, so nothing was
-        saved. Your edits are still here. Look at version {newer.number} first; then, if your edits
-        still belong, put them on it and save.
+      <ExternalLink size={13} /> {compareFirst ? 'Compare' : 'See'} version {newer.number}
+    </a>
+  );
+  const putOn = (
+    <button
+      type="button"
+      className={`btn sm${compareFirst ? '' : ' primary'}`}
+      onClick={head.putOnNewer}
+      data-testid="put-on-newer"
+    >
+      Put my edits on version {newer.number}
+    </button>
+  );
+  return (
+    <>
+      {notice}
+      <div
+        className="banner warn mb"
+        role="alert"
+        data-testid="draft-moved"
+        tabIndex={-1}
+        ref={takeLostFocus}
+      >
+        <div className="grow">
+          {mine ? (
+            <>
+              You saved version {newer.number} of this draft, in this window or another
+              {head.refused ? ', so this save was not made' : ''}.{' '}
+              {compareFirst
+                ? `It may already hold these edits: compare it with them before putting them on it.`
+                : `Your edits here are still unsaved. Look at version ${newer.number} first; then, if these edits still belong, put them on it and save.`}
+            </>
+          ) : (
+            <>
+              <KnownPeople users={head.people}>
+                <Person id={newer.authorId} withAvatar={false} />
+              </KnownPeople>{' '}
+              saved version {newer.number} of this draft while you were editing
+              {head.refused ? ', so nothing was saved' : ''}. Your edits are still here. Look at
+              version {newer.number} first; then, if your edits still belong, put them on it and
+              save.
+            </>
+          )}
+        </div>
+        {/* the main action is the primary button: comparing first, when the version may hold these edits */}
+        {see}
+        {putOn}
       </div>
-      <a className="btn sm" href={`/d/${draftId}`} target="_blank" rel="noreferrer">
-        <ExternalLink size={13} /> See version {newer.number}
-      </a>
-      <button type="button" className="btn sm primary" onClick={head.putOnNewer}>
-        Put my edits on version {newer.number}
-      </button>
-    </div>
+    </>
   );
 }

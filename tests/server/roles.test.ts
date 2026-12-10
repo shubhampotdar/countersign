@@ -22,6 +22,7 @@ import { createToken } from '../../src/server/auth/api-tokens';
 import { Gate } from '../../src/server/auth/gate';
 import { createInvitation } from '../../src/server/auth/invitations';
 import { makeXlsx } from '../helpers';
+import { requestContext } from '../../src/server/work/request-context';
 import { ApiClient, openTestServices, type TestServices } from './harness';
 
 const key = (e: EndpointSpec): string => `${e.method} ${e.path}`;
@@ -323,6 +324,8 @@ describe('the role matrix', () => {
       res.locals.requestId = 'matrix';
       next();
     });
+    // as app.ts does: a write settles in the request's context
+    app.use(requestContext(() => 'matrix'));
     app.use(
       '/api',
       apiRouter(

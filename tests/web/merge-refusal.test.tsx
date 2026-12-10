@@ -1,0 +1,185 @@
+// @vitest-environment jsdom
+/**
+ * A read never fails because an act would be refused. When the merge of an open request cannot be
+ * worked out (over the merge budget, a file the engine refuses, work that stopped), the request's
+ * page still loads, with the reason beside where Merge would be and Merge not offered; when the
+ * draft cannot even be compared, the Changes tab says so in place of the comparison. The merge
+ * page, whose preview is refused as too large (413), says so too, with the way back, and no retry.
+ */
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import type { ChangeRequestPageData } from '../../src/shared/api/change-requests';
+import type { Refusal } from '../../src/shared/api/records';
+import { App } from '../../src/web/App';
+import { ToastProvider } from '../../src/web/toast';
+import { failing, fakeApi, type FakeCall } from './fake-api';
+import bootstrap from './fixtures/bootstrap.json';
+import crFixture from './fixtures/change-requests-5.json';
+import filePage from './fixtures/files-1.json';
+import workspacePage from './fixtures/workspaces-1.json';
+import { INSTANCE, PRIYA } from './instances';
+
+const OWNER = {
+  role: 'owner',
+  actions: ['read', 'comment', 'review', 'contribute', 'merge', 'manage', 'administer'],
+  refusals: {},
+};
+/** the engine's sentence for a merge over its budget (MergeBudgetError) */
+const TOO_LARGE =
+  'These workbooks are too large to merge at once (310,000 cells; the limit is 300,000). They can still be compared and reviewed; split the change into smaller drafts to merge it.';
+const UNREADABLE = 'The draft’s file could not be read to merge it: upload it again from Excel.';
+const NOT_CHECKED = 'Working out the merge took too long and was stopped. Ask again to try again.';
+
+function openAt(at: string, answers: Record<string, unknown>): FakeCall[] {
+  const api = fakeApi({ '/instance': INSTANCE, '/me': PRIYA, '/bootstrap': bootstrap, ...answers });
+  render(
+    <MemoryRouter initialEntries={[at]}>
+      <ToastProvider>
+        <App />
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+  return api.calls;
+}
+
+/** The request's page when its merge could not be worked out. */
+function refusedPage(refusal: Refusal): ChangeRequestPageData {
+  return {
+    ...(crFixture as unknown as ChangeRequestPageData),
+    access: OWNER as ChangeRequestPageData['access'],
+    mergeRefusal: refusal,
+    blockers: [refusal.message],
+    merge: { mainMoved: true, conflicts: 0, mainVersionsSince: 1 },
+    writerPlan: null,
+    interactions: null,
+  };
+}
+
+const REFUSALS: { refusal: Refusal; askAgain: boolean }[] = [
+  { refusal: { kind: 'too_large', message: TOO_LARGE }, askAgain: false },
+  { refusal: { kind: 'unreadable', message: UNREADABLE }, askAgain: false },
+  { refusal: { kind: 'not_checked', message: NOT_CHECKED }, askAgain: true },
+];
+
+describe('the request’s page when its merge cannot be worked out', () => {
+  it.each(REFUSALS.map((r) => ({ ...r, kind: r.refusal.kind })))(
+    '$kind: the page loads, the reason is beside where Merge would be, and Merge is not offered',
+    async ({ refusal, askAgain }) => {
+      openAt('/cr/5', { '/change-requests/5': refusedPage(refusal) });
+      const said = await screen.findByTestId('merge-refusal', undefined, { timeout: 5000 });
+      expect(said.textContent).toContain(refusal.message);
+      expect(screen.getByTestId('summary-card')).toBeTruthy();
+      expect(screen.queryByTestId('merge-button')).toBeNull();
+      expect(screen.queryByTestId('resolve-conflicts')).toBeNull();
+      // said once, not again as one of the other blockers
+      expect(screen.getByTestId('merge-box').textContent?.split(refusal.message)).toHaveLength(2);
+      // work that stopped may finish if asked again; the others would be refused the same
+      expect(screen.queryByTestId('merge-ask-again') !== null).toBe(askAgain);
+    },
+  );
+});
+
+describe('a draft that could not be compared', () => {
+  const page: ChangeRequestPageData = {
+    ...refusedPage({ kind: 'too_large', message: TOO_LARGE }),
+    summary: TOO_LARGE,
+    counts: null,
+    changesRefusal: { kind: 'too_large', message: TOO_LARGE },
+  };
+
+  it('the request’s page loads with the reason as its summary, and no counts', async () => {
+    openAt('/cr/5', { '/change-requests/5': page });
+    const card = await screen.findByTestId('summary-card', undefined, { timeout: 5000 });
+    expect(card.textContent).toContain(TOO_LARGE);
+    expect(card.querySelector('.stat-grid')).toBeNull();
+    expect(screen.getByTestId('tab-changes').querySelector('.count')).toBeNull();
+  });
+
+  it('the Changes tab says why in place of the comparison', async () => {
+    openAt('/cr/5/changes', {
+      '/change-requests/5': page,
+      '/change-requests/5/diff': {
+        kind: 'refused',
+        fileKind: 'docx',
+        refusal: { kind: 'too_large', message: TOO_LARGE },
+        from: crFixture.base,
+        to: crFixture.head,
+        outputs: null,
+        threads: [],
+        threadsNextCursor: null,
+        users: crFixture.users,
+      },
+    });
+    const said = await screen.findByTestId('changes-refused', undefined, { timeout: 5000 });
+    expect(said.textContent).toContain(TOO_LARGE);
+  });
+});
+
+describe('the merge page for files too large to merge at once', () => {
+  it('says why in the server’s words, links back to the changes, and offers no merge or retry', async () => {
+    openAt('/cr/5/merge', {
+      '/change-requests/5': { ...crFixture, access: OWNER },
+      '/change-requests/5/merge-preview': failing(413, TOO_LARGE, { code: 'too_large' }),
+    });
+    const said = await screen.findByTestId('merge-too-large', undefined, { timeout: 5000 });
+    expect(said.textContent).toContain(TOO_LARGE);
+    expect(screen.getByRole('link', { name: /changes/i }).getAttribute('href')).toBe('/cr/5');
+    expect(screen.queryByTestId('complete-merge')).toBeNull();
+    expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
+  });
+});
+
+/** the server's words for something it could not read within its limits */
+const NOT_READ =
+  'Main is larger than this server’s limits allow now (600,000 cells; the limit is 500,000).';
+const NOT_READ_REFUSAL: Refusal = { kind: 'too_large', message: NOT_READ };
+
+describe('key outputs that could not be read', () => {
+  it('the file page says why where they would be, and offers nothing that acts on them', async () => {
+    openAt('/f/1', {
+      '/files/1': {
+        ...filePage,
+        access: OWNER,
+        keyOutputs: [],
+        keyOutputsRefusal: NOT_READ_REFUSAL,
+      },
+    });
+    const tab = await screen.findByTestId('tab-outputs', undefined, { timeout: 5000 });
+    // not “0”: there may be some
+    expect(tab.querySelector('.count')).toBeNull();
+    fireEvent.click(tab);
+    const said = await screen.findByTestId('outputs-refused');
+    expect(said.textContent).toContain(NOT_READ);
+    expect(screen.queryByText('No key outputs yet.')).toBeNull();
+    expect(screen.queryByText(/Make this a key output/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /remove/i })).toBeNull();
+  });
+});
+
+describe('a change that could not be compared, in lists', () => {
+  it('the file’s version history says why, not as if nothing changed', async () => {
+    const versions = filePage.versions.map((v, i) =>
+      i === 0 && v.changes
+        ? {
+            ...v,
+            changes: { ...v.changes, counts: null, summary: NOT_READ, refusal: NOT_READ_REFUSAL },
+          }
+        : v,
+    );
+    openAt('/f/1', { '/files/1': { ...filePage, versions } });
+    fireEvent.click(await screen.findByTestId('tab-history', undefined, { timeout: 5000 }));
+    const said = await screen.findByTestId('version-refused');
+    expect(said.textContent).toContain(NOT_READ);
+  });
+
+  it('the workspace’s requests say why, not as if nothing changed', async () => {
+    const requests = workspacePage.requests.map((r) => ({
+      ...r,
+      diff: { ...r.diff, counts: null, summary: NOT_READ, refusal: NOT_READ_REFUSAL },
+    }));
+    openAt('/w/1?status=open', { '/workspaces/1': { ...workspacePage, requests } });
+    const said = await screen.findAllByTestId('row-refused', undefined, { timeout: 5000 });
+    expect(said[0]?.textContent).toContain(NOT_READ);
+  });
+});

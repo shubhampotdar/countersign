@@ -67,5 +67,19 @@ export async function returnedCopies(ui: Ui): Promise<void> {
   );
   await ui.shot('25-unstamped-copy-best-guess');
   ok('an unstamped copy is matched to the closest version by content, stated as a guess');
+  // the server holds the copy for an hour: a reload loses neither it nor the note typed for it
+  const note = 'Lender’s mark-up, received 9 Dec';
+  await ui.type('place-message', note);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForSelector('[data-testid="place-result"]');
+  const kept = await page.$eval(
+    '[data-testid="place-message"]',
+    (input) => (input as HTMLInputElement).value,
+  );
+  assert(
+    kept === note && (await ui.textOf('[data-testid="place-file"]')).includes('from lender.xlsx'),
+    'a returned copy read, then the page loaded again: the copy is back with its name and the note',
+  );
+  // Escape is Cancel: the copy and the note are thrown away
   await page.keyboard.press('Escape');
 }

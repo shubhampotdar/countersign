@@ -11,7 +11,12 @@ export function checkRoutes(wf: Workflow): Route[] {
     route(
       api.reportCheck,
       inWorkspace('contribute', anyChangeRequestAt()),
-      ({ params, body, actor }) => wf.reportCheck(params.id, body, actor()),
+      async ({ params, body, actor, onCommit, committed }) => {
+        onCommit((run: unknown) => run);
+        await wf.reportCheck(params.id, body, actor());
+        return committed();
+      },
+      { writes: 'settles' },
     ),
   ];
 }

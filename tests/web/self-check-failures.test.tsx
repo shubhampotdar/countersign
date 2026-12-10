@@ -14,6 +14,7 @@ import { describe as describeEvent } from '../../src/web/components/timeline/des
 import { MergedBox } from '../../src/web/pages/change-request/merge-box/MergedBox';
 import { AuditTrail, MergeDetails } from '../../src/web/pages/evidence/MergeRecord';
 import evidence from './fixtures/change-requests-20-evidence.json';
+import engineSaid from './fixtures/engine-self-check-failed.json';
 
 const PROBLEMS = [
   'Excel would repair the merged file on opening: the column widths overlap',
@@ -140,3 +141,78 @@ function renderTimelineEntry(data: EventData): void {
     </MemoryRouter>,
   );
 }
+
+/**
+ * The engine's own answer for a real merge that fails (a column inserted on a sheet whose Excel
+ * table a formula uses: the rebuilt file drops the table), recorded by the engine track from
+ * 1-starting-point, 2-main and 3-draft-column-inserted.xlsx. One problem and a way through.
+ */
+describe('a failed self-check, as the engine said it for a real merge', () => {
+  const { residue, wayThrough } = engineSaid;
+  const said = (place: HTMLElement): void => {
+    expect(place.textContent).toContain(residue[0]);
+    expect(place.textContent).toContain(wayThrough);
+    expect(place.textContent).not.toMatch(/and \d+ more/);
+  };
+  const failed = {
+    ok: false,
+    confirmed: { fromMain: 0, fromDraft: 0, decisions: 0 },
+    residue,
+    wayThrough,
+  };
+
+  it('in the merge box', () => {
+    const data = {
+      cr: { id: 5, status: 'merged', mergedBy: null, mergedAt: null },
+      mergedVersion: null,
+      mergeRecord: {
+        id: 1,
+        createdAt: '2026-12-10T10:00:00.000Z',
+        mergedBy: 'priya',
+        writer: engineSaid.writer,
+        notices: [],
+        selfCheck: failed,
+      },
+    } as unknown as ChangeRequestPageData;
+    render(
+      <MemoryRouter>
+        <MergedBox data={data} />
+      </MemoryRouter>,
+    );
+    said(screen.getByTestId('merge-box'));
+  });
+
+  it('in the evidence pack’s merge record and refused attempts', () => {
+    const merge = {
+      ...evidence.merge,
+      selfCheck: failed,
+      refusedAttempts: [
+        { at: '2026-12-10T10:00:00.000Z', by: evidence.merge.by, residue, wayThrough },
+      ],
+    } as unknown as NonNullable<EvidencePack['merge']>;
+    render(<MergeDetails merge={merge} />);
+    said(screen.getByTestId('evidence-selfcheck'));
+    said(screen.getByTestId('evidence-refused-attempts'));
+  });
+
+  it('in the evidence pack’s audit trail', () => {
+    const pack = {
+      ...evidence,
+      auditTrail: [
+        {
+          at: '2026-12-10T10:00:00.000Z',
+          by: evidence.merge.by,
+          event: 'cr.merge_check_failed',
+          data: { residue, wayThrough, writer: engineSaid.writer },
+        },
+      ],
+    } as unknown as EvidencePack;
+    render(<AuditTrail pack={pack} />);
+    said(within(screen.getByRole('table')).getByText(/merge check failed/));
+  });
+
+  it('in the timeline', () => {
+    renderTimelineEntry({ residue, wayThrough, writer: 'rebuild' });
+    said(screen.getByTestId('entry'));
+  });
+});

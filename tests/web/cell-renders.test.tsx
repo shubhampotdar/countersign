@@ -12,6 +12,7 @@ import type { DraftPageData } from '../../src/shared/api/drafts';
 import type * as GridCellModule from '../../src/web/components/sheet-grid/GridCell';
 import { WorkbookPreview } from '../../src/web/components/version-preview/WorkbookPreview';
 import { SheetEditor } from '../../src/web/pages/editor/SheetEditor';
+import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
 import { fakeApi } from './fake-api';
 import { drawnCell, layOutGrids } from './grid-layout';
@@ -61,7 +62,9 @@ describe('redrawing cells', () => {
     render(
       <MemoryRouter>
         <ToastProvider>
-          <SheetEditor draft={DRAFT} version={DRAFT.head} model={MODEL} />
+          <SessionProvider userId="priya" account={null}>
+            <SheetEditor draft={DRAFT} version={DRAFT.head} model={MODEL} />
+          </SessionProvider>
         </ToastProvider>
       </MemoryRouter>,
     );

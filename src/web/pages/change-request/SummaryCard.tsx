@@ -19,7 +19,7 @@ function axisChanges(inserted: number, deleted: number): string {
   return `${added}${removed}`;
 }
 
-function summaryStats(counts: ChangeRequestPageData['counts']): Stat[] {
+function summaryStats(counts: NonNullable<ChangeRequestPageData['counts']>): Stat[] {
   if (isWorkbookCounts(counts)) {
     return [
       { value: counts.input, label: T.input, swatch: 'input' },
@@ -62,17 +62,20 @@ export function SummaryCard({ data }: { data: ChangeRequestPageData }): ReactEle
         <div className="bold" data-testid="summary-text">
           {data.summary}
         </div>
-        <div className="stat-grid">
-          {summaryStats(data.counts).map((stat) => (
-            <div key={stat.label} className="stat">
-              <div className="n">{stat.value}</div>
-              <div className="l">
-                <i className={`swatch ${stat.swatch}`} aria-hidden />
-                {stat.label}
+        {/* the draft could not be compared: the summary says why, and there is nothing to count */}
+        {data.counts ? (
+          <div className="stat-grid">
+            {summaryStats(data.counts).map((stat) => (
+              <div key={stat.label} className="stat">
+                <div className="n">{stat.value}</div>
+                <div className="l">
+                  <i className={`swatch ${stat.swatch}`} aria-hidden />
+                  {stat.label}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : null}
         <div className="small muted">
           Compared with {T.main} version {data.base.number} (the {T.startingPoint} of the draft)
           {mainMovedNote}

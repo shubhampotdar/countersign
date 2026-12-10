@@ -57,9 +57,21 @@ export class PlacedCopies {
     );
   }
 
-  /** Give a token back when what it was used for failed, so the person can try again. */
-  unuse(tokenHash: string): void {
-    this.sql.run('UPDATE placed_copies SET used_at = NULL WHERE token_hash = ?', tokenHash);
+  /** What a token would give, without using it: the write that uses it does that (`use`). */
+  peek(
+    tokenHash: string,
+    userId: string,
+    fileId: number,
+    now: number,
+  ): Pick<PlacedCopyRow, 'blob' | 'draftHeadId'> | undefined {
+    return this.sql.get<Pick<PlacedCopyRow, 'blob' | 'draftHeadId'>>(
+      `SELECT blob, draft_head_id AS draftHeadId FROM placed_copies
+       WHERE token_hash = ? AND user_id = ? AND file_id = ? AND used_at IS NULL AND expires_at > ?`,
+      tokenHash,
+      userId,
+      fileId,
+      now,
+    );
   }
 
   /** Whether a copy still waiting (or just used) holds this file. */

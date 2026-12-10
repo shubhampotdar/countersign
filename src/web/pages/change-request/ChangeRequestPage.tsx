@@ -22,7 +22,9 @@ import { useApi } from '../../api/hooks';
 import { useRest } from '../../api/useRest';
 import { KindChips } from '../../components/Kinds';
 import { FileIcon, Person, StatusPill } from '../../components/ui';
+import { Notices } from '../../components/Notices';
 import { PageState, ReloadFailed } from '../../components/states';
+import { MERGE_WORKED_OUT } from './loading-words';
 import { useCrumbs } from '../../crumbs';
 import { plural } from '../../format';
 import { useSession } from '../../session';
@@ -61,7 +63,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
   );
   // while the merged file is still being checked, Merge is held and the request asked for again
   useAskAgain(data, data?.checkingMergedFile === true, reload);
-  if (!data) return <PageState error={error} onRetry={reload} />;
+  if (!data) return <PageState error={error} onRetry={reload} slowly={MERGE_WORKED_OUT} />;
   const { cr } = data;
   const isAuthor = cr.authorId === userId;
   // the person looking has approved the version under review: show that instead of offering Approve again
@@ -121,8 +123,8 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
               aria-current={tab === 'changes' ? 'page' : undefined}
               data-testid="tab-changes"
             >
-              <FileDiff size={15} /> Changes{' '}
-              <span className="count">{changeCount(data.counts)}</span>
+              <FileDiff size={15} /> Changes {/* no count when the draft could not be compared */}
+              {data.counts ? <span className="count">{changeCount(data.counts)}</span> : null}
             </Link>
             <span className="grow" />
             <span
@@ -142,7 +144,11 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
               threads={threads}
             />
           ) : (
-            <ChangesTab data={data} reload={reload} />
+            <>
+              {/* what the newest version's file says of itself, before its values are read */}
+              <Notices notices={data.head.notices} className="mb" />
+              <ChangesTab data={data} reload={reload} />
+            </>
           )}
           {reviewing ? (
             <ReviewModal

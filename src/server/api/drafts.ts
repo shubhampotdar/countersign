@@ -9,6 +9,7 @@ import type { Workflow } from '../workflow';
 import { OK, type Route, route } from './route';
 import { EMBEDDED_PAGE_SIZE, FIRST_DESCENDING, keyFrom } from './pages';
 import { draftVersionsOf, withUsers, versionView } from './views';
+import { attempt, CHANGES_NOT_CHECKED } from '../workflow/read-refusals';
 import { accessTo, draftAt, inWorkspace } from './access';
 
 export function draftRoutes(wf: Workflow): Route[] {
@@ -25,19 +26,28 @@ export function draftRoutes(wf: Workflow): Route[] {
     route(api.getDraft, inWorkspace('read', draftAt()), async ({ params, who, found }) => {
       const draft = wf.draft(params.id);
       const file = wf.file(draft.fileId);
-      const { summary, counts } = await wf.diffSummary(draft.baseVersionId, draft.headVersionId);
+      // what the engine cannot do is said, never failing the read (read-refusals.ts)
+      const { summary, counts, refusal } = await wf.diffSummary(
+        draft.baseVersionId,
+        draft.headVersionId,
+      );
       const base = wf.version(draft.baseVersionId);
       const head = wf.version(draft.headVersionId);
       const main = wf.version(file.mainVersionId);
       let impact: Impact | null = null;
       if (file.kind === 'xlsx' && head.id !== base.id && wf.keyOutputs(file.id).length) {
-        impact = {
-          mode: 'draft',
-          from: `Starting point (Main v${base.number})`,
-          to: 'this draft',
-          rows: await wf.outputImpact(file.id, { blob: modelRef(base) }, { blob: modelRef(head) }),
-          note: null,
-        };
+        const rows = await attempt(wf.log, 'Working out the impact', CHANGES_NOT_CHECKED, () =>
+          wf.outputImpact(file.id, { blob: modelRef(base) }, { blob: modelRef(head) }),
+        );
+        impact = rows.ok
+          ? {
+              mode: 'draft',
+              from: `Starting point (Main v${base.number})`,
+              to: 'this draft',
+              rows: rows.value,
+              note: null,
+            }
+          : null;
       }
       return withUsers(wf, file.workspaceId, {
         access: accessTo(who(), found[0]),
@@ -53,6 +63,7 @@ export function draftRoutes(wf: Workflow): Route[] {
         cr: db.changeRequests.latestOfDraft(draft.id) ?? null,
         summary,
         counts,
+        changesRefusal: refusal,
         mainMoved: main.id !== draft.baseVersionId,
         mainVersion: versionView(main),
       });
@@ -61,36 +72,39 @@ export function draftRoutes(wf: Workflow): Route[] {
     route(
       api.uploadDraftVersion,
       inWorkspace('contribute', draftAt()),
-      async ({ params, body, files: { file }, actor }) =>
-        versionView(
-          await wf.addDraftVersion(
-            params.id,
-            file,
-            body.message,
-            actor(),
-            'upload',
-            file.name,
-            body.headVersionId,
-          ),
-        ),
+      async ({ params, body, files: { file }, actor, onCommit, committed }) => {
+        onCommit(versionView);
+        await wf.addDraftVersion(
+          params.id,
+          file,
+          body.message,
+          actor(),
+          'upload',
+          file.name,
+          body.headVersionId,
+        );
+        return committed();
+      },
     ),
 
     route(
       api.editWorkbookDraft,
       inWorkspace('contribute', draftAt()),
-      async ({ params, body, actor }) =>
-        versionView(
-          await wf.editDraft(params.id, body.edits, body.message, actor(), body.headVersionId),
-        ),
+      async ({ params, body, actor, onCommit, committed }) => {
+        onCommit(versionView);
+        await wf.editDraft(params.id, body.edits, body.message, actor(), body.headVersionId);
+        return committed();
+      },
     ),
 
     route(
       api.editDocumentDraft,
       inWorkspace('contribute', draftAt()),
-      async ({ params, body, actor }) =>
-        versionView(
-          await wf.editDocDraft(params.id, body.blocks, body.message, actor(), body.headVersionId),
-        ),
+      async ({ params, body, actor, onCommit, committed }) => {
+        onCommit(versionView);
+        await wf.editDocDraft(params.id, body.blocks, body.message, actor(), body.headVersionId);
+        return committed();
+      },
     ),
 
     route(api.closeDraft, inWorkspace('contribute', draftAt()), ({ params, actor }) => {
@@ -98,8 +112,22 @@ export function draftRoutes(wf: Workflow): Route[] {
       return OK;
     }),
 
-    route(api.openChangeRequest, inWorkspace('contribute', draftAt()), ({ params, body, actor }) =>
-      wf.openChangeRequest(params.id, body.title, body.description, body.reviewers, actor()),
+    route(
+      api.openChangeRequest,
+      inWorkspace('contribute', draftAt()),
+      async ({ params, body, actor, onCommit, committed }) => {
+        // answered from the write that opens it; its checks run after (checks.ts)
+        onCommit((cr: unknown) => cr);
+        await wf.openChangeRequest(
+          params.id,
+          body.title,
+          body.description,
+          body.reviewers,
+          actor(),
+        );
+        return committed();
+      },
+      { writes: 'settles' },
     ),
   ];
 }

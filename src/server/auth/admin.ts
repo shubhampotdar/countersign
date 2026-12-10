@@ -14,7 +14,7 @@ import type { InstanceRole } from '../../shared/api/identity';
 import type { AuditEventRow, AuditQuery } from '../db/tables/audit-events';
 import type { AccountRow } from '../db/tables/users';
 import { HttpError } from '../errors';
-import { createAccount, createPasswordReset, endAccess, setInstanceRole } from './accounts';
+import { createPasswordReset, endAccess, insertAccount, setInstanceRole } from './accounts';
 import { accountTarget, audit, type Doer } from './audit';
 import type { IdentityCore } from './core';
 
@@ -63,20 +63,23 @@ export function adminUserOf(core: IdentityCore, userId: string): AdminUser {
 }
 
 /** An account without a password, and a link for its person to choose one. */
-export async function createUser(
+export function createUser(
   core: IdentityCore,
   doer: Doer,
   details: { name: string; email: string; role: InstanceRole },
   origin: string,
-): Promise<{ id: string; link: string }> {
-  const id = await createAccount(core, { ...details, password: null });
-  audit(core.db, doer.userId, doer.client, {
-    action: 'account-created',
-    target: accountTarget(core.db, id),
-    detail: { role: details.role },
+): { id: string; link: string } {
+  // one write: the account, its place on the record and the link to choose a password
+  return core.db.immediate(() => {
+    const id = insertAccount(core, details, null);
+    audit(core.db, doer.userId, doer.client, {
+      action: 'account-created',
+      target: accountTarget(core.db, id),
+      detail: { role: details.role },
+    });
+    const { link } = resetLink(core, doer, id, origin);
+    return { id, link };
   });
-  const { link } = resetLink(core, doer, id, origin);
-  return { id, link };
 }
 
 /**

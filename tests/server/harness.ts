@@ -191,6 +191,8 @@ export interface CallOptions {
   json?: unknown;
   form?: FormData;
   headers?: Record<string, string>;
+  /** to go away before the answer, as a client that gives up does (only without `host`) */
+  signal?: AbortSignal;
 }
 
 /**
@@ -205,7 +207,12 @@ export interface CallOptions {
 async function send(
   server: Pick<TestServer, 'host'>,
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string | FormData },
+  init: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string | FormData;
+    signal?: AbortSignal;
+  },
 ): Promise<Response> {
   if (!server.host) return fetch(url, init);
   // let fetch's Request write the body (a multipart form, its boundary), then send it by hand
@@ -249,7 +256,12 @@ export class ApiClient {
       headers['content-type'] = 'application/json';
       body = JSON.stringify(options.json);
     }
-    const res = await send(this.server, this.server.api + url, { method, headers, body });
+    const res = await send(this.server, this.server.api + url, {
+      method,
+      headers,
+      body,
+      signal: options.signal,
+    });
     for (const line of res.headers.getSetCookie()) {
       const pair = line.split(';')[0];
       const value = pair.slice(pair.indexOf('=') + 1);

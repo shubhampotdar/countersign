@@ -3,14 +3,14 @@
  * reviews, comment threads, closing and reopening. Merging is in merge.ts.
  */
 import { OWN_REVIEW } from '../auth/policy';
-import { stillAllowed } from '../work/request-context';
+import { settle, stillAllowed } from '../work/request-context';
 import type { Anchor, FileKind } from '../../engine';
 import { MAX_MENTIONS, mentionsIn } from '../../shared/api/common';
 import { HttpError } from '../errors';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import type { CommentRow } from '../db/tables/comments';
 import type { ReviewState } from '../db/tables/reviews';
-import { runChecks } from './checks';
+import { checksAfterCommit } from './checks';
 import type { WorkflowCore } from './core';
 import { changedSinceShown, mustReview } from './files';
 import { WORKSPACE_ACTIONS } from '../auth/policy';
@@ -68,10 +68,11 @@ export async function openChangeRequest(
         { workspace: file.workspaceId, file: file.id, cr: id },
         { title: title.trim(), reviewers: invited },
       );
+      settle(records.cr(id));
       return id;
     }),
   );
-  await runChecks(core, crId);
+  await checksAfterCommit(core, crId);
   return records.cr(crId);
 }
 
@@ -255,47 +256,51 @@ export async function addComment(
     if (parent?.crId !== crId) throw new HttpError('not_found', 'Thread not found');
     // replies take the thread's anchor
     threadAnchor = null;
-    if (parent.resolved) db.comments.setResolved(parentId, null);
   } else if (threadAnchor) {
     const head = records.version(draft.headVersionId);
     await checkAnchor(core, records.file(cr.fileId).kind, head.blob, threadAnchor);
   }
-  // a mention notifies a member, never the writer; anyone else's id is left as text
-  stillAllowed();
-  if (records.cr(crId).status !== cr.status)
-    throw new HttpError(
-      'conflict',
-      'This change request changed while you wrote; look at it again.',
-      { reason: records.cr(crId).status === 'open' ? 'other' : 'request_not_open' },
-    );
-  const mentions = mentionsIn(body)
-    .filter((id) => id !== actor && db.members.get(cr.workspaceId, id))
-    .slice(0, MAX_MENTIONS);
-  const id = db.comments.insert({
-    crId,
-    parentId,
-    authorId: actor,
-    body: body.trim(),
-    anchor: threadAnchor ? JSON.stringify(threadAnchor) : null,
-    versionId: draft.headVersionId,
-    mentions,
-  });
-  db.changeRequests.touch(crId);
-  records.event(
-    parentId ? 'cr.reply' : 'cr.comment',
-    actor,
-    { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
-    {
-      commentId: id,
+  // one write: the comment, its thread reopened by a reply, the request touched, the event
+  return db.immediate(() => {
+    // a mention notifies a member, never the writer; anyone else's id is left as text
+    stillAllowed();
+    if (records.cr(crId).status !== cr.status)
+      throw new HttpError(
+        'conflict',
+        'This change request changed while you wrote; look at it again.',
+        { reason: records.cr(crId).status === 'open' ? 'other' : 'request_not_open' },
+      );
+    const mentions = mentionsIn(body)
+      .filter((id) => id !== actor && db.members.get(cr.workspaceId, id))
+      .slice(0, MAX_MENTIONS);
+    if (parentId && db.comments.get(parentId)?.resolved) db.comments.setResolved(parentId, null);
+    const id = db.comments.insert({
+      crId,
       parentId,
-      excerpt: body.trim().slice(0, COMMENT_EXCERPT_LENGTH),
-      anchor: threadAnchor,
-      users: mentions,
-    },
-  );
-  const comment = db.comments.get(id);
-  if (!comment) throw new Error(`Comment ${id} was not stored`);
-  return comment;
+      authorId: actor,
+      body: body.trim(),
+      anchor: threadAnchor ? JSON.stringify(threadAnchor) : null,
+      versionId: draft.headVersionId,
+      mentions,
+    });
+    db.changeRequests.touch(crId);
+    records.event(
+      parentId ? 'cr.reply' : 'cr.comment',
+      actor,
+      { workspace: cr.workspaceId, file: cr.fileId, cr: crId },
+      {
+        commentId: id,
+        parentId,
+        excerpt: body.trim().slice(0, COMMENT_EXCERPT_LENGTH),
+        anchor: threadAnchor,
+        users: mentions,
+      },
+    );
+    const comment = db.comments.get(id);
+    if (!comment) throw new Error(`Comment ${id} was not stored`);
+    settle(comment);
+    return comment;
+  });
 }
 
 /** Resolve or reopen the thread a comment belongs to. */

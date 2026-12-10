@@ -1,6 +1,6 @@
 /** The home page: the workspaces, the way into Compare, and where to see each kind of change. */
 import type { ReactElement } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ArrowLeftRight, ArrowRight, Briefcase, FileStack, GitPullRequest } from 'lucide-react';
 import { listWorkspaces, type Bootstrap, type KindExample } from '../../shared/api/workspaces';
 import { APP_NAME, APP_TAGLINE, T } from '../../shared/glossary';
@@ -14,9 +14,18 @@ import { capitalize } from '../format';
 import { useSession } from '../session';
 import { NewWorkspaceButton } from './NewWorkspace';
 
+/** The notice a navigation here carried, if any. */
+function noticeIn(state: unknown): string | null {
+  if (typeof state !== 'object' || state === null || !('notice' in state)) return null;
+  return typeof state.notice === 'string' ? state.notice : null;
+}
+
 export function HomePage(): ReactElement {
   useCrumbs([]);
   const { boot, bootError, refreshBoot } = useSession();
+  const { state } = useLocation();
+  // why the person is here and not on the page left open before they signed in (identity/next.ts)
+  const notice = noticeIn(state);
   const workspaces = useRest(
     listWorkspaces,
     {},
@@ -34,6 +43,11 @@ export function HomePage(): ReactElement {
           <NewWorkspaceButton />
         </div>
       </div>
+      {notice ? (
+        <output className="banner info mb" data-testid="home-notice">
+          {notice}
+        </output>
+      ) : null}
       <Link to="/compare" className="card home-compare mb" data-testid="home-compare">
         <span className="file-ic" style={{ background: 'var(--accent)' }}>
           <ArrowLeftRight size={18} />

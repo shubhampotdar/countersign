@@ -11,7 +11,7 @@ import { T } from '../../../shared/glossary';
 import { sampleEdit } from '../../../shared/api/demo';
 import { uploadDraftVersion } from '../../../shared/api/drafts';
 import { call, downloadUrl, hrefOf } from '../../api/call';
-import { conflictReason, type ApiError } from '../../api/client';
+import { conflictReason, errorCode, type ApiError } from '../../api/client';
 import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useAction } from '../../api/hooks';
 import { useExpectedVersion } from '../../api/useExpectedVersion';
@@ -20,6 +20,8 @@ import { Notices } from '../../components/Notices';
 import { Person, Time } from '../../components/ui';
 import { useInstance } from '../../identity/IdentityProvider';
 import { useToast } from '../../toast';
+import { useSession } from '../../session';
+import { KnownPeople } from '../../people';
 import { useNewerVersion } from './useNewerVersion';
 import { takeLostFocus } from '../../components/focus-landing';
 
@@ -46,23 +48,33 @@ export function UploadCard({
   headVersionId,
   kind,
   onDone,
+  onDraftClosed,
 }: {
   draftId: number;
   /** the draft's newest version on screen: if another arrives first, the server refuses (409) */
   headVersionId: number;
   kind: FileKind;
   onDone: () => void;
+  /**
+   * the draft closed meanwhile, in the server's words: the page loading again takes this card
+   * away, so the page says them where the card was
+   */
+  onDraftClosed?: (words: string) => void;
 }): ReactElement {
   const toast = useToast();
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState('');
   /** what reading the last upload could not represent: stays until the next upload */
-  const [notices, setNotices] = useState<readonly string[]>([]);
+  /** what the uploaded version's file says of itself, until the page shows that version as the newest */
+  const [notices, setNotices] = useState<{ versionId: number; said: readonly string[] } | null>(
+    null,
+  );
   const instance = useInstance();
+  const { userId } = useSession();
   const { busy, run, stillWorking, onStillWorking } = useAction();
   const expected = useExpectedVersion(headVersionId);
   const arrived = useNewerVersion(draftId);
-  /** why the last upload was refused, when not for a newer version (named below); empty when a toast says it */
+  /** why the last upload was refused, when not for a newer version (named below) */
   const [refusedWith, setRefusedWith] = useState<string | null>(null);
   const choose = (chosen: File | null): void => {
     setFile(chosen);
@@ -78,13 +90,13 @@ export function UploadCard({
       form.append('file', chosen);
       form.append('message', message);
       form.append('headVersionId', String(expected.id));
-      setNotices([]);
+      setNotices(null);
       const version = await call(uploadDraftVersion, {
         params: { id: draftId },
         form,
         onStillWorking,
       });
-      setNotices(version.notices);
+      setNotices({ versionId: version.id, said: version.notices });
       toast('ok', 'New version added to the draft');
       setFile(null);
       expected.end();
@@ -94,13 +106,16 @@ export function UploadCard({
   // refused as out of date (a newer version, or the draft closed): the chosen file was edited from
   // a version that is no longer the newest, so it goes; the page loads again to show why
   const refused = (error: ApiError): boolean => {
+    // too large: said in the card, and the same file is not offered to send again
+    if (errorCode(error) === 'too_large') {
+      setRefusedWith(error.message);
+      return true;
+    }
     if (wayOut(ON_CONFLICT, error) === null) return false;
-    // said in the card, where focus lands, rather than in a toast that goes; but a draft closed
-    // meanwhile takes this card away when the page loads again, so its words outlive it as a toast
-    if (conflictReason(error) === 'draft_not_active') {
-      toast('error', error.message);
-      setRefusedWith('');
-    } else if (!arrived.learn(error)) setRefusedWith(error.message);
+    // said in the card, where focus lands, rather than in a toast that goes; a draft closed
+    // meanwhile takes the card away when the page loads again, and the draft page says so instead
+    if (conflictReason(error) === 'draft_not_active') onDraftClosed?.(error.message);
+    if (!arrived.learn(error)) setRefusedWith(error.message);
     setFile(null);
     expected.end();
     onDone();
@@ -113,7 +128,8 @@ export function UploadCard({
         <h3 className="grow">{T.addVersion}</h3>
       </div>
       <div className="card-b col" style={{ gap: 12 }}>
-        <Notices notices={notices} />
+        {/* once the page has this version as its newest, the page says them */}
+        <Notices notices={notices && notices.versionId !== headVersionId ? notices.said : []} />
         {refusedWith !== null ? (
           <div
             className="banner warn small"
@@ -122,7 +138,7 @@ export function UploadCard({
             tabIndex={-1}
             ref={takeLostFocus}
           >
-            {refusedWith ? `${refusedWith} ` : ''}Your file was not uploaded.
+            {refusedWith} Your file was not uploaded.
           </div>
         ) : null}
         {arrived.newer ? (
@@ -133,13 +149,25 @@ export function UploadCard({
             tabIndex={-1}
             ref={takeLostFocus}
           >
-            <span>
-              Version {arrived.newer.number} was added by{' '}
-              <Person id={arrived.newer.authorId} withAvatar={false} />{' '}
-              <Time iso={arrived.newer.createdAt} /> while you were editing, so your file was not
-              uploaded: it would have replaced their changes. Make your changes on version{' '}
-              {arrived.newer.number} and upload that.
-            </span>
+            {arrived.newer.authorId === userId ? (
+              // their own: perhaps this very file, sent before an answer was lost
+              <span>
+                You added version {arrived.newer.number} <Time iso={arrived.newer.createdAt} />, in
+                this window or another, so this file was not uploaded on top of it. If version{' '}
+                {arrived.newer.number} already holds these changes, there is nothing more to do;
+                otherwise make them on version {arrived.newer.number} and upload that.
+              </span>
+            ) : (
+              <span>
+                Version {arrived.newer.number} was added by{' '}
+                <KnownPeople users={arrived.people}>
+                  <Person id={arrived.newer.authorId} withAvatar={false} />
+                </KnownPeople>{' '}
+                <Time iso={arrived.newer.createdAt} /> while you were editing, so your file was not
+                uploaded: it would have replaced their changes. Make your changes on version{' '}
+                {arrived.newer.number} and upload that.
+              </span>
+            )}
             <a className="btn sm" href={downloadUrl(arrived.newer.id)}>
               <Download size={13} aria-hidden /> Download version {arrived.newer.number}
             </a>
@@ -192,7 +220,8 @@ export function UploadCard({
           <button
             type="button"
             className="btn primary"
-            disabled={!file || busy}
+            // a file refused for its size stays chosen, to see which, but is not sent again
+            disabled={!file || busy || refusedWith !== null}
             onClick={() => {
               if (file) void submit(file);
             }}

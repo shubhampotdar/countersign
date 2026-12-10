@@ -1,0 +1,47 @@
+/**
+ * What became of a write sent with an `Idempotency-Key` (common.ts), for a
+ * client whose answer was lost: ask here first, and send the write again only
+ * when the answer is `none` (docs/api.md, "Asking again").
+ */
+import { z } from 'zod';
+import { IDEMPOTENCY_KEY, IDEMPOTENCY_KEY_SHAPE } from './common';
+import { endpoint } from './endpoint';
+
+export const KeyParam = z.object({
+  /** the key as sent in the header, encoded for a path (`encodeURIComponent`) */
+  key: z
+    .string()
+    .regex(
+      IDEMPOTENCY_KEY_SHAPE,
+      `must be ${IDEMPOTENCY_KEY.min} to ${IDEMPOTENCY_KEY.max} characters, without spaces`,
+    ),
+});
+
+export const KeyOutcome = z.discriminatedUnion('state', [
+  /** the write was made: its answer, as asking again with the key would give it */
+  z.object({
+    state: z.literal('done'),
+    /** the HTTP status of the kept answer */
+    status: z.number().int(),
+    /** the kept answer's JSON: the route's own response */
+    body: z.unknown(),
+  }),
+  /** the first request with this key is still being worked on: ask again in a moment */
+  z.object({ state: z.literal('running') }),
+  /**
+   * nothing was written under this key: it was refused or failed, never sent,
+   * cut short by a restart, expired, or is not one of yours. Sending the
+   * write again is safe.
+   */
+  z.object({ state: z.literal('none') }),
+]);
+export type KeyOutcome = z.infer<typeof KeyOutcome>;
+
+export const getKeyOutcome = endpoint({
+  method: 'GET',
+  path: '/idempotency/:key',
+  summary: 'What became of a write sent with one of your Idempotency-Keys',
+  access: 'user',
+  params: KeyParam,
+  response: KeyOutcome,
+});

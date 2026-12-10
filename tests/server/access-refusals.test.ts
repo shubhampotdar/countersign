@@ -149,6 +149,48 @@ describe.each(ROLES)('as the %s', (role) => {
       }),
     );
     agrees(onRequest, 'contribute', await me.call('POST', `/change-requests/${crId}/close`));
+    // what an owner sets: the file's default reviewers, and the workspace's settings
+    agrees(
+      onRequest,
+      'manage',
+      await me.call('PUT', `/files/${fileId}/default-reviewers`, {
+        json: {
+          ...shown.defaultReviewers(services, fileId),
+          reviewers: services.db.defaultReviewers.of(fileId),
+        },
+      }),
+    );
+    agrees(
+      onRequest,
+      'administer',
+      await me.call('PATCH', `/workspaces/${workspaceId}/settings`, {
+        json: {
+          ...shown.settings(services, workspaceId),
+          requireChecks: services.wf.workspace(workspaceId).requireChecks,
+        },
+      }),
+    );
+
+    // reopening, while another request is open on the draft: refused by role first, then by that
+    const { wf, db } = services;
+    if (wf.cr(crId).status === 'open') wf.closeChangeRequest(crId, author);
+    const roleOfAuthor = db.members.roleOf(workspaceId, author);
+    db.members.put(workspaceId, author, roleOfAuthor === 'owner' ? 'owner' : 'editor');
+    await wf.openChangeRequest(draftId, 'another', '', [], author);
+    if (roleOfAuthor) db.members.put(workspaceId, author, roleOfAuthor);
+    const closed = (
+      (await me.call('GET', `/change-requests/${crId}`)).json as { access: WorkspaceAccess }
+    ).access;
+    const reopen = await me.call('POST', `/change-requests/${crId}/reopen`);
+    const why = JSON.stringify(reopen.json);
+    if (closed.actions.includes('contribute')) {
+      expect(reopen.status, why).toBe(409);
+      expect((reopen.json as { error: string }).error).toBe(closed.refusals.reopen);
+    } else {
+      expect(reopen.status, why).toBe(403);
+      expect((reopen.json as { error: string }).error).toBe(closed.refusals.contribute);
+      expect(closed.refusals.reopen).toBeUndefined();
+    }
   });
 });
 

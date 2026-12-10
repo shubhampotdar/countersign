@@ -50,7 +50,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "1 column inserted, 1 column deleted"
+        "summary": "1 column inserted, 1 column deleted",
+        "refusal": null
       },
       "workspace": {
         "id": 3,
@@ -107,7 +108,8 @@
           "items": 0,
           "changes": 34
         },
-        "summary": "185 cells changed on 4 sheets: 26 inputs, 8 formulas, 151 recalculated"
+        "summary": "185 cells changed on 4 sheets: 26 inputs, 8 formulas, 151 recalculated",
+        "refusal": null
       },
       "workspace": {
         "id": 3,
@@ -164,7 +166,8 @@
           "items": 0,
           "changes": 1
         },
-        "summary": "11 cells changed on 2 sheets: 11 recalculated; 1 row inserted, 1 sheet added"
+        "summary": "11 cells changed on 2 sheets: 11 recalculated; 1 row inserted, 1 sheet added",
+        "refusal": null
       },
       "workspace": {
         "id": 3,
@@ -221,7 +224,8 @@
           "items": 0,
           "changes": 26
         },
-        "summary": "184 cells changed on 4 sheets: 26 inputs, 158 recalculated"
+        "summary": "184 cells changed on 4 sheets: 26 inputs, 158 recalculated",
+        "refusal": null
       },
       "workspace": {
         "id": 3,
@@ -278,7 +282,8 @@
           "items": 0,
           "changes": 146
         },
-        "summary": "1307 cells changed on 9 sheets: 4 inputs, 122 formulas (1 replaced by typed numbers), 1166 recalculated, 15 formatting; 2 rows inserted, 1 row deleted, 1 column inserted, 1 column deleted, 1 sheet added, 1 sheet removed, 1 sheet renamed"
+        "summary": "1307 cells changed on 9 sheets: 4 inputs, 122 formulas (1 replaced by typed numbers), 1166 recalculated, 15 formatting; 2 rows inserted, 1 row deleted, 1 column inserted, 1 column deleted, 1 sheet added, 1 sheet removed, 1 sheet renamed",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -328,7 +333,8 @@
           "items": 0,
           "changes": 6
         },
-        "summary": "3 paragraphs changed, 2 added, 1 removed, 1 moved (+68 / −52 words)"
+        "summary": "3 paragraphs changed, 2 added, 1 removed, 1 moved (+68 / −52 words)",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -378,7 +384,8 @@
           "items": 0,
           "changes": 5
         },
-        "summary": "5 paragraphs changed (+13 / −11 words)"
+        "summary": "5 paragraphs changed (+13 / −11 words)",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -435,7 +442,8 @@
           "items": 0,
           "changes": 4
         },
-        "summary": "2082 cells changed on 9 sheets: 3 inputs, 1 formula, 2078 recalculated"
+        "summary": "2082 cells changed on 9 sheets: 3 inputs, 1 formula, 2078 recalculated",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -492,7 +500,8 @@
           "items": 0,
           "changes": 1
         },
-        "summary": "1 row inserted, 1 sheet added"
+        "summary": "1 row inserted, 1 sheet added",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -549,7 +558,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "1 column inserted, 1 column deleted"
+        "summary": "1 column inserted, 1 column deleted",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -606,7 +616,8 @@
           "items": 0,
           "changes": 24
         },
-        "summary": "24 cells changed on 4 sheets: 24 formatting"
+        "summary": "24 cells changed on 4 sheets: 24 formatting",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -663,7 +674,8 @@
           "items": 0,
           "changes": 13
         },
-        "summary": "865 cells changed on 6 sheets: 1 input, 12 formulas (all replaced by typed numbers), 852 recalculated"
+        "summary": "865 cells changed on 6 sheets: 1 input, 12 formulas (all replaced by typed numbers), 852 recalculated",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -720,7 +732,8 @@
           "items": 0,
           "changes": 1
         },
-        "summary": "13 cells changed on 2 sheets: 1 formula, 12 recalculated"
+        "summary": "13 cells changed on 2 sheets: 1 formula, 12 recalculated",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -777,7 +790,8 @@
           "items": 0,
           "changes": 122
         },
-        "summary": "1114 cells changed on 5 sheets: 120 formulas, 994 recalculated; 2 rows inserted"
+        "summary": "1114 cells changed on 5 sheets: 120 formulas, 994 recalculated; 2 rows inserted",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -834,7 +848,8 @@
           "items": 0,
           "changes": 126
         },
-        "summary": "1057 cells changed on 7 sheets: 2 inputs, 121 formulas, 934 recalculated; 3 rows inserted"
+        "summary": "1057 cells changed on 7 sheets: 2 inputs, 121 formulas, 934 recalculated; 3 rows inserted",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -891,7 +906,8 @@
           "items": 0,
           "changes": 1
         },
-        "summary": "1 cell changed on 1 sheet: 1 input; 1 sheet removed, 1 sheet renamed"
+        "summary": "1 cell changed on 1 sheet: 1 input; 1 sheet removed, 1 sheet renamed",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -948,7 +964,8 @@
           "items": 0,
           "changes": 9
         },
-        "summary": "1294 cells changed on 7 sheets: 4 inputs, 1290 recalculated; 3 rows inserted, 2 rows deleted"
+        "summary": "1294 cells changed on 7 sheets: 4 inputs, 1290 recalculated; 3 rows inserted, 2 rows deleted",
+        "refusal": null
       },
       "workspace": {
         "id": 2,
@@ -998,7 +1015,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "1 paragraph changed, 1 removed (+16 / −34 words)"
+        "summary": "1 paragraph changed, 1 removed (+16 / −34 words)",
+        "refusal": null
       },
       "workspace": {
         "id": 1,
@@ -1055,7 +1073,8 @@
           "items": 0,
           "changes": 1
         },
-        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted"
+        "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted",
+        "refusal": null
       },
       "workspace": {
         "id": 1,
@@ -1112,7 +1131,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated"
+        "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated",
+        "refusal": null
       },
       "workspace": {
         "id": 1,
@@ -1162,7 +1182,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "1 paragraph changed, 1 added (+80 / −0 words)"
+        "summary": "1 paragraph changed, 1 added (+80 / −0 words)",
+        "refusal": null
       },
       "workspace": {
         "id": 1,
@@ -1212,7 +1233,8 @@
           "items": 0,
           "changes": 3
         },
-        "summary": "3 paragraphs changed (+8 / −7 words)"
+        "summary": "3 paragraphs changed (+8 / −7 words)",
+        "refusal": null
       },
       "workspace": {
         "id": 1,
@@ -1269,7 +1291,8 @@
           "items": 0,
           "changes": 4
         },
-        "summary": "87 cells changed on 4 sheets: 4 inputs, 83 recalculated"
+        "summary": "87 cells changed on 4 sheets: 4 inputs, 83 recalculated",
+        "refusal": null
       },
       "workspace": {
         "id": 1,
@@ -1326,7 +1349,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "74 cells changed on 4 sheets: 1 input, 73 recalculated; 1 row inserted"
+        "summary": "74 cells changed on 4 sheets: 1 input, 73 recalculated; 1 row inserted",
+        "refusal": null
       },
       "workspace": {
         "id": 1,
@@ -1376,7 +1400,8 @@
           "items": 0,
           "changes": 3
         },
-        "summary": "3 paragraphs changed (+14 / −3 words)"
+        "summary": "3 paragraphs changed (+14 / −3 words)",
+        "refusal": null
       },
       "workspace": {
         "id": 1,
@@ -1433,7 +1458,8 @@
           "items": 0,
           "changes": 2
         },
-        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated"
+        "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated",
+        "refusal": null
       },
       "workspace": {
         "id": 1,

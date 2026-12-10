@@ -85,6 +85,15 @@ export interface RouteContext<E extends EndpointSpec> {
   signOut(): void;
   /** offer a JSON reply as a download under `name` */
   attachment(name: string): void;
+  /**
+   * For a write: how its answer, and its success on the audit log, are made
+   * from what it wrote. Done in the transaction that writes, when the workflow
+   * calls `settle` (request-context.ts), so they commit with the write, and
+   * so does the answer kept for an Idempotency-Key. Call before the write.
+   */
+  onCommit<T>(answer: (written: T) => unknown): void;
+  /** The answer made in the write's transaction (`onCommit`), to return. */
+  committed(): RawJson;
 }
 
 /**
@@ -102,8 +111,22 @@ type Result<E extends EndpointSpec> = E['response'] extends z.ZodType
   ? WithRaw<z.output<E['response']>>
   : FileReply;
 
+/**
+ * How a route that changes anything (any method but GET) makes its change one
+ * write, so a write without its audit entry cannot exist (docs/architecture.md):
+ * - `in-transaction`: the route layer runs the handler in one transaction that
+ *   takes the write lock; the handler must not wait on anything (the default);
+ * - `settles`: the handler waits on work first (the engine, a password hash), then
+ *   writes everything, its audit entry and its answer (`onCommit`) in one
+ *   transaction that calls `settle` (work/request-context.ts);
+ * - `nothing`: it works something out and stores nothing.
+ */
+export type Writes = 'in-transaction' | 'settles' | 'nothing';
+
 export interface Route {
   readonly endpoint: EndpointSpec;
+  /** for any method but GET: how its change is made one write */
+  readonly writes?: Writes;
   /** what the route needs, checked before the handler runs (D8) */
   readonly permission: Permission;
   /** declared as a method so a route of any endpoint fits in one list */
@@ -126,9 +149,17 @@ export function route<const E extends EndpointSpec>(
   endpoint: E,
   permission: Permission,
   handle: (context: RouteContext<E>) => Result<E> | Promise<Result<E>>,
-  options: { refused?: Route['refused'] } = {},
+  options: { refused?: Route['refused']; writes?: Writes } = {},
 ): Route {
-  return { endpoint, permission, handle, ...options };
+  const writes =
+    endpoint.method === 'GET'
+      ? undefined
+      : (options.writes ?? (endpoint.idempotent ? 'settles' : 'in-transaction'));
+  return { endpoint, permission, handle, ...options, writes };
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof (value as { then?: unknown } | null)?.then === 'function';
 }
 
 /** A route's response did not match its schema: a bug in the server, found by the tests. */
@@ -316,7 +347,17 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
       signIn: (userId) => gate.signIn(req, res, userId, auth),
       signOut: () => gate.signOut(req, res, auth),
       attachment: (name) => res.setHeader('Content-Disposition', attachmentHeader(name)),
+      onCommit: (answer) => {
+        toAnswer = answer as (written: unknown) => unknown;
+      },
+      committed: () => {
+        if (answered === undefined)
+          throw new Error(`${endpoint.method} ${endpoint.path} wrote nothing it could answer with`);
+        return new RawJson(answered);
+      },
     };
+    let toAnswer: ((written: unknown) => unknown) | undefined;
+    let answered: Buffer | undefined;
     for (const field of endpoint.files ?? [])
       if (!(field in context.files))
         throw new HttpError('invalid_request', 'Choose a file to upload.', {
@@ -332,16 +373,46 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
         context.files,
       );
       if (claimKey(db, res, { userId: actor(), key, hash, now: Date.now() })) {
-        if (endpoint.files?.length) await discardUploads(options.blobs, req);
+        if (endpoint.files?.length) await discardUploads(options.blobs, req).catch(() => undefined);
         return;
       }
     }
+    // in the transaction that writes: the answer, and with a key, the answer kept
+    const request = currentRequest();
+    if (request)
+      request.settle = (written) => {
+        if (!toAnswer) return;
+        const body = jsonBody(toAnswer(written));
+        // a reply the schema refuses is refused before the write commits, not after
+        if (options.checkResponses) checkResponse(endpoint, JSON.parse(body.toString('utf8')));
+        if (key !== undefined) db.idempotency.finish(actor(), key, 200, body.toString('utf8'));
+        answered = body;
+      };
     let result;
     try {
-      result = await r.handle(context);
+      if (r.writes === 'in-transaction')
+        // one transaction, with the answer checked before it commits
+        [result, answered] = db.immediate(() => {
+          const out = r.handle(context);
+          if (isThenable(out)) {
+            void Promise.resolve(out).catch(() => undefined);
+            throw new Error(
+              `${endpoint.method} ${endpoint.path} waits on work: declare it as settling its write`,
+            );
+          }
+          if (out instanceof FileReply) return [out, undefined] as const;
+          const body = jsonBody(out);
+          if (options.checkResponses) checkResponse(endpoint, JSON.parse(body.toString('utf8')));
+          return [out, body] as const;
+        });
+      else result = await r.handle(context);
+      if (r.writes === 'settles' && answered === undefined)
+        throw new Error(`${endpoint.method} ${endpoint.path} answered without settling its write`);
     } finally {
-      // what the handler did not adopt into the store goes before the answer does
-      if (endpoint.files?.length) await discardUploads(options.blobs, req);
+      // a claim the write did not settle is let go, whatever stopped it (a kept answer stays)
+      if (key !== undefined) db.idempotency.release(actor(), key);
+      // what the handler did not adopt into the store goes; a failure leaves it to housekeeping
+      if (endpoint.files?.length) await discardUploads(options.blobs, req).catch(() => undefined);
     }
     if (endpoint.response === 'file') {
       if (!(result instanceof FileReply))
@@ -349,6 +420,10 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
           `${endpoint.method} ${endpoint.path} did not answer with a file`,
         );
       sendFile(res, result);
+      return;
+    }
+    if (r.writes === 'in-transaction' && answered) {
+      res.type('application/json').send(answered);
       return;
     }
     const body = jsonBody(result);

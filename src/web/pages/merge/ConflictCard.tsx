@@ -1,5 +1,5 @@
 /** One conflict to decide: what each side holds, the choices, and typing the final value. */
-import type { ReactElement } from 'react';
+import { useId, type ReactElement } from 'react';
 import { Check, Grid3x3, Pilcrow } from 'lucide-react';
 import type { MergeConflict } from '../../../engine/browser';
 import { T } from '../../../shared/glossary';
@@ -26,12 +26,15 @@ function CustomValue({
   isCustom,
   text,
   onCustom,
+  describedBy,
 }: {
   conflict: MergeConflict;
   isPara: boolean;
   isCustom: boolean;
   text: string;
   onCustom: (text: string) => void;
+  /** the id of why the server would not take this decision */
+  describedBy?: string;
 }): ReactElement {
   const borderColor = isCustom ? 'var(--brand-2)' : undefined;
   const mainText = conflict.main?.text;
@@ -49,6 +52,8 @@ function CustomValue({
             if (!text && mainText) onCustom(mainText);
           }}
           onChange={(e) => onCustom(e.target.value)}
+          aria-describedby={describedBy}
+          aria-invalid={describedBy ? true : undefined}
           data-testid="custom-input"
         />
       ) : (
@@ -58,6 +63,8 @@ function CustomValue({
           value={text}
           placeholder="e.g. 6.15% or =B5*B11"
           onChange={(e) => onCustom(e.target.value)}
+          aria-describedby={describedBy}
+          aria-invalid={describedBy ? true : undefined}
           data-testid="custom-input"
         />
       )}
@@ -86,6 +93,7 @@ export function ConflictCard({
   onChoose: (choice: string) => void;
   onCustom: (text: string) => void;
 }): ReactElement {
+  const refusalId = useId();
   const isPara = conflict.kind.startsWith('paragraph');
   const isDangling = conflict.id.startsWith(DANGLING_REFERENCE_PREFIX);
   // pick a side by clicking it; other conflicts offer named options instead
@@ -149,7 +157,7 @@ export function ConflictCard({
       <div className="card-b col" style={{ gap: 12 }}>
         <div className="small">{conflict.description}</div>
         {refusal ? (
-          <div className="field-error" role="alert">
+          <div className="field-error" role="alert" id={refusalId}>
             {refusal}
           </div>
         ) : null}
@@ -189,6 +197,7 @@ export function ConflictCard({
             isCustom={isCustom}
             text={customText}
             onCustom={onCustom}
+            describedBy={refusal ? refusalId : undefined}
           />
         ) : null}
       </div>

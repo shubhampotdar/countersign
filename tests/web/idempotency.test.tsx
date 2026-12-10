@@ -3,8 +3,10 @@
  * A request that stores a version or merges has an outcome nobody knows once its answer is lost:
  * it may have gone through. So each attempt the person starts carries one `Idempotency-Key`, and
  * after a dropped connection, a time limit, or "the first is still running" (409 `in_progress`)
- * the app asks again with the same key and gets the first outcome, saying "Still saving" while it
- * does. Only when the server never says does the page load again to show what is there.
+ * the app asks the server what became of that key (GET /idempotency/:key) instead of sending the
+ * write again, saying "Still saving" while it does: a done write is taken as its own answer;
+ * nothing written is said plainly; and when the server cannot be asked either, the app says it
+ * cannot tell, and never that nothing was saved.
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -13,7 +15,12 @@ import { IDEMPOTENCY_KEY } from '../../src/shared/api/common';
 import { editDocumentDraft } from '../../src/shared/api/drafts';
 import { App } from '../../src/web/App';
 import { call } from '../../src/web/api/call';
-import { onMaybeChanged, WRITE_TIME_LIMIT_MS } from '../../src/web/api/client';
+import {
+  ApiError,
+  askOutcome,
+  onMaybeChanged,
+  WRITE_TIME_LIMIT_MS,
+} from '../../src/web/api/client';
 import { ASK_AGAIN_MOST_MS } from '../../src/web/api/useAskAgain';
 import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi, notYet, type FakeCall } from './fake-api';
@@ -23,8 +30,20 @@ import { INSTANCE, PRIYA } from './instances';
 
 const SAVE = `/drafts/${draft.draft.id}/doc-edits`;
 const BODY = { blocks: [{ index: 0, text: 'The rent is 120.' }], message: '', headVersionId: 9 };
+/** the key of the attempt the tests start; a page passes its own to keep it across a reload */
+const KEY = 'attempt-0001-of-the-test';
+const OUTCOME = `/idempotency/${KEY}`;
 const save = (onStillWorking?: () => void): Promise<unknown> =>
-  call(editDocumentDraft, { params: { id: draft.draft.id }, body: BODY, onStillWorking });
+  call(editDocumentDraft, {
+    params: { id: draft.draft.id },
+    body: BODY,
+    onStillWorking,
+    idempotencyKey: KEY,
+  });
+
+/** an attempt with a key of its own, as a page that keeps none sends it */
+const attempt = (): Promise<unknown> =>
+  call(editDocumentDraft, { params: { id: draft.draft.id }, body: BODY });
 
 const keyOf = (c: FakeCall): string | undefined => c.headers['idempotency-key'];
 const saves = (calls: FakeCall[]): FakeCall[] => calls.filter((c) => c.path === SAVE);
@@ -48,8 +67,8 @@ async function passTime(ms: number): Promise<void> {
 describe('a request that stores a version', () => {
   it('carries a key, a new one for each attempt the person starts; a read carries none', async () => {
     const api = fakeApi({ [SAVE]: draft.head, [`/drafts/${draft.draft.id}`]: draft });
-    await save();
-    await save();
+    await attempt();
+    await attempt();
     await call((await import('../../src/shared/api/drafts')).getDraft, {
       params: { id: draft.draft.id },
     });
@@ -60,36 +79,55 @@ describe('a request that stores a version', () => {
     expect(keyOf(api.calls[2])).toBeUndefined();
   });
 
-  it('asks again with the same key after the connection drops, and gets the first outcome', async () => {
+  it('after the connection drops, asks what became of the key and takes a done write as its answer', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let n = 0;
-    const api = fakeApi({ [SAVE]: () => (++n === 1 ? dropped() : draft.head) });
+    const api = fakeApi({
+      [SAVE]: dropped,
+      [OUTCOME]: { state: 'done', status: 200, body: draft.head },
+    });
     const still = vi.fn();
     const outcome = save(still);
     await passTime(ASK_AGAIN_MOST_MS);
     await expect(outcome).resolves.toEqual(draft.head);
-    const keys = saves(api.calls).map(keyOf);
-    expect(keys).toHaveLength(2);
-    expect(keys[1]).toBe(keys[0]);
+    // the write is not sent again: the server is asked what became of it
+    expect(saves(api.calls)).toHaveLength(1);
+    expect(keyOf(saves(api.calls)[0])).toBe(KEY);
     expect(still).toHaveBeenCalled();
   });
 
-  it('asks again while the first is still running (409 in_progress)', async () => {
+  it('while the first is still running, keeps asking (and saying “Still saving”) until it is done', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let n = 0;
-    const api = fakeApi({ [SAVE]: () => (++n <= 2 ? IN_PROGRESS() : draft.head) });
-    const outcome = save();
-    await passTime(3 * ASK_AGAIN_MOST_MS);
+    let asked = 0;
+    const api = fakeApi({
+      [SAVE]: IN_PROGRESS,
+      [OUTCOME]: () =>
+        ++asked <= 2 ? { state: 'running' } : { state: 'done', status: 200, body: draft.head },
+    });
+    const still = vi.fn();
+    const outcome = save(still);
+    await passTime(4 * ASK_AGAIN_MOST_MS);
     await expect(outcome).resolves.toEqual(draft.head);
-    expect(new Set(saves(api.calls).map(keyOf)).size).toBe(1);
-    expect(saves(api.calls)).toHaveLength(3);
+    expect(saves(api.calls)).toHaveLength(1);
+    expect(asked).toBe(3);
+    expect(still).toHaveBeenCalled();
   });
 
-  it('asks again with the same key after its time limit, without loading pages again meanwhile', async () => {
+  it('when nothing was written under the key: says so plainly, sends nothing again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let n = 0;
+    const api = fakeApi({ [SAVE]: dropped, [OUTCOME]: { state: 'none' } });
+    const outcome = save().catch((e: unknown) => e);
+    await passTime(ASK_AGAIN_MOST_MS);
+    const error = await outcome;
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).reason).toBe('not-made');
+    expect(saves(api.calls)).toHaveLength(1);
+  });
+
+  it('after its time limit, asks what became of it, without loading pages again meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const api = fakeApi({
-      [SAVE]: () => (++n === 1 ? new Promise(() => notYet) : draft.head),
+      [SAVE]: () => new Promise(() => notYet),
+      [OUTCOME]: { state: 'done', status: 201, body: draft.head },
     });
     const reloaded = vi.fn();
     const stop = onMaybeChanged(reloaded);
@@ -97,21 +135,32 @@ describe('a request that stores a version', () => {
     await passTime(WRITE_TIME_LIMIT_MS + ASK_AGAIN_MOST_MS);
     await expect(outcome).resolves.toEqual(draft.head);
     stop();
-    expect(new Set(saves(api.calls).map(keyOf)).size).toBe(1);
+    expect(saves(api.calls)).toHaveLength(1);
     expect(reloaded).not.toHaveBeenCalled();
   });
 
-  it('when the server never says: refuses with words saying so, and pages load again', async () => {
+  it('when the server cannot be asked either: says the app cannot tell, never that nothing was saved, and loads nothing again', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    fakeApi({ [SAVE]: dropped });
+    fakeApi({ [SAVE]: dropped, [OUTCOME]: dropped });
     const reloaded = vi.fn();
     const stop = onMaybeChanged(reloaded);
     const outcome = save().catch((e: unknown) => e);
     await passTime(20 * ASK_AGAIN_MOST_MS);
     const error = await outcome;
     stop();
-    expect(String(error)).toMatch(/may or may not have/);
-    expect(reloaded).toHaveBeenCalled();
+    expect((error as ApiError).reason).toBe('outcome-unknown');
+    expect(String(error)).toMatch(/cannot tell/);
+    expect(String(error)).not.toMatch(/not saved|nothing was/i);
+    expect(reloaded).not.toHaveBeenCalled();
+  });
+
+  it('asks the same question later, for a key kept across a reload', async () => {
+    fakeApi({ [OUTCOME]: { state: 'done', status: 201, body: draft.head } });
+    await expect(askOutcome(KEY)).resolves.toEqual({
+      state: 'done',
+      status: 201,
+      body: draft.head,
+    });
   });
 });
 

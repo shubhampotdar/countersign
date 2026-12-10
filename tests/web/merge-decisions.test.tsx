@@ -13,6 +13,7 @@ import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
+import engineSaid from './fixtures/engine-self-check-failed.json';
 import { INSTANCE, PRIYA } from './instances';
 
 const OWNER = {
@@ -35,15 +36,34 @@ const ROWS: MergeConflict = {
   ],
   allowCustom: false,
 };
+/** a cell both changed, where a value of one's own may be typed */
+const CELL: MergeConflict = {
+  id: 'cell|Sheet1|6|2',
+  kind: 'cell',
+  sheet: 'Sheet1',
+  location: 'B6',
+  description: 'Both changed this cell.',
+  base: { exists: true, text: '2024-01-01' },
+  main: { exists: true, text: '2024-02-01' },
+  branch: { exists: true, text: '2024-03-01' },
+  options: [
+    { key: 'main', label: 'Keep Main’s' },
+    { key: 'branch', label: 'Use the draft’s' },
+  ],
+  allowCustom: true,
+};
+/** the engine's words for a date it will not guess (engine/xlsx/merge-cells.ts) */
+const NOT_GUESSED =
+  'The value typed for Sheet1!B6: “3/4/2024” could be 2024-03-04 or 2024-04-03, and a date is not guessed: type it as 2024-03-04 or 2024-04-03.';
 const LOST = 'Merging keeps everything: no part of either file is lost.';
 
-function openMerge(answer: () => Response): void {
+function openMerge(answer: () => Response, conflict: MergeConflict = ROWS): void {
   const preview: MergePreview = {
     mainVersionId: 50,
     draftVersionId: 60,
     mainMoved: true,
     checkingMergedFile: false,
-    conflicts: [ROWS],
+    conflicts: [conflict],
     unresolved: 1,
     stats: {},
     impact: null,
@@ -87,6 +107,41 @@ describe('deciding conflicts on the merge page', () => {
     expect(refusal.textContent).toBe('Pick Main’s rows or the draft’s.');
     fireEvent.click(within(card).getByTestId('option-main'));
     expect(within(card).queryByRole('alert')).toBeNull();
+  });
+
+  it('a value of one’s own the engine will not read: its words on that conflict, the typing kept, the merge held until it changes', async () => {
+    openMerge(failing(400, NOT_GUESSED, { code: 'invalid_request' }), CELL);
+    const box = (await screen.findByTestId('custom-input')) as HTMLInputElement;
+    fireEvent.change(box, { target: { value: '3/4/2024' } });
+    fireEvent.click(await screen.findByTestId('complete-merge'));
+    const card = screen.getByTestId('conflict');
+    const refusal = await within(card).findByRole('alert');
+    expect(refusal.textContent).toBe(NOT_GUESSED);
+    expect(box.value).toBe('3/4/2024');
+    expect(box.getAttribute('aria-describedby')).toBe(refusal.id);
+    expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: '2024-03-04' } });
+    expect(within(card).queryByRole('alert')).toBeNull();
+    expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a merge refused by the engine’s self-check, in the server’s words: kept beside the button, which is held', async () => {
+    // as the server words it (server/workflow/refusals.ts, selfCheckRefusal)
+    const words = `The merged file fails its self-check: ${engineSaid.residue[0]}. Main is not changed. ${engineSaid.wayThrough}`;
+    openMerge(
+      failing(409, words, {
+        code: 'conflict',
+        reason: 'self_check_failed',
+        residue: engineSaid.residue,
+      }),
+      { ...ROWS, allowCustom: false },
+    );
+    fireEvent.click(await screen.findByTestId('option-branch'));
+    fireEvent.click(await screen.findByTestId('complete-merge'));
+    const here = await screen.findByTestId('merge-refused-here');
+    expect(here.textContent).toContain(engineSaid.residue[0]);
+    expect(here.textContent).toContain(engineSaid.wayThrough);
+    expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('repeats the merge notices beside the merge button', async () => {

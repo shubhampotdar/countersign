@@ -189,3 +189,93 @@ describe('merging a request closed elsewhere', () => {
     await waitFor(() => expect(screen.queryByTestId('complete-merge')).toBeNull());
   });
 });
+
+describe('merging after the draft moved (should 4)', () => {
+  it('says the draft moved, not Main, and the banner goes once the person has decided again', async () => {
+    const DRAFT_MOVED = 'A newer version of the draft was saved while you were deciding.';
+    const CHANGED = { ...RATE, branch: { exists: true, text: '6.30%' } };
+    const NEWER_DRAFT = { mainVersionId: 50, draftVersionId: 61 };
+    let moved = false;
+    open({
+      '/change-requests/5/merge-preview': () =>
+        moved ? previewOf([CHANGED], NEWER_DRAFT) : previewOf([RATE]),
+      '/change-requests/5/merge': () => {
+        moved = true;
+        return failing(409, DRAFT_MOVED, { code: 'conflict', reason: 'head_moved' })();
+      },
+    });
+    fireEvent.click(await screen.findByTestId('option-branch'));
+    await waitFor(() => expect(merge().disabled).toBe(false));
+    fireEvent.click(merge());
+    const again = await screen.findByTestId('decide-again');
+    expect(again.textContent).toContain('the draft got a newer version');
+    expect(again.textContent).not.toContain('moved on');
+    expect(screen.getByTestId('main-moved').textContent).toContain(DRAFT_MOVED);
+    fireEvent.click(screen.getByTestId('option-branch'));
+    await waitFor(() => expect(screen.queryByTestId('main-moved')).toBeNull());
+    expect(screen.queryByTestId('decide-again')).toBeNull();
+  });
+});
+
+describe('a merge refused by its self-check (should 5)', () => {
+  const FAILED =
+    'The merged file did not pass its self-check: Rent!B1 holds 1000 but should hold 1100, and 2 more. Merge in two steps.';
+
+  it('stays beside the button after the toast would have gone, and holds the merge until something changes', async () => {
+    open({
+      '/change-requests/5/merge-preview': previewOf([RATE]),
+      '/change-requests/5/merge': failing(409, FAILED, {
+        code: 'conflict',
+        reason: 'self_check_failed',
+      }),
+    });
+    fireEvent.click(await screen.findByTestId('option-branch'));
+    await waitFor(() => expect(merge().disabled).toBe(false));
+    fireEvent.click(merge());
+    const said = await screen.findByTestId('merge-refused-here');
+    expect(said.textContent).toContain(FAILED);
+    expect(said.closest('.toasts')).toBeNull();
+    await waitFor(() => expect(merge().disabled).toBe(true));
+    // the same decisions would be refused the same way; another decision may not be
+    fireEvent.click(screen.getByTestId('option-main'));
+    await waitFor(() => expect(screen.queryByTestId('merge-refused-here')).toBeNull());
+    await waitFor(() => expect(merge().disabled).toBe(false));
+  });
+});
+
+describe('a merge from the request page refused by its self-check (should 5)', () => {
+  it('stays in the merge box, beside the button, which is held while nothing has changed', async () => {
+    const FAILED =
+      'The merged file did not pass its self-check: Rent!B1 holds 1000. Merge in two steps.';
+    const ready = {
+      ...crFixture,
+      access: OWNER,
+      blockers: [],
+      merge: { ...crFixture.merge, conflicts: 0 },
+    };
+    fakeApi({
+      '/instance': INSTANCE,
+      '/me': PRIYA,
+      '/bootstrap': bootstrap,
+      '/change-requests/5': ready,
+      '/change-requests/5/merge': failing(409, FAILED, {
+        code: 'conflict',
+        reason: 'self_check_failed',
+      }),
+    });
+    render(
+      <MemoryRouter initialEntries={['/cr/5']}>
+        <App />
+      </MemoryRouter>,
+    );
+    const button = (await screen.findByTestId('merge-button')) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    const said = await screen.findByTestId('merge-refused-here');
+    expect(said.textContent).toContain(FAILED);
+    expect(said.closest('[data-testid="merge-box"]')).not.toBeNull();
+    await waitFor(() =>
+      expect((screen.getByTestId('merge-button') as HTMLButtonElement).disabled).toBe(true),
+    );
+  });
+});

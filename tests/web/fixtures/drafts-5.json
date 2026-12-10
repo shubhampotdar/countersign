@@ -129,6 +129,7 @@
     "items": 0,
     "changes": 3
   },
+  "changesRefusal": null,
   "mainMoved": true,
   "mainVersion": {
     "id": 16,

@@ -234,6 +234,50 @@ download.
 method and path, and [`index.ts`](../src/server/api/index.ts) gathers every group in one table, which
 a test walks to prove each route is called.
 
+**The commit is the outcome.** A write that has committed has happened, and its answer is
+decided there:
+
+- Every route that changes anything (any method but GET) makes its change one write, and says how
+  (`writes` in [`route.ts`](../src/server/api/route.ts)). Most run in a transaction the route
+  layer opens around the handler, which takes the write lock and must not wait on anything; an
+  inner `immediate` joins it. A route that waits on work first (the engine, a password hash)
+  settles its write instead, as below. Two routes store nothing: comparing two files, and a merge
+  preview.
+- What the answer and the record need is worked out before the commit and written in the same
+  transaction as the write. The workflow's last write calls `settle` with what it wrote
+  ([`request-context.ts`](../src/server/work/request-context.ts)), and the route's `onCommit` turns
+  that into the answer, its success on the audit log and, under an `Idempotency-Key`, the answer
+  kept for a retry. So there is never a write without its audit entry or its kept answer, and never
+  a kept answer without its write.
+- Nothing after the commit can change the answer. What follows (the checks of a new version, key
+  outputs moved to a merged version, an upload's staging file let go) runs through `afterCommit`:
+  outside the request, so it is not cancelled with it, and logged rather than thrown when it fails.
+  Checks that could not run are recorded as not run, which holds a merge until they are run again;
+  key outputs not moved are found from the version they are anchored on, and the next merge moves
+  them.
+- From the first write step (`stillAllowed`, in the writing transaction) a client that goes away
+  no longer aborts the request.
+- A retry that finds its key's answer kept gets that answer. A claim on a key is let go in a
+  `finally` on every other path; one left by a process that stopped (it names its process start)
+  is let go when met, and at start-up.
+
+[`after-commit.test.ts`](../tests/server/after-commit.test.ts) breaks each step after the commit,
+for every route that keeps its answer, and checks all four.
+[`one-write.test.ts`](../tests/server/one-write.test.ts) takes every route from the router: each one
+that changes anything must say how it makes its change one write, and the suites that reach every
+route are run again with the audit log failing inside each change, which must then answer 500 and
+leave nothing written.
+
+**A read never fails because an act would be refused.** Engine work a read meets (a merge over its
+budget, a file over a limit lowered since, a worker that stopped, a task out of time) is caught in
+[`read-refusals.ts`](../src/server/workflow/read-refusals.ts) and said where that work would show,
+as a `Refusal` (`too_large`, `unreadable`, or `not_checked` to ask again). The page then offers no
+merge, and shows the draft's own changes. Only the server's refusals are caught; what is the
+asker's (a request they may not see) is refused as ever. The acts, the merge preview and the merge,
+answer the refusal itself. [`read-refusals.test.ts`](../tests/server/read-refusals.test.ts) takes
+every GET route from the router and puts a request in each of those states: every read that
+touches it must answer 200 and say so, and a route that does not touch it is named there with why.
+
 **One error shape.** Every failure under `/api` is JSON: `{ "error", "code", "requestId" }`, plus
 `fields` (what was wrong with each part of the request), `blockers` (what stopped a merge) or
 `conflicts` (decisions still missing) where they apply. `code` is one of a short list

@@ -10,6 +10,10 @@ import { OK, type Route, route } from './route';
 import { eventView, withUsers, versionView } from './views';
 import { EMBEDDED_PAGE_SIZE, FIRST_DESCENDING, keyFrom, mapPage, pageOf } from './pages';
 import { accessTo, fileAt, inWorkspace, keyOutputAt } from './access';
+import type { VersionRow } from '../db/tables/versions';
+import type { DraftRow } from '../db/tables/drafts';
+import { attempt, type Attempted, OUTPUTS_NOT_CHECKED } from '../workflow/read-refusals';
+import type { KeyOutputRow } from '../db/tables/key-outputs';
 
 /** Events shown in a file's activity feed. */
 const ACTIVITY_LIMIT = 40;
@@ -73,6 +77,13 @@ export function fileRoutes(wf: Workflow): Route[] {
       const file = wf.file(params.id);
       const versions = await versionsOf(file.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
       const drafts = await draftsOf(file.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
+      // what the engine cannot read is said, never failing the page (read-refusals.ts)
+      const values: Attempted<Awaited<ReturnType<typeof wf.outputValues>>> =
+        file.kind === 'xlsx'
+          ? await attempt(wf.log, 'Reading the key outputs', OUTPUTS_NOT_CHECKED, () =>
+              wf.outputValues(file.id, file.mainVersionId),
+            )
+          : { ok: true, value: [] };
       return withUsers(wf, file.workspaceId, {
         access: accessTo(who(), found[0]),
         file,
@@ -83,7 +94,8 @@ export function fileRoutes(wf: Workflow): Route[] {
         drafts: drafts.items,
         draftsNextCursor: drafts.nextCursor,
         activity: db.events.latestForFile(file.id, ACTIVITY_LIMIT).map(eventView),
-        keyOutputs: file.kind === 'xlsx' ? await wf.outputValues(file.id, file.mainVersionId) : [],
+        keyOutputs: values.ok ? values.value : [],
+        keyOutputsRefusal: values.ok ? null : values.refusal,
         defaultReviewers: db.defaultReviewers.of(file.id),
         totals: {
           versions: db.versions.countOnMain(file.id),
@@ -108,8 +120,15 @@ export function fileRoutes(wf: Workflow): Route[] {
       return wf.blame(file.id, anchor);
     }),
 
-    route(api.addKeyOutput, inWorkspace('manage', fileAt()), ({ params, body, actor }) =>
-      wf.addKeyOutput(params.id, body, actor()),
+    route(
+      api.addKeyOutput,
+      inWorkspace('manage', fileAt()),
+      async ({ params, body, actor, onCommit, committed }) => {
+        onCommit((added: KeyOutputRow) => added);
+        await wf.addKeyOutput(params.id, body, actor());
+        return committed();
+      },
+      { writes: 'settles' },
     ),
 
     route(api.removeKeyOutput, inWorkspace('manage', keyOutputAt()), ({ params, actor }) => {
@@ -120,14 +139,23 @@ export function fileRoutes(wf: Workflow): Route[] {
     route(
       api.placeCopy,
       inWorkspace('contribute', fileAt()),
-      ({ params, files: { file }, actor }) => wf.placeCopy(params.id, file, file.name, actor()),
+      async ({ params, files: { file }, actor, onCommit, committed }) => {
+        onCommit((placed: unknown) => placed);
+        await wf.placeCopy(params.id, file, file.name, actor());
+        return committed();
+      },
+      { writes: 'settles' },
     ),
 
     route(
       api.draftFromCopy,
       inWorkspace('contribute', fileAt()),
-      async ({ params, body, actor }) => {
-        const out = await wf.draftFromCopy(
+      async ({ params, body, actor, onCommit, committed }) => {
+        onCommit((out: { draft: DraftRow; version: VersionRow }) => ({
+          draft: out.draft,
+          version: versionView(out.version),
+        }));
+        await wf.draftFromCopy(
           params.id,
           body.token,
           body.versionId,
@@ -136,7 +164,7 @@ export function fileRoutes(wf: Workflow): Route[] {
           body.originalName,
           actor(),
         );
-        return { draft: out.draft, version: versionView(out.version) };
+        return committed();
       },
     ),
 

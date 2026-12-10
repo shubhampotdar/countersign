@@ -30,6 +30,7 @@ import { fileRoutes } from './files';
 import { identityRoutes } from './identity';
 import { instanceRoutes } from './instance';
 import { invitationRoutes } from './invitations';
+import { keyRoutes } from './keys';
 import { memberRoutes } from './members';
 import { mountRoutes, ResponseMismatch, type Route } from './route';
 import { sessionRoutes } from './sessions';
@@ -78,6 +79,7 @@ export function apiRoutes(
     ...changeRequestRoutes(wf, log),
     ...notificationRoutes(wf, identity),
     ...checkRoutes(wf),
+    ...keyRoutes(wf),
     // the demo has no webhooks: nothing it does should reach another system
     ...(identity.settings.demo
       ? demoRoutes(wf, identity, options.examplesDir)

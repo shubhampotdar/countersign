@@ -5,7 +5,7 @@
  */
 import { lineage, marksFor } from './lineage';
 import { recalcOnOpenNotices } from './recalc-on-open';
-import { stillAllowed } from '../work/request-context';
+import { settle, stillAllowed } from '../work/request-context';
 import { Readable } from 'node:stream';
 import type { FileKind } from '../../engine';
 import type { WorkspaceRole } from '../../shared/api/members';
@@ -271,7 +271,9 @@ export async function addFile(
       { workspace: workspaceId, file: fileId },
       { name, versionId },
     );
-    return records.file(fileId);
+    const added = { ...records.file(fileId), notices };
+    settle(added);
+    return added;
   });
-  return { ...file, notices };
+  return file;
 }

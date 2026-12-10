@@ -22,7 +22,7 @@ import { HttpError } from '../errors';
 import { seal } from '../secret-box';
 import { timestamp } from '../db/time';
 import type { WebhookControl } from '../background';
-import { stillAllowed } from '../work/request-context';
+import { settle, stillAllowed } from '../work/request-context';
 import { resolveTarget, TargetRefused } from './address';
 import { payloadOf } from './dispatch';
 
@@ -98,17 +98,18 @@ export async function createWebhook(
   actor: string,
 ): Promise<WebhookWithSecret> {
   await checkTarget(body.url, control);
-  const secret = freshSecret(db);
-  const id = db.immediate(() => {
+  return db.immediate(() => {
     // the person may have lost the right to do this while the name was looked up
     stillAllowed();
+    // in the write: sealing it may make the instance's key, which goes with the webhook
+    const secret = freshSecret(db);
     if (db.webhooks.count(workspaceId) >= MAX_WEBHOOKS)
       throw new HttpError(
         'conflict',
         `A workspace can have at most ${MAX_WEBHOOKS} webhooks. Delete one first.`,
         { reason: 'other' },
       );
-    return db.webhooks.insert({
+    const id = db.webhooks.insert({
       workspaceId,
       url: body.url,
       description: body.description,
@@ -117,8 +118,11 @@ export async function createWebhook(
       secret: secret.sealed,
       createdBy: actor,
     });
+    const made = { webhook: webhookView(db, mustGet(db, id)), secret: secret.plain };
+    // its place on the audit log goes with it (the route's onCommit)
+    settle(made);
+    return made;
   });
-  return { webhook: webhookView(db, mustGet(db, id)), secret: secret.plain };
 }
 
 function mustGet(db: Db, id: number): WebhookRow {
@@ -156,6 +160,7 @@ export async function updateWebhook(
     // changes nothing changes nothing, and a hold-back runs out when it would have)
     if ((body.active === true && !row.active) || (body.url !== undefined && body.url !== row.url))
       db.webhooks.clearFailures(id);
+    settle(webhookView(db, mustGet(db, id)));
   });
   return webhookView(db, mustGet(db, id));
 }
@@ -165,13 +170,13 @@ const CHANGED_SINCE_SHOWN =
 
 /** `revision`: as the person was shown it; a secret replaced since is not replaced again. */
 export function replaceSecret(db: Db, id: number, revision?: number): WebhookWithSecret {
-  const secret = freshSecret(db);
-  db.tx(() => {
+  return db.tx(() => {
     mustGet(db, id);
+    const secret = freshSecret(db);
     if (!db.webhooks.setSecret(id, secret.sealed, revision))
       throw new HttpError('conflict', CHANGED_SINCE_SHOWN, { reason: 'changed_since_shown' });
+    return { webhook: webhookView(db, mustGet(db, id)), secret: secret.plain };
   });
-  return { webhook: webhookView(db, mustGet(db, id)), secret: secret.plain };
 }
 
 /**

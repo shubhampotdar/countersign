@@ -2810,7 +2810,8 @@
     "dataValidations": [],
     "conditionalFormats": [],
     "sheetOrder": [],
-    "sheetVisibility": []
+    "sheetVisibility": [],
+    "refusal": null
   },
   "before": {
     "sheets": [

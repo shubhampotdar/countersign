@@ -201,7 +201,7 @@ async function runUser(argv: string[], io: Output): Promise<number> {
       const name = argument(PersonName, 'name', args[1]);
       return withIdentity(io, async (identity, config) => {
         const role = parsed.values.admin ? 'admin' : 'member';
-        const { link } = await createUser(
+        const { link } = createUser(
           identity,
           COMMAND_LINE,
           { name, email, role },

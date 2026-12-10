@@ -35,8 +35,8 @@ export function adminRoutes(core: IdentityCore): Route[] {
   return [
     route(api.listUsers, ADMIN, (ctx) => pageOf(listUsers(core), ctx.query)),
 
-    route(api.createUser, ADMIN, async (ctx) => {
-      const { id, link } = await createUser(core, doer(ctx), ctx.body, ctx.origin);
+    route(api.createUser, ADMIN, (ctx) => {
+      const { id, link } = createUser(core, doer(ctx), ctx.body, ctx.origin);
       return { user: adminUserOf(core, id), link };
     }),
 

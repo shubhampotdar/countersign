@@ -416,6 +416,9 @@ describe('every route of identity', () => {
     });
     expect(me).toMatchObject({ email: 'ada@example.com', role: 'admin', initials: 'AA' });
     expect(await okAs(admin, 'GET', '/me')).toEqual(me);
+    expect(await okAs(admin, 'GET', '/idempotency/a-key-never-sent-here')).toEqual({
+      state: 'none',
+    });
     await okAs(admin, 'PATCH', '/me', { title: 'Operations' });
     await okAs(admin, 'POST', '/me/password', {
       currentPassword: 'first password',

@@ -45,6 +45,8 @@ export class Connection {
   private readonly db: DatabaseSync;
   private readonly statements = new Map<string, StatementSync>();
   private depth = 0;
+  /** the open transaction took the write lock when it began */
+  private holdsWriteLock = false;
 
   /** `file` is a path, or `:memory:` for a database that lives only as long as this object. */
   constructor(file: string) {
@@ -123,15 +125,19 @@ export class Connection {
   /**
    * Run `fn` in a transaction that takes the write lock at once, so another
    * process waits for it to finish instead of reading what it is about to change.
+   * Inside one that took it too (a route's, api/route.ts), it joins that one;
+   * inside one that did not, what it read first could already be stale.
    */
   immediate<T>(fn: () => T): T {
-    if (this.depth > 0) throw new Error('An immediate transaction cannot run inside another.');
+    if (this.depth > 0 && !this.holdsWriteLock)
+      throw new Error('An immediate transaction cannot run inside a deferred one.');
     return this.transaction('BEGIN IMMEDIATE', fn);
   }
 
   private transaction<T>(begin: string, fn: () => T): T {
     if (this.depth > 0) return fn();
     this.db.exec(begin);
+    this.holdsWriteLock = begin === 'BEGIN IMMEDIATE';
     this.depth++;
     try {
       const out = fn();
@@ -142,6 +148,7 @@ export class Connection {
       throw e;
     } finally {
       this.depth--;
+      this.holdsWriteLock = false;
     }
   }
 

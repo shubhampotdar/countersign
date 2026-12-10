@@ -16,7 +16,7 @@ import { call } from '../../../api/call';
 import { wayOut, type ConflictPlan } from '../../../api/conflicts';
 import { useAction } from '../../../api/hooks';
 import { takeLostFocus } from '../../../components/focus-landing';
-import { useToast } from '../../../toast';
+import { useRefusedHere } from '../../../components/useRefusedHere';
 import { MergedBox } from './MergedBox';
 import { OpenMergeBox } from './OpenMergeBox';
 
@@ -76,9 +76,11 @@ function ClosedBox({
   reload: () => void;
 }): ReactElement {
   const { busy, run } = useAction();
-  const toast = useToast();
-  const reopen = (): Promise<boolean> =>
-    run(
+  // the refusal stays beside Reopen, which is held while pressing it would be refused again
+  const refusedHere = useRefusedHere(String(canReopen), 'reopen-refused-here');
+  const reopen = (): Promise<boolean> => {
+    refusedHere.clear();
+    return run(
       async () => {
         await call(reopenChangeRequest, { params: { id: crId } });
         reload();
@@ -87,11 +89,12 @@ function ClosedBox({
         // another request open on the draft, the draft merged or closed, or anything else: the
         // server's words, and the page as it is now
         if (wayOut(ON_REOPEN_CONFLICT, error) === null) return false;
-        toast('error', error.message);
+        refusedHere.say(error);
         reload();
         return true;
       },
     );
+  };
   return (
     <div className="merge-box">
       <div className="mb-row">
@@ -102,11 +105,17 @@ function ClosedBox({
           <b>Closed without merging</b>
         </div>
         {canReopen && !refused ? (
-          <button type="button" className="btn sm" disabled={busy} onClick={() => void reopen()}>
+          <button
+            type="button"
+            className="btn sm"
+            disabled={busy || refusedHere.holds}
+            onClick={() => void reopen()}
+          >
             <RotateCcw size={13} /> Reopen
           </button>
         ) : null}
       </div>
+      {refused ? null : refusedHere.banner}
       {canReopen && refused ? (
         // where focus lands when a refused Reopen took its button away
         <div

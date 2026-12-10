@@ -20,6 +20,7 @@ export const DRAFT_PAGE = drafts.DraftPageData.parse({
   cr: CR_5.cr,
   summary: CR_5.summary,
   counts: null,
+  changesRefusal: null,
   impact: CR_5.impact,
   mainMoved: false,
   mainVersion: CR_5.main,

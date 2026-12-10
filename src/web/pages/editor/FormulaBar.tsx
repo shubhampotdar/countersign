@@ -11,6 +11,7 @@ export function FormulaBar({
   onCommit,
   onRevert,
   onShiftRows,
+  describedBy,
 }: {
   selected: Selection | null;
   /** the cell being typed into: a new one takes the focus to the input */
@@ -22,6 +23,8 @@ export function FormulaBar({
   /** put back what the cell held before typing */
   onRevert: () => void;
   onShiftRows: (at: number, delta: 1 | -1) => void;
+  /** the id of what the server said about this cell's input, when it refused it */
+  describedBy?: string;
 }): ReactElement {
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -36,6 +39,8 @@ export function FormulaBar({
         disabled={!selected}
         value={text}
         aria-label="Cell value or formula"
+        aria-describedby={describedBy}
+        aria-invalid={describedBy ? true : undefined}
         onChange={(e) => onText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {

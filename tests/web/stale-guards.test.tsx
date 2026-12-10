@@ -95,7 +95,13 @@ function Editing(): React.ReactElement {
       <button type="button" onClick={save}>
         Save
       </button>
-      <DraftMoved draftId={DRAFT_PAGE.draft.id} head={head} />
+      <DraftMoved
+        draftId={DRAFT_PAGE.draft.id}
+        head={head}
+        me="priya"
+        outcome={{ state: 'none' }}
+        onCheckAgain={() => undefined}
+      />
     </>
   );
 }
@@ -184,7 +190,11 @@ describe('refused as out of date (409)', () => {
     });
     render(
       <ToastProvider>
-        <Editing />
+        <SessionProvider userId="priya" account={null}>
+          <KnownPeople users={bootstrap.users}>
+            <Editing />
+          </KnownPeople>
+        </SessionProvider>
       </ToastProvider>,
     );
     fireEvent.click(screen.getByText('Save'));
