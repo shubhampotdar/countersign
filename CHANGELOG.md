@@ -49,6 +49,11 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A Word table with the same rows and columns on all three sides is merged cell by cell. Styles are merged style by style and lists list by list.
 - A date typed into a cell with no date format gets one.
 - The time and memory bar fails a case within 10% of the memory cap, so a thin margin fails instead of passing by luck.
+- `GET /api/idempotency/{key}` says what became of a request sent with that key: done, with its answer; still running; or not made. After a lost answer the web app asks this instead of sending the request again.
+- A merge is sized before any work. Past 300,000 cells in the largest of its three workbooks (a formula counts twice, every 200 characters of text as one cell) it is refused with what to do instead, where before it could run out of memory. The request and its comparison can still be read. The size is a limit like the others (`COUNTERSIGN_LIMIT_MERGE_CELLS`).
+- A time (`9:30`, `9:30 pm`) and a date with a time (`2024-03-04 09:30`) typed into a cell are stored as Excel stores them, and the cell gets a time format if it has none.
+- A table of formulas against every operation that can change a value, by edit and by merge from the draft, from Main and from both: the value written equals one the test computes for itself, or the cell is marked "not recalculated" along with everything that reads it.
+- A change request page says who was asked to review, apart from who reviewed.
 - Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -99,6 +104,18 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - The default limits are lower, so that the largest accepted file stays clear of a worker's memory: 80 MB unpacked (was 128) and 24,000,000 characters of text (was 32,000,000). Both can be raised in the [configuration](docs/configuration.md).
 - The audit entry for a refused merge carries the reason and the kinds of blocker as codes, and never words or figures from the file.
 - Unsaved edits, a review note, a comment and a request's title and description are kept through a refusal, a timeout and a reload. A comment stays with the cell it was typed about.
+- What a formula reads is answered in one place, for every part of the engine. The answer is the whole set of cells or "cannot tell", and a formula whose reads cannot be told is treated as reading everything, as `INDIRECT` is. Names in any script are followed.
+- Typed input is read one way or not at all. A number or a date in a form that reads two ways (`1,50`, `1/2`, `3/4/24`, `5 Jan`) is refused with the forms to type; a leading apostrophe keeps anything as text; text is kept exactly as typed, spaces included. The web app shows the refusal beside the cell and keeps what was typed.
+- A change, its audit entry and, for a request with an `Idempotency-Key`, its stored answer are one write. Work that follows a write (checks, moving key outputs) can no longer change the answer, and a client that goes away does not stop a write that has started.
+- Everything the web app keeps in the browser (unsaved edits, typed text, a save not yet answered) belongs to the person who typed it and is cleared when they sign out.
+- A refusal of a page's main action (merge, save, upload, close, reopen, review, comment) stays beside the action and holds it until something changes. It is no longer a message that disappears.
+- A Word merge where both sides add a list renumbers the draft's list. A style or a list that the other side still uses is kept when one side deletes it.
+- A table that either side grew or moved is carried through a merge, row and column by row and column.
+- Text that looks like a date inside a formula (`="3/4/2024"+1`) is not guessed: the formula is marked.
+- `SUMPRODUCT` and array arithmetic are computed where they were marked before.
+- A refusal for size says what to do about it.
+- The notice that a file asks to be recalculated when opened is shown on the draft and on a request's changes, not only on the version.
+- A copy placed on a draft, and the message typed for it, are kept through a reload for as long as the server holds the copy.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -161,6 +178,26 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - `countersign merge --out` wrote over a read-only file and changed the mode of the file it replaced.
 - A viewer was told that only a draft's owners can change it. The reason given is now the viewer's role.
 - A webhook delivery cut off by turning the webhook off was logged as not sent when the receiver had it.
+- A merge that was written while its answer was lost was reported as refused, left no `merged` entry in the audit log and could be sent again.
+- A request key claimed by a server that then stopped stayed locked for 24 hours. It is released when the server starts.
+- After a lost answer to a save, the editor said someone else had saved and could save the same edits twice.
+- Text typed by one person could be shown to the next person to sign in on the same browser.
+- Saving a workspace's rules could undo a change another owner had made in the meantime. The form now applies your changes item by item on top of theirs and shows what changed underneath.
+- A formula the engine could not read was never marked "not recalculated", whatever changed.
+- A formula using a name with letters outside ASCII was not followed to what the name reads.
+- An edit to a row dropped the workbook's 1904 date system and "precision as displayed" from the calculation, and a merge that rebuilt the workbook wrote the file without "precision as displayed".
+- Hiding a row did not mark a `SUBTOTAL` written over a table column, nor the cells that read it.
+- A Word merge could leave a paragraph pointing at a style or a list that no longer existed. A style one side removed while its own document still uses it stays defined, and the merge says so.
+- Typing below the data on Main while the draft inserted a row raised a conflict nobody had caused, and a last column emptied by a row deletion was read as deleted.
+- Deleting a row on one sheet made rows on a sheet that reads it look deleted and inserted.
+- `VLOOKUP(…, FALSE)` and every other formula with a bare `TRUE` or `FALSE` was always marked "not recalculated".
+- `countersign` crashed on a typed value it refuses. It now says why and exits with 2.
+- A webhook saved with nothing changed still counted as changed, so another owner's edit was refused.
+- A password reset link was used up before the new password was stored, so a failure wasted it.
+- After signing out, signing in as someone else went to the page the first person had been on.
+- When a save was refused because someone had saved in the meantime, one message said to make the change again while another offered to put the edits on the newer version, and Save stayed enabled.
+- In the document editor, pressing Enter on a paragraph left the keyboard on the paragraph, so typing went nowhere.
+- A returned copy carrying another file's stamp was told it had no stamp.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.
