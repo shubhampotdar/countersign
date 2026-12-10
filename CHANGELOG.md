@@ -40,6 +40,11 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A workspace can name the accounts whose reports count for a required check. With none named, a report from someone who wrote the change does not satisfy it.
 - Limits on comments (60 in ten minutes for one person) and on notification email (20 an hour to one address).
 - A check of every file the engine writes, for the faults that make Excel or Word offer to repair a file. A fault becomes a notice on the version.
+- A refused merge is written to the audit log, with the reason.
+- The evidence pack says, for each approval, whether it counted at the merge, and why not when it did not.
+- A notice on a file that arrives asking to be recalculated on opening: the values stored in it may be out of date.
+- Comments in a Word document are merged comment by comment.
+- A limit on reviews (30 in ten minutes for one person).
 - Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -72,6 +77,15 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Parts of a file the engine does not model, such as the definition of an Excel table, are merged three ways. A change the merge could not carry is named, and "Nothing is lost in writing" fails.
 - A formula that only moved, because rows were inserted or deleted above it, keeps the value Excel saved.
 - The engine's arithmetic follows Excel's 15 significant digits in `ROUND` and in comparisons. The inputs where it still differs from Excel are listed in [limitations](docs/limitations.md).
+- The engine writes a recalculated value only where it reproduced the value Excel stored for that cell before the change. Where it cannot, the cell keeps Excel's value and is marked "not recalculated", with everything it feeds. Only a short list remains of functions the engine gets wrong on some inputs.
+- A "not recalculated" mark stays with a copy that is downloaded and uploaded again. It goes when the file shows it was recalculated since, or when the cell's formula or value changed.
+- A merge or an edit whose written file Excel or Word would have to repair is refused: nothing is written, and the message names the problems and says what to do instead. The merge box shows this before anyone clicks Merge, and the file commands and the Git drivers write nothing and exit with an error.
+- More of a draft survives a merge: row heights, hidden and grouped rows, link targets, calculation settings and cell styles in a workbook; styles, settings, numbering, theme, fonts, properties and custom XML in a document. What cannot be carried is named.
+- Inserting or deleting a column, or renaming a sheet, in a workbook with an Excel table that a formula names cannot be merged yet. It is refused with the way through: make the change in Excel on top of Main as it is now. See [limitations](docs/limitations.md).
+- An approval counts only while its author may still review in the workspace.
+- A draft has at most one open change request. Reopening a request is refused while another is open on its draft, or once the draft has merged.
+- A control you may not use shows the server's own reason, and the editor does not open for someone whose save would be refused.
+- On the largest files the change request page answers at once and says the merged file is still being checked; Merge waits for that check.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -108,6 +122,18 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A conditional format or a validation rule whose range one side changed and whose rule the other side changed was written twice.
 - A deleted paragraph mark in a Word document with tracked changes was read as a paragraph break.
 - Resolving a Word conflict by keeping a paragraph could write it in the wrong place.
+- A workbook with circular references had `#CYCLE!`, which is not an Excel value, written into its cells.
+- After rows were inserted or deleted, formulas on other sheets that read through `INDIRECT`, a range of sheets or a name whose range grew kept their old values, unmarked.
+- A table's calculated-column and totals-row formulas did not move when rows were inserted or deleted.
+- A failed write from the command line could leave a half-written file.
+- Uploading again after an upload was refused could put the old copy on top of someone else's newer version.
+- An editor looking at someone else's draft was told their role did not allow changes; the real reason is that the draft is not theirs.
+- A returned copy with a stamp that could not be verified was shown as recognised.
+- Two change requests could be open on one draft, and both could merge.
+- A webhook delivery that was in flight when its webhook was turned off was sent once the webhook was turned on again.
+- A clock set back could stretch a rate limit or a webhook's hold-back far past its length.
+- Keyboard focus was lost after posting a comment, approving, pausing a webhook and a failed sign-in.
+- The page offered Review on your own change request, and the click was refused.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.
