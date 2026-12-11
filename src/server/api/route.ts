@@ -22,7 +22,13 @@ import multer, { MulterError } from 'multer';
 import type { BlobStore } from '../blobs/blob-store';
 import type { z } from 'zod';
 import { ACTING_AS_HEADER, type Ok, USER_HEADER } from '../../shared/api/common';
-import type { Body, EndpointSpec, Params, Query } from '../../shared/api/endpoint';
+import {
+  type Body,
+  type EndpointSpec,
+  forTheCaller,
+  type Params,
+  type Query,
+} from '../../shared/api/endpoint';
 import { fieldIssues, issueSummary } from '../../shared/api/issues';
 import { audit, type AuditEntry } from '../auth/audit';
 import type { Client } from '../auth/core';
@@ -307,6 +313,48 @@ function actingAs(req: Request, auth: Auth | null): void {
 }
 
 /**
+ * Who is asking, settled once per request: authenticated, named on the
+ * answer (`USER_HEADER`), and a tab acting as someone else refused. The API
+ * router does it first (`whoAsks`), so the answers no route makes (a path
+ * with no route, the router's own errors) are held to it too; a route's
+ * guard takes what was settled.
+ */
+function settleWho(gate: Gate, req: Request, res: Response): Auth | null {
+  const settled = res.locals as { auth?: Auth | null };
+  if (settled.auth !== undefined) return settled.auth;
+  const auth = gate.authenticate(req, res);
+  settled.auth = auth;
+  if (auth) res.locals.userId = auth.user.id;
+  answerFor(res, auth?.user.id ?? null);
+  actingAs(req, auth);
+  return auth;
+}
+
+/**
+ * A download, an export or an evidence pack is made for the one who asks
+ * (`forTheCaller`): a browser must say who its tab shows. A plain link carries
+ * the cookie and not the header, so from a tab still showing someone who
+ * signed out it would be made for whoever is signed in now. A token says who
+ * it is by itself; a demo visitor without a session has nobody to be confused with.
+ */
+function madeForWhom(endpoint: EndpointSpec, req: Request, auth: Auth | null): void {
+  if (auth?.via !== 'session' || !forTheCaller(endpoint)) return;
+  if (req.header(ACTING_AS_HEADER) !== undefined) return;
+  throw new HttpError(
+    'acting_as_required',
+    'This is made for the person who asks, and this request did not say who that is. Download it from the page in Countersign, which says who it shows.',
+  );
+}
+
+/** Middleware for the API router, before any route: see `settleWho`. */
+export function whoAsks(gate: Gate): RequestHandler {
+  return (req, res, next) => {
+    settleWho(gate, req, res);
+    next();
+  };
+}
+
+/**
  * The session or token a request came with, still there: ended meanwhile (signed out, a
  * password reset, a token revoked), the write that relied on it is refused.
  */
@@ -331,11 +379,11 @@ function guard(r: Route, gate: Gate, db: Db): RequestHandler {
   const { endpoint } = r;
   return (req: Request, res: Response, next: NextFunction) => {
     res.locals.route = `${endpoint.method} /api${endpoint.path}`;
-    const auth = gate.authenticate(req, res);
-    if (auth) res.locals.userId = auth.user.id;
     // the answer names who it is for, and a tab that shows someone else is refused first
-    answerFor(res, auth?.user.id ?? null);
-    actingAs(req, auth);
+    const auth = settleWho(gate, req, res);
+    madeForWhom(endpoint, req, auth);
+    // let through, so far: the session or token is now used, and not before
+    gate.seen(req);
     // only what a token authenticated is exempt (D6), whatever the headers say
     if (auth?.via !== 'token') checkSameOrigin(req, gate.origin(req));
     admit(endpoint, auth);
@@ -400,7 +448,14 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
         gate.signOut(req, res, auth);
         answerFor(res, null);
       },
-      attachment: (name) => res.setHeader('Content-Disposition', attachmentHeader(name)),
+      attachment: (name) => {
+        // a download is made for the one who asks, and only such a route is held to that (forTheCaller)
+        if (!forTheCaller(endpoint))
+          throw new ResponseMismatch(
+            `${endpoint.method} ${endpoint.path} offers a download but is not declared as made for the caller`,
+          );
+        res.setHeader('Content-Disposition', attachmentHeader(name));
+      },
       onCommit: (answer) => {
         toAnswer = answer as (written: unknown) => unknown;
       },

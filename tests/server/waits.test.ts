@@ -510,6 +510,18 @@ const ROWS: Record<string, Row> = {
         what: 'that the request is open',
         change: (w) => void w.s.wf.closeChangeRequest(w.cr, w.vpId),
       },
+      {
+        what: 'the approvals the workspace requires (raised)',
+        change: (w) => void w.s.wf.updateWorkspaceSettings(w.ws, { requiredApprovals: 2 }),
+      },
+      {
+        // the request moves B1 from 2 to 20: past any limit, and Ana has not approved it
+        what: 'the impact rule (switched on)',
+        change: async (w) => {
+          await w.s.wf.addKeyOutput(w.book, { sheet: 'S', r: 0, c: 1, label: 'B' }, w.anaId);
+          w.s.wf.updateWorkspaceSettings(w.ws, { impactBps: 50, impactApprover: w.anaId });
+        },
+      },
     ],
   },
   'POST /change-requests/:id/checks': {

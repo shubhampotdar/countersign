@@ -16,9 +16,9 @@ import { DEFAULT_LIMITS, type Limits } from '../../src/engine/common/limits';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { apiRoutes } from '../../src/server/api/index';
 import { loadConfig } from '../../src/server/config';
-import { HttpError } from '../../src/server/errors';
 import type { EngineWork } from '../../src/server/work/engine-work';
 import { InlineWork } from '../../src/server/work/inline';
+import { ranOutOfTime } from '../../src/server/work/pool';
 import { Results } from '../../src/server/workflow/results';
 import {
   CHANGES_NOT_CHECKED,
@@ -94,9 +94,6 @@ interface State {
   /** why the draft cannot be given a new version in this state, if it cannot */
   noNewVersion?: string;
 }
-
-const TOOK_TOO_LONG =
-  'This file took too long to work on: the server stops any one task after 1 seconds. Try a smaller file, or ask the administrator to raise COUNTERSIGN_TASK_SECONDS.';
 
 /** A fresh engine on the same files, as after a restart, with these limits. */
 function restarted(s: TestServices, limits: Limits = DEFAULT_LIMITS): EngineWork {
@@ -174,13 +171,17 @@ const STATES: State[] = [
     name: 'the engine runs out of time',
     install: (s) =>
       failing(restarted(s), () => {
-        throw new HttpError('too_large', TOOK_TOO_LONG);
+        throw ranOutOfTime(1);
       }),
-    merge: 'too_large',
-    changes: 'too_large',
-    refusedWith: 413,
+    // the machine, not the file: said apart from a limit, and tried again when asked for
+    merge: 'timed_out',
+    changes: 'timed_out',
+    refusedWith: 503,
   },
 ];
+
+/** What Ask again and every act start again: work that stopped, or ran out of time. */
+const TRIED_AGAIN: ReadonlySet<Refusal['kind']> = new Set(['not_checked', 'timed_out']);
 
 let services: TestServices | undefined;
 let server: TestServer | undefined;
@@ -428,7 +429,7 @@ describe('a refused read, remembered', () => {
         headers: { 'cache-control': 'no-cache' },
       });
       expect(asked.status).toBe(200);
-      if (state.merge === 'not_checked') expect(calls().slice(before)).toContain('merge');
+      if (TRIED_AGAIN.has(state.merge)) expect(calls().slice(before)).toContain('merge');
       else expect(calls().slice(before)).toEqual([]);
 
       // an act is asked for on purpose: it tries stopped work again, as Ask again does
@@ -436,7 +437,7 @@ describe('a refused read, remembered', () => {
       await ana.call('POST', `/change-requests/${cr.id}/merge-preview`, {
         json: { resolutions: {} },
       });
-      if (state.merge === 'not_checked') expect(calls().slice(acted)).toContain('merge');
+      if (TRIED_AGAIN.has(state.merge)) expect(calls().slice(acted)).toContain('merge');
       else expect(calls().slice(acted)).not.toContain('merge');
 
       // new inputs are worked on: a version added to the draft

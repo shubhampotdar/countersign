@@ -14,6 +14,7 @@ import { useToast } from '../toast';
 import { FormFailure, PasswordField, TextField } from './fields';
 import { useCheckedForm } from './form';
 import { useIdentity } from './IdentityProvider';
+import { keptAcrossReload, keptAnything } from '../kept';
 import { signInFor } from './next';
 
 export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
@@ -65,6 +66,12 @@ export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
         <p className="muted">
           Sign in again to carry on. This page stays as it is, so nothing you typed is lost.
         </p>
+        {keptAnything(me.id) && !keptAcrossReload(me.id) ? (
+          <p className="banner warn small" data-testid="session-ended-not-kept">
+            Going to the sign-in page would lose what you typed: this browser is not keeping it (its
+            storage is full or turned off). Sign in here instead to keep it.
+          </p>
+        ) : null}
         <FormFailure failure={form.failure} />
         <TextField
           label="Email"

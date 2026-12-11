@@ -292,7 +292,7 @@ describe('webhooks', () => {
       '/webhooks/7/ping': () => {
         off = true;
         return Response.json(
-          { error: OFF_WORDS, code: 'webhook_inactive', requestId: 'req-2' },
+          { error: OFF_WORDS, code: 'conflict', reason: 'webhook_inactive', requestId: 'req-2' },
           { status: 409 },
         );
       },

@@ -97,7 +97,7 @@ describe.each([
     expect(screen.getByTestId('another-person-reload').textContent).toContain(
       'Continue as Ada Lovelace',
     );
-    // the one read that found out, and the one that named Ada: nothing after
+    // the one read that found out, and the one that named Ada; shown again, only who is here now
     const made = calls.length;
     showTab();
     await act(async () => {
@@ -105,8 +105,7 @@ describe.each([
         setTimeout(resolve, 50);
       });
     });
-    expect(calls.length).toBe(made);
-    expect(calls.slice(-1)[0].path).toBe('/me');
+    expect(calls.slice(made).map((c) => c.path)).toEqual(['/me']);
     // the page loaded again, as Ada: Priya's words are not in her box
     close();
     reloadTab();

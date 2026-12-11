@@ -16,7 +16,6 @@ import {
 } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { can } from '../../access';
-import { hrefOf } from '../../api/call';
 import { RoleNote } from '../../components/RoleNote';
 import { useApi } from '../../api/hooks';
 import { useRest } from '../../api/useRest';
@@ -26,7 +25,7 @@ import { Notices } from '../../components/Notices';
 import { PageState, ReloadFailed } from '../../components/states';
 import { MERGE_WORKED_OUT } from './loading-words';
 import { useCrumbs } from '../../crumbs';
-import { plural } from '../../format';
+import { NOT_KNOWN, plural } from '../../format';
 import { useSession } from '../../session';
 import { ChangesTab } from './ChangesTab';
 import { ConversationTab } from './ConversationTab';
@@ -34,6 +33,8 @@ import { changeCount } from './counts';
 import { ReviewActions } from './ReviewActions';
 import { useAskAgain } from '../../api/useAskAgain';
 import { ReviewModal, type ReviewState } from './ReviewModal';
+import { download } from '../../api/call';
+import { DownloadButton } from '../../components/DownloadButton';
 import { KnownPeople } from '../../people';
 
 export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }): ReactElement {
@@ -88,14 +89,15 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
             <Header data={data} />
             <div className="actions">
               {data.file.kind === 'docx' ? (
-                <a
-                  className="btn"
-                  href={hrefOf(downloadRedline, { params: { id: cr.id } })}
-                  data-testid="redline-button"
+                <DownloadButton
+                  testId="redline-button"
                   title="Word document with these changes as tracked changes"
+                  get={() =>
+                    download(downloadRedline, { params: { id: cr.id } }, `redline-${cr.id}.docx`)
+                  }
                 >
                   <Download size={15} /> Redline (.docx)
-                </a>
+                </DownloadButton>
               ) : null}
               <Link className="btn" to={`/cr/${cr.id}/evidence`} data-testid="evidence-button">
                 <FileCheck2 size={15} /> Evidence pack
@@ -169,13 +171,21 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
   );
 }
 
-/** The tab's number; none when the draft could not be compared, or the counts miss what it lists. */
+/**
+ * The tab's number: none when the draft could not be compared (there is nothing to count), and
+ * "not known" when the answer does not carry the engine's count.
+ */
 function ChangeCount({
   counts,
   summary,
 }: Pick<ChangeRequestPageData, 'counts' | 'summary'>): ReactElement | null {
-  const count = counts ? changeCount(counts, summary) : null;
-  return count === null ? null : <span className="count">{count}</span>;
+  if (!counts) return null;
+  const count = changeCount(counts, summary);
+  return (
+    <span className="count" data-testid="changes-count">
+      {count === null ? NOT_KNOWN : count.toLocaleString('en-US')}
+    </span>
+  );
 }
 
 function Header({ data }: { data: ChangeRequestPageData }): ReactElement {

@@ -26,9 +26,13 @@ interface DocEdits {
 /** What a save of the document sent, as kept with its attempt; null if it does not read as one. */
 function docSent(sent: unknown): DocEditsNow | null {
   if (typeof sent !== 'object' || sent === null) return null;
-  const { blocks, message } = sent as Partial<DocEditsNow>;
+  const { blocks, message, before } = sent as Partial<DocEditsNow>;
   if (!Array.isArray(blocks)) return null;
-  return { blocks, message: typeof message === 'string' ? message : '' };
+  return {
+    blocks,
+    message: typeof message === 'string' ? message : '',
+    before: Array.isArray(before) ? before : undefined,
+  };
 }
 
 export function DocEditor({
@@ -124,6 +128,12 @@ export function DocEditor({
         edits: { blocks: left.blocks.map(([index, text]) => [index, text]) },
         message: left.message,
       });
+      // already open on the version it made (reloaded meanwhile): what is left is put here, as the
+      // editor does not open again
+      if (on === version.id) {
+        setEdits(new Map(left.blocks));
+        setMessage(left.message);
+      }
       if (made) onSavedWithMore(made);
       return;
     }
@@ -154,7 +164,11 @@ export function DocEditor({
     );
   }, [draft.draft.id, version.id, savingOn, edits, message]);
   const save = (): Promise<boolean> => {
-    const sending: DocEditsNow = { blocks: [...edits.entries()], message };
+    const sending: DocEditsNow = {
+      blocks: [...edits.entries()],
+      message,
+      before: [...edits.keys()].map((index) => [index, model.blocks[index]?.text ?? '']),
+    };
     const key = attempt.begin(head.headVersionId, sending);
     return run(
       async () => {

@@ -97,8 +97,21 @@ const deletes = (properties: XNode | undefined): boolean =>
 
 const markDeleted = (p: XNode): boolean => deletes(find(find(p, 'w:pPr'), 'w:rPr'));
 
+/** A table's rows or a row's cells, through a content control or custom XML wrapped round them. */
+function wrapped(node: XNode, name: 'w:tr' | 'w:tc'): XNode[] {
+  return node.children.flatMap((child) =>
+    child.name === name
+      ? [child]
+      : child.name === 'w:customXml'
+        ? wrapped(child, name)
+        : child.name === 'w:sdt'
+          ? wrapped(find(child, 'w:sdtContent') ?? { ...child, children: [] }, name)
+          : [],
+  );
+}
+
 const liveRows = (table: XNode): XNode[] =>
-  table.children.filter((row) => row.name === 'w:tr' && !deletes(find(row, 'w:trPr')));
+  wrapped(table, 'w:tr').filter((row) => !deletes(find(row, 'w:trPr')));
 
 /** The visible text of runs anywhere under a node, tables included as their runs. */
 function runsText(node: XNode): string {
@@ -126,9 +139,9 @@ function runsText(node: XNode): string {
 function tableText(table: XNode): string {
   return liveRows(table)
     .map((row) =>
-      row.children
+      wrapped(row, 'w:tc')
         // a cell whose deletion is tracked is gone once accepted
-        .filter((cell) => cell.name === 'w:tc' && !find(find(cell, 'w:tcPr'), 'w:cellDel'))
+        .filter((cell) => !find(find(cell, 'w:tcPr'), 'w:cellDel'))
         .map(cellText)
         .join(' | '),
     )

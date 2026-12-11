@@ -17,12 +17,16 @@ import {
   mergeSize,
 } from '../../../src/engine/common/limits';
 import { xlsxEngine } from '../../../src/engine/xlsx/engine';
+import { recalcNotice } from '../../../src/engine/xlsx/recalc';
 import type { WorkbookModel } from '../../../src/engine/xlsx/types';
 import { type Part, workbookParts, worksheet, zip } from '../files';
 import { operationCase, type OperationCases } from './types';
 import { type Loaded, loadWorkbooks, type MergeInput } from './writes';
 
 type Side = 'base' | 'main' | 'draft';
+
+/** How many times a merge evaluates a workbook: each of its three files calibrated, then the result. */
+const MERGE_EVALUATIONS = 4;
 
 /** One side's sheets, and what the budget counts in them. */
 class Sheets {
@@ -107,8 +111,8 @@ function records(n: number, side: Side, more: (sheets: Sheets, r: number) => voi
 
 const SHAPES: Record<string, Shape> = {
   sumifs: {
-    what: 'a key (1,000 distinct) in A, a number in B, and SUMIFS($B:$B,$A:$A,A1) in C, the most rows the recalculation’s guard lets through',
-    fixed: 3_900,
+    what: 'a key (1,000 distinct) in A, a number in B, and SUMIFS($B:$B,$A:$A,A1) in C, the most rows the recalculation’s guard lets a merge recalculate (it evaluates the workbook four times, and has half the budget)',
+    fixed: 2_790,
     build: (side, n) => {
       const sheets = new Sheets();
       for (let r = 1; r <= n; r++) {
@@ -266,6 +270,9 @@ async function loaded(shape: Shape, files: MergeInput): Promise<Loaded<WorkbookM
   const largest = Math.max(...input.models.map((model) => mergeCount(mergeSize(model))));
   if (!shape.fixed && largest < 0.98 * MERGE_CELLS)
     throw new Error(`the case counts ${largest}, not just under the budget of ${MERGE_CELLS}`);
+  // a shape the recalculation's guard sizes is recalculated by the merge
+  const notice = shape.fixed ? recalcNotice(input.models[0], MERGE_EVALUATIONS) : null;
+  if (notice) throw new Error(`the merge would not recalculate the case: ${notice}`);
   return input;
 }
 

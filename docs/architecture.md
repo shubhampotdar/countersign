@@ -278,7 +278,8 @@ leave nothing written.
 **A read never fails because an act would be refused.** Engine work a read meets (a merge over its
 budget, a file over a limit lowered since, a worker that stopped, a task out of time) is caught in
 [`read-refusals.ts`](../src/server/workflow/read-refusals.ts) and said where that work would show,
-as a `Refusal` (`too_large`, `unreadable`, or `not_checked` to ask again). The page then offers no
+as a `Refusal` (`too_large` or `unreadable`, which hold; `timed_out` or `not_checked`, which
+asking again tries again). The page then offers no
 merge, and shows the draft's own changes. Only the server's refusals are caught; what is the
 asker's (a request they may not see) is refused as ever. The acts, the merge preview and the merge,
 answer the refusal itself. [`read-refusals.test.ts`](../tests/server/read-refusals.test.ts) takes
@@ -433,8 +434,10 @@ the engine's pure modules) anywhere in `src/server` outside the tasks.
 
 Each worker's heap is capped (`resourceLimits`), at the 1,280 MB the engine's benchmarks show
 every operation fits in, plus its own model cache. A file that still needs more stops that worker
-alone: the request is refused as too large (`413`), and a new worker takes its place. So is a task
-past `COUNTERSIGN_TASK_SECONDS`, counted from when it starts, not from when it was queued. When
+alone: the request is refused as too large (`413`), and a new worker takes its place. A task past
+`COUNTERSIGN_TASK_SECONDS`, counted from when it starts, not from when it was queued, is stopped
+the same way but refused as `timed_out` (`503`): time depends on how busy the machine is, so
+asking again may work, where a limit on files holds. When
 more tasks wait than `COUNTERSIGN_TASK_QUEUE`, a request is answered `503` with `Retry-After`.
 A refusal from the engine (a file past a limit, a file it cannot read) crosses back as a code and a
 message in the server's words; any other failure crosses back as its type and stack frames only,

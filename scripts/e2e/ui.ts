@@ -4,7 +4,7 @@
  * another person, approving and taking screenshots.
  */
 import path from 'node:path';
-import type { ElementHandle, Page } from 'puppeteer-core';
+import type { ElementHandle, HTTPRequest, Page } from 'puppeteer-core';
 import { BASE, SHOTS, sleep } from './harness';
 import { checkWidths } from './widths';
 
@@ -16,15 +16,46 @@ const CLICK_TIMEOUT_MS = 15000;
 const TEXT_TIMEOUT_MS = 20000;
 const MENU_ITEM_TIMEOUT_MS = 3000;
 const SWITCH_ATTEMPTS = 4;
+/** how long `settled` waits for the page's requests to end */
+const SETTLE_TIMEOUT_MS = 30000;
 
 const byTestId = (testId: string): string => `[data-testid="${testId}"]`;
 
 export class Ui {
+  /**
+   * The page's requests not yet ended. Puppeteer's own count (waitForNetworkIdle) keeps a request
+   * the old document had open when a new one is loaded and never hears its end, so every wait
+   * after it runs out of time (a top-bar poll caught by a navigation): a document load starts
+   * the count again.
+   */
+  private readonly open = new Set<HTTPRequest>();
+
   /** `base`: the server this page talks to, the run's main one unless another is given */
   constructor(
     readonly page: Page,
     readonly base = BASE,
-  ) {}
+  ) {
+    page.on('request', (request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) this.open.clear();
+      this.open.add(request);
+    });
+    page.on('requestfinished', (request) => this.open.delete(request));
+    page.on('requestfailed', (request) => this.open.delete(request));
+  }
+
+  /** Waits until no request of this page has been open for `idleMs`. */
+  async settled(idleMs = 300): Promise<void> {
+    const giveUpAt = Date.now() + SETTLE_TIMEOUT_MS;
+    let quietSince = Date.now();
+    while (Date.now() - quietSince < idleMs) {
+      if (Date.now() > giveUpAt) {
+        const left = [...this.open].map((request) => `${request.method()} ${request.url()}`);
+        throw new Error(`the page did not settle; still open: ${left.join(', ')}`);
+      }
+      if (this.open.size > 0) quietSince = Date.now();
+      await sleep(50);
+    }
+  }
 
   /** Goes to a page; the first visit to each page measures it for sideways scroll (widths.ts). */
   async go(appPath: string): Promise<void> {
@@ -35,7 +66,7 @@ export class Ui {
   /** Waits until the app's address is `appPath`, and measures the page as `go` does. */
   async at(appPath: string): Promise<void> {
     await this.page.waitForFunction((wanted) => location.pathname === wanted, {}, appPath);
-    await this.page.waitForNetworkIdle({ idleTime: 300 }).catch(() => undefined);
+    await this.settled().catch(() => undefined);
     await checkWidths(this.page);
   }
 

@@ -34,6 +34,8 @@ Nothing in the code is a placeholder for these. When one is built, it is built w
 
 **Charts and pivot tables.** 1.0 keeps them when it writes a merged file and does not compare them. Comparing a chart usefully means comparing what it shows (its series, ranges and titles), not its XML.
 
+**Comments and links as items.** A comparison names a reworded comment or a link pointed elsewhere as _also different_, with the paragraph or sheet it is on ([limitations](limitations.md#what-a-comparison-leaves-out)). Listing each as an item of its own (this comment, by this author, said this and now says that; this link went there and now goes here) is the next step, as notes and tables are listed now.
+
 **PowerPoint.** Slides are a third kind of file with their own notion of what changed: a slide moved, a text box edited, a picture replaced. The engine's alignment and three-way merge would carry over; the reader, the writer and the screen would be new.
 
 **Rows moved within a sheet.** A block of rows cut from one place and pasted in another is reported as rows deleted and rows inserted. Detecting the move would make such a diff much shorter and would let a merge follow the rows to their new place.

@@ -3,10 +3,10 @@ import type { ReactElement, ReactNode } from 'react';
 import { Download, GitBranch } from 'lucide-react';
 import type { VersionView } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
-import { downloadUrl } from '../../api/call';
 import { Empty } from '../../components/states';
 import { Avatar, Time } from '../../components/ui';
 import { fmtBytes } from '../../format';
+import { VersionDownload } from '../../components/DownloadButton';
 import { usePeople } from '../../people';
 
 export function VersionsCard({
@@ -48,9 +48,14 @@ export function VersionsCard({
                 </div>
               ) : null}
             </div>
-            <a className="btn sm ghost" href={downloadUrl(v.id)} title="Download">
+            <VersionDownload
+              versionId={v.id}
+              className="btn sm ghost"
+              title="Download"
+              label={`Download version ${v.number}`}
+            >
               <Download size={13} />
-            </a>
+            </VersionDownload>
           </div>
         ))}
         {more}

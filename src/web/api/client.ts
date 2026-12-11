@@ -87,11 +87,6 @@ export interface RequestOptions {
    * answer what it remembers of work that stopped a moment ago.
    */
   fresh?: boolean;
-  /**
-   * a read that answers for one person only (what became of their key): it says who the tab acts
-   * as, so the server refuses another person rather than answering "none"
-   */
-  asShown?: boolean;
 }
 
 /**
@@ -172,6 +167,11 @@ export function newTab(): void {
 /** The tab shows `person` from now on (null: nobody, while it changes). */
 export function showPerson(person: Shown | null): void {
   shown = person;
+}
+
+/** The tab's own person is signed in here again: it may send again, as them. */
+export function takeUpAgain(): void {
+  leftBehind = null;
 }
 
 /** Be told, once, when someone else is found signed in, until the returned function is called. */
@@ -290,8 +290,9 @@ async function sendOnce(path: string, opts: RequestOptions): Promise<Response> {
   }
   const method = opts.method ?? (body ? 'POST' : 'GET');
   const changes = method !== 'GET';
-  // the server refuses a change made as someone who is no longer signed in here
-  if ((changes || opts.asShown) && shown) headers[ACTING_AS_HEADER] = shown.id;
+  // every request says whose tab it is from, reads and downloads too: the server refuses one from
+  // a tab whose person is no longer the one signed in here, so it never acts or answers for another
+  if (shown) headers[ACTING_AS_HEADER] = shown.id;
   const limit = limitedSignal(opts.signal, timeLimitOf(opts));
   try {
     return await Promise.race([
@@ -437,7 +438,7 @@ function serversOwnAnswer(e: unknown): boolean {
 
 export const NOT_MADE = 'This did not go through: nothing was changed. You can send it again.';
 export const CANNOT_TELL =
-  'The app cannot tell whether this went through: the server has not said. Nothing you entered is lost. Check again in a moment before sending it again.';
+  'The app cannot tell whether this went through: the server has not said. What you entered is still on this page. Check again in a moment before sending it again.';
 
 /**
  * What became of a write sent with `key`, as the server keeps it; null when the server could not
@@ -447,7 +448,6 @@ export async function askOutcome(key: string, signal?: AbortSignal): Promise<Key
   try {
     const answer = await requestOnce<unknown>(`/idempotency/${encodeURIComponent(key)}`, {
       signal,
-      asShown: true,
     });
     const parsed = KeyOutcome.safeParse(answer);
     return parsed.success ? parsed.data : null;
@@ -506,6 +506,38 @@ export async function untilKnown<T>(
   }
 }
 
+const UNREAD_CHANGE =
+  'The server’s answer could not be read, so this may or may not have gone through. The page has been loaded again: check it before trying again.';
+const MAY_HAVE_CHANGED =
+  'It may or may not have gone through: the page has been loaded again, check it before trying again.';
+
+/**
+ * A request without a key. A change whose answer cannot be read (not the server's own success or
+ * refusal) may have been made and cannot be asked about: what the page shows is read again before
+ * anything is offered to send again, and the words say so. (Out of time, sendOnce already did.)
+ */
+async function unkeyed<T>(path: string, opts: RequestOptions): Promise<T> {
+  try {
+    return await requestOnce<T>(path, opts);
+  } catch (e) {
+    const changes = (opts.method ?? (opts.body || opts.form ? 'POST' : 'GET')) !== 'GET';
+    const ranOut = e instanceof ApiError && e.reason === 'timed-out';
+    if (!changes || ranOut || serversOwnAnswer(e) || opts.signal?.aborted) throw e;
+    for (const listener of maybeChangedListeners) listener();
+    // the server's own words, when it gave them (a failure in the API's shape), come first
+    const own = e instanceof ApiError && serverExplanation(e.body) !== null;
+    const error = e instanceof ApiError ? e : null;
+    throw new ApiError(
+      own && error ? `${error.message} ${MAY_HAVE_CHANGED}` : UNREAD_CHANGE,
+      'unreadable',
+      error?.status ?? 0,
+      error?.body ?? null,
+      error?.requestId ?? null,
+      error?.retryAfterSeconds ?? null,
+    );
+  }
+}
+
 /**
  * Call `/api<path>` and return its JSON. A request with a body defaults to POST. One with an
  * idempotency key whose answer was lost is not sent again: the server is asked what became of
@@ -513,7 +545,7 @@ export async function untilKnown<T>(
  */
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
   const key = opts.idempotencyKey;
-  if (!key) return requestOnce<T>(path, opts);
+  if (!key) return unkeyed<T>(path, opts);
   try {
     return await requestOnce<T>(path, opts);
   } catch (e) {
@@ -522,6 +554,10 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
       signal: opts.signal,
       onStillWorking: opts.onStillWorking,
       budgetMs: 2 * timeLimitOf(opts),
+    }).catch((asked: unknown) => {
+      // ran out of time and, it turns out, not made: the server's words say what to try instead
+      const ranOut = e instanceof ApiError && errorCode(e) === 'timed_out';
+      throw ranOut && asked instanceof ApiError && asked.reason === 'not-made' ? e : asked;
     });
   }
 }
@@ -541,6 +577,36 @@ async function requestOnce<T>(path: string, opts: RequestOptions): Promise<T> {
   }
   // the response's shape is the server's contract for this path
   return read.json as T;
+}
+
+/**
+ * The name a download is offered under (Content-Disposition), or null when the answer gives none.
+ * The server sends it as `filename*=UTF-8''…`; a plain `filename="…"` is read too.
+ */
+export function fileNameOf(disposition: string | null): string | null {
+  if (!disposition) return null;
+  const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition)?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.trim());
+    } catch {
+      // badly encoded: the plain name, if any, is the next best
+    }
+  }
+  return /filename\s*=\s*"?([^";]+)"?/i.exec(disposition)?.[1]?.trim() ?? null;
+}
+
+/** A file to save, as the server names it (`fallback` when it gives no name). */
+export async function requestFile(
+  path: string,
+  fallback: string,
+  opts: RequestOptions = {},
+): Promise<File> {
+  const res = await send(path, opts);
+  if (!res.ok) throw await failure(res);
+  const blob = await res.blob();
+  const name = fileNameOf(res.headers.get('content-disposition')) ?? fallback;
+  return new File([blob], name, { type: blob.type });
 }
 
 /** Fetch a file the server serves (a sample file, a download). */

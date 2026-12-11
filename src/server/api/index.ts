@@ -32,7 +32,7 @@ import { instanceRoutes } from './instance';
 import { invitationRoutes } from './invitations';
 import { keyRoutes } from './keys';
 import { memberRoutes } from './members';
-import { mountRoutes, ResponseMismatch, type Route } from './route';
+import { mountRoutes, ResponseMismatch, type Route, whoAsks } from './route';
 import { sessionRoutes } from './sessions';
 import { tokenRoutes } from './tokens';
 import { versionRoutes } from './versions';
@@ -162,6 +162,8 @@ export function apiRouter(
 ): express.Router {
   const { log, maxUploadBytes, gate } = options;
   const router = express.Router();
+  // who asks, named on every answer under /api, the ones no route makes included
+  router.use(whoAsks(gate));
   mountRoutes(router, routes, {
     gate,
     db: options.wf.db,

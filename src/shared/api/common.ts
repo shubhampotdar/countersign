@@ -107,6 +107,16 @@ export const ErrorCode = z.enum([
   'key_reused',
   /** the tab says it acts as someone who is not the one signed in (ACTING_AS_HEADER) */
   'signed_in_as_another',
+  /**
+   * engine work ran out of time, which depends on how busy the server is:
+   * asking again may work (a limit on files is `too_large`, and holds)
+   */
+  'timed_out',
+  /**
+   * a browser asked for an answer made for the one who asks (a download, an
+   * export, an evidence pack) without saying who its tab shows (ACTING_AS_HEADER)
+   */
+  'acting_as_required',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
@@ -123,6 +133,8 @@ export const ERROR_STATUS = {
   unavailable: 503,
   key_reused: 422,
   signed_in_as_another: 409,
+  timed_out: 503,
+  acting_as_required: 428,
 } as const satisfies Record<ErrorCode, number>;
 
 /**

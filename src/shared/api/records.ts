@@ -229,14 +229,18 @@ export type ActivityEvent = z.infer<typeof ActivityEvent>;
  * What a read could not work out, said instead of failing the read: the
  * page answers, and says this where the work would have shown.
  *  - `too_large`: over a limit (the merge budget, a limit on files, the
- *    time or memory one task may take); it holds until the files change, and
- *    `message` says what to do instead.
+ *    memory one task may take); it holds until the files change, and
+ *    `message` says which limit and what to do instead. Asking again
+ *    cannot change it.
+ *  - `timed_out`: the work ran out of the time one task may take, which
+ *    depends on how busy the server was; asking again (or acting) tries again
+ *    and may work.
  *  - `unreadable`: the engine refused one of the files as invalid.
  *  - `not_checked`: the work stopped (a worker stopped, the server was busy);
  *    asking again tries again.
  */
 export const Refusal = z.object({
-  kind: z.enum(['too_large', 'unreadable', 'not_checked']),
+  kind: z.enum(['too_large', 'timed_out', 'unreadable', 'not_checked']),
   message: z.string(),
 });
 export type Refusal = z.infer<typeof Refusal>;

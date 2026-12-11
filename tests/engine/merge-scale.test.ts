@@ -84,10 +84,11 @@ describe('the lines of a merge', () => {
     // Main's rows first, a shared one paired with the draft's twin, in the draft's order
     expect(result.origins.slice(0, 3)).toEqual([
       { base: 1, main: 1, branch: 1 },
-      { main: 2, branch: 2 },
-      { main: 3 },
+      { main: 2, branch: 2, appended: true },
+      { main: 3, appended: true },
     ]);
-    expect(result.origins.at(-1)).toEqual({ branch: inserted + 1 });
+    // rows past the end of the data, holding something: a run added at the end (merge-axis.ts)
+    expect(result.origins.at(-1)).toEqual({ branch: inserted + 1, appended: true });
   });
 
   it('summarises a column of a sheet reaching the last row from its cells', () => {

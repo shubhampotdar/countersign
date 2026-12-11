@@ -4,42 +4,51 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, FileDiff } from 'lucide-react';
 import type { ChangeRequestPageData } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
+import { NOT_KNOWN, shownCount } from '../../format';
 import { isWorkbookCounts } from './counts';
 
 interface Stat {
-  value: number | string;
+  value: string;
   label: string;
   swatch: string;
 }
 
-/** "+3 / −1": rows and columns inserted and deleted, together. */
-function axisChanges(inserted: number, deleted: number): string {
-  const added = inserted > 0 ? `+${inserted}` : '0';
-  const removed = deleted > 0 ? ` / −${deleted}` : '';
+/** "+3 / −1": the engine's rows and columns inserted or added at the end, and deleted. */
+function axisChanges(inserted: number | undefined, deleted: number | undefined): string {
+  if (inserted === undefined || deleted === undefined) return NOT_KNOWN;
+  const added = inserted > 0 ? `+${shownCount(inserted)}` : '0';
+  const removed = deleted > 0 ? ` / −${shownCount(deleted)}` : '';
   return `${added}${removed}`;
+}
+
+/** "+30 / −12": words added and removed, as the engine counted them. */
+function wordChanges(added: number | undefined, removed: number | undefined): string {
+  if (added === undefined || removed === undefined) return NOT_KNOWN;
+  return `+${shownCount(added)} / −${shownCount(removed)}`;
 }
 
 function summaryStats(counts: NonNullable<ChangeRequestPageData['counts']>): Stat[] {
   if (isWorkbookCounts(counts)) {
     return [
-      { value: counts.input, label: T.input, swatch: 'input' },
-      { value: counts.formula, label: T.formula, swatch: 'formula' },
-      { value: counts.recalc, label: T.recalc, swatch: 'recalc' },
+      { value: shownCount(counts.input), label: T.input, swatch: 'input' },
+      { value: shownCount(counts.formula), label: T.formula, swatch: 'formula' },
+      { value: shownCount(counts.recalc), label: T.recalc, swatch: 'recalc' },
       {
-        value: axisChanges(
-          counts.rowsInserted + counts.colsInserted,
-          counts.rowsDeleted + counts.colsDeleted,
-        ),
+        value: axisChanges(counts.linesInserted, counts.linesDeleted),
         label: 'Rows / columns',
         swatch: 'ins',
       },
     ];
   }
   return [
-    { value: counts.modified, label: 'Paragraphs changed', swatch: 'input' },
-    { value: counts.inserted, label: 'Paragraphs added', swatch: 'ins' },
-    { value: counts.deleted, label: 'Paragraphs removed', swatch: 'del' },
-    { value: `+${counts.wordsAdded} / −${counts.wordsRemoved}`, label: 'Words', swatch: 'recalc' },
+    { value: shownCount(counts.modified), label: 'Paragraphs changed', swatch: 'input' },
+    { value: shownCount(counts.inserted), label: 'Paragraphs added', swatch: 'ins' },
+    { value: shownCount(counts.deleted), label: 'Paragraphs removed', swatch: 'del' },
+    {
+      value: wordChanges(counts.wordsAdded, counts.wordsRemoved),
+      label: 'Words',
+      swatch: 'recalc',
+    },
   ];
 }
 

@@ -14,6 +14,17 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/**
+ * What a page shows for a count about a comparison that the answer does not carry: the web works
+ * none out, so a missing count is never shown as 0 or as a sum of the others.
+ */
+export const NOT_KNOWN = 'not known';
+
+/** A comparison's count as a page shows it: the engine's number, or "not known". */
+export function shownCount(n: number | undefined): string {
+  return typeof n === 'number' ? n.toLocaleString('en-US') : NOT_KNOWN;
+}
+
 /** "1 approval, 2 required" / "2 approvals, 1 required": reads naturally whatever the numbers. */
 export function approvalCount(n: number, required: number): string {
   return `${plural(n, 'approval')}, ${required} required`;

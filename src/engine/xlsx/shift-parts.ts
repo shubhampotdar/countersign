@@ -15,6 +15,7 @@
 import { must } from '../common/must';
 import { escapeXml, setAttribute as setAttributeText } from '../common/xml';
 import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
+import { lettersToCol } from './a1';
 import type { AxisMap } from './formula';
 import { shiftRuleFormula, shiftTableFormulas, type ShiftRefs } from './shift-refs';
 
@@ -263,7 +264,9 @@ export function shiftTable(
   const newTop = newHeader ?? rows.rangeStart(top, bottom - totals);
   if (newTop === null)
     return { refusal: `a row edit deletes every row of the table “${name}” on “${sheet}”` };
-  let newBottom = newTotals ?? rows.rangeEnd(top, bottom - totals) ?? newTop;
+  // a merge's table over a side's added records reaches the last in its columns (should 3)
+  const columns: [number, number] = [lettersToCol(left), lettersToCol(right)];
+  let newBottom = newTotals ?? rows.rangeEnd(top, bottom - totals, columns) ?? newTop;
   if (newBottom - newTop + 1 - header - keptTotals < 1) {
     if (keptTotals)
       return {

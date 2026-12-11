@@ -6,6 +6,7 @@
  * allocate fifty million rows.
  */
 import { InvalidEditError } from '../common/errors';
+import { KEEP_AS_TEXT } from './values';
 import { colToLetters, lettersToCol, MAX_COL, MAX_ROW, parseRange, toA1 } from './a1';
 
 export type CellEdit =
@@ -21,10 +22,46 @@ function groupDigits(digits: string): string {
   return digits.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
+/** The kinds of edit, each the one thing its fields mean. */
+const EDIT_FIELDS: Record<CellEdit['kind'], Record<string, 'string' | 'number'>> = {
+  set: { sheet: 'string', addr: 'string', input: 'string' },
+  insertRow: { sheet: 'string', row: 'number' },
+  deleteRow: { sheet: 'string', row: 'number' },
+};
+
+/**
+ * Refuse an edit whose kind the engine does not know, or whose fields are not
+ * there: from the browser or the API it is data, and an edit the writer did not
+ * recognise would write the sheet without it, or without its rows (the tenth
+ * review, minor 2: `insertRows` wrote the sheet empty).
+ */
+function checkShape(edit: CellEdit): void {
+  const raw: unknown = edit;
+  if (typeof raw !== 'object' || raw === null)
+    throw new InvalidEditError(`An edit must be an object, not ${JSON.stringify(raw)}.`);
+  const kind = (raw as { kind?: unknown }).kind;
+  const fields =
+    typeof kind === 'string' && Object.hasOwn(EDIT_FIELDS, kind)
+      ? EDIT_FIELDS[kind as CellEdit['kind']]
+      : undefined;
+  if (!fields)
+    throw new InvalidEditError(
+      `An edit of kind ${JSON.stringify(kind)} is not one the engine knows (${Object.keys(EDIT_FIELDS).join(', ')}); nothing was written.`,
+    );
+  for (const [field, type] of Object.entries(fields)) {
+    const value = (raw as Record<string, unknown>)[field];
+    if (typeof value !== type)
+      throw new InvalidEditError(
+        `An edit of kind “${kind}” needs “${field}” as a ${type}, not ${value === undefined ? 'nothing' : JSON.stringify(value)}; nothing was written.`,
+      );
+  }
+}
+
 /** The edit in words, as the start of a message. */
 export function describeEdit(edit: CellEdit): string {
   if (edit.kind === 'set') return `Cannot set ${edit.sheet}!${edit.addr}`;
-  const verb = edit.kind === 'insertRow' ? 'insert' : 'delete';
+  const verb =
+    edit.kind === 'insertRow' ? 'insert' : edit.kind === 'deleteRow' ? 'delete' : unknownKind(edit);
   const row = Number.isInteger(edit.row) ? edit.row.toLocaleString('en-US') : String(edit.row);
   return `Cannot ${verb} row ${row} of ${edit.sheet}`;
 }
@@ -48,8 +85,19 @@ function rowProblem(row: number | string): string | null {
   return null;
 }
 
-/** Refuse an edit outside the edges of a sheet; returns the cell a typed value goes into. */
+/** An edit no dispatch knows: refused (checkShape refuses it first, at the entry). */
+export function unknownKind(edit: never): never {
+  throw new InvalidEditError(
+    `An edit of kind ${JSON.stringify((edit as { kind?: unknown }).kind)} is not one the engine knows; nothing was written.`,
+  );
+}
+
+/**
+ * Refuse an edit of a kind the engine does not know, with a field missing, or
+ * outside the edges of a sheet; returns the cell a typed value goes into.
+ */
 export function checkCellEdit(edit: CellEdit): { r: number; c: number } | null {
+  checkShape(edit);
   if (edit.kind !== 'set') {
     const problem = rowProblem(edit.row);
     if (problem) throw refuse(edit, problem);
@@ -96,6 +144,32 @@ export function coveredByMerge(
   return null;
 }
 
+/**
+ * A typed value into a cell an array formula, a spilled array or a data table
+ * covers (its first cell included, when it covers more than one): Excel
+ * refuses part of an array ("You can't change part of an array"), and a value
+ * typed into a spill blocks it (#SPILL!), its other cells emptied, which the
+ * engine does not write. Before, the value was written inside the range and
+ * the array's cells kept their old values unmarked (the tenth review, the
+ * not-reached spills).
+ */
+export function insideSpan(
+  edit: CellEdit,
+  at: { r: number; c: number },
+  spans: ReadonlyArray<{ kind: string; ref: string }>,
+): InvalidEditError | null {
+  for (const span of spans) {
+    const { r1, c1, r2, c2 } = parseRange(span.ref);
+    if (r1 === r2 && c1 === c2) continue;
+    if (at.r < r1 || at.r > r2 || at.c < c1 || at.c > c2) continue;
+    return refuse(
+      edit,
+      `it is part of the ${span.kind} at ${span.ref}, which Excel does not change in part (“You can't change part of an array”): change or clear the whole ${span.kind} in Excel first`,
+    );
+  }
+  return null;
+}
+
 /** The error for a row edit that would change part of an array formula or a data table, as Excel refuses it. */
 export function cutsSpan(edit: CellEdit, span: { kind: string; ref: string }): InvalidEditError {
   return refuse(
@@ -112,6 +186,14 @@ export function cutsSpan(edit: CellEdit, span: { kind: string; ref: string }): I
 /** A typed date that is a day two ways (3/4/2024): `why` gives the ISO form of each. */
 export function ambiguousDate(edit: CellEdit, why: string): InvalidEditError {
   return refuse(edit, why);
+}
+
+/** A typed formula whose value is several values: Excel stores it with dynamic-array data the engine does not write. */
+export function spillsTyped(edit: Extract<CellEdit, { kind: 'set' }>): InvalidEditError {
+  return refuse(
+    edit,
+    `“${edit.input}” returns several values (it spills into the cells beside), which Excel stores with dynamic-array data the engine does not write: wrap it in a function that returns one value (=SUM(…), =INDEX(…,1)), or make this change in Excel; ${KEEP_AS_TEXT}`,
+  );
 }
 
 export function renamesTableColumn(

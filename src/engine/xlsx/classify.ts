@@ -7,6 +7,7 @@
 import { onlyMoved, type SheetTransform } from './formula';
 import { callsVolatile, FormulaReader } from './reads';
 import { isEmptyCell, type CellModel, type CellValue, type WorkbookModel } from './types';
+import { displayFormula } from './stored-form';
 import { formatValue, sameComputed, sameConstant } from './values';
 
 export type ChangeType = 'input' | 'formula' | 'recalc' | 'format';
@@ -111,7 +112,8 @@ export function classify(
 export function snapshot(cell: CellModel | undefined): CellSnapshot | undefined {
   if (!cell) return undefined;
   return {
-    formula: cell.formula,
+    // as Excel shows it, without the prefix a file stores newer functions with
+    formula: cell.formula === undefined ? undefined : displayFormula(cell.formula),
     value: cell.value,
     text: cell.text ?? formatValue(cell.value, cell.numFmt),
     numFmt: cell.numFmt,

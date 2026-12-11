@@ -26,13 +26,22 @@ function sameValue(a: CellValue, b: CellValue): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** How long a sheet of Main is along an axis the plan maps. */
-function lengthOn(origins: Origin[], count: number): number {
-  return origins.reduce((last, origin) => Math.max(last, origin.main ?? 0), count);
+/** The input files of a merge, as the plan names where each line came from. */
+type InputSide = 'base' | 'main' | 'branch';
+
+const NAME_OF = { base: 'baseName', main: 'mainName', branch: 'branchName' } as const;
+
+/** How long a sheet of one input is along an axis the plan maps. */
+function lengthOn(origins: Origin[], count: number, side: InputSide = 'main'): number {
+  return origins.reduce((last, origin) => Math.max(last, origin[side] ?? 0), count);
 }
 
 /** Where each of Main's sheets went: its new name and where its rows and columns are now. */
-function mainTransforms(plan: MergePlan, main: WorkbookModel): Map<string, SheetTransform> {
+function mainTransforms(
+  plan: MergePlan,
+  main: WorkbookModel,
+  side: InputSide = 'main',
+): Map<string, SheetTransform> {
   const transforms = new Map<string, SheetTransform>();
   for (const sheet of main.sheets)
     transforms.set(sheet.name.toLowerCase(), {
@@ -41,19 +50,19 @@ function mainTransforms(plan: MergePlan, main: WorkbookModel): Map<string, Sheet
       cols: AxisMap.identity(),
     });
   for (const planSheet of plan.sheets) {
-    const mainSheet = main.sheets.find((sheet) => sheet.name === planSheet.mainName);
+    const mainSheet = main.sheets.find((sheet) => sheet.name === planSheet[NAME_OF[side]]);
     if (!mainSheet) continue;
     transforms.set(mainSheet.name.toLowerCase(), {
       newName: planSheet.name,
       rows: axisMapFromOrigins(
         planSheet.rows,
-        'main',
-        lengthOn(planSheet.rows, mainSheet.rowCount),
+        side,
+        lengthOn(planSheet.rows, mainSheet.rowCount, side),
       ),
       cols: axisMapFromOrigins(
         planSheet.cols,
-        'main',
-        lengthOn(planSheet.cols, mainSheet.colCount),
+        side,
+        lengthOn(planSheet.cols, mainSheet.colCount, side),
       ),
     });
   }
@@ -127,23 +136,28 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
 }
 
 /**
- * Main as the version to calibrate against (recalc.ts): where each cell of
- * the result was in Main, `plan` saying where its rows and columns came
- * from; with a formula, only where Main holds that formula, its references
- * moved as the plan moves them.
+ * An input file as a version to calibrate against (recalc.ts): where each
+ * cell of the result was in that file, `plan` saying where its rows and
+ * columns came from; with a formula, only where the file holds that formula,
+ * its references moved as the plan moves them. Main by default; a merge
+ * calibrates against each of its files (`calibrationsFor`).
  */
-export function calibrationFor(plan: MergePlan, main: WorkbookModel): Calibration {
-  const transforms = mainTransforms(plan, main);
+export function calibrationFor(
+  plan: MergePlan,
+  main: WorkbookModel,
+  side: InputSide = 'main',
+): Calibration {
+  const transforms = mainTransforms(plan, main, side);
   const lookup = (name: string): SheetTransform | undefined => transforms.get(name.toLowerCase());
-  const dropped = droppedSheet(plan, main);
+  const dropped = droppedSheet(plan, main, side);
   return {
     model: main,
     origin(sheet, r, c, formula) {
       const planSheet = plan.sheets.find((candidate) => candidate.name === sheet);
       const mainSheet =
-        planSheet && main.sheets.find((candidate) => candidate.name === planSheet.mainName);
-      const mr = planSheet?.rows[r - 1]?.main;
-      const mc = planSheet?.cols[c - 1]?.main;
+        planSheet && main.sheets.find((candidate) => candidate.name === planSheet[NAME_OF[side]]);
+      const mr = planSheet?.rows[r - 1]?.[side];
+      const mc = planSheet?.cols[c - 1]?.[side];
       if (!mainSheet || mr === undefined || mc === undefined) return undefined;
       if (formula !== undefined) {
         const was = mainSheet.cells[cellKey(mr, mc)]?.formula;
@@ -154,6 +168,21 @@ export function calibrationFor(plan: MergePlan, main: WorkbookModel): Calibratio
       return { sheet: mainSheet.name, r: mr, c: mc };
     },
   };
+}
+
+/**
+ * Every input file of a merge as a version to calibrate against: a value
+ * Excel stored in any of them is one the engine must reproduce from that
+ * file's own inputs before it replaces it (the tenth review, must 2: Main
+ * alone let a draft's stored 6 become 12).
+ */
+export function calibrationsFor(
+  plan: MergePlan,
+  files: { base: WorkbookModel; main: WorkbookModel; branch: WorkbookModel },
+): Calibration[] {
+  return (['main', 'branch', 'base'] as const).map((side) =>
+    calibrationFor(plan, files[side], side),
+  );
 }
 
 /**
@@ -185,9 +214,9 @@ function movedSheets(
 }
 
 /** Whether the result leaves out any of Main's sheets. */
-function droppedSheet(plan: MergePlan, main: WorkbookModel): boolean {
+function droppedSheet(plan: MergePlan, main: WorkbookModel, side: InputSide = 'main'): boolean {
   return main.sheets.some(
-    (mainSheet) => !plan.sheets.some((sheet) => sheet.mainName === mainSheet.name),
+    (mainSheet) => !plan.sheets.some((sheet) => sheet[NAME_OF[side]] === mainSheet.name),
   );
 }
 

@@ -14,6 +14,7 @@ import { AlignBudget, alignSequences, sortedBagSimilarity, type AlignPair } from
 import { must } from '../common/must';
 import { plural } from '../common/text';
 import type { DocBlock, DocModel } from './parse';
+import { docResidueDifferences } from './residue';
 import type { DocumentItemChanges } from '../items';
 import { diffDocItems, summarizeDocItems } from './items';
 
@@ -59,6 +60,10 @@ export interface DocDiff extends Partial<DocumentItemChanges> {
     moved: number;
     wordsAdded: number;
     wordsRemoved: number;
+    /** header, footer and note items, one each; always set by the engine (optional only so counts built by hand still type) */
+    items?: number;
+    /** phrases of alsoDifferent, one each; always set by the engine */
+    alsoDifferent?: number;
     /**
      * The number of entries the comparison lists, the one count of changes
      * (review 9, item 12; the server takes it rather than adding up the others):
@@ -545,6 +550,24 @@ function trackedText(model: DocModel): string {
  * them the markup is not named again.
  */
 function docAlsoDifferent(a: DocModel, b: DocModel, blocks: BlockDiff[]): string[] {
+  // what the packages hold differently beyond the models, block by block as aligned (residue.ts)
+  const pairs = blocks.flatMap((block) => {
+    const to = block.newIndex ?? block.move?.to;
+    return block.oldIndex === null || to === null || to === undefined
+      ? []
+      : [{ a: block.oldIndex, b: to }];
+  });
+  const own = modelAlsoDifferent(a, b, blocks);
+  const packages = docResidueDifferences(
+    a.residue,
+    b.residue,
+    pairs,
+    trackedText(a) !== trackedText(b),
+  );
+  return [...own, ...packages];
+}
+
+function modelAlsoDifferent(a: DocModel, b: DocModel, blocks: BlockDiff[]): string[] {
   if (trackedText(a) !== trackedText(b)) return [`${trackedText(b)} (was ${trackedText(a)})`];
   let markup = 0;
   for (const block of blocks)
@@ -831,14 +854,15 @@ export function diffDocs(a: DocModel, b: DocModel): DocDiff {
     const said = `also different: ${others.join('; ')}`;
     diff.summary = diff.summary === NO_CHANGES ? said : `${diff.summary}; ${said}`;
   }
+  counts.items = (diff.headersFooters?.length ?? 0) + (diff.notes?.length ?? 0);
+  counts.alsoDifferent = diff.alsoDifferent?.length ?? 0;
   counts.changes =
     counts.modified +
     counts.inserted +
     counts.deleted +
     counts.moved +
-    (diff.headersFooters?.length ?? 0) +
-    (diff.notes?.length ?? 0) +
-    (diff.alsoDifferent?.length ?? 0);
+    counts.items +
+    counts.alsoDifferent;
   // what the reader could not represent in either version comes first
   const notices = [...new Set([...(a.notices ?? []), ...(b.notices ?? []), ...work.notices()])];
   if (notices.length) diff.notices = notices;

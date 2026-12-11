@@ -1,5 +1,6 @@
 /** Rows and columns as the grid lays them out: keys, labels, tints, widths, and the cell where two meet. */
 import type { AxisEntry, SheetModel } from '../../../engine/browser';
+import { T } from '../../../shared/glossary';
 import type { Selection } from './addresses';
 
 /** Every entry exists on at least one side; old and new numbers are each used once per axis. */
@@ -25,16 +26,27 @@ export function rowClass(status: AxisEntry['status']): string {
   return '';
 }
 
-export const COLUMN_TITLE: Record<AxisEntry['status'], string | undefined> = {
-  same: undefined,
-  inserted: 'Column inserted',
-  deleted: 'Column deleted',
-};
-export const ROW_TITLE: Record<AxisEntry['status'], string | undefined> = {
-  same: undefined,
-  inserted: 'Row inserted',
-  deleted: 'Row deleted (shown as it was)',
-};
+/**
+ * What to call a row or column that is not the same in both versions. A line holding something
+ * past the end of the earlier version's data was added at the end, not inserted between others:
+ * nothing after it moved (the engine marks it `atEnd`).
+ */
+export function axisTitle(entry: AxisEntry, axis: 'r' | 'c'): string | undefined {
+  const row = axis === 'r';
+  if (entry.status === 'inserted') {
+    if (entry.atEnd) return row ? T.rowAdded : T.colAdded;
+    return row ? T.rowInserted : T.colInserted;
+  }
+  if (entry.status === 'deleted') return row ? 'Row deleted (shown as it was)' : T.colDeleted;
+  return undefined;
+}
+
+/** The short tag in a changed line's header: "inserted", "added at the end", "deleted". */
+export function axisTag(entry: AxisEntry): string | undefined {
+  if (entry.status === 'inserted') return entry.atEnd ? 'added at the end' : 'inserted';
+  if (entry.status === 'deleted') return 'deleted';
+  return undefined;
+}
 
 /** Whether the selected cell is in this row (axis 'r') or column (axis 'c'). */
 export function isSelectedAxis(

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 /** The evidence pack page, rendered in the app shell against a fake server. */
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/web/App';
 import { fakeApi } from './fake-api';
-import { DEMO_INSTANCE, PRIYA } from './instances';
+import { ACTING_AS_HEADER } from '../../src/shared/api/common';
+import { DEMO_INSTANCE, INSTANCE, PRIYA } from './instances';
 import bootstrap from './fixtures/bootstrap.json';
 import evidence from './fixtures/change-requests-20-evidence.json';
 
@@ -24,6 +25,28 @@ function openEvidence(instance: typeof DEMO_INSTANCE, pack: unknown = evidence):
 }
 
 describe('the evidence page', () => {
+  it('opened by its address, asks for the pack only once the tab knows its person', async () => {
+    // the pack names whoever asks for it, so the server refuses (428) a request that does not say
+    const api = fakeApi({
+      '/instance': INSTANCE,
+      '/me': PRIYA,
+      '/bootstrap': bootstrap,
+      '/change-requests/20/evidence': evidence,
+    });
+    render(
+      <MemoryRouter initialEntries={['/cr/20/evidence']}>
+        <App />
+      </MemoryRouter>,
+    );
+    const evidenceCalls = (): typeof api.calls =>
+      api.calls.filter((call) => call.path.startsWith('/change-requests/20/evidence'));
+    await waitFor(() => expect(evidenceCalls().length).toBeGreaterThan(0));
+    const asked = evidenceCalls();
+    expect(asked.map((call) => call.headers[ACTING_AS_HEADER.toLowerCase()])).toEqual(
+      asked.map(() => PRIYA.id),
+    );
+  });
+
   it('links its breadcrumb to the workspace the change request is in', async () => {
     // request 20 is in the second workspace, Bayview
     fakeApi({

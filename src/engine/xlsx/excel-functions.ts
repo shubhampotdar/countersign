@@ -12,7 +12,10 @@
  * - position: where a cell, a range or the formula itself sits, or the shape
  *   of what it reads: its value changes when a line is inserted or deleted
  *   inside or before what it reads, even an empty line (ROW, ROWS, MATCH,
- *   INDEX, COUNTBLANK, …)
+ *   INDEX, COUNTBLANK, …); and SINGLE, Excel's @, which reads the one cell of
+ *   a range in the formula's own row or column (reads.ts gives it to a range
+ *   written where one value is expected: a formula saved before dynamic
+ *   arrays reads it so)
  * - visibility: which rows show (SUBTOTAL, AGGREGATE)
  *
  * A function not in the table reads what cannot be told (`readsOf` is
@@ -70,13 +73,15 @@ XLOOKUP XMATCH XNPV XOR YEAR YEARFRAC YIELD YIELDDISC YIELDMAT Z.TEST ZTEST
 /** The kinds of reading a function has beyond the values its arguments name. */
 const BEYOND_VALUES: Record<Exclude<ReadingKind, 'values'>, string> = {
   stretched: 'SUMIF AVERAGEIF LOOKUP',
-  kind: 'ISFORMULA FORMULATEXT',
+  // SUBTOTAL and AGGREGATE skip the cells of their ranges holding a subtotal (nested-subtotals.ts)
+  kind: 'ISFORMULA FORMULATEXT SUBTOTAL AGGREGATE',
   position: `
     ROW COLUMN ROWS COLUMNS AREAS SHEET SHEETS MATCH XMATCH INDEX VLOOKUP HLOOKUP LOOKUP XLOOKUP
     COUNTBLANK COUNTIF COUNTIFS MINIFS MAXIFS TEXTJOIN ARRAYTOTEXT TRANSPOSE TAKE DROP CHOOSEROWS
     CHOOSECOLS WRAPROWS WRAPCOLS TOCOL TOROW EXPAND HSTACK VSTACK SORT SORTBY UNIQUE FILTER MMULT
     MINVERSE MDETERM FREQUENCY LINEST LOGEST TREND GROWTH XNPV XIRR DAVERAGE DCOUNT DCOUNTA DGET
-    DMAX DMIN DPRODUCT DSTDEV DSTDEVP DSUM DVAR DVARP`,
+    DMAX DMIN DPRODUCT DSTDEV DSTDEVP DSUM DVAR DVARP
+    SINGLE`,
   visibility: 'SUBTOTAL AGGREGATE',
 };
 
@@ -103,6 +108,31 @@ export function readsOf(name: string): ReadonlySet<ReadingKind> | undefined {
   return TABLE.get(name.toUpperCase());
 }
 
+/**
+ * The functions given a range whose result does not move when the range's
+ * lines are put in another order or an empty line is inserted in it:
+ * `SUM(A1:A9)` reads the values, `NPV(0.1,A1:A9)` and `SERIESSUM(2,0,1,A1:A9)`
+ * read them in order. A range given straight to any other function reads by
+ * position (reads.ts): the formula is fed when a line moves inside it. The
+ * list is what a generated test shows (tests/engine/order-free.test.ts): it
+ * gives every function of the table not already reading by position, under
+ * sixteen argument shapes, sixteen sets of numbers with their lines permuted
+ * and an empty one inserted, to HyperFormula, and the functions whose result
+ * never moved, of those it computes, are this list. A function the test
+ * cannot compute (HyperFormula does not have it, or no shape fits) is not
+ * shown, so it reads by position. AND is not here though Excel's skips an
+ * empty cell: HyperFormula reads one as 0, so the test cannot show it.
+ */
+export const ORDER_FREE_FUNCTIONS: ReadonlySet<string> = new Set(
+  words(`
+    AVEDEV AVERAGE AVERAGEA AVERAGEIF CORREL COUNT COUNTA COVAR COVARIANCE.P COVARIANCE.S DEVSQ
+    F.TEST FTEST FVSCHEDULE GCD GEOMEAN HARMEAN IMPRODUCT IMSUM ISFORMULA LARGE LCM MAX MAXA MEDIAN
+    MIN MINA MULTINOMIAL NETWORKDAYS.INTL OR PEARSON PERCENTILE PERCENTILE.EXC PERCENTILE.INC
+    PRODUCT QUARTILE QUARTILE.EXC QUARTILE.INC RSQ SKEW SKEW.P SLOPE SMALL STDEV STDEV.P STDEV.S
+    STDEVA STDEVP STDEVPA STEYX SUBTOTAL SUM SUMIF SUMIFS SUMPRODUCT SUMSQ SUMX2MY2 SUMX2PY2
+    SUMXMY2 T.TEST TTEST VAR VAR.P VAR.S VARA VARP VARPA WORKDAY.INTL XOR Z.TEST ZTEST`),
+);
+
 /** Every function whose reading can be told. */
 export const TOLD_FUNCTIONS: ReadonlySet<string> = new Set(TABLE.keys());
 
@@ -118,3 +148,95 @@ export const VOLATILE_FUNCTIONS: ReadonlySet<string> = new Set([
   'CELL',
   'INFO',
 ]);
+
+/**
+ * Functions Excel has whose reading cannot be told: known, so a formula
+ * calling one is written, and marked where a change reaches it.
+ */
+const CANNOT_TELL = `
+INDIRECT OFFSET CELL INFO LET LAMBDA GETPIVOTDATA CUBEKPIMEMBER CUBEMEMBER CUBEMEMBERPROPERTY
+CUBERANKEDMEMBER CUBESET CUBESETCOUNT CUBEVALUE WEBSERVICE FILTERXML RTD CALL REGISTER.ID
+EUROCONVERT SQL.REQUEST STOCKHISTORY IMAGE GROUPBY PIVOTBY PERCENTOF TRIMRANGE REGEXTEST
+REGEXEXTRACT REGEXREPLACE ECMA.CEILING ANCHORARRAY
+`;
+
+/**
+ * How a file stores a function newer than Excel 2007: `_xlfn.` before its
+ * name, and `_xlfn._xlws.` for FILTER and SORT. Excel reads one stored
+ * without its prefix as a name it does not know: #NAME?. The rest are
+ * stored as they are written.
+ */
+const STORED_WITH_XLFN = `
+AGGREGATE BETA.DIST BETA.INV BINOM.DIST BINOM.INV CEILING.PRECISE CHISQ.DIST CHISQ.DIST.RT
+CHISQ.INV CHISQ.INV.RT CHISQ.TEST CONFIDENCE.NORM CONFIDENCE.T COVARIANCE.P COVARIANCE.S
+ERF.PRECISE ERFC.PRECISE EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST FLOOR.PRECISE
+GAMMA.DIST GAMMA.INV GAMMALN.PRECISE HYPGEOM.DIST ISO.CEILING LOGNORM.DIST LOGNORM.INV MODE.MULT
+MODE.SNGL NEGBINOM.DIST NETWORKDAYS.INTL NORM.DIST NORM.INV NORM.S.DIST NORM.S.INV
+PERCENTILE.EXC PERCENTILE.INC PERCENTRANK.EXC PERCENTRANK.INC POISSON.DIST QUARTILE.EXC
+QUARTILE.INC RANK.AVG RANK.EQ STDEV.P STDEV.S T.DIST T.DIST.2T T.DIST.RT T.INV T.INV.2T T.TEST
+VAR.P VAR.S WEIBULL.DIST WORKDAY.INTL Z.TEST ECMA.CEILING
+ACOT ACOTH ARABIC BASE BINOM.DIST.RANGE BITAND BITLSHIFT BITOR BITRSHIFT BITXOR CEILING.MATH
+COMBINA COT COTH CSC CSCH DAYS DECIMAL ENCODEURL FILTERXML FLOOR.MATH FORMULATEXT GAMMA GAUSS IFNA
+IMCOSH IMCOT IMCSC IMCSCH IMSEC IMSECH IMSINH IMTAN ISFORMULA ISOWEEKNUM MUNIT NUMBERVALUE
+PDURATION PERMUTATIONA PHI RRI SEC SECH SHEET SHEETS SKEW.P UNICHAR UNICODE WEBSERVICE XOR
+FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORECAST.LINEAR
+CONCAT IFS MAXIFS MINIFS SWITCH TEXTJOIN
+XLOOKUP XMATCH SORTBY UNIQUE SEQUENCE RANDARRAY SINGLE ANCHORARRAY LET LAMBDA MAKEARRAY MAP
+REDUCE SCAN BYROW BYCOL ISOMITTED TEXTBEFORE TEXTAFTER TEXTSPLIT VSTACK HSTACK TOCOL TOROW
+WRAPROWS WRAPCOLS TAKE DROP CHOOSEROWS CHOOSECOLS EXPAND ARRAYTOTEXT VALUETOTEXT STOCKHISTORY
+IMAGE GROUPBY PIVOTBY PERCENTOF TRIMRANGE REGEXTEST REGEXEXTRACT REGEXREPLACE
+`;
+const STORED_WITH_XLWS = 'FILTER SORT';
+
+/**
+ * Functions a typed formula may not call, because Excel stores a formula with
+ * them in more than a prefix, which the engine does not write: LET and
+ * LAMBDA (and what takes a LAMBDA) store each name they define with
+ * `_xlpm.`; the dynamic-array functions return several values, stored with
+ * the cell's dynamic-array data (and the cells they fill); SINGLE and
+ * ANCHORARRAY are what Excel writes for @ and #. Each with the reason given
+ * in a refusal.
+ */
+const TYPED_NOT_STORED: Record<string, string> = {
+  ...Object.fromEntries(
+    words('LET LAMBDA MAP REDUCE SCAN MAKEARRAY BYROW BYCOL ISOMITTED').map((name) => [
+      name,
+      'Excel stores the names a LET or a LAMBDA defines in a form of its own, which the engine does not write',
+    ]),
+  ),
+  ...Object.fromEntries(
+    words(
+      `FILTER SORT SORTBY UNIQUE SEQUENCE RANDARRAY TEXTSPLIT VSTACK HSTACK TOCOL TOROW WRAPROWS
+      WRAPCOLS TAKE DROP CHOOSEROWS CHOOSECOLS EXPAND GROUPBY PIVOTBY TRIMRANGE`,
+    ).map((name) => [
+      name,
+      'it returns several values, which Excel stores with dynamic-array data the engine does not write',
+    ]),
+  ),
+  SINGLE: 'Excel stores @ in a form of its own, which the engine does not write',
+  ANCHORARRAY: 'Excel stores # in a form of its own, which the engine does not write',
+};
+
+/** Every function Excel has, as a formula calls it. */
+export const KNOWN_FUNCTIONS: ReadonlySet<string> = new Set([
+  ...TABLE.keys(),
+  ...words(CANNOT_TELL),
+]);
+
+/** The prefix a file stores a function with ('' for none), by the name a formula calls it. */
+export function storedPrefix(name: string): string {
+  const upper = name.toUpperCase();
+  if (XLWS.has(upper)) return '_xlfn._xlws.';
+  return XLFN.has(upper) ? '_xlfn.' : '';
+}
+
+const XLFN: ReadonlySet<string> = new Set(words(STORED_WITH_XLFN));
+const XLWS: ReadonlySet<string> = new Set(words(STORED_WITH_XLWS));
+
+/** Every function a file stores with a prefix. */
+export const PREFIXED_FUNCTIONS: ReadonlySet<string> = new Set([...XLFN, ...XLWS]);
+
+/** Why a typed formula may not call `name`, or undefined when it may. */
+export function notStoredWhenTyped(name: string): string | undefined {
+  return TYPED_NOT_STORED[name.toUpperCase()];
+}

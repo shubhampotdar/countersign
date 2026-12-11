@@ -56,10 +56,15 @@ function refusedPage(refusal: Refusal): ChangeRequestPageData {
   };
 }
 
+/** work that ran out of time: asking again starts it again */
+const TIMED_OUT =
+  'This ran out of time: the server stops any one task after 120 seconds, and it may have been busy. Ask again to try again.';
+
 const REFUSALS: { refusal: Refusal; askAgain: boolean }[] = [
   { refusal: { kind: 'too_large', message: TOO_LARGE }, askAgain: false },
   { refusal: { kind: 'unreadable', message: UNREADABLE }, askAgain: false },
   { refusal: { kind: 'not_checked', message: NOT_CHECKED }, askAgain: true },
+  { refusal: { kind: 'timed_out', message: TIMED_OUT }, askAgain: true },
 ];
 
 describe('the request’s page when its merge cannot be worked out', () => {
@@ -188,8 +193,11 @@ describe('a change that could not be compared, in lists', () => {
  * A refusal the server remembers for a while: work that stopped (`not_checked`) is answered the
  * same for a minute, so asking again says so (Cache-Control: no-cache), and the server tries now.
  */
-describe('asking again after work that stopped', () => {
-  const NOT_CHECKED_REFUSAL: Refusal = { kind: 'not_checked', message: NOT_CHECKED };
+describe.each([
+  ['not_checked', NOT_CHECKED],
+  ['timed_out', TIMED_OUT],
+] as const)('asking again after work that stopped (%s)', (kind, message) => {
+  const NOT_CHECKED_REFUSAL: Refusal = { kind, message };
 
   it('on the request’s page, asks the server to try now, not to answer what it remembers', async () => {
     const calls = openAt('/cr/5', { '/change-requests/5': refusedPage(NOT_CHECKED_REFUSAL) });
@@ -237,13 +245,13 @@ describe('asking again after work that stopped', () => {
     ['unreadable', UNREADABLE],
   ] as const)(
     'on the Changes tab, %s offers no asking again: it would be refused the same',
-    async (kind, message) => {
+    async (otherKind, words) => {
       openAt('/cr/5/changes', {
         '/change-requests/5': { ...crFixture, access: OWNER },
         '/change-requests/5/diff': {
           kind: 'refused',
           fileKind: 'docx',
-          refusal: { kind, message },
+          refusal: { kind: otherKind, message: words },
           from: crFixture.base,
           to: crFixture.head,
           outputs: null,

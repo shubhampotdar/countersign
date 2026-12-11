@@ -173,7 +173,7 @@ async function backAfterMerge(ui: Ui): Promise<void> {
   await ui.at(`/cr/${crId}`);
   await ui.waitText('Merged');
   await ui.page.goBack();
-  await ui.page.waitForNetworkIdle({ idleTime: 500 });
+  await ui.settled(500);
   const offered = await ui.page
     .$eval('[data-testid="complete-merge"]', (b) => !(b as HTMLButtonElement).disabled)
     .catch(() => false);

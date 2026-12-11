@@ -1,3 +1,4 @@
+import type { WorkbookResidue } from './residue';
 /**
  * Normalised, JSON-serialisable model of an .xlsx workbook.
  * Rows and columns are 1-based, like Excel.
@@ -102,6 +103,11 @@ export interface WorkbookModel {
    */
   parts?: Record<string, number>;
   /**
+   * what the package holds beyond the model, for the diff to compare after
+   * the models (residue.ts); set when read from a file
+   */
+  residue?: WorkbookResidue;
+  /**
    * when this file is a merge's output: what the draft changed outside the
    * cells that the file does not hold, each saying which side was kept
    * (unmodelled.ts); the "Nothing is lost in writing" check fails for each
@@ -174,6 +180,15 @@ export function orderedLinesOf(sheet: SheetModel): SheetLines {
 export function cellsOnLine(sheet: SheetModel, axis: 'row' | 'col', index: number): CellModel[] {
   const lines = orderedLinesOf(sheet);
   return (axis === 'row' ? lines.rows : lines.cols).get(index) ?? [];
+}
+
+/**
+ * Whether a row or column holds something: a formula or a value. A line of
+ * formatting alone is empty. Past the end of the data an empty line is not a
+ * line (align.ts pastTheEnd; the merge's appended lines, merge-axis.ts).
+ */
+export function lineHolds(sheet: SheetModel, axis: 'row' | 'col', index: number): boolean {
+  return cellsOnLine(sheet, axis, index).some((cell) => !isEmptyCell(cell));
 }
 
 /** A table and the cells it covers, its header and total rows included. */

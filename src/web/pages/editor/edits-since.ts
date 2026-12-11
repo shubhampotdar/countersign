@@ -13,12 +13,19 @@ export interface SheetEditsNow {
   typed: TypedCells;
   rowEdits: readonly RowEdit[];
   message: string;
+  /**
+   * what each place typed held before it was edited, as a save sends it: put back since, a place
+   * is offered as this even when the editor has reopened on the version the save made
+   */
+  before?: TypedCells;
 }
 
 /** A document's edits: each changed paragraph's wording, by its index. */
 export interface DocEditsNow {
   blocks: readonly (readonly [number, string])[];
   message: string;
+  /** each sent paragraph's wording before it was edited (see SheetEditsNow.before) */
+  before?: readonly (readonly [number, string])[];
 }
 
 /** The note typed for the save is the save's: kept only if it was changed since. */
@@ -44,12 +51,13 @@ export function sheetEditsSince(
   // where the cells the save sent are now
   const sentNow: Record<string, Record<string, string>> = {};
   for (const [sheet, cells] of Object.entries(sent.typed)) sentNow[sheet] = { ...cells };
+  // and what they held before, moved the same way
+  const beforeNow: Record<string, Record<string, string>> = {};
+  for (const [sheet, cells] of Object.entries(sent.before ?? {})) beforeNow[sheet] = { ...cells };
   for (const edit of rowsSince) {
-    sentNow[edit.sheet] = shiftTyped(
-      sentNow[edit.sheet] ?? {},
-      edit.row,
-      edit.kind === 'insertRow' ? 1 : -1,
-    );
+    const delta = edit.kind === 'insertRow' ? 1 : -1;
+    sentNow[edit.sheet] = shiftTyped(sentNow[edit.sheet] ?? {}, edit.row, delta);
+    beforeNow[edit.sheet] = shiftTyped(beforeNow[edit.sheet] ?? {}, edit.row, delta);
   }
   const typed: Record<string, Record<string, string>> = {};
   const add = (sheet: string, key: string, input: string): void => {
@@ -63,7 +71,8 @@ export function sheetEditsSince(
   // sent, then put back to what it was before: the new version has what was sent there
   for (const [sheet, cells] of Object.entries(sentNow)) {
     for (const key of Object.keys(cells)) {
-      if (now.typed[sheet]?.[key] === undefined) add(sheet, key, originalAt(sheet, key));
+      if (now.typed[sheet]?.[key] === undefined)
+        add(sheet, key, beforeNow[sheet]?.[key] ?? originalAt(sheet, key));
     }
   }
   return { typed, rowEdits: rowsSince, message: messageSince(sent.message, now.message) };
@@ -77,11 +86,12 @@ export function docEditsSince(
 ): DocEditsNow {
   const sentBlocks = new Map(sent.blocks);
   const nowBlocks = new Map(now.blocks);
+  const beforeBlocks = new Map(sent.before ?? []);
   const blocks: [number, string][] = [];
   for (const [index, text] of nowBlocks)
     if (sentBlocks.get(index) !== text) blocks.push([index, text]);
   for (const index of sentBlocks.keys()) {
-    if (!nowBlocks.has(index)) blocks.push([index, originalAt(index)]);
+    if (!nowBlocks.has(index)) blocks.push([index, beforeBlocks.get(index) ?? originalAt(index)]);
   }
   return { blocks, message: messageSince(sent.message, now.message) };
 }

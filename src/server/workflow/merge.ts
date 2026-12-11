@@ -76,6 +76,18 @@ function changeCount(diff: Comparison): number {
   return diff.counts.changes;
 }
 
+/**
+ * What the impact rule is judged on, apart from the files: the workspace's
+ * limit and approver, and the file's key outputs. The rule is worked out
+ * before the merge waits on the engine; if any of this changed meanwhile, the
+ * answer it gave no longer stands.
+ */
+function impactBasis(core: WorkflowCore, crId: number): string {
+  const cr = core.records.cr(crId);
+  const { impactBps, impactApprover } = core.records.workspace(cr.workspaceId);
+  return JSON.stringify([impactBps, impactApprover, keyOutputs(core, cr.fileId)]);
+}
+
 /** Write the merged file, check it, and store it if it passes. */
 async function writeAndCheck(core: WorkflowCore, plan: MergePlan): Promise<WrittenMerge> {
   if (!plan.key) {
@@ -125,6 +137,7 @@ export async function merge(
     if (records.file(cr.fileId).mainVersionId !== startMain) mainMoved();
     if (records.draft(cr.draftId).headVersionId !== startHead) headMoved();
   }
+  const basis = impactBasis(core, crId);
   const { blockers, kinds, rule } = await allBlockers(core, crId, resolutions);
   // the self-check's own refusal comes from writing, below, with its record and reason
   if (kinds.some((kind) => kind !== 'self_check_failed'))
@@ -246,6 +259,13 @@ export async function merge(
     if (records.draft(draft.id).status !== 'active') draftNotActive();
     // and the rules again, as they stand now, approvals included
     const now = mergeBlockers(core, crId);
+    // the impact rule cannot be worked out again here (engine work): changed since, it is not judged
+    if (impactBasis(core, crId) !== basis) {
+      now.blockers.push(
+        'The impact rule or the key outputs changed while this merge was being prepared. Merge again to apply the rule as it is now.',
+      );
+      now.kinds.push('impact_rule');
+    }
     if (rule?.applies && rule.triggered.length) {
       if (!approvedBy(core, crId, rule.approver)) {
         now.blockers.push(`Needs approval from ${rule.approverName} under the impact rule.`);

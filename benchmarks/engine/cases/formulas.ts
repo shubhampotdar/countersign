@@ -31,7 +31,7 @@ import {
 } from '../../../src/engine/xlsx/formula';
 import { mergeWorkbooks } from '../../../src/engine/xlsx/merge';
 import { parseXlsx } from '../../../src/engine/xlsx/parse';
-import { recalcWork } from '../../../src/engine/xlsx/recalc';
+import { BUDGET_EVALUATIONS, recalcWork } from '../../../src/engine/xlsx/recalc';
 import { traceOutputsDetailed } from '../../../src/engine/xlsx/trace';
 import type { Pos, WorkbookModel } from '../../../src/engine/xlsx/types';
 import { applyEditsDetailed, recalcXlsx } from '../../../src/engine/xlsx/write';
@@ -56,6 +56,13 @@ const OUTPUT_ROWS = [1, 2, 3, 4, 5, 6, 7];
  */
 const FORMULAS = Math.floor((0.97 * FORMULA_WORK_BUDGET * REFERENCES_PER_UNIT) / (2 * SPAN));
 
+/** How many times a merge evaluates a workbook (each of its files calibrated, then the result): it has that share of the budget. */
+const MERGE_EVALUATIONS = 4;
+const MERGE_SHARE = BUDGET_EVALUATIONS / MERGE_EVALUATIONS;
+
+/** The merge cases' SUMPRODUCTs: the merge's share of the budget. */
+const MERGE_FORMULAS = Math.floor(FORMULAS * MERGE_SHARE);
+
 const sheetFile = (rows: string[]): Buffer =>
   zip(workbookParts([worksheet(`<sheetData>${rows.join('')}</sheetData>`)]));
 
@@ -64,38 +71,39 @@ const sheetFile = (rows: string[]): Buffer =>
  * i is SUMPRODUCT of rows i to i + SPAN - 1 of A and B; F1 totals them and
  * F2:F7 read F1. `bump` adds to every input of column A.
  */
-function budgetFile(bump = 0, changedB2?: number): Buffer {
+function budgetFile(bump = 0, changedB2?: number, formulas = FORMULAS): Buffer {
   const rows: string[] = [];
-  for (let r = 1; r <= SPAN + FORMULAS; r++) {
+  for (let r = 1; r <= SPAN + formulas; r++) {
     const b = r === 2 && changedB2 !== undefined ? changedB2 : r % 7;
     let cells = `<c r="A${r}"><v>${r + bump}</v></c><c r="B${r}"><v>${b}</v></c>`;
-    if (r <= FORMULAS)
+    if (r <= formulas)
       cells += `<c r="D${r}"><f>SUMPRODUCT(A${r}:A${r + SPAN - 1},B${r}:B${r + SPAN - 1})</f></c>`;
-    if (r === 1) cells += `<c r="F1"><f>SUM(D1:D${FORMULAS})</f></c>`;
+    if (r === 1) cells += `<c r="F1"><f>SUM(D1:D${formulas})</f></c>`;
     else if (OUTPUT_ROWS.includes(r)) cells += `<c r="F${r}"><f>F1*${r}</f></c>`;
     rows.push(`<row r="${r}">${cells}</row>`);
   }
   return sheetFile(rows);
 }
 
-/** Rows of the shared-ranges cases: just inside the recalculation count (checked when built). */
+/** Rows of the shared-ranges cases: just inside the recalculation count (checked when built), and the merge's share of it. */
 const SHARED_ROWS = 3_950;
+const MERGE_SHARED_ROWS = 2_790;
 
 /**
  * SHARED_ROWS rows of a key (one of 50) in A and a number in B, and in C a
  * SUMIFS of B over the rows whose key is this row's, over whole columns;
  * `changedB50` sets B50.
  */
-function sharedRangesFile(changedB50?: number): Buffer {
+function sharedRangesFile(changedB50?: number, count = SHARED_ROWS): Buffer {
   const rows: string[] = [];
   // each key's total, as Excel would have stored it
   const totals = new Map<number, number>();
-  for (let r = 1; r <= SHARED_ROWS; r++)
+  for (let r = 1; r <= count; r++)
     totals.set(
       r % 50,
       (totals.get(r % 50) ?? 0) + (r === 50 && changedB50 !== undefined ? changedB50 : 1),
     );
-  for (let r = 1; r <= SHARED_ROWS; r++) {
+  for (let r = 1; r <= count; r++) {
     const b = r === 50 && changedB50 !== undefined ? changedB50 : 1;
     rows.push(
       `<row r="${r}"><c r="A${r}" t="inlineStr"><is><t>k${r % 50}</t></is></c><c r="B${r}"><v>${b}</v></c><c r="C${r}"><f>SUMIFS($B:$B,$A:$A,A${r})</f><v>${totals.get(r % 50)}</v></c></row>`,
@@ -104,22 +112,24 @@ function sharedRangesFile(changedB50?: number): Buffer {
   return sheetFile(rows);
 }
 
-/** Throws unless recalculating a model spends nearly all the budget. */
-function atRecalcBudget(model: WorkbookModel): WorkbookModel {
+/** Throws unless recalculating a model spends nearly all the budget, or its `share` of it. */
+function atRecalcBudget(model: WorkbookModel, share = 1): WorkbookModel {
+  const budget = FORMULA_WORK_BUDGET * share;
   const work = recalcWork(model)?.work ?? Infinity;
-  if (!(work <= FORMULA_WORK_BUDGET && work > 0.9 * FORMULA_WORK_BUDGET))
+  if (!(work <= budget && work > 0.9 * budget))
     throw new Error(
       `the case makes ${work} units of recalculation work, not just under the budget`,
     );
   return model;
 }
 
-/** Throws unless a model spends nearly all the budget, in the count recalculation uses and in tracing's. */
-function atBudget(model: WorkbookModel): WorkbookModel {
+/** Throws unless a model spends nearly all the budget, or its `share` of it, in the count recalculation uses and in tracing's. */
+function atBudget(model: WorkbookModel, share = 1): WorkbookModel {
+  const budget = FORMULA_WORK_BUDGET * share;
   const traced = formulaWork(model).work;
   const recalculated = recalcWork(model)?.work ?? Infinity;
   for (const work of [traced, recalculated])
-    if (!(work <= FORMULA_WORK_BUDGET && work > 0.9 * FORMULA_WORK_BUDGET))
+    if (!(work <= budget && work > 0.9 * budget))
       throw new Error(`the case makes ${work} units of formula work, not just under the budget`);
   return model;
 }
@@ -218,14 +228,16 @@ export const CASES: OperationCases = {
 
   'merge-recalc-shared-ranges': operationCase({
     operation: 'three-way merge (recalculating)',
-    what: `the applyEdits-shared-ranges workbook, Main changing B50 and the draft B60, merged and recalculated`,
+    what: `the applyEdits-shared-ranges shape at ${MERGE_SHARED_ROWS.toLocaleString('en-US')} rows, just inside a merge's share of the recalculation count (it evaluates the workbook four times), Main changing B50 and the draft B60, merged and recalculated`,
     prepare: async () => {
       const [base, main, branch] = await Promise.all(
-        [sharedRangesFile(), sharedRangesFile(2), sharedRangesFile()].map((file) =>
-          parseXlsx(file),
-        ),
+        [
+          sharedRangesFile(undefined, MERGE_SHARED_ROWS),
+          sharedRangesFile(2, MERGE_SHARED_ROWS),
+          sharedRangesFile(undefined, MERGE_SHARED_ROWS),
+        ].map((file) => parseXlsx(file)),
       );
-      atRecalcBudget(base);
+      atRecalcBudget(base, MERGE_SHARE);
       const cell = branch.sheets[0].cells['60:2'];
       if (cell) cell.value = 3;
       return { base, main, branch };
@@ -235,12 +247,16 @@ export const CASES: OperationCases = {
 
   'merge-recalc': operationCase({
     operation: 'three-way merge (recalculating)',
-    what: `the recalcXlsx case's workbook, Main changing every input in column A and the draft one input in column B, merged and recalculated`,
+    what: `the recalcXlsx case's shape at ${MERGE_FORMULAS} SUMPRODUCTs, just inside a merge's share of the budget (it evaluates the workbook four times), Main changing every input in column A and the draft one input in column B, merged and recalculated`,
     prepare: async () => {
       const [base, main, branch] = await Promise.all(
-        [budgetFile(), budgetFile(1), budgetFile(0, 99)].map((file) => parseXlsx(file)),
+        [
+          budgetFile(0, undefined, MERGE_FORMULAS),
+          budgetFile(1, undefined, MERGE_FORMULAS),
+          budgetFile(0, 99, MERGE_FORMULAS),
+        ].map((file) => parseXlsx(file)),
       );
-      atBudget(base);
+      atBudget(base, MERGE_SHARE);
       return { base, main, branch };
     },
     run: ({ base, main, branch }) => mergeWorkbooks(base, main, branch).notices,

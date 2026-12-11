@@ -54,6 +54,13 @@ threshold: a row whose every formula was rewritten is still the same row. Column
 same way, mixing formula shapes (80%) with values (20%), because a time series often has the same
 formula in every column and only the values tell them apart.
 
+A cell an array formula spills into holds the formula's output, not a value anyone typed, so it is
+compared by the formula and its place in it: a row whose input changed, with the array's value beside
+it, is the same row ([`spilledCells`](../src/engine/xlsx/align.ts)). The merge and the self-check
+compare such a cell the same way. A row with no label whose every cell one side changed is still
+taken for a row deleted and another inserted; in a merge where the other side edited it, that is a
+conflict worded as a deletion ([limitations](limitations.md#4-what-a-merge-compares-and-what-it-carries-whole)).
+
 Rows and columns depend on each other: to compare two rows you need to know which columns line up.
 [`alignSheets`](../src/engine/xlsx/align.ts) aligns columns over all rows, then rows over the paired
 columns, then columns again over the paired rows, then rows again.
@@ -116,19 +123,45 @@ request has a handful of the first and hundreds of the second: the Bayview rent 
 
 The counts and the one-line summary are taken from what the comparison lists, never counted
 apart from it ([`diff.ts`](../src/engine/xlsx/diff.ts)). Every row or column inserted or deleted
-is a change, an empty one too: an empty column inserted moves every cell and table after it. A
+inside the data is a change, an empty one too: an empty column inserted moves every cell and table
+after it. Past the end of the data an empty line is not a line
+([`pastTheEnd`](../src/engine/xlsx/align.ts), the rule the merge keeps for records added past the
+end): one row typed at row 7 of a four-row sheet is _1 row added at the end_, not three rows
+inserted, and rows 5 and 6 are where they were. A line that holds something past the earlier
+version's end is listed as added at the end (`atEnd`) and counted apart (`rowsAdded`,
+`colsAdded`); one that held something and is gone is deleted. A
 table (Insert > Table) that changed is an item of its own, saying what it is now, for example
 _named Sales; covers A1:C12 on Data; columns Name and Amt; a header row and no totals row_. A
 table that only moved with inserted or deleted rows and columns is not listed
 ([`tables-diff.ts`](../src/engine/xlsx/tables-diff.ts)). What the model holds that no list has
 an item for (column widths, merged cells, the date system, precision as displayed, the parts
 beyond the cells) is named after the counts as _also different: …_
-([`also-different.ts`](../src/engine/xlsx/also-different.ts)). So _No changes_ is said only of
-two workbooks equal in everything the model holds. Two guards hold this over every pair of real
+([`also-different.ts`](../src/engine/xlsx/also-different.ts)). Two guards hold this over every pair of real
 files and every mutation the sweep makes
 ([`comparison-complete.test.ts`](../tests/engine/comparison-complete.test.ts)). On the comparison
 before this rule they found 56 pairs of workbooks and 207 pairs of documents whose counts left out
 what the grid showed, and 1,102 pairs called equal that were not.
+
+After the models, the packages are compared ([`residue.ts`](../src/engine/xlsx/residue.ts) for
+workbooks, [`residue.ts`](../src/engine/docx/residue.ts) for documents). Every part, and every
+block of the parts the model reads, is compared in a canonical form, less what the model accounts
+for and less a short named list of noise ([limitations](limitations.md#what-a-comparison-leaves-out)).
+The earlier version's rows, columns, blocks and positioned parts (tables, drawings, charts) are first
+moved into the later one's layout, so what only moved with an inserted row is no difference. Each
+cell is compared by everything its format says (font, size, borders, alignment, protection), not
+only the bold, italic and colours the cell list shows. A document is compared paragraph by paragraph
+as the diff paired them, for what a paragraph holds beyond its text and markup: the codes of its
+fields, where its links point, the bytes of its pictures, the text of its comments, text boxes and
+tracked deletions. What is left is named through a table of phrases (_the page setup on “Rent”_,
+_hidden rows on “Rent” (row 3)_, _the codes of fields in paragraph 4_), or by the place it is in
+(_something else on the sheet “Rent”_). So _No changes_ is said only of two files alike in all but
+that noise. A mutation guard holds this: every real file, and the sweep's mutations of a few, are
+changed at random one place at a time (an attribute, the text of an element, an element taken out, a
+binary part's bytes), and each changed file is refused, or found different, or changed only where a
+rule of the noise list says
+([`package-complete.test.ts`](../tests/engine/package-complete.test.ts)). On the comparison before
+it, the review's 22 pairs were each called _No changes_
+([`package-differences.test.ts`](../tests/engine/package-differences.test.ts)).
 
 One number says how many changes a comparison holds: `counts.changes`, the number of entries it
 lists. For a workbook that is one per sheet added, removed or renamed, one per cell change
@@ -136,7 +169,18 @@ lists. For a workbook that is one per sheet added, removed or renamed, one per c
 one per item of every item list, tables included, and one per _also different_ phrase. For a
 document it is one per paragraph or table changed, added or removed, one per move (counted once),
 one per header, footer or note item, and one per _also different_ phrase. It is 0 exactly when the
-summary is _No changes_, and the server shows it rather than adding up counts of its own. The
+summary is _No changes_, and the server shows it rather than adding up counts of its own.
+
+Every other number a page shows about a comparison is a count of its own, taken from the lists the
+same way, so nothing outside the engine adds counts up. On a workbook and on each sheet: each kind
+of cell change; `formulaOnly`, formulas changed and not typed over; rows and columns inserted,
+added at the end and deleted, and `linesInserted` and `linesDeleted` for all of them; `edits`,
+every change but recalculated values; and `changes`, the sheet's entries (one more for a sheet
+added, removed or renamed). The sheets' `changes` add up to the workbook's with `items` (the
+entries of the item lists) and `alsoDifferent` (its phrases), which belong to no sheet. On a
+document: each kind of paragraph change, the words added and removed, `items` (headers, footers
+and notes) and `alsoDifferent`. The guard checks every one of them against the lists for every
+pair ([`comparison-complete.test.ts`](../tests/engine/comparison-complete.test.ts)). The
 parts beyond the cells leave out the custom document properties, where Countersign keeps its stamp
 ([`stamp.ts`](../src/engine/stamp.ts)), so a file and the same file stamped are _No changes_.
 
@@ -220,6 +264,17 @@ and each side may have inserted rows in each gap between base rows. The merged o
 gap, Main's insertions then the draft's, with identical insertions from both sides collapsed into
 one; then the base row itself, unless a side deleted it. A deletion wins unless the other side edited
 a cell in that row, which is a conflict (_delete the row_ or _keep it with the edits_).
+
+**Records added past the end.** The lines both sides add below (or right of) the data form one run:
+Main's first, then the draft's, one line where both wrote the same line alike. A range a side
+stretched from its data to the last of its own added records, such as Main's `=SUM(B2:B5)` over its
+new row 5, means "through the last record": it reaches the last line of the run with content in the
+range's own columns, so it takes in the draft's records too, and two sides extending the same total
+agree instead of conflicting. A note typed beside the records, in other columns, neither stops it nor
+is taken in. The same holds for a defined name, a table, a validation or conditional-format range and
+a print area. A range ending just before the run, covering none of it, is left as written. The merge
+names each formula carried, and each left short, in a notice; the self-check knows the rule
+([`formula.ts`](../src/engine/xlsx/formula.ts) `AxisMap.rangeEnd`).
 
 **Cells.** Every cell is compared in merged coordinates, with formulas from all three versions
 rewritten for every structural change on both sides. One side changed it: take that side. Both
@@ -327,7 +382,10 @@ Before Main moves, the merged bytes are parsed again and compared with both side
   into the merged file's layout, and in documents every header, footer and note, is held to the
   three-way rule on its own: the merged file has the value both versions agree on, or the one side's
   change, or (where both changed it) one of the three values
-  ([`items-check.ts`](../src/engine/xlsx/items-check.ts)).
+  ([`items-check.ts`](../src/engine/xlsx/items-check.ts));
+- a cell cleared with its formatting, or typed with a new one, has its format checked too, as a
+  change of format; cells the patch writer gave Main's formatting because the draft's style table
+  differs are counted as lost, as its notice says;
 
 - the written file is validated: a fault Excel or Word would repair on opening that none of the
   three versions had is residue ([`validate.ts`](../src/engine/common/validate.ts)).

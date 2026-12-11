@@ -23,6 +23,7 @@ import { addItems } from './items-read';
 import { formatValue } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 import { inventory } from './parts';
+import { attachResidue, residueOf } from './residue';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { unmergedOf } from './unmodelled';
 import { faultsOf, wayThroughOf } from '../common/written-faults';
@@ -215,6 +216,9 @@ export async function modelOf(pkg: Package, limits: Limits): Promise<Workbook> {
   );
   model.tables = tables;
   model.parts = inventory(pkg, limits);
+  // what the package holds beyond the model, for comparisons (residue.ts)
+  const residue = residueOf(pkg, limits, model);
+  if (residue) attachResidue(model, residue);
   // empty cells with a format stay out of the model, but ExcelJS holds them: the merge budget counts them
   const written = writtenCellsOf(pkg) ?? 0;
   let modelled = 0;

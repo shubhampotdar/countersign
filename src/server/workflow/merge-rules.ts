@@ -419,7 +419,12 @@ function asNewestDecisions<T>(
 }
 
 /** Refusals that are the server's, not the asker's: said as a blocker rather than answered as an error. */
-const SERVER_SIDE: ReadonlySet<ErrorCode> = new Set(['too_large', 'unavailable', 'rate_limited']);
+const SERVER_SIDE: ReadonlySet<ErrorCode> = new Set([
+  'too_large',
+  'timed_out',
+  'unavailable',
+  'rate_limited',
+]);
 
 /** Said when checking the merged file failed (a worker stopped in it); asking again checks again. */
 export const MERGED_FILE_UNCHECKED =

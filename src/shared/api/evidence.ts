@@ -271,4 +271,6 @@ export const getEvidence = endpoint({
   params: z.object({ id: IdParam }),
   query: z.object({ download: QueryFlag }),
   response: EvidencePack,
+  // `generatedBy`: the one who asks
+  namesCaller: true,
 });

@@ -35,17 +35,22 @@ import {
 import { EXCEL_ERRORS } from '../common/excel-errors';
 import { must } from '../common/must';
 import { MAX_COL, MAX_ROW, parseA1, parseRange, quoteSheetName, toA1 } from './a1';
+import { excelTextNumber } from './text-numbers';
 import {
   FORMULA_WORK_BUDGET,
   referenceRects,
   REFERENCES_PER_UNIT,
   WorkTally,
+  type Box,
   type FormulaWork,
+  skipBrackets,
 } from './formula';
 import {
   FormulaReader,
   isVolatile,
+  exactTableArea,
   reach,
+  readsAs,
   stretchedArea,
   type Area,
   type DependencyGraph,
@@ -54,10 +59,12 @@ import {
 import {
   cellKey,
   positionKey,
+  isEmptyCell,
   type CellModel,
   type CellValue,
   type Pos,
   type SheetModel,
+  type TableRange,
   withSheets,
   type Workbook,
   type WorkbookModel,
@@ -65,6 +72,9 @@ import {
 import { dateToSerial, formatValue, isError } from './values';
 import { asExcelText, excelDigits, installExcelRounding } from './excel-rounding';
 import { GRAPH_COMPLETE } from './graph-trust';
+import { displayFormula } from './stored-form';
+import { skippingNestedSubtotals } from './nested-subtotals';
+import { expandingThreeD } from './three-d';
 
 /**
  * Below this share of filled cells a sheet is held sparsely. HyperFormula's
@@ -109,6 +119,12 @@ export interface RecalcResult {
   /** formula cells a change may feed that the engine cannot compute: they keep Excel's value and are marked `stale` */
   stale?: Pos[];
   /**
+   * formula cells among the changed ones whose value is several values,
+   * spilling into the cells beside: what a formula stored without Excel's
+   * dynamic-array data cannot hold (a typed one is refused)
+   */
+  spilled?: Pos[];
+  /**
    * RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED when nothing was
    * recalculated: `model` is then the model given, but with `changed` every
    * formula a change reaches keeps Excel's value marked, and is in `stale`
@@ -148,8 +164,59 @@ export function localeDateText(model: WorkbookModel): Pos[] {
   return found;
 }
 
+/** Text in the one date form every locale reads alike, which Excel and HyperFormula both read as that day. */
+const ISO_DATE = /^ *\d{4}-\d{1,2}-\d{1,2} *$/;
+
+/**
+ * The text cells that arithmetic on them (A1*1, A1+0, --A1, VALUE(A1)) may
+ * read otherwise than Excel: those whose reading as a number by Excel's
+ * rules (text-numbers.ts) is not known, or is not HyperFormula's (a number
+ * beside a no-break space is #VALUE! to Excel and the number to
+ * HyperFormula; a thousands comma the other way round). HyperFormula's
+ * reading is its own, found by giving it the texts. A text Excel reads as
+ * #VALUE! by these rules is given only when it holds more than plain ASCII:
+ * HyperFormula reads no plain text as a number Excel does not.
+ */
+export function unsureNumberText(model: WorkbookModel): Pos[] {
+  const texts = new Map<string, Pos[]>();
+  for (const sheet of model.sheets)
+    for (const cell of Object.values(sheet.cells)) {
+      const text = cell.value;
+      if (cell.formula || typeof text !== 'string' || !/\p{Nd}/u.test(text) || ISO_DATE.test(text))
+        continue;
+      if (excelTextNumber(text) === null && !/[^\u0020-\u007E]/.test(text)) continue;
+      const at = texts.get(text);
+      const pos = { sheet: sheet.name, r: cell.r, c: cell.c };
+      if (at) at.push(pos);
+      else texts.set(text, [pos]);
+    }
+  if (!texts.size) return [];
+  const distinct = [...texts.keys()];
+  const probe = HyperFormula.buildFromArray(
+    distinct.map((text, i) => ["'" + text, `=A${i + 1}*1`]),
+    config(!!model.date1904),
+  );
+  try {
+    const sheet = must(probe.getSheetId(probe.getSheetNames()[0]), 'the probe sheet');
+    const found: Pos[] = [];
+    for (const [i, text] of distinct.entries()) {
+      const theirs = probe.getCellValue({ sheet, row: i, col: 1 });
+      const excel = excelTextNumber(text);
+      const alike =
+        excel !== undefined &&
+        (typeof theirs === 'number'
+          ? excel !== null && Math.abs(theirs - excel) <= 1e-12 * Math.max(1, Math.abs(excel))
+          : excel === null);
+      if (!alike) found.push(...(texts.get(text) ?? []));
+    }
+    return found;
+  } finally {
+    probe.destroy();
+  }
+}
+
 /** HyperFormula's settings for a workbook in the 1904 date system or not: always said, never assumed. */
-const config = (date1904: boolean): Partial<ConfigParams> => {
+export const config = (date1904: boolean): Partial<ConfigParams> => {
   installExcelRounding();
   return {
     licenseKey: 'gpl-v3',
@@ -329,19 +396,92 @@ export function withReadableNames(formula: string, aliases: ReadonlyMap<string, 
   return out;
 }
 
+/** A cell's absolute A1 address: $C$5. */
+const absolute = (r: number, c: number): string =>
+  toA1(r, c).replace(/^([A-Z]+)(\d+)$/, (_, col: string, row: string) => `$${col}$${row}`);
+
+/** A name as Excel writes one before a table's brackets. */
+const TABLE_NAME = /[\p{L}_\\][\p{L}\p{N}_.\\]*/uy;
+
+/**
+ * A formula with each of its tables' structured references (Sales[Amt],
+ * Sales[[#This Row],[Qty]], Sales[#Totals]) written as the cells it reads
+ * from the cell `at` ('Data'!$B$2:$B$40), which HyperFormula reads; one
+ * that is not one rectangle exactly (`exactTableArea`) is left, and the
+ * formula is not computed. Text in quotes and an external workbook's
+ * brackets are left as they are.
+ */
+export function withTablesWritten(
+  formula: string,
+  tables: ReadonlyMap<string, TableRange>,
+  at: { r: number; c: number },
+): string {
+  if (!tables.size || !formula.includes('[')) return formula;
+  let out = '';
+  let i = 0;
+  while (i < formula.length) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") {
+      // a text, or a quoted sheet's name: to its closing quote, a doubled one inside it
+      let end = i + 1;
+      while (end < formula.length && !(formula[end] === ch && formula[end + 1] !== ch))
+        end += formula[end] === ch ? 2 : 1;
+      out += formula.slice(i, end + 1);
+      i = end + 1;
+      continue;
+    }
+    if (ch === '[') {
+      const end = skipBrackets(formula, i);
+      out += formula.slice(i, end);
+      i = end;
+      continue;
+    }
+    TABLE_NAME.lastIndex = i;
+    const word =
+      /[\p{L}_\\]/u.test(ch) && !/[\p{L}\p{N}_.]/u.test(formula[i - 1] ?? '')
+        ? TABLE_NAME.exec(formula)?.[0]
+        : undefined;
+    if (!word) {
+      out += ch;
+      i++;
+      continue;
+    }
+    const next = i + word.length;
+    const table = formula[next] === '[' ? tables.get(word.toLowerCase()) : undefined;
+    if (!table) {
+      out += word;
+      i = next;
+      continue;
+    }
+    const end = skipBrackets(formula, next);
+    const area = exactTableArea(table, formula.slice(next, end), at);
+    out += area
+      ? `${quoteSheetName(table.sheet)}!${absolute(area.r1, area.c1)}${
+          area.r1 === area.r2 && area.c1 === area.c2 ? '' : `:${absolute(area.r2, area.c2)}`
+        }`
+      : formula.slice(i, end);
+    i = end;
+  }
+  return out;
+}
+
 /**
  * The model as HyperFormula is given it (`withReadableNames`): the same
- * model when every name and sheet's name is one it reads, else a copy whose
- * formulas and names read so. Positions and values are unchanged.
+ * model when every name and sheet's name is one it reads and it has no
+ * table, else a copy whose formulas and names read so, each table's
+ * structured references written as cells (`withTablesWritten`). Positions
+ * and values are unchanged.
  */
 function readableByHyperFormula(model: WorkbookModel): WorkbookModel {
   const aliases = nameAliases(model);
-  if (!aliases.size && model.sheets.every((sheet) => HF_SHEET.test(sheet.name))) return model;
+  const tables = new Map((model.tables ?? []).map((table) => [table.name.toLowerCase(), table]));
+  if (!aliases.size && !tables.size && model.sheets.every((sheet) => HF_SHEET.test(sheet.name)))
+    return model;
   const sheets = model.sheets.map((sheet) => {
     let cells: SheetModel['cells'] | undefined;
     for (const [key, cell] of Object.entries(sheet.cells)) {
       if (!cell.formula) continue;
-      const formula = withReadableNames(cell.formula, aliases);
+      const formula = withReadableNames(withTablesWritten(cell.formula, tables, cell), aliases);
       if (formula === cell.formula) continue;
       cells ??= { ...sheet.cells };
       cells[key] = { ...cell, formula };
@@ -563,7 +703,9 @@ export function withRangesCut(formula: string, extent: Extent): string {
  * column when the range is written out and n is a number (wholeLine). A
  * range a function stretches is written out stretched (withStretchedRanges).
  */
-export function forHyperFormula(written: string): string {
+export function forHyperFormula(stored: string): string {
+  // as Excel shows it: HyperFormula knows IFS, not _xlfn.IFS (stored-form.ts)
+  const written = displayFormula(stored);
   if (!/SUMPRODUCT|CHOOSE|INDEX|TRUE|FALSE|SUMIF|AVERAGEIF|LOOKUP/i.test(written)) return written;
   const formula = /SUMIF|AVERAGEIF|LOOKUP/i.test(written) ? withStretchedRanges(written) : written;
   let out = '';
@@ -986,15 +1128,21 @@ function countFormulas(
       const address: Address = { sheet: ids[i], row: cell.r - 1, col: cell.c - 1 };
       // counted as the calculation engine is given it: ranges past the data cut where they may be
       const { ast, errors, dependencies } = parser.parse(
-        '=' + withRangesCut(cell.formula, extent),
+        '=' + withRangesCut(displayFormula(cell.formula), extent),
         address,
       );
       if (errors.length) continue;
       arrays.maxHeight = 1;
       arrays.maxWidth = 1;
-      for (const dependency of dependencies)
-        addDependency(tally, byId, dependency.absolutize(address), arrays);
+      const boxes: Array<[string, Box]> = [];
+      for (const dependency of dependencies) {
+        const box = dependencyBox(byId, dependency.absolutize(address), arrays);
+        if (box) boxes.push(box);
+      }
       arrays.address = address;
+      // a range read again is weighed by the functions reading this formula's ranges
+      const weight = boxes.length ? readWeight(ast, arrays) : 1;
+      for (const [sheetKey, box] of boxes) tally.add(sheetKey, box, weight);
       tally.addReads(arrays.cost(ast, false));
       // an array formula fills its whole output; one HyperFormula cannot place costs nothing
       const output = predictor.checkArraySize(ast, address);
@@ -1006,20 +1154,94 @@ function countFormulas(
   return tally.finish((sheetKey) => byId.get(Number(sheetKey))?.sheet);
 }
 
-/** Adds a dependency's cells to the tally, a whole column or row cut at the used size of its sheet. */
-function addDependency(
-  tally: WorkTally,
+/**
+ * What reading a range costs HyperFormula 3.5 per call, by the function
+ * that reads it, against the costliest kind measured (the conditional
+ * functions, about 0.25 microseconds a cell): `area` per cell of the range,
+ * `lines` per row a lookup searches (per column for HLOOKUP). Measured with
+ * the workbook's own settings, 2,000 to 8,000 calls over ranges of 2,000 to
+ * 8,000 rows and 1 to 8 columns, time growing with calls times cells in each:
+ *   COUNTIF 0.25, SUMIF and SUMIFS 0.15, COUNTIFS 0.17 a cell;
+ *   VLOOKUP, MATCH (exact) 0.13 a row searched and 0.017 a cell;
+ *   INDEX 0.04, SUMPRODUCT 0.08 a cell (each call reads its range whole);
+ *   SUM, AVERAGE, MAX 0.03 to 0.04 a cell.
+ * A function not measured counts as the costliest.
+ */
+const READ_COSTS: Record<string, { area: number; lines?: 'rows' | 'columns' }> = {
+  ...Object.fromEntries(
+    ['VLOOKUP', 'MATCH', 'XMATCH', 'XLOOKUP', 'LOOKUP'].map((name) => [
+      name,
+      { area: 0.08, lines: 'rows' as const },
+    ]),
+  ),
+  HLOOKUP: { area: 0.08, lines: 'columns' },
+  INDEX: { area: 0.2 },
+  SUMPRODUCT: { area: 0.4 },
+  ...Object.fromEntries(
+    ['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'COUNTA'].map((name) => [name, { area: 0.16 }]),
+  ),
+};
+/** What a lookup costs per row (or column) it searches, against the costliest kind. */
+const LINE_COST = 0.6;
+
+/** The range references of an AST, each with the function whose argument it is (innermost). */
+function rangesRead(node: AstNode, reader: string, out: Array<[string, AstNode]>): void {
+  if (node.type === 'CELL_RANGE' || node.type === 'COLUMN_RANGE' || node.type === 'ROW_RANGE') {
+    out.push([reader, node]);
+    return;
+  }
+  if (node.type === 'FUNCTION_CALL') {
+    for (const arg of (node.args ?? []) as AstNode[])
+      rangesRead(arg, node.procedureName ?? '', out);
+    return;
+  }
+  if (node.left) rangesRead(node.left, reader, out);
+  if (node.right) rangesRead(node.right, reader, out);
+  if (node.expression) rangesRead(node.expression, reader, out);
+  if (node.value && typeof node.value === 'object' && 'type' in node.value)
+    rangesRead(node.value as AstNode, reader, out);
+  if (node.type === 'ARRAY' && Array.isArray(node.args))
+    for (const row of node.args as AstNode[][])
+      for (const item of row) rangesRead(item, reader, out);
+}
+
+/**
+ * What reading a formula's ranges again costs per cell, against the
+ * costliest kind (1): the cost of each range by the function reading it,
+ * over their cells. 1 when it reads no range.
+ */
+function readWeight(ast: AstNode, arrays: ArrayCost): number {
+  const ranges: Array<[string, AstNode]> = [];
+  rangesRead(ast, '', ranges);
+  let cells = 0;
+  let cost = 0;
+  for (const [reader, node] of ranges) {
+    const { width, height } = arrays.size(node, false);
+    const area = width * height;
+    const known = READ_COSTS[reader];
+    cells += area;
+    if (!known) cost += area;
+    else
+      cost +=
+        known.area * area +
+        (known.lines ? LINE_COST * (known.lines === 'rows' ? height : width) : 0);
+  }
+  return cells ? Math.min(1, cost / cells) : 1;
+}
+
+/** A dependency's cells, a whole column or row cut at the used size of its sheet; undefined for a name. */
+function dependencyBox(
   byId: Map<number, { sheet: SheetModel; height: number; width: number }>,
   dependency: unknown,
   arrays: ArrayCost,
-): void {
+): [string, Box] | undefined {
   let start: CellAt;
   let end: CellAt;
   if (isRange(dependency)) ({ start, end } = dependency);
   else if (isCell(dependency)) start = end = dependency;
-  else return; // a name: the calculation engine is not given any
+  else return undefined; // a name: the calculation engine is not given any
   const sheet = byId.get(start.sheet);
-  if (!sheet || start.sheet !== end.sheet) return;
+  if (!sheet || start.sheet !== end.sheet) return undefined;
   arrays.maxHeight = Math.max(arrays.maxHeight, sheet.height);
   arrays.maxWidth = Math.max(arrays.maxWidth, sheet.width);
   const r1 = Math.min(start.row, end.row) + 1;
@@ -1032,15 +1254,36 @@ function addDependency(
     Math.max(start.col, end.col) + 1,
     Number.isFinite(end.col) ? MAX_COL : sheet.width,
   );
-  if (r2 < r1 || c2 < c1) return;
-  tally.add(String(start.sheet), { r1, c1, r2, c2 });
+  if (r2 < r1 || c2 < c1) return undefined;
+  return [String(start.sheet), { r1, c1, r2, c2 }];
 }
 
-/** The sentence to show instead of recalculated values, or null when the model is recalculated. */
-export function recalcNotice(model: WorkbookModel): string | null {
+/**
+ * How many times the budget allows the calculation engine to evaluate a
+ * workbook in one operation: an edit evaluates it before the change (to
+ * calibrate) and after. An operation evaluating it more often has the budget
+ * shared out: a merge calibrates against each of its three files and
+ * evaluates the result, four times, so it has half (measured at the tenth
+ * review's SUMIFS summary, 300 SUMIFS over two whole columns of 50,000
+ * rows, just inside the budget: 7 seconds an evaluation, 14 for an edit and
+ * 33 for a merge, over the bar's 30).
+ */
+export const BUDGET_EVALUATIONS = 2;
+
+/**
+ * The sentence to show instead of recalculated values, or null when the
+ * model is recalculated by an operation evaluating it `evaluations` times
+ * (BUDGET_EVALUATIONS, an edit's, unless said).
+ */
+export function recalcNotice(
+  model: WorkbookModel,
+  evaluations = BUDGET_EVALUATIONS,
+): string | null {
   const work = recalcWork(model);
   if (!work) return RECALC_FAILED;
-  if (!(work.work <= FORMULA_WORK_BUDGET)) return RECALC_SKIPPED;
+  const budget =
+    (FORMULA_WORK_BUDGET * BUDGET_EVALUATIONS) / Math.max(BUDGET_EVALUATIONS, evaluations);
+  if (!(work.work <= budget)) return RECALC_SKIPPED;
   return textHeld(model) <= TEXT_BUDGET ? null : RECALC_TOO_MUCH_TEXT;
 }
 
@@ -1138,6 +1381,9 @@ function graphOf(hf: HyperFormula): DependencyGraph {
     holds(pos, reading) {
       if (!reading.simple) return false;
       for (const name of reading.functions) if (!GRAPH_COMPLETE.has(name)) return false;
+      // what reads the kind of its cells (a subtotal it skips) is not given to the engine as it
+      // stands, so the engine's edges are not its own: the reader follows its formula
+      if (readsAs(reading, 'kind')) return false;
       const sheet = hf.getSheetId(pos.sheet);
       if (sheet === undefined) return false;
       const value = hf.getCellValue({ sheet, row: pos.r - 1, col: pos.c - 1 });
@@ -1192,6 +1438,33 @@ function addNames(hf: HyperFormula, model: WorkbookModel): void {
   });
 }
 
+/** The most cells of a range `blankByPosition` looks through; a larger one counts as holding a blank. */
+const BLANK_LOOK = 100_000;
+
+/**
+ * Whether a formula gives a range to a function that reads it by position
+ * without being declared to (`Reading.byPosition`: SERIESSUM's coefficients,
+ * NPV's cash flows) and the range holds an empty cell. Calibration cannot
+ * vouch for it: the unchanged inputs may hold no blank, and HyperFormula
+ * skips one where Excel may count it where it stands (SERIESSUM(2,0,1,A1:A4)
+ * over 1, empty, 1, 1: 7 against Excel's 13, the tenth review). Such a
+ * formula keeps Excel's value, marked.
+ */
+function blankByPosition(model: Workbook, reading: Reading | null): boolean {
+  if (!reading?.byPosition) return false;
+  for (const area of reading.areas) {
+    const cells = (area.r2 - area.r1 + 1) * (area.c2 - area.c1 + 1);
+    if (cells <= 1) continue;
+    if (cells > BLANK_LOOK) return true;
+    const sheet = model.sheets.find((one) => one.name.toLowerCase() === area.sheet);
+    if (!sheet) return true;
+    for (let r = area.r1; r <= area.r2; r++)
+      for (let c = area.c1; c <= area.c2; c++)
+        if (isEmptyCell(sheet.cells[cellKey(r, c)])) return true;
+  }
+  return false;
+}
+
 /**
  * Whether the engine could not compute a formula: an array formula (it would
  * evaluate it as one value), a function whose results are known to differ
@@ -1219,11 +1492,24 @@ function cannotCompute(
   if (!calibrated && [...calls].some((name) => SEEN_BY_CALIBRATION.has(name))) return true;
   if (!(computed instanceof DetailedCellError)) return false;
   if (computed.message === TOO_LONG) return false;
+  // an error from the engine not reading the formula as Excel does is never Excel's
+  if (MISREAD.test(computed.message)) return true;
   // an error Excel does not have (#CYCLE!: a circular reference, which Excel may iterate)
   if (!EXCEL_ERRORS.has(computed.value)) return true;
   if (!(calibrated ? INPUT_ERRORS : DIVERGENT_ERRORS).has(computed.value)) return false;
   return !(isError(cell.value) && cell.value.error === computed.value);
 }
+
+/**
+ * What the engine says of an error that comes from its reading of the
+ * formula, not from computing it: a syntax it does not know (Parsing
+ * error.), and a sheet it does not have, which Excel never stores (its
+ * reference would be #REF! in the text): a name it reads otherwise, such as
+ * a quoted 3-D reference; and a function given a number of arguments
+ * Excel would not have stored (=ISBLANK()). Checked over every form of
+ * formula in reference-forms.test.ts.
+ */
+const MISREAD = /^(?:Parsing error\b|Sheet does not exist\b|Wrong number of arguments\b)/;
 
 /**
  * The errors the engine gives where Excel has a value or another error. A
@@ -1390,9 +1676,10 @@ export interface RecalcOptions {
    * The version whose stored values the unchanged cells hold, to calibrate
    * against (`calibrate`). Given with `changed`, a formula a change feeds
    * is recalculated only when the engine, on that version's own inputs,
-   * reproduces the value Excel stored for it there.
+   * reproduces the value Excel stored for it there. Several (a merge's
+   * files): in each that holds the formula, its stored value reproduced.
    */
-  calibration?: Calibration;
+  calibration?: Calibration | Calibration[];
 }
 
 /** The version a recalculated model was made from, and where its cells were in it. */
@@ -1482,8 +1769,27 @@ function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefin
 }
 
 /** HyperFormula holding the model, its names given; the text budget set for it. */
+/**
+ * The model as the engine is given it, and the formulas it cannot be given
+ * exactly, by `positionKey`, to be marked: no formula whose meaning the
+ * engine would take otherwise than Excel is given to it as it stands.
+ * SUBTOTAL and AGGREGATE without the subtotals Excel skips in their ranges
+ * (nested-subtotals.ts); 3-D references written out over their sheets
+ * (three-d.ts).
+ */
+function givenToEngine(model: WorkbookModel): { model: WorkbookModel; unclear: Set<string> } {
+  const subtotals = skippingNestedSubtotals(model);
+  const threeD = expandingThreeD(subtotals.model);
+  return {
+    model: threeD.model,
+    unclear: threeD.unclear.size
+      ? new Set([...subtotals.unclear, ...threeD.unclear])
+      : subtotals.unclear,
+  };
+}
+
 function buildEngine(written: WorkbookModel): HyperFormula {
-  const model = readableByHyperFormula(written);
+  const model = readableByHyperFormula(givenToEngine(written).model);
   countText();
   textLeft = { chars: TEXT_BUDGET - textHeld(model) };
   const sheets: Sheets = {};
@@ -1593,14 +1899,17 @@ function refused(model: Workbook, notice: string, given: Pos[] | undefined): Rec
  * notice says so, and what the changes reach is marked (`refused`).
  */
 export function recalcModel(model: Workbook, options: RecalcOptions = {}): RecalcResult {
-  const notice = recalcNotice(model);
+  const given = options.changed;
+  const calibrations = options.calibration ? [options.calibration].flat() : [];
+  // each version calibrated against is evaluated once, and the model once more
+  const notice = recalcNotice(model, 1 + (given?.length ? calibrations.length : 0));
   if (notice) return refused(model, notice, options.changed);
   let hf: HyperFormula | undefined;
   try {
-    const given = options.changed;
-    const calibration = options.calibration;
-    // first, and alone: the unchanged version, calibrated
-    const verdicts = calibration && given?.length ? calibrate(calibration, given) : undefined;
+    // first, and alone: each unchanged version, calibrated, one engine at a time
+    const verdicts = given?.length
+      ? calibrations.map((calibration) => ({ calibration, found: calibrate(calibration, given) }))
+      : [];
     // what reading the file and calibrating left behind goes before the instance is built: the
     // build is the peak, and how much garbage it found held made it vary by 140 MB from run to run
     collectGarbage();
@@ -1608,13 +1917,19 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
     let changed = 0;
     const stale: Pos[] = [];
     /** What calibration said of a formula: undefined when it gave no verdict. */
+    // failed in any file that holds the formula is failed; reproduced in one and failed in none, reproduced
     const verdictOf = (sheet: string, cell: CellModel): keyof Verdicts | undefined => {
-      if (!verdicts || !calibration || !cell.formula) return undefined;
-      const at = calibration.origin(sheet, cell.r, cell.c, cell.formula);
-      if (!at) return undefined;
-      const key = positionKey(at.sheet, at.r, at.c);
-      if (verdicts.failed.has(key)) return 'failed';
-      return verdicts.reproduced.has(key) ? 'reproduced' : undefined;
+      if (!cell.formula) return undefined;
+      let verdict: keyof Verdicts | undefined;
+      for (const { calibration, found } of verdicts) {
+        if (!found) continue;
+        const at = calibration.origin(sheet, cell.r, cell.c, cell.formula);
+        if (!at) continue;
+        const key = positionKey(at.sheet, at.r, at.c);
+        if (found.failed.has(key)) return 'failed';
+        if (found.reproduced.has(key)) verdict = 'reproduced';
+      }
+      return verdict;
     };
     // worked out only when needed: what the changes feed, and every formula the dependency graph cannot see through
     const engine = must(hf, 'the calculation engine');
@@ -1633,25 +1948,36 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
         row: cell.r - 1,
         col: cell.c - 1,
       });
+    // the changed formulas whose value spills into the cells beside
+    const spilled: Pos[] = [];
+    for (const pos of given ?? []) {
+      const id = engine.getSheetId(pos.sheet);
+      if (id === undefined) continue;
+      if (engine.getCellType({ sheet: id, row: pos.r - 1, col: pos.c - 1 }) === 'ARRAYFORMULA')
+        spilled.push(pos);
+    }
     // the formulas a change may feed that the engine cannot compute, and the cells an array of them fills
     const blockedFrom: Pos[] = [];
+    // a formula the engine could not be given exactly
+    const { unclear } = givenToEngine(model);
     for (const sheet of model.sheets)
       for (const cell of Object.values(sheet.cells)) {
         if (!cell.formula || !isFed(sheet.name, cell)) continue;
+        if (unclear.has(positionKey(sheet.name, cell.r, cell.c))) {
+          blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+          continue;
+        }
         const verdict = verdictOf(sheet.name, cell);
+        // each formula's reading is made here, once, and not kept: one per formula held to
+        // the end cost 140 MB at the cell limit (bar case recalcXlsx-worst-workbook-cells)
+        const reading = reader.read(sheet.name, cell.formula, cell);
         // the engine did not reproduce Excel's value from the unchanged inputs: it keeps Excel's
         // with precision as displayed Excel rounds what each cell shows first: the engine does not
         if (
           verdict !== 'failed' &&
           !model.precisionAsDisplayed &&
-          // each formula's reading is made here, once, and not kept: one per formula held to
-          // the end cost 140 MB at the cell limit (bar case recalcXlsx-worst-workbook-cells)
-          !cannotCompute(
-            valueOf(sheet, cell),
-            cell,
-            reader.read(sheet.name, cell.formula, cell),
-            verdict === 'reproduced',
-          )
+          !cannotCompute(valueOf(sheet, cell), cell, reading, verdict === 'reproduced') &&
+          !blankByPosition(model, reading)
         )
           continue;
         blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
@@ -1662,8 +1988,9 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
             if (r !== cell.r || c !== cell.c) blockedFrom.push({ sheet: sheet.name, r, c });
       }
     // text a locale would read as a date, and what reads it a change feeds: the engine does not
-    // guess the day and month order, so these keep Excel's value, marked
-    const dateText = localeDateText(model);
+    // guess the day and month order, so these keep Excel's value, marked; and text arithmetic may
+    // read as a number otherwise than Excel (a number beside a no-break space)
+    const dateText = [...localeDateText(model), ...unsureNumberText(model)];
     if (dateText.length) {
       const readers = reach(model, dateText, graph, reader);
       for (const sheet of model.sheets)
@@ -1705,7 +2032,12 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
       }
       out.sheets.push({ ...sheet, cells });
     }
-    return stale.length ? { model: out, changed, stale } : { model: out, changed };
+    return {
+      model: out,
+      changed,
+      ...(stale.length ? { stale } : {}),
+      ...(spilled.length ? { spilled } : {}),
+    };
   } catch (error) {
     const failed = error instanceof TooMuchText ? RECALC_TOO_MUCH_TEXT : RECALC_FAILED;
     return refused(model, failed, options.changed);

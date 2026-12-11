@@ -5,7 +5,7 @@
  * follow it, so formatting, widths and heights travel with the rows and
  * columns they belong to.
  */
-import { AxisMap } from './formula';
+import { AxisMap, type AppendedRun } from './formula';
 
 export type Side = 'main' | 'branch';
 export type SourceSide = Side | 'base';
@@ -15,6 +15,10 @@ export interface Origin {
   base?: number;
   main?: number;
   branch?: number;
+  /** a line with content one side or both added past the starting point's end (merge-axis.ts `appendedLines`) */
+  appended?: true;
+  /** on such a line, where on the other axis each side has content, in the result (merge.ts) */
+  across?: Partial<Record<Side, number[]>>;
 }
 
 export interface StyleSource {
@@ -116,9 +120,31 @@ export function axisMapFromOrigins(
     map[position] = i + 1;
     if (!last || position > last.from) last = { from: position, to: i + 1 };
   });
-  if (last) return new AxisMap(map, last.to - sourceLength);
+  if (last) return new AxisMap(map, last.to - sourceLength, appendedRun(origins, side));
   // an empty sheet on this side: the result's lines are the other side's typing, and move nothing
   return new AxisMap(map, sourceLength ? origins.length - sourceLength : 0);
+}
+
+/** The lines added past the starting point's end, as `side` sees them; undefined when there are none. */
+function appendedRun(origins: Origin[], side: SourceSide): AppendedRun | undefined {
+  let start = 0;
+  let end = 0;
+  const lines = new Set<number>();
+  const mine = new Map<number, readonly number[]>();
+  const theirs = new Map<number, readonly number[]>();
+  origins.forEach((origin, i) => {
+    if (!origin.appended) return;
+    start ||= i + 1;
+    end = i + 1;
+    for (const one of ['main', 'branch'] as const) {
+      const at = origin.across?.[one];
+      if (at) (one === side ? mine : theirs).set(i + 1, at);
+    }
+    if (origin[side] !== undefined) lines.add(origin[side]);
+  });
+  if (!start) return undefined;
+  if (!lines.size) return { start, end, first: Infinity, last: Infinity, mine, theirs };
+  return { start, end, first: Math.min(...lines), last: Math.max(...lines), mine, theirs };
 }
 
 /** Position on `side` -> 1-based position in the merged axis; 0 where the result does not have it. */

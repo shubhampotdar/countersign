@@ -31,7 +31,7 @@ export const NOT_COMPARED_YET: Refusal = {
 };
 
 /** Refusals that are the server's, not the asker's: said on a read, never failing it. */
-const SERVER_SIDE = new Set(['too_large', 'unavailable', 'rate_limited']);
+const SERVER_SIDE = new Set(['too_large', 'timed_out', 'unavailable', 'rate_limited']);
 
 /**
  * What a read says for an error its engine work met; `notChecked` is the
@@ -42,6 +42,8 @@ const SERVER_SIDE = new Set(['too_large', 'unavailable', 'rate_limited']);
 export function readRefusal(error: unknown, notChecked: string): Refusal | undefined {
   if (error instanceof HttpError) {
     if (error.code === 'too_large') return { kind: 'too_large', message: error.message };
+    // the machine was busy, not the file too large: its words offer asking again
+    if (error.code === 'timed_out') return { kind: 'timed_out', message: error.message };
     // the engine refused a file it was given as invalid: no fault of the person reading
     if (error instanceof EngineRefusal && error.code === 'invalid_request')
       return { kind: 'unreadable', message: error.message };

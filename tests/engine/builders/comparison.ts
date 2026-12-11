@@ -8,7 +8,8 @@
  */
 import type { DocDiff } from '../../../src/engine/docx/diff';
 import type { DocModel } from '../../../src/engine/docx/parse';
-import type { WorkbookDiff } from '../../../src/engine/xlsx/diff';
+import type { CellChange } from '../../../src/engine/xlsx/classify';
+import type { AxisEntry, StructuralChange, WorkbookDiff } from '../../../src/engine/xlsx/diff';
 import { canonicalFormula } from '../../../src/engine/xlsx/formula';
 import { isEmptyCell, type CellValue, type WorkbookModel } from '../../../src/engine/xlsx/types';
 
@@ -143,56 +144,77 @@ export function documentDifferences(a: DocModel, b: DocModel): string[] {
 }
 
 /** Where a workbook diff's counts or summary are not what it lists; empty when they are. */
+/** Lines the grid shows inserted or deleted. */
+const grid = (entries: AxisEntry[]) => entries.filter((e) => e.status !== 'same').length;
+/** Lines the grid shows added at the end. */
+const atEnd = (entries: AxisEntry[]) => entries.filter((e) => e.atEnd).length;
+/** Words as the engine counts them (docx/diff.ts countWords). */
+const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
 export function workbookCountFaults(diff: WorkbookDiff): string[] {
   const out: string[] = [];
-  const total = {
-    input: 0,
-    formula: 0,
-    recalc: 0,
-    format: 0,
-    hardcoded: 0,
-    rowsInserted: 0,
-    rowsDeleted: 0,
-    colsInserted: 0,
-    colsDeleted: 0,
-  };
+  const total = new Map<string, number>();
   let changedSheets = 0;
+  let sheetChanges = 0;
   for (const sheet of diff.sheets) {
-    const listed = {
-      input: sheet.changes.filter((c) => c.type === 'input').length,
-      formula: sheet.changes.filter((c) => c.type === 'formula').length,
-      recalc: sheet.changes.filter((c) => c.type === 'recalc').length,
-      format: sheet.changes.filter((c) => c.type === 'format').length,
-      hardcoded: sheet.changes.filter((c) => c.hardcoded).length,
-      rowsInserted: sheet.structural.filter((s) => s.kind === 'row-inserted').length,
-      rowsDeleted: sheet.structural.filter((s) => s.kind === 'row-deleted').length,
-      colsInserted: sheet.structural.filter((s) => s.kind === 'col-inserted').length,
-      colsDeleted: sheet.structural.filter((s) => s.kind === 'col-deleted').length,
+    const name = sheet.newName ?? sheet.oldName;
+    const cells = (test: (change: CellChange) => boolean) => sheet.changes.filter(test).length;
+    const lines = (test: (line: StructuralChange) => boolean) =>
+      sheet.structural.filter(test).length;
+    const own = Number(['added', 'removed', 'renamed'].includes(sheet.status));
+    // each count, from the lists alone (the tenth review: every number a page shows is a field)
+    const listed: Record<string, number> = {
+      input: cells((c) => c.type === 'input'),
+      formula: cells((c) => c.type === 'formula'),
+      recalc: cells((c) => c.type === 'recalc'),
+      format: cells((c) => c.type === 'format'),
+      hardcoded: cells((c) => Boolean(c.hardcoded)),
+      formulaOnly: cells((c) => c.type === 'formula' && !c.hardcoded),
+      rowsInserted: lines((l) => l.kind === 'row-inserted' && !l.atEnd),
+      rowsAdded: lines((l) => l.kind === 'row-inserted' && Boolean(l.atEnd)),
+      rowsDeleted: lines((l) => l.kind === 'row-deleted'),
+      colsInserted: lines((l) => l.kind === 'col-inserted' && !l.atEnd),
+      colsAdded: lines((l) => l.kind === 'col-inserted' && Boolean(l.atEnd)),
+      colsDeleted: lines((l) => l.kind === 'col-deleted'),
+      linesInserted: lines((l) => l.kind.endsWith('-inserted')),
+      linesDeleted: lines((l) => l.kind.endsWith('-deleted')),
+      edits: cells((c) => c.type !== 'recalc') + sheet.structural.length,
+      changes: own + sheet.changes.length + sheet.structural.length,
     };
     for (const [kind, n] of Object.entries(listed)) {
-      const counted = sheet.counts[kind as keyof typeof listed];
-      if (counted !== n)
-        out.push(`${sheet.newName ?? sheet.oldName}: ${kind} counted ${counted}, listed ${n}`);
-      total[kind as keyof typeof total] += n;
+      const counted = (sheet.counts as unknown as Record<string, number | undefined>)[kind];
+      if (counted !== n) out.push(`${name}: ${kind} counted ${counted}, listed ${n}`);
+      if (kind !== 'changes') total.set(kind, (total.get(kind) ?? 0) + n);
     }
+    sheetChanges += listed.changes;
+    // the "N recalculated cells" of a change list is the recalculated runs' cells: the same number
+    const recalcRuns = sheet.runs
+      .filter((run) => run.type === 'recalc')
+      .reduce((n, run) => n + run.count, 0);
+    if (recalcRuns !== listed.recalc)
+      out.push(`${name}: ${recalcRuns} recalculated cells in runs, ${listed.recalc} listed`);
     if (sheet.changes.length + sheet.structural.length) changedSheets++;
     // a matched sheet whose rows or columns the grid shows inserted or deleted lists each
     if (sheet.status !== 'added' && sheet.status !== 'removed') {
-      const rows = sheet.rows.filter((r) => r.status !== 'same').length;
-      const cols = sheet.cols.filter((c) => c.status !== 'same').length;
-      if (rows !== listed.rowsInserted + listed.rowsDeleted)
+      const rows = listed.rowsInserted + listed.rowsAdded + listed.rowsDeleted;
+      const cols = listed.colsInserted + listed.colsAdded + listed.colsDeleted;
+      if (grid(sheet.rows) !== rows)
         out.push(
-          `${sheet.newName}: ${rows} rows inserted or deleted in the grid, ${listed.rowsInserted + listed.rowsDeleted} listed`,
+          `${name}: ${grid(sheet.rows)} rows inserted or deleted in the grid, ${rows} listed`,
         );
-      if (cols !== listed.colsInserted + listed.colsDeleted)
+      if (grid(sheet.cols) !== cols)
         out.push(
-          `${sheet.newName}: ${cols} columns inserted or deleted in the grid, ${listed.colsInserted + listed.colsDeleted} listed`,
+          `${name}: ${grid(sheet.cols)} columns inserted or deleted in the grid, ${cols} listed`,
         );
+      if (atEnd(sheet.rows) !== listed.rowsAdded || atEnd(sheet.cols) !== listed.colsAdded)
+        out.push(`${name}: lines added at the end in the grid differ from those listed`);
     }
   }
-  for (const [kind, n] of Object.entries(total))
-    if (diff.counts[kind as keyof typeof total] !== n)
-      out.push(`workbook: ${kind} counted ${diff.counts[kind as keyof typeof total]}, listed ${n}`);
+  for (const [kind, n] of total)
+    if ((diff.counts as unknown as Record<string, number | undefined>)[kind] !== n)
+      out.push(
+        `workbook: ${kind} counted ${(diff.counts as unknown as Record<string, number>)[kind]}, listed ${n}`,
+      );
   const statuses = (status: string) => diff.sheets.filter((s) => s.status === status).length;
   if (diff.counts.sheetsAdded !== statuses('added')) out.push('sheets added');
   if (diff.counts.sheetsRemoved !== statuses('removed')) out.push('sheets removed');
@@ -200,10 +222,32 @@ export function workbookCountFaults(diff: WorkbookDiff): string[] {
   if (diff.counts.sheetsChanged !== changedSheets) out.push('sheets changed');
   if ((diff.summary === 'No changes') !== workbookListsNothing(diff))
     out.push(`summary “${diff.summary}” against the lists`);
+  const items = workbookItemsListed(diff);
+  if (diff.counts.items !== items) out.push(`items ${diff.counts.items} against ${items} listed`);
+  const also = diff.alsoDifferent?.length ?? 0;
+  if (diff.counts.alsoDifferent !== also)
+    out.push(`alsoDifferent ${diff.counts.alsoDifferent} against ${also} listed`);
   const entries = workbookEntriesListed(diff);
   if (diff.counts.changes !== entries)
     out.push(`changes ${diff.counts.changes} against ${entries} entries listed`);
+  // the sheets' own numbers add up to the total; items and alsoDifferent belong to no sheet
+  if (sheetChanges + items + also !== entries)
+    out.push(
+      `the sheets' changes ${sheetChanges}, items ${items} and ${also} more do not add up to ${entries}`,
+    );
   return out;
+}
+
+/** The entries of a workbook diff's item lists (names, notes, tables...), counted here. */
+function workbookItemsListed(diff: WorkbookDiff): number {
+  let items = 0;
+  for (const [key, value] of Object.entries(diff))
+    if (
+      !['sheets', 'notices', 'notRecalculated', 'alsoDifferent'].includes(key) &&
+      Array.isArray(value)
+    )
+      items += value.length;
+  return items;
 }
 
 /**
@@ -261,6 +305,30 @@ export function documentCountFaults(diff: DocDiff): string[] {
     (diff.alsoDifferent?.length ?? 0);
   if (diff.counts.changes !== entries)
     out.push(`changes ${diff.counts.changes} against ${entries} entries listed`);
+  const items = (diff.headersFooters?.length ?? 0) + (diff.notes?.length ?? 0);
+  if (diff.counts.items !== items) out.push(`items ${diff.counts.items} against ${items} listed`);
+  const also = diff.alsoDifferent?.length ?? 0;
+  if (diff.counts.alsoDifferent !== also)
+    out.push(`alsoDifferent ${diff.counts.alsoDifferent} against ${also} listed`);
+  // the words the summary gives are the words of the listed segments
+  let added = 0;
+  let removed = 0;
+  // a move once, its words only when reworded too; the half it left counts nothing
+  const counted = diff.blocks.filter(
+    (one) =>
+      one.status !== 'same' &&
+      one.move?.to === undefined &&
+      (one.move?.from === undefined || one.move.edited),
+  );
+  for (const shown of counted)
+    for (const segment of shown.segments) {
+      if (segment.op === 'ins') added += words(segment.text);
+      if (segment.op === 'del') removed += words(segment.text);
+    }
+  if (diff.counts.wordsAdded !== added || diff.counts.wordsRemoved !== removed)
+    out.push(
+      `words +${diff.counts.wordsAdded}/−${diff.counts.wordsRemoved} against +${added}/−${removed} listed`,
+    );
   return out;
 }
 

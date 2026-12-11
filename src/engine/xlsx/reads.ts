@@ -16,7 +16,12 @@
  * stretches included (SUMIF(A1:A3,">0",B1) reads B1:B3).
  */
 import { MAX_COL, MAX_ROW } from './a1';
-import { readsOf, VOLATILE_FUNCTIONS, type ReadingKind } from './excel-functions';
+import {
+  ORDER_FREE_FUNCTIONS,
+  readsOf,
+  VOLATILE_FUNCTIONS,
+  type ReadingKind,
+} from './excel-functions';
 import { parseRefAt, readQuotedName, skipBrackets, skipString, type ParsedRef } from './formula';
 import {
   positionKey,
@@ -49,6 +54,14 @@ export interface Reading {
    * of what it reads.
    */
   simple: boolean;
+  /**
+   * a range given straight to a function neither shown order-free
+   * (ORDER_FREE_FUNCTIONS) nor declared to read by position (excel-functions.ts):
+   * its result may move with the order of the range's lines, so it reads by
+   * position, and an empty cell in the range may count where it stands
+   * (recalc.ts `blankByPosition`)
+   */
+  byPosition?: true;
 }
 
 const ERROR_LITERAL =
@@ -60,6 +73,36 @@ const IDENTIFIER = /[\p{L}_\\][\p{L}\p{N}_.?\\]*/uy;
 const SHEET_PREFIX = /([\p{L}_\\][\p{L}\p{N}_.\\]*)(?::([\p{L}_\\][\p{L}\p{N}_.\\]*))?!/uy;
 const WHITESPACE = /[ \t\r\n]/;
 const PREFIX = /^(?:_(?:xlfn|xlws)\.)+/i;
+
+/**
+ * The sheet prefix starting at `i`, quoted or not: the sheet's name, or the
+ * first and last of a 3-D reference ('Jan:Mar 24'!, Jan:Feb!), and where the
+ * reference after it starts. undefined where none starts there; null for a
+ * quoted name that is not a sheet prefix Excel writes (an external
+ * workbook's [1], or no `!` after it). The one recognition of a sheet prefix,
+ * for the reader and for what gives formulas to the engine (three-d.ts).
+ */
+export function sheetPrefixAt(
+  formula: string,
+  i: number,
+): { first: string; last?: string; end: number } | null | undefined {
+  if (formula[i] === "'") {
+    const { name, close } = readQuotedName(formula, i);
+    if (formula[close] !== "'" || formula[close + 1] !== '!') return null;
+    if (name.includes('[') || name.includes(']')) return null;
+    const colon = name.indexOf(':');
+    return colon < 0
+      ? { first: name, end: close + 2 }
+      : { first: name.slice(0, colon), last: name.slice(colon + 1), end: close + 2 };
+  }
+  if (isNameChar(formula[i - 1]) || formula[i - 1] === "'") return undefined;
+  const prefix = sticky(SHEET_PREFIX, formula, i);
+  // a cell such as A1 is never a sheet's name here: A1!B2 is not a formula Excel writes
+  if (!prefix) return undefined;
+  return prefix[2]
+    ? { first: prefix[1], last: prefix[2], end: i + prefix[0].length }
+    : { first: prefix[1], end: i + prefix[0].length };
+}
 
 /** For a function that stretches a range: the argument stretched, and the one whose shape it takes. */
 const STRETCHES: Record<string, { stretched: number; shape: number }> = {
@@ -118,12 +161,48 @@ const isNameChar = (ch: string | undefined): boolean => !!ch && /[\p{L}\p{N}_.?\
 const startsOperand = (ch: string | undefined): boolean =>
   !!ch && (/[\p{L}\p{N}_\\$'"([{#.]/u.test(ch) || ch === '@');
 
-/** The table's rows and columns a structured reference's brackets name, or null when they cannot be read. */
+/** The operators a range beside which stands for one value. */
+const OPERATOR_BEFORE = '+-*/^&=<>@';
+const OPERATOR_AFTER = '+-*/^&=<>%';
+
+/**
+ * Whether a range written from `start` to `end` stands where one value is
+ * expected, so Excel reads it by the formula's own row or column (implicit
+ * intersection, @): outside any function's arguments, or beside an operator
+ * (`T!$A$1:$A$10*1`, `IF(A1:A10>5,…)`, `@A1:A10`). An operator inside a
+ * function that takes arrays (`SUMPRODUCT((A1:A3>1)*B1:B3)`) is counted
+ * too: reading by position only makes a moved formula fed, recalculated and
+ * calibrated, never wrong.
+ */
+function oneValueExpected(
+  formula: string,
+  start: number,
+  end: number,
+  stack: ReadonlyArray<{ name: string } | 'group'>,
+): boolean {
+  let before = start - 1;
+  while (before >= 0 && WHITESPACE.test(formula[before])) before--;
+  let after = end;
+  while (after < formula.length && WHITESPACE.test(formula[after])) after++;
+  return (
+    stack.every((open) => open === 'group') ||
+    (before >= 0 && OPERATOR_BEFORE.includes(formula[before])) ||
+    (after < formula.length && OPERATOR_AFTER.includes(formula[after]))
+  );
+}
+
+/**
+ * The table's rows and columns a structured reference's brackets name, or
+ * null when they cannot be read; `exact` when they are that rectangle and
+ * no more (one run of columns, one run of rows, the row of #This Row in the
+ * data), not only its bounds.
+ */
 function tableAreas(
   table: TableRange,
   spec: string,
   at: { r: number; c: number } | undefined,
-): Area | null {
+): (Area & { exact: boolean }) | null {
+  let exact = true;
   const header = table.headerRows ?? 1;
   const totals = table.totalsRows ?? 0;
   const dataR1 = table.r1 + header;
@@ -132,7 +211,10 @@ function tableAreas(
   const cols: number[] = [];
   const column = (raw: string): boolean => {
     const name = raw.replace(/'(.)/g, '$1').trim().toLowerCase();
-    if (!table.columns) return true;
+    if (!table.columns) {
+      exact = false;
+      return true;
+    }
     const index = table.columns.findIndex((candidate) => candidate.toLowerCase() === name);
     if (index < 0) return false;
     cols.push(table.c1 + index);
@@ -148,13 +230,20 @@ function tableAreas(
         return true;
       case '#headers':
         if (header) rows.push([table.r1, table.r1]);
+        else exact = false;
         return true;
       case '#totals':
         if (totals) rows.push([table.r2, table.r2]);
+        else exact = false;
         return true;
       case '#this row':
       case '@':
-        rows.push(at && at.r >= dataR1 && at.r <= dataR2 ? [at.r, at.r] : [dataR1, dataR2]);
+        if (at && at.r >= dataR1 && at.r <= dataR2) rows.push([at.r, at.r]);
+        else {
+          // outside the data rows Excel reads one row by the formula's place, or none
+          rows.push([dataR1, dataR2]);
+          exact = false;
+        }
         return true;
       default:
         return false;
@@ -207,8 +296,40 @@ function tableAreas(
   const r2 = Math.max(...rows.map(([, to]) => to));
   const c1 = cols.length ? Math.min(...cols) : table.c1;
   const c2 = cols.length ? Math.max(...cols) : table.c2;
-  if (r2 < r1) return { sheet: table.sheet.toLowerCase(), r1: table.r1, c1, r2: table.r1, c2 };
-  return { sheet: table.sheet.toLowerCase(), r1, c1, r2, c2 };
+  // the columns named one run, and the rows: [[A],[C]] is two areas, not A:C
+  if (cols.length && new Set(cols).size !== c2 - c1 + 1) exact = false;
+  let covered = r1 - 1;
+  for (const [from, to] of rows.toSorted((x, y) => x[0] - y[0])) {
+    if (from > covered + 1) exact = false;
+    covered = Math.max(covered, to);
+  }
+  if (r2 < r1)
+    return { sheet: table.sheet.toLowerCase(), r1: table.r1, c1, r2: table.r1, c2, exact: false };
+  return { sheet: table.sheet.toLowerCase(), r1, c1, r2, c2, exact };
+}
+
+/** An area without what was said of it. */
+const plain = (area: Area): Area => ({
+  sheet: area.sheet,
+  r1: area.r1,
+  c1: area.c1,
+  r2: area.r2,
+  c2: area.c2,
+});
+
+/**
+ * The area a table's structured reference (`Sales[Amt]`, its brackets as
+ * `spec`) reads from the cell `at`, when it is one rectangle exactly;
+ * null otherwise (two columns apart, #This Row outside the data, a column
+ * the table does not have).
+ */
+export function exactTableArea(
+  table: TableRange,
+  spec: string,
+  at: { r: number; c: number },
+): Area | null {
+  const area = tableAreas(table, spec, at);
+  return area?.exact ? plain(area) : null;
 }
 
 /** The bounding range of the areas on each sheet. */
@@ -315,7 +436,10 @@ export class FormulaReader {
      * for each open parenthesis: a function's arguments (its name, and where
      * each argument's areas start), or a group (where `,` is a union)
      */
-    const stack: Array<{ name: string; args: number[] } | 'group'> = [];
+    // each call's argument starts (indices into `areas`), and the areas of the calls inside it
+    const stack: Array<{ name: string; args: number[]; inner: Array<[number, number]> } | 'group'> =
+      [];
+    let byPosition = false;
     let afterOperand = false;
     /** the single cell the last token was, for a spill (A1#) */
     let lastCell: { sheet: string; r: number; c: number } | undefined;
@@ -323,6 +447,7 @@ export class FormulaReader {
       areas.push(...reading.areas);
       for (const name of reading.functions) functions.add(name);
       for (const name of reading.names) names.add(name);
+      if (reading.byPosition) byPosition = true;
     };
     const n = formula.length;
     let i = formula.startsWith('=') ? 1 : 0;
@@ -377,6 +502,21 @@ export class FormulaReader {
       if (ch === ')') {
         const closed = stack.pop();
         if (!closed) return null;
+        if (closed !== 'group') {
+          const from = closed.args[0];
+          if (
+            !byPosition &&
+            !ORDER_FREE_FUNCTIONS.has(closed.name) &&
+            !readsOf(closed.name)?.has('position')
+          )
+            for (let k = from; k < areas.length; k++) {
+              if (closed.inner.some(([a, b]) => k >= a && k < b)) continue;
+              const area = areas[k];
+              if (area.r1 !== area.r2 || area.c1 !== area.c2) byPosition = true;
+            }
+          const outer = stack.findLast((open) => open !== 'group');
+          if (outer) outer.inner.push([from, areas.length]);
+        }
         // a range read further than written, to the shape of another argument
         const stretch = closed !== 'group' && STRETCHES[closed.name];
         if (stretch && closed.args.length > stretch.stretched) {
@@ -433,30 +573,21 @@ export class FormulaReader {
           );
         const area = own && tableAreas(own, formula.slice(i, end), at);
         if (!area) return null;
-        areas.push(area);
+        areas.push(plain(area));
         simple = false;
         i = end;
         afterOperand = true;
         continue;
       }
       // a sheet's name before `!`, quoted or not; two of them for a 3-D reference
+      const tokenStart = i;
       let sheets: string[] | null | undefined;
-      const atBoundary = !isNameChar(formula[i - 1]) && formula[i - 1] !== "'";
-      if (ch === "'") {
-        const { name, close } = readQuotedName(formula, i);
-        if (formula[close] !== "'" || formula[close + 1] !== '!') return null;
-        if (name.includes('[') || name.includes(']')) return null;
-        sheets = this.sheetsBetween(name);
+      const prefix = sheetPrefixAt(formula, i);
+      if (prefix === null) return null;
+      if (prefix) {
+        sheets = this.sheetsBetween(prefix.last ? `${prefix.first}:${prefix.last}` : prefix.first);
         if (!sheets) return null;
-        i = close + 2;
-      } else if (atBoundary) {
-        const prefix = sticky(SHEET_PREFIX, formula, i);
-        // a cell such as A1 is never a sheet's name here: A1!B2 is not a formula Excel writes
-        if (prefix) {
-          sheets = this.sheetsBetween(prefix[2] ? `${prefix[1]}:${prefix[2]}` : prefix[1]);
-          if (!sheets) return null;
-          i += prefix[0].length;
-        }
+        i = prefix.end;
       }
       if (sheets) {
         if (sheets.length > 1) simple = false;
@@ -465,6 +596,8 @@ export class FormulaReader {
         if (ref) {
           for (const name of sheets)
             areas.push({ sheet: name, r1: ref.r1, c1: ref.c1, r2: ref.r2, c2: ref.c2 });
+          if (ref.kind !== 'cell' && oneValueExpected(formula, tokenStart, ref.end, stack))
+            functions.add('SINGLE');
           if (ref.kind === 'cell' && sheets.length === 1)
             lastCell = { sheet: sheets[0], r: ref.r1, c: ref.c1 };
           i = ref.end;
@@ -483,12 +616,13 @@ export class FormulaReader {
         afterOperand = true;
         continue;
       }
-      if (!atBoundary) return null;
+      if (isNameChar(formula[i - 1]) || formula[i - 1] === "'") return null;
       const ref = parseRefAt(formula, i);
       if (ref && using.size && !absolute(ref)) return null;
       if (ref) {
         areas.push({ sheet, r1: ref.r1, c1: ref.c1, r2: ref.r2, c2: ref.c2 });
         if (ref.kind === 'cell') lastCell = { sheet, r: ref.r1, c: ref.c1 };
+        else if (oneValueExpected(formula, tokenStart, ref.end, stack)) functions.add('SINGLE');
         i = ref.end;
         afterOperand = true;
         continue;
@@ -524,7 +658,7 @@ export class FormulaReader {
         if (!readsOf(name)) return null;
         functions.add(name);
         if (PREFIX.test(text)) simple = false;
-        stack.push({ name, args: [areas.length] });
+        stack.push({ name, args: [areas.length], inner: [] });
         i = next + 1;
         afterOperand = false;
         continue;
@@ -536,7 +670,7 @@ export class FormulaReader {
         const end = skipBrackets(formula, next);
         const area = tableAreas(table, formula.slice(next, end), at);
         if (!area) return null;
-        areas.push(area);
+        areas.push(plain(area));
         simple = false;
         i = end;
         afterOperand = true;
@@ -557,7 +691,13 @@ export class FormulaReader {
       afterOperand = true;
     }
     if (stack.length) return null;
-    return { areas: built ? [...areas, ...bounding(areas)] : areas, functions, names, simple };
+    return {
+      areas: built ? [...areas, ...bounding(areas)] : areas,
+      functions,
+      names,
+      simple,
+      ...(byPosition ? { byPosition: true as const } : {}),
+    };
   }
 
   /** The sheets a prefix names (one, or each from the first to the last of a 3-D reference), lower-cased; null when one is unknown. */
@@ -608,6 +748,7 @@ export function isVolatile(reading: Reading | null): boolean {
 export function readsAs(reading: Reading | null, kind: ReadingKind): boolean {
   return (
     !reading ||
+    (kind === 'position' && !!reading.byPosition) ||
     [...reading.functions].some((name) => {
       const kinds = readsOf(name);
       return !kinds || kinds.has(kind);

@@ -63,6 +63,21 @@ function wideRows(lastCol: number, width: number, rows: Iterable<[number, number
  */
 const ONE_PER_ROW = Math.min(Math.floor((L.elements - 10_000) / 3), L.cells - 10);
 
+/**
+ * The diffWorkbooks-package case's sheet: ONE_PER_ROW rows of one number,
+ * each row 20 points high; `shifted`, a row inserted at the top and the
+ * middle row hidden.
+ */
+function packageSheet(shifted: boolean): string {
+  const rows: string[] = shifted ? ['<row r="1"><c r="A1"><v>0</v></c></row>'] : [];
+  for (let i = 1; i <= ONE_PER_ROW - 1; i++) {
+    const r = shifted ? i + 1 : i;
+    const hidden = shifted && i === Math.floor(ONE_PER_ROW / 2) ? ' hidden="1"' : '';
+    rows.push(`<row r="${r}" ht="20" customHeight="1"${hidden}>${numberCell(`A${r}`, i)}</row>`);
+  }
+  return worksheet(`<sheetData>${rows.join('')}</sheetData>`);
+}
+
 /** A workbook whose sheets are named `prefix`1, `prefix`2, ... */
 function workbook(sheets: string[], prefix = 'S'): Buffer {
   const parts = workbookParts(sheets).map((part): Part =>
@@ -328,6 +343,13 @@ export const CASES: OperationCases = {
     operation: 'diffWorkbooks',
     what: `one sheet of ${ONE_PER_ROW.toLocaleString('en-US')} rows of one cell (the element or the cell limit): a unique value every 500 rows, between them 0 and 1 alternating, out of step between the versions (similarity tables)`,
     prepare: () => workbooks(alternatingColumn(0), alternatingColumn(1)),
+    run: ([a, b]) => diffWorkbooks(a, b),
+  }),
+
+  'diffWorkbooks-package': operationCase({
+    operation: 'diffWorkbooks',
+    what: `one sheet of ${ONE_PER_ROW.toLocaleString('en-US')} rows of one cell (the element or the cell limit), every row with a height of its own, a row inserted at the top and one hidden in the middle (the packages compared after the models, every row moved)`,
+    prepare: () => workbooks(workbook([packageSheet(false)]), workbook([packageSheet(true)])),
     run: ([a, b]) => diffWorkbooks(a, b),
   }),
 

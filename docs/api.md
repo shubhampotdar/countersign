@@ -54,6 +54,15 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   "No changes". The kind-by-kind counts beside it (`input`, `rowsInserted`, ...) break part of it
   down.
 
+  Every other number of a comparison is the engine's too, and each is always there (the schemas
+  `WorkbookCounts`, `SheetCounts` and `DocCounts` in `src/shared/api/engine.ts`): the groups a
+  page shows (`edits`, `formulaOnly`, `linesInserted`, `linesDeleted`), rows and columns added
+  past the end of the data (`rowsAdded`, `colsAdded`, apart from those inserted), `items` and
+  `alsoDifferent`, and on each sheet its own `changes`. Show them as they are; there is nothing
+  to add up. A merge preview's `stats` (`fromMain`, `fromBranch`, `both`, and rows or paragraphs
+  inserted and deleted) are the engine's as well, and null while Main has not moved, when merging
+  takes the draft as it is.
+
 ## Errors
 
 Every failure is JSON with the same shape:
@@ -71,19 +80,21 @@ Every failure is JSON with the same shape:
 log line for the request, so quote it when you report a problem. Branch on `code`, never on the
 words:
 
-| `code`                 | Status | Meaning                                                                                                                    |
-| ---------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_request`      | 400    | The request is wrong; `fields` says what was wrong with each part.                                                         |
-| `unauthenticated`      | 401    | Not signed in, or the token is unknown, expired or revoked.                                                                |
-| `forbidden`            | 403    | Signed in, but your role or your token's scope does not allow this.                                                        |
-| `not_found`            | 404    | It does not exist, or it is in a workspace you are not in. The two look the same.                                          |
-| `conflict`             | 409    | The state changed or a rule refused it; `reason` says which (see below).                                                   |
-| `signed_in_as_another` | 409    | The request said it acts as someone who is not signed in here ([who a tab acts as](#who-a-tab-acts-as)). Nothing was done. |
-| `key_reused`           | 422    | An `Idempotency-Key` sent before with a different request ([asking again](#asking-again)).                                 |
-| `too_large`            | 413    | An upload or a file past a limit ([configuration](configuration.md)).                                                      |
-| `rate_limited`         | 429    | Too many attempts. `Retry-After` says how many seconds to wait.                                                            |
-| `internal`             | 500    | A fault in the server. The message is generic; the log has the details under `requestId`.                                  |
-| `unavailable`          | 503    | The server is busy or stopping. `Retry-After` says when to try again.                                                      |
+| `code`                 | Status | Meaning                                                                                                                                          |
+| ---------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid_request`      | 400    | The request is wrong; `fields` says what was wrong with each part.                                                                               |
+| `unauthenticated`      | 401    | Not signed in, or the token is unknown, expired or revoked.                                                                                      |
+| `forbidden`            | 403    | Signed in, but your role or your token's scope does not allow this.                                                                              |
+| `not_found`            | 404    | It does not exist, or it is in a workspace you are not in. The two look the same.                                                                |
+| `conflict`             | 409    | The state changed or a rule refused it; `reason` says which (see below).                                                                         |
+| `signed_in_as_another` | 409    | The request said it acts as someone who is not signed in here ([who a tab acts as](#who-a-tab-acts-as)). Nothing was done.                       |
+| `key_reused`           | 422    | An `Idempotency-Key` sent before with a different request ([asking again](#asking-again)).                                                       |
+| `too_large`            | 413    | An upload or a file past a limit ([configuration](configuration.md)).                                                                            |
+| `rate_limited`         | 429    | Too many attempts. `Retry-After` says how many seconds to wait.                                                                                  |
+| `internal`             | 500    | A fault in the server. The message is generic; the log has the details under `requestId`.                                                        |
+| `unavailable`          | 503    | The server is busy or stopping. `Retry-After` says when to try again.                                                                            |
+| `acting_as_required`   | 428    | A browser asked for a download or an evidence pack without saying who its tab shows ([who a tab acts as](#who-a-tab-acts-as)). Nothing was done. |
+| `timed_out`            | 503    | Engine work ran out of the time one task may take. It depends on how busy the server was: asking again may work.                                 |
 
 A 409 always carries a `reason`:
 
@@ -110,19 +121,28 @@ A browser keeps one sign-in for all its tabs. Sign out in one tab and in as some
 another tab still shows the first person: what it sends would be done as the second. So who a
 client shows is pinned, as the rest of what it shows is:
 
-- Every answer to a signed-in request carries `Countersign-User`, the id of the person it was
-  for, on refusals and errors too. It is absent when nobody is signed in. The answer to a sign-in
+- Every answer under `/api` to a signed-in request carries `Countersign-User`, the id of the
+  person it was for, on refusals and errors too: a path with no route, a body that is not JSON or
+  is too large, a rate limit and a 500 included. It is absent when nobody is signed in. The answer to a sign-in
   names the new person; the answer to a sign-out names nobody.
 - A request may carry `Countersign-Acting-As`, the id of the person the client shows. If someone
   else is signed in, it is refused before anything else with 409 `signed_in_as_another`: nothing
-  is read, written or recorded as done. The web app sends it with every change, and with the
-  question of what became of an `Idempotency-Key`, so a retry from a tab of the wrong person is
+  is read, written or recorded as done, not even that the session or token was used. The web
+  app sends it with every request, reads included, so a retry from a tab of the wrong person is
   refused rather than replayed or answered with someone else's keys.
 - If nobody is signed in, the header changes nothing: nothing can be done as anyone, and the
   request is answered as any signed-out request is (401 where a sign-in is needed). A tab whose
   session ended can sign in again and keep its page.
-- The header is optional. A script or the command line that leaves it out acts as whoever is
-  signed in, as before. An API token that sends it is held to its owner the same way.
+- The header is optional, but for one kind of answer. A script or the command line that leaves it
+  out acts as whoever is signed in, as before. An API token that sends it is held to its owner the
+  same way.
+- An answer made for the person who asks needs it from a browser: every download (a copy stamped
+  "downloaded by", a redline, the audit export, a sample file) and the evidence pack ("generated
+  by"). A plain link carries the cookie but not the header, so from a tab still showing someone
+  who signed out it would be made for whoever is signed in now. Without the header, a signed-in
+  session gets 428 `acting_as_required` and nothing is done. Links to these addresses are never
+  handed out: mail and webhooks link to pages of the app, which download through the API with the
+  header. An API token needs no header (`curl -H "Authorization: Bearer …"` works as before).
 
 ### Acting on what you were shown
 
@@ -224,7 +244,8 @@ the work would have shown, the answer carries a `Refusal`, `{ kind, message }`:
 
 | `kind`        | Means                                                                          |
 | ------------- | ------------------------------------------------------------------------------ |
-| `too_large`   | Over a limit; this holds until the files change. `message` says what to do.    |
+| `too_large`   | Over a limit; this holds until the files change. `message` says which limit.   |
+| `timed_out`   | Ran out of time on a busy server. Asking again tries again, and may work.      |
 | `unreadable`  | The engine refused one of the files as invalid.                                |
 | `not_checked` | The work stopped, or a list has not compared it yet. Asking again tries again. |
 
@@ -243,11 +264,15 @@ changes. The acts answer the refusal itself: `POST .../merge-preview` and `POST 
 
 What a read found is remembered, so reading it again costs nothing:
 
-- `too_large` and `unreadable` follow from the files and the limits, and are remembered as a
-  result is: they go when the files change (a new version) or the limits do (a restart with other
-  settings).
-- `not_checked` may not happen again, and is remembered for a minute. To try at once, ask with
-  `Cache-Control: no-cache`: that is what **Ask again** does.
+- `too_large` and `unreadable` follow from the files and the size limits, and are remembered as
+  a result is: they go when the files change (a new version) or the limits do (a restart with other
+  settings). Asking again answers them from memory, since the answer cannot change.
+- `timed_out` depends on the machine, not the files. It is remembered for reads, so a page or a
+  list never pays for it again by itself. Asking again with `Cache-Control: no-cache` (what **Ask
+  again** does) and every act (the merge preview, the merge) start the work again, one run at a
+  time, and a success replaces it.
+- `not_checked` may not happen again, and is remembered for a minute. Asking again and acts try
+  again at once, as for `timed_out`.
 - A list never waits for the engine. It shows what is stored or already known, and for a
   comparison nobody has made yet says `not_checked` with "Not compared yet. Open it to compare
   the changes." Opening the change request (or the version) compares it, and lists show it from

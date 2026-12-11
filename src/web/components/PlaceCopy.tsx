@@ -21,6 +21,9 @@ import { useToast } from '../toast';
 import { FileDrop } from './FileDrop';
 import { holdUntil, readHeld, stillHeld, writeHeld } from './held-copy';
 import { NotKeptNote } from './NotKeptNote';
+import { KEPT, keptAcrossReload } from '../kept';
+import { readAbout, sameAs, useKeyedAttempt } from '../api/keyed-attempt';
+import { AttemptNotice } from './AttemptNotice';
 import { Modal } from './Modal';
 
 /** The file that was examined, what the server made of it, and until when the server holds it. */
@@ -131,6 +134,14 @@ export function PlaceCopyModal({
     if (!read) setReading(null);
   };
 
+  // opened as a draft and its answer lost: the key is kept until the server says what became of it;
+  // found done (here, or opening this again after a reload), the draft it made opens
+  const attempt = useKeyedAttempt(KEPT.keyed('place', fileId), readAbout, (_about, answer) => {
+    const opened = draftFromCopy.response.safeParse(answer);
+    writeHeld(fileId, null);
+    toast('ok', 'Opened as a draft');
+    if (opened.success) navigate(`/d/${opened.data.draft.id}`);
+  });
   const openAsDraft = async (): Promise<void> => {
     if (!examined) return;
     // their own draft starts where the other draft started
@@ -138,10 +149,13 @@ export function PlaceCopyModal({
       ownDraft && examined.placed.draft
         ? examined.placed.draft.baseVersionId
         : examined.placed.version.id;
+    const about = { token: examined.placed.token, versionId };
+    const key = attempt.begin(about, sameAs(about));
     await run(async () => {
       const opened = await call(draftFromCopy, {
         params: { id: fileId },
         onStillWorking,
+        idempotencyKey: key,
         body: {
           token: examined.placed.token,
           versionId,
@@ -150,6 +164,7 @@ export function PlaceCopyModal({
           originalName: examined.fileName,
         },
       });
+      attempt.end();
       writeHeld(fileId, null);
       toast('ok', `Opened as draft “${opened.draft.name}”`);
       navigate(`/d/${opened.draft.id}`);
@@ -158,6 +173,7 @@ export function PlaceCopyModal({
   // the hold on a read copy works once, for an hour: past that, the server's words say so and the
   // copy is chosen and read again
   const tokenSpent = (error: ApiError): boolean => {
+    if (attempt.failed(error)) return true;
     // someone else's draft: the server's words stay shown, with their own draft offered
     if (error.status === FORBIDDEN && intoDraft) setRefused(true);
     // the copy expired, or the draft or file changed meanwhile: what was read is read again
@@ -197,6 +213,12 @@ export function PlaceCopyModal({
         ) : undefined
       }
     >
+      <AttemptNotice
+        outcome={attempt.outcome}
+        onCheckAgain={attempt.checkAgain}
+        what="draft from this copy"
+        testId="place-attempt"
+      />
       {examined ? (
         <PlacedResult
           fileName={examined.fileName}
@@ -226,7 +248,14 @@ function Lapsed({ fileName, message }: { fileName: string; message: string }): R
       <div>
         The server no longer holds “{fileName}”: it keeps a returned copy for an hour after reading
         it, and only until a draft is made from it. Choose the file again to go on.
-        {message ? <> Your note is kept: “{message}”.</> : null}
+        {message && keptAcrossReload() ? <> Your note is kept: “{message}”.</> : null}
+        {message && !keptAcrossReload() ? (
+          <>
+            {' '}
+            Your note is still here: “{message}”. This browser is not keeping it (its storage is
+            full or turned off), so reloading the page would lose it.
+          </>
+        ) : null}
       </div>
     </div>
   );

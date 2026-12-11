@@ -23,6 +23,18 @@ import type { Envelope, WorkerSettings } from './protocol';
 import { currentRequest } from './request-context';
 
 /** A task dropped because its request went away, or the server is stopping. */
+/**
+ * A task stopped after the time one task may take. Unlike a limit on files,
+ * this depends on the machine: on a busy server the same work can run out of
+ * time once and finish the next, so the words offer asking again.
+ */
+export function ranOutOfTime(seconds: number): HttpError {
+  return new HttpError(
+    'timed_out',
+    `This ran out of time: the server stops any one task after ${seconds} seconds, and it may have been busy. Ask again to try again. If it keeps running out of time, try a smaller file, or ask the administrator to raise COUNTERSIGN_TASK_SECONDS.`,
+  );
+}
+
 function gone(): HttpError {
   return new HttpError('unavailable', 'The request was cancelled before the work was done.');
 }
@@ -149,10 +161,7 @@ export class EnginePool implements EngineWork {
     if (timedOut) {
       const seconds = Math.round(this.settings.taskTimeoutMs / 1000);
       this.log.warn('An engine task ran out of time and was stopped', { task, seconds });
-      return new HttpError(
-        'too_large',
-        `This file took too long to work on: the server stops any one task after ${seconds} seconds. Try a smaller file, or ask the administrator to raise COUNTERSIGN_TASK_SECONDS.`,
-      );
+      return ranOutOfTime(seconds);
     }
     if (code === 'ERR_WORKER_OUT_OF_MEMORY') {
       this.log.warn('An engine task ran out of memory and was stopped', { task });

@@ -23,13 +23,16 @@ import {
   checkCellEdit,
   coveredByMerge,
   cutsSpan,
+  insideSpan,
   renamesTableColumn,
   ambiguousDate,
   noSuchSheet,
+  spillsTyped,
   sheetFull,
+  unknownKind,
   type CellEdit,
 } from './edits';
-import { cutByRowEdit } from './spans';
+import { cutByRowEdit, spanRanges } from './spans';
 import { headerAt, tablesOf } from './tables';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
 import { openPackage, partText } from './package';
@@ -56,6 +59,7 @@ import {
   withSheets,
   type CellModel,
   type Pos,
+  type TableRange,
   type Workbook,
   type WorkbookModel,
 } from './types';
@@ -376,7 +380,9 @@ export async function writeXlsxTiered(
       ],
       restructured: patched.restructured,
       touched: [...new Set([...patched.touched, ...whole.touched])],
-      ...(whole.unmerged.length ? { lost: whole.unmerged } : {}),
+      ...(patched.lost.length || whole.unmerged.length
+        ? { lost: [...patched.lost, ...whole.unmerged] }
+        : {}),
       ...notRecalculated,
     };
   }
@@ -498,6 +504,8 @@ export async function applyEditsDetailed(
     );
     const typed: Pos[] = [];
     const tables = tablesOf(pkg, limits);
+    // each edited sheet's array formulas, spills and data tables, read once
+    const spans = new Map<string, ReturnType<typeof spanRanges>>();
     for (const edit of edits) {
       if (edit.kind !== 'set') continue;
       const sheet = model.sheets.find((candidate) => candidate.name === edit.sheet);
@@ -505,6 +513,9 @@ export async function applyEditsDetailed(
       const { r, c } = must(cells.get(edit), 'a checked edit has its cell');
       const covered = coveredByMerge(edit, { r, c }, sheet.merges);
       if (covered) throw covered;
+      if (!spans.has(sheet.name)) spans.set(sheet.name, spanRanges(sheet));
+      const inside = insideSpan(edit, { r, c }, spans.get(sheet.name) ?? []);
+      if (inside) throw inside;
       const header = headerAt(tables.get(sheet.name), r, c);
       const parsed = parseUserInput(edit.input);
       if (parsed.refused) throw ambiguousDate(edit, parsed.refused);
@@ -551,6 +562,17 @@ export async function applyEditsDetailed(
         },
       },
     });
+    // a typed formula whose value spills cannot be stored without Excel's dynamic-array data
+    for (const pos of recalculated.spilled ?? []) {
+      const edit = edits.find(
+        (candidate) =>
+          candidate.kind === 'set' &&
+          candidate.sheet === pos.sheet &&
+          cells.get(candidate)?.r === pos.r &&
+          cells.get(candidate)?.c === pos.c,
+      );
+      if (edit && edit.kind === 'set') throw spillsTyped(edit);
+    }
     model = recalculated.model;
     if (recalculated.notice) notices.push(recalculated.notice);
     if (recalculated.stale) notices.push(notRecalculatedNotice(recalculated.stale));
@@ -592,6 +614,7 @@ async function applyRowEdit(
   const model = await modelOf(pkg, limits);
   const target = model.sheets.find((sheet) => sheet.name === edit.sheet);
   if (!target) throw noSuchSheet(edit);
+  if (edit.kind !== 'insertRow' && edit.kind !== 'deleteRow') unknownKind(edit);
   if (edit.kind === 'insertRow' && target.rowCount >= MAX_ROW) throw sheetFull(edit);
   const cut = cutByRowEdit(target, edit.kind, edit.row);
   if (cut) throw cutsSpan(edit, cut);
@@ -650,6 +673,7 @@ async function applyRowEdit(
   }
   // names, notes and rules move with the rows
   placeItems(model, plan, out);
+  out.tables = tablesMoved(model.tables, target.name, rowAxis);
   const recalculated = recalcModel(out, {
     changed: changedFromMain(out, plan, model),
     calibration: calibrationFor(plan, model),
@@ -666,6 +690,30 @@ async function applyRowEdit(
     ? [recalculated.notice, notRecalculatedNotice(recalculated.stale)].filter(Boolean).join(' ')
     : recalculated.notice;
   return { outcome, recalcNotice };
+}
+
+/**
+ * The tables of a workbook whose sheet `sheet` had a row inserted or deleted
+ * (`rows`): those on it moved and stretched with its rows, as the writer moves
+ * their parts. One whose rows all go is left out, so a formula reading it is
+ * not read (and is marked), never computed from where the table was.
+ */
+function tablesMoved(
+  tables: readonly TableRange[] | undefined,
+  sheet: string,
+  rows: AxisMap,
+): TableRange[] {
+  const out: TableRange[] = [];
+  for (const table of tables ?? []) {
+    if (table.sheet.toLowerCase() !== sheet.toLowerCase()) {
+      out.push(table);
+      continue;
+    }
+    const r1 = rows.rangeStart(table.r1, table.r2);
+    const r2 = rows.rangeEnd(table.r1, table.r2);
+    if (r1 !== null && r2 !== null) out.push({ ...table, r1, r2 });
+  }
+  return out;
 }
 
 /** A file with its formulas recalculated, or as it was with the reason it was not. */

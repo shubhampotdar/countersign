@@ -18,6 +18,7 @@ import { formulaProblem } from '../../src/engine/common/formula-shape';
 import { validatePackage } from '../../src/engine/common/validate';
 import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
+import { storedFormula } from '../../src/engine/xlsx/stored-form';
 import { KEEP_AS_TEXT, parseUserInput } from '../../src/engine/xlsx/values';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { itemWorkbook } from './builders/items';
@@ -95,7 +96,10 @@ function oneFormulaFile(formula: string) {
 describe('6. a typed formula is whole, or refused saying what is wrong', () => {
   it.each(WHOLE)('=%s is whole', (formula) => {
     expect(formulaProblem(formula)).toBeNull();
-    expect(parseUserInput(`=${formula}`)).toEqual({ formula, value: null });
+    // whole: then stored as Excel stores it, or refused as not storable (stored-form.test.ts)
+    const parsed = parseUserInput(`=${formula}`);
+    if (parsed.refused) expect(parsed.refused).not.toContain('is not a whole formula');
+    else expect(parsed).toEqual({ formula: storedFormula(formula), value: null });
   });
 
   it.each(BROKEN)('=%s is refused: %s', (formula, says) => {

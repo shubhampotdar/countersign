@@ -10,6 +10,9 @@ import { FileDrop } from '../../components/FileDrop';
 import { Modal } from '../../components/Modal';
 import { Notices } from '../../components/Notices';
 import { useSession } from '../../session';
+import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
+import { AttemptNotice } from '../../components/AttemptNotice';
+import { KEPT } from '../../kept';
 import { useToast } from '../../toast';
 
 export function AddFileModal({
@@ -25,21 +28,47 @@ export function AddFileModal({
   const { refreshBoot } = useSession();
   const [file, setFile] = useState<File | null>(null);
   /** the file added, kept on screen when reading it could not represent everything */
-  const [added, setAdded] = useState<{ id: number; notices: string[] } | null>(null);
+  const [shown, setAdded] = useState<{ id: number; notices: string[] } | null>(null);
   const { busy, failure, run, stillWorking, onStillWorking } = useAction({ inDialog: true });
-  const submit = (chosen: File): Promise<boolean> =>
-    run(async () => {
-      const form = new FormData();
-      form.append('file', chosen);
-      form.append('message', 'First version');
-      const record = await call(addFile, { params: { id: workspaceId }, form, onStillWorking });
-      toast('ok', `${chosen.name} added to ${T.main}`);
-      refreshBoot();
-      // what reading it could not represent is read here, before anyone works on the file
-      if (record.notices.length) setAdded({ id: record.id, notices: record.notices });
+  const added = (record: { id: number; name: string; notices: string[] }): void => {
+    toast('ok', `${record.name} added to ${T.main}`);
+    refreshBoot();
+    // what reading it could not represent is read here, before anyone works on the file
+    if (record.notices.length) setAdded({ id: record.id, notices: record.notices });
+    else onDone();
+  };
+  // a new file whose answer was lost keeps its key until the server says what became of it:
+  // found done (here, or opening this again after a reload), it is said added
+  const attempt = useKeyedAttempt(
+    KEPT.keyed('add-file', workspaceId),
+    readAbout,
+    (_about, answer) => {
+      const record = addFile.response.safeParse(answer);
+      if (record.success) added(record.data);
       else onDone();
-    });
-  if (added) {
+    },
+  );
+  const submit = (chosen: File): Promise<boolean> => {
+    const about = { name: chosen.name, size: chosen.size, modified: chosen.lastModified };
+    const key = attempt.begin(about, sameAs(about));
+    return run(
+      async () => {
+        const form = new FormData();
+        form.append('file', chosen);
+        form.append('message', 'First version');
+        const record = await call(addFile, {
+          params: { id: workspaceId },
+          form,
+          onStillWorking,
+          idempotencyKey: key,
+        });
+        attempt.end();
+        added(record);
+      },
+      (e) => attempt.failed(e),
+    );
+  };
+  if (shown) {
     return (
       <Modal
         title="File added"
@@ -49,13 +78,13 @@ export function AddFileModal({
             <button type="button" className="btn" onClick={onDone}>
               Close
             </button>
-            <Link className="btn primary" to={`/f/${added.id}`}>
+            <Link className="btn primary" to={`/f/${shown.id}`}>
               Open the file
             </Link>
           </>
         }
       >
-        <Notices notices={added.notices} />
+        <Notices notices={shown.notices} />
       </Modal>
     );
   }
@@ -84,6 +113,12 @@ export function AddFileModal({
         </>
       }
     >
+      <AttemptNotice
+        outcome={attempt.outcome}
+        onCheckAgain={attempt.checkAgain}
+        what="new file"
+        testId="add-file-attempt"
+      />
       <FileDrop
         accept=".xlsx,.docx"
         acceptsDrop={false}

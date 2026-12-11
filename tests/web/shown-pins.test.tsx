@@ -40,7 +40,8 @@ function Shell({ children }: { children: ReactElement }): ReactElement {
 }
 
 describe('the merge rules', () => {
-  const SHOWN = fixture.workspace as WorkspaceRecord;
+  // the revision shown, whatever the saved workspace has reached: the tests move it to 2
+  const SHOWN: WorkspaceRecord = { ...(fixture.workspace as WorkspaceRecord), settingsRevision: 1 };
   /** Elena raised the approvals needed meanwhile */
   const NEWER: WorkspaceRecord = { ...SHOWN, requiredApprovals: 2, settingsRevision: 2 };
   const SETTINGS = `/workspaces/${SHOWN.id}/settings`;

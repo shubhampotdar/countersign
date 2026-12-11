@@ -9,6 +9,7 @@ import {
   cone,
   dependents,
   engineFor,
+  type FileKind,
   type MergeConflict,
   posKey,
   type SelfCheckResult,
@@ -16,6 +17,7 @@ import {
   type WriteOutcome,
 } from '../../../engine';
 import type { Interactions, MergeTimeCheck } from '../../../shared/api/change-requests';
+import { DocxMergeStats, type MergeStats, XlsxMergeStats } from '../../../shared/api/engine';
 import { blobOf } from '../model-ref';
 import { errorInfo } from '../../log';
 import type { ErrorInfo } from '../protocol';
@@ -25,9 +27,23 @@ import { locate, type OutputSpec } from './outputs';
 export interface MergeSummary {
   conflicts: MergeConflict[];
   unresolved: MergeConflict[];
-  stats: Record<string, number>;
+  /** the engine's, as it gave them */
+  stats: MergeStats;
   /** what to know when a work budget made the merge coarser than usual (D14) */
   notices: string[];
+}
+
+/**
+ * The engine's merge stats, as it gave them. The contract requires each
+ * (MergeStats); stats without one are from an engine that counted otherwise.
+ */
+function statsOf(kind: FileKind, stats: Record<string, number>): MergeStats {
+  const checked = (kind === 'xlsx' ? XlsxMergeStats : DocxMergeStats).safeParse(stats);
+  if (!checked.success)
+    throw new Error(
+      `The merge did not count ${checked.error.issues.map((i) => i.path.join('.')).join(', ')}`,
+    );
+  return stats as MergeStats;
 }
 
 /** The three-way merge of a draft into Main, as a dry run. */
@@ -36,7 +52,7 @@ export async function merge(ctx: WorkContext, args: MergeKey): Promise<MergeSumm
   return {
     conflicts: result.conflicts,
     unresolved: result.unresolved,
-    stats: result.stats,
+    stats: statsOf(args.kind, result.stats),
     notices: result.notices ?? [],
   };
 }

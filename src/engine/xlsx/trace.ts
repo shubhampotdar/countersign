@@ -287,6 +287,10 @@ function structuralKind(change: StructuralChange): DriverKind {
       return 'colsInserted';
     case 'col-deleted':
       return 'colsDeleted';
+    default:
+      throw new Error(
+        `A structural change of kind ${JSON.stringify((change as { kind?: unknown }).kind)} is not one the trace knows.`,
+      );
   }
 }
 

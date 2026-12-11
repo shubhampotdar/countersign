@@ -18,7 +18,6 @@ import { can } from '../../access';
 import { useSession } from '../../session';
 import { call } from '../../api/call';
 import { RoleNote } from '../../components/RoleNote';
-import { downloadUrl } from '../../api/call';
 import { useAction, useApi } from '../../api/hooks';
 import { useRest } from '../../api/useRest';
 import { MoreButton } from '../../components/MoreButton';
@@ -39,6 +38,7 @@ import { LockVersionModal } from './LockVersionModal';
 import { OutputsTab } from './OutputsTab';
 import { StartDraftModal } from './StartDraftModal';
 import { VersionTag } from './VersionTag';
+import { VersionDownload } from '../../components/DownloadButton';
 import { KnownPeople } from '../../people';
 
 type FileTab = 'preview' | 'history' | 'drafts' | 'activity' | 'outputs';
@@ -108,9 +108,9 @@ export function FilePage(): ReactElement {
             </div>
           </div>
           <div className="actions">
-            <a className="btn" href={downloadUrl(main.id)}>
+            <VersionDownload versionId={main.id}>
               <Download size={15} /> Download
-            </a>
+            </VersionDownload>
             {contributes ? (
               <>
                 <button

@@ -102,8 +102,10 @@ describe('the engine pool', () => {
     const { pool, blobs, lines } = open({ taskTimeoutMs: 300 });
     const a = await blobs.put(await makeXlsx({ Sheet1: rows(1) }));
     const b = await blobs.put(await makeXlsx({ Sheet1: rows(2) }));
+    // the machine, not a limit on files: its own code, and words that offer asking again
     await expect(pool.run('diff', { kind: 'xlsx', a, b })).rejects.toMatchObject({
-      code: 'too_large',
+      code: 'timed_out',
+      status: 503,
       message: expect.stringContaining('COUNTERSIGN_TASK_SECONDS'),
     });
     expect(lines.some((l) => l.message === 'An engine task ran out of time and was stopped')).toBe(

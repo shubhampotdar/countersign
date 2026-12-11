@@ -10,7 +10,7 @@ import { DOCX_KINDS, kindCounts, XLSX_KINDS } from '../../shared/kinds';
 import { HttpError } from '../errors';
 import type { DiffSummary } from '../../shared/api/records';
 import type { KindExample } from '../../shared/api/workspaces';
-import type { DiffCountsWithItems } from '../work/tasks/comparing';
+import type { DiffCounts } from '../../shared/api/engine';
 import { attempt, CHANGES_NOT_CHECKED, NOT_COMPARED_YET, readRefusal } from './read-refusals';
 import type { WorkflowCore } from './core';
 
@@ -20,7 +20,8 @@ import type { WorkflowCore } from './core';
  */
 // diff-4: counts carry `items` and `changes`
 // diff-5: `changes` is the engine's count of what its comparison lists (tables, sheets, also different)
-const DIFF_SUMMARY_VERSION = 'diff-5';
+// diff-6: every count the engine's, each required (lines added at the end, edits, items, also different)
+const DIFF_SUMMARY_VERSION = 'diff-6';
 
 /** When picking an example change request for a kind of change: open ones first... */
 const OPEN_EXAMPLE_BONUS = 100;
@@ -29,8 +30,8 @@ const FOCUSED_EXAMPLE_WEIGHT = 50;
 
 /** Two versions compared: what changed, in counts and one line, and the whole diff as JSON. */
 export interface Comparison {
-  /** the engine's counts, with `items` and `changes` */
-  counts: DiffCountsWithItems;
+  /** the engine's counts, as it gave them */
+  counts: DiffCounts;
   summary: string;
   /** the engine's diff, as JSON to send on as it is */
   json: Uint8Array;

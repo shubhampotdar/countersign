@@ -6,7 +6,9 @@
  */
 import SSF from 'ssf';
 import { formulaProblem } from '../common/formula-shape';
+import { KNOWN_FUNCTIONS, notStoredWhenTyped } from './excel-functions';
 import { excelDigits } from './excel-rounding';
+import { functionCalls, storedFormula } from './stored-form';
 import type { CellValue } from './types';
 
 /** Day zero of Excel's 1900 date system (it counts the fictional 29 Feb 1900, hence the 30th). */
@@ -235,7 +237,10 @@ export function parseUserInput(input: string): {
     // a formula is whole, or refused saying what is wrong: never written for Excel to refuse
     const problem = formulaProblem(input.slice(1));
     if (problem) return refusal(`“${input}” is not a whole formula: ${problem}; type it whole`);
-    return { formula: input.slice(1), value: null };
+    // stored as Excel stores it, or refused saying why: never written for Excel to read as #NAME?
+    const unstored = notStorable(input.slice(1));
+    if (unstored) return refusal(`“${input}” ${unstored}`);
+    return { formula: storedFormula(input.slice(1)), value: null };
   }
   // Excel's convention: a leading apostrophe makes the rest text
   if (input.startsWith("'")) return { value: input.slice(1) };
@@ -269,6 +274,130 @@ export function parseUserInput(input: string): {
       `${shown} is written like a date or a time but in none of the forms read, and a date is not guessed: type ${TYPED_FORMS.split('; ')[1]}, with a four-digit year; ${TYPED_FORMS.split('; ')[2]}; or ${TYPED_FORMS.split('; ')[3]}`,
     );
   return { value: input };
+}
+
+/** An error Excel has, written in a formula. */
+const ERROR_LITERAL =
+  /#(?:NULL!|DIV\/0!|VALUE!|REF!|NAME\?|NUM!|N\/A|GETTING_DATA|SPILL!|CALC!|FIELD!|BLOCKED!|CONNECT!|BUSY!|UNKNOWN!)/iy;
+/** A range of more than one cell: two cells, two columns or two rows around a colon. */
+const RANGE =
+  /(?:\$?[A-Za-z]{1,3}\$?\d+:\$?[A-Za-z]{1,3}\$?\d+|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?\d+:\$?\d+)(?![\w(])/y;
+
+/**
+ * Why a typed formula (a whole one) cannot be stored as Excel stores it, or
+ * undefined when it can (the tenth review, must 1): a function Excel does not
+ * have (it could be neither stored right nor computed); one Excel stores in
+ * more than a prefix (notStoredWhenTyped); `@` and a spill reference (`A1#`),
+ * which Excel stores as functions of its own; and a range of several cells
+ * where one value is expected, outside every function's brackets (=B1:B3*2),
+ * which Excel reads as several values, spilling, where a formula stored
+ * without dynamic-array data reads one. A function that spills is found when
+ * the formula is computed (recalcModel's `spilled`).
+ */
+function notStorable(formula: string): string | undefined {
+  for (const call of functionCalls(formula)) {
+    if (!KNOWN_FUNCTIONS.has(call.name))
+      return `calls ${call.name}, which is not a function Excel has, so it could be neither stored as Excel stores it nor computed: type the function's name as Excel spells it`;
+    const why = notStoredWhenTyped(call.name);
+    if (why) return `calls ${call.name}: ${why}; make this change in Excel`;
+  }
+  let depth = 0;
+  /** the functions whose brackets enclose the place read, innermost last ('' for a bracket alone) */
+  const calls: string[] = [];
+  for (let i = 0; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      for (i++; i < formula.length; i++)
+        if (formula[i] === quote) {
+          if (formula[i + 1] !== quote) break;
+          i++;
+        }
+      continue;
+    }
+    if (ch === '[') {
+      // a table's columns ([@Amt] is the row's own) or a linked workbook
+      let open = 0;
+      for (; i < formula.length; i++) {
+        if (formula[i] === "'") i++;
+        else if (formula[i] === '[') open++;
+        else if (formula[i] === ']' && --open === 0) break;
+      }
+      continue;
+    }
+    if (ch === '(') {
+      depth++;
+      calls.push(
+        /[\p{L}_\\][\p{L}\p{N}_.\\]*$/u.exec(formula.slice(0, i))?.[0].toUpperCase() ?? '',
+      );
+    } else if (ch === ')') {
+      depth--;
+      calls.pop();
+    } else if (ch === '@')
+      return 'uses @, which Excel stores in a form of its own the engine does not write; make this change in Excel';
+    else if (ch === '#') {
+      ERROR_LITERAL.lastIndex = i;
+      const error = ERROR_LITERAL.exec(formula);
+      if (error) {
+        i += error[0].length - 1;
+        continue;
+      }
+      return 'uses a spill reference (#), which Excel stores in a form of its own the engine does not write; make this change in Excel';
+    } else if (!/[\p{L}\p{N}_.$]/u.test(formula[i - 1] ?? '')) {
+      RANGE.lastIndex = i;
+      const range = RANGE.exec(formula);
+      if (range && !singleCell(range[0])) {
+        if (depth === 0)
+          return `reads the range ${range[0]} where one value is expected, which Excel now reads as several values (it spills), stored with dynamic-array data the engine does not write: put the range inside a function (=SUM(${range[0]})), or make this change in Excel`;
+        // inside a function, a range an operator works on: Excel now works on each of its
+        // values, where a formula stored as a plain one takes the value in the formula's own row
+        // or column; SUMPRODUCT works on each in either
+        if (!calls.includes('SUMPRODUCT') && operatedOn(formula, i, i + range[0].length))
+          return `works on each value of the range ${range[0]} (${formula
+            .slice(0, i + range[0].length)
+            .trim()
+            .slice(
+              -24,
+            )}…), which Excel now stores with dynamic-array data the engine does not write: use SUMPRODUCT, or make this change in Excel`;
+      }
+      if (range) i += range[0].length - 1;
+    }
+  }
+  return undefined;
+}
+
+/** An operator that works on values: arithmetic, joining, comparing. */
+const OPERATOR = /[-+*/^&=<>%]/;
+
+/**
+ * Whether the range written at start..end is an operand of an operator: the
+ * first character past it, or the last before it (past its sheet's name).
+ */
+function operatedOn(formula: string, start: number, end: number): boolean {
+  const after = formula.slice(end).trimStart()[0];
+  let at = start - 1;
+  if (formula[at] === '!') {
+    at--;
+    if (formula[at] === "'") {
+      for (at--; at >= 0; at--)
+        if (formula[at] === "'") {
+          if (formula[at - 1] !== "'") break;
+          at--;
+        }
+      at--;
+    } else while (at >= 0 && /[\p{L}\p{N}_.\\]/u.test(formula[at])) at--;
+  }
+  const before = formula
+    .slice(0, at + 1)
+    .trimEnd()
+    .at(-1);
+  return OPERATOR.test(after ?? '') || OPERATOR.test(before ?? '');
+}
+
+/** Whether a range is one cell written as two (A1:A1). */
+function singleCell(range: string): boolean {
+  const [from, to] = range.replace(/\$/g, '').toUpperCase().split(':');
+  return from === to && /\d/.test(from);
 }
 
 /**

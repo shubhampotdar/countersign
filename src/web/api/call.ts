@@ -6,8 +6,7 @@
  */
 import type { z } from 'zod';
 import type { EndpointSpec, RequestBody, ResponseBody } from '../../shared/api';
-import { downloadVersion } from '../../shared/api/versions';
-import { request, requestBlob, type RequestOptions } from './client';
+import { request, requestBlob, requestFile, type RequestOptions } from './client';
 
 /** A path parameter as a page holds it: an id as a number, or text. */
 type ParamValue = string | number;
@@ -120,12 +119,14 @@ export function checkedResponse<E extends EndpointSpec>(
   return value as ResponseBody<E>;
 }
 
-/** The address of an endpoint for a link (a download the browser saves). */
-export function hrefOf<E extends EndpointSpec>(endpoint: E, input: CallInput<E>): string {
-  return `/api${urlOf(endpoint, input)}`;
-}
-
-/** The link that downloads a version's file. */
-export function downloadUrl(versionId: number): string {
-  return hrefOf(downloadVersion, { params: { id: versionId } });
+/**
+ * What an endpoint serves, as a file to save: fetched like any other call (as the tab's person,
+ * the answer checked against it), never by a plain link the browser follows on its own.
+ */
+export function download<E extends EndpointSpec>(
+  endpoint: E,
+  input: CallInput<E>,
+  fallbackName: string,
+): Promise<File> {
+  return requestFile(urlOf(endpoint, input), fallbackName, { signal: input.signal });
 }

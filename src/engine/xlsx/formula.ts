@@ -30,7 +30,8 @@ export interface RefToken {
 
 export type ParsedRef = Omit<RefToken, 'start' | 'sheet'>;
 
-const RE_SHEET_UNQUOTED = /([A-Za-z_À-￿][\w.À-￿]*)!/y;
+/** An unquoted sheet's name before `!`, or two around `:` (a 3-D reference: a name never holds a colon). */
+const RE_SHEET_UNQUOTED = /([A-Za-z_À-￿][\w.À-￿]*(?::[A-Za-z_À-￿][\w.À-￿]*)?)!/y;
 const RE_CELL = /(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/y;
 const RE_CELL2 = /:(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})/y;
 const RE_COLS = /(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})/y;
@@ -306,6 +307,34 @@ function rewriteRefs(formula: string, replace: (ref: RefToken) => string | null)
 }
 
 /**
+ * The lines both sides of a merge added past the starting point's end, which
+ * the merge keeps as one run (merge-axis.ts `appendedLines`), seen from one
+ * side: a range that side stretched from its data over its own added lines,
+ * to the last of them, means "through the last record", so it reaches the run's
+ * last line with content inside the range's span on the other axis
+ * (the tenth review, should 3).
+ */
+export interface AppendedRun {
+  /** the run's first and last line in the result */
+  start: number;
+  end: number;
+  /** the first and last of the side's own lines in the run */
+  first: number;
+  last: number;
+  /** for each line of the run, where on the other axis this side and the other have content (result positions) */
+  mine: ReadonlyMap<number, readonly number[]>;
+  theirs: ReadonlyMap<number, readonly number[]>;
+}
+
+/**
+ * Ranges moved through an appended run since the count was started, as the
+ * merge names them in a notice: `carried`, reaching a record the other side added;
+ * `before`, ending just before the run and covering none of it, left as it is.
+ * Counted while moving one formula (merge-cells.ts), which is synchronous.
+ */
+export const runReads = { carried: 0, before: 0 };
+
+/**
  * Maps positions along one axis (rows or columns) from an old layout to a new one.
  * `map[old] = new` (1-based); 0 means the old position was deleted.
  * Positions beyond the mapped range shift by `tailShift`.
@@ -314,10 +343,16 @@ export class AxisMap {
   constructor(
     private readonly map: number[],
     private readonly tailShift: number,
+    private readonly run?: AppendedRun,
   ) {}
 
   static identity(): AxisMap {
     return new AxisMap([], 0);
+  }
+
+  /** Whether every position maps to itself. */
+  isIdentity(): boolean {
+    return this.tailShift === 0 && this.map.every((to, from) => from === 0 || to === from);
   }
 
   get(old: number): number | null {
@@ -338,8 +373,38 @@ export class AxisMap {
     return null;
   }
 
-  /** Last surviving position in [a, b], mapped. */
-  rangeEnd(a: number, b: number): number | null {
+  /**
+   * Last surviving position in [a, b], mapped. Given `across`, the range's
+   * span on the other axis in the result, a range from before the side's
+   * added lines to the last of them with content in that span reaches the last line of the run with
+   * content in that span (AppendedRun); without it nothing stretches.
+   */
+  rangeEnd(a: number, b: number, across?: readonly [number, number]): number | null {
+    const end = this.lastSurviving(a, b);
+    const run = this.run;
+    if (!run || !across || end === null) return end;
+    const within = (lines: ReadonlyMap<number, readonly number[]>, line: number) =>
+      lines.get(line)?.some((at) => at >= across[0] && at <= across[1]) ?? false;
+    const inside = (line: number) => within(run.mine, line) || within(run.theirs, line);
+    // from before the side's added lines to the last of them with its content in the span
+    const mineAfter = [...run.mine.keys()].some((line) => line > end && within(run.mine, line));
+    if (a < run.first && b >= run.first && !mineAfter) {
+      let last = end;
+      for (let line = end + 1; line <= run.end; line++) if (inside(line)) last = line;
+      // named when it now reads a record the other side added
+      for (let line = run.start; line <= last; line++)
+        if (within(run.theirs, line)) {
+          runReads.carried++;
+          break;
+        }
+      return last;
+    }
+    const lines = [...run.mine.keys(), ...run.theirs.keys()];
+    if (a < b && end === run.start - 1 && lines.some(inside)) runReads.before++;
+    return end;
+  }
+
+  private lastSurviving(a: number, b: number): number | null {
     if (b >= this.map.length) return this.get(b);
     for (let x = b; x >= a; x--) {
       const mapped = this.get(x);
@@ -371,17 +436,32 @@ function transformRef(ref: RefToken, transform: SheetTransform): RefToken | null
     return { ...ref, r1: r, r2: r, c1: c, c2: c };
   }
   const moved = { ...ref };
+  // each axis's span unstretched, the other's limit for a range carried through added lines
+  const rowsPlain: [number, number] =
+    ref.kind === 'cols'
+      ? [1, Infinity]
+      : [
+          transform.rows.rangeStart(ref.r1, ref.r2) ?? 0,
+          transform.rows.rangeEnd(ref.r1, ref.r2) ?? 0,
+        ];
+  const colsPlain: [number, number] =
+    ref.kind === 'rows'
+      ? [1, Infinity]
+      : [
+          transform.cols.rangeStart(ref.c1, ref.c2) ?? 0,
+          transform.cols.rangeEnd(ref.c1, ref.c2) ?? 0,
+        ];
   // a range shrinks to the rows and columns that survive
   if (ref.kind !== 'cols') {
     const first = transform.rows.rangeStart(ref.r1, ref.r2);
-    const last = transform.rows.rangeEnd(ref.r1, ref.r2);
+    const last = transform.rows.rangeEnd(ref.r1, ref.r2, colsPlain);
     if (first === null || last === null) return null;
     moved.r1 = first;
     moved.r2 = last;
   }
   if (ref.kind !== 'rows') {
     const first = transform.cols.rangeStart(ref.c1, ref.c2);
-    const last = transform.cols.rangeEnd(ref.c1, ref.c2);
+    const last = transform.cols.rangeEnd(ref.c1, ref.c2, rowsPlain);
     if (first === null || last === null) return null;
     moved.c1 = first;
     moved.c2 = last;
@@ -399,6 +479,17 @@ export function transformFormula(
   lookup: TransformLookup,
 ): string {
   return rewriteRefs(formula, (ref) => {
+    // a 3-D reference (its sheet "Jan:Mar"): rows and columns moved on one sheet do not move it,
+    // as Excel keeps it; its end sheets renamed are renamed in it, and one gone is #REF!
+    if (ref.sheet?.includes(':')) {
+      const ends = ref.sheet.split(':').map((name) => {
+        const transform = lookupAnyCase(lookup, name);
+        return transform ? transform.newName : name;
+      });
+      if (ends.includes(null)) return '#REF!';
+      const renamed = ends.join(':');
+      return renamed === ref.sheet ? null : refText(ref, renamed);
+    }
     const transform = lookupAnyCase(lookup, ref.sheet ?? ownSheet);
     if (!transform) return null;
     if (transform.newName === null) return '#REF!';
@@ -606,9 +697,22 @@ export const REFERENCES_PER_UNIT = 8;
  * review's shape (a SUMIFS over two whole columns on each of N rows), about
  * 0.16 microseconds per cell read again and 2 MB per thousand rows. 32 of
  * them in a unit lets 32 million in: SUMIFS or lookups over whole columns on
- * each of 4,000 rows, about 5 seconds to build.
+ * each of 4,000 rows, about 5 seconds to build. That is the costliest kind
+ * of reading measured (the conditional functions); the others are weighed
+ * against it by what they were measured to cost per call (READ_COSTS in
+ * recalc.ts): an INDEX or a SUM over a range read again counts less.
  */
 export const REPEATS_PER_UNIT = 32;
+
+/**
+ * What a range one row longer than one already read, from the same start,
+ * costs beyond its new row, in references: the calculation engine builds it
+ * from the shorter one (HyperFormula 3.5 does), so a running total
+ * (SUM($A$1:A9)) does not read its whole range. Measured over a whole edit
+ * of running totals: about 5 KB a row (975 MB at 120,000 rows, 1.63 GB at
+ * 245,000), 8 units, against 0.7 KB in the engine for a formula with no range.
+ */
+export const EXTENDED_RANGE = 64;
 
 /** The most work the formulas of a workbook may make before the engine stops recalculating and tracing them. */
 export const FORMULA_WORK_BUDGET = 1_000_000;
@@ -731,7 +835,7 @@ export interface FormulaWork {
   work: number;
 }
 
-interface Box {
+export interface Box {
   r1: number;
   c1: number;
   r2: number;
@@ -840,19 +944,28 @@ export class WorkTally {
     );
   }
 
-  /** A referenced rectangle on a sheet (by a key the caller chooses for the sheet). */
-  add(sheetKey: string, box: Box): void {
+  /**
+   * A referenced rectangle on a sheet (by a key the caller chooses for the
+   * sheet). `weight`: what reading it again costs per cell, by the function
+   * that reads it, against the costliest measured (READ_COSTS in recalc.ts).
+   */
+  add(sheetKey: string, box: Box, weight = 1): void {
     const height = box.r2 - box.r1 + 1;
     const width = box.c2 - box.c1 + 1;
+    let cost = height * width;
     if (this.shareRepeats && height * width > 1) {
       const id = `${sheetKey}|${box.r1}|${box.c1}|${box.r2}|${box.c2}`;
       if (this.boxes.has(id)) {
-        this.repeated += height * width;
+        this.repeated += height * width * weight;
         return;
       }
       this.boxes.add(id);
+      // the calculation engine builds a range from the one a row shorter, from the same start,
+      // when it has it (a running total, SUM($A$1:A9)): the new row and the range's own vertex
+      if (height > 1 && this.boxes.has(`${sheetKey}|${box.r1}|${box.c1}|${box.r2 - 1}|${box.c2}`))
+        cost = Math.min(cost, width + EXTENDED_RANGE);
     }
-    this.references += height * width;
+    this.references += cost;
     if (this.references > this.cap) return;
     let cover = this.covers.get(sheetKey);
     if (!cover) {

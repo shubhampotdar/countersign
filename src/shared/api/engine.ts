@@ -5,6 +5,11 @@
  * the engine's tests own their shape, and walking a model of half a million
  * cells on every response would cost more than the request itself.
  *
+ * Except the numbers a page shows of a comparison: a diff's counts, each
+ * sheet's, and a merge's stats are declared here field by field, each
+ * required. The engine always sets every one, the server passes them on
+ * unchanged, and a page shows them as they are, adding nothing up.
+ *
  * Small values the API also reads from requests (a file kind, a cell
  * position, a comment's anchor) have full schemas.
  */
@@ -19,10 +24,127 @@ export const WorkbookModel = engineObject<engine.WorkbookModel>();
 export type WorkbookModel = engine.WorkbookModel;
 export const DocModel = engineObject<engine.DocModel>();
 export type DocModel = engine.DocModel;
-export const WorkbookDiff = engineObject<engine.WorkbookDiff>();
-export type WorkbookDiff = engine.WorkbookDiff;
-export const DocDiff = engineObject<engine.DocDiff>();
-export type DocDiff = engine.DocDiff;
+
+/** How many of something a comparison or merge counted: 0 or more. */
+const Count = z.number().int().min(0);
+
+/**
+ * What a comparison of one sheet counts, each by the engine (src/engine/xlsx/diff.ts
+ * DiffCounts). Cell changes by kind, then lines, then the groups a page shows.
+ */
+export const SheetCounts = z.object({
+  /** values typed */
+  input: Count,
+  /** formulas changed, those typed over included */
+  formula: Count,
+  /** values recalculated, their formula unchanged */
+  recalc: Count,
+  /** formatting changed */
+  format: Count,
+  /** formulas replaced by typed numbers (a part of `formula`) */
+  hardcoded: Count,
+  /** rows inserted among the data (an empty one too: it moves what comes after it) */
+  rowsInserted: Count,
+  rowsDeleted: Count,
+  colsInserted: Count,
+  colsDeleted: Count,
+  /** rows holding something, added past the end of the earlier version's data */
+  rowsAdded: Count,
+  /** columns holding something, added past the end of the earlier version's data */
+  colsAdded: Count,
+  /** formulas changed and not typed over: `formula` − `hardcoded` */
+  formulaOnly: Count,
+  /** rows and columns inserted or added */
+  linesInserted: Count,
+  /** rows and columns deleted */
+  linesDeleted: Count,
+  /** what someone did: every cell change but recalculated values, and every line inserted, added or deleted */
+  edits: Count,
+  /** entries listed: every cell change and line, one each, and one for the sheet added, removed or renamed */
+  changes: Count,
+});
+export type SheetCounts = z.infer<typeof SheetCounts>;
+
+/** What a comparison of two workbooks counts: its sheets' counts added up, and the rest. */
+export const WorkbookCounts = SheetCounts.extend({
+  sheetsAdded: Count,
+  sheetsRemoved: Count,
+  sheetsRenamed: Count,
+  sheetsChanged: Count,
+  /** entries of the other lists (names, notes, validation, conditional formats, sheet order and visibility, tables), one each */
+  items: Count,
+  /** phrases of `alsoDifferent`, one each */
+  alsoDifferent: Count,
+  /**
+   * the one count of changes: every entry the comparison lists, 0 exactly when
+   * it lists nothing. The sheets' `changes`, `items` and `alsoDifferent` add up to it
+   */
+  changes: Count,
+});
+export type WorkbookCounts = z.infer<typeof WorkbookCounts>;
+
+/** What a comparison of two documents counts (src/engine/docx/diff.ts). */
+export const DocCounts = z.object({
+  /** paragraphs and tables reworded or reformatted */
+  modified: Count,
+  inserted: Count,
+  deleted: Count,
+  moved: Count,
+  wordsAdded: Count,
+  wordsRemoved: Count,
+  /** header, footer and note items, one each */
+  items: Count,
+  /** phrases of `alsoDifferent`, one each */
+  alsoDifferent: Count,
+  /**
+   * the one count of changes: every paragraph or table modified, added or
+   * removed, a move once, every item and every phrase of `alsoDifferent`
+   */
+  changes: Count,
+});
+export type DocCounts = z.infer<typeof DocCounts>;
+
+/** The counts of a comparison, a workbook's or a document's. */
+export const DiffCounts = z.union([WorkbookCounts, DocCounts]);
+export type DiffCounts = z.infer<typeof DiffCounts>;
+
+/** What a merge of workbooks combined without asking: cells from each side, rows inserted and deleted. */
+export const XlsxMergeStats = z.object({
+  fromMain: Count,
+  fromBranch: Count,
+  /** cells both sides changed the same way */
+  both: Count,
+  rowsInserted: Count,
+  rowsDeleted: Count,
+});
+/** What a merge of documents combined without asking: paragraphs from each side, inserted and deleted. */
+export const DocxMergeStats = z.object({
+  fromMain: Count,
+  fromBranch: Count,
+  /** paragraphs both sides changed the same way */
+  both: Count,
+  inserted: Count,
+  deleted: Count,
+});
+export const MergeStats = z.union([XlsxMergeStats, DocxMergeStats]);
+export type MergeStats = z.infer<typeof MergeStats>;
+
+/** A sheet's comparison: the engine's, with its counts declared. */
+export type SheetDiff = Omit<engine.SheetDiff, 'counts'> & { counts: SheetCounts };
+/** A workbook comparison: the engine's, with its counts and each sheet's declared. */
+export type WorkbookDiff = Omit<engine.WorkbookDiff, 'counts' | 'sheets'> & {
+  counts: WorkbookCounts;
+  sheets: SheetDiff[];
+};
+/** A document comparison: the engine's, with its counts declared. */
+export type DocDiff = Omit<engine.DocDiff, 'counts'> & { counts: DocCounts };
+
+// The rest of a diff is checked only to be an object, as above: `looseObject` keeps it as it is.
+export const WorkbookDiff = z.looseObject({
+  counts: WorkbookCounts,
+  sheets: z.array(z.looseObject({ counts: SheetCounts })),
+}) as unknown as z.ZodType<WorkbookDiff>;
+export const DocDiff = z.looseObject({ counts: DocCounts }) as unknown as z.ZodType<DocDiff>;
 export const MergeConflict = engineObject<engine.MergeConflict>();
 export type MergeConflict = engine.MergeConflict;
 export const Interaction = engineObject<engine.Interaction>();
@@ -37,9 +159,6 @@ export type CheckFinding = engine.CheckFinding;
 /** The verdict of re-reading a merged file; `note` says why no check was needed. */
 export const SelfCheck = engineObject<engine.SelfCheckResult & { note?: string }>();
 export type SelfCheck = z.infer<typeof SelfCheck>;
-
-/** The counts of a diff by kind of change (cells edited, paragraphs inserted, ...). */
-export const DiffCounts = z.record(z.string(), z.number());
 
 export const FileKind = z.enum(['xlsx', 'docx']);
 export type FileKind = z.infer<typeof FileKind>;

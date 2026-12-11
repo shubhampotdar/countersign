@@ -98,10 +98,18 @@ const NO_WORKBOOK_CHANGE = {
   rowsDeleted: 0,
   colsInserted: 0,
   colsDeleted: 0,
+  rowsAdded: 0,
+  colsAdded: 0,
+  formulaOnly: 0,
+  linesInserted: 0,
+  linesDeleted: 0,
+  edits: 0,
   sheetsAdded: 0,
   sheetsRemoved: 0,
   sheetsRenamed: 0,
   sheetsChanged: 0,
+  items: 0,
+  alsoDifferent: 0,
   changes: 0,
 };
 const NO_DOCUMENT_CHANGE = {
@@ -111,6 +119,8 @@ const NO_DOCUMENT_CHANGE = {
   moved: 0,
   wordsAdded: 0,
   wordsRemoved: 0,
+  items: 0,
+  alsoDifferent: 0,
   changes: 0,
 };
 
@@ -196,11 +206,14 @@ describe.each(workbooks.map((listed) => [listed.file]))('%s', (file) => {
     expect(newProblems(out.buffer, [bytes], out.notices)).toEqual([]);
     const after = await xlsxEngine.parse(out.buffer);
     const expected = target
-      ? { ...NO_WORKBOOK_CHANGE, input: 1, sheetsChanged: 1, changes: 1 }
+      ? { ...NO_WORKBOOK_CHANGE, input: 1, edits: 1, sheetsChanged: 1, changes: 1 }
       : {
           ...NO_WORKBOOK_CHANGE,
-          rowsInserted: first.rowCount ? 0 : 1,
-          colsInserted: 1,
+          // a column past the end of the data, holding the cell: added at the end (the tenth review, must 5)
+          rowsAdded: first.rowCount ? 0 : 1,
+          colsAdded: 1,
+          linesInserted: first.rowCount ? 1 : 2,
+          edits: expect.any(Number),
           sheetsChanged: 1,
           // the row and the column the cell is in, and the cell, if it is listed apart
           changes: expect.any(Number),
@@ -269,12 +282,21 @@ describe.each(documents.map((listed) => [listed.file]))('%s', (file) => {
     expect(newProblems(edited, [bytes])).toEqual([]);
     const after = await docxEngine.parse(edited);
     expect(after.blocks[index].text).toBe(text);
-    // TestTableCellAlign.docx's only paragraph is empty: filled in, it is still a change
-    expect(docxEngine.diff(model, after).counts).toEqual({
+    // TestTableCellAlign.docx's only paragraph is empty: filled in, it is still a change.
+    // A wording edit keeps a paragraph's text, not its links or field codes, which it
+    // flattens (docx/write.ts withText): the comparison names what went, and nothing else
+    const edit = docxEngine.diff(model, after);
+    const flattened = edit.alsoDifferent ?? [];
+    for (const said of flattened)
+      expect(said).toMatch(
+        new RegExp(`^(the codes of fields|where links point) in paragraph ${index + 1}$`),
+      );
+    expect(edit.counts).toEqual({
       ...NO_DOCUMENT_CHANGE,
       modified: 1,
       wordsAdded: 1,
-      changes: 1,
+      alsoDifferent: flattened.length,
+      changes: 1 + flattened.length,
     });
     expect(changedParts(bytes, edited)).toEqual(['word/document.xml']);
 
@@ -285,7 +307,7 @@ describe.each(documents.map((listed) => [listed.file]))('%s', (file) => {
     // the tracked changes it carries, which the comparison names
     const accepted = docxEngine.diff(after, await docxEngine.parse(redline));
     expect(accepted.alsoDifferent).toEqual([expect.stringMatching(/tracked/)]);
-    expect(accepted.counts).toEqual({ ...NO_DOCUMENT_CHANGE, changes: 1 });
+    expect(accepted.counts).toEqual({ ...NO_DOCUMENT_CHANGE, alsoDifferent: 1, changes: 1 });
     expect(changedParts(bytes, redline)).toEqual(['word/document.xml']);
     expect(part(redline, 'word/document.xml')).toMatch(
       new RegExp(`<w:ins [^>]*w:author="${author}"`),

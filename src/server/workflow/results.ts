@@ -10,13 +10,18 @@
  * everyone waiting: it is dropped only when the last of them has gone.
  *
  * A failure is remembered too, so a read that met it does not pay for the
- * work again (read-refusals.ts). One that follows from the arguments and the
- * limits (over a limit, out of time at this limit, a file the engine refuses)
- * is kept as a success is: new arguments are new work, and the limits are
- * read at start. One that does not (the engine threw, a worker stopped) is
- * kept for FAILURE_KEPT_MS, and asking again (Cache-Control: no-cache) tries
- * it at once. What is about the moment or the asker (a busy server, a rate
- * limit, a request that went) is not kept at all.
+ * work again (read-refusals.ts), each kind as `kept` says:
+ *  - lasting: a function of the arguments and the size limits only (over a
+ *    size, memory or work limit; a file the engine refuses). Kept as a
+ *    success is: new arguments are new work, and the limits are read at
+ *    start. Asking again may answer it from memory: it cannot change.
+ *  - retried: may not happen again. Running out of time depends on the
+ *    machine (a busy server), so it is kept for reads as long as a result;
+ *    the engine throwing or a worker stopping is kept for FAILURE_KEPT_MS.
+ *    Asking again (Cache-Control: no-cache) and every act (any request but a
+ *    GET) start the work again, one run per key, and a success replaces it.
+ *  - not kept: about the moment or the asker (a busy server, a rate limit,
+ *    a request that went).
  */
 import { HttpError, Refusal } from '../errors';
 import type { EngineWork, TaskArgs, TaskName, TaskResult } from '../work/engine-work';
@@ -57,11 +62,15 @@ export const FAILURE_KEPT_MS = 60_000;
 /** How many failures are remembered at most; the oldest goes first. */
 const FAILURES_KEPT = 10_000;
 
-/** Whether a task's failure follows from its arguments and the limits; undefined: not kept. */
-function lasting(error: unknown): boolean | undefined {
-  if (error instanceof Refusal) return true;
-  if (error instanceof HttpError) return error.code === 'too_large' ? true : undefined;
-  return false;
+/** How long a task's failure is kept, and whether asking again tries it; undefined: not kept. */
+function kept(error: unknown): { until: number; retried: boolean } | undefined {
+  // running out of time is about the machine, never the file: always tried again when asked
+  if (error instanceof HttpError && error.code === 'timed_out')
+    return { until: Infinity, retried: true };
+  if (error instanceof Refusal) return { until: Infinity, retried: false };
+  if (error instanceof HttpError)
+    return error.code === 'too_large' ? { until: Infinity, retried: false } : undefined;
+  return { until: Date.now() + FAILURE_KEPT_MS, retried: true };
 }
 
 /** What is known of a task without running it. */
@@ -70,7 +79,7 @@ export type Known<T> = { ok: true; value: T } | { ok: false; error: unknown } | 
 export class Results {
   private readonly cache: ByteLru<unknown>;
   private readonly waiting = new Map<string, Waiting>();
-  private readonly failed = new Map<string, { error: unknown; until: number }>();
+  private readonly failed = new Map<string, { error: unknown; until: number; retried: boolean }>();
 
   constructor(
     private readonly engine: EngineWork,
@@ -83,17 +92,17 @@ export class Results {
   private failure(key: string): { error: unknown } | undefined {
     const known = this.failed.get(key);
     if (!known) return undefined;
-    const retry = known.until !== Infinity && currentRequest()?.askingAgain;
+    const retry = known.retried && currentRequest()?.askingAgain;
     if (known.until > Date.now() && !retry) return known;
     this.failed.delete(key);
     return undefined;
   }
 
   private remember(key: string, error: unknown): void {
-    const kept = lasting(error);
-    if (kept === undefined) return;
+    const keep = kept(error);
+    if (keep === undefined) return;
     this.failed.delete(key);
-    this.failed.set(key, { error, until: kept ? Infinity : Date.now() + FAILURE_KEPT_MS });
+    this.failed.set(key, { error, ...keep });
     for (const oldest of this.failed.keys()) {
       if (this.failed.size <= FAILURES_KEPT) break;
       this.failed.delete(oldest);

@@ -43,8 +43,10 @@ export const T = {
   recalc: 'Recalculated',
   format: 'Formatting',
   rowInserted: 'Row inserted',
+  rowAdded: 'Row added at the end',
   rowDeleted: 'Row deleted',
   colInserted: 'Column inserted',
+  colAdded: 'Column added at the end',
   colDeleted: 'Column deleted',
 } as const;
 

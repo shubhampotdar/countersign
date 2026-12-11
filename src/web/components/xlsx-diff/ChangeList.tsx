@@ -8,7 +8,7 @@ import { ArrowRight, ChevronDown, ChevronRight } from 'lucide-react';
 import type { CellChange, ChangeRun, SheetDiff, StructuralChange } from '../../../engine/browser';
 import { T } from '../../../shared/glossary';
 import { XLSX_KINDS, type KindDef, type KindKey } from '../../../shared/kinds';
-import { capitalize, plural } from '../../format';
+import { capitalize, NOT_KNOWN, plural } from '../../format';
 import { colLetters } from '../sheet-grid/addresses';
 import { isInsertion, isRowChange, itemKey, passesFilter, type ChangeItem } from './items';
 
@@ -43,7 +43,6 @@ export function ChangeGroup({
   if (!main.length && !recalc.length) return null;
   // with the recalculated filter on they are listed like any other change
   const recalcListed = active.has('recalc');
-  const recalcCells = recalc.reduce((n, item) => n + (item.type === 'run' ? item.run.count : 0), 0);
   const rows = (list: ChangeItem[]): ReactElement[] =>
     list.map((item) => (
       <ItemRow
@@ -72,8 +71,7 @@ export function ChangeGroup({
             {recalcOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             <span>
               <i className="swatch recalc" style={{ verticalAlign: -1 }} />{' '}
-              {plural(recalcCells, 'recalculated cell')}{' '}
-              <span className="tiny">(downstream effect)</span>
+              {recalcCells(sheet.counts.recalc)} <span className="tiny">(downstream effect)</span>
             </span>
           </button>
           {recalcOpen ? rows(recalc) : null}
@@ -82,6 +80,11 @@ export function ChangeGroup({
       {recalcListed ? rows(recalc) : null}
     </div>
   );
+}
+
+/** "40 recalculated cells": the engine's count for the sheet, whose runs it never cuts short. */
+function recalcCells(n: number | undefined): string {
+  return n === undefined ? `Recalculated cells: ${NOT_KNOWN}` : plural(n, 'recalculated cell');
 }
 
 function ItemRow({
@@ -126,6 +129,7 @@ function ItemRow({
 
 function structuralTitle(change: StructuralChange): string {
   const row = isRowChange(change);
+  if (change.atEnd) return row ? T.rowAdded : T.colAdded;
   if (isInsertion(change)) return row ? T.rowInserted : T.colInserted;
   return row ? T.rowDeleted : T.colDeleted;
 }

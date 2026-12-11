@@ -516,12 +516,25 @@ describe('item 13: a table column is read at the grain of its column', () => {
     expect(reach(model, [{ sheet: 'S1', r: 3, c: 2 }]).has(total)).toBe(true);
   });
 
-  it('so typing a name leaves the total as it was, unmarked; typing an amount marks it', async () => {
+  it('so typing a name leaves the total as it was, unmarked; typing an amount recomputes it', async () => {
     const renamed = await set(tableBook(), 'A3', 'renamed');
     expect(renamed.notRecalculated ?? []).toEqual([]);
     expect(await written(renamed, 'B5')).toBe(6);
-    // HyperFormula does not read Table1[Amt]: the total keeps Excel's value, marked
+    // Table1[Amt] is handed to HyperFormula as the range it names (withTablesWritten): 1 + 10 + 3
     const amount = await set(tableBook(), 'B3', '10');
-    expect(await written(amount, 'B5')).toBe('marked');
+    expect(await written(amount, 'B5')).toBe(14);
+  });
+
+  // the edited workbook's tables move with its rows: a formula reading a column after a row is
+  // inserted or deleted reads where the column now is, not where it was
+  it.each([
+    ['inserted above the table', { kind: 'insertRow', row: 1 }, 'E2', 6],
+    ['inserted inside its data (empty)', { kind: 'insertRow', row: 3 }, 'E1', 6],
+    ['deleted inside its data', { kind: 'deleteRow', row: 3 }, 'E1', 4],
+  ] as const)('a row %s: the column is read where it is', async (_, edit, at, expected) => {
+    const out = await applyEditsDetailed(await withReader(tableBook(), 6), [
+      { ...edit, sheet: 'S1' },
+    ]);
+    expect(await written(out, at)).toBe(expected);
   });
 });

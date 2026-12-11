@@ -57,27 +57,7 @@ describe('changeCount', () => {
     expect(changeCount(counts, 'changed')).toBe(3);
   });
 
-  it('counts what someone changed in a workbook, leaving out recalculated cells', () => {
-    const counts = {
-      input: 2,
-      formula: 1,
-      hardcoded: 1,
-      recalc: 40,
-      format: 1,
-      rowsInserted: 1,
-      rowsDeleted: 0,
-      colsInserted: 0,
-      colsDeleted: 1,
-      sheetsAdded: 0,
-      sheetsRemoved: 0,
-      sheetsRenamed: 1,
-      sheetsChanged: 2,
-    };
-    // typed-over formulas are already among the formula changes, and changed sheets are counted by what changed in them
-    expect(changeCount(counts, 'changed')).toBe(7);
-  });
-
-  it('counts changed, added, removed and moved paragraphs in a document', () => {
+  it('is not known when the answer carries no count: never a sum of the others', () => {
     const counts = {
       modified: 3,
       inserted: 1,
@@ -86,13 +66,13 @@ describe('changeCount', () => {
       wordsAdded: 30,
       wordsRemoved: 12,
     };
-    expect(changeCount(counts, 'changed')).toBe(7);
+    expect(changeCount(counts, 'changed')).toBeNull();
   });
 });
 
 describe('kindChips', () => {
   it('counts the other items changed (names, notes, headers) as a kind of their own', () => {
-    const chips = kindChips('docx', { modified: 1, items: 2 });
+    const chips = kindChips('docx', { modified: 1, inserted: 0, deleted: 0, moved: 0, items: 2 });
     expect(chips.map((chip) => chip.text)).toEqual(['1 paragraph edited', '2 other items changed']);
   });
 });

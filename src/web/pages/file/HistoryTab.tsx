@@ -4,9 +4,9 @@ import { Link } from 'react-router-dom';
 import { Download, Eye, GitCompare, GitMerge, History, Lock } from 'lucide-react';
 import type { FileHistoryVersion, FilePageData } from '../../../shared/api/files';
 import type { VersionView } from '../../../shared/api/records';
-import { downloadUrl } from '../../api/call';
 import { KindChips } from '../../components/Kinds';
 import { Person, Time } from '../../components/ui';
+import { VersionDownload } from '../../components/DownloadButton';
 import { VersionTag } from './VersionTag';
 
 export function HistoryTab({
@@ -104,9 +104,9 @@ function HistoryRow({
         <Link className="btn sm" to={`/v/${version.id}`}>
           <Eye size={13} /> View
         </Link>
-        <a className="btn sm" href={downloadUrl(version.id)} aria-label="Download">
+        <VersionDownload versionId={version.id} className="btn sm" label="Download">
           <Download size={13} />
-        </a>
+        </VersionDownload>
         <LockAction fileId={data.file.id} version={version} isCurrent={isCurrent} onLock={onLock} />
       </div>
     </div>

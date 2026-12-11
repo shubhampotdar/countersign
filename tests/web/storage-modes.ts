@@ -11,7 +11,7 @@ export const STORAGE_MODES: readonly StorageMode[] = ['working', 'full', 'throwi
 /** A Storage kept in a Map: the browser's, minus what tests do not need. */
 class MapStorage implements Storage {
   readonly items = new Map<string, string>();
-  constructor(private readonly refusesWrites: boolean) {}
+  constructor(public refusesWrites: boolean) {}
   get length(): number {
     return this.items.size;
   }
@@ -57,4 +57,16 @@ export function reloadTab(): void {
 /** Everything storage holds now, as text, to check what it does not hold. */
 export function storedText(): string {
   return JSON.stringify(current ? Object.fromEntries(current.items) : {});
+}
+
+/** The browser makes room, or storage is turned back on: writes go through again. */
+export function storageWorksAgain(): void {
+  if (current) current.refusesWrites = false;
+  else freshStorage();
+}
+
+/** Storage that was turned off is on again, empty, without the page loading again. */
+function freshStorage(): void {
+  const storage = new MapStorage(false);
+  current = storage;
 }

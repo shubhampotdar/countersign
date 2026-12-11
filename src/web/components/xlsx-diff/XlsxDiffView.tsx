@@ -5,13 +5,8 @@
  * pure list logic each have their own module next to this one.
  */
 import { useMemo, useState, type ReactElement } from 'react';
-import {
-  editsOf,
-  type CellChange,
-  type SheetDiff,
-  type WorkbookDiff,
-  type WorkbookModel,
-} from '../../../engine/browser';
+import { editsOf, type CellChange, type WorkbookModel } from '../../../engine/browser';
+import type { SheetDiff, WorkbookDiff } from '../../../shared/api/engine';
 import type { CommentThread, KeyOutputPlacement } from '../../../shared/api/change-requests';
 import type { KindKey } from '../../../shared/kinds';
 import { plural } from '../../format';

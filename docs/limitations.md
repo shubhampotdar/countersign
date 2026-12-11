@@ -75,14 +75,28 @@ cannot judge (an array formula, one with no stored value, one fed by `NOW`, `TOD
 `RANDBETWEEN` or `RANDARRAY`, one the draft wrote in a merge) follows fixed rules instead: it keeps
 Excel's value when its function is `ISREF` or `ISLOGICAL`, or when the engine gives `#NAME?`,
 `#ERROR!`, `#VALUE!` or `#NUM!` and Excel stored something else. A formula HyperFormula cannot read
-(a reference into an Excel table such as `Prices[Amount]`, a function saved with Excel's `_xlfn.`
-prefix such as `XLOOKUP`) or does not implement keeps Excel's value even when it is fed. An error
+(a function saved with Excel's `_xlfn.` prefix such as `XLOOKUP`) or does not implement keeps
+Excel's value even when it is fed. A reference into an Excel table (`Prices[Amount]`,
+`Prices[[#This Row],[Qty]]`) is handed to it as the range it names, so the formula is computed; one
+that names no fixed range (a part a table does not have, a row outside it) keeps Excel's value. An error
 outside Excel's own set (`#CYCLE!`) is never written. HyperFormula reads names in Latin letters only;
 a defined name or a sheet's name in another script (`Ставка`, `売上`, `Лист1!A1`) is given to it
 under an alias or in quotes, so formulas using one are computed like any other
 ([`names-any-script.test.ts`](../tests/engine/names-any-script.test.ts)). Tests:
 [`calibration.test.ts`](../tests/engine/calibration.test.ts) plants a stored value the engine does
 not reproduce, in an edit and in a merge.
+
+**Text read as a number.** Arithmetic on a text (`A1*1`, `A1+0`, `--A1`, `VALUE(A1)`) reads it
+by Excel's rules where those are written down
+([`text-numbers.ts`](../src/engine/xlsx/text-numbers.ts)): plain spaces around it, thousands commas
+in threes, a leading dollar, a minus in parentheses, a trailing percent, an exponent, a time of day.
+A formula reading a text HyperFormula reads otherwise keeps Excel's value, marked: a number beside a
+no-break or a thin space (#VALUE! to Excel, the number to HyperFormula), a thousands comma or a
+minus in parentheses (the other way round). So does one reading a text whose reading by Excel is not
+known here: a tab, digits other than 0 to 9, a currency after the number, a fraction, a date by the
+computer's settings, a time with AM or PM. A table of seventeen texts under five ways of reading
+each, and a generated check that HyperFormula reads none of 3,000 texts as a number where Excel's
+rules give #VALUE!, hold this ([`text-numbers.test.ts`](../tests/engine/text-numbers.test.ts)).
 
 **Where the two still differ, unseen.** Every real workbook is recalculated in full against the
 values Excel stored ([`recalc-excel.test.ts`](../tests/engine/recalc-excel.test.ts)). Calibration
@@ -172,6 +186,14 @@ its list, which gives every one after it another number; and a sheet's link to a
 written twice while the table itself stays. A cell's font, fill, border and number format are
 carried by value, however the draft's application numbered its style lists.
 
+Not every change outside the cells that a merge cannot carry is named yet. The workbook sweep, with
+the comparison that sees the parts beyond the cells, finds about 70 of its 7,560 merges where the
+merged file lacks the draft's change there and nothing says so, nearly all formatting kept in the
+style table: the default font, fill or border of cells, the format of an empty cell, a cell cleared
+together with its formatting. The merged file then has Main's formatting there. A check that stops
+such a merge would also stop merges whose rebuild already warns, in general words, that formatting
+may differ; the rebuild writer has to name each place it cannot carry first.
+
 When rows move, every part of the file is read for references to the moved sheet
 ([`ref-scan.ts`](../src/engine/xlsx/ref-scan.ts)). A reference in a place the writer does not move is
 named ("they still point at the old rows"). Over the real workbooks the scan finds none: slicer and
@@ -214,6 +236,46 @@ paragraphs edited or moved). It can pair rows wrongly when a table is sorted, or
 rows change at once; the diff then lists more or different changes than were made. A changed cell is
 not hidden by a wrong pairing, because every cell of the new sheet is either compared with a cell of
 the old one or reported as inserted. Rows moved within a sheet are shown as deleted and inserted.
+A row with no label whose every cell one side changed (an input and the formula beside it, say) is
+also taken for a row deleted and another inserted. In a merge where the other side edited that row,
+this is a conflict worded as a deletion ("This draft deleted this row, but Main edited it"):
+_delete the row_ gives the right result, and _keep it with the edits_ keeps both the old row, with
+the other side's edits, and the new one. The self-check passes either way, because each is a
+decision.
+
+### What a comparison leaves out
+
+A comparison compares the packages after the models ([how the diff works](how-the-diff-works.md)),
+less this noise, which every save makes or every file keeps as a cache:
+
+- the calculation chain, the request to recalculate on opening, and the version of Excel that last
+  calculated;
+- the time a file was first and last saved, who saved it last, its revision number and when it
+  was last printed;
+- the application's statistics and version (pages, words, the list of sheet names, the program);
+- revision ids (Word's `rsid` and paragraph ids, Excel's `xr:uid` and revision pointer);
+- Countersign's own stamp in the custom document properties, and the thumbnail picture;
+- where the window and the cursor were at the save: the window's size and place, the selected sheet
+  and cells, the scroll position, Word's zoom and proofing state, and Word's hidden bookmark at the
+  place last edited (`_GoBack`);
+- where the file was saved (Excel's `absPath`), the used range a sheet caches, a sheet's internal
+  number, and how many items a list says it holds;
+- a formula's stored result, which the comparison computes again.
+
+And what no reader can see: a cell format, font, fill or border no cell, row or column uses; which
+parts of a cell format Excel is told to apply (it applies what the format says); how spaces are
+kept around text; whether a column's width was set by hand (the width is compared); how phonetic
+guides would show in a string that has none; an empty element, or an empty cell whose format is the
+default, taken out. Each is a rule of the mutation guard
+([`package-complete.test.ts`](../tests/engine/package-complete.test.ts)), which prints how many
+changes fell under each.
+
+A difference the comparison finds there is named, not listed item by item: a reworded comment is
+_the comments in paragraph 3_, a link pointed elsewhere is _the hyperlinks on “Rent”_ or _where
+links point in paragraph 2_ ([roadmap](roadmap.md#comparing-more)). A part the comparison cannot
+move with inserted columns (a table, a drawing, a note's box) is compared without its cell
+positions. A model the engine made rather than read from a file (a merge's, before it is written)
+has no package, and is compared on its model alone.
 
 ## 5. Edits the engine refuses
 
@@ -222,7 +284,14 @@ cannot do what Excel would:
 
 - a row or column insert or delete that changes part of an array formula, a spilled range or a data
   table (Excel: "You can't change part of an array"); in a merge, the same cut is a conflict, with
-  the line kept;
+  the line kept. A dynamic-array spill is refused the same way, although Excel lets a row be
+  inserted through one and spills again: the engine does not compute a spill's new shape;
+- a value typed into any cell an array formula, a spilled range or a data table covers, its first
+  cell included: Excel refuses part of an array, and a value in a spill blocks it (`#SPILL!`),
+  which the engine does not write;
+- an edit of a kind the engine does not know (anything but a typed value, a row inserted or a row
+  deleted), or one missing what its kind needs; and, in a merge, a decision that is not one of the
+  conflict's own choices. Nothing is written;
 - typing over or clearing a table's header cell: Excel renames the column in every formula that uses
   it (`Table1[Amount]`), and the engine does not; do it in Excel;
 - a row edit that deletes a table's header row, or every data row of a table, when a formula names
@@ -315,13 +384,19 @@ depend on the processor, but another Node or V8 version can move it.
 The limits were not lowered for a slower machine: on one, the costliest files take longer than 30
 seconds.
 
-What a person feels: on a workbook near the formula limit, typing one cell takes about 4 seconds
-on this machine, and on the costliest workbooks the engine accepts (the cell and text limits filled
-with formulas) 10 to 15 seconds, because the engine computes the whole workbook twice: once unchanged,
-to compare with Excel's values ([item 2](#2-recalculated-values-are-hyperformulas-not-excels)), and
-once with the change. On an ordinary model it is not noticeable: in the 12-sheet sample portfolio
+What a person feels: on an ordinary model it is not noticeable. In the 12-sheet sample portfolio
 model, with 3,445 formulas, typing one input and getting the recalculated file back takes 0.15 to
-0.22 seconds.
+0.22 seconds. On the largest workbooks the engine recalculates, it takes 7 to 18 seconds on this
+machine (the six shapes below), because the engine computes the whole workbook twice: once
+unchanged, to compare with Excel's values
+([item 2](#2-recalculated-values-are-hyperformulas-not-excels)), and once with the change. A merge
+computes it four times (Main, the draft and the base are each compared with Excel's values, then
+the result), so it gets half the budget and takes about as long on a workbook half the size. The
+breakdown, for the `SUMIFS` summary of 300 keys over 51,721 data rows (16.9 s typing one number):
+reading the file and writing it back about 1 s, counting the work 0.1 s, computing the unchanged
+workbook to compare with Excel's values 6.7 s, computing it again with the change 6.3 s, the rest
+garbage collection on a machine running other work. The two computations are the cost, and the
+first cannot be skipped while every formula is compared with Excel.
 
 That holds with V8's heap capped at 1.25 GB (`--max-old-space-size=1280`), as the server should run;
 its start scripts do not set the cap yet. Without one, V8 on a machine with plenty of memory lets
@@ -335,16 +410,23 @@ deployment gives a function 1,024 MB in all, less than the costliest files need.
 The file limits do not bound what formulas read: a 20 KB file can hold thousands of formulas that
 each read a million cells. So before it recalculates or traces, the engine counts the work, without
 expanding a range ([`formula.ts`](../src/engine/xlsx/formula.ts), "The formula budget"), and stops at
-one million units. A unit is one empty cell read (the calculation engine makes about 650 bytes for
-each), or 8 cells read by a range no other formula reads (its own edges), or 32 cells read by a range
-another formula already reads (the calculation engine keeps one copy of a range, so reading it again
-costs only time, about 0.16 microseconds a cell). A whole column or row counts at the used size of its
+one million units. A unit is what one empty cell read costs the calculation engine (about 650 bytes).
+A range no other formula reads costs a unit for every 8 of its cells. A range another formula already
+reads costs only time, since the calculation engine keeps one copy of it, and is counted by what the
+function reading it was measured to cost per call ([`recalc.ts`](../src/engine/xlsx/recalc.ts),
+`READ_COSTS`): a unit for every 32 cells read by `COUNTIF`, `SUMIF`, `SUMIFS` and the other
+conditional functions, the costliest measured (about 0.16 to 0.25 microseconds a cell); about a fifth
+of that by `SUM`, `AVERAGE`, `MAX` or `INDEX`; a lookup (`VLOOKUP`, `MATCH`) by the rows it
+searches; and a function not measured as the costliest. A range one row longer than one already read
+from the same start (a running total, `SUM($A$1:A9)`) is built from the shorter one, so it costs its
+new row and 64 more cells, not its whole length. A whole column or row counts at the used size of its
 sheet. A range written out past the data, such as `SUM(B1:B1048576)` from selecting to the bottom
 of the sheet, is cut where the data ends too, when nothing can change by it: it is a whole argument of
 a function that skips empty cells (`SUM`, `SUMIFS`, `SUMPRODUCT`, `COUNT`, `AVERAGE`, `MAX`, `MIN`,
 the statistics ones), and every range cut keeps its shape beside the others. `COUNTBLANK`, `ROWS`,
 `INDEX`, `MATCH`, the lookups and arithmetic on a range (`AVERAGE(B1:B1048576+0)`) are not cut,
-since the empty cells count there.
+since the empty cells count there. An edit evaluates the workbook twice and has the whole budget; a
+merge evaluates it four times and has half.
 
 Beyond the budget the file is still accepted and nothing is recalculated. Every formula a change
 reaches (found by testing the changed cells against the areas each formula reads) keeps Excel's
@@ -352,15 +434,27 @@ value, marked not recalculated, and the file asks Excel to recalculate when it o
 written as if it were current. The merge still finds which change on one side feeds a cell the other
 changed. The diff view's "what feeds this" is not traced, and says so.
 
-The first ordinary shape the budget stops is a `SUMIFS` or a lookup over whole columns on every row
-of a table: `=SUMIFS($B:$B,$A:$A,A2)` filled down. Each row reads the whole of both columns, so the
-work grows with the rows squared. It is recalculated up to about 3,990 rows; past that, typing a
-number in the table marks every row's total instead. Measured at 3,950 rows (the bar's
-`applyEdits-shared-ranges` and `merge-recalc-shared-ranges`): typing one number takes 10.0 to 11.5 s with a
-peak of 429 MB, and a merge 9.8 to 10.2 s (the bar of 11 December: 10.0 s and 10.2 s), because the calculation engine evaluates every row's `SUMIFS`
-over 3,950 rows, twice ([item 2](#2-recalculated-values-are-hyperformulas-not-excels)). At 2,100 rows
-typing takes 2.9 s. The diff view counts each read in full, so it stops tracing that shape at about
-2,000 rows.
+Where recalculation stops, for six ordinary shapes, found by building each at every size and
+timed near the edge on this machine with other work running (the time is the whole operation from
+the files, the memory the process's peak, not its growth; the bar's own figures, under its 1.25 GB
+heap cap, are in [RESULTS.md](../benchmarks/engine/RESULTS.md)). Each is a
+bar case at its edge (`recalc-shape-…` in [`cases/recalc-shapes.ts`](../benchmarks/engine/cases/recalc-shapes.ts)),
+and [`recalc-shapes.test.ts`](../tests/cli/recalc-shapes.test.ts) checks that one step past each,
+the engine stops.
+
+| Shape                                                                                          | Typing one number: largest recalculated | Merging: largest recalculated | Stopped by                           |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------- | ----------------------------- | ------------------------------------ |
+| `SUMIFS` summary: 300 keys, each `SUMIFS($B:$B,$A:$A,key)` over a data sheet                   | 51,772 data rows (16.9 s, 465 MB)       | 25,882 (17.4 s, 456 MB)       | the budget                           |
+| Whole-column `VLOOKUP`: a price list of 2,000 rows, one lookup per row of another sheet        | 20,808 lookups (13.8 s, 316 MB)         | 10,391 (15.4 s, 313 MB)       | the budget                           |
+| `INDEX`/`MATCH` grid: 12 months by key, each cell `INDEX` of the data by two `MATCH`es         | 926 keys (14.4 s, 287 MB)               | 654 (15.2 s, 289 MB)          | the budget                           |
+| Running totals: `SUM($A$1:A2)`, `SUM($A$1:A3)`, …                                              | 117,677 rows (7.6 s, 956 MB)            | 58,854 (11.9 s, 875 MB)       | the budget                           |
+| A chain of sheets: 1,000 rows each reading the same row of the sheet before, a total on each   | 499 sheets (11.4 s, 1,245 MB)           | 146 (12.5 s, 856 MB)          | the cell limit; a merge's size limit |
+| A table with a totals row: item, quantity, price, amount = quantity × price, `SUBTOTAL(109,…)` | 124,998 rows (17.8 s, 1,388 MB)         | 56,453 (23.7 s, 1,150 MB)     | the cell limit; a merge's size limit |
+
+A `SUMIFS` or a lookup over whole columns on every row of the same table (`=SUMIFS($B:$B,$A:$A,A2)`
+filled down) grows with the rows squared: it is recalculated up to about 3,990 rows when typing and
+2,790 when merging (the bar's `applyEdits-shared-ranges` and `merge-recalc-shared-ranges`). The diff
+view counts each read in full, so it stops tracing that shape at about 2,000 rows.
 
 ### How large a merge can be
 

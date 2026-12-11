@@ -80,10 +80,12 @@ function structuralState(
   row: AxisEntry | undefined,
   col: AxisEntry | undefined,
 ): { tone: 'ins' | 'del'; label: string } | null {
-  if (row?.status === 'inserted') return { tone: 'ins', label: 'Row inserted' };
-  if (row?.status === 'deleted') return { tone: 'del', label: 'Row deleted' };
-  if (col?.status === 'inserted') return { tone: 'ins', label: 'Column inserted' };
-  if (col?.status === 'deleted') return { tone: 'del', label: 'Column deleted' };
+  if (row?.status === 'inserted')
+    return { tone: 'ins', label: row.atEnd ? T.rowAdded : T.rowInserted };
+  if (row?.status === 'deleted') return { tone: 'del', label: T.rowDeleted };
+  if (col?.status === 'inserted')
+    return { tone: 'ins', label: col.atEnd ? T.colAdded : T.colInserted };
+  if (col?.status === 'deleted') return { tone: 'del', label: T.colDeleted };
   return null;
 }
 

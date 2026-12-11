@@ -7,6 +7,7 @@ import type { ConflictVersion, MergeConflict } from '../types';
 import { colToLetters, toA1 } from './a1';
 import type { Side } from './plan';
 import { cellsOnLine, isEmptyCell, type CellModel, type SheetModel } from './types';
+import { displayFormula } from './stored-form';
 import { formatValue } from './values';
 
 export type Axis = 'row' | 'col';
@@ -39,7 +40,7 @@ export function describeCell(cell: CellModel | undefined, address?: string): Con
   return {
     exists: !empty,
     text: !cell || empty ? '(empty)' : (cell.text ?? formatValue(cell.value, cell.numFmt)),
-    formula: cell?.formula ? '=' + cell.formula : undefined,
+    formula: cell?.formula ? '=' + displayFormula(cell.formula) : undefined,
     address,
   };
 }

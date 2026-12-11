@@ -42,7 +42,7 @@ function previewOf(checking: boolean): MergePreview {
     checkingMergedFile: checking,
     conflicts: [],
     unresolved: 0,
-    stats: {},
+    stats: null,
     impact: null,
     writer: null,
     interactions: null,

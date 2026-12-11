@@ -13,11 +13,13 @@ import * as workspaces from '../../src/shared/api/workspaces';
 import type { EndpointSpec } from '../../src/shared/api';
 import {
   type ApiError,
+  errorCode,
   REFUSED_OUT_OF_REACH,
   request,
   SAVED_OUT_OF_REACH,
   WRITE_TIME_LIMIT_MS,
 } from '../../src/web/api/client';
+import { answering, BAD_ANSWERS } from './bad-answers';
 
 const KEY = 'attempt-0001-of-the-test';
 const MADE = { id: 77, saved: true };
@@ -29,31 +31,9 @@ const KEYED = Object.entries({ ...changeRequests, ...drafts, ...files, ...worksp
 
 const apiShaped = (status: number): Response =>
   Response.json({ error: 'Something broke.', code: 'internal', requestId: 'req-1' }, { status });
-const cutOff = (): Response =>
-  new Response(
-    new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode('{"id": 7'));
-        controller.error(new TypeError('network error'));
-      },
-    }),
-    { status: 201, headers: { 'content-type': 'application/json' } },
-  );
 
-/** The answers that cannot tell, as the browser would get them; null for none in time. */
-const CANNOT_TELL: Record<string, () => Promise<Response> | null> = {
-  'no answer': () => Promise.reject(new TypeError('Failed to fetch')),
-  'no answer in time': () => null,
-  '500 in the API shape': () => Promise.resolve(apiShaped(500)),
-  '502 from a proxy': () =>
-    Promise.resolve(new Response('<html>Bad gateway</html>', { status: 502 })),
-  '503 with no body': () => Promise.resolve(new Response('', { status: 503 })),
-  '4xx that is not the API shape': () =>
-    Promise.resolve(new Response('<html>Too large</html>', { status: 413 })),
-  'a success whose body is not JSON': () =>
-    Promise.resolve(new Response('<html>ok</html>', { status: 201 })),
-  'a success whose body is cut off': () => Promise.resolve(cutOff()),
-};
+/** The answers that cannot tell (see bad-answers.ts). */
+const CANNOT_TELL = BAD_ANSWERS;
 
 interface Seen {
   writes: number;
@@ -77,14 +57,7 @@ function serve(path: string, answer: () => Promise<Response> | null, made: boole
       if (at === path && init?.method === 'POST') {
         seen.writes += 1;
         // no answer in time: one that never comes, until the request gives up on it
-        return (
-          answer() ??
-          new Promise((_resolve, reject) => {
-            init.signal?.addEventListener('abort', () =>
-              reject(new DOMException('', 'AbortError')),
-            );
-          })
-        );
+        return answering(answer, init);
       }
       return Promise.resolve(apiShaped(404));
     }),
@@ -208,5 +181,34 @@ describe.each(KEYED)('$name, made where the asker can no longer open it', ({ pat
     expect(value).toBeUndefined();
     expect(error?.reason).toBe('out-of-reach');
     expect(error?.message).toBe(REFUSED_OUT_OF_REACH);
+  });
+});
+
+/**
+ * A write that ran out of time (503 `timed_out`, in the API's shape) is still asked about: it
+ * may have been made as it stopped. Made, its answer is the write's; not made, the person is told
+ * it ran out of time, in the server's words (what to try instead), not only that nothing was done.
+ */
+describe.each(KEYED)('$name, run out of time', ({ path }) => {
+  const RAN_OUT = 'This ran out of time. Ask again to try again, or try a smaller file.';
+  const ranOut = (): Promise<Response> =>
+    Promise.resolve(
+      Response.json({ error: RAN_OUT, code: 'timed_out', requestId: 'r' }, { status: 503 }),
+    );
+  const send = (): Promise<unknown> =>
+    request(path, { method: 'POST', body: {}, idempotencyKey: KEY });
+
+  it('made: the answer is the write’s', async () => {
+    serve(path, ranOut, true);
+    expect((await settle(send())).value).toEqual(MADE);
+  });
+
+  it('not made: says it ran out of time, in the server’s words, sent once', async () => {
+    const seen = serve(path, ranOut, false);
+    const { error } = await settle(send());
+    expect(error?.message).toBe(RAN_OUT);
+    expect(errorCode(error as ApiError)).toBe('timed_out');
+    expect(seen.writes).toBe(1);
+    expect(seen.asks).toBeGreaterThan(0);
   });
 });

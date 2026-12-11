@@ -10,14 +10,16 @@
     "changeRequestId": null,
     "source": "initial",
     "tag": null,
-    "size": 15642,
+    "size": 15650,
     "originalName": "Harbor Way Acquisition Model.xlsx",
     "writeMode": null,
-    "notices": [],
+    "notices": [
+      "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+    ],
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
-    "sha256": "8d6cdb16afefdf0645d2740ce24e9482df03b6da2d20acffc5fc62f2d2b1aaf0"
+    "sha256": "843229e4c1b2bbcac94639ccb883732cac0d06af8fed15004990616363e050ad"
   },
   "to": {
     "id": 14,
@@ -30,14 +32,14 @@
     "changeRequestId": 8,
     "source": "merge",
     "tag": null,
-    "size": 15003,
+    "size": 15027,
     "originalName": null,
     "writeMode": "copy",
     "notices": [],
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
-    "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b"
+    "sha256": "cb8154c347b2c3d473d83cae900572a4627605f03975a123dfadbb0ad592dc9c"
   },
   "diff": {
     "sheets": [
@@ -358,7 +360,14 @@
           "rowsInserted": 0,
           "rowsDeleted": 0,
           "colsInserted": 0,
-          "colsDeleted": 0
+          "colsDeleted": 0,
+          "rowsAdded": 0,
+          "colsAdded": 0,
+          "formulaOnly": 0,
+          "linesInserted": 0,
+          "linesDeleted": 0,
+          "edits": 2,
+          "changes": 3
         }
       },
       {
@@ -891,7 +900,14 @@
           "rowsInserted": 0,
           "rowsDeleted": 1,
           "colsInserted": 0,
-          "colsDeleted": 0
+          "colsDeleted": 0,
+          "rowsAdded": 0,
+          "colsAdded": 0,
+          "formulaOnly": 0,
+          "linesInserted": 0,
+          "linesDeleted": 1,
+          "edits": 3,
+          "changes": 15
         }
       },
       {
@@ -2213,7 +2229,14 @@
           "rowsInserted": 0,
           "rowsDeleted": 0,
           "colsInserted": 0,
-          "colsDeleted": 0
+          "colsDeleted": 0,
+          "rowsAdded": 0,
+          "colsAdded": 0,
+          "formulaOnly": 0,
+          "linesInserted": 0,
+          "linesDeleted": 0,
+          "edits": 0,
+          "changes": 50
         }
       },
       {
@@ -2634,7 +2657,7 @@
             },
             "after": {
               "formula": "IRR(B9:G9)",
-              "value": 0.0790070631052809,
+              "value": 0.0790070631052808,
               "text": "7.9%",
               "numFmt": "0.0%"
             },
@@ -2650,13 +2673,13 @@
             "newAddr": "B12",
             "before": {
               "formula": "NPV(Assumptions!B28,C9:G9)+B9",
-              "value": 1438989.81431821,
+              "value": 1438989.8143182,
               "text": "$1,438,990",
               "numFmt": "\"$\"#,##0_);(\"$\"#,##0)"
             },
             "after": {
               "formula": "NPV(Assumptions!B28,C9:G9)+B9",
-              "value": -476708.626972735,
+              "value": -476708.626972739,
               "text": "($476,709)",
               "numFmt": "\"$\"#,##0_);(\"$\"#,##0)"
             },
@@ -2785,7 +2808,14 @@
           "rowsInserted": 0,
           "rowsDeleted": 0,
           "colsInserted": 0,
-          "colsDeleted": 0
+          "colsDeleted": 0,
+          "rowsAdded": 0,
+          "colsAdded": 0,
+          "formulaOnly": 0,
+          "linesInserted": 0,
+          "linesDeleted": 0,
+          "edits": 0,
+          "changes": 17
         }
       }
     ],
@@ -2799,6 +2829,15 @@
       "rowsDeleted": 1,
       "colsInserted": 0,
       "colsDeleted": 0,
+      "rowsAdded": 0,
+      "colsAdded": 0,
+      "formulaOnly": 0,
+      "linesInserted": 0,
+      "linesDeleted": 1,
+      "edits": 5,
+      "changes": 85,
+      "items": 0,
+      "alsoDifferent": 0,
       "sheetsAdded": 0,
       "sheetsRemoved": 0,
       "sheetsRenamed": 0,
@@ -2811,7 +2850,7 @@
     "conditionalFormats": [],
     "sheetOrder": [],
     "sheetVisibility": [],
-    "refusal": null
+    "tables": []
   },
   "before": {
     "sheets": [
@@ -4911,7 +4950,7 @@
             "r": 12,
             "c": 2,
             "formula": "NPV(Assumptions!B28,C9:G9)+B9",
-            "value": 1438989.81431821,
+            "value": 1438989.8143182,
             "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
             "text": "$1,438,990"
           },
@@ -4955,10 +4994,15 @@
         }
       }
     ],
+    "date1904": false,
+    "precisionAsDisplayed": false,
+    "tables": [],
+    "recalcOnOpen": true,
     "parts": {
       "charts": 1,
       "drawings": 1
-    }
+    },
+    "writtenCells": 282
   },
   "after": {
     "sheets": [
@@ -6977,7 +7021,7 @@
             "r": 11,
             "c": 2,
             "formula": "IRR(B9:G9)",
-            "value": 0.0790070631052809,
+            "value": 0.0790070631052808,
             "numFmt": "0.0%",
             "text": "7.9%",
             "styleKey": "b"
@@ -6992,7 +7036,7 @@
             "r": 12,
             "c": 2,
             "formula": "NPV(Assumptions!B28,C9:G9)+B9",
-            "value": -476708.626972735,
+            "value": -476708.626972739,
             "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
             "text": "($476,709)"
           },
@@ -7036,10 +7080,15 @@
         }
       }
     ],
+    "date1904": false,
+    "precisionAsDisplayed": false,
+    "tables": [],
+    "recalcOnOpen": true,
     "parts": {
       "charts": 1,
       "drawings": 1
-    }
+    },
+    "writtenCells": 274
   },
   "crs": [
     {
@@ -7093,11 +7142,11 @@
           "r": 11,
           "c": 2,
           "addr": "B11",
-          "value": 0.0790070631052809,
+          "value": 0.0790070631052808,
           "numFmt": "0.0%",
           "text": "7.9%"
         },
-        "delta": -0.04211336779195811,
+        "delta": -0.042113367791958206,
         "bps": -421,
         "deltaText": "−421 bps",
         "changed": true,
@@ -7220,7 +7269,7 @@
           "r": 12,
           "c": 2,
           "addr": "B12",
-          "value": 1438989.81431821,
+          "value": 1438989.8143182,
           "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
           "text": "$1,438,990"
         },
@@ -7229,11 +7278,11 @@
           "r": 12,
           "c": 2,
           "addr": "B12",
-          "value": -476708.626972735,
+          "value": -476708.626972739,
           "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
           "text": "($476,709)"
         },
-        "delta": -1915698.4412909448,
+        "delta": -1915698.4412909392,
         "bps": null,
         "deltaText": "−$1,915,698",
         "changed": true,

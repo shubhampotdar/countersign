@@ -45,6 +45,12 @@ const STRUCTURAL_KIND: Record<StructuralChange['kind'], KindKey> = {
   'col-deleted': 'colsDeleted',
 };
 
+/** A line added past the end of the data is its own kind (added at the end), not an insertion. */
+function structuralKind(change: StructuralChange): KindKey {
+  if (change.atEnd) return change.kind === 'row-inserted' ? 'rowsAdded' : 'colsAdded';
+  return STRUCTURAL_KIND[change.kind];
+}
+
 export function isInsertion(change: StructuralChange): boolean {
   return change.kind.endsWith('inserted');
 }
@@ -100,7 +106,7 @@ export function changeItems(diff: WorkbookDiff): ChangeItem[] {
       });
     }
     for (const change of sheet.structural) {
-      items.push({ type: 'structural', sheetIndex, kind: STRUCTURAL_KIND[change.kind], change });
+      items.push({ type: 'structural', sheetIndex, kind: structuralKind(change), change });
     }
     for (const run of runsOf(sheet)) {
       items.push({

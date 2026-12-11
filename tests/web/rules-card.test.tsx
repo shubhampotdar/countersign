@@ -150,7 +150,7 @@ describe('whose reports count for a required check', () => {
       answers((call: FakeCall) =>
         call.method === 'PATCH'
           ? failing(400, 'Check the highlighted fields.', {
-              code: 'invalid',
+              code: 'invalid_request',
               fields: [{ path: 'requiredCheckReporters.Model lint', message: REFUSAL }],
             })()
           : CHECKED,

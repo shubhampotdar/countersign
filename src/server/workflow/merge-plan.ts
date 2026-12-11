@@ -8,6 +8,7 @@
 import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { modelRef } from '../work/model-ref';
 import type { Interactions, MergeTimeCheck, WriterPlan } from '../../shared/api/change-requests';
+import type { MergeStats } from '../../shared/api/engine';
 import type { VersionRow } from '../db/tables/versions';
 import { HttpError } from '../errors';
 import type { MergeKey } from '../work/tasks/context';
@@ -22,7 +23,8 @@ export interface MergePlan {
   head: VersionRow;
   conflicts: MergeConflict[];
   unresolved: MergeConflict[];
-  stats: Record<string, number>;
+  /** the engine's; null when Main has not moved, and merging is a copy of the draft */
+  stats: MergeStats | null;
   /** what to know when a work budget made the merge coarser than usual (D14) */
   notices: string[];
   /** what names the merge for the engine tasks; null when Main has not moved */
@@ -45,7 +47,7 @@ export async function computeMerge(
   const mainMoved = main.id !== base.id;
   const versions = { mainMoved, base, main, head };
   if (!mainMoved)
-    return { ...versions, conflicts: [], unresolved: [], stats: {}, notices: [], key: null };
+    return { ...versions, conflicts: [], unresolved: [], stats: null, notices: [], key: null };
   const key: MergeKey = {
     kind: file.kind,
     base: modelRef(base),
@@ -53,20 +55,28 @@ export async function computeMerge(
     head: modelRef(head),
     resolutions,
   };
+  // decisions are checked against the conflicts as found without any (kept from the page),
+  // so a refusal names each wrong one
+  if (Object.keys(resolutions).length)
+    refuseUnoffered(
+      (await core.results.of('merge', { ...key, resolutions: {} })).conflicts,
+      resolutions,
+    );
   const merged = await core.results.of('merge', key);
-  refuseUnoffered(merged.conflicts);
   // undecided is the engine's "Main for now"; for the workflow it is undecided, whatever the kind
   const unresolved = merged.conflicts.filter((c) => c.resolution === undefined);
   return { ...versions, ...merged, unresolved, key };
 }
 
 /**
- * The engine applies any decision it is given; only an option the conflict
- * offers is one, or typed text where the conflict takes it.
+ * Only an option a conflict offers is a decision, or typed text where the
+ * conflict takes it. The engine refuses any other too, but without saying
+ * which field: this names each. A decision for a conflict found only once
+ * others are decided is left to the engine's refusal.
  */
-function refuseUnoffered(conflicts: readonly MergeConflict[]): void {
+function refuseUnoffered(conflicts: readonly MergeConflict[], resolutions: Resolutions): void {
   const fields = conflicts
-    .filter((c) => c.resolution !== undefined && !offered(c, c.resolution))
+    .filter((c) => resolutions[c.id] !== undefined && !offered(c, resolutions[c.id]))
     .map((c) => ({
       path: `resolutions.${c.id}`,
       message: `must be one of ${c.options.map((o) => o.key).join(', ')}${c.allowCustom ? ', or custom:<text>' : ''}`,

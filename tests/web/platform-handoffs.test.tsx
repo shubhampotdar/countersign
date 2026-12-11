@@ -8,7 +8,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { KnownPeople } from '../../src/web/people';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import type { DocDiff, DocModel, WorkbookDiff, WorkbookModel } from '../../src/engine/browser';
+import type { DocModel, WorkbookModel } from '../../src/engine/browser';
+import type { DocDiff, WorkbookDiff } from '../../src/shared/api/engine';
 import type { MergePreview } from '../../src/shared/api/change-requests';
 import { invitationLink, passwordResetLink } from '../../src/shared/api/links';
 import type { ActivityEvent } from '../../src/shared/api/records';
@@ -25,6 +26,7 @@ import { INSTANCE, PRIYA } from './instances';
 import bootstrap from './fixtures/bootstrap.json';
 import crPage from './fixtures/change-requests-5.json';
 import { WORKSPACE_1 as workspace } from './fixtures/typed';
+import { NO_DOC_COUNTS } from './fixtures/counts';
 
 function openRequestWith(checks: ChangeRequestSummary['checks']): ChangeRequestSummary {
   const open = workspace.requests.find((r) => r.status === 'open');
@@ -110,7 +112,7 @@ describe('notices from the engine', () => {
   it('come first in a document diff', () => {
     const diff: DocDiff = {
       blocks: [],
-      counts: { modified: 0, inserted: 0, deleted: 0, moved: 0, wordsAdded: 0, wordsRemoved: 0 },
+      counts: NO_DOC_COUNTS,
       summary: '',
       notices: [NOTICE],
     };
@@ -134,7 +136,7 @@ describe('notices from the engine', () => {
       checkingMergedFile: false,
       conflicts: [],
       unresolved: 0,
-      stats: {},
+      stats: null,
       impact: null,
       writer: null,
       interactions: null,

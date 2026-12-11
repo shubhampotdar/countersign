@@ -30,6 +30,7 @@ const SAMPLE: Record<KeptKind, string> = {
   askReviewDescription: KEPT.askReviewDescription(28),
   editor: KEPT.editor(28),
   attempt: KEPT.attempt(28),
+  keyed: KEPT.keyed('merge', 28),
   pause: KEPT.pause('comment'),
   placedCopy: KEPT.placedCopy(7),
 };

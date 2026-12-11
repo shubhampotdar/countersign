@@ -16,10 +16,12 @@ import {
   AxisMap,
   canonicalFormula,
   onlyMoved,
+  runReads,
   transformFormula,
   type SheetTransform,
 } from './formula';
 import { colLabel, joinLabels, rowLabel } from './labels';
+import { spilledCells } from './align';
 import {
   axisMapFromOrigins,
   mergedIndex,
@@ -42,7 +44,7 @@ import {
 import { formatValue, parseUserInput, sameConstant, typedFormat } from './values';
 import { InvalidEditError } from '../common/errors';
 import type { MergeConflict } from '../types';
-import { parseRange, toA1 } from './a1';
+import { parseRange, quoteSheetName, toA1 } from './a1';
 
 /** How many cells came from each side; the merge adds its row counts to the same record. */
 export interface CellMergeCounts {
@@ -234,6 +236,8 @@ class CellMerger {
     /** each side's own row, column and sheet changes, from the starting point's sheet names */
     private readonly fromBase?: Record<Side, Map<string, SheetTransform>>,
     private readonly naming?: TableNaming,
+    /** where the sentences naming the formulas read through added lines go (should 3) */
+    private readonly notices?: string[],
   ) {
     const names = naming?.rewrite;
     this.sides = {
@@ -354,8 +358,21 @@ class CellMerger {
     return view.names(transformFormula(formula, sheetName, view.lookup));
   }
 
+  /** Formulas whose ranges met the lines added past the end: carried through them, or ending before them. */
+  private readonly runFormulas = { carried: [] as string[], before: [] as string[] };
+
   sheets(): SheetModel[] {
-    return this.planSheets.map((planSheet) => this.mergeSheet(planSheet));
+    const sheets = this.planSheets.map((planSheet) => this.mergeSheet(planSheet));
+    const { carried, before } = this.runFormulas;
+    if (carried.length)
+      this.notices?.push(
+        `${carried.length === 1 ? 'A formula' : `${carried.length} formulas`} reading through a record added past the end of the data now ${carried.length === 1 ? 'reads' : 'read'} through the last record both sides added: ${named(carried)}.`,
+      );
+    if (before.length)
+      this.notices?.push(
+        `${before.length === 1 ? 'A formula' : `${before.length} formulas`} ending just before the records added past the end of the data ${before.length === 1 ? 'reads' : 'read'} none of them and ${before.length === 1 ? 'is' : 'are'} left as written: ${named(before)}.`,
+      );
+    return sheets;
   }
 
   private sheetOf(side: SourceSide, name: string | undefined): SheetModel | undefined {
@@ -363,8 +380,29 @@ class CellMerger {
     return this.sides[side].workbook.sheets.find((sheet) => sheet.name === name);
   }
 
+  /** Each sheet's cells an array formula spills into, with the formula's cell (align.ts). */
+  private readonly spills = new Map<SheetModel, Map<CellModel, CellModel>>();
+
+  private spilledFrom(side: SourceSide, sheetName: string, cell: CellModel): CellModel | undefined {
+    const sheet = this.sides[side].workbook.sheets.find((one) => one.name === sheetName);
+    if (!sheet) return undefined;
+    let spilled = this.spills.get(sheet);
+    if (!spilled) {
+      spilled = spilledCells(Object.values(sheet.cells));
+      this.spills.set(sheet, spilled);
+    }
+    return spilled.get(cell);
+  }
+
   private contentOf(cell: CellModel | undefined, side: SourceSide, sheetName: string): Content {
     if (!cell || isEmptyCell(cell)) return { kind: 'empty' };
+    // a cell an array spills into holds its output: the side changed it only by changing the array
+    const from = !cell.formula ? this.spilledFrom(side, sheetName, cell) : undefined;
+    if (from?.formula)
+      return {
+        kind: 'formula',
+        formula: `{${cell.r - from.r},${cell.c - from.c}}${canonicalFormula(this.into(from.formula, side, sheetName))}`,
+      };
     if (!cell.formula) return { kind: 'value', value: cell.value };
     return { kind: 'formula', formula: canonicalFormula(this.into(cell.formula, side, sheetName)) };
   }
@@ -534,6 +572,21 @@ class CellMerger {
     const key = cellKey(at.r, at.c);
     if (merged) at.cells[key] = merged;
     at.planSheet.styleFrom[key] = styleSource(side, source);
+    if (merged) this.noteRun(at, side, source, merged);
+  }
+
+  /**
+   * Names a formula taken from `side` whose ranges met the lines added past
+   * the end: moved again under a fresh count (runReads), so only its own
+   * ranges count, not those of the copies compared before it was chosen.
+   */
+  private noteRun(at: CellTarget, side: SourceSide, source: SideCell, merged: CellModel): void {
+    if (!source.cell?.formula || !merged.formula) return;
+    const { carried, before } = runReads;
+    this.into(source.cell.formula, side, source.sheet.name);
+    if (runReads.carried === carried && runReads.before === before) return;
+    const name = `${quoteSheetName(at.planSheet.name)}!${toA1(at.r, at.c)} (=${merged.formula})`;
+    this.runFormulas[runReads.carried > carried ? 'carried' : 'before'].push(name);
   }
 
   /**
@@ -606,6 +659,7 @@ class CellMerger {
       merged.styleKey = styleCell.cell?.styleKey;
       merged.text = formatValue(merged.value, merged.numFmt);
       at.cells[key] = merged;
+      this.noteRun(at, take, source, merged);
     }
     at.planSheet.styleFrom[key] = styleSource(styleSide, styleCell);
   }
@@ -682,6 +736,15 @@ function styleSource(side: Side, from: SideCell): StyleSource {
  * into `counts`, records changed cells in `changedBy`, and fills each plan
  * sheet's `styleFrom`.
  */
+/** How many formulas a notice names before it counts the rest. */
+const MAX_NAMED = 10;
+
+/** A list of formulas as a notice names them, the first MAX_NAMED and a count of the rest. */
+const named = (list: string[]) =>
+  list.length > MAX_NAMED
+    ? `${list.slice(0, MAX_NAMED).join(', ')} and ${list.length - MAX_NAMED} more`
+    : list.join(', ');
+
 export function mergeCells(
   planSheets: PlanSheet[],
   sources: MergeSources,
@@ -690,6 +753,16 @@ export function mergeCells(
   changedBy: ChangedCells,
   fromBase?: Record<Side, Map<string, SheetTransform>>,
   naming?: TableNaming,
+  notices?: string[],
 ): SheetModel[] {
-  return new CellMerger(planSheets, sources, log, counts, changedBy, fromBase, naming).sheets();
+  return new CellMerger(
+    planSheets,
+    sources,
+    log,
+    counts,
+    changedBy,
+    fromBase,
+    naming,
+    notices,
+  ).sheets();
 }

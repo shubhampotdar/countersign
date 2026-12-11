@@ -60,7 +60,7 @@ const NO_CONFLICTS: MergePreview = {
   checkingMergedFile: false,
   conflicts: [],
   unresolved: 0,
-  stats: {},
+  stats: null,
   impact: null,
   writer: null,
   interactions: null,

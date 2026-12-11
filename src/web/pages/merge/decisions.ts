@@ -2,7 +2,7 @@
 import type { MergePreview } from '../../../shared/api/change-requests';
 import type { MergeConflict } from '../../../shared/api/engine';
 import { T } from '../../../shared/glossary';
-import { CUSTOM_CHOICE_PREFIX, plural } from '../../format';
+import { CUSTOM_CHOICE_PREFIX, NOT_KNOWN, plural } from '../../format';
 
 /** Conflict id → 'main' | 'branch' | 'base' | an option key | 'custom:<typed value>'. */
 export type Resolutions = Readonly<Record<string, string>>;
@@ -13,15 +13,24 @@ export function isDecided(choice: string | undefined): boolean {
   return !choice.startsWith(CUSTOM_CHOICE_PREFIX) || choice.length > CUSTOM_CHOICE_PREFIX.length;
 }
 
-/** " (12 cells from Main, 3 cells from the draft, 2 rows inserted)", or nothing when there are no stats. */
+/**
+ * " (12 cells from Main, 3 cells from the draft, 2 rows inserted)", or nothing when there are no
+ * stats (null while Main has not moved: no merge ran, so there is nothing to count). Each number is
+ * the engine's; one the answer does not carry is said to be not known.
+ */
 export function combinedText(stats: MergePreview['stats'], isDoc: boolean): string {
-  if (Object.keys(stats).length === 0) return '';
+  if (!stats) return '';
   const unit = isDoc ? 'paragraph' : 'cell';
-  const fromMain = plural(stats.fromMain ?? 0, unit);
-  const fromDraft = plural(stats.fromBranch ?? 0, unit);
-  const rows =
-    !isDoc && stats.rowsInserted ? `, ${plural(stats.rowsInserted, 'row')} inserted` : '';
+  const fromMain = taken(stats.fromMain, unit);
+  const fromDraft = taken(stats.fromBranch, unit);
+  const inserted = 'rowsInserted' in stats ? stats.rowsInserted : 0;
+  const rows = !isDoc && inserted ? `, ${plural(inserted, 'row')} inserted` : '';
   return ` (${fromMain} from ${T.main}, ${fromDraft} from the draft${rows})`;
+}
+
+/** "12 cells", or "cells (how many not known)". */
+function taken(n: number | undefined, unit: string): string {
+  return n === undefined ? `${unit}s (how many ${NOT_KNOWN})` : plural(n, unit);
 }
 
 /** What a decision was made on: the conflict's three sides and its choices, not its id or wording. */

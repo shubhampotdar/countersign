@@ -1,9 +1,10 @@
 /**
  * Changes to defined names, notes, rules, sheet order and visibility, tables,
  * headers, footers and notes are listed as items; a diff saved before a list
- * existed lacks it, and it counts as empty. The number of changes a list
- * says is the engine's own (`counts.changes`), never summed here
- * (change-count.test.ts holds it to what the comparison lists).
+ * existed lacks it, and it counts as empty. Every number of a comparison is
+ * the engine's own (`counts.items` and `counts.changes` among them), passed on
+ * as it is and never counted here (change-count.test.ts holds each to the
+ * engine's for real pairs).
  */
 import { expect, it } from 'vitest';
 import type { AnyDiff } from '../../src/engine';
@@ -14,15 +15,35 @@ const BOOK_COUNTS = {
   formula: 0,
   recalc: 4,
   format: 0,
+  hardcoded: 0,
   rowsInserted: 0,
   rowsDeleted: 0,
   colsInserted: 0,
   colsDeleted: 0,
+  rowsAdded: 0,
+  colsAdded: 0,
+  formulaOnly: 0,
+  linesInserted: 0,
+  linesDeleted: 0,
+  edits: 1,
   sheetsAdded: 0,
   sheetsRemoved: 0,
   sheetsRenamed: 0,
   sheetsChanged: 1,
-  changes: 5,
+  items: 3,
+  alsoDifferent: 0,
+  changes: 8,
+};
+const DOC_COUNTS = {
+  modified: 1,
+  inserted: 0,
+  deleted: 0,
+  moved: 0,
+  wordsAdded: 2,
+  wordsRemoved: 1,
+  items: 1,
+  alsoDifferent: 0,
+  changes: 2,
 };
 const name = (key: string) => ({
   kind: 'definedName',
@@ -36,16 +57,20 @@ const name = (key: string) => ({
 it('takes a missing item list as empty', () => {
   const old = { sheets: [], counts: BOOK_COUNTS, summary: '1 input changed' } as unknown as AnyDiff;
   expect(itemChanges(old)).toEqual([]);
-  expect(countsOf(old)).toMatchObject({ items: 0, changes: 5 });
 });
 
-it('refuses a comparison that did not count its changes, rather than counting them itself', () => {
-  const { changes: _, ...uncounted } = BOOK_COUNTS;
-  const old = { sheets: [], counts: uncounted, summary: '1 input changed' } as unknown as AnyDiff;
-  expect(() => countsOf(old)).toThrow('did not count its changes');
+it('refuses a comparison that left a count out, rather than counting it itself', () => {
+  for (const missing of ['changes', 'items', 'edits', 'rowsAdded'] as const) {
+    const { [missing]: _, ...uncounted } = BOOK_COUNTS;
+    const old = { sheets: [], counts: uncounted, summary: '' } as unknown as AnyDiff;
+    expect(() => countsOf(old), missing).toThrow(`did not count ${missing}`);
+  }
+  const { alsoDifferent: _, ...uncounted } = DOC_COUNTS;
+  const doc = { blocks: [], counts: uncounted, summary: '' } as unknown as AnyDiff;
+  expect(() => countsOf(doc)).toThrow('did not count alsoDifferent');
 });
 
-it('counts item changes, workbook and document', () => {
+it("passes the engine's counts on as they are, workbook and document", () => {
   const book = {
     sheets: [],
     counts: BOOK_COUNTS,
@@ -53,21 +78,14 @@ it('counts item changes, workbook and document', () => {
     definedNames: [name('Rate'), name('Tax')],
     sheetOrder: [{ ...name('sheetOrder'), kind: 'sheetOrder' }],
   } as unknown as AnyDiff;
-  expect(countsOf(book)).toMatchObject({ items: 3, changes: 5, recalc: 4 });
+  expect(countsOf(book)).toBe(BOOK_COUNTS);
+  expect(itemChanges(book)).toHaveLength(3);
   const doc = {
     blocks: [],
-    counts: {
-      modified: 1,
-      inserted: 0,
-      deleted: 0,
-      moved: 0,
-      wordsAdded: 2,
-      wordsRemoved: 1,
-      changes: 2,
-    },
+    counts: DOC_COUNTS,
     summary: '',
     headersFooters: [{ ...name('header:1:first'), kind: 'header' }],
   } as unknown as AnyDiff;
-  expect(countsOf(doc)).toMatchObject({ items: 1, changes: 2 });
+  expect(countsOf(doc)).toBe(DOC_COUNTS);
   expect(itemChanges(doc).map((i) => i.kind)).toEqual(['header']);
 });

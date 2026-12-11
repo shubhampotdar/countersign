@@ -9,11 +9,11 @@ import { compareVersions, viewVersion } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
 import { Notices } from '../components/Notices';
-import { downloadUrl } from '../api/call';
 import { ComparisonView } from '../components/ComparisonView';
 import { Person, Time } from '../components/ui';
 import { Loading, PageState, ReloadFailed } from '../components/states';
 import { VersionPreview } from '../components/version-preview/VersionPreview';
+import { VersionDownload } from '../components/DownloadButton';
 import { useCrumbs } from '../crumbs';
 
 function versionTitle(version: VersionView): string {
@@ -84,9 +84,9 @@ export function VersionPage(): ReactElement {
             </div>
           </div>
           <div className="actions">
-            <a className="btn" href={downloadUrl(version.id)}>
+            <VersionDownload versionId={version.id}>
               <Download size={15} /> Download
-            </a>
+            </VersionDownload>
           </div>
         </div>
         {/* a comparison's own notices already include its versions' */}

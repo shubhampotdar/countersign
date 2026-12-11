@@ -12,11 +12,11 @@ import type { EndpointSpec } from '../../shared/api/endpoint';
 import type { TokenScope } from '../../shared/api/tokens';
 import type { UserRow } from '../db/tables/users';
 import { HttpError } from '../errors';
-import { authenticateToken } from './api-tokens';
+import { authenticateToken, tokenUsed } from './api-tokens';
 import { clearedSessionCookie, readCookie, sessionCookie, sessionCookieName } from './cookies';
 import type { Client, IdentityCore } from './core';
 import { describeDevice } from './device';
-import { resumeSession, startSession } from './sessions';
+import { resumeSession, sessionSeen, startSession } from './sessions';
 
 export type Auth =
   | { via: 'session'; user: UserRow; sessionId: number }
@@ -35,6 +35,9 @@ export interface GateOptions {
 const BEARER = /^Bearer\s+(\S+)$/i;
 
 export class Gate {
+  /** what marks the session or token of a request as used, until `seen` does */
+  private readonly using = new WeakMap<Request, () => void>();
+
   constructor(private readonly options: GateOptions) {}
 
   /** The app is served over HTTPS, so its cookie must be Secure. */
@@ -73,13 +76,18 @@ export class Gate {
           'The Authorization header must be "Bearer" and an API token, and nothing else.',
         );
       const { token, user } = authenticateToken(core, bearer[1]);
+      this.using.set(req, () => tokenUsed(core, token));
       return { via: 'token', user, tokenId: token.id, scope: token.scope };
     }
     const secure = this.secure(req);
     const cookie = readCookie(req.header('cookie'), sessionCookieName(secure));
     if (cookie) {
-      const active = resumeSession(core, cookie, this.client(req));
-      if (active) return { via: 'session', user: active.user, sessionId: active.session.id };
+      const client = this.client(req);
+      const active = resumeSession(core, cookie);
+      if (active) {
+        this.using.set(req, () => sessionSeen(core, active.session, client));
+        return { via: 'session', user: active.user, sessionId: active.session.id };
+      }
       // ended or expired: tell the browser to drop it
       res.append('Set-Cookie', clearedSessionCookie(secure));
     }
@@ -97,6 +105,16 @@ export class Gate {
     const { token } = startSession(core, userId, this.client(req));
     const secure = this.secure(req);
     res.append('Set-Cookie', sessionCookie(token, secure, core.settings.sessionMaxMs));
+  }
+
+  /**
+   * Mark the session or token this request was authenticated by as used. Not
+   * part of authenticating: a request refused before it is let through (a tab
+   * acting as someone else) leaves no sign of use.
+   */
+  seen(req: Request): void {
+    this.using.get(req)?.();
+    this.using.delete(req);
   }
 
   /** End the session this request came with, if any, and drop the cookie. */

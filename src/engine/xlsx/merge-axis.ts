@@ -20,8 +20,8 @@ import {
 } from './conflicts';
 import { canonicalFormula } from './formula';
 import { colLabel, rowLabel } from './labels';
-import type { Origin, Side } from './plan';
-import { cellsOnLine, type SheetModel } from './types';
+import type { Origin, Side, SourceSide } from './plan';
+import { cellsOnLine, lineHolds, type SheetModel } from './types';
 import { valueToString } from './values';
 
 /** Joins the cells of a line into one comparable string. */
@@ -172,11 +172,21 @@ function appendedLines(
   };
   const length = Math.max(mainLines.length, branchLines.length);
   const clash = Array.from({ length }, (_, k) => k).some(clashes);
+  // a line with content on either side is part of the run (an empty one only keeps the distance)
+  const flagged = (origin: Origin): Origin => {
+    const has = (side: SourceSide, sheet: SheetModel) =>
+      origin[side] !== undefined && lineHolds(sheet, input.axis, origin[side]);
+    return has('main', input.main) || has('branch', input.branch)
+      ? { ...origin, appended: true }
+      : origin;
+  };
   if (!clash)
-    return Array.from({ length }, (_, k) => ({
-      ...(k < mainLines.length ? { main: mainLines[k] } : {}),
-      ...(k < branchLines.length ? { branch: branchLines[k] } : {}),
-    }));
+    return Array.from({ length }, (_, k) =>
+      flagged({
+        ...(k < mainLines.length ? { main: mainLines[k] } : {}),
+        ...(k < branchLines.length ? { branch: branchLines[k] } : {}),
+      }),
+    );
   // the draft's lines from its first with content, but for those Main added alike at the same
   // place (one line, as (d)), closed up
   const whole = cellsOf(input.branch, branchLines);
@@ -204,7 +214,7 @@ function appendedLines(
   const ours = mainLines.map((line, k) =>
     twin(k) ? { main: line, branch: branchLines[k] } : { main: line },
   );
-  return [...ours, ...theirs];
+  return [...ours, ...theirs].map(flagged);
 }
 
 /** The lines both sides inserted into one gap, Main's first, with lines inserted twice paired up. */

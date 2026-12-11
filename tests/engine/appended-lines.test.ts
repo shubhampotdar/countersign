@@ -9,7 +9,10 @@
  *     line, with a notice; a table either grew over its record covers both;
  * (d) the same row on both sides: one row.
  * An empty line is never an appended line, and a table's range never grows
- * over a line neither side put in it.
+ * over a line neither side put in it. A table a side grew over its records
+ * reaches the last record either side added in its columns, as Excel grows a
+ * table over a row typed right below it (the tenth review, should 3: this
+ * test pinned it to the draft's own rows before).
  *
  * Generated: each side types cells past the end, in rows (and, apart, in
  * columns), the draft growing the table over its rows when it adds them
@@ -194,7 +197,15 @@ describe('lines both sides add past the end', () => {
         );
         expect(extra).toEqual([]);
         const sales = result.model.tables?.find((one) => one.name === 'Sales');
-        expect(sales?.r2).toBe(END.rows + grown + (grown ? want.shift : 0));
+        // grown over all its records, it reaches the last line with content in its columns
+        // (should 3); a table the draft left short of its own typing stays as the draft left it
+        const inTable = [...want.cells.keys()]
+          .map((key) => key.split(':').map(Number))
+          .filter(([r, c]) => r > END.rows && c <= TABLE.c2)
+          .map(([r]) => r);
+        const leftShort = draft.some((cell) => cell.r > END.rows + grown && cell.c <= TABLE.c2);
+        const own = END.rows + grown + (grown ? want.shift : 0);
+        expect(sales?.r2).toBe(grown && !leftShort ? Math.max(own, ...inTable) : own);
         if (want.shift)
           expect(result.notices?.some((notice) => notice.includes('both are kept'))).toBe(true);
       }),

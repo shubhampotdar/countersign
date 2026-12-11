@@ -128,15 +128,19 @@ beside it.
   `docker compose restart`, and `docker compose up -d` after a new build, stop the old container
   before starting the new one.
 - **A server that died** without stopping (killed, or the machine lost power) holds the next start
-  back for at most 15 seconds: the start waits for a heartbeat, sees none, and starts in its
-  place, saying so in the log.
+  back for 15 seconds: the start says in the log that it is waiting, watches for a heartbeat, sees
+  none, and starts in its place. A restored backup of a running server waits the same way. The
+  start never compares the time the last server wrote with its own clock, so machines whose clocks
+  differ, or a clock that is set meanwhile, cannot make it start beside a live server.
 - **A rolling start** (a new server started on the same folder before the old one stops, as with
   two replicas, or a deployment that starts the new one first) does not work: the new one refuses
   while the old one lives. Deploy by stopping, then starting: one replica, and in Kubernetes
   `strategy: Recreate`. Two servers on one folder would each let go of the other's writes in
   flight, and a retry of those writes would not get their answer.
 - A server that could not say it holds its folder for 15 seconds (its machine was suspended, say),
-  and finds that another start has taken it meanwhile, stops rather than serve beside it.
+  and finds that another start has taken it meanwhile, stops rather than serve beside it. It exits
+  with code 1 and logs why, so systemd or a container runtime sees that it failed.
+- If the database file is read-only or the disk is full, the start says so in one line and exits.
 
 ## Upgrading
 

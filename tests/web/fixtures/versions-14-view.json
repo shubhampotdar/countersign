@@ -11,14 +11,14 @@
     "changeRequestId": 8,
     "source": "merge",
     "tag": null,
-    "size": 15003,
+    "size": 15027,
     "originalName": null,
     "writeMode": "copy",
     "notices": [],
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
-    "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b"
+    "sha256": "cb8154c347b2c3d473d83cae900572a4627605f03975a123dfadbb0ad592dc9c"
   },
   "model": {
     "sheets": [
@@ -2037,7 +2037,7 @@
             "r": 11,
             "c": 2,
             "formula": "IRR(B9:G9)",
-            "value": 0.0790070631052809,
+            "value": 0.0790070631052808,
             "numFmt": "0.0%",
             "text": "7.9%",
             "styleKey": "b"
@@ -2052,7 +2052,7 @@
             "r": 12,
             "c": 2,
             "formula": "NPV(Assumptions!B28,C9:G9)+B9",
-            "value": -476708.626972735,
+            "value": -476708.626972739,
             "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
             "text": "($476,709)"
           },
@@ -2096,9 +2096,14 @@
         }
       }
     ],
+    "date1904": false,
+    "precisionAsDisplayed": false,
+    "tables": [],
+    "recalcOnOpen": true,
     "parts": {
       "charts": 1,
       "drawings": 1
-    }
+    },
+    "writtenCells": 274
   }
 }

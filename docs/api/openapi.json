@@ -44,7 +44,9 @@
               "internal",
               "unavailable",
               "key_reused",
-              "signed_in_as_another"
+              "signed_in_as_another",
+              "timed_out",
+              "acting_as_required"
             ]
           },
           "reason": {
@@ -116,10 +118,6 @@
           "invited",
           "checks"
         ]
-      },
-      "Shape0795c55b38": {
-        "type": "array",
-        "items": { "$ref": "#/components/schemas/Shape20ece99b98" }
       },
       "Shape090a6b56d4": {
         "type": "object",
@@ -193,77 +191,13 @@
         ],
         "additionalProperties": false
       },
-      "Shape10dc213676": {
-        "anyOf": [{ "$ref": "#/components/schemas/Shape9b86fd822c" }, { "type": "null" }]
-      },
       "Shape125b063504": {
         "type": "array",
         "items": { "$ref": "#/components/schemas/Shape98685b31f4" }
       },
-      "Shape20ece99b98": {
-        "type": "object",
-        "properties": {
-          "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "fileId": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-          "number": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
-          "draftId": {
-            "anyOf": [
-              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-              { "type": "null" }
-            ]
-          },
-          "message": { "type": "string" },
-          "authorId": { "type": "string", "minLength": 1, "maxLength": 64 },
-          "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" },
-          "changeRequestId": {
-            "anyOf": [
-              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
-              { "type": "null" }
-            ]
-          },
-          "source": { "type": "string", "enum": ["initial", "upload", "editor", "merge"] },
-          "tag": { "type": ["string", "null"] },
-          "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-          "originalName": { "type": ["string", "null"] },
-          "writeMode": {
-            "anyOf": [
-              { "type": "string", "enum": ["upload", "copy", "patch", "rebuild"] },
-              { "type": "null" }
-            ]
-          },
-          "notices": { "type": "array", "items": { "type": "string" } },
-          "locked": { "type": "boolean" },
-          "lockedBy": {
-            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "null" }]
-          },
-          "lockedAt": { "$ref": "#/components/schemas/Shape6389b99715" },
-          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-          "cr": { "$ref": "#/components/schemas/Shape02086efd87" },
-          "changes": { "$ref": "#/components/schemas/Shape10dc213676" }
-        },
-        "required": [
-          "id",
-          "fileId",
-          "number",
-          "draftId",
-          "message",
-          "authorId",
-          "createdAt",
-          "changeRequestId",
-          "source",
-          "tag",
-          "size",
-          "originalName",
-          "writeMode",
-          "notices",
-          "locked",
-          "lockedBy",
-          "lockedAt",
-          "sha256",
-          "cr",
-          "changes"
-        ],
-        "additionalProperties": false
+      "Shape146823c8eb": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/Shape9d5e338ff1" }
       },
       "Shape26626d0c18": {
         "type": "array",
@@ -334,7 +268,7 @@
         "type": "array",
         "items": { "$ref": "#/components/schemas/Shapee0602df849" }
       },
-      "Shape2a3a541f6b": {
+      "Shape298fd13cb6": {
         "type": "object",
         "properties": {
           "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
@@ -378,7 +312,7 @@
             "type": "array",
             "items": { "type": "string", "minLength": 1, "maxLength": 64 }
           },
-          "diff": { "$ref": "#/components/schemas/Shape9b86fd822c" }
+          "diff": { "$ref": "#/components/schemas/Shape7326505530" }
         },
         "required": [
           "id",
@@ -404,6 +338,46 @@
           "checks",
           "reviewers",
           "diff"
+        ],
+        "additionalProperties": false
+      },
+      "Shape29de38ffb4": {
+        "type": "object",
+        "properties": {
+          "input": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "formula": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "recalc": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "format": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "hardcoded": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "rowsInserted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "rowsDeleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "colsInserted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "colsDeleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "rowsAdded": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "colsAdded": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "formulaOnly": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "linesInserted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "linesDeleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "edits": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "changes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+        },
+        "required": [
+          "input",
+          "formula",
+          "recalc",
+          "format",
+          "hardcoded",
+          "rowsInserted",
+          "rowsDeleted",
+          "colsInserted",
+          "colsDeleted",
+          "rowsAdded",
+          "colsAdded",
+          "formulaOnly",
+          "linesInserted",
+          "linesDeleted",
+          "edits",
+          "changes"
         ],
         "additionalProperties": false
       },
@@ -437,6 +411,35 @@
       "Shape31dc726b86": {
         "anyOf": [{ "$ref": "#/components/schemas/Shape6e360e96b4" }, { "type": "null" }]
       },
+      "Shape32c3518d51": {
+        "anyOf": [{ "$ref": "#/components/schemas/Shapefa4b40168e" }, { "type": "null" }]
+      },
+      "Shape343b0fedd3": {
+        "type": "object",
+        "properties": {
+          "modified": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "inserted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "deleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "moved": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "wordsAdded": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "wordsRemoved": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "items": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "alsoDifferent": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "changes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+        },
+        "required": [
+          "modified",
+          "inserted",
+          "deleted",
+          "moved",
+          "wordsAdded",
+          "wordsRemoved",
+          "items",
+          "alsoDifferent",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
       "Shape39f9f263a3": {
         "type": "string",
         "maxLength": 40,
@@ -461,6 +464,10 @@
       },
       "Shape4572ed66a8": {
         "anyOf": [{ "$ref": "#/components/schemas/Shapec93b8661be" }, { "type": "null" }]
+      },
+      "Shape479eae549a": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/Shape8fdcc6c675" }
       },
       "Shape48164d75c4": {
         "type": "object",
@@ -707,6 +714,42 @@
         "required": ["id", "name", "title", "team", "initials", "color", "email"],
         "additionalProperties": false
       },
+      "Shape7326505530": {
+        "type": "object",
+        "properties": {
+          "kind": { "type": "string", "enum": ["xlsx", "docx"] },
+          "counts": { "$ref": "#/components/schemas/Shape32c3518d51" },
+          "summary": { "type": "string" },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["too_large", "timed_out", "unreadable", "not_checked"]
+                  },
+                  "message": { "type": "string" }
+                },
+                "required": ["kind", "message"],
+                "additionalProperties": false
+              },
+              { "type": "null" }
+            ]
+          }
+        },
+        "required": ["kind", "counts", "summary", "refusal"],
+        "additionalProperties": false
+      },
+      "Shape7330d9c320": {
+        "type": "object",
+        "properties": {
+          "counts": { "$ref": "#/components/schemas/Shapec09aa68f20" },
+          "sheets": { "$ref": "#/components/schemas/Shape479eae549a" }
+        },
+        "required": ["counts", "sheets"],
+        "additionalProperties": {}
+      },
       "Shape7479f7c880": {
         "type": "object",
         "properties": {
@@ -778,6 +821,12 @@
         ],
         "additionalProperties": false
       },
+      "Shape80feb00732": {
+        "anyOf": [
+          { "$ref": "#/components/schemas/Shape7330d9c320" },
+          { "$ref": "#/components/schemas/Shapef77bd02d83" }
+        ]
+      },
       "Shape83c7c336bf": {
         "type": "string",
         "enum": [
@@ -841,6 +890,9 @@
       "Shape870f6eed19": {
         "anyOf": [{ "$ref": "#/components/schemas/Shape925c6fd6cc" }, { "type": "null" }]
       },
+      "Shape8931b16bd8": {
+        "anyOf": [{ "$ref": "#/components/schemas/Shape7326505530" }, { "type": "null" }]
+      },
       "Shape8c2f6ca8fe": {
         "type": "object",
         "properties": {
@@ -870,6 +922,12 @@
           "createdAt"
         ],
         "additionalProperties": false
+      },
+      "Shape8fdcc6c675": {
+        "type": "object",
+        "properties": { "counts": { "$ref": "#/components/schemas/Shape29de38ffb4" } },
+        "required": ["counts"],
+        "additionalProperties": {}
       },
       "Shape925c6fd6cc": {
         "type": "object",
@@ -1038,37 +1096,69 @@
         ],
         "additionalProperties": false
       },
-      "Shape9b86fd822c": {
+      "Shape9d5e338ff1": {
         "type": "object",
         "properties": {
-          "kind": { "type": "string", "enum": ["xlsx", "docx"] },
-          "counts": {
+          "id": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+          "fileId": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+          "number": { "type": "integer", "exclusiveMinimum": 0, "maximum": 9007199254740991 },
+          "draftId": {
             "anyOf": [
-              {
-                "type": "object",
-                "propertyNames": { "type": "string" },
-                "additionalProperties": { "type": "number" }
-              },
+              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
               { "type": "null" }
             ]
           },
-          "summary": { "type": "string" },
-          "refusal": {
+          "message": { "type": "string" },
+          "authorId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "createdAt": { "$ref": "#/components/schemas/Shape39f9f263a3" },
+          "changeRequestId": {
             "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": { "type": "string", "enum": ["too_large", "unreadable", "not_checked"] },
-                  "message": { "type": "string" }
-                },
-                "required": ["kind", "message"],
-                "additionalProperties": false
-              },
+              { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
               { "type": "null" }
             ]
-          }
+          },
+          "source": { "type": "string", "enum": ["initial", "upload", "editor", "merge"] },
+          "tag": { "type": ["string", "null"] },
+          "size": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "originalName": { "type": ["string", "null"] },
+          "writeMode": {
+            "anyOf": [
+              { "type": "string", "enum": ["upload", "copy", "patch", "rebuild"] },
+              { "type": "null" }
+            ]
+          },
+          "notices": { "type": "array", "items": { "type": "string" } },
+          "locked": { "type": "boolean" },
+          "lockedBy": {
+            "anyOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "type": "null" }]
+          },
+          "lockedAt": { "$ref": "#/components/schemas/Shape6389b99715" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "cr": { "$ref": "#/components/schemas/Shape02086efd87" },
+          "changes": { "$ref": "#/components/schemas/Shape8931b16bd8" }
         },
-        "required": ["kind", "counts", "summary", "refusal"],
+        "required": [
+          "id",
+          "fileId",
+          "number",
+          "draftId",
+          "message",
+          "authorId",
+          "createdAt",
+          "changeRequestId",
+          "source",
+          "tag",
+          "size",
+          "originalName",
+          "writeMode",
+          "notices",
+          "locked",
+          "lockedBy",
+          "lockedAt",
+          "sha256",
+          "cr",
+          "changes"
+        ],
         "additionalProperties": false
       },
       "Shapea182680b6a": {
@@ -1098,10 +1188,6 @@
       "Shapea62d75ad2c": {
         "type": "array",
         "items": { "$ref": "#/components/schemas/Shapeb921d34827" }
-      },
-      "Shapeaf541fca9b": {
-        "type": "array",
-        "items": { "$ref": "#/components/schemas/Shape2a3a541f6b" }
       },
       "Shapeafabf1f116": {
         "type": "object",
@@ -1235,6 +1321,58 @@
         "required": ["id", "label", "before", "after"],
         "additionalProperties": false
       },
+      "Shapec09aa68f20": {
+        "type": "object",
+        "properties": {
+          "input": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "formula": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "recalc": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "format": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "hardcoded": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "rowsInserted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "rowsDeleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "colsInserted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "colsDeleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "rowsAdded": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "colsAdded": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "formulaOnly": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "linesInserted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "linesDeleted": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "edits": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "changes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "sheetsAdded": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "sheetsRemoved": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "sheetsRenamed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "sheetsChanged": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "items": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+          "alsoDifferent": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+        },
+        "required": [
+          "input",
+          "formula",
+          "recalc",
+          "format",
+          "hardcoded",
+          "rowsInserted",
+          "rowsDeleted",
+          "colsInserted",
+          "colsDeleted",
+          "rowsAdded",
+          "colsAdded",
+          "formulaOnly",
+          "linesInserted",
+          "linesDeleted",
+          "edits",
+          "changes",
+          "sheetsAdded",
+          "sheetsRemoved",
+          "sheetsRenamed",
+          "sheetsChanged",
+          "items",
+          "alsoDifferent"
+        ],
+        "additionalProperties": false
+      },
       "Shapec8455302d3": {
         "type": "object",
         "properties": {
@@ -1322,6 +1460,10 @@
         "required": ["id", "label", "number", "sha256", "size"],
         "additionalProperties": false
       },
+      "Shaped8d14d87db": {
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/Shape298fd13cb6" }
+      },
       "Shapedb36977aef": {
         "type": "object",
         "properties": {
@@ -1398,6 +1540,18 @@
         },
         "required": ["user", "role", "addedAt"],
         "additionalProperties": false
+      },
+      "Shapef77bd02d83": {
+        "type": "object",
+        "properties": { "counts": { "$ref": "#/components/schemas/Shape343b0fedd3" } },
+        "required": ["counts"],
+        "additionalProperties": {}
+      },
+      "Shapefa4b40168e": {
+        "anyOf": [
+          { "$ref": "#/components/schemas/Shapec09aa68f20" },
+          { "$ref": "#/components/schemas/Shape343b0fedd3" }
+        ]
       },
       "Shapefb76eaf8e8": {
         "type": "object",
@@ -2561,7 +2715,7 @@
                             "type": "array",
                             "items": { "type": "string", "minLength": 1, "maxLength": 64 }
                           },
-                          "diff": { "$ref": "#/components/schemas/Shape9b86fd822c" },
+                          "diff": { "$ref": "#/components/schemas/Shape7326505530" },
                           "workspace": {
                             "type": "object",
                             "properties": {
@@ -2794,7 +2948,7 @@
                           "properties": {
                             "kind": {
                               "type": "string",
-                              "enum": ["too_large", "unreadable", "not_checked"]
+                              "enum": ["too_large", "timed_out", "unreadable", "not_checked"]
                             },
                             "message": { "type": "string" }
                           },
@@ -2817,7 +2971,7 @@
                     "versions": { "$ref": "#/components/schemas/Shapee2a986a9fd" },
                     "versionsNextCursor": { "type": ["string", "null"] },
                     "summary": { "type": "string" },
-                    "counts": { "anyOf": [{}, { "type": "null" }] },
+                    "counts": { "$ref": "#/components/schemas/Shape32c3518d51" },
                     "changesRefusal": {
                       "anyOf": [
                         {
@@ -2825,7 +2979,7 @@
                           "properties": {
                             "kind": {
                               "type": "string",
-                              "enum": ["too_large", "unreadable", "not_checked"]
+                              "enum": ["too_large", "timed_out", "unreadable", "not_checked"]
                             },
                             "message": { "type": "string" }
                           },
@@ -3194,7 +3348,7 @@
                       "type": "object",
                       "properties": {
                         "kind": { "type": "string", "const": "xlsx" },
-                        "diff": {},
+                        "diff": { "$ref": "#/components/schemas/Shape7330d9c320" },
                         "before": {},
                         "after": {},
                         "from": { "$ref": "#/components/schemas/Shape279620dad0" },
@@ -3222,7 +3376,7 @@
                       "type": "object",
                       "properties": {
                         "kind": { "type": "string", "const": "docx" },
-                        "diff": {},
+                        "diff": { "$ref": "#/components/schemas/Shapef77bd02d83" },
                         "before": {},
                         "after": {},
                         "from": { "$ref": "#/components/schemas/Shape279620dad0" },
@@ -3256,7 +3410,7 @@
                           "properties": {
                             "kind": {
                               "type": "string",
-                              "enum": ["too_large", "unreadable", "not_checked"]
+                              "enum": ["too_large", "timed_out", "unreadable", "not_checked"]
                             },
                             "message": { "type": "string" }
                           },
@@ -4065,9 +4219,83 @@
                     "conflicts": { "type": "array", "items": {} },
                     "unresolved": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                     "stats": {
-                      "type": "object",
-                      "propertyNames": { "type": "string" },
-                      "additionalProperties": { "type": "number" }
+                      "anyOf": [
+                        {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "fromMain": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "fromBranch": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "both": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "rowsInserted": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "rowsDeleted": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": [
+                                "fromMain",
+                                "fromBranch",
+                                "both",
+                                "rowsInserted",
+                                "rowsDeleted"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "fromMain": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "fromBranch": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "both": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "inserted": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "deleted": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": ["fromMain", "fromBranch", "both", "inserted", "deleted"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        },
+                        { "type": "null" }
+                      ]
                     },
                     "impact": { "$ref": "#/components/schemas/Shapee80110fb3a" },
                     "writer": {
@@ -4625,7 +4853,7 @@
                       "type": "object",
                       "properties": {
                         "kind": { "type": "string", "const": "xlsx" },
-                        "diff": {},
+                        "diff": { "$ref": "#/components/schemas/Shape7330d9c320" },
                         "before": {},
                         "after": {},
                         "names": {
@@ -4660,7 +4888,7 @@
                       "type": "object",
                       "properties": {
                         "kind": { "type": "string", "const": "docx" },
-                        "diff": {},
+                        "diff": { "$ref": "#/components/schemas/Shapef77bd02d83" },
                         "before": {},
                         "after": {},
                         "names": {
@@ -4836,16 +5064,7 @@
                       ]
                     },
                     "summary": { "type": "string" },
-                    "counts": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "propertyNames": { "type": "string" },
-                          "additionalProperties": { "type": "number" }
-                        },
-                        { "type": "null" }
-                      ]
-                    },
+                    "counts": { "$ref": "#/components/schemas/Shape32c3518d51" },
                     "changesRefusal": {
                       "anyOf": [
                         {
@@ -4853,7 +5072,7 @@
                           "properties": {
                             "kind": {
                               "type": "string",
-                              "enum": ["too_large", "unreadable", "not_checked"]
+                              "enum": ["too_large", "timed_out", "unreadable", "not_checked"]
                             },
                             "message": { "type": "string" }
                           },
@@ -5339,7 +5558,7 @@
                     "file": { "$ref": "#/components/schemas/Shape2a859ce250" },
                     "workspace": { "$ref": "#/components/schemas/Shape0be998c04b" },
                     "main": { "$ref": "#/components/schemas/Shape279620dad0" },
-                    "versions": { "$ref": "#/components/schemas/Shape0795c55b38" },
+                    "versions": { "$ref": "#/components/schemas/Shape146823c8eb" },
                     "versionsNextCursor": { "type": ["string", "null"] },
                     "drafts": { "$ref": "#/components/schemas/Shape125b063504" },
                     "draftsNextCursor": { "type": ["string", "null"] },
@@ -5369,7 +5588,7 @@
                           "properties": {
                             "kind": {
                               "type": "string",
-                              "enum": ["too_large", "unreadable", "not_checked"]
+                              "enum": ["too_large", "timed_out", "unreadable", "not_checked"]
                             },
                             "message": { "type": "string" }
                           },
@@ -6065,7 +6284,7 @@
                   "properties": {
                     "from": { "$ref": "#/components/schemas/Shape279620dad0" },
                     "to": { "$ref": "#/components/schemas/Shape279620dad0" },
-                    "diff": { "anyOf": [{}, {}] },
+                    "diff": { "$ref": "#/components/schemas/Shape80feb00732" },
                     "before": { "anyOf": [{}, {}] },
                     "after": { "anyOf": [{}, {}] },
                     "crs": {
@@ -6159,7 +6378,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "items": { "$ref": "#/components/schemas/Shape0795c55b38" },
+                    "items": { "$ref": "#/components/schemas/Shape146823c8eb" },
                     "nextCursor": { "type": ["string", "null"] },
                     "users": { "$ref": "#/components/schemas/Shape2efb0b88b4" }
                   },
@@ -7298,7 +7517,9 @@
           "200": {
             "description": "Done",
             "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
-            "content": { "application/json": { "schema": { "anyOf": [{}, {}] } } }
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Shape80feb00732" } }
+            }
           },
           "default": {
             "description": "Refused, with the reason in plain words and a code",
@@ -8003,7 +8224,7 @@
                     "workspace": { "$ref": "#/components/schemas/Shape0be998c04b" },
                     "files": { "$ref": "#/components/schemas/Shapef09530f257" },
                     "filesNextCursor": { "type": ["string", "null"] },
-                    "requests": { "$ref": "#/components/schemas/Shapeaf541fca9b" },
+                    "requests": { "$ref": "#/components/schemas/Shaped8d14d87db" },
                     "requestsNextCursor": { "type": ["string", "null"] },
                     "totals": {
                       "type": "object",
@@ -8122,7 +8343,7 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "items": { "$ref": "#/components/schemas/Shapeaf541fca9b" },
+                    "items": { "$ref": "#/components/schemas/Shaped8d14d87db" },
                     "nextCursor": { "type": ["string", "null"] },
                     "users": { "$ref": "#/components/schemas/Shape2efb0b88b4" }
                   },

@@ -38,6 +38,8 @@ function Shell({ children }: { children: ReactElement }): ReactElement {
 
 const SHOWN: WorkspaceRecord = {
   ...(fixture.workspace as WorkspaceRecord),
+  // the revision shown, whatever the saved workspace has reached: the tests move it to 2
+  settingsRevision: 1,
   requiredChecks: ['Rent check'],
   requiredCheckReporters: {},
   requiredApprovals: 1,

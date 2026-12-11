@@ -4,7 +4,8 @@
  * Previous/Next, and the inspector for the selected paragraph.
  */
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { BlockDiff, DocDiff, DocModel } from '../../../engine/browser';
+import type { BlockDiff, DocModel } from '../../../engine/browser';
+import type { DocDiff } from '../../../shared/api/engine';
 import type { CommentThread } from '../../../shared/api/change-requests';
 import { Notices } from '../Notices';
 import { AlsoDifferent, listsMore } from '../item-changes/AlsoDifferent';

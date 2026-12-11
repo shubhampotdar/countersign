@@ -7,6 +7,7 @@
  */
 import { json } from '../api';
 import { assert, ok } from '../harness';
+import { Downloads } from '../downloads';
 import { Ui } from '../ui';
 import { asPerson, editCell, openRequest, startDraft } from '../workflow';
 
@@ -18,6 +19,53 @@ async function priyasRequest(): Promise<number> {
   const draftId = await startDraft(priya, 1, 'Two tabs');
   await editCell(priya, draftId, 'Assumptions', 'B13', '6.71%');
   return openRequest(priya, draftId, 'Open in two tabs, as two people', ['elena']);
+}
+
+/** In a second tab of the same browser, the demo acts as `person`. */
+async function signInElsewhere(ui: Ui, person: string): Promise<void> {
+  const second = new Ui(await ui.page.browserContext().newPage(), ui.base);
+  try {
+    await second.go('/');
+    await second.switchUser(person);
+  } finally {
+    await second.page.close();
+  }
+}
+
+/**
+ * Download from a tab left behind: no copy is saved stamped for the new person; the tab gives way
+ * to the notice. The download goes through the app (as the tab's person), not a plain link.
+ */
+async function downloadLeftBehind(ui: Ui): Promise<void> {
+  await ui.go('/');
+  await ui.switchUser('priya');
+  const draftId = await startDraft(priya, 1, 'Two tabs, downloaded');
+  await ui.go(`/d/${draftId}`);
+  const downloads = await Downloads.catchOn(ui.page);
+  const before = downloads.names();
+  await ui.click('download-latest');
+  const own = await downloads.next(before);
+  assert(
+    own.name.endsWith('.xlsx'),
+    'Download latest saves the workbook, for the tab’s own person',
+  );
+
+  await signInElsewhere(ui, 'sarah');
+  await ui.page.bringToFront();
+  const now = downloads.names();
+  // the read on being shown may find Sarah first, and the button is gone; if not, the click does
+  const button = await ui.page.$('[data-testid="download-latest"]');
+  if (button) await button.click().catch(() => undefined);
+  await ui.visible('another-person');
+  assert(
+    await downloads.nothingAfter(now, 2000),
+    'Download in a tab left behind saves no copy; the tab says who is signed in now',
+  );
+  await Promise.all([
+    ui.page.waitForNavigation({ waitUntil: 'networkidle0' }),
+    ui.click('another-person-reload'),
+  ]);
+  await ui.switchUser('priya');
 }
 
 async function boxValue(ui: Ui): Promise<string> {
@@ -33,13 +81,7 @@ export async function twoTabs(ui: Ui): Promise<void> {
   await ui.go(`/cr/${request}`);
   await ui.type('new-comment', WORDS);
 
-  const second = new Ui(await ui.page.browserContext().newPage(), ui.base);
-  try {
-    await second.go('/');
-    await second.switchUser('sarah');
-  } finally {
-    await second.page.close();
-  }
+  await signInElsewhere(ui, 'sarah');
 
   // coming back to the tab, its one read may find Sarah at once; if not, the post finds her
   await ui.page.bringToFront();
@@ -64,4 +106,5 @@ export async function twoTabs(ui: Ui): Promise<void> {
   await ui.go(`/cr/${request}`);
   assert((await boxValue(ui)) === WORDS, 'Priya, back on this browser, finds her words kept');
   ok('what was typed stays kept for the person who typed it');
+  await downloadLeftBehind(ui);
 }

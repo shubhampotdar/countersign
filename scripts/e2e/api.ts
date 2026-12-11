@@ -9,6 +9,7 @@
 import { createHash } from 'node:crypto';
 import JSZip from 'jszip';
 import type { MergeConflict } from '../../src/engine';
+import { ACTING_AS_HEADER } from '../../src/shared/api/common';
 import { BASE } from './harness';
 
 export interface OutputRow {
@@ -138,7 +139,8 @@ export async function attempt(
 ): Promise<Response> {
   return fetch(`${BASE}/api${apiPath}`, {
     ...init,
-    headers: { cookie: await sessionOf(user), ...init.headers },
+    // the person the call acts as, as a tab says it: downloads and exports need it
+    headers: { cookie: await sessionOf(user), [ACTING_AS_HEADER]: user, ...init.headers },
   });
 }
 

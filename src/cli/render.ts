@@ -87,16 +87,19 @@ function runLine(sheet: SheetDiff, run: ChangeRun): string {
 
 /** "Rows inserted: 5–6, 12" from the structural changes of one kind. */
 function axisLines(changes: StructuralChange[]): string[] {
-  const kinds: Array<[StructuralChange['kind'], string, (n: number) => string]> = [
-    ['row-inserted', 'Rows inserted', String],
-    ['row-deleted', 'Rows deleted (numbered as they were)', String],
-    ['col-inserted', 'Columns inserted', columnName],
-    ['col-deleted', 'Columns deleted (lettered as they were)', columnName],
+  // past the end of the data a line holding something was added at the end, not inserted (diff.ts atEnd)
+  const kinds: Array<[StructuralChange['kind'], boolean, string, (n: number) => string]> = [
+    ['row-inserted', false, 'Rows inserted', String],
+    ['row-inserted', true, 'Rows added at the end', String],
+    ['row-deleted', false, 'Rows deleted (numbered as they were)', String],
+    ['col-inserted', false, 'Columns inserted', columnName],
+    ['col-inserted', true, 'Columns added at the end', columnName],
+    ['col-deleted', false, 'Columns deleted (lettered as they were)', columnName],
   ];
   const lines: string[] = [];
-  for (const [kind, title, name] of kinds) {
+  for (const [kind, atEnd, title, name] of kinds) {
     const indexes = changes
-      .filter((change) => change.kind === kind)
+      .filter((change) => change.kind === kind && Boolean(change.atEnd) === atEnd)
       .map((change) => change.index)
       .toSorted((a, b) => a - b);
     if (!indexes.length) continue;
@@ -133,8 +136,11 @@ function sheetTitle(sheet: SheetDiff): string {
       return `Sheet “${sheet.oldName ?? name}”: removed`;
     case 'renamed':
       return `Sheet “${sheet.oldName}”: renamed to “${sheet.newName}”`;
-    default:
+    case 'modified':
+    case 'unchanged':
       return `Sheet “${name}”: changed`;
+    default:
+      return unknownStatus('sheet', sheet.status);
   }
 }
 
@@ -233,7 +239,8 @@ function blockLines(blocks: BlockDiff[], block: BlockDiff): string[] {
         `${capital(paragraph(block.oldIndex))} as it was${section}: deleted`,
         `  [-${short(text, 200)}-]`,
       ];
-    default: {
+    case 'same':
+    case 'modified': {
       const words = block.segments.some((segment) => segment.op !== 'eq');
       if (!words) return [`${capital(paragraph(block.newIndex))}${section}: formatting changed`];
       const style = block.styleChanged ? ', formatting too' : '';
@@ -242,7 +249,16 @@ function blockLines(blocks: BlockDiff[], block: BlockDiff): string[] {
         `  ${wordDiff(block)}`,
       ];
     }
+    default:
+      return unknownStatus('paragraph', block.status);
   }
+}
+
+/** A status the engine added that this rendering does not know yet: refused rather than shown as another. */
+function unknownStatus(what: string, status: never): never {
+  throw new Error(
+    `The ${what} status ${JSON.stringify(status)} is not one the command line knows.`,
+  );
 }
 
 function capital(text: string): string {

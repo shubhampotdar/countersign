@@ -26,6 +26,25 @@ export function childNamed(element: Element | undefined, name: string): Element 
   return childElements(element).find((child) => child.nodeName === name);
 }
 
+/**
+ * A table's rows, or a row's cells (`name` w:tr or w:tc): its children of
+ * that name, and those inside a content control (w:sdt) or custom XML
+ * (w:customXml) wrapped round them, in order. Word shows a wrapped row or
+ * cell as any other.
+ */
+export function tablePartsNamed(element: Element, name: 'w:tr' | 'w:tc'): Element[] {
+  const out: Element[] = [];
+  for (const child of childElements(element)) {
+    if (child.nodeName === name) out.push(child);
+    else if (child.nodeName === 'w:customXml') out.push(...tablePartsNamed(child, name));
+    else if (child.nodeName === 'w:sdt') {
+      const content = childNamed(child, 'w:sdtContent');
+      if (content) out.push(...tablePartsNamed(content, name));
+    }
+  }
+  return out;
+}
+
 /** The child elements with this (prefixed) name. */
 export function childrenNamed(element: Element, name: string): Element[] {
   return childElements(element).filter((child) => child.nodeName === name);

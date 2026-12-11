@@ -3,6 +3,8 @@ import type { ReactElement } from 'react';
 import { FileMinus2, FilePlus2, Minus, Pencil, Plus } from 'lucide-react';
 import type { SheetDiff } from '../../../engine/browser';
 
+const NOT_KNOWN_EDITS = 'Number of changes not known';
+
 /** A sheet is named by its new name, or its old one if it was removed. */
 function sheetName(sheet: SheetDiff): string | undefined {
   return sheet.newName ?? sheet.oldName;
@@ -48,20 +50,6 @@ export function SheetBanner({ sheet }: { sheet: SheetDiff }): ReactElement | nul
   return null;
 }
 
-/** Changes a reader would look for on a sheet; recalculated cells are counted separately. */
-function editCount(sheet: SheetDiff): number {
-  const { counts } = sheet;
-  return (
-    counts.input +
-    counts.formula +
-    counts.format +
-    counts.rowsInserted +
-    counts.rowsDeleted +
-    counts.colsInserted +
-    counts.colsDeleted
-  );
-}
-
 function SheetStatusIcon({ status }: { status: SheetDiff['status'] }): ReactElement | null {
   if (status === 'added') return <Plus size={12} color="#1b6b33" />;
   if (status === 'removed') return <Minus size={12} color="#8a241c" />;
@@ -69,13 +57,26 @@ function SheetStatusIcon({ status }: { status: SheetDiff['status'] }): ReactElem
   return null;
 }
 
+/**
+ * The badge on a sheet tab: the engine's count of what someone did on the sheet (every cell change
+ * but recalculated values, and every line), else its recalculated cells. A question mark when the
+ * answer does not carry the count: the tab says it is not known rather than guessing.
+ */
 function ChangeCountDot({ sheet }: { sheet: SheetDiff }): ReactElement | null {
-  const edits = editCount(sheet);
-  if (edits > 0) return <span className="dot">{edits}</span>;
+  const { edits } = sheet.counts;
+  if (edits === undefined) {
+    return (
+      <span className="dot" title={NOT_KNOWN_EDITS}>
+        <span aria-hidden>?</span>
+        <span className="sr-only">{NOT_KNOWN_EDITS}</span>
+      </span>
+    );
+  }
+  if (edits > 0) return <span className="dot">{edits.toLocaleString('en-US')}</span>;
   if (sheet.counts.recalc > 0) {
     return (
       <span className="dot quiet" title="Recalculated only">
-        {sheet.counts.recalc}
+        {sheet.counts.recalc.toLocaleString('en-US')}
       </span>
     );
   }

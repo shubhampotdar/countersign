@@ -66,11 +66,11 @@ import {
 } from './shift-refs';
 
 /** Parts the writers write from the model, or that are written afresh: not merged here. */
-const MODELLED_PART =
+export const MODELLED_PART =
   /^(\[Content_Types\]\.xml|.*\.rels|xl\/styles\.xml|xl\/sharedStrings\.xml|xl\/calcChain\.xml|xl\/comments[^/]*\.xml|xl\/drawings\/[^/]*\.vml)$/i;
 
 /** A sheet's notes: the writer writes their text (items-write.ts); the rest is merged here. */
-const COMMENTS_PART = /^xl\/comments[^/]*\.xml$/i;
+export const COMMENTS_PART = /^xl\/comments[^/]*\.xml$/i;
 
 /**
  * The shapes of a comments part's notes: each note's XML with its text and
@@ -78,7 +78,7 @@ const COMMENTS_PART = /^xl\/comments[^/]*\.xml$/i;
  * the base's does not changed what the model does not hold: a note's
  * formatting, or who wrote it.
  */
-function noteShapes(pkg: Package, name: string): Set<string> | undefined {
+export function noteShapes(pkg: Package, name: string): Set<string> | undefined {
   const bytes = pkg.content(name);
   if (!bytes) return undefined;
   const xml = canonicalXml(
@@ -140,7 +140,7 @@ const SHEET_ORDER = [
  * A worksheet's blocks that are modelled (cells, merged ranges, rules) or
  * point at parts merged on their own (drawings, tables): not merged here.
  */
-const SHEET_MODELLED = new Set([
+export const SHEET_MODELLED = new Set([
   'dimension',
   'sheetData',
   'conditionalFormatting',
@@ -180,7 +180,7 @@ const WORKBOOK_ORDER = [
  * the writer (calculation settings), or are the application's own record
  * (the version that saved it, the folder it was saved in, the windows open).
  */
-const WORKBOOK_MODELLED = new Set([
+export const WORKBOOK_MODELLED = new Set([
   'fileVersion',
   'AlternateContent',
   'revisionPtr',
@@ -211,9 +211,9 @@ const STYLES_ORDER = [
  * (named cell styles, default table and pivot styles, the palette, slicer
  * and timeline styles) no cell shows, and is merged here.
  */
-const STYLES_MODELLED = new Set(['numFmts', 'fonts', 'fills', 'borders', 'cellXfs', 'dxfs']);
+export const STYLES_MODELLED = new Set(['numFmts', 'fonts', 'fills', 'borders', 'cellXfs', 'dxfs']);
 
-const STYLES_PART = 'xl/styles.xml';
+export const STYLES_PART = 'xl/styles.xml';
 
 /** Extensions of a sheet that the items merge writes: extended data validation and conditional formats. */
 const MODELLED_EXTENSIONS = new Set([
@@ -255,7 +255,7 @@ const STYLE_ITEM: Record<string, string> = {
 const styleOf = (settings: string): string => /(?:^| )s=(\S+)/.exec(settings)?.[1] ?? '';
 
 /** What a block is, as a person would call it. */
-const BLOCK_NAMES: Record<string, string> = {
+export const BLOCK_NAMES: Record<string, string> = {
   sheetPr: 'sheet properties (tab colour, outline settings)',
   sheetViews: 'view settings (frozen panes, zoom, gridlines)',
   sheetFormatPr: 'default row height and column width',
@@ -316,7 +316,7 @@ const BLOCK_NAMES: Record<string, string> = {
 };
 
 /** Known extensions, by uri. */
-const EXTENSION_NAMES: Record<string, string> = {
+export const EXTENSION_NAMES: Record<string, string> = {
   '{05C60535-1F16-4fd2-B633-F4F36F0B64E0}': 'sparklines',
   '{3A4CF648-6AED-40f4-86FF-DC5316D8AED3}': 'slicers',
   '{A8765BA9-456A-4dab-B4F3-ACF838C121DE}': 'slicers',
@@ -333,7 +333,7 @@ const EXTENSION_NAMES: Record<string, string> = {
 };
 
 /** One block of a part: its key (local name, or ext:uri), its text and where it is. */
-interface Block {
+export interface Block {
   key: string;
   local: string;
   text: string;
@@ -396,7 +396,7 @@ const counts1904 = (workbookPr: string | undefined): boolean =>
 
 const UTF8 = new TextDecoder('utf-8');
 
-function textOf(pkg: Package, name: string): string | undefined {
+export function textOf(pkg: Package, name: string): string | undefined {
   const bytes = pkg.content(name);
   return bytes ? UTF8.decode(bytes).replace(/^﻿/, '') : undefined;
 }
@@ -458,7 +458,7 @@ function blockOf(xml: string, local: string, start: number, end: number): Block 
 }
 
 /** A part's blocks by key, extension lists split into their extensions. */
-function blocksByKey(
+export function blocksByKey(
   xml: string,
   modelled: Set<string>,
   /** the extensions the items merge writes too */
@@ -507,7 +507,7 @@ function withoutWriterState(local: string, text: string): string {
 /** Relationship ids in a block, each replaced by what it points at. */
 const LINK_ID = /\b(r:(?:id|embed|link|pict))="([^"]*)"/g;
 
-const canonicalBlock = (block: Block | undefined, links?: Map<string, string>): string =>
+export const canonicalBlock = (block: Block | undefined, links?: Map<string, string>): string =>
   block
     ? canonicalXml(
         withoutWriterState(
@@ -523,7 +523,7 @@ const canonicalBlock = (block: Block | undefined, links?: Map<string, string>): 
     : '';
 
 /** A part's relationships by id, each as what it points at: its type, and its target (a part's resolved path). */
-function linksOf(pkg: Package, part: string): Map<string, string> {
+export function linksOf(pkg: Package, part: string): Map<string, string> {
   const text = textOf(pkg, relsPathFor(part));
   const out = new Map<string, string>();
   if (!text) return out;
@@ -593,7 +593,7 @@ export function remember(bytes: Uint8Array, unmerged: string[]): void {
 }
 
 /** The part's relationships in a canonical form ('' when it has none); `only` picks those to web addresses or to parts. */
-function relsKey(pkg: Package, part: string, only?: 'external' | 'internal'): string {
+export function relsKey(pkg: Package, part: string, only?: 'external' | 'internal'): string {
   const text = textOf(pkg, relsPathFor(part));
   if (!text) return '';
   return parseRelationships(text)
@@ -607,7 +607,7 @@ function relsKey(pkg: Package, part: string, only?: 'external' | 'internal'): st
 }
 
 /** A part as a person would call it. */
-function partName(pkg: Package, name: string): string {
+export function partName(pkg: Package, name: string): string {
   const kind = partKindName(name) ?? 'part';
   if (/^xl\/tables\//i.test(name)) {
     const tag = /<(?:\w+:)?table\b[^>]*>/.exec(textOf(pkg, name) ?? '')?.[0];
@@ -621,7 +621,7 @@ function partName(pkg: Package, name: string): string {
 const reachedBy = new WeakMap<Package, Map<string, Set<string>>>();
 
 /** The sheets (by name) whose relationships reach a part, in a package. */
-function owners(pkg: Package, part: string, sheets: Map<string, string>): Set<string> {
+export function owners(pkg: Package, part: string, sheets: Map<string, string>): Set<string> {
   let index = reachedBy.get(pkg);
   if (!index) {
     index = new Map();
@@ -1310,23 +1310,42 @@ const SHIFTED = new Set([
 ]);
 
 /** What a part or block reads as once moved into the merged file's positions, and whether that is exact. */
-interface Moved {
+export interface Moved {
   text: string;
   exact: boolean;
 }
 
 /** How one side's rows and columns sit in the merged file, sheet by sheet (by that side's sheet names). */
-class Moves {
+export class Moves {
   readonly transforms = new Map<string, SheetTransform>();
   private readonly colsMoved = new Set<string>();
   readonly shift: ShiftRefs;
 
+  /**
+   * One version's sheets as another's layout has them, by the first's sheet
+   * names (lower-cased): what a comparison moves the earlier version through
+   * (also-different.ts). Only those moved or renamed are kept.
+   */
+  static of(transforms: Map<string, SheetTransform>, maxDepth: number): Moves {
+    const moves = new Moves(null, 'main', maxDepth);
+    for (const [name, transform] of transforms) {
+      // a sheet removed: its parts are compared as removed, not moved
+      if (!transform.newName) continue;
+      const rowsKept = transform.rows.isIdentity();
+      const colsKept = transform.cols.isIdentity();
+      if (rowsKept && colsKept && transform.newName?.toLowerCase() === name) continue;
+      moves.transforms.set(name, transform);
+      if (!colsKept) moves.colsMoved.add(name);
+    }
+    return moves;
+  }
+
   constructor(
-    plan: MergePlan,
+    plan: MergePlan | null,
     side: Side,
     private readonly maxDepth: number,
   ) {
-    for (const sheet of plan.sheets) {
+    for (const sheet of plan?.sheets ?? []) {
       const name =
         side === 'base' ? sheet.baseName : side === 'main' ? sheet.mainName : sheet.branchName;
       if (!name) continue;
@@ -1352,8 +1371,12 @@ class Moves {
 
   /** A part moved: tables, pivot tables and drawings with their sheet's rows, charts and pivot caches with every sheet's. */
   part(name: string, text: string, pkg: Package, sheets: Map<string, string>): Moved {
+    return this.partOf(name, text, () => [...owners(pkg, name, sheets)][0]);
+  }
+
+  /** A part moved, given the sheet whose relationships reach it (the first, when several do). */
+  partOf(name: string, text: string, own: () => string | undefined): Moved {
     if (this.none) return { text, exact: true };
-    const own = (): string | undefined => [...owners(pkg, name, sheets)][0];
     const settled = (out: { xml: string } | { refusal: string } | string | null): Moved =>
       out === null || (typeof out !== 'string' && 'refusal' in out)
         ? { text, exact: false }

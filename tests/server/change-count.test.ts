@@ -10,11 +10,25 @@
  * on the draft, the change request, the list of requests, the file's versions
  * and the evidence pack equals what the whole comparison lists, counted here
  * apart from the engine; and it is 0 only when the comparison lists nothing.
+ *
+ * And every other number a page shows of a comparison (the tenth review):
+ * the contract declares each count the engine gives, as a required field,
+ * no more and no fewer, and each answer gives the engine's own, unchanged:
+ * the workbook's or document's counts, each sheet's, and a merge preview's
+ * stats. A page then shows them as they are and adds nothing up.
  */
 import { readFileSync } from 'node:fs';
 import JSZip from 'jszip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { DocDiff, WorkbookDiff } from '../../src/engine';
+import type { z } from 'zod';
+import { docxEngine, xlsxEngine, type DocDiff, type WorkbookDiff } from '../../src/engine';
+import {
+  DocCounts,
+  DocxMergeStats,
+  SheetCounts,
+  WorkbookCounts,
+  XlsxMergeStats,
+} from '../../src/shared/api/engine';
 import { makeXlsx, must } from '../helpers';
 import {
   addPeople,
@@ -244,9 +258,48 @@ function changesOf(counts: unknown, where: string): number {
   return n;
 }
 
+/** The engine's own comparison of two files, worked out here. */
+async function engineDiff(
+  kind: Pair['kind'],
+  a: Buffer,
+  b: Buffer,
+): Promise<WorkbookDiff | DocDiff> {
+  if (kind === 'xlsx') return xlsxEngine.diff(await xlsxEngine.parse(a), await xlsxEngine.parse(b));
+  return docxEngine.diff(await docxEngine.parse(a), await docxEngine.parse(b));
+}
+
+/** The engine's own merge stats for three files, worked out here. */
+async function engineStats(
+  kind: Pair['kind'],
+  base: Buffer,
+  main: Buffer,
+  head: Buffer,
+): Promise<Record<string, number>> {
+  if (kind === 'xlsx') {
+    const [b, m, h] = await Promise.all([base, main, head].map((f) => xlsxEngine.parse(f)));
+    return xlsxEngine.merge(b, m, h, {}).stats;
+  }
+  const [b, m, h] = await Promise.all([base, main, head].map((f) => docxEngine.parse(f)));
+  return docxEngine.merge(b, m, h, {}).stats;
+}
+
+/**
+ * Counts an answer gives: the fields the contract declares are the fields the
+ * engine gives, no more and no fewer; the answer has each, as a number; and
+ * each is the engine's own.
+ */
+function sameCounts(declared: z.ZodObject, given: unknown, engine: object, where: string): void {
+  const fields = Object.keys(declared.shape).toSorted();
+  expect(Object.keys(engine).toSorted(), `${where}: what the contract declares`).toEqual(fields);
+  expect(declared.safeParse(given).error?.issues ?? [], `${where}: required`).toEqual([]);
+  expect(given, `${where}: the engine's numbers`).toEqual(engine);
+}
+
 /** What these answers hold that is looked at here. */
 interface Answer {
   counts?: unknown;
+  stats?: unknown;
+  mainMoved?: boolean;
   items?: Array<{ id?: number; diff?: { counts: unknown }; changes?: { counts: unknown } | null }>;
   whatChanged?: { changes?: number; alsoDifferent?: string[]; items: unknown[] };
 }
@@ -261,9 +314,10 @@ describe('the number of changes is what the comparison lists', () => {
   it.each(PAIRS)('$name', async (pair) => {
     const { wf } = services;
     const base = await pair.base();
+    const head = await pair.head(base);
     const file = await wf.addFile(workspaceId, `${pair.name}.${pair.kind}`, base, 'ana');
     const draft = wf.startDraft(file.id, pair.name, 'ana');
-    await wf.addDraftVersion(draft.id, await pair.head(base), 'head', 'ana', 'upload');
+    await wf.addDraftVersion(draft.id, head, 'head', 'ana', 'upload');
     const { baseVersionId, headVersionId } = wf.draft(draft.id);
 
     // the whole comparison, as the API gives it
@@ -274,15 +328,40 @@ describe('the number of changes is what the comparison lists', () => {
     const want = listed(diff);
     expect(want === 0, `“${diff.summary}”`).toBe(diff.summary === 'No changes');
 
+    // every count, the engine's own: the whole comparison's and each sheet's
+    const mine = await engineDiff(pair.kind, base, head);
+    const Counts = pair.kind === 'xlsx' ? WorkbookCounts : DocCounts;
+    sameCounts(Counts, diff.counts, mine.counts, 'comparison');
+    if ('sheets' in mine) {
+      expect(diff.sheets.map((s) => s.newName ?? s.oldName)).toEqual(
+        mine.sheets.map((s) => s.newName ?? s.oldName),
+      );
+      mine.sheets.forEach((sheet, i) =>
+        sameCounts(SheetCounts, diff.sheets[i].counts, sheet.counts, `sheet ${i + 1}`),
+      );
+    }
+
     // the draft, then the change request's page
-    expect(changesOf((await get(`/drafts/${draft.id}`)).counts, 'draft')).toBe(want);
+    const draftCounts = (await get(`/drafts/${draft.id}`)).counts;
+    expect(changesOf(draftCounts, 'draft')).toBe(want);
+    sameCounts(Counts, draftCounts, mine.counts, 'draft');
     const cr = await wf.openChangeRequest(draft.id, pair.name, '', ['vp'], 'ana');
-    expect(changesOf((await get(`/change-requests/${cr.id}`)).counts, 'page')).toBe(want);
+    const pageCounts = (await get(`/change-requests/${cr.id}`)).counts;
+    expect(changesOf(pageCounts, 'page')).toBe(want);
+    sameCounts(Counts, pageCounts, mine.counts, 'page');
 
     // the list of requests (stored after the first comparison; a list never waits)
     const list = await get(`/workspaces/${workspaceId}/change-requests?limit=100`);
     const row = list.items?.find((r) => r.id === cr.id);
     expect(changesOf(row?.diff?.counts, 'list')).toBe(want);
+    sameCounts(Counts, row?.diff?.counts, mine.counts, 'list');
+
+    // a merge preview while Main has not moved: merging is a copy, and nothing was combined
+    const copy = await ana.call('POST', `/change-requests/${cr.id}/merge-preview`, {
+      json: { resolutions: {} },
+    });
+    expect(copy.status, JSON.stringify(copy.json)).toBe(200);
+    expect(copy.json as Answer).toMatchObject({ mainMoved: false, stats: null });
 
     // merged (Main had not moved: the merged file is the draft's, byte for byte)
     wf.review(cr.id, 'approved', '', 'vp', headVersionId);
@@ -291,6 +370,7 @@ describe('the number of changes is what the comparison lists', () => {
     const versions = await get(`/files/${file.id}/versions`);
     const newest = versions.items?.[0];
     expect(changesOf(newest?.changes?.counts, 'versions')).toBe(want);
+    sameCounts(Counts, newest?.changes?.counts, mine.counts, 'versions');
 
     // the evidence pack: what it says changed, counted the same, and listed whole
     const pack = must((await get(`/change-requests/${cr.id}/evidence`)).whatChanged, 'pack');
@@ -300,5 +380,30 @@ describe('the number of changes is what the comparison lists', () => {
       .filter(([key, value]) => !NOT_ITEMS.has(key) && Array.isArray(value))
       .reduce((n, [, value]) => n + (value as unknown[]).length, 0);
     expect(pack.items.length, 'evidence items').toBe(items);
+
+    // a merge preview once Main has moved (to the starting point written again): the engine's stats
+    const other = await wf.addFile(workspaceId, `${pair.name}, merged.${pair.kind}`, base, 'ana');
+    const real = wf.startDraft(other.id, pair.name, 'ana');
+    await wf.addDraftVersion(real.id, head, 'head', 'ana', 'upload');
+    const again = await rezipped(base);
+    const mover = wf.startDraft(other.id, 'Main moves', 'ana');
+    await wf.addDraftVersion(mover.id, again, 'again', 'ana', 'upload');
+    const moverCr = await wf.openChangeRequest(mover.id, 'Main moves', '', ['vp'], 'ana');
+    wf.review(moverCr.id, 'approved', '', 'vp', wf.draft(mover.id).headVersionId);
+    await wf.merge(moverCr.id, {}, 'vp');
+    const realCr = await wf.openChangeRequest(real.id, pair.name, '', ['vp'], 'ana');
+    const preview = await ana.call('POST', `/change-requests/${realCr.id}/merge-preview`, {
+      json: { resolutions: {} },
+    });
+    expect(preview.status, JSON.stringify(preview.json)).toBe(200);
+    const merged = preview.json as Answer;
+    expect(merged.mainMoved).toBe(true);
+    const Stats = pair.kind === 'xlsx' ? XlsxMergeStats : DocxMergeStats;
+    sameCounts(
+      Stats,
+      merged.stats,
+      await engineStats(pair.kind, base, again, head),
+      'merge preview',
+    );
   });
 });

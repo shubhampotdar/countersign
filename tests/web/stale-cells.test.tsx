@@ -14,6 +14,7 @@ import { XlsxDiffView } from '../../src/web/components/xlsx-diff/XlsxDiffView';
 import { ToastProvider } from '../../src/web/toast';
 import { fakeApi } from './fake-api';
 import { drawnCell, layOutGrids } from './grid-layout';
+import { NO_WORKBOOK_COUNTS } from './fixtures/counts';
 
 layOutGrids({ viewPx: 400, rows: 15 });
 
@@ -50,24 +51,9 @@ describe('a stale cell in the grid', () => {
 });
 
 describe('a diff’s cells that were not recalculated', () => {
-  const COUNTS = {
-    input: 1,
-    formula: 0,
-    recalc: 0,
-    format: 0,
-    hardcoded: 0,
-    rowsInserted: 0,
-    rowsDeleted: 0,
-    colsInserted: 0,
-    colsDeleted: 0,
-    sheetsAdded: 0,
-    sheetsRemoved: 0,
-    sheetsRenamed: 0,
-    sheetsChanged: 0,
-  };
   const DIFF: WorkbookDiff = {
     sheets: [],
-    counts: COUNTS,
+    counts: { ...NO_WORKBOOK_COUNTS, input: 1, edits: 1, changes: 1 },
     summary: '',
     notRecalculated: ['Inputs!B2', "'Rent Roll'!C4"],
   };

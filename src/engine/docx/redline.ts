@@ -41,9 +41,9 @@ import {
 import {
   childElements,
   childNamed,
-  childrenNamed,
   contentBeyondText,
   firstRunProperties,
+  tablePartsNamed,
 } from './word-xml';
 import {
   escapeAttribute,
@@ -316,8 +316,8 @@ function cellContent(cell: Element): Element[] {
 type TableShape = Array<Array<Array<{ name: string; text: string }>>>;
 
 function tableShape(table: Element): TableShape {
-  return childrenNamed(table, 'w:tr').map((row) =>
-    childrenNamed(row, 'w:tc').map((cell) =>
+  return tablePartsNamed(table, 'w:tr').map((row) =>
+    tablePartsNamed(row, 'w:tc').map((cell) =>
       cellContent(cell).map((element) => ({ name: element.nodeName, text: visibleText(element) })),
     ),
   );
@@ -330,11 +330,11 @@ function tableShape(table: Element): TableShape {
  * wording of paragraphs; null when the shape changed.
  */
 function pairedParagraphs(before: TableShape, after: Element): Array<[string, Element]> | null {
-  const afterRows = childrenNamed(after, 'w:tr');
+  const afterRows = tablePartsNamed(after, 'w:tr');
   if (before.length !== afterRows.length) return null;
   const pairs: Array<[string, Element]> = [];
   for (const [r, beforeCells] of before.entries()) {
-    const afterCells = childrenNamed(afterRows[r], 'w:tc');
+    const afterCells = tablePartsNamed(afterRows[r], 'w:tc');
     if (beforeCells.length !== afterCells.length) return null;
     for (const [c, beforeContent] of beforeCells.entries()) {
       const afterContent = cellContent(afterCells[c]);

@@ -65,7 +65,7 @@ function openMerge(answer: () => Response, conflict: MergeConflict = ROWS): void
     checkingMergedFile: false,
     conflicts: [conflict],
     unresolved: 1,
-    stats: {},
+    stats: null,
     impact: null,
     writer: null,
     interactions: null,

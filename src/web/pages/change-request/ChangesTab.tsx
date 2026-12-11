@@ -21,6 +21,7 @@ import { parseA1 } from '../../components/sheet-grid/addresses';
 import { ErrorState, Loading } from '../../components/states';
 import type { Place } from '../../components/xlsx-diff/items';
 import { XlsxDiffView } from '../../components/xlsx-diff/XlsxDiffView';
+import { mayAskAgain } from './merge-box/conditions';
 
 /** The cell a link points at: ?sheet= with r and c, or an A1 address (which wins); null without a sheet. */
 export function focusFromParams(params: URLSearchParams): Required<Place> | null {
@@ -79,7 +80,7 @@ export function ChangesTab({
         <div>
           {diff.refusal.message} Comments on the request are on its Conversation tab.
           {/* work that stopped may finish if asked again; the others would be refused the same */}
-          {diff.refusal.kind === 'not_checked' ? (
+          {mayAskAgain(diff.refusal) ? (
             <>
               {' '}
               <button

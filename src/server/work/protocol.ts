@@ -14,9 +14,12 @@ export interface ErrorInfo {
   stack: string;
 }
 
-/** The engine refused the file, or the work on it: too large (413) or not readable (400). */
+/** The codes of the engine's refusals: too large (413) or not readable (400). */
+export const REFUSAL_CODES = ['too_large', 'invalid_request'] as const;
+
+/** The engine refused the file, or the work on it: a function of the file and the limits. */
 export interface RefusalInfo {
-  code: 'too_large' | 'invalid_request';
+  code: (typeof REFUSAL_CODES)[number];
   message: string;
   /** what failed underneath when the refusal stands in for an unexpected error */
   cause?: ErrorInfo;

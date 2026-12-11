@@ -30,12 +30,19 @@ import {
   onSignedOut,
   type Shown,
   showPerson,
+  takeUpAgain,
   toApiError,
   whoIsHereNow,
 } from '../api/client';
 import type * as ActingPerson from '../demo/acting-person';
 
 type DemoModule = typeof ActingPerson;
+
+/** A person's pages being shown: signed in, or the demo acting as someone. */
+type Showing =
+  | { status: 'signed-in'; instance: InstanceInfo; me: Me; sessionEnded: boolean }
+  /** the demo: no accounts, requests act as one of the sample people */
+  | { status: 'demo'; instance: InstanceInfo; actingAs: string };
 
 export type IdentityState =
   | { status: 'loading' }
@@ -51,14 +58,19 @@ export type IdentityState =
        */
       after?: { by: 'sign-out' } | { by: 'session-ended'; person: string };
     }
-  | { status: 'signed-in'; instance: InstanceInfo; me: Me; sessionEnded: boolean }
-  /** the demo: no accounts, requests act as one of the sample people */
-  | { status: 'demo'; instance: InstanceInfo; actingAs: string }
+  | Showing
   /**
    * someone else is signed in in this browser now (`now`, null for nobody or not yet known): this
-   * tab was `was`'s, and sends nothing more
+   * tab was `was`'s, and sends nothing more until `was` is signed in here again, when the page
+   * carries on as `back`
    */
-  | { status: 'another-person'; instance: InstanceInfo; was: Shown; now: Shown | null };
+  | {
+      status: 'another-person';
+      instance: InstanceInfo;
+      was: Shown;
+      now: Shown | null;
+      back: Showing;
+    };
 
 export interface Identity {
   state: IdentityState;
@@ -164,8 +176,8 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
     () =>
       onAnotherPerson(({ was }) => {
         setState((before) =>
-          'instance' in before
-            ? { status: 'another-person', instance: before.instance, was, now: null }
+          before.status === 'signed-in' || before.status === 'demo'
+            ? { status: 'another-person', instance: before.instance, was, now: null, back: before }
             : before,
         );
         void whoIsHereNow().then((now) => {
@@ -175,6 +187,31 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
       }),
     [],
   );
+
+  // a tab left behind, shown again: who is signed in now; the tab's own person again, and the page
+  // carries on as it was (with what was typed, which may be held in this page only)
+  const leftBehind = state.status === 'another-person';
+  useEffect(() => {
+    if (!leftBehind) return;
+    const check = (): void => {
+      if (document.visibilityState !== 'visible') return;
+      void whoIsHereNow().then((now) => {
+        if (!mounted.current) return;
+        setState((before) => {
+          if (before.status !== 'another-person') return before;
+          if (now?.id !== before.was.id) return { ...before, now };
+          takeUpAgain();
+          return before.back;
+        });
+      });
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    return () => {
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+    };
+  }, [leftBehind]);
 
   // coming back to the tab: one cheap read, whose answer says who is signed in now
   const showing = state.status === 'signed-in' || state.status === 'demo';

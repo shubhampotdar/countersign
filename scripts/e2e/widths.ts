@@ -11,8 +11,8 @@ import { ok, sleep } from './harness';
 export const SCREEN_WIDTHS = [768, 1440] as const;
 /** A4 is 210 mm; the pack prints with 14 mm margins each side: 182 mm at 96 px per inch. */
 export const A4_CONTENT_PX = Math.floor((182 / 25.4) * 96);
-/** pages with print styles of their own, which are printed as records */
-const PRINTED = [/^\/cr\/\d+\/evidence$/];
+/** Pages people print: a change request's comparison and its evidence pack. */
+const PRINTED = [/^\/cr\/\d+$/, /^\/cr\/\d+\/evidence$/];
 /** long enough for the layout to follow a change of width */
 const SETTLE_MS = 150;
 
@@ -74,7 +74,9 @@ const routeOf = (pathname: string): string => pathname.replace(/\d+/g, ':n');
  */
 export async function checkWidths(page: Page): Promise<void> {
   const pathname = new URL(page.url()).pathname;
-  const route = routeOf(pathname);
+  // a document's comparison is laid out apart from a workbook's: measured as a page of its own
+  const ofDocument = (await page.$('[data-testid="doc-page"]')) !== null;
+  const route = `${routeOf(pathname)}${ofDocument ? ' (document)' : ''}`;
   if (measured.has(route)) return;
   measured.add(route);
   const viewport = page.viewport();
@@ -105,6 +107,6 @@ export async function checkWidths(page: Page): Promise<void> {
 /** Said once at the end of the run: how many pages were measured, and that none was too wide. */
 export function widthsChecked(): void {
   ok(
-    `${pagesMeasured} pages measured at ${SCREEN_WIDTHS.join(' and ')} px (and the evidence pack in print on A4): nothing wider than the page`,
+    `${pagesMeasured} pages measured at ${SCREEN_WIDTHS.join(' and ')} px (and comparisons and evidence packs in print on A4): nothing wider than the page`,
   );
 }

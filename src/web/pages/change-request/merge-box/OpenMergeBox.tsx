@@ -16,6 +16,9 @@ import { useAction } from '../../../api/hooks';
 import { useRefusedHere } from '../../../components/useRefusedHere';
 import { InteractionNotice } from '../../../components/Interactions';
 import { useToast } from '../../../toast';
+import { readAbout, sameAs, useKeyedAttempt } from '../../../api/keyed-attempt';
+import { AttemptNotice } from '../../../components/AttemptNotice';
+import { KEPT } from '../../../kept';
 import {
   ChecksCondition,
   ExpectedChecksCondition,
@@ -98,29 +101,41 @@ export function OpenMergeBox({
     'merge-refused-here',
   );
   const closeRefused = useRefusedHere(cr.status, 'close-refused-here');
+  // a merge whose answer was lost keeps its key until the server says what became of it: found
+  // done (here, or on coming back after a reload), the page loads again and shows it merged
+  const attempt = useKeyedAttempt(KEPT.keyed('merge', cr.id), readAbout, () => {
+    toast('ok', `Merged into ${T.main}`);
+    reload();
+  });
   const merge = (): Promise<boolean> => {
     mergeRefused.clear();
+    const about = { main: data.main.id, head: data.head.id, resolutions: '{}' };
+    const key = attempt.begin(about, sameAs(about));
     return merging.run(
       async () => {
         const version = await call(mergeEndpoint, {
           params: { id: cr.id },
+          idempotencyKey: key,
           onStillWorking: merging.onStillWorking,
           // the versions on the page: refused if Main or the draft moved since
           body: { resolutions: {}, mainVersionId: data.main.id, draftVersionId: data.head.id },
           // a merge rebuilds a workbook, which can take a while on a large one
           timeLimitMs: LONG_TIME_LIMIT_MS,
         });
+        attempt.end();
         toast('ok', `Merged into ${T.main} as version ${version.number}`);
         reload();
       },
       (e) => {
+        if (attempt.failed(e)) return true;
         // Main moved and now conflicts: decide them on the merge page
         if (hasConflicts(e)) {
           navigate(`/cr/${cr.id}/merge`);
           return true;
         }
         // too large to merge at once: refused before any work, with what to do instead
-        if (errorCode(e) === 'too_large') {
+        // or ran out of time and not made: the words say to ask again, or what to try instead
+        if (errorCode(e) === 'too_large' || errorCode(e) === 'timed_out') {
           mergeRefused.say(e);
           return true;
         }
@@ -190,6 +205,12 @@ export function OpenMergeBox({
       )}
       {mergeRefused.banner}
       {closeRefused.banner}
+      <AttemptNotice
+        outcome={attempt.outcome}
+        onCheckAgain={attempt.checkAgain}
+        what="merge"
+        testId="merge-attempt"
+      />
       <div className="mb-row" style={{ background: 'var(--surface-2)' }}>
         {cannot ? null : conflicts && !refused ? (
           <Link className="btn merge" to={`/cr/${cr.id}/merge`} data-testid="resolve-conflicts">
@@ -199,7 +220,13 @@ export function OpenMergeBox({
           <button
             type="button"
             className="btn merge"
-            disabled={otherBlockers || busy || refused !== null || mergeRefused.holds}
+            disabled={
+              otherBlockers ||
+              busy ||
+              refused !== null ||
+              mergeRefused.holds ||
+              attempt.outcome.state === 'checking'
+            }
             aria-describedby={refused ? 'merge-refused' : undefined}
             onClick={() => void merge()}
             data-testid="merge-button"

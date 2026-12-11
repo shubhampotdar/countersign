@@ -26,6 +26,8 @@ import { Package, readPackage } from './archive';
 import { DEFAULT_LIMITS } from './limits';
 import { EXCEL_ERRORS } from './excel-errors';
 import { formulaProblem } from './formula-shape';
+import { storedPrefix } from '../xlsx/excel-functions';
+import { misstoredFunctions } from '../xlsx/stored-form';
 
 export interface PackageProblem {
   /** 'ref' for a #REF! left in a formula; 'package' for everything else */
@@ -379,6 +381,8 @@ interface BookFacts {
   dxfs: number;
   /** each table's lower-cased name and its columns' lower-cased names */
   tables: Map<string, Set<string>>;
+  /** the functions found stored without their prefix, said once each */
+  misstored: Set<string>;
 }
 
 /** Sheet-level checks that read the whole part: order, merges, links, rule formats. */
@@ -408,7 +412,27 @@ function sheetShapeProblems(xml: string, sheet: string, facts: BookFacts): strin
   return problems.map((message) => `${sheet}: ${message}`);
 }
 
-const STRUCTURED = /(?<![\w.])([A-Za-z_\\][\w.]*)\[(?:\[?#[\w ]+\]?,?\s*)*\[?([^\][#][^\]]*)\]?\]/g;
+/**
+ * A table's column named in a structured reference, after any special items
+ * (#Headers, #Data, #Totals, #All, #This Row), each read whole: Table1[#Headers]
+ * names no column (it was read as one named “s”).
+ */
+const STRUCTURED =
+  /(?<![\w.])([A-Za-z_\\][\w.]*)\[(?:\[?#[\w ]+(?=\])\]?,?\s*)*\[?([^\][#][^\]]*)\]?\]/g;
+
+/** The functions stored without their prefix, by formula text: a shared formula's cells repeat it. */
+const misstoredByText = new Map<string, string[]>();
+
+/** The functions a formula calls without the prefix Excel stores them with (stored-form.ts). */
+function misstored(formula: string): string[] {
+  let names = misstoredByText.get(formula);
+  if (names === undefined) {
+    if (misstoredByText.size > 10_000) misstoredByText.clear();
+    names = misstoredFunctions(formula);
+    misstoredByText.set(formula, names);
+  }
+  return names;
+}
 
 /** Every cell: its address, its row, the order, the indexes it uses, its value's type, its formula. */
 function cellValueProblems(xml: string, sheet: string, facts: BookFacts): PackageProblem[] {
@@ -463,6 +487,15 @@ function cellValueProblems(xml: string, sheet: string, facts: BookFacts): Packag
         });
       const malformed = formulaProblem(formulaText);
       if (malformed) problem(`${where}: its formula “${formulaText}” is not whole: ${malformed}`);
+      // every function as Excel stores it: one newer than Excel 2007 without its prefix is #NAME?;
+      // said once for each function, so a file that already held one excuses its copy moved
+      for (const name of misstored(formulaText)) {
+        const message = `a formula calls ${name} without the prefix Excel stores it with (${storedPrefix(name)}${name}), so Excel reads it as #NAME?`;
+        if (!facts.misstored.has(name)) {
+          facts.misstored.add(name);
+          problems.push({ kind: 'package', where: `the formulas calling ${name}`, message });
+        }
+      }
       const bare = formulaText.replace(/"[^"]*"/g, '');
       for (const match of bare.matchAll(STRUCTURED)) {
         const columns = facts.tables.get(match[1].toLowerCase());
@@ -720,6 +753,7 @@ export function validatePackage(
     xfs: listed(stylesXml, 'cellXfs', 'xf'),
     dxfs: listed(stylesXml, 'dxfs', 'dxf'),
     tables: new Map(),
+    misstored: new Set(),
   };
   // the sheet list: names and ids once each, each pointing at a sheet part of the right type
   const sheetTags = (book.match(/<(?:\w+:)?sheet\b[^>]*>/g) ?? []).map((tag) => attributesOf(tag));

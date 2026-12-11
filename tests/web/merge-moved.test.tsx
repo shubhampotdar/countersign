@@ -59,7 +59,7 @@ function previewOf(conflicts: MergeConflict[], on = SEEN): MergePreview {
     checkingMergedFile: false,
     conflicts,
     unresolved: conflicts.length,
-    stats: {},
+    stats: null,
     impact: null,
     writer: null,
     interactions: null,

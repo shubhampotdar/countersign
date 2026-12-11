@@ -4,9 +4,9 @@ import { Download, GitMerge, ShieldCheck, XCircle } from 'lucide-react';
 import type { ChangeRequestPageData, MergeRecord } from '../../../../shared/api/change-requests';
 import type { MergeWriter } from '../../../../shared/api/records';
 import { T } from '../../../../shared/glossary';
-import { downloadUrl } from '../../../api/call';
 import { SelfCheckProblems } from '../../../components/self-check-problems';
 import { Person, Time } from '../../../components/ui';
+import { VersionDownload } from '../../../components/DownloadButton';
 import { plural } from '../../../format';
 
 export function MergedBox({ data }: { data: ChangeRequestPageData }): ReactElement {
@@ -28,9 +28,9 @@ export function MergedBox({ data }: { data: ChangeRequestPageData }): ReactEleme
           ) : null}
         </div>
         {mergedVersion ? (
-          <a className="btn sm" href={downloadUrl(mergedVersion.id)}>
+          <VersionDownload versionId={mergedVersion.id} className="btn sm">
             <Download size={13} /> Download merged file
-          </a>
+          </VersionDownload>
         ) : null}
       </div>
       {mergeRecord?.selfCheck ? (

@@ -2,7 +2,11 @@
   "access": {
     "role": "editor",
     "actions": ["read", "comment", "review", "merge"],
-    "refusals": {}
+    "refusals": {
+      "contribute": "You are an editor in this workspace; only its owners can change someone else’s draft or change request.",
+      "manage": "You are an editor in this workspace; only owners can do this.",
+      "administer": "You are an editor in this workspace; only owners can change the settings and members of this workspace."
+    }
   },
   "impact": null,
   "draft": {
@@ -36,8 +40,8 @@
     "createdAt": "2026-11-12T17:05:00.000Z",
     "onlyOwnersMerge": false,
     "requiredChecks": [],
-    "requiredCheckReporters": {},
-    "settingsRevision": 1
+    "settingsRevision": 2,
+    "requiredCheckReporters": {}
   },
   "versions": [
     {
@@ -127,6 +131,7 @@
     "wordsAdded": 8,
     "wordsRemoved": 7,
     "items": 0,
+    "alsoDifferent": 0,
     "changes": 3
   },
   "changesRefusal": null,

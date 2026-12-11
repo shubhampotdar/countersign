@@ -1,8 +1,8 @@
 /**
- * A tab acts only as the person it shows. Every changing request says who that is (the server
- * refuses it if someone else is signed in now), and every answer is checked against it: an
- * answer for someone else means another tab signed out and in, so this tab sends nothing more.
- * Every write of the contract is in the table, so a new one cannot be sent without the header.
+ * A tab acts only as the person it shows. Every request says who that is, reads and downloads
+ * included (the server refuses it if someone else is signed in now), and every answer is checked
+ * against it: an answer for someone else means another tab signed out and in, so this tab sends
+ * nothing more. Every endpoint of the contract is in the table, so none can be sent without it.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACTING_AS_HEADER, USER_HEADER } from '../../src/shared/api/common';
@@ -61,22 +61,20 @@ it('finds the writes of the contract', () => {
   expect(WRITES.length).toBeGreaterThan(30);
 });
 
-describe.each(WRITES)('$name ($method $path)', ({ method, path }) => {
+describe.each(ENDPOINTS)('$name ($method $path)', ({ method, path }) => {
   it('says which person the tab acts as', async () => {
     newTab();
     showPerson(PRIYA);
     const sent = serve(PRIYA.id);
-    await request(path, { method, body: {} });
+    await request(path, method === 'GET' ? {} : { method, body: {} });
     expect(sent[0][ACTING_AS_HEADER.toLowerCase()]).toBe(PRIYA.id);
   });
 });
 
-it('sends no person with a read, or before the tab shows anyone', async () => {
+it('sends no person before the tab shows anyone', async () => {
   newTab();
-  showPerson(PRIYA);
   const sent = serve(PRIYA.id);
   await request(READS[0].path);
-  newTab();
   await request(WRITES[0].path, { method: WRITES[0].method, body: {} });
   expect(sent.map((h) => h[ACTING_AS_HEADER.toLowerCase()])).toEqual([undefined, undefined]);
 });

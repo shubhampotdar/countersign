@@ -141,6 +141,27 @@ describe('a returned copy read, then the page loaded again', () => {
     expect(screen.getByTestId('place-lapsed').textContent).toContain('no longer holds');
   });
 
+  it.each(['full', 'throwing'] as const)(
+    'with storage %s, the note is said to be on this page only, as a reload would show',
+    async (mode) => {
+      freshTab(mode);
+      const first = openFile({
+        [`/files/${FILE}/place/draft`]: failing(409, 'This copy is no longer held.', {
+          code: 'conflict',
+          reason: 'copy_expired',
+        }),
+      });
+      await readCopyAndType();
+      fireEvent.click(screen.getByTestId('place-open'));
+      await until(() => screen.queryByTestId('place-lapsed') !== null);
+      const said = screen.getByTestId('place-lapsed').textContent ?? '';
+      expect(said).toContain(NOTE);
+      expect(said).not.toContain('Your note is kept');
+      expect(said).toContain('reloading the page would lose it');
+      first.unmount();
+    },
+  );
+
   it('is nobody else’s: another person on the same browser sees no copy and no note', async () => {
     const first = openFile();
     await readCopyAndType();

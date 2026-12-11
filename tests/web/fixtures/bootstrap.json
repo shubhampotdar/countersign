@@ -55,9 +55,9 @@
       "createdAt": "2026-11-12T17:05:00.000Z",
       "onlyOwnersMerge": false,
       "requiredChecks": [],
+      "settingsRevision": 2,
       "role": "editor",
       "requiredCheckReporters": {},
-      "settingsRevision": 1,
       "files": 2,
       "openRequests": 4
     },
@@ -73,9 +73,9 @@
       "createdAt": "2026-10-26T16:00:00.000Z",
       "onlyOwnersMerge": false,
       "requiredChecks": [],
+      "settingsRevision": 2,
       "role": "editor",
       "requiredCheckReporters": {},
-      "settingsRevision": 1,
       "files": 2,
       "openRequests": 9
     },
@@ -91,9 +91,9 @@
       "createdAt": "2026-09-18T17:00:00.000Z",
       "onlyOwnersMerge": false,
       "requiredChecks": [],
+      "settingsRevision": 1,
       "role": "editor",
       "requiredCheckReporters": {},
-      "settingsRevision": 1,
       "files": 1,
       "openRequests": 3
     }

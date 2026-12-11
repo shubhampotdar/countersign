@@ -30,7 +30,9 @@ import { parseRange } from './a1';
 import { spanRanges } from './spans';
 import { mergeAxis } from './merge-axis';
 import { mergeCells, type ChangedCells } from './merge-cells';
+import { runReads } from './formula';
 import {
+  axisMapFromOrigins,
   sequentialOrigins,
   type MergePlan,
   type Origin,
@@ -38,12 +40,13 @@ import {
   type Side,
   type SourceSide,
 } from './plan';
-import { calibrationFor, changedFromMain } from './changed';
+import { calibrationsFor, changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
 import { tableNaming } from './renames';
 import { notRecalculatedNotice, recalcModel } from './recalc';
 import {
   cellKey,
+  cellsOnLine,
   isEmptyCell,
   type Pos,
   type SheetModel,
@@ -392,6 +395,62 @@ function spansOf(
 }
 
 /** The first and last merged line (1-based) whose `side` origin is within from..to. */
+/**
+ * The lines added past the end with, on each, where it has content on the
+ * other axis in the result: a range carried through the run reaches the last
+ * record in its own span, not a cell typed elsewhere (should 3).
+ */
+function withAcross(
+  origins: Origin[],
+  crossOrigins: readonly Origin[],
+  axis: 'row' | 'col',
+  sheets: Record<Side, SheetModel>,
+): Origin[] {
+  if (!origins.some((origin) => origin.appended)) return origins;
+  const cross = {
+    main: new Map<number, number>(),
+    branch: new Map<number, number>(),
+  };
+  crossOrigins.forEach((origin, i) => {
+    if (origin.main !== undefined) cross.main.set(origin.main, i + 1);
+    if (origin.branch !== undefined) cross.branch.set(origin.branch, i + 1);
+  });
+  return origins.map((origin) => {
+    if (!origin.appended) return origin;
+    const across: Partial<Record<Side, number[]>> = {};
+    for (const side of ['main', 'branch'] as const) {
+      const line = origin[side];
+      if (line === undefined) continue;
+      const at = new Set<number>();
+      for (const cell of cellsOnLine(sheets[side], axis, line)) {
+        const position = cross[side].get(axis === 'row' ? cell.c : cell.r);
+        if (position !== undefined && !isEmptyCell(cell)) at.add(position);
+      }
+      if (at.size) across[side] = [...at].toSorted((x, y) => x - y);
+    }
+    return { ...origin, across };
+  });
+}
+
+/**
+ * Lines from..to of `side` in the merged workbook, as the formulas and the
+ * table parts move (axisMapFromOrigins): a table a side stretched over its
+ * added rows reaches the run's last (should 3).
+ */
+function spanThrough(
+  origins: readonly Origin[],
+  side: SourceSide,
+  from: number,
+  to: number,
+  across: readonly [number, number],
+): { first: number; last: number } | undefined {
+  const length = origins.reduce((most, origin) => Math.max(most, origin[side] ?? 0), 0);
+  const map = axisMapFromOrigins([...origins], side, Math.max(length, to));
+  const first = map.rangeStart(from, to);
+  const last = map.rangeEnd(from, to, across);
+  return first === null || last === null ? sideSpan(origins, side, from, to) : { first, last };
+}
+
 function sideSpan(
   origins: readonly Origin[],
   side: SourceSide,
@@ -420,8 +479,16 @@ function tableThrough(
   const sheet = plan.sheets.find(
     (planned) => named(planned)?.toLowerCase() === table.sheet.toLowerCase(),
   );
-  const rows = sheet && sideSpan(sheet.rows, side, table.r1, table.r2);
-  const cols = sheet && sideSpan(sheet.cols, side, table.c1, table.c2);
+  const plainCols = sheet && sideSpan(sheet.cols, side, table.c1, table.c2);
+  const plainRows = sheet && sideSpan(sheet.rows, side, table.r1, table.r2);
+  const rows =
+    sheet &&
+    plainCols &&
+    spanThrough(sheet.rows, side, table.r1, table.r2, [plainCols.first, plainCols.last]);
+  const cols =
+    sheet &&
+    plainRows &&
+    spanThrough(sheet.cols, side, table.c1, table.c2, [plainRows.first, plainRows.last]);
   if (!sheet || !rows || !cols) return undefined;
   return {
     ...table,
@@ -583,8 +650,8 @@ export function mergeWorkbooks(
       baseName: baseSheet.name,
       mainName: mainSheet.name,
       branchName: branchSheet.name,
-      rows: rows.origins,
-      cols: cols.origins,
+      rows: withAcross(rows.origins, cols.origins, 'row', { main: mainSheet, branch: branchSheet }),
+      cols: withAcross(cols.origins, rows.origins, 'col', { main: mainSheet, branch: branchSheet }),
       styleFrom: {},
     });
   }
@@ -602,6 +669,7 @@ export function mergeWorkbooks(
     changedBy,
     { main: mainContext.transforms, branch: branchContext.transforms },
     naming,
+    axisNotices,
   );
   // the merged file is Main's with the draft's changes: its date system, precision and tables
   let model: Workbook = {
@@ -612,16 +680,22 @@ export function mergeWorkbooks(
   };
   const plan: MergePlan = { sheets: planSheets };
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
+  const carriedBefore = runReads.carried;
   mergeItems({ base, main, branch }, plan, model, log);
   if (log.conflicts.length) plan.conflicted = true;
   model.tables = tablesThrough(naming.tables, plan) ?? [];
+  // a name, a table, a validation or a format range a side stretched over its added rows (should 3)
+  if (runReads.carried > carriedBefore)
+    axisNotices.push(
+      'A defined name, a table, or a validation or conditional-format range reaching a record added past the end of the data now reaches the last record both sides added.',
+    );
   let notice: string | undefined;
   let stale: Pos[] | undefined;
   // only what the merge changed in Main's file is recalculated: Excel's values stand for the rest
   if (opts.recalc !== false)
     ({ model, notice, stale } = recalcModel(model, {
       changed: changedFromMain(model, plan, main),
-      calibration: calibrationFor(plan, main),
+      calibration: calibrationsFor(plan, { base, main, branch }),
     }));
   const staleNotice = stale ? notRecalculatedNotice(stale) : undefined;
   const notices = [

@@ -104,9 +104,18 @@ function mapRange(range: string, transform: SheetTransform): string | null {
     return range;
   }
   const r1 = transform.rows.rangeStart(bounds.r1, bounds.r2);
-  const r2 = transform.rows.rangeEnd(bounds.r1, bounds.r2);
   const c1 = transform.cols.rangeStart(bounds.c1, bounds.c2);
-  const c2 = transform.cols.rangeEnd(bounds.c1, bounds.c2);
+  // each axis carried through added lines within the other's span (formula.ts AxisMap.rangeEnd)
+  const plainR2 = transform.rows.rangeEnd(bounds.r1, bounds.r2);
+  const plainC2 = transform.cols.rangeEnd(bounds.c1, bounds.c2);
+  const r2 =
+    c1 === null || plainC2 === null
+      ? plainR2
+      : transform.rows.rangeEnd(bounds.r1, bounds.r2, [c1, plainC2]);
+  const c2 =
+    r1 === null || plainR2 === null
+      ? plainC2
+      : transform.cols.rangeEnd(bounds.c1, bounds.c2, [r1, plainR2]);
   if (r1 === null || r2 === null || c1 === null || c2 === null) return null;
   const start = toA1(r1, c1);
   const end = toA1(r2, c2);

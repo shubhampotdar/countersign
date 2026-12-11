@@ -10,7 +10,8 @@ import type { FileKind } from '../../../engine/browser';
 import { T } from '../../../shared/glossary';
 import { sampleEdit } from '../../../shared/api/demo';
 import { uploadDraftVersion } from '../../../shared/api/drafts';
-import { call, downloadUrl, hrefOf } from '../../api/call';
+import { call, download } from '../../api/call';
+import { DownloadButton, VersionDownload } from '../../components/DownloadButton';
 import { conflictReason, errorCode, type ApiError } from '../../api/client';
 import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useAction } from '../../api/hooks';
@@ -23,6 +24,9 @@ import { useToast } from '../../toast';
 import { useSession } from '../../session';
 import { KnownPeople } from '../../people';
 import { useNewerVersion } from './useNewerVersion';
+import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
+import { AttemptNotice } from '../../components/AttemptNotice';
+import { KEPT } from '../../kept';
 import { takeLostFocus } from '../../components/focus-landing';
 
 /** Every refusal of an upload as out of date drops the chosen file and loads the draft again. */
@@ -84,8 +88,24 @@ export function UploadCard({
     expected.end();
     if (chosen) expected.begin();
   };
-  const submit = (chosen: File): Promise<boolean> =>
-    run(async () => {
+  // an upload whose answer was lost keeps its key until the server says what became of it: found
+  // done (here, or on coming back after a reload), the draft loads again with the new version
+  const attempt = useKeyedAttempt(KEPT.keyed('upload', draftId), readAbout, () => {
+    toast('ok', 'New version added to the draft');
+    setFile(null);
+    expected.end();
+    setMessage('');
+    onDone();
+  });
+  const submit = (chosen: File): Promise<boolean> => {
+    const about = {
+      on: expected.id,
+      name: chosen.name,
+      size: chosen.size,
+      modified: chosen.lastModified,
+    };
+    const key = attempt.begin(about, sameAs(about));
+    return run(async () => {
       const form = new FormData();
       form.append('file', chosen);
       form.append('message', message);
@@ -95,7 +115,9 @@ export function UploadCard({
         params: { id: draftId },
         form,
         onStillWorking,
+        idempotencyKey: key,
       });
+      attempt.end();
       setNotices({ versionId: version.id, said: version.notices });
       toast('ok', 'New version added to the draft');
       setFile(null);
@@ -103,11 +125,14 @@ export function UploadCard({
       setMessage('');
       onDone();
     }, refused);
+  };
   // refused as out of date (a newer version, or the draft closed): the chosen file was edited from
   // a version that is no longer the newest, so it goes; the page loads again to show why
   const refused = (error: ApiError): boolean => {
+    if (attempt.failed(error)) return true;
     // too large: said in the card, and the same file is not offered to send again
-    if (errorCode(error) === 'too_large') {
+    // ran out of time and not made: said the same way, the file kept to send again
+    if (errorCode(error) === 'too_large' || errorCode(error) === 'timed_out') {
       setRefusedWith(error.message);
       return true;
     }
@@ -130,6 +155,12 @@ export function UploadCard({
       <div className="card-b col" style={{ gap: 12 }}>
         {/* once the page has this version as its newest, the page says them */}
         <Notices notices={notices && notices.versionId !== headVersionId ? notices.said : []} />
+        <AttemptNotice
+          outcome={attempt.outcome}
+          onCheckAgain={attempt.checkAgain}
+          what="upload"
+          testId="upload-attempt"
+        />
         {refusedWith !== null ? (
           <div
             className="banner warn small"
@@ -168,9 +199,9 @@ export function UploadCard({
                 {arrived.newer.number} and upload that.
               </span>
             )}
-            <a className="btn sm" href={downloadUrl(arrived.newer.id)}>
+            <VersionDownload versionId={arrived.newer.id} className="btn sm">
               <Download size={13} aria-hidden /> Download version {arrived.newer.number}
-            </a>
+            </VersionDownload>
           </div>
         ) : null}
         <div className="small muted">
@@ -207,14 +238,13 @@ export function UploadCard({
         <div className="row">
           {/* the demo's server alone makes sample copies; elsewhere the address answers 404 */}
           {instance?.demo ? (
-            <a
-              className="small row"
-              style={{ gap: 5 }}
-              href={hrefOf(sampleEdit, { params: { id: draftId } })}
+            <DownloadButton
+              className="link-btn small row"
               title="Demo helper: a copy of the latest version with a few realistic edits, as if edited in Office"
+              get={() => download(sampleEdit, { params: { id: draftId } }, 'sample-edit')}
             >
               <Wand2 size={13} /> Demo: download a sample edited copy
-            </a>
+            </DownloadButton>
           ) : null}
           <span className="grow" />
           <button

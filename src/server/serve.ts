@@ -71,6 +71,8 @@ export function dataFolderOrFail(config: Pick<Config, 'dataDir'>, lead = CANNOT_
 
 /** SQLite's result codes that mean the database file itself is the problem. */
 const SQLITE_BUSY = 5;
+const SQLITE_READONLY = 8;
+const SQLITE_FULL = 13;
 const SQLITE_CANTOPEN = 14;
 const SQLITE_NOTADB = 26;
 
@@ -82,7 +84,9 @@ export function databaseProblem(
 ): unknown {
   if (e instanceof DatabaseVersionError) return new StartupError(e.message, { cause: e });
   const sqlite = e instanceof MigrationError ? e.cause : e;
-  const errcode = (sqlite as { errcode?: unknown } | null)?.errcode;
+  const extended = (sqlite as { errcode?: unknown } | null)?.errcode;
+  // the primary result code: an extended one carries it in its low byte
+  const errcode = typeof extended === 'number' ? extended & 0xff : undefined;
   const where = `the database (${config.databaseFile})`;
   if (errcode === SQLITE_BUSY)
     return new StartupError(
@@ -92,6 +96,16 @@ export function databaseProblem(
   if (errcode === SQLITE_NOTADB)
     return new StartupError(
       `${lead} ${where} is not a database. Check that COUNTERSIGN_DATA names the data folder.`,
+      { cause: e },
+    );
+  if (errcode === SQLITE_READONLY)
+    return new StartupError(
+      `${lead} ${where} is read-only. The server must be able to write to it: check the permissions of COUNTERSIGN_DATA and the files in it.`,
+      { cause: e },
+    );
+  if (errcode === SQLITE_FULL)
+    return new StartupError(
+      `${lead} ${where} cannot be written: the disk is full. Free some space, then start again.`,
       { cause: e },
     );
   if (errcode === SQLITE_CANTOPEN)
@@ -215,12 +229,20 @@ export interface OneServerTiming {
 /** A server says it holds its data folder every 5 seconds; 15 without a word, and it died. */
 export const ONE_SERVER: OneServerTiming = { beatMs: 5_000, staleMs: 15_000 };
 
+/** The same holder, which has not beaten since: its start and its count of heartbeats. */
+const sameHolder = (a: LockHolder, b: LockHolder): boolean =>
+  a.start === b.start && a.beats === b.beats;
+
 /**
  * Hold the data folder for this start, or a StartupError if a live server
  * holds it: two servers on one folder would each let go of the other's work in
- * flight (idempotency-keys.ts). A holder whose heartbeat does not move for
- * `staleMs` of this machine's time died, and this start takes its place. Only
- * a server holds the folder: commands and backups open the database beside it.
+ * flight (idempotency-keys.ts). A server that stopped cleanly removed its row,
+ * so a restart is instant. A row left behind (a crash, a restored backup) is
+ * watched for `staleMs`, timed by this process alone: if its heartbeat count
+ * does not move, its server died and this start takes its place. The time the
+ * row holds is never compared with this machine's clock, which may differ from
+ * the holder's or jump. Only a server holds the folder: commands and backups
+ * open the database beside it.
  */
 async function holdTheFolder(
   db: Db,
@@ -236,19 +258,24 @@ async function holdTheFolder(
   };
   const seen = db.serverLock.holder();
   if (seen) {
-    // seen long ago by its own clock: no need to watch it for the whole window
-    const quiet = Math.max(0, Date.now() - seen.seenAt);
-    const until = Date.now() + Math.max(0, timing.staleMs - quiet);
-    while (Date.now() < until) {
+    log.info('Waiting to see whether the server that last held this data folder is still running', {
+      seconds: timing.staleMs / 1000,
+      host: seen.host,
+      pid: seen.pid,
+    });
+    // a monotonic clock: a clock set or jumping meanwhile neither shortens nor stretches the watch
+    const until = performance.now() + timing.staleMs;
+    while (performance.now() < until) {
       await sleep(Math.max(10, Math.floor(timing.beatMs / 4)));
       const now = db.serverLock.holder();
+      // it stopped cleanly meanwhile
       if (!now) break;
-      if (now.start !== seen.start || now.seenAt !== seen.seenAt) refuse(now);
+      if (!sameHolder(now, seen)) refuse(now);
     }
   }
   db.immediate(() => {
     const now = db.serverLock.holder();
-    if (now && !(seen && now.start === seen.start && now.seenAt === seen.seenAt)) refuse(now);
+    if (now && !(seen && sameHolder(now, seen))) refuse(now);
     db.serverLock.take(me, Date.now());
   });
   if (seen && seen.start !== me.start && db.serverLock.holder()?.start === me.start)
@@ -282,7 +309,8 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
     folder = await holdTheFolder(services.db, config, log, timing);
   } catch (e) {
     await services.close();
-    throw e;
+    // the lock is the first write a start makes: a read-only file or a full disk shows here
+    throw e instanceof StartupError ? e : databaseProblem(e, config);
   }
   // set once the server runs: another start took the folder while this one could not beat
   let lost: (() => void) | undefined;
@@ -346,7 +374,7 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
      * finish, close what is left, then stop the engine's workers and close the
      * database (D24). Idle keep-alive connections close at once.
      */
-    function shutDown(signal: string): void {
+    function shutDown(signal: string, code = 0): void {
       process.off('SIGTERM', onTerm);
       process.off('SIGINT', onInt);
       options.signal?.removeEventListener('abort', onAbort);
@@ -355,7 +383,7 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
       stopSweeping();
       stopCollecting();
       void stopServing(server, services, config.shutdownMs, log, stopBackground).then(() =>
-        resolve(0),
+        resolve(code),
       );
     }
     lost = () => {
@@ -364,7 +392,8 @@ export async function serve(options: ServeOptions = {}): Promise<number> {
         'Another server took this data folder while this one could not say it still held it; stopping',
         { setting: 'COUNTERSIGN_DATA' },
       );
-      shutDown('data folder taken');
+      // not a clean stop: whatever runs it (systemd, a container) should see that it failed
+      shutDown('data folder taken', 1);
     };
     process.once('SIGTERM', onTerm);
     process.once('SIGINT', onInt);

@@ -6,6 +6,7 @@
  * behind by a contract change fails there instead of passing untyped.
  */
 import { writeFileSync } from 'node:fs';
+import { ACTING_AS_HEADER } from '../../../src/shared/api/common';
 import { FIXTURES } from './list';
 
 const base = process.argv[2];
@@ -20,7 +21,10 @@ const cookie = signIn.headers.get('set-cookie')?.split(';')[0];
 if (!signIn.ok || !cookie) throw new Error(`demo sign-in failed: ${signIn.status}`);
 
 for (const fixture of FIXTURES) {
-  const res = await fetch(`${base}/api${fixture.path}`, { headers: { cookie } });
+  const res = await fetch(`${base}/api${fixture.path}`, {
+    // the pages a tab reads name the person it acts as, as the app does (some refuse without it)
+    headers: { cookie, [ACTING_AS_HEADER]: 'priya' },
+  });
   if (!res.ok) throw new Error(`${fixture.path}: ${res.status}`);
   const file = new URL(fixture.file, import.meta.url);
   writeFileSync(file, `${JSON.stringify(await res.json(), null, 2)}\n`);

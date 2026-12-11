@@ -23,7 +23,7 @@ import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { must } from '../helpers';
 import { writtenOrRefused } from './builders/valid';
-import { recalculated, shiftedSheet, withValuesOf } from './builders/simple-shift';
+import { recalculated, shiftedSheet, withValuesOf, type TableRows } from './builders/simple-shift';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
 const FILES = readdirSync(DIR).filter((name) => name.endsWith('.xlsx'));
@@ -45,8 +45,34 @@ const SKIPPED: Record<string, { count: number; reason: RegExp }> = {
 /** Cells whose value the edits change by recalculation, taken as written, per file (all edits). */
 const RECALCULATED: Record<string, number> = {
   'FormulaEvalTestData_Copy.xlsx': 348,
+  // Formulas!A1:A3 read a column of the table, which the four edits inside its data resize
+  'StructuredReferences.xlsx': 12,
   'xlookup.xlsx': 10,
 };
+
+/**
+ * The file's tables, read from their parts through each sheet's relationships
+ * (not by the engine's reader): name, sheet and the rows of their `ref`.
+ */
+async function tablesOf(buffer: Buffer): Promise<TableRows[]> {
+  const pkg = must(await openPackage(buffer, DEFAULT_LIMITS), 'a package');
+  const out: TableRows[] = [];
+  for (const [sheet, path] of pkg.sheetPaths) {
+    const slash = path.lastIndexOf('/');
+    const rels = pkg.zip.file(`${path.slice(0, slash)}/_rels/${path.slice(slash + 1)}.rels`);
+    if (!rels) continue;
+    for (const [, target] of (await rels.async('string')).matchAll(
+      /Target="([^"]*tables\/[^"]+)"/g,
+    )) {
+      const part = pkg.zip.file(new URL(target, `file:///${path}`).pathname.slice(1));
+      const xml = part ? await part.async('string') : '';
+      const name = /\bdisplayName="([^"]+)"/.exec(xml)?.[1];
+      const ref = /\bref="[A-Z]+(\d+):[A-Z]+(\d+)"/.exec(xml);
+      if (name && ref) out.push({ name, sheet, r1: Number(ref[1]), r2: Number(ref[2]) });
+    }
+  }
+  return out;
+}
 
 /** Each sheet's worksheet part, by sheet name. */
 async function sheetParts(buffer: Buffer): Promise<Map<string, string>> {
@@ -62,6 +88,7 @@ describe.each(FILES)('%s', (name) => {
   it('writes every worksheet part as the simple shift of the original, at the first, middle and last rows', async () => {
     const model = await parseXlsx(buf);
     const before = await sheetParts(buf);
+    const tables = await tablesOf(buf);
     let skipped = 0;
     let taken = 0;
     for (const sheet of model.sheets) {
@@ -91,7 +118,7 @@ describe.each(FILES)('%s', (name) => {
           const after = await sheetParts(out.buffer);
           for (const [sheetName, xml] of before) {
             const written = must(after.get(sheetName), sheetName);
-            const names = recalculated(xml, sheetName, edit);
+            const names = recalculated(xml, sheetName, edit, tables);
             taken += names.size;
             const expected = withValuesOf(
               shiftedSheet(xml, sheetName, edit),

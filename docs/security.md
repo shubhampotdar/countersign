@@ -64,9 +64,15 @@ It does not defend against:
 - A reset link and an invitation link each work once, even when used twice at the same moment.
 - A browser tab cannot act as someone who signed out in another tab. Every answer names who it was
   for (`Countersign-User`), the web app sends who it shows with every change
-  (`Countersign-Acting-As`), and a mismatch is refused before anything else is checked or written
-  (409 `signed_in_as_another`, [API](api.md#who-a-tab-acts-as)). A test sends a mismatch to every
-  route, in a real instance and in the demo.
+  (`Countersign-Acting-As`), and a mismatch is refused before anything else is checked or written, the session's last use
+  included (409 `signed_in_as_another`, [API](api.md#who-a-tab-acts-as)). A test sends a mismatch
+  to every route, in a real instance and in the demo, and to every answer under /api that no route
+  makes.
+- A download or an evidence pack is made for the person who asks, so a browser must say who its
+  tab shows to get one (428 `acting_as_required` without it): a plain link from an old tab cannot
+  make a copy stamped with the name of whoever is signed in now. The routes it covers are found by
+  a test from what each GET answers (a file, a download, the caller named, a row about the caller
+  written), so a new download route is held to it on the day it is added.
 
 ## Sessions
 

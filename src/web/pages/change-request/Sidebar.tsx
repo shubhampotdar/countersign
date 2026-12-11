@@ -11,8 +11,8 @@ import {
 } from 'lucide-react';
 import type { ChangeRequestPageData, ReviewerState } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
-import { downloadUrl } from '../../api/call';
 import { Person } from '../../components/ui';
+import { VersionDownload } from '../../components/DownloadButton';
 import { approvalCount, plural } from '../../format';
 
 const REVIEWER_STATE: Record<ReviewerState['state'], { icon: ReactElement; label: string }> = {
@@ -114,16 +114,16 @@ export function Sidebar({ data }: { data: ChangeRequestPageData }): ReactElement
       <div className="sidebar-section">
         <h4>Downloads</h4>
         <div className="col small" style={{ gap: 6 }}>
-          <a href={downloadUrl(data.base.id)}>
+          <VersionDownload versionId={data.base.id} className="link-btn">
             <Download size={12} /> Starting point ({T.main} v{data.base.number})
-          </a>
-          <a href={downloadUrl(data.head.id)}>
+          </VersionDownload>
+          <VersionDownload versionId={data.head.id} className="link-btn">
             <Download size={12} /> Latest draft version
-          </a>
+          </VersionDownload>
           {data.mergedVersion ? (
-            <a href={downloadUrl(data.mergedVersion.id)}>
+            <VersionDownload versionId={data.mergedVersion.id} className="link-btn">
               <Download size={12} /> Merged result ({T.main} v{data.mergedVersion.number})
-            </a>
+            </VersionDownload>
           ) : null}
         </div>
       </div>

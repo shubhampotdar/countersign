@@ -46,9 +46,14 @@ interface SheetEdits {
 /** What a save of the workbook sent, as kept with its attempt; null if it does not read as one. */
 function sheetSent(sent: unknown): SheetEditsNow | null {
   if (typeof sent !== 'object' || sent === null) return null;
-  const { typed, rowEdits, message } = sent as Partial<SheetEditsNow>;
+  const { typed, rowEdits, message, before } = sent as Partial<SheetEditsNow>;
   if (typeof typed !== 'object' || typed === null || !Array.isArray(rowEdits)) return null;
-  return { typed, rowEdits, message: typeof message === 'string' ? message : '' };
+  return {
+    typed,
+    rowEdits,
+    message: typeof message === 'string' ? message : '',
+    before: typeof before === 'object' && before !== null ? before : undefined,
+  };
 }
 
 export function SheetEditor({
@@ -142,6 +147,14 @@ export function SheetEditor({
         edits: { typed: left.typed, rowEdits: [...left.rowEdits] },
         message: left.message,
       });
+      // already open on the version it made (reloaded meanwhile): what is left is put here, as the
+      // editor does not open again
+      if (on === version.id) {
+        setTyped(left.typed);
+        setRowEdits([...left.rowEdits]);
+        setSheets(replayRows(copySheets(model), left.rowEdits));
+        setMessage(left.message);
+      }
       if (made) onSavedWithMore(made);
       return;
     }
@@ -197,10 +210,14 @@ export function SheetEditor({
       { kind: delta === 1 ? 'insertRow' : 'deleteRow', sheet: sheet.name, row: at },
     ]);
   };
+  // a save whose outcome is not known owns what it sent: Discard takes back only what was typed
+  // since, and says so; once the outcome is known, Discard takes back everything not saved
+  const pendingSent = sheetSent(attempt.sending);
   const discard = (): void => {
-    setTyped({});
-    setRowEdits([]);
-    setSheets(copySheets(model));
+    const keep = pendingSent ?? { typed: {}, rowEdits: [] };
+    setTyped(keep.typed);
+    setRowEdits([...keep.rowEdits]);
+    setSheets(replayRows(copySheets(model), keep.rowEdits));
   };
   // the server would not read what was typed into one cell: that cell is selected, with what was
   // typed in the formula bar to correct, and every other edit kept
@@ -221,7 +238,16 @@ export function SheetEditor({
     return true;
   };
   const save = (): Promise<boolean> => {
-    const sending: SheetEditsNow = { typed, rowEdits, message };
+    const before = Object.fromEntries(
+      Object.entries(typed).map(([name, cells]) => {
+        const shown = sheets.find((s) => s.name === name);
+        return [
+          name,
+          Object.fromEntries(Object.keys(cells).map((k) => [k, rawInput(shown?.cells[k])])),
+        ];
+      }),
+    );
+    const sending: SheetEditsNow = { typed, rowEdits, message, before };
     const key = attempt.begin(head.headVersionId, sending);
     return run(
       async () => {
@@ -260,7 +286,7 @@ export function SheetEditor({
         messageTestId="edit-message"
       >
         <button type="button" className="btn" disabled={!editCount} onClick={discard}>
-          <Undo2 size={15} /> Discard
+          <Undo2 size={15} /> {pendingSent ? 'Discard changes since saving' : 'Discard'}
         </button>
         <button
           type="button"

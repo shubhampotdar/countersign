@@ -23,11 +23,11 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import type { AxisEntry } from '../../../engine/browser';
 import { colLetters, type Selection } from './addresses';
 import {
-  COLUMN_TITLE,
   ROW_HEADER_PX,
   ROW_HEADER_WITH_TAG_PX,
-  ROW_TITLE,
   axisKey,
+  axisTag,
+  axisTitle,
   axisNumber,
   cellAt,
   columnClass,
@@ -254,13 +254,14 @@ export function Grid({
                 scope="col"
                 aria-colindex={ci + 2}
                 className={`${columnClass(entry.status)} ${isSelectedAxis(entry, selected, 'c') ? 'sel-col' : ''}`}
-                title={COLUMN_TITLE[entry.status]}
+                title={axisTitle(entry, 'c')}
                 data-axis={entry.status !== 'same' ? entry.status : undefined}
               >
                 {colLetters(axisNumber(entry))}
                 {entry.status !== 'same' ? (
                   <span className="axis-tag">
-                    {entry.status === 'inserted' ? '+ inserted' : '− deleted'}
+                    {entry.status === 'inserted' ? '+ ' : '− '}
+                    {axisTag(entry)}
                   </span>
                 ) : null}
               </th>
@@ -286,14 +287,12 @@ export function Grid({
                   scope="row"
                   aria-colindex={1}
                   className="rh"
-                  title={ROW_TITLE[rowEntry.status]}
+                  title={axisTitle(rowEntry, 'r')}
                   data-axis={rowEntry.status !== 'same' ? rowEntry.status : undefined}
                 >
                   {rowEntry.new ?? rowEntry.old}
                   {rowEntry.status !== 'same' ? (
-                    <span className="axis-tag">
-                      {rowEntry.status === 'inserted' ? 'inserted' : 'deleted'}
-                    </span>
+                    <span className="axis-tag">{axisTag(rowEntry)}</span>
                   ) : null}
                 </th>
                 {cols.map((colEntry, ci) => {

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import type { EndpointSpec } from '../../src/shared/api/endpoint';
+import { ACTING_AS_HEADER, USER_HEADER } from '../../src/shared/api/common';
 import { createApp } from '../../src/server/app';
 import type { IdentitySettings } from '../../src/server/auth/core';
 import { Passwords } from '../../src/server/auth/passwords';
@@ -189,7 +190,8 @@ export interface Reply {
 
 export interface CallOptions {
   json?: unknown;
-  form?: FormData;
+  /** a multipart form, or a body sent as it is (with its content-type in `headers`) */
+  form?: FormData | string;
   headers?: Record<string, string>;
   /** to go away before the answer, as a client that gives up does (only without `host`) */
   signal?: AbortSignal;
@@ -242,6 +244,14 @@ async function send(
 export class ApiClient {
   /** the session cookie, as `name=value`, when one is set */
   cookie: string | undefined;
+  /**
+   * Who the server last said it answered (`Countersign-User`), under which
+   * cookie: sent back as `Countersign-Acting-As` while the cookie is the same,
+   * as the web app sends who its tab shows. A test that sets the cookie itself
+   * sends no header until an answer names someone; one that sends the header
+   * itself (or `''`, for none) decides.
+   */
+  private shows: { userId: string; cookie: string | undefined } | undefined;
 
   constructor(
     readonly server: Pick<TestServer, 'api' | 'host'>,
@@ -251,6 +261,9 @@ export class ApiClient {
   async call(method: string, url: string, options: CallOptions = {}): Promise<Reply> {
     const headers: Record<string, string> = { ...this.headers, ...options.headers };
     if (this.cookie) headers.cookie = this.cookie;
+    if (!(ACTING_AS_HEADER in headers) && this.shows && this.shows.cookie === this.cookie)
+      headers[ACTING_AS_HEADER] = this.shows.userId;
+    if (headers[ACTING_AS_HEADER] === '') delete headers[ACTING_AS_HEADER];
     let body: string | FormData | undefined = options.form;
     if (options.json !== undefined) {
       headers['content-type'] = 'application/json';
@@ -267,6 +280,8 @@ export class ApiClient {
       const value = pair.slice(pair.indexOf('=') + 1);
       this.cookie = value ? pair : undefined;
     }
+    const answeredFor = res.headers.get(USER_HEADER);
+    this.shows = answeredFor ? { userId: answeredFor, cookie: this.cookie } : undefined;
     const bytes = Buffer.from(await res.arrayBuffer());
     const isJson = res.headers.get('content-type')?.includes('application/json');
     return {

@@ -270,14 +270,47 @@ function withInsertedRow(rows: string, k: number): string {
 
 const POSITIONAL = /(?<![\w.])(?:ROW|ROWS|COLUMN|COLUMNS|OFFSET|INDIRECT|CELL|ADDRESS)\s*\(/i;
 
+/** An Excel table: its name and the rows its part's `ref` spans, on its sheet. */
+export interface TableRows {
+  name: string;
+  sheet: string;
+  r1: number;
+  r2: number;
+}
+
+/**
+ * Whether a formula reads a column of a table (`Sales[Amt]`; not only its
+ * own row, `[@Amt]` or `[[#This Row],…]`) the edit resizes: a row inserted or
+ * deleted below its header and within it. A table the edit only moves (a row
+ * above it) reads what it read.
+ */
+function readsResizedTable(text: string, edit: RowEdit, tables: readonly TableRows[]): boolean {
+  return tables.some(
+    (table) =>
+      sameSheet(table.sheet, edit.sheet) &&
+      edit.row > table.r1 &&
+      edit.row <= table.r2 &&
+      new RegExp(
+        `(?<![\\w.\\\\])${table.name.replace(/[.\\\\]/g, '\\$&')}\\[(?!@|\\[?#This Row\\])`,
+        'i',
+      ).test(text),
+  );
+}
+
 /**
  * The cells (sheet!A1, after the edit) whose value the edit may change
  * without a change of their inputs: a formula on the edited sheet, or naming
  * it, that uses a position function, reads a range of it the edit resized or
- * reads a row the edit deleted (now #REF!); and, on the same sheet, a formula
- * reading one of those, and so on.
+ * reads a row the edit deleted (now #REF!); a formula anywhere naming a table
+ * the edit resizes (`tables`); and, on the same sheet, a formula reading one
+ * of those, and so on.
  */
-export function recalculated(xml: string, sheetName: string, edit: RowEdit): Set<string> {
+export function recalculated(
+  xml: string,
+  sheetName: string,
+  edit: RowEdit,
+  tables: readonly TableRows[] = [],
+): Set<string> {
   const out = new Set<string>();
   const own = sameSheet(sheetName, edit.sheet);
   const groups = sharedGroups(xml);
@@ -296,6 +329,10 @@ export function recalculated(xml: string, sheetName: string, edit: RowEdit): Set
     const r = own ? movedRow(edit, Number(cell[2])) : Number(cell[2]);
     if (r === null) continue;
     formulas.push({ at: `${cell[1]}${r}`, text: own ? movedFormula(edit, text, sheetName) : text });
+    if (readsResizedTable(text, edit, tables)) {
+      out.add(`${sheetName}!${cell[1]}${r}`);
+      continue;
+    }
     const names = own || text.toLowerCase().includes(`${edit.sheet.toLowerCase()}!`);
     if (!names) continue;
     const lost =

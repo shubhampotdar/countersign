@@ -57,6 +57,28 @@ const at = (a1: string) => {
   return { r: Number(match[2]), c: match[1].charCodeAt(0) - 64 };
 };
 
+/**
+ * The value Excel stores for one of these formulas (the data: Amt 1, 2, 3,
+ * Rate = B2 = 1): each term of the sum, by its shape, whatever the names.
+ */
+function excelValue(formula: string): number {
+  const TERMS: Array<[RegExp, number]> = [
+    [/^SUM\(\w+\[\w+\]\)$/, 6],
+    [/^MAX\(\w+\[\w+\]\)$/, 3],
+    [/^COUNT\(\w+\[Name\]\)\*2$/, 0],
+    [/^\w+!B2\*2$/, 2],
+    [/^\w+!B3$/, 2],
+    [/^Rate\*3$/, 3],
+    [/^Rate\*2$/, 2],
+    [/^\d+$/, Number.NaN],
+  ];
+  return formula.split('+').reduce((sum, term) => {
+    const known = TERMS.find(([shape]) => shape.test(term));
+    if (!known) throw new Error(`no value for ${term}`);
+    return sum + (Number.isNaN(known[1]) ? Number(term) : known[1]);
+  }, 0);
+}
+
 /** Puts a value, or a formula with its value, at an A1 address. */
 function put(
   cells: Record<string, CellModel>,
@@ -92,7 +114,7 @@ function book(
   // each row labelled in A, its formula in B, as a summary sheet is laid out
   for (const [a1, formula] of Object.entries({ ...summary(n), ...extra })) {
     put(sum, `A${a1.slice(1)}`, `line ${a1.slice(1)}`);
-    put(sum, a1, 0, formula);
+    put(sum, a1, excelValue(formula), formula);
   }
   return {
     sheets: [

@@ -37,12 +37,12 @@ export function startSession(
   return { token, id };
 }
 
-/** The live session a cookie names, or null; an expired one is deleted on the way. */
-export function resumeSession(
-  core: IdentityCore,
-  token: string,
-  client: Client,
-): ActiveSession | null {
+/**
+ * The live session a cookie names, or null; an expired one is deleted on the
+ * way. Reading it writes nothing: `sessionSeen` marks it used, once the
+ * request is let through (a refused request is no sign of use).
+ */
+export function resumeSession(core: IdentityCore, token: string): ActiveSession | null {
   const { db } = core;
   const session = db.sessions.byTokenHash(hashSecret(token));
   if (!session) return null;
@@ -53,10 +53,14 @@ export function resumeSession(
   }
   const user = db.users.get(session.userId);
   if (!user) return null;
-  const moved = client.address !== session.address || client.device !== session.device;
-  if (moved || now - Date.parse(session.lastSeenAt) >= TOUCH_EVERY_MS)
-    db.sessions.touch(session.id, client);
   return { session, user };
+}
+
+/** Mark a session used by this client: when it moved, or not for a while. */
+export function sessionSeen(core: IdentityCore, session: SessionRow, client: Client): void {
+  const moved = client.address !== session.address || client.device !== session.device;
+  if (moved || core.now() - Date.parse(session.lastSeenAt) >= TOUCH_EVERY_MS)
+    core.db.sessions.touch(session.id, client);
 }
 
 export function listSessions(

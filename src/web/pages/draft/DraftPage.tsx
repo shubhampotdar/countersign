@@ -13,7 +13,6 @@ import { conflictReason } from '../../api/client';
 import { Notices } from '../../components/Notices';
 import { RoleNote } from '../../components/RoleNote';
 import { takeLostFocus } from '../../components/focus-landing';
-import { downloadUrl } from '../../api/call';
 import { useAction, useApi } from '../../api/hooks';
 import { useRest } from '../../api/useRest';
 import { MoreButton } from '../../components/MoreButton';
@@ -27,6 +26,7 @@ import { AskReviewModal } from './AskReviewModal';
 import { ChangesCard, ClosedRequestBanner } from './ChangesCard';
 import { UploadCard } from './UploadCard';
 import { VersionsCard } from './VersionsCard';
+import { VersionDownload } from '../../components/DownloadButton';
 import { KnownPeople } from '../../people';
 
 export function DraftPage(): ReactElement {
@@ -104,9 +104,9 @@ export function DraftPage(): ReactElement {
             </div>
           </div>
           <div className="actions">
-            <a className="btn" href={downloadUrl(data.head.id)} data-testid="download-latest">
+            <VersionDownload versionId={data.head.id} testId="download-latest">
               <Download size={15} /> Download latest
-            </a>
+            </VersionDownload>
             {changeable ? (
               <Link className="btn" to={`/d/${draft.id}/edit`} data-testid="edit-in-browser">
                 <PencilLine size={15} /> Edit in browser

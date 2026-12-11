@@ -6,8 +6,13 @@
  * everything stays. Still unknown, everything stays and nothing is sent again.
  *
  * The table: when the person typed more (while it was sent, once the app could not tell, while it
- * was still running, or after a reload in the middle), what they typed (nothing, another place, the
- * same place again), and what became of the save. In every row nothing typed is lost, nothing is
+ * was still running, or after a reload in the middle), what they did (nothing, typed another place,
+ * typed the same place again, pressed Discard, typed another place then pressed Discard, put the
+ * place sent back as it was, or, in a document (which has no Discard), pressed Undo on the
+ * paragraph sent), and what became of the save. Discard while the outcome is not known
+ * takes back only what was typed since: it cannot recall what was sent. Putting a sent place back
+ * is typing, and is offered as one change once the save lands. After the outcome is known, Save
+ * never holds a change the person did not make. In every row nothing typed is lost, nothing is
  * saved twice, and the words are true. Run with the browser's storage working and full (the
  * column after a reload runs with storage working: full, the reload loses what only the page held,
  * as the page had said).
@@ -71,7 +76,14 @@ const doc = (
 
 type Kind = 'xlsx' | 'docx';
 type When = 'sending' | 'cannot tell' | 'still running' | 'reloaded';
-type Since = 'nothing' | 'another place' | 'the same place again';
+type Since =
+  | 'nothing'
+  | 'another place'
+  | 'the same place again'
+  | 'Discard'
+  | 'another place, then Discard'
+  | 'the place sent put back'
+  | 'Undo on the place sent';
 type Outcome = 'done' | 'not made' | 'still unknown';
 
 /** The value typed first (and saved), and what is typed after. */
@@ -205,16 +217,41 @@ const headOf = (call: FakeCall | undefined): unknown =>
   (call?.body as { headVersionId?: number } | undefined)?.headVersionId;
 
 /** What is typed after the first save was sent, by place. */
-function since(what: Since): Record<number, string> {
-  if (what === 'another place') return { 1: OTHER };
+function typedSince(what: Since): Record<number, string> {
+  if (what === 'another place' || what === 'another place, then Discard') return { 1: OTHER };
   if (what === 'the same place again') return { 0: AGAIN };
+  if (what === 'the place sent put back') return { 0: ORIGINAL[0] };
   return {};
+}
+
+/** What is left to save once the first save is known done: what the person changed since. */
+function since(what: Since): Record<number, string> {
+  if (what === 'Undo on the place sent') return { 0: ORIGINAL[0] };
+  return what.includes('Discard') ? {} : typedSince(what);
+}
+
+/** What the editor holds at the first place, whatever became of the save. */
+function firstPlace(what: Since): string {
+  return since(what)[0] ?? FIRST;
 }
 
 const said = (): string => document.body.textContent ?? '';
 const KINDS: Kind[] = ['xlsx', 'docx'];
 const WHENS: When[] = ['sending', 'cannot tell', 'still running', 'reloaded'];
-const SINCES: Since[] = ['nothing', 'another place', 'the same place again'];
+const SINCES: Since[] = [
+  'nothing',
+  'another place',
+  'the same place again',
+  'Discard',
+  'another place, then Discard',
+  'the place sent put back',
+  'Undo on the place sent',
+];
+/** The workbook editor has Discard; the document editor has Undo, one paragraph at a time. */
+const ASKED: Record<Kind, (s: Since) => boolean> = {
+  xlsx: (s) => s !== 'Undo on the place sent',
+  docx: (s) => !s.includes('Discard'),
+};
 const OUTCOMES: Outcome[] = ['done', 'not made', 'still unknown'];
 /**
  * Every row with storage working, and with it full: inside the page nothing changes. A reload with
@@ -225,7 +262,9 @@ const MODES = ['working', 'full'] as const;
 const ROWS = MODES.flatMap((mode) =>
   KINDS.flatMap((kind) =>
     WHENS.filter((when) => mode === 'working' || when !== 'reloaded').flatMap((when) =>
-      SINCES.flatMap((typed) => OUTCOMES.map((outcome) => ({ mode, kind, when, typed, outcome }))),
+      SINCES.filter(ASKED[kind]).flatMap((typed) =>
+        OUTCOMES.map((outcome) => ({ mode, kind, when, typed, outcome })),
+      ),
     ),
   ),
 );
@@ -254,8 +293,18 @@ describe.each(ROWS)(
       fireEvent.click(saveButton(kind));
       await until(() => server.calls.some((c) => c.path === savePath(kind)));
       const typeSince = async (): Promise<void> => {
-        for (const [place, text] of Object.entries(since(typed)))
+        for (const [place, text] of Object.entries(typedSince(typed)))
           await typeAt(kind, Number(place) as 0 | 1, text);
+        if (typed === 'Undo on the place sent') {
+          fireEvent.click(screen.getByText(/^Clause 1:/, { ignore: 'textarea' }));
+          fireEvent.click(screen.getByRole('button', { name: /Undo changes to this paragraph/ }));
+        }
+        if (typed.includes('Discard')) {
+          // while the outcome is not known, Discard says it takes back only what was typed since
+          const discard = screen.getByRole('button', { name: /Discard/ });
+          expect(discard.textContent).toContain('since');
+          fireEvent.click(discard);
+        }
       };
 
       if (when === 'sending') {
@@ -324,6 +373,18 @@ describe.each(ROWS)(
         close();
         return;
       }
+      if (
+        outcome === 'not made' &&
+        Object.keys(since(typed)).length &&
+        since(typed)[0] === ORIGINAL[0]
+      ) {
+        // nothing written, and the one place typed is back as it was: nothing to save
+        await until(() => screen.queryByTestId('save-not-made') !== null);
+        await passTime(100);
+        expect(saveButton(kind).disabled).toBe(true);
+        close();
+        return;
+      }
       if (outcome === 'not made') {
         await until(() => screen.queryByTestId('save-not-made') !== null);
         expect(said()).toContain('nothing was saved');
@@ -344,10 +405,10 @@ describe.each(ROWS)(
       if (kind === 'xlsx') {
         fireEvent.click(drawnCell(1, 1));
         expect((screen.getByTestId('formula-input') as HTMLInputElement).value).toBe(
-          more[0] ?? FIRST,
+          firstPlace(typed),
         );
       } else {
-        expect(said()).toContain(`Clause 1: ${more[0] ?? FIRST}.`);
+        expect(said()).toContain(`Clause 1: ${firstPlace(typed)}.`);
       }
       close();
     });

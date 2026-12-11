@@ -4,20 +4,18 @@
  * closing and reopening. The evidence pack is in evidence.ts.
  */
 import { z } from 'zod';
-import type {
-  DocDiff as DocDiffType,
-  WorkbookDiff as WorkbookDiffType,
-} from '../../engine/browser';
 import { Id, IdParam, NextCursor, Ok, PageQuery, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess } from './members';
 import {
   Anchor,
   CheckFinding,
+  DiffCounts,
   CommentAnchor,
   FileKind,
   Interaction,
   MergeConflict,
+  MergeStats,
   Pos,
   SelfCheck,
 } from './engine';
@@ -266,11 +264,7 @@ export const ChangeRequestPageData = z.object({
   /** what the draft changes; `changesRefusal.message` when it could not be compared */
   summary: z.string(),
   /** null only when `changesRefusal` is set */
-  counts: z
-    .custom<WorkbookDiffType['counts'] | DocDiffType['counts']>(
-      (value) => typeof value === 'object' && value !== null,
-    )
-    .nullable(),
+  counts: DiffCounts.nullable(),
   /**
    * set when the draft could not be compared with its starting point (a
    * limit on files lowered below it, work that stopped): `summary` is its
@@ -355,8 +349,13 @@ export const MergePreview = z.object({
   mainMoved: z.boolean(),
   conflicts: z.array(MergeConflict),
   unresolved: z.number().int().min(0),
-  /** what was combined automatically: cells or paragraphs from each side, rows inserted */
-  stats: z.record(z.string(), z.number()),
+  /**
+   * what the engine combined without asking: cells or paragraphs from each
+   * side, rows or paragraphs inserted and deleted. Null when Main has not
+   * moved (`mainMoved` false): merging then takes the draft as it is, and
+   * nothing is combined
+   */
+  stats: MergeStats.nullable(),
   impact: Impact.nullable(),
   writer: WriterPlan.nullable(),
   interactions: Interactions.nullable(),

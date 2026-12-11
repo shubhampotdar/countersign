@@ -401,9 +401,11 @@ describe('row alignment', () => {
     const d = diffWorkbooks(await model(before), await model(rewritten('Growth')));
     const sheet = sheetDiffNamed(d, 'Forecast');
     expect(sheet.counts.rowsDeleted).toBe(0);
-    expect(sheet.counts.rowsInserted).toBe(1);
+    // the row below the data was added at the end (the tenth review, must 5)
+    expect(sheet.counts.rowsInserted).toBe(0);
+    expect(sheet.counts.rowsAdded).toBe(1);
     expect(sheet.structural).toEqual([
-      expect.objectContaining({ kind: 'row-inserted', index: 4, label: 'Costs' }),
+      expect.objectContaining({ kind: 'row-inserted', index: 4, label: 'Costs', atEnd: true }),
     ]);
     expect(sheet.counts.formula).toBe(12);
   });
@@ -412,7 +414,9 @@ describe('row alignment', () => {
     const d = diffWorkbooks(await model(before), await model(rewritten('Growth rate')));
     const sheet = sheetDiffNamed(d, 'Forecast');
     expect(sheet.counts.rowsDeleted).toBe(1);
-    expect(sheet.counts.rowsInserted).toBe(2);
+    // the relabelled row and Costs come after the last row both share: added at the end
+    expect(sheet.counts.rowsInserted).toBe(0);
+    expect(sheet.counts.rowsAdded).toBe(2);
   });
 
   it('pairs a note that is the only cell of its row with an edited note in the same place', async () => {

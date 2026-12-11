@@ -23,7 +23,8 @@ import {
   type SheetDiff,
   type WorkbookDiff,
 } from './diff';
-import { onlyMoved, type SheetTransform } from './formula';
+import { onlyMoved, scanRefs, transformFormula, type SheetTransform } from './formula';
+import { spilledCells } from './align';
 import { rowLabel } from './labels';
 import {
   cellKey,
@@ -50,6 +51,68 @@ function show(cell: Shown | undefined): string {
 }
 
 type Lookup = (sheetName: string) => SheetTransform | undefined;
+
+/** The last row and column of the starting point's sheet in the merged one, by merged sheet name (lower-cased). */
+type PastBase = (mergedSheet: string) => { rows: number; cols: number } | undefined;
+
+/**
+ * Whether the merged formula is `expected` (a side's, moved into merged
+ * coordinates) but for ranges carried through the lines added past the
+ * starting point's end (the tenth review, should 3): each range that differs
+ * keeps its start and its other axis, and its end, already past the starting
+ * point's last line on its sheet, reaches further, still past it.
+ */
+function carriedThroughRun(
+  expected: string,
+  merged: string,
+  ownSheet: string,
+  past: PastBase,
+): boolean {
+  const a = scanRefs(expected);
+  const b = scanRefs(merged);
+  if (!a.length || a.length !== b.length) return false;
+  const outside = (text: string, refs: typeof a) =>
+    refs
+      .reduceRight((out, ref) => out.slice(0, ref.start) + '\u0000' + out.slice(ref.end), text)
+      .replace(/\s+/g, '')
+      .toUpperCase();
+  if (outside(expected, a) !== outside(merged, b)) return false;
+  let carried = false;
+  for (const [k, x] of a.entries()) {
+    const y = b[k];
+    if (expected.slice(x.start, x.end).toUpperCase() === merged.slice(y.start, y.end).toUpperCase())
+      continue;
+    const sheet = (x.sheet ?? ownSheet).toLowerCase();
+    const limit = past(sheet);
+    if (!limit || x.kind !== 'range' || y.kind !== 'range') return false;
+    if (sheet !== (y.sheet ?? ownSheet).toLowerCase()) return false;
+    const rows =
+      x.r1 === y.r1 && x.c1 === y.c1 && x.c2 === y.c2 && x.r2 > limit.rows && y.r2 > x.r2;
+    const cols =
+      x.r1 === y.r1 && x.r2 === y.r2 && x.c1 === y.c1 && x.c2 > limit.cols && y.c2 > x.c2;
+    if (!rows && !cols) return false;
+    carried = true;
+  }
+  return carried;
+}
+
+/** Whether two spilled cells are the same place of the same array: its first cell moved to the other's, the same offset from it. */
+function sameArrayPlace(
+  anchor: Pick<CellModel, 'r' | 'c'>,
+  cell: Pick<CellModel, 'r' | 'c'>,
+  mergedAnchor: Pick<CellModel, 'r' | 'c'>,
+  mergedCell: Pick<CellModel, 'r' | 'c'>,
+  transform: SheetTransform | undefined,
+): boolean {
+  const r = transform ? transform.rows.get(anchor.r) : anchor.r;
+  const c = transform ? transform.cols.get(anchor.c) : anchor.c;
+  return (
+    r === mergedAnchor.r &&
+    c === mergedAnchor.c &&
+    cell.r - anchor.r === mergedCell.r - mergedAnchor.r &&
+    cell.c - anchor.c === mergedCell.c - mergedAnchor.c
+  );
+}
 
 /** Whether a side's cell and the merged cell hold the same thing, the side's formula moved into merged coordinates. */
 function sameContent(
@@ -454,7 +517,18 @@ class SideCheck {
       const mergedCell = mergedSheet.cells[cellKey(mergedRow, mergedCol)];
       if (
         !sameContent(sideCell, sideSheet.name, sideLookup, mergedCell, this.input.names.side) &&
-        !this.renameGaveWay(sheetDiff, position, sideCell)
+        !this.renameGaveWay(sheetDiff, position, sideCell) &&
+        !this.sameSpill(sideSheet, sideCell, mergedSheet, mergedCell, sideLookup) &&
+        !(
+          sideCell?.formula &&
+          mergedCell?.formula &&
+          carriedThroughRun(
+            transformFormula(this.input.names.side(sideCell.formula), sideSheet.name, sideLookup),
+            mergedCell.formula,
+            mergedSheet.name,
+            this.pastBase,
+          )
+        )
       ) {
         const label = rowLabel(sideSheet, position.r, position.c);
         const labelText = label ? ` (${label})` : '';
@@ -530,6 +604,8 @@ class SideCheck {
       if (change.type !== 'input' && change.type !== 'formula') continue;
       if (change.type === 'formula' && this.movedOnly(sheetDiff, change)) continue;
       if (change.type === 'formula' && this.renamedOnly(sheetDiff, change)) continue;
+      if (change.type === 'formula' && this.carriedOnly(sheetDiff, change)) continue;
+      if (this.spilledOnly(sheetDiff, change)) continue;
       this.explain(
         mergedSheet.name,
         change.newR,
@@ -609,6 +685,76 @@ class SideCheck {
    * Whether a formula differs from the other side's only by a table or a
    * column this side renamed, carried into it (renames.ts).
    */
+  /** Each sheet's cells an array formula spills into, with the formula's cell (align.ts). */
+  private readonly spills = new Map<SheetModel, Map<CellModel, CellModel>>();
+
+  private spilledFrom(sheet: SheetModel, cell: CellModel | undefined): CellModel | undefined {
+    if (!cell || cell.formula) return undefined;
+    let spilled = this.spills.get(sheet);
+    if (!spilled) {
+      spilled = spilledCells(Object.values(sheet.cells));
+      this.spills.set(sheet, spilled);
+    }
+    return spilled.get(cell);
+  }
+
+  /**
+   * Whether two cells an array formula spills into are the same: the same
+   * place in an array. Their values are its output, compared no more than a
+   * formula's value is; the array's formula is checked at its own cell.
+   */
+  private sameSpill(
+    sideSheet: SheetModel,
+    sideCell: CellModel | undefined,
+    mergedSheet: SheetModel,
+    mergedCell: CellModel | undefined,
+    lookup: Lookup,
+  ): boolean {
+    const a = this.spilledFrom(sideSheet, sideCell);
+    const b = this.spilledFrom(mergedSheet, mergedCell);
+    if (!a || !b || !sideCell || !mergedCell) return false;
+    return sameArrayPlace(a, sideCell, b, mergedCell, lookup(sideSheet.name));
+  }
+
+  /** Whether the other side's cell and the merged one are the same spilled place of the same array. */
+  private spilledOnly(sheetDiff: SheetDiff, change: CellChange): boolean {
+    const otherSheet = sheetNamed(this.input.other, sheetDiff.oldName);
+    const mergedSheet = sheetNamed(this.input.merged, sheetDiff.newName);
+    if (!otherSheet || !mergedSheet) return false;
+    const a = this.spilledFrom(otherSheet, otherSheet.cells[cellKey(change.oldR, change.oldC)]);
+    const b = this.spilledFrom(mergedSheet, mergedSheet.cells[cellKey(change.newR, change.newC)]);
+    const at = { r: change.oldR, c: change.oldC };
+    const to = { r: change.newR, c: change.newC };
+    if (!a || !b) return false;
+    return sameArrayPlace(a, at, b, to, lookupOf(this.otherToMergedContext)(otherSheet.name));
+  }
+
+  /** The starting point's last row and column in each merged sheet. */
+  private readonly pastBase: PastBase = (mergedSheet) => {
+    for (const sheet of this.input.base.sheets) {
+      const transform = lookupOf(this.baseToMerged)(sheet.name);
+      if (transform?.newName?.toLowerCase() !== mergedSheet) continue;
+      return {
+        rows: transform.rows.rangeEnd(1, Math.max(1, sheet.rowCount)) ?? 0,
+        cols: transform.cols.rangeEnd(1, Math.max(1, sheet.colCount)) ?? 0,
+      };
+    }
+    return undefined;
+  };
+
+  /** Whether the other side's formula differs from the merged one only by a range carried through the added lines. */
+  private carriedOnly(sheetDiff: SheetDiff, change: CellChange): boolean {
+    const before = change.before?.formula;
+    const after = change.after?.formula;
+    if (!before || !after || !sheetDiff.oldName || !sheetDiff.newName) return false;
+    const moved = transformFormula(
+      this.input.names.other(before),
+      sheetDiff.oldName,
+      lookupOf(this.otherToMergedContext),
+    );
+    return carriedThroughRun(moved, after, sheetDiff.newName, this.pastBase);
+  }
+
   private renamedOnly(sheetDiff: SheetDiff, change: CellChange): boolean {
     const before = change.before?.formula;
     const after = change.after?.formula;

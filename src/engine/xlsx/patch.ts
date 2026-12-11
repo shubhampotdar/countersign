@@ -92,6 +92,8 @@ export interface PatchResult {
   touched: string[];
   restructured: string[];
   notices: string[];
+  /** what of the draft's the merged file does not have, each as its notice says it (the write's `lost`) */
+  lost: string[];
 }
 export interface PatchRefusal {
   ok: false;
@@ -989,6 +991,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
   const draftStyles = await DraftStyles.open(zip, input.branch, input.limits);
 
   const notices: string[] = [];
+  const lost: string[] = [];
   const touched: string[] = [];
   const restructured: string[] = [];
   const transforms = rowTransforms(plan, input.mainModel);
@@ -1041,9 +1044,10 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     }
     if (sheet.skippedStyles) {
       const cells = sheet.skippedStyles === 1 ? 'cell' : 'cells';
-      notices.push(
-        `${sheet.skippedStyles} ${cells} on “${planSheet.name}” kept Main’s formatting because the draft’s style table differs.`,
-      );
+      const said = `${sheet.skippedStyles} ${cells} on “${planSheet.name}” kept Main’s formatting because the draft’s style table differs.`;
+      notices.push(said);
+      // the draft's formatting of those cells is not in the file: lost, as the sweep counts it
+      lost.push(said);
     }
     const splices =
       inner === null
@@ -1185,5 +1189,5 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     touched.push(pkg.workbookPath);
   }
   const buffer = await pkg.verified.write(zip);
-  return { ok: true, buffer, touched: [...new Set(touched)], restructured, notices };
+  return { ok: true, buffer, touched: [...new Set(touched)], restructured, notices, lost };
 }

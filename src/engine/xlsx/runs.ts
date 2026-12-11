@@ -53,6 +53,10 @@ function runKey(change: CellChange): string {
       return `S|${change.before?.numFmt ?? ''}→${change.after?.numFmt ?? ''}`;
     case 'recalc':
       return 'R';
+    default:
+      throw new Error(
+        `A change of type ${JSON.stringify((change as { type?: unknown }).type)} is not one the runs know.`,
+      );
   }
 }
 

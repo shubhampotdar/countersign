@@ -17,6 +17,7 @@ import {
   type WorkbookDiff,
 } from '../../../engine';
 import type { ItemChange } from '../../../engine/items';
+import { DocCounts, type DiffCounts, WorkbookCounts } from '../../../shared/api/engine';
 import type {
   EvidenceCellChange,
   EvidenceItemChange,
@@ -44,13 +45,10 @@ function asDocument(model: AnyModel): DocModel {
 export async function diff(
   ctx: WorkContext,
   args: { kind: FileKind; a: string; b: string },
-): Promise<{ counts: DiffCountsWithItems; summary: string; json: Uint8Array }> {
+): Promise<{ counts: DiffCounts; summary: string; json: Uint8Array }> {
   const found = await diffOf(ctx, args.kind, args.a, args.b);
   return { counts: countsOf(found), summary: found.summary, json: jsonBytes(found) };
 }
-
-/** A diff's counts, with `items` and `changes` (countsOf). */
-export type DiffCountsWithItems = AnyDiff['counts'] & { items: number; changes: number };
 
 /**
  * The lists of other items a diff carries besides cells and paragraphs; a
@@ -75,15 +73,19 @@ export function itemChanges(found: AnyDiff): ItemChange[] {
 }
 
 /**
- * The engine's counts, with `items` (other items changed). `changes`, the
- * number every page, list and evidence pack gives, is the engine's own: how
- * many entries its comparison lists. The server never counts changes itself.
+ * The engine's counts, as it gave them: every number a page shows of a
+ * comparison (`changes`, the one count of changes, among them) is the
+ * engine's own, and the server counts nothing itself. The contract requires
+ * each (DiffCounts); counts without one are from an engine that counted otherwise.
  */
-export function countsOf(found: AnyDiff): DiffCountsWithItems {
-  const { changes } = found.counts;
-  // the engine always gives it; a diff without it is from an engine that counted otherwise
-  if (typeof changes !== 'number') throw new Error('The comparison did not count its changes');
-  return { ...found.counts, items: itemChanges(found).length, changes };
+export function countsOf(found: AnyDiff): DiffCounts {
+  const declared = 'sheets' in found ? WorkbookCounts : DocCounts;
+  const checked = declared.safeParse(found.counts);
+  if (!checked.success)
+    throw new Error(
+      `The comparison did not count ${checked.error.issues.map((i) => i.path.join('.')).join(', ')}`,
+    );
+  return found.counts as DiffCounts;
 }
 
 /** Follow an anchor from one stored version to another; null when what it pointed at is gone. */

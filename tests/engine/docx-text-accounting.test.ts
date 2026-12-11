@@ -29,6 +29,22 @@ const WRAPPED: Array<[string, (price: string) => string]> = [
     'custom XML in the cell',
     (price) => table(p('Rent'), `<w:customXml w:element="price">${p(price)}</w:customXml>`),
   ],
+  // the tenth review's guard (package-complete.test.ts): a row or a cell wrapped whole
+  [
+    'a content control around the cell',
+    (price) =>
+      `<w:tbl><w:tr><w:tc>${p('Rent')}</w:tc><w:sdt><w:sdtContent><w:tc>${p(price)}</w:tc></w:sdtContent></w:sdt></w:tr></w:tbl>`,
+  ],
+  [
+    'a content control around the row',
+    (price) =>
+      `<w:tbl><w:sdt><w:sdtContent><w:tr><w:tc>${p('Rent')}</w:tc><w:tc>${p(price)}</w:tc></w:tr></w:sdtContent></w:sdt></w:tbl>`,
+  ],
+  [
+    'custom XML around the row',
+    (price) =>
+      `<w:tbl><w:customXml w:element="line"><w:tr><w:tc>${p('Rent')}</w:tc><w:tc>${p(price)}</w:tc></w:tr></w:customXml></w:tbl>`,
+  ],
 ];
 
 describe.each(WRAPPED)('text in %s', (_where, wrap) => {

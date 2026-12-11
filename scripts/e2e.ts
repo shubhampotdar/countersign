@@ -23,6 +23,7 @@ import { editorAndChecks } from './e2e/flows/editor-and-checks';
 import { identity } from './e2e/flows/identity';
 import { itemsAndConflicts } from './e2e/flows/items-and-conflicts';
 import { lostSave } from './e2e/flows/lost-save';
+import { oddAnswers } from './e2e/flows/odd-answers';
 import { overBudget } from './e2e/flows/over-budget';
 import { twoTabs } from './e2e/flows/two-tabs';
 import { keyboardEditors } from './e2e/flows/keyboard-editors';
@@ -67,6 +68,7 @@ const FLOWS = [
   collaboration,
   stalePages,
   lostSave,
+  oddAnswers,
   selfCheckReal,
   overBudget,
   twoTabs,

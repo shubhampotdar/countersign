@@ -3,11 +3,16 @@
  * placed exactly and opened as a change request against what was sent, and
  * the lender's unstamped copy of the model, matched by content as a guess.
  */
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { api, json, type DraftJson, type PlacedCopyJson } from '../api';
-import { DEMO, assert, ok } from '../harness';
+import JSZip from 'jszip';
+import { api, json, type DraftJson, type FileJson, type PlacedCopyJson } from '../api';
+import { DATA, DEMO, assert, ok } from '../harness';
 import type { Ui } from '../ui';
+import { addFile, asPerson } from '../workflow';
+
+const HARBOR_WAY = 1;
+const MODEL = 1;
 
 /** What the server makes of sample copy `name` returned to file `fileId`. */
 async function placed(fileId: number, name: string): Promise<PlacedCopyJson> {
@@ -82,4 +87,62 @@ export async function returnedCopies(ui: Ui): Promise<void> {
   );
   // Escape is Cancel: the copy and the note are thrown away
   await page.keyboard.press('Escape');
+  await stampsNotTrusted(ui);
+}
+
+/** A copy of the model's Main as downloaded now, stamped. */
+async function stampedCopy(): Promise<Buffer> {
+  const main = (await json<FileJson>(`/files/${MODEL}`)).main.id;
+  const response = await api(`/versions/${main}/download`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+/** Places `bytes` (saved as `name`) on file `fileId` in the browser; the stamp's words. */
+async function stampSaid(ui: Ui, fileId: number, name: string, bytes: Buffer): Promise<string> {
+  const file = path.join(DATA, name);
+  writeFileSync(file, bytes);
+  await ui.go(`/f/${fileId}`);
+  await ui.click('place-copy');
+  await ui.upload('place-input', file);
+  await ui.page.waitForSelector('[data-testid="place-result"]');
+  const said = await ui.textOf('[data-testid="stamp-state"]');
+  await ui.page.keyboard.press('Escape');
+  return said;
+}
+
+/**
+ * The two stamps not trusted: one edited by hand after it was downloaded (its signature no longer
+ * matches), and one from another file (ignored, the copy matched by its content).
+ */
+async function stampsNotTrusted(ui: Ui): Promise<void> {
+  const zip = await JSZip.loadAsync(await stampedCopy());
+  const custom = await zip.file('docProps/custom.xml')?.async('string');
+  assert(
+    custom?.includes('name="CountersignVersion"') === true,
+    'a downloaded copy carries its stamp',
+  );
+  zip.file(
+    'docProps/custom.xml',
+    custom.replace(/(name="CountersignVersion"><vt:lpwstr>)([^<]*)/, '$1$2 (final)'),
+  );
+  const edited = await zip.generateAsync({ type: 'nodebuffer' });
+  assert(
+    (await stampSaid(ui, MODEL, 'Model - stamp edited.xlsx', edited)).startsWith(
+      'Stamp not verified.',
+    ),
+    'a copy whose stamp was edited by hand: “Stamp not verified”, still used to find the version',
+  );
+
+  const other = path.join(DATA, 'Stamp check.xlsx');
+  copyFileSync(path.join(DEMO, 'Harbor Way Model - as sent.xlsx'), other);
+  const { id: otherFile } = await addFile(asPerson('elena'), HARBOR_WAY, other);
+  assert(
+    (
+      await stampSaid(ui, otherFile, 'Model - for another file.xlsx', await stampedCopy())
+    ).startsWith('Stamp from another file.'),
+    'the model’s stamped copy placed on another file: “Stamp from another file”, and the stamp is ignored',
+  );
+  ok(
+    'all four stamp states are shown on returned copies: verified, none, edited by hand, another file’s',
+  );
 }

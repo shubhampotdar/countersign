@@ -19,6 +19,7 @@ import {
   sortedBagSimilarity,
   type AlignPair,
 } from '../common/align';
+import { parseRange } from './a1';
 import { AxisMap, lineShapeSignature, relativeSignature, shapeSignature } from './formula';
 import { isTextCell } from './labels';
 import { isEmptyCell, type CellModel, type SheetModel, type WorkbookModel } from './types';
@@ -183,9 +184,18 @@ function indexSheet(sheet: SheetModel, ids: Interner, alias?: SheetAlias): Sheet
   // in reading order, so the first text cell of a row or column is its label
   const cells = Object.values(sheet.cells);
   cells.sort((x, y) => x.r - y.r || x.c - y.c);
+  const spilled = spilledCells(cells);
   for (const cell of cells) {
-    index.strong.set(cell, ids.id(strongSignature(cell, sheet.name, alias)));
-    index.loose.set(cell, ids.id(pairingSignature(cell)));
+    const from = spilled.get(cell);
+    // a cell an array formula spills into holds its output: it is that formula's, where it is in it
+    const strong = from
+      ? `A${cell.r - from.r},${cell.c - from.c}${strongSignature(from, sheet.name, alias)}`
+      : strongSignature(cell, sheet.name, alias);
+    const loose = from
+      ? `A${cell.r - from.r},${cell.c - from.c}${pairingSignature(from)}`
+      : pairingSignature(cell);
+    index.strong.set(cell, ids.id(strong));
+    index.loose.set(cell, ids.id(loose));
     pushTo(index.byRow, cell.r, cell);
     pushTo(index.byCol, cell.c, cell);
     const text = isTextCell(cell) ? String(cell.value).trim() : '';
@@ -199,6 +209,36 @@ function indexSheet(sheet: SheetModel, ids: Interner, alias?: SheetAlias): Sheet
   for (const [c, list] of index.byCol)
     if (list.length === 1 && isLoneConstant(list[0])) index.loneConstantInCol.set(c, list[0].r);
   return index;
+}
+
+/**
+ * The cells an array formula spills into (its first cell left out), each with
+ * the formula's cell: their values are its output, which changes with what it
+ * reads, so a row (or column) they are in is matched by the formula, not by
+ * them. Before, a row whose input changed was all changed (the input and the
+ * value spilled beside it) and could be taken for a row deleted and another
+ * inserted, which an array over it made a conflict (the tenth review's
+ * not-reached spills).
+ */
+export function spilledCells(cells: readonly CellModel[]): Map<CellModel, CellModel> {
+  const out = new Map<CellModel, CellModel>();
+  const anchors = cells.filter((cell) => cell.spill && cell.formula);
+  if (!anchors.length) return out;
+  const byRow = new Map<number, CellModel[]>();
+  for (const cell of cells) pushTo(byRow, cell.r, cell);
+  for (const anchor of anchors) {
+    let box: { r1: number; c1: number; r2: number; c2: number };
+    try {
+      box = parseRange(anchor.spill as string);
+    } catch {
+      continue;
+    }
+    for (let r = box.r1; r <= box.r2; r++)
+      for (const cell of byRow.get(r) ?? [])
+        if (cell !== anchor && cell.c >= box.c1 && cell.c <= box.c2 && !cell.formula)
+          out.set(cell, anchor);
+  }
+  return out;
 }
 
 /**
@@ -634,6 +674,53 @@ function emptiedAtEnd(
       ? { a: pair.a, b: lastB + (pair.a - lastA), kind: 'similar' as const }
       : pair,
   );
+}
+
+/** An alignment with where the data both versions share ends (`pastTheEnd`). */
+export interface EndedPairs {
+  pairs: AlignPair[];
+  /** the last line, 0-based, of each version that the other has too; -1 when none */
+  endA: number;
+  endB: number;
+}
+
+/**
+ * Which lines two versions of a sheet have past the end of their data (the
+ * tenth review, must 5): one answer for the comparison and the merge. After
+ * the last line both share, an empty line is not a line, inserted or
+ * deleted: the empty lines of the two versions are paired in order, the
+ * positions past a version's own end too (it has no cells there), as
+ * AxisMap moves them (`axisMapFrom`). A line that holds something
+ * (`lineHolds`) stays as the alignment has it, added at the end or removed
+ * from it, as the merge takes it (merge-axis.ts, appended lines). Inside the
+ * data nothing changes: an empty line inserted there moves what comes after it.
+ */
+export function pastTheEnd(
+  pairs: AlignPair[],
+  lengthA: number,
+  lengthB: number,
+  holdsA: (line: number) => boolean,
+  holdsB: (line: number) => boolean,
+): EndedPairs {
+  let endA = -1;
+  let endB = -1;
+  for (const pair of pairs)
+    if (pair.a !== null && pair.b !== null && pair.a > endA) {
+      endA = pair.a;
+      endB = pair.b;
+    }
+  const inside = pairs.filter((pair) =>
+    pair.a === null ? pair.b <= endB : pair.b !== null || pair.a <= endA,
+  );
+  const tail: AlignPair[] = [];
+  let a = endA + 1;
+  let b = endB + 1;
+  while (a < lengthA || b < lengthB) {
+    if (a < lengthA && holdsA(1 + a)) tail.push({ a: a++, b: null, kind: 'deleted' });
+    else if (b < lengthB && holdsB(1 + b)) tail.push({ a: null, b: b++, kind: 'inserted' });
+    else tail.push({ a: a++, b: b++, kind: 'similar' });
+  }
+  return { pairs: [...inside, ...tail], endA, endB };
 }
 
 /**

@@ -47,8 +47,10 @@ describe('recalculating what a change may feed', () => {
 
   it.each([
     ['INDIRECT', 'INDIRECT("A1")*2'],
-    ['a 3D reference', 'SUM(S:S!A1)'],
-    ['an _xlfn. function', '_xlfn.XLOOKUP(5,A1:A2,A1:A2)'],
+    // one a list function reads whole is computed, written out over its sheets (three-d.test.ts)
+    ['a 3D reference', 'S:S!A1*2'],
+    // one the engine has (XLOOKUP) is computed, its prefix taken off (stored-form.test.ts)
+    ['an _xlfn. function the engine does not have', '_xlfn.CONCAT(A1,"x")'],
     ['a table reference', 'SUM(T1[Amount])'],
   ])('keeps Excel’s value of %s a change may feed, marked, and says so', (_what, formula) => {
     const model = book([

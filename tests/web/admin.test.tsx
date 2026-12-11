@@ -180,8 +180,10 @@ describe('administration', () => {
     await waitFor(() =>
       expect(find(calls, 'GET', '/admin/audit?action=role-changed')).toBeTruthy(),
     );
-    expect(screen.getByRole('link', { name: /Export as CSV/ }).getAttribute('href')).toBe(
-      '/api/admin/audit/export?action=role-changed',
+    // fetched through the client (as the tab's person), with what is shown
+    fireEvent.click(screen.getByRole('button', { name: /Export as CSV/ }));
+    await waitFor(() =>
+      expect(find(calls, 'GET', '/admin/audit/export?action=role-changed')).toBeTruthy(),
     );
   });
 

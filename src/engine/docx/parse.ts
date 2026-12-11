@@ -12,7 +12,9 @@ import { InvalidFileError } from '../common/errors';
 import { DEFAULT_LIMITS, limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { TextCount } from '../common/text-count';
 import { DOCUMENT_PART, documentSizeCheck } from './size-check';
-import { childElements, childNamed, childrenNamed } from './word-xml';
+import { docResidueOf, type DocResidue } from './residue';
+import { attachResidue } from '../xlsx/residue';
+import { childElements, childNamed, childrenNamed, tablePartsNamed } from './word-xml';
 import { oneAtATime } from '../common/one-at-a-time';
 import { plural } from '../common/text';
 import type { TrackedChanges } from '../items';
@@ -61,6 +63,8 @@ export interface DocModel {
   notes?: DocNoteItem[];
   /** what the reader could not represent, for every diff and merge of the document to show */
   notices?: string[];
+  /** what the package holds beyond the model, for the diff to compare after it (residue.ts); set when read from a file */
+  residue?: DocResidue;
   /** a document the engine wrote: faults Word would repair in it, which none it was written from had (common/written-faults.ts) */
   faults?: string[];
 }
@@ -278,10 +282,10 @@ export function bodyBlocks(body: Element): Element[] {
 
 /** A table's visible rows, each a list of its cells' text. */
 function tableRows(table: Element, tally: Tally | undefined, depth: number): string[][] {
-  return childrenNamed(table, 'w:tr')
+  return tablePartsNamed(table, 'w:tr')
     .filter((row) => !rowDeleted(row))
     .map((row) =>
-      childrenNamed(row, 'w:tc')
+      tablePartsNamed(row, 'w:tc')
         .filter((cell) => !cellDeleted(cell))
         .map((cell) => cellText(cell, tally, depth)),
     );
@@ -289,9 +293,9 @@ function tableRows(table: Element, tally: Tally | undefined, depth: number): str
 
 /** A table's visible cells by row, as the model's `rows` lists their text. */
 export function visibleCells(table: Element): Element[][] {
-  return childrenNamed(table, 'w:tr')
+  return tablePartsNamed(table, 'w:tr')
     .filter((row) => !rowDeleted(row))
-    .map((row) => childrenNamed(row, 'w:tc').filter((cell) => !cellDeleted(cell)));
+    .map((row) => tablePartsNamed(row, 'w:tc').filter((cell) => !cellDeleted(cell)));
 }
 
 /** A table cell whose deletion is tracked (w:cellDel): accepted, it is gone. */
@@ -577,6 +581,7 @@ export function modelFromBody(
     );
     if (items.headersFooters.length) model.headersFooters = items.headersFooters;
     if (items.notes.length) model.notes = items.notes;
+    attachResidue(model, docResidueOf(pkg, body, groups));
   }
   const tracked = trackedChanges(body);
   if (tracked) model.tracked = tracked;

@@ -6,7 +6,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { editDocumentDraft } from '../../src/shared/api/drafts';
-import { call, downloadUrl } from '../../src/web/api/call';
+import { call } from '../../src/web/api/call';
 import { KnownPeople } from '../../src/web/people';
 import { useAction } from '../../src/web/api/hooks';
 import { DraftMoved, useDraftHead } from '../../src/web/pages/editor/DraftMoved';
@@ -165,8 +165,8 @@ describe('refused as out of date (409)', () => {
     const moved = await screen.findByTestId('upload-newer');
     expect(moved.textContent).toContain('Version 7');
     expect(moved.textContent).toContain('Marcus Chen');
-    const download = within(moved).getByRole('link', { name: /Download version 7/ });
-    expect(download.getAttribute('href')).toBe(downloadUrl(77));
+    // offered to download, through the client like any call (no plain link)
+    expect(within(moved).getByRole('button', { name: /Download version 7/ })).toBeTruthy();
     // nothing chosen any more: one click cannot put the old copy on top of version 7
     expect(screen.queryByText('Model.xlsx')).toBeNull();
     expect((screen.getByTestId('upload-submit') as HTMLButtonElement).disabled).toBe(true);

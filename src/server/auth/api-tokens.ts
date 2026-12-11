@@ -58,7 +58,11 @@ export function revokeToken(core: IdentityCore, userId: string, id: number): voi
     throw new HttpError('not_found', 'You have no API token with this id.');
 }
 
-/** The token in an Authorization header and its owner; 401 for any token that does not work. */
+/**
+ * The token in an Authorization header and its owner; 401 for any token that
+ * does not work. Reading it writes nothing: `tokenUsed` marks it used, once
+ * the request is let through.
+ */
 export function authenticateToken(
   core: IdentityCore,
   presented: string,
@@ -71,7 +75,11 @@ export function authenticateToken(
   if (token.expiresAt !== null && Date.parse(token.expiresAt) <= now) throw invalid();
   const user = core.db.users.get(token.userId);
   if (!user) throw invalid();
-  if (token.lastUsedAt === null || now - Date.parse(token.lastUsedAt) >= TOUCH_EVERY_MS)
-    core.db.apiTokens.touch(token.id);
   return { token, user };
+}
+
+/** Mark a token used: the first time, or not for a while. */
+export function tokenUsed(core: IdentityCore, token: ApiTokenRow): void {
+  if (token.lastUsedAt === null || core.now() - Date.parse(token.lastUsedAt) >= TOUCH_EVERY_MS)
+    core.db.apiTokens.touch(token.id);
 }

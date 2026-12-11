@@ -32,7 +32,7 @@ import { cutByRowEdit, spanRanges } from '../../src/engine/xlsx/spans';
 import { tablesOf } from '../../src/engine/xlsx/tables';
 import type { SheetModel, WorkbookModel } from '../../src/engine/xlsx/types';
 import { parseA1, parseRange } from '../../src/engine/xlsx/a1';
-import { coveredByMerge } from '../../src/engine/xlsx/edits';
+import { coveredByMerge, insideSpan } from '../../src/engine/xlsx/edits';
 import { applyEditsDetailed, type CellEdit } from '../../src/engine/xlsx/write';
 import { must } from '../helpers';
 import { applyEdit, type Edit } from './builders/edits';
@@ -170,6 +170,7 @@ function fileEdit(
   headers: ReadonlySet<string> = new Set(),
 ): fc.Arbitrary<CellEdit> {
   return fc.constantFrom(...model.sheets).chain((one) => {
+    const spans = spanRanges(one);
     const row = fc.integer({ min: 1, max: Math.max(1, Math.min(one.rowCount + 1, 60)) });
     const col = fc.constantFrom('A', 'B', 'C', 'D');
     const options: Array<fc.Arbitrary<CellEdit>> = [];
@@ -183,11 +184,14 @@ function fileEdit(
             addr: `${c}${r}`,
             input: String(n),
           }))
-          // a cell a merged range covers is refused (its own test is in merge-covered.test.ts)
+          // a cell a merged range covers is refused (its own test is in merge-covered.test.ts),
+          // and one of an array formula, a spill or a data table of more than one cell (spills.test.ts)
           .filter((edit) => {
             const at = parseA1((edit as { addr: string }).addr);
             return (
-              !coveredByMerge(edit, at, one.merges) && !headers.has(`${one.name}!${at.r}:${at.c}`)
+              !coveredByMerge(edit, at, one.merges) &&
+              !insideSpan(edit, at, spans) &&
+              !headers.has(`${one.name}!${at.r}:${at.c}`)
             );
           }),
       );

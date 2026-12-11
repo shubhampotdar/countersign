@@ -12,25 +12,11 @@ import { ItemSections } from '../../src/web/components/item-changes/ItemSections
 import { workbookItemSections } from '../../src/web/components/item-changes/item-kinds';
 import { wordDiff } from '../../src/web/components/item-changes/words';
 import { XlsxDiffView } from '../../src/web/components/xlsx-diff/XlsxDiffView';
+import { NO_DOC_COUNTS, NO_WORKBOOK_COUNTS } from './fixtures/counts';
 
-const COUNTS = {
-  input: 0,
-  formula: 0,
-  recalc: 0,
-  format: 0,
-  hardcoded: 0,
-  rowsInserted: 0,
-  rowsDeleted: 0,
-  colsInserted: 0,
-  colsDeleted: 0,
-  sheetsAdded: 0,
-  sheetsRemoved: 0,
-  sheetsRenamed: 0,
-  sheetsChanged: 0,
-};
 const WORKBOOK: WorkbookDiff = {
   sheets: [],
-  counts: COUNTS,
+  counts: NO_WORKBOOK_COUNTS,
   summary: '',
   definedNames: [
     {
@@ -108,7 +94,7 @@ describe('item changes in a workbook diff', () => {
   });
 
   it('reads a list the engine did not send as empty', () => {
-    const bare = { sheets: [], counts: COUNTS, summary: '' } as WorkbookDiff;
+    const bare = { sheets: [], counts: NO_WORKBOOK_COUNTS, summary: '' } as WorkbookDiff;
     render(<XlsxDiffView diff={bare} before={NO_SHEETS} after={NO_SHEETS} />);
     expect(screen.queryByTestId('item-sections')).toBeNull();
   });
@@ -125,7 +111,7 @@ it('offers the way to a cell where the view can show it', () => {
 describe('item changes in a document diff', () => {
   const DOC: DocDiff = {
     blocks: [],
-    counts: { modified: 0, inserted: 0, deleted: 0, moved: 0, wordsAdded: 0, wordsRemoved: 0 },
+    counts: NO_DOC_COUNTS,
     summary: '',
     headersFooters: [
       {

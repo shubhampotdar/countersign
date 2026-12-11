@@ -5,6 +5,7 @@
  */
 import type { BrowserContext } from 'puppeteer-core';
 import { assert, ok } from '../harness';
+import { Downloads } from '../downloads';
 import type { Ui } from '../ui';
 
 export interface Accounts {
@@ -230,16 +231,12 @@ async function administration(accounts: Accounts): Promise<void> {
   }
   ok('the audit log lists what was done above');
   await admin.shot('37-audit-log', true);
-  const exported = await admin.page.$eval('a[download]', async (anchor) => {
-    const response = await fetch((anchor as HTMLAnchorElement).href);
-    return {
-      ok: response.ok,
-      type: response.headers.get('content-type') ?? '',
-      text: await response.text(),
-    };
-  });
+  const downloads = await Downloads.catchOn(admin.page);
+  const before = downloads.names();
+  await admin.click('audit-export');
+  const exported = await downloads.next(before);
   assert(
-    exported.ok && exported.type.includes('csv') && exported.text.includes('workspace-claimed'),
+    exported.name.endsWith('.csv') && exported.bytes.toString('utf8').includes('workspace-claimed'),
     'the audit log downloads as CSV with the same events',
   );
 }

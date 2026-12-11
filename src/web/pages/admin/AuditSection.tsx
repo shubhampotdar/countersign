@@ -13,11 +13,12 @@ import {
 } from '../../../shared/api/admin';
 import type { z } from 'zod';
 import type { AuditFilter } from '../../../shared/api/admin';
-import { hrefOf } from '../../api/call';
 import { usePages } from '../../api/usePages';
 import { ErrorState } from '../../components/states';
 import { Time } from '../../components/ui';
 import { MoreButton } from '../../components/MoreButton';
+import { download } from '../../api/call';
+import { DownloadButton } from '../../components/DownloadButton';
 import { AUDIT_WORDS } from './audit-words';
 
 /** The start of a day picked in a date box, in this browser's time zone; undefined when empty. */
@@ -102,9 +103,13 @@ export function AuditSection(): ReactElement {
           <input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
         </label>
         <span className="grow" />
-        <a className="btn sm" href={hrefOf(exportAuditEvents, { query: filter })} download>
+        <DownloadButton
+          className="btn sm"
+          testId="audit-export"
+          get={() => download(exportAuditEvents, { query: filter }, 'audit-log.csv')}
+        >
           <Download size={13} /> Export as CSV
-        </a>
+        </DownloadButton>
       </div>
       {events.error && !events.items ? (
         <div className="card-b">

@@ -83,17 +83,19 @@ describe('calibration in a merge, against Main', () => {
   });
 
   it('and one it reproduces is recalculated', async () => {
+    // the draft's file holds what Excel stores for A1*2 with A1 = 6: every input file is calibrated
+    // against (nested-subtotals.test.ts), so a draft storing 10 there would keep Main's, marked
     const base = row(5, 'A1*2', '10');
     const result = xlsxEngine.merge(
       await parseXlsx(base),
       await parseXlsx(row(5, 'A1*2', '10', 1)),
-      await parseXlsx(row(6, 'A1*2', '10')),
+      await parseXlsx(row(6, 'A1*2', '12')),
       {},
     );
     const written = await result.write({
       base,
       main: row(5, 'A1*2', '10', 1),
-      branch: row(6, 'A1*2', '10'),
+      branch: row(6, 'A1*2', '12'),
     });
     expect(await valuesOf(written.buffer)).toEqual({ B1: 12, C1: 13, D1: 18 });
     expect(written.notRecalculated ?? []).toEqual([]);

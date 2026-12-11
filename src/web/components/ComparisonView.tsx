@@ -4,7 +4,8 @@
  * `blocks`, and that picks the workbook or the document view.
  */
 import type { ReactElement } from 'react';
-import type { DocDiff, DocModel, WorkbookDiff, WorkbookModel } from '../../engine/browser';
+import type { DocModel, WorkbookModel } from '../../engine/browser';
+import type { DocDiff, WorkbookDiff } from '../../shared/api/engine';
 import type { KeyOutputPlacement } from '../../shared/api/change-requests';
 import { DocDiffView } from './doc-diff/DocDiffView';
 import { ErrorState } from './states';

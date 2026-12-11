@@ -3,7 +3,6 @@ import type { ReactElement } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, Printer } from 'lucide-react';
 import { getEvidence, type EvidencePack } from '../../../shared/api/evidence';
-import { hrefOf } from '../../api/call';
 import { useApi } from '../../api/hooks';
 import { PageState } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
@@ -12,6 +11,8 @@ import { Head } from './Head';
 import { AuditTrail, MergeDetails } from './MergeRecord';
 import { Section } from './parts';
 import { Checks, Conflicts, Reviews } from './Reviews';
+import { download } from '../../api/call';
+import { DownloadButton } from '../../components/DownloadButton';
 import { OutputImpact, WhatChanged } from './WhatChanged';
 
 /** The sections in order; the impact section is there only for workbooks with key outputs. */
@@ -81,16 +82,15 @@ export function EvidencePage(): ReactElement {
           <ArrowLeft size={13} /> Back to the change request
         </Link>
         <span className="grow" />
-        <a
+        <DownloadButton
           className="btn sm"
-          href={hrefOf(getEvidence, {
-            ...asked,
-            query: { download: '1' },
-          })}
-          data-testid="evidence-json"
+          testId="evidence-json"
+          get={() =>
+            download(getEvidence, { ...asked, query: { download: '1' } }, `evidence-${id}.json`)
+          }
         >
           <Download size={13} /> Download JSON
-        </a>
+        </DownloadButton>
         <button type="button" className="btn sm primary" onClick={() => window.print()}>
           <Printer size={13} /> Print or save as PDF
         </button>

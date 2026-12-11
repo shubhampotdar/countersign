@@ -2,7 +2,10 @@
   "access": {
     "role": "editor",
     "actions": ["read", "comment", "review", "contribute", "merge"],
-    "refusals": {}
+    "refusals": {
+      "manage": "You are an editor in this workspace; only owners can do this.",
+      "administer": "You are an editor in this workspace; only owners can change the settings and members of this workspace."
+    }
   },
   "file": {
     "id": 1,
@@ -25,8 +28,8 @@
     "createdAt": "2026-11-12T17:05:00.000Z",
     "onlyOwnersMerge": false,
     "requiredChecks": [],
-    "requiredCheckReporters": {},
-    "settingsRevision": 1
+    "settingsRevision": 2,
+    "requiredCheckReporters": {}
   },
   "main": {
     "id": 14,
@@ -39,14 +42,14 @@
     "changeRequestId": 8,
     "source": "merge",
     "tag": null,
-    "size": 15003,
+    "size": 15027,
     "originalName": null,
     "writeMode": "copy",
     "notices": [],
     "locked": false,
     "lockedBy": null,
     "lockedAt": null,
-    "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b"
+    "sha256": "cb8154c347b2c3d473d83cae900572a4627605f03975a123dfadbb0ad592dc9c"
   },
   "versions": [
     {
@@ -60,14 +63,14 @@
       "changeRequestId": 8,
       "source": "merge",
       "tag": null,
-      "size": 15003,
+      "size": 15027,
       "originalName": null,
       "writeMode": "copy",
       "notices": [],
       "locked": false,
       "lockedBy": null,
       "lockedAt": null,
-      "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b",
+      "sha256": "cb8154c347b2c3d473d83cae900572a4627605f03975a123dfadbb0ad592dc9c",
       "cr": {
         "id": 8,
         "number": 8,
@@ -86,12 +89,19 @@
           "rowsDeleted": 1,
           "colsInserted": 0,
           "colsDeleted": 0,
+          "rowsAdded": 0,
+          "colsAdded": 0,
+          "formulaOnly": 0,
+          "linesInserted": 0,
+          "linesDeleted": 1,
+          "edits": 1,
+          "changes": 73,
+          "items": 0,
+          "alsoDifferent": 0,
           "sheetsAdded": 0,
           "sheetsRemoved": 0,
           "sheetsRenamed": 0,
-          "sheetsChanged": 3,
-          "items": 0,
-          "changes": 1
+          "sheetsChanged": 3
         },
         "summary": "72 cells changed on 3 sheets: 72 recalculated; 1 row deleted",
         "refusal": null
@@ -108,14 +118,14 @@
       "changeRequestId": 7,
       "source": "merge",
       "tag": null,
-      "size": 15089,
+      "size": 15102,
       "originalName": null,
       "writeMode": "copy",
       "notices": [],
       "locked": false,
       "lockedBy": null,
       "lockedAt": null,
-      "sha256": "a35a62d70243311cc4f3a7d289bf8c45ab457c777fcecc9f501d077fa3d64a7b",
+      "sha256": "d58651d0cf10743d2b0de8d36029432a1d05518770a8a6265b92123552f30718",
       "cr": {
         "id": 7,
         "number": 7,
@@ -134,12 +144,19 @@
           "rowsDeleted": 0,
           "colsInserted": 0,
           "colsDeleted": 0,
+          "rowsAdded": 0,
+          "colsAdded": 0,
+          "formulaOnly": 0,
+          "linesInserted": 0,
+          "linesDeleted": 0,
+          "edits": 2,
+          "changes": 33,
+          "items": 0,
+          "alsoDifferent": 0,
           "sheetsAdded": 0,
           "sheetsRemoved": 0,
           "sheetsRenamed": 0,
-          "sheetsChanged": 3,
-          "items": 0,
-          "changes": 2
+          "sheetsChanged": 3
         },
         "summary": "33 cells changed on 3 sheets: 2 inputs, 31 recalculated",
         "refusal": null
@@ -156,14 +173,16 @@
       "changeRequestId": 1,
       "source": "merge",
       "tag": "IC version",
-      "size": 15027,
+      "size": 15036,
       "originalName": null,
       "writeMode": "copy",
-      "notices": [],
+      "notices": [
+        "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+      ],
       "locked": true,
       "lockedBy": "elena",
       "lockedAt": "2026-11-13T16:30:00.000Z",
-      "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442",
+      "sha256": "a574e0b12e4867f45e91c8a698bfb8aae209f1bdd06b5d40d6c9b12a27c9a1ba",
       "cr": {
         "id": 1,
         "number": 1,
@@ -182,12 +201,19 @@
           "rowsDeleted": 0,
           "colsInserted": 0,
           "colsDeleted": 0,
+          "rowsAdded": 0,
+          "colsAdded": 0,
+          "formulaOnly": 0,
+          "linesInserted": 0,
+          "linesDeleted": 0,
+          "edits": 2,
+          "changes": 73,
+          "items": 0,
+          "alsoDifferent": 0,
           "sheetsAdded": 0,
           "sheetsRemoved": 0,
           "sheetsRenamed": 0,
-          "sheetsChanged": 3,
-          "items": 0,
-          "changes": 2
+          "sheetsChanged": 3
         },
         "summary": "73 cells changed on 3 sheets: 2 inputs, 71 recalculated",
         "refusal": null
@@ -204,14 +230,16 @@
       "changeRequestId": null,
       "source": "initial",
       "tag": null,
-      "size": 15642,
+      "size": 15650,
       "originalName": "Harbor Way Acquisition Model.xlsx",
       "writeMode": null,
-      "notices": [],
+      "notices": [
+        "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+      ],
       "locked": false,
       "lockedBy": null,
       "lockedAt": null,
-      "sha256": "8d6cdb16afefdf0645d2740ce24e9482df03b6da2d20acffc5fc62f2d2b1aaf0",
+      "sha256": "843229e4c1b2bbcac94639ccb883732cac0d06af8fed15004990616363e050ad",
       "cr": null,
       "changes": null
     }
@@ -238,14 +266,14 @@
         "changeRequestId": null,
         "source": "upload",
         "tag": null,
-        "size": 15003,
+        "size": 15027,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": "upload",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "3def31014873afd21eae217447527f8ca1c0aa90c2f983fd7ece06b16a00d99b"
+        "sha256": "cb8154c347b2c3d473d83cae900572a4627605f03975a123dfadbb0ad592dc9c"
       },
       "base": {
         "id": 12,
@@ -258,14 +286,14 @@
         "changeRequestId": 7,
         "source": "merge",
         "tag": null,
-        "size": 15089,
+        "size": 15102,
         "originalName": null,
         "writeMode": "copy",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "a35a62d70243311cc4f3a7d289bf8c45ab457c777fcecc9f501d077fa3d64a7b"
+        "sha256": "d58651d0cf10743d2b0de8d36029432a1d05518770a8a6265b92123552f30718"
       },
       "versions": 1,
       "cr": {
@@ -295,14 +323,14 @@
         "changeRequestId": null,
         "source": "editor",
         "tag": null,
-        "size": 15089,
+        "size": 15102,
         "originalName": null,
         "writeMode": "patch",
         "notices": [],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "a35a62d70243311cc4f3a7d289bf8c45ab457c777fcecc9f501d077fa3d64a7b"
+        "sha256": "d58651d0cf10743d2b0de8d36029432a1d05518770a8a6265b92123552f30718"
       },
       "base": {
         "id": 4,
@@ -315,14 +343,16 @@
         "changeRequestId": 1,
         "source": "merge",
         "tag": "IC version",
-        "size": 15027,
+        "size": 15036,
         "originalName": null,
         "writeMode": "copy",
-        "notices": [],
+        "notices": [
+          "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+        ],
         "locked": true,
         "lockedBy": "elena",
         "lockedAt": "2026-11-13T16:30:00.000Z",
-        "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442"
+        "sha256": "a574e0b12e4867f45e91c8a698bfb8aae209f1bdd06b5d40d6c9b12a27c9a1ba"
       },
       "versions": 1,
       "cr": {
@@ -352,14 +382,16 @@
         "changeRequestId": null,
         "source": "upload",
         "tag": null,
-        "size": 15027,
+        "size": 15037,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": "upload",
-        "notices": [],
+        "notices": [
+          "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+        ],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "8cd0f27a18337efd868266fb5accd31714ce2685f0900794e6d6199db9dfb737"
+        "sha256": "631c437344551ebc9a940e416d83c29256cb2a161273c68423264988665eea94"
       },
       "base": {
         "id": 4,
@@ -372,14 +404,16 @@
         "changeRequestId": 1,
         "source": "merge",
         "tag": "IC version",
-        "size": 15027,
+        "size": 15036,
         "originalName": null,
         "writeMode": "copy",
-        "notices": [],
+        "notices": [
+          "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+        ],
         "locked": true,
         "lockedBy": "elena",
         "lockedAt": "2026-11-13T16:30:00.000Z",
-        "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442"
+        "sha256": "a574e0b12e4867f45e91c8a698bfb8aae209f1bdd06b5d40d6c9b12a27c9a1ba"
       },
       "versions": 1,
       "cr": {
@@ -409,14 +443,16 @@
         "changeRequestId": null,
         "source": "upload",
         "tag": null,
-        "size": 15156,
+        "size": 15176,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": "upload",
-        "notices": [],
+        "notices": [
+          "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+        ],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "ed1d247a496c4e8442dbdb51aaaf35dd3f7b98af0db93db55fd1f67ef7594ad6"
+        "sha256": "44d60985721ee8f2c5cbf5d6d26d831a929901c17a3a9bbfb796a0ff32872ce2"
       },
       "base": {
         "id": 4,
@@ -429,14 +465,16 @@
         "changeRequestId": 1,
         "source": "merge",
         "tag": "IC version",
-        "size": 15027,
+        "size": 15036,
         "originalName": null,
         "writeMode": "copy",
-        "notices": [],
+        "notices": [
+          "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+        ],
         "locked": true,
         "lockedBy": "elena",
         "lockedAt": "2026-11-13T16:30:00.000Z",
-        "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442"
+        "sha256": "a574e0b12e4867f45e91c8a698bfb8aae209f1bdd06b5d40d6c9b12a27c9a1ba"
       },
       "versions": 1,
       "cr": {
@@ -466,14 +504,16 @@
         "changeRequestId": null,
         "source": "upload",
         "tag": null,
-        "size": 15027,
+        "size": 15036,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": "upload",
-        "notices": [],
+        "notices": [
+          "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+        ],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "4f2f03b41bb071cf96fce100fa763b017feb132bdd63aed4d69b2282d090a442"
+        "sha256": "a574e0b12e4867f45e91c8a698bfb8aae209f1bdd06b5d40d6c9b12a27c9a1ba"
       },
       "base": {
         "id": 1,
@@ -486,14 +526,16 @@
         "changeRequestId": null,
         "source": "initial",
         "tag": null,
-        "size": 15642,
+        "size": 15650,
         "originalName": "Harbor Way Acquisition Model.xlsx",
         "writeMode": null,
-        "notices": [],
+        "notices": [
+          "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+        ],
         "locked": false,
         "lockedBy": null,
         "lockedAt": null,
-        "sha256": "8d6cdb16afefdf0645d2740ce24e9482df03b6da2d20acffc5fc62f2d2b1aaf0"
+        "sha256": "843229e4c1b2bbcac94639ccb883732cac0d06af8fed15004990616363e050ad"
       },
       "versions": 1,
       "cr": {
@@ -533,7 +575,7 @@
       "data": {
         "confirmed": {
           "fromMain": 0,
-          "fromDraft": 1,
+          "fromDraft": 73,
           "decisions": 0
         },
         "writer": "copy",
@@ -640,7 +682,7 @@
       "data": {
         "confirmed": {
           "fromMain": 0,
-          "fromDraft": 2,
+          "fromDraft": 33,
           "decisions": 0
         },
         "writer": "copy",
@@ -879,12 +921,14 @@
       "data": {
         "confirmed": {
           "fromMain": 0,
-          "fromDraft": 2,
+          "fromDraft": 73,
           "decisions": 0
         },
         "writer": "copy",
         "note": "Main had not changed since the draft started, so the merged file is the reviewed draft version byte for byte.",
-        "notices": []
+        "notices": [
+          "This file asks Excel to recalculate it when it is opened, so the values it stores may be out of date until it is opened and saved in Excel."
+        ]
       },
       "createdAt": "2026-11-12T22:20:00.000Z"
     },
@@ -1086,7 +1130,7 @@
         "r": 11,
         "c": 2,
         "addr": "B11",
-        "value": 0.0790070631052809,
+        "value": 0.0790070631052808,
         "numFmt": "0.0%",
         "text": "7.9%"
       }
@@ -1114,7 +1158,7 @@
         "r": 12,
         "c": 2,
         "addr": "B12",
-        "value": -476708.626972735,
+        "value": -476708.626972739,
         "numFmt": "\"$\"#,##0_);(\"$\"#,##0)",
         "text": "($476,709)"
       }

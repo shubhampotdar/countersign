@@ -221,7 +221,13 @@ const CANNOT_TITLE: Record<Refusal['kind'], string> = {
   too_large: 'Too large to merge at once',
   unreadable: 'A file could not be read to merge it',
   not_checked: 'The merge could not be worked out this time',
+  timed_out: 'Working out the merge ran out of time',
 };
+
+/** Work that stopped, or ran out of time, may finish if asked again; the others are refused the same. */
+export function mayAskAgain(refusal: Refusal): boolean {
+  return refusal.kind === 'not_checked' || refusal.kind === 'timed_out';
+}
 
 /**
  * The merge of this request cannot be worked out: why, in the server's words, which say what to
@@ -243,7 +249,7 @@ export function MergeCannot({
       detail={
         <>
           {refusal.message}
-          {refusal.kind === 'not_checked' ? (
+          {mayAskAgain(refusal) ? (
             <>
               {' '}
               <button

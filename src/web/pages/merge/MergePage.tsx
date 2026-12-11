@@ -40,6 +40,9 @@ import {
 } from './decisions';
 import { MergeFooter } from './MergeFooter';
 import { useMergePreview } from './useMergePreview';
+import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
+import { AttemptNotice } from '../../components/AttemptNotice';
+import { KEPT } from '../../kept';
 import { takeLostFocus } from '../../components/focus-landing';
 
 const DECISION_PATH = 'resolutions.';
@@ -101,6 +104,12 @@ export function MergePage(): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
   const { busy, run, stillWorking, onStillWorking } = useAction();
+  // a merge whose answer was lost keeps its key until the server says what became of it: found
+  // done (here, or on coming back after a reload), the request's page shows it merged
+  const attempt = useKeyedAttempt(KEPT.keyed('merge', Number(id)), readAbout, () => {
+    toast('ok', `Merged into ${T.main}`);
+    navigate(`/cr/${id}`);
+  });
   const { data: page, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
   const [resolutions, setResolutions] = useState<Resolutions>({});
   const [customText, setCustomText] = useState<Readonly<Record<string, string>>>({});
@@ -196,10 +205,17 @@ export function MergePage(): ReactElement {
   };
   const merge = (): Promise<boolean> => {
     refusedHere.clear();
+    const about = {
+      main: preview.mainVersionId,
+      head: preview.draftVersionId,
+      resolutions: JSON.stringify(standing),
+    };
+    const key = attempt.begin(about, sameAs(about));
     return run(
       async () => {
         const version = await call(mergeEndpoint, {
           params: { id: page.cr.id },
+          idempotencyKey: key,
           onStillWorking,
           // what the person was shown: refused if Main or the draft moved since
           body: {
@@ -210,10 +226,12 @@ export function MergePage(): ReactElement {
           // a merge rebuilds a workbook, which can take a while on a large one
           timeLimitMs: LONG_TIME_LIMIT_MS,
         });
+        attempt.end();
         toast('ok', `Merged into ${T.main} as version ${version.number}`);
         navigate(`/cr/${id}`);
       },
       (e) => {
+        if (attempt.failed(e)) return true;
         // a decision the server would not take: said on its own conflict
         const onDecisions = decisionErrors(e);
         if (Object.keys(onDecisions).length) {
@@ -231,7 +249,8 @@ export function MergePage(): ReactElement {
           return true;
         }
         // too large to merge at once: refused before any work, with what to do instead
-        if (errorCode(e) === 'too_large') {
+        // too large, or ran out of time and not made: said here, in the server's words
+        if (errorCode(e) === 'too_large' || errorCode(e) === 'timed_out') {
           refusedHere.say(e);
           return true;
         }
@@ -382,6 +401,12 @@ export function MergePage(): ReactElement {
         </div>
       ) : null}
       {refusedHere.banner}
+      <AttemptNotice
+        outcome={attempt.outcome}
+        onCheckAgain={attempt.checkAgain}
+        what="merge"
+        testId="merge-attempt"
+      />
       <MergeFooter
         decided={decided}
         total={conflicts.length}

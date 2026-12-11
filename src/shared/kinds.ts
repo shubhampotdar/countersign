@@ -11,8 +11,10 @@ export type KindKey =
   | 'format'
   | 'recalc'
   | 'rowsInserted'
+  | 'rowsAdded'
   | 'rowsDeleted'
   | 'colsInserted'
+  | 'colsAdded'
   | 'colsDeleted'
   | 'sheetsAdded'
   | 'sheetsRemoved'
@@ -71,6 +73,13 @@ export const XLSX_KINDS: KindDef[] = [
     help: 'A whole row was added. References around it shift; that is not counted as a change.',
   },
   {
+    key: 'rowsAdded',
+    one: 'row added at the end',
+    many: 'rows added at the end',
+    tone: 'ins',
+    help: 'A row holding something, past the end of what the earlier version had. Nothing below it moves.',
+  },
+  {
     key: 'rowsDeleted',
     one: 'row deleted',
     many: 'rows deleted',
@@ -83,6 +92,13 @@ export const XLSX_KINDS: KindDef[] = [
     many: 'columns inserted',
     tone: 'ins',
     help: 'A whole column was added.',
+  },
+  {
+    key: 'colsAdded',
+    one: 'column added at the end',
+    many: 'columns added at the end',
+    tone: 'ins',
+    help: 'A column holding something, past the end of what the earlier version had. Nothing beside it moves.',
   },
   {
     key: 'colsDeleted',
@@ -167,19 +183,21 @@ export const DOCX_KINDS: KindDef[] = [
 ];
 
 /**
- * The count fields of an engine diff's `counts`: a workbook diff reports cells,
- * rows, columns and sheets, a document diff reports paragraphs. Listed by name
- * (rather than as a string index) so the engine's count interfaces fit as they are.
+ * The count fields of an engine diff's `counts` that a kind is shown from: a workbook diff reports
+ * cells, rows, columns and sheets, a document diff reports paragraphs. Listed by name (rather than as
+ * a string index) so the engine's count interfaces fit as they are.
  */
 export type DiffCountKey =
   | 'input'
-  | 'formula'
+  | 'formulaOnly'
   | 'hardcoded'
   | 'format'
   | 'recalc'
   | 'rowsInserted'
+  | 'rowsAdded'
   | 'rowsDeleted'
   | 'colsInserted'
+  | 'colsAdded'
   | 'colsDeleted'
   | 'sheetsAdded'
   | 'sheetsRemoved'
@@ -192,53 +210,75 @@ export type DiffCountKey =
 
 export type DiffCountsLike = Partial<Record<DiffCountKey, number>>;
 
-/** Count of each kind from an engine diff's `counts` (workbook or document). */
+/**
+ * Which count each kind is shown from. Every one is a number the engine counted: a formula changed
+ * is `formulaOnly` (the engine leaves out formulas typed over, which have a kind of their own), and
+ * a line added past the end of the data is `rowsAdded` or `colsAdded`, not an insertion.
+ */
+const XLSX_FIELD: Partial<Record<KindKey, DiffCountKey>> = {
+  formula: 'formulaOnly',
+  hardcoded: 'hardcoded',
+  input: 'input',
+  format: 'format',
+  recalc: 'recalc',
+  rowsInserted: 'rowsInserted',
+  rowsAdded: 'rowsAdded',
+  rowsDeleted: 'rowsDeleted',
+  colsInserted: 'colsInserted',
+  colsAdded: 'colsAdded',
+  colsDeleted: 'colsDeleted',
+  sheetsAdded: 'sheetsAdded',
+  sheetsRemoved: 'sheetsRemoved',
+  sheetsRenamed: 'sheetsRenamed',
+  items: 'items',
+};
+
+const DOCX_FIELD: Partial<Record<KindKey, DiffCountKey>> = {
+  paraModified: 'modified',
+  paraInserted: 'inserted',
+  paraDeleted: 'deleted',
+  paraMoved: 'moved',
+  items: 'items',
+};
+
+/**
+ * Count of each kind from an engine diff's `counts` (workbook or document), as the engine counted
+ * it. A kind whose count the answer does not carry is left out: not known, never 0.
+ */
 export function kindCounts(
   kind: 'xlsx' | 'docx',
   counts: DiffCountsLike | null | undefined,
 ): Partial<Record<KindKey, number>> {
   if (!counts) return {};
-  if (kind === 'docx') {
-    return {
-      paraModified: counts.modified ?? 0,
-      paraInserted: counts.inserted ?? 0,
-      paraDeleted: counts.deleted ?? 0,
-      paraMoved: counts.moved ?? 0,
-      items: counts.items ?? 0,
-    };
-  }
-  // the engine counts a formula typed over as a formula change too; show it under its own kind only
-  const hard = counts.hardcoded ?? 0;
-  return {
-    formula: Math.max(0, (counts.formula ?? 0) - hard),
-    hardcoded: hard,
-    input: counts.input ?? 0,
-    format: counts.format ?? 0,
-    recalc: counts.recalc ?? 0,
-    rowsInserted: counts.rowsInserted ?? 0,
-    rowsDeleted: counts.rowsDeleted ?? 0,
-    colsInserted: counts.colsInserted ?? 0,
-    colsDeleted: counts.colsDeleted ?? 0,
-    sheetsAdded: counts.sheetsAdded ?? 0,
-    sheetsRemoved: counts.sheetsRemoved ?? 0,
-    sheetsRenamed: counts.sheetsRenamed ?? 0,
-    items: counts.items ?? 0,
-  };
+  const fields = kind === 'docx' ? DOCX_FIELD : XLSX_FIELD;
+  return Object.fromEntries(
+    Object.entries(fields).flatMap(([key, field]) => {
+      const n = counts[field];
+      return typeof n === 'number' ? [[key, n]] : [];
+    }),
+  );
 }
 
 export interface KindChip extends KindDef {
-  n: number;
+  /** the engine's count; null when the answer does not carry it */
+  n: number | null;
   text: string;
 }
 
-/** The non-zero kinds, in reading order, each with its text ("4 formulas changed"). */
+/**
+ * The kinds present, in reading order, each with its text ("4 formulas changed"). A kind whose count
+ * the answer does not carry is shown as not known ("formulas changed: not known"), never left out as
+ * if it were 0.
+ */
 export function kindChips(
   kind: 'xlsx' | 'docx',
   counts: DiffCountsLike | null | undefined,
 ): KindChip[] {
+  if (!counts) return [];
   const byKind = kindCounts(kind, counts);
-  return (kind === 'docx' ? DOCX_KINDS : XLSX_KINDS).flatMap((def) => {
-    const n = byKind[def.key] ?? 0;
+  return (kind === 'docx' ? DOCX_KINDS : XLSX_KINDS).flatMap<KindChip>((def) => {
+    const n = byKind[def.key];
+    if (n === undefined) return [{ ...def, n: null, text: `${def.many}: not known` }];
     if (n <= 0) return [];
     return [{ ...def, n, text: `${n.toLocaleString('en-US')} ${n === 1 ? def.one : def.many}` }];
   });
