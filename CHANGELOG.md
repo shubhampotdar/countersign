@@ -59,6 +59,13 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - One server per data folder is enforced: a second server refuses to start while the first is alive, and takes over within 15 seconds of one that died.
 - A fraction typed as `1 1/2`, a date typed as `2024/03/04` and an amount typed as `$-5` are read as Excel reads them.
 - A test built over every function the calculation engine knows: after a cell a formula names changes its value or its kind, the value written equals a full recalculation or the formula is marked.
+- A comparison names everything that differs, not only what it lists in detail: hidden rows and columns, links, protection, the calculation mode, page setup, pictures, comments, fields, headers and footers, styles and list numbering each get a line under "Also different", and anything else is named by the part it is in. "No changes" now means that nothing differs but a short list of noise (save times, revision ids, the calculation chain), which the limitations page gives.
+- Rows and columns added past the end of the data are listed as "added at the end", apart from those inserted between others. Empty rows and columns past the end are not counted.
+- Every number shown about a comparison is a field of the comparison, in total and per sheet. No page and no server code adds counts up.
+- A download, a redline, an evidence pack or an audit export asked for by a signed-in browser must say who the tab is acting as, or it is refused with 428 `acting_as_required`. Tokens are unaffected.
+- A comparison that ran out of time answers 503 `timed_out`, and "Ask again" runs it again. Only a refusal for size is remembered for good.
+- After an answer that was lost, a merge, an upload, a new file and a draft from a returned copy offer "Check again" as the editors do, and sending again uses the same request key.
+- The limitations page gives, for six ordinary shapes of workbook, the measured size at which formulas stop being recalculated. Each is a case in the benchmark.
 - Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -133,6 +140,17 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - The merge size limit counts empty cells that carry only a format.
 - Defined names in any script are computed, not only followed.
 - For a save sent with a key, anything that is not the server's own answer (a timeout, a gateway error, a cut-off reply) is "cannot tell", and the page asks what became of it.
+- A typed formula is stored as Excel stores it: a newer function (`XLOOKUP`, `IFS`, `TEXTJOIN`, `MAXIFS` and the rest) gets the prefix the file format requires, and is shown and compared without it. A function that needs more than a prefix to be stored right is refused with the reason.
+- `SUBTOTAL` is computed as Excel computes it, leaving out cells that are themselves subtotals. `AGGREGATE` over such cells is marked.
+- A reference across a run of sheets (`Jan:Mar!A1`), quoted or not, is computed over the sheets it spans.
+- A stored value is kept and marked, not replaced, wherever the calculation engine does not reproduce the value Excel stored, in any of the three files of a merge.
+- A function that takes a range reads by position unless a generated test shows its result does not depend on the order of the cells or on empty lines. `SERIESSUM`, `NPV` and `IRR` read by position.
+- Text that Excel and the calculation engine may not both read as a number (a no-break space, a thin space, full-width digits) marks the formulas that read it.
+- The records both sides add at the end of a list are one run: a total, a defined name, a table, a validation, a conditional format or a print area that a side stretched over its own new record reaches the last record of the run, and each such range is named. A range neither side stretched is left as written and named.
+- The formula budget counts what costs: many formulas reading the same ranges cost each range once. A 12-month lookup grid is recalculated after an edit to about 900 rows, where it stopped near 400.
+- Whether another server is alive is decided by a counter it advances, never by comparing clocks, and a server that loses its data folder exits with an error.
+- Discard while a save is on its way applies only to what was typed since the save was sent.
+- A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -230,6 +248,23 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - With the browser's storage full, a save whose outcome was unknown left the page on "Still saving" with no way out.
 - A sign-in being checked against the old password while a reset completed still got a session.
 - The status of a request key still gave the saved version's record to someone who had since lost access to the workspace.
+- A typed `XLOOKUP`, `IFS` or other newer function was written without its prefix, which Excel shows as `#NAME?`.
+- A grand total by `SUBTOTAL` over group subtotals was written double after an edit or a merge.
+- A formula over a run of sheets with a quoted name was written as `#REF!`.
+- A comparison said "No changes" for a hidden row, a changed link, protection or manual calculation in a workbook, and for a replaced picture, a reworded comment, the page orientation, margins or a field in a document.
+- A row typed below the data was counted with the empty rows above it as rows inserted.
+- Two people each adding a line to a list and extending the total got a conflict on the total; one extending it left the other person's record out.
+- A range used where one value is expected kept the old row's value when its formula moved.
+- A value typed into a cell of an array formula was written, leaving the array's other values as they were. It is refused, as Excel refuses it. An array's cells no longer raise a conflict that nobody caused.
+- An edit or a conflict choice of an unknown kind was treated as the last kind the code knew; an unknown edit could empty a sheet. Both are refused.
+- A comparison that timed out on a busy server was remembered as too large until the server restarted.
+- A second server whose clock was ahead took the data folder from a live one at once.
+- A merge went through when the impact rule was switched on while it waited.
+- With two tabs open and another person signed in, a download from the first tab was stamped with the second person's name.
+- With the browser's storage full, the notice that another person is signed in promised that typed text was kept, then lost it on reload.
+- Discard pressed during a save came back as an offer to undo that save.
+- After a lost answer to a merge or a new file, a second click sent a second request under a new key.
+- A comment or review whose answer could not be read did not load the thread again before offering to send again.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.
