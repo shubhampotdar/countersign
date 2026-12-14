@@ -7,14 +7,19 @@
   box-shadow: var(--shadow);
 }
 .card-h {
-  padding: 14px 16px;
+  padding: var(--space-3) var(--space-4);
+  min-height: 52px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   gap: 10px;
 }
+.card-h :is(h2, h3) {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+}
 .card-b {
-  padding: 16px;
+  padding: var(--space-4);
 }
 .row {
   display: flex;
@@ -37,13 +42,13 @@
   color: var(--muted);
 }
 .small {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .tiny {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 .bold {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .nowrap {
   white-space: nowrap;
@@ -54,21 +59,21 @@
   white-space: nowrap;
 }
 .gap-lg {
-  gap: 20px;
+  gap: var(--space-5);
 }
 .mt {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 .mt-sm {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .mb {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 .hr {
   height: 1px;
   background: var(--border);
-  margin: 12px 0;
+  margin: var(--space-3) 0;
 }
 /* a group of controls under one name, without the browser's frame around it */
 fieldset.plain {
@@ -110,5 +115,5 @@ fieldset.plain > legend {
 /* the good end of a state given in words (a verified stamp or signature) */
 .ok-text {
   color: var(--ok);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }

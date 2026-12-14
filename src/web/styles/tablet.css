@@ -56,3 +56,26 @@
     grid-template-columns: 120px 1fr;
   }
 }
+
+/* a phone: the page title takes the full width, its actions go under it, headings step down */
+@media (max-width: 640px) {
+  .page {
+    padding: var(--space-4) var(--space-4) var(--space-12);
+  }
+  .ph {
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .ph .actions {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+  h1 {
+    font-size: var(--text-xl);
+  }
+  .card-h,
+  .card-b {
+    padding-left: var(--space-3);
+    padding-right: var(--space-3);
+  }
+}

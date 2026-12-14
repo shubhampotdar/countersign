@@ -1,16 +1,16 @@
 /* The kinds of change: chips, filters, structural changes in the grid and moved paragraphs. */
 
 .swatch.bad {
-  background: #fff;
+  background: var(--surface);
   border: 2px solid var(--bad);
 }
 .swatch.sheet {
-  background: #dbe9fb;
-  border: 1.5px solid #3a78c7;
+  background: var(--sheet-strong);
+  border: 1.5px solid var(--sheet-edge);
 }
 .swatch.move {
-  background: #dff3f1;
-  border: 1.5px solid #0f766e;
+  background: var(--move-strong);
+  border: 1.5px solid var(--move-edge);
 }
 .kinds {
   display: flex;
@@ -23,9 +23,9 @@
   align-items: center;
   gap: 6px;
   padding: 3px 9px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 550;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-2);
@@ -34,54 +34,54 @@
 }
 .kinds.compact .kchip {
   padding: 1px 7px;
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-book);
 }
 .kchip.t-formula {
-  background: #f5f0fe;
-  border-color: #d8c9f6;
-  color: #4b2a9a;
+  background: var(--formula-soft);
+  border-color: var(--merged-line);
+  color: var(--formula-text);
 }
 .kchip.t-input {
-  background: #fdf6dc;
-  border-color: #ecd68f;
-  color: #6b4f00;
+  background: var(--input-soft);
+  border-color: var(--warn-line);
+  color: var(--input-text);
 }
 .kchip.t-bad {
   background: var(--bad-soft);
-  border-color: #f3c3be;
+  border-color: var(--bad-line);
   color: var(--bad);
-  font-weight: 650;
+  font-weight: var(--weight-bold);
 }
 .kchip.t-ins {
   background: var(--ins);
-  border-color: #b7dfc1;
-  color: #1b6b33;
+  border-color: var(--ok-line);
+  color: var(--ins-text);
 }
 .kchip.t-del {
   background: var(--del);
-  border-color: #f2c2bd;
-  color: #8a241c;
+  border-color: var(--bad-line);
+  color: var(--bad-text);
 }
 .kchip.t-sheet {
-  background: #eaf2fd;
-  border-color: #c3d8f3;
-  color: #1d5fa8;
+  background: var(--sheet-soft);
+  border-color: var(--sheet-line);
+  color: var(--sheet-text);
 }
 .kchip.t-move {
-  background: #e6f5f3;
-  border-color: #b6e0da;
-  color: #0f5f58;
+  background: var(--move-soft);
+  border-color: var(--move-line);
+  color: var(--move-text);
 }
 .kchip.t-format {
-  background: #f3f4f6;
+  background: var(--grid-head);
   color: var(--text-2);
 }
 .kchip.t-recalc {
-  background: #f4f7fb;
-  border-color: #dbe3ef;
+  background: var(--recalc-soft);
+  border-color: var(--recalc-chip-line);
   color: var(--recalc-text);
-  font-weight: 450;
+  font-weight: var(--weight-book);
 }
 /* the filter is a <fieldset>: drop its default frame and min-content sizing */
 fieldset.kinds {
@@ -93,7 +93,7 @@ fieldset.kinds {
 .kchip.toggle {
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .kchip.toggle:hover {
   border-color: var(--brand-2);
@@ -104,7 +104,7 @@ fieldset.kinds {
 }
 .kinds.filter .kchip.toggle[data-kind='all'].on {
   background: var(--brand);
-  color: #fff;
+  color: var(--on-brand);
   box-shadow: none;
 }
 .diff-toolbar {
@@ -123,10 +123,10 @@ fieldset.kinds {
 table.sheet .axis-tag {
   display: inline-block;
   margin-left: 5px;
-  font-size: 9.5px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: var(--weight-heavy);
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   line-height: 14px;
   text-decoration: none;
   vertical-align: 1px;
@@ -134,12 +134,12 @@ table.sheet .axis-tag {
 table.sheet th.k-ins .axis-tag,
 table.sheet tr.r-ins th.rh .axis-tag {
   background: var(--ins-line);
-  color: #fff;
+  color: var(--on-brand);
 }
 table.sheet th.k-del .axis-tag,
 table.sheet tr.r-del th.rh .axis-tag {
   background: var(--del-line);
-  color: #fff;
+  color: var(--on-brand);
 }
 table.sheet.has-axis th.rh {
   width: 104px;
@@ -154,13 +154,13 @@ table.sheet tr.r-del td:first-of-type {
   box-shadow: inset 3px 0 0 var(--del-line);
 }
 table.sheet td.c-hard {
-  background: #fff1ef !important;
+  background: var(--hard-soft) !important;
   box-shadow: inset 0 0 0 2px var(--bad);
   color: var(--bad);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 table.sheet td.c-dim {
-  background: #fff;
+  background: var(--surface);
 }
 table.sheet td.in-run {
   outline: 1.5px dashed var(--brand-2);
@@ -171,29 +171,29 @@ table.sheet td.in-run {
   gap: 8px;
   align-items: center;
   padding: 7px 12px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   border-bottom: 1px solid var(--border);
 }
 .sheet-banner.ins {
   background: var(--ins);
-  color: #14572a;
+  color: var(--ok-text);
 }
 .sheet-banner.del {
   background: var(--del);
-  color: #8a241c;
+  color: var(--bad-text);
 }
 .sheet-banner.sheet {
-  background: #eaf2fd;
-  color: #1d5fa8;
+  background: var(--sheet-soft);
+  color: var(--sheet-text);
 }
 .tag.sheet {
-  background: #eaf2fd;
-  border-color: #c3d8f3;
-  color: #1d5fa8;
+  background: var(--sheet-soft);
+  border-color: var(--sheet-line);
+  color: var(--sheet-text);
 }
 .tag.run-tag {
   background: var(--brand-soft);
-  border-color: #c8d5ee;
+  border-color: var(--brand-line);
   color: var(--brand);
 }
 .type-badge.bad {
@@ -202,32 +202,32 @@ table.sheet td.in-run {
 }
 .chg .hc-tag {
   display: inline-block;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: var(--text-micro);
+  font-weight: var(--weight-heavy);
   color: var(--bad);
   background: var(--bad-soft);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0 5px;
 }
 .chg .mono-s {
   font-family: var(--mono);
-  font-weight: 500;
-  font-size: 11.5px;
+  font-weight: var(--weight-book);
+  font-size: var(--text-xs);
 }
 .chg .run-note {
   margin-top: 2px;
 }
 .chg.sheet-item b {
-  color: #1d5fa8;
+  color: var(--sheet-text);
 }
 .sheet-tab.st-added {
-  color: #1b6b33;
+  color: var(--ins-text);
 }
 .sheet-tab.st-removed {
-  color: #8a241c;
+  color: var(--bad-text);
 }
 .sheet-tab.st-renamed {
-  color: #1d5fa8;
+  color: var(--sheet-text);
 }
 .examples {
   display: grid;
@@ -238,11 +238,11 @@ table.sheet td.in-run {
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text);
   text-decoration: none;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .example:hover {
   background: var(--surface-2);
@@ -250,7 +250,7 @@ table.sheet td.in-run {
 }
 .example .ex-title {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -258,38 +258,38 @@ table.sheet td.in-run {
   max-width: 240px;
 }
 .blk.b-move {
-  background: #eef8f6;
-  border-left-color: #0f766e;
+  background: var(--move-tint);
+  border-left-color: var(--move-edge);
 }
 .move-tag {
   display: inline-flex;
   gap: 4px;
   align-items: center;
-  font-size: 11px;
-  font-weight: 650;
-  color: #0f5f58;
-  background: #dff3f1;
-  border-radius: 4px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  color: var(--move-text);
+  background: var(--move-strong);
+  border-radius: var(--radius-xs);
   padding: 0 6px;
 }
 .blk.b-move-from {
-  background: #f6fbfa;
-  border-left-color: #8cc9c1;
+  background: var(--move-faint);
+  border-left-color: var(--move-edge-soft);
   color: var(--muted);
 }
 .blk.b-move-from .moved-away-text {
   text-decoration: line-through;
-  text-decoration-color: rgba(15, 118, 110, 0.45);
+  text-decoration-color: var(--move-strike);
   opacity: 0.75;
 }
 .type-badge.move {
-  background: #dff3f1;
-  color: #0f5f58;
+  background: var(--move-strong);
+  color: var(--move-text);
 }
 /* a change of a kind without its own view yet: the old text struck through, the new as added */
 .other-value {
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   overflow-wrap: anywhere;
 }
 .other-value.before {
@@ -320,16 +320,16 @@ table.sheet td.in-run {
   white-space: pre-wrap;
 }
 .item-text del {
-  background: var(--del-bg, #ffe1e1);
+  background: var(--del-bg, var(--word-del));
   text-decoration: line-through;
 }
 .item-text ins {
-  background: var(--ins-bg, #d9f5df);
+  background: var(--ins-bg, var(--word-ins));
   text-decoration: none;
 }
 .tag.item-added {
   color: var(--ok);
 }
 .tag.item-removed {
-  color: #a1281b;
+  color: var(--bad-text);
 }

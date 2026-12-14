@@ -11,13 +11,13 @@
   gap: 8px;
 }
 .ev-head h1 {
-  font-size: 22px;
+  font-size: var(--text-2xl);
 }
 .ev-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 18px;
-  font-size: 13px;
+  font-size: var(--text-md);
   color: var(--text-2);
 }
 .ev-section {
@@ -26,7 +26,7 @@
   break-inside: avoid-page;
 }
 .ev-section h2 {
-  font-size: 15px;
+  font-size: var(--text-lg);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -35,10 +35,10 @@
 .ev-n {
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--brand);
-  color: #fff;
-  font-size: 12px;
+  color: var(--on-brand);
+  font-size: var(--text-sm);
   display: inline-grid;
   place-items: center;
 }
@@ -49,20 +49,20 @@
 .ev-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   margin-top: 6px;
 }
 .ev-table th {
   text-align: left;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   padding: 6px 8px;
   border-bottom: 1px solid var(--border-strong);
 }
 .ev-table td {
   padding: 7px 8px;
-  border-bottom: 1px solid #eef0f3;
+  border-bottom: 1px solid var(--surface-sunken);
   vertical-align: top;
   overflow-wrap: anywhere;
 }
@@ -75,8 +75,8 @@
   color: var(--muted);
 }
 .ev-table td.serif {
-  font-family: Georgia, serif;
-  font-size: 13px;
+  font-family: var(--font-doc);
+  font-size: var(--text-md);
 }
 .ev-list {
   margin: 6px 0;
@@ -84,7 +84,7 @@
 }
 code.sha {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   word-break: break-all;
   color: var(--text-2);
 }
@@ -95,7 +95,7 @@ code.sha {
   gap: 8px;
   align-items: flex-start;
   margin-top: 10px;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 
 /* a key fingerprint is long and has no spaces: it wraps anywhere rather than overflow the page */
@@ -145,9 +145,9 @@ code.sha {
 
 /* what the comparison did not cover: never folded away, on screen or on paper */
 .ev-notices {
-  border-left: 3px solid #d4a72c;
-  background: #fff8e1;
+  border-left: 3px solid var(--warn-solid);
+  background: var(--warn-soft);
   padding: 8px 12px;
   margin-bottom: 10px;
-  font-size: 13px;
+  font-size: var(--text-md);
 }

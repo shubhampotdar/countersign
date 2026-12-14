@@ -10,10 +10,10 @@
   align-items: center;
   gap: 6px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 4px 10px;
-  font-size: 12.5px;
-  background: #fff;
+  font-size: var(--text-sm);
+  background: var(--surface);
   color: var(--text-2);
   cursor: default;
 }
@@ -29,9 +29,11 @@
 .swatch {
   width: 11px;
   height: 11px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   display: inline-block;
   flex: none;
+  /* not the text field that shares the .input name */
+  min-height: 0;
   padding: 0;
   box-shadow: none;
 }
@@ -45,11 +47,11 @@
 }
 .swatch.recalc {
   background: var(--recalc);
-  border: 1px solid #c9d5e8;
+  border: 1px solid var(--recalc-line);
 }
 .swatch.format {
-  background: #fff;
-  border: 1.5px dashed #8a94a6;
+  background: var(--surface);
+  border: 1.5px dashed var(--format-line);
 }
 .swatch.ins {
   background: var(--ins);

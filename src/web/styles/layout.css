@@ -3,25 +3,30 @@
 .topbar {
   height: 56px;
   background: var(--brand);
-  color: #fff;
+  color: var(--on-brand);
   display: flex;
   align-items: center;
-  padding: 0 20px;
-  gap: 18px;
+  padding: 0 var(--space-5);
+  gap: var(--space-4);
   position: sticky;
+  box-shadow: var(--shadow-sm);
   top: 0;
   z-index: 40;
 }
 .topbar a {
-  color: #fff;
+  color: var(--on-brand);
+}
+/* on the dark bar the ring is white, so it shows */
+.topbar :focus-visible {
+  outline-color: var(--on-brand);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 650;
-  font-size: 16px;
-  letter-spacing: -0.01em;
+  font-weight: var(--weight-bold);
+  font-size: var(--text-lg);
+  letter-spacing: var(--tracking-tight);
 }
 .brand,
 .brand:hover {
@@ -30,8 +35,8 @@
 .brand-mark {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-sm);
+  background: var(--on-brand-fill);
   display: grid;
   place-items: center;
 }
@@ -39,8 +44,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  color: rgba(255, 255, 255, 0.75);
-  font-size: 13.5px;
+  color: var(--on-brand-2);
+  font-size: var(--text-md);
   min-width: 0;
   overflow: hidden;
 }
@@ -56,10 +61,10 @@
   gap: 6px;
 }
 .crumbs .current {
-  color: #fff;
+  color: var(--on-brand);
 }
 .crumbs a {
-  color: rgba(255, 255, 255, 0.9);
+  color: var(--on-brand);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -73,25 +78,25 @@
   flex: 1;
 }
 .page {
-  max-width: 1240px;
+  max-width: var(--page-max);
   margin: 0 auto;
-  padding: 24px 24px 64px;
+  padding: var(--space-6) var(--space-6) var(--space-16);
 }
 .page.wide {
   max-width: none;
-  padding: 16px 20px 40px;
+  padding: var(--space-4) var(--space-5) var(--space-10);
 }
 .footer-note {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
   text-align: center;
-  padding: 24px;
+  padding: var(--space-6);
 }
 
 /* a settings page: its sections on the left, the chosen one beside them */
 .settings-layout {
   display: flex;
-  gap: 18px;
+  gap: var(--space-5);
   align-items: flex-start;
 }
 .settings-nav {
@@ -103,12 +108,21 @@
 }
 .settings-nav a {
   padding: 7px 10px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+}
+.settings-nav a:hover {
+  background: var(--surface-hover);
   color: var(--text);
+  text-decoration: none;
 }
 .settings-nav a.active {
-  background: var(--surface-2);
-  font-weight: 600;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  box-shadow:
+    inset 2px 0 0 var(--brand-2),
+    var(--shadow-sm);
 }
 
 /* the first steps on an empty home page */
@@ -134,7 +148,7 @@
   margin: 0;
 }
 .about-facts dt {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .about-facts dd {
   margin: 0;
@@ -148,7 +162,7 @@
 /* the keyboard shortcut sheet */
 .shortcut-group h3 {
   margin: 12px 0 6px;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .shortcut-group dl {
   margin: 0;
@@ -158,7 +172,7 @@
   grid-template-columns: 180px 1fr;
   gap: 12px;
   padding: 3px 0;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .shortcut-row dt {
   display: flex;
@@ -172,7 +186,7 @@ kbd {
   font: 12px var(--mono, monospace);
   border: 1px solid var(--border);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0 5px;
   background: var(--surface-2);
 }
@@ -182,13 +196,13 @@ kbd {
   position: relative;
   display: inline-flex;
   align-items: center;
-  color: #fff;
+  color: var(--on-brand);
   padding: 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .bell:hover,
 .bell:focus-visible {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--on-brand-fill);
 }
 .bell-count {
   position: absolute;
@@ -196,12 +210,13 @@ kbd {
   right: -2px;
   min-width: 16px;
   padding: 0 4px;
-  border-radius: 8px;
-  background: #d1242f;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
+  border-radius: var(--radius);
+  background: var(--alert);
+  color: var(--on-brand);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-heavy);
   line-height: 16px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
 
@@ -210,5 +225,5 @@ kbd {
   background: var(--surface-2);
 }
 .notification.unread a {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }

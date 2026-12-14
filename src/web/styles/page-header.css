@@ -3,8 +3,8 @@
 .ph {
   display: flex;
   align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 18px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
 }
 .ph .title-row {
   display: flex;
@@ -14,7 +14,7 @@
 }
 .ph .sub {
   color: var(--muted);
-  margin-top: 6px;
+  margin-top: var(--space-2);
   display: flex;
   gap: 8px;
   align-items: center;
@@ -28,6 +28,7 @@
   justify-content: flex-end;
 }
 .cr-num {
-  color: var(--muted);
-  font-weight: 400;
+  color: var(--faint);
+  font-weight: var(--weight-normal);
+  font-variant-numeric: tabular-nums;
 }

@@ -30,8 +30,8 @@
   align-items: center;
   gap: 8px;
   background: var(--surface-2);
-  font-weight: 600;
-  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-md);
   min-height: 44px;
 }
 .pane-b {
@@ -43,19 +43,19 @@
   overflow: auto;
   flex: 1;
   min-height: 0;
-  background: #fff;
+  background: var(--surface);
   position: relative;
 }
 table.sheet {
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   table-layout: fixed;
 }
 table.sheet th,
 table.sheet td {
-  border-right: 1px solid #e6e8ec;
-  border-bottom: 1px solid #e6e8ec;
+  border-right: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
   padding: 0 6px;
   height: 24px;
   white-space: nowrap;
@@ -65,24 +65,24 @@ table.sheet td {
 table.sheet thead th {
   position: sticky;
   top: 0;
-  background: #f3f4f6;
-  color: #5b6475;
-  font-weight: 500;
+  background: var(--grid-head);
+  color: var(--grid-head-text);
+  font-weight: var(--weight-book);
   z-index: 3;
   text-align: center;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 table.sheet th.rh {
   position: sticky;
   left: 0;
-  background: #f3f4f6;
-  color: #5b6475;
-  font-weight: 500;
+  background: var(--grid-head);
+  color: var(--grid-head-text);
+  font-weight: var(--weight-book);
   z-index: 2;
   text-align: center;
   width: 44px;
   min-width: 44px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 table.sheet thead th.corner {
   left: 0;
@@ -91,14 +91,14 @@ table.sheet thead th.corner {
 table.sheet td {
   cursor: cell;
   position: relative;
-  background: #fff;
+  background: var(--surface);
 }
 table.sheet td.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 table.sheet td.b {
-  font-weight: 650;
+  font-weight: var(--weight-bold);
 }
 table.sheet td.i {
   font-style: italic;
@@ -116,34 +116,34 @@ table.sheet td.c-recalc {
   color: var(--recalc-text);
 }
 table.sheet td.c-format {
-  box-shadow: inset 0 0 0 1.5px #8a94a6;
+  box-shadow: inset 0 0 0 1.5px var(--format-line);
 }
 table.sheet td.c-edited {
-  background: #fff3c4 !important;
-  box-shadow: inset 0 0 0 1.5px #d39e00;
+  background: var(--edited) !important;
+  box-shadow: inset 0 0 0 1.5px var(--edited-line);
 }
 table.sheet.hide-recalc td.c-recalc {
-  background: #fff !important;
+  background: var(--surface) !important;
   color: inherit;
 }
 table.sheet tr.r-ins td {
   background: var(--ins);
 }
 table.sheet tr.r-ins th.rh {
-  background: #cdebd3;
-  color: #1b6b33;
-  font-weight: 700;
+  background: var(--ins-strong);
+  color: var(--ins-text);
+  font-weight: var(--weight-heavy);
 }
 table.sheet tr.r-del td {
   background: var(--del);
-  color: #8a241c;
+  color: var(--bad-text);
   text-decoration: line-through;
-  text-decoration-color: rgba(192, 54, 44, 0.5);
+  text-decoration-color: var(--del-strike);
 }
 table.sheet tr.r-del th.rh {
-  background: #f6cfcb;
-  color: #8a241c;
-  font-weight: 700;
+  background: var(--del-strong);
+  color: var(--bad-text);
+  font-weight: var(--weight-heavy);
   text-decoration: line-through;
 }
 table.sheet td.k-ins {
@@ -151,17 +151,17 @@ table.sheet td.k-ins {
 }
 table.sheet td.k-del {
   background: var(--del);
-  color: #8a241c;
+  color: var(--bad-text);
   text-decoration: line-through;
 }
 table.sheet th.k-ins {
-  background: #cdebd3 !important;
-  color: #1b6b33 !important;
-  font-weight: 700 !important;
+  background: var(--ins-strong) !important;
+  color: var(--ins-text) !important;
+  font-weight: var(--weight-heavy) !important;
 }
 table.sheet th.k-del {
-  background: #f6cfcb !important;
-  color: #8a241c !important;
+  background: var(--del-strong) !important;
+  color: var(--bad-text) !important;
   text-decoration: line-through;
 }
 table.sheet td.sel {
@@ -171,7 +171,7 @@ table.sheet td.sel {
 }
 table.sheet tr.sel-row th.rh,
 table.sheet th.sel-col {
-  background: #dfe6f3;
+  background: var(--grid-select);
   color: var(--brand);
 }
 .cmark {
@@ -180,21 +180,21 @@ table.sheet th.sel-col {
   right: 0;
   width: 0;
   height: 0;
-  border-top: 8px solid #e07b39;
+  border-top: 8px solid var(--attention);
   border-left: 8px solid transparent;
 }
 .sheet-tabs {
   display: flex;
   gap: 2px;
   border-top: 1px solid var(--border);
-  background: #f3f4f6;
+  background: var(--grid-head);
   padding: 0 6px;
   overflow-x: auto;
   flex: none;
 }
 .sheet-tab {
   padding: 7px 14px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   border: 0;
   background: none;
   cursor: pointer;
@@ -206,25 +206,25 @@ table.sheet th.sel-col {
   white-space: nowrap;
 }
 .sheet-tab.active {
-  background: #fff;
+  background: var(--surface);
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   border-bottom-color: var(--brand-2);
 }
 .sheet-tab .dot {
   min-width: 18px;
   height: 18px;
-  border-radius: 9px;
-  background: #e07b39;
-  color: #fff;
-  font-size: 10.5px;
+  border-radius: var(--radius-pill);
+  background: var(--attention);
+  color: var(--on-brand);
+  font-size: var(--text-micro);
   display: inline-grid;
   place-items: center;
   padding: 0 5px;
-  font-weight: 700;
+  font-weight: var(--weight-heavy);
 }
 .sheet-tab .dot.quiet {
-  background: #c4cddb;
+  background: var(--border-strong);
 }
 
 .chg-group {
@@ -232,8 +232,8 @@ table.sheet th.sel-col {
 }
 .chg-group-h {
   padding: 8px 12px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
   color: var(--muted);
   display: flex;
   justify-content: space-between;
@@ -252,37 +252,38 @@ table.sheet th.sel-col {
   cursor: pointer;
   align-items: flex-start;
   border: 0;
-  border-top: 1px solid #f0f1f4;
+  border-top: 1px solid var(--surface-sunken);
   background: none;
   text-align: left;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 /* the surrounding text colour instead of the browser's button colour, without outranking .muted */
 :where(button.chg) {
   color: inherit;
 }
 .chg:hover {
-  background: #f6f8fb;
+  background: var(--surface-hover);
 }
 .chg.active {
   background: var(--brand-soft);
 }
 .chg .addr {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--muted);
 }
 .chg .vals {
+  font-variant-numeric: tabular-nums;
   color: var(--text-2);
   margin-top: 2px;
 }
 .chg .vals .from {
   text-decoration: line-through;
-  color: #a0453c;
+  color: var(--del-text);
 }
 .chg .vals .to {
-  color: #1e6b37;
-  font-weight: 600;
+  color: var(--ins-text);
+  font-weight: var(--weight-semibold);
 }
 .chg .sw {
   margin-top: 3px;
@@ -298,7 +299,7 @@ table.sheet th.sel-col {
   display: grid;
   grid-template-columns: 84px 1fr;
   gap: 6px 10px;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .kv dt {
   color: var(--muted);
@@ -310,7 +311,7 @@ table.sheet th.sel-col {
 }
 .valbox {
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
   background: var(--surface-2);
 }
@@ -321,12 +322,13 @@ table.sheet th.sel-col {
   border-left: 3px solid var(--ins-line);
 }
 .valbox .v {
-  font-weight: 600;
-  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-base);
 }
 .valbox .f {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-2);
   margin-top: 3px;
   overflow-wrap: anywhere;
@@ -335,40 +337,43 @@ table.sheet th.sel-col {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
   padding: 3px 9px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   width: auto;
   border: 0;
   flex: none;
+  /* not the text field that shares the .input name */
+  min-height: 0;
+  line-height: var(--leading-tight);
 }
 .type-badge.input {
   background: var(--input);
-  color: #6b4f00;
+  color: var(--input-text);
 }
 .type-badge.formula {
   background: var(--formula);
-  color: #4b2a9a;
+  color: var(--formula-text);
 }
 .type-badge.recalc {
   background: var(--recalc);
   color: var(--recalc-text);
 }
 .type-badge.format {
-  background: #f0f1f4;
+  background: var(--surface-sunken);
   color: var(--text-2);
 }
 .type-badge.ins {
   background: var(--ins);
-  color: #1b6b33;
+  color: var(--ins-text);
 }
 .type-badge.del {
   background: var(--del);
-  color: #8a241c;
+  color: var(--bad-text);
 }
 .type-badge.none {
-  background: #f0f1f4;
+  background: var(--surface-sunken);
   color: var(--muted);
 }
 /* a formula not recalculated: its stored value may be out of date */
@@ -384,6 +389,6 @@ table.sheet td:focus-visible {
 
 /* a formula the engine could not recalculate: its stored value may be out of date */
 table.sheet td.stale {
-  outline: 1px dashed #b7791f;
+  outline: 1px dashed var(--stale-line);
   outline-offset: -3px;
 }

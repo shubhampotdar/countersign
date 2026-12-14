@@ -26,21 +26,21 @@
 }
 .mb-ic.ok {
   background: var(--ok);
-  color: #fff;
+  color: var(--on-brand);
 }
 .mb-ic.bad {
   background: var(--bad);
-  color: #fff;
+  color: var(--on-brand);
 }
 .mb-ic.warn {
-  background: #d4a72c;
-  color: #fff;
+  background: var(--warn-solid);
+  color: var(--on-brand);
 }
 .mb-ic.merged {
   background: var(--merged);
-  color: #fff;
+  color: var(--on-brand);
 }
 .mb-ic.muted {
-  background: #9aa3b2;
-  color: #fff;
+  background: var(--faint);
+  color: var(--on-brand);
 }

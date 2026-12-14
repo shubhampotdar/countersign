@@ -2,12 +2,12 @@
 
 .kbd {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   border: 1px solid var(--border-strong);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0 4px;
-  background: #fff;
+  background: var(--surface);
 }
 .formula-bar {
   display: flex;
@@ -15,13 +15,13 @@
   align-items: center;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  background: #fff;
+  background: var(--surface);
 }
 .formula-bar .addr {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   padding: 6px 8px;
   min-width: 64px;
   text-align: center;
@@ -29,5 +29,5 @@
 }
 .formula-bar .input {
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: var(--text-md);
 }

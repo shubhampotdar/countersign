@@ -6,9 +6,9 @@
 }
 .tl-item {
   display: flex;
-  gap: 12px;
+  gap: var(--space-3);
   position: relative;
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 .tl-item::before {
   content: '';
@@ -25,7 +25,7 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #eef0f3;
+  background: var(--surface-sunken);
   color: var(--text-2);
   flex: none;
   z-index: 1;
@@ -33,19 +33,25 @@
 }
 .tl-icon.ok {
   background: var(--ok);
-  color: #fff;
+  color: var(--on-brand);
 }
 .tl-icon.bad {
   background: var(--bad);
-  color: #fff;
+  color: var(--on-brand);
 }
 .tl-icon.merged {
   background: var(--merged);
-  color: #fff;
+  color: var(--on-brand);
 }
 .tl-icon.brand {
   background: var(--brand);
-  color: #fff;
+  color: var(--on-brand);
+}
+/* an avatar on the line sits above it, ringed in the page colour like the icons */
+.tl-item > .avatar {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 2px var(--bg);
 }
 .tl-body {
   padding-top: 6px;
@@ -55,7 +61,7 @@
 }
 .tl-body b {
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .comment-card {
   border: 1px solid var(--border);
@@ -66,16 +72,16 @@
 .comment-card .ch {
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
-  padding: 8px 12px;
+  padding: var(--space-2) var(--space-3);
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
   border-radius: var(--radius) var(--radius) 0 0;
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .comment-card .cb {
-  padding: 10px 12px;
-  line-height: 1.5;
+  padding: 10px var(--space-3);
+  line-height: var(--leading);
   white-space: pre-wrap;
 }
 .comment-card.resolved {

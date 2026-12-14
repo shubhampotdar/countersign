@@ -7,9 +7,10 @@
 .list-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border);
+  transition: background-color var(--dur-fast) var(--ease);
 }
 .list-item:first-child {
   border-top: 0;
@@ -18,15 +19,17 @@
   background: var(--surface-2);
 }
 .empty {
-  padding: 28px;
+  padding: var(--space-8) var(--space-6);
   text-align: center;
   color: var(--muted);
+  line-height: var(--leading);
+  text-wrap: balance;
 }
 
 .grid-2 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 24px;
+  gap: var(--space-6);
   align-items: start;
 }
 /* what changed since a version: the key outputs, with the merged requests beside them */
@@ -37,17 +40,17 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .sidebar-section {
-  padding: 14px 0;
+  padding: var(--space-4) 0;
   border-bottom: 1px solid var(--border);
 }
 .sidebar-section:first-child {
   padding-top: 0;
 }
 .sidebar-section h4 {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--muted);
-  font-weight: 600;
-  margin-bottom: 10px;
+  font-weight: var(--weight-semibold);
+  margin-bottom: var(--space-2);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -73,7 +76,7 @@
 /* a mention in a comment, and the people offered while writing one */
 .mention {
   color: var(--brand-2);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .mention-box {
   position: relative;
@@ -118,5 +121,5 @@
   gap: 6px;
   padding: 2px 4px 2px 6px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }

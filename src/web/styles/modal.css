@@ -4,8 +4,8 @@
   padding: 0;
   border: 0;
   color: inherit;
-  background: #fff;
-  border-radius: 12px;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
   width: 560px;
   max-width: calc(100% - 40px);
   max-height: calc(100vh - 40px);
@@ -16,23 +16,26 @@
   flex-direction: column;
 }
 .modal::backdrop {
-  background: rgba(17, 24, 39, 0.45);
+  background: var(--scrim);
 }
 .modal-h {
-  padding: 16px 20px;
+  padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
 }
 .modal-b {
-  padding: 18px 20px;
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-4);
   overflow: auto;
+  line-height: var(--leading);
 }
 .modal-f {
-  padding: 14px 20px;
+  padding: var(--space-3) var(--space-5);
+  background: var(--surface-2);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   border-top: 1px solid var(--border);
   display: flex;
   justify-content: flex-end;
@@ -41,4 +44,7 @@
 /* a form around the body and footer takes no box of its own, so the layout is the same with or without */
 .modal-form {
   display: contents;
+}
+.modal-h :is(h2, h3) {
+  font-size: var(--text-lg);
 }

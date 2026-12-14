@@ -9,24 +9,24 @@
   border: 1px solid;
 }
 .banner.info {
-  background: #eef4ff;
-  border-color: #c9d8f6;
-  color: #1c3d7a;
+  background: var(--info-soft);
+  border-color: var(--info-line);
+  color: var(--info-text);
 }
 .banner.warn {
   background: var(--warn-soft);
-  border-color: #f0d68b;
-  color: #6b4a00;
+  border-color: var(--warn-line);
+  color: var(--warn-text);
 }
 .banner.ok {
   background: var(--ok-soft);
-  border-color: #bfe3c8;
-  color: #14572a;
+  border-color: var(--ok-line);
+  color: var(--ok-text);
 }
 .banner.bad {
   background: var(--bad-soft);
-  border-color: #f3c3be;
-  color: #8a241c;
+  border-color: var(--bad-line);
+  color: var(--bad-text);
 }
 
 /* several notices in one banner, one to a line */

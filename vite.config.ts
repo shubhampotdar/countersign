@@ -20,6 +20,8 @@ export default defineConfig({
   server: {
     port: webPort,
     strictPort: true,
-    proxy: { '/api': `http://localhost:${apiPort}` },
+    // the app's own modules live in src/web/api, which Vite serves at /api/*.ts: only the rest of
+    // /api is the server's
+    proxy: { '^/api/(?!.*\\.tsx?(?:\\?|$))': `http://localhost:${apiPort}` },
   },
 });

@@ -1,38 +1,217 @@
-/* Design tokens: colours, radii, shadows and fonts. Everything else refers to these. */
+/*
+ * Design tokens: type, space, radii, colours, shadows, focus and motion. Every other stylesheet
+ * refers to these; a value that is not here is a one-off and should become a token first.
+ */
 
 :root {
+  /* ---- type ---- */
+  --font-sans:
+    'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+    sans-serif;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  /* a document's own face: a book serif the system already has */
+  --font-doc: Charter, 'Iowan Old Style', 'Sitka Text', Cambria, Georgia, 'Times New Roman', serif;
+
+  /* one scale for the whole app: dense UI steps by 1px, headings by a larger ratio */
+  --text-micro: 10.5px; /* counters, avatars */
+  --text-xs: 11.5px; /* caps labels, tags, cell addresses */
+  --text-sm: 12.5px; /* secondary text, chips, the grid */
+  --text-md: 13.5px; /* controls and dense lists */
+  --text-base: 14px; /* body */
+  --text-lg: 16px; /* card and section titles, h3 */
+  --text-xl: 18px; /* h2 */
+  --text-2xl: 22px; /* h1, big numbers */
+  --text-doc: 15px; /* a document's body, in its own face */
+
+  --leading-tight: 1.25;
+  --leading: 1.5;
+  --leading-doc: 1.65;
+
+  --weight-normal: 400;
+  --weight-book: 500;
+  --weight-medium: 550;
+  --weight-semibold: 600;
+  --weight-bold: 650;
+  --weight-heavy: 700;
+
+  --tracking-tight: -0.011em;
+  --tracking-display: -0.017em;
+  --tracking-wide: 0.02em;
+  --tracking-caps: 0.04em;
+  --tracking-doc-title: 0.08em;
+
+  /* ---- space: a 4px rhythm ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  /* ---- radii ---- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* ---- controls ---- */
+  --control-h-sm: 28px;
+  --control-h: 34px;
+  --control-h-lg: 40px;
+
+  /* ---- neutrals ---- */
   --bg: #f5f6f8;
   --surface: #ffffff;
   --surface-2: #fafbfc;
+  --surface-hover: #f3f5f8;
+  --surface-sunken: #eef0f3;
   --border: #e2e5ea;
-  --border-strong: #cfd4dc;
-  --text: #1b2230;
-  --text-2: #4a5466;
-  --muted: #6b7486;
+  --border-soft: #eef0f3;
+  --border-strong: #cdd2da;
+  --text: #171e2b;
+  --text-2: #444e60;
+  --muted: #5f6879;
+  --faint: #8a93a3;
+  --neutral: #6b7280;
+
+  /* ---- brand ---- */
   --brand: #1e3a6e;
+  --brand-hover: #172f5a;
   --brand-2: #2b55a3;
   --brand-soft: #e8eef9;
+  --brand-tint: #f3f6fc;
+  --brand-line: #c8d5ee;
   --accent: #0f766e;
+  --on-brand: #ffffff;
+  --on-brand-2: rgba(255, 255, 255, 0.78);
+  --on-brand-fill: rgba(255, 255, 255, 0.12);
+  --on-brand-fill-hover: rgba(255, 255, 255, 0.2);
+  --on-brand-line: rgba(255, 255, 255, 0.24);
+
+  /* ---- states: a solid, a soft fill, a line and a readable text colour for each ---- */
   --ok: #1a7f37;
+  --ok-hover: #156a2e;
   --ok-soft: #e7f5ea;
+  --ok-line: #bfe3c8;
+  --ok-text: #14572a;
   --warn: #9a6700;
+  --warn-solid: #c9971f;
   --warn-soft: #fff6dc;
+  --warn-line: #f0d68b;
+  --warn-text: #6b4a00;
   --bad: #c0362c;
+  --bad-hover: #a32c23;
   --bad-soft: #fdecea;
+  --bad-line: #f3c3be;
+  --bad-text: #8a241c;
+  --info-soft: #eef4ff;
+  --info-line: #c9d8f6;
+  --info-text: #1c3d7a;
   --merged: #6639ba;
+  --merged-hover: #552e9c;
   --merged-soft: #f1ebfb;
+  --merged-line: #d9c8f5;
+  --release-soft: #fff7e6;
+  --release-line: #f2d49b;
+  --release-text: #8a5a00;
+  /* something to look at: a comment on a cell, an unread count */
+  --attention: #d9692b;
+  --alert: #d1242f;
+
+  /* ---- what changed: workbook cells ---- */
   --input: #fbe7a6;
   --input-line: #c99a06;
+  --input-text: #6b4f00;
   --formula: #e7defc;
   --formula-line: #7c4dd6;
+  --formula-text: #4b2a9a;
   --recalc: #eef3fa;
+  --recalc-line: #c9d5e8;
   --recalc-text: #4f6488;
+  --format-line: #8a94a6;
+  --edited: #fff3c4;
+  --edited-line: #d39e00;
+  --stale-line: #b7791f;
+
+  /* ---- what changed: rows, words and paragraphs ---- */
   --ins: #e3f4e6;
+  --ins-strong: #c9edd2;
   --ins-line: #2f9e4f;
+  --ins-text: #12552a;
   --del: #fbe4e2;
+  --del-strong: #f6cfcb;
   --del-line: #d1453b;
-  --radius: 8px;
+  --del-text: #8a241c;
+  --del-strike: rgba(192, 54, 44, 0.5);
+  --mod-line: #e0a72c;
+
+  /* ---- what changed: sheets, moved paragraphs, chips ---- */
+  --sheet-soft: #eaf2fd;
+  --sheet-strong: #dbe9fb;
+  --sheet-line: #c3d8f3;
+  --sheet-edge: #3a78c7;
+  --sheet-text: #1d5fa8;
+  --move-soft: #e6f5f3;
+  --move-strong: #dff3f1;
+  --move-tint: #eef8f6;
+  --move-faint: #f6fbfa;
+  --move-line: #b6e0da;
+  --move-edge: #0f766e;
+  --move-edge-soft: #8cc9c1;
+  --move-text: #0f5f58;
+  --move-strike: rgba(15, 118, 110, 0.45);
+  --formula-soft: #f5f0fe;
+  --input-soft: #fdf6dc;
+  --recalc-soft: #f4f7fb;
+  --recalc-chip-line: #dbe3ef;
+  --hard-soft: #fff1ef;
+  --word-ins: #d9f5df;
+  --word-del: #ffe1e1;
+
+  /* ---- the workbook grid ---- */
+  --grid-line: #e6e8ec;
+  --grid-head: #f3f4f6;
+  --grid-head-text: #5b6475;
+  --grid-select: #dfe6f3;
+
+  /* ---- a document page ---- */
+  --page-ink: #1f2329;
+  --page-ground: #eef0f3;
+
+  /* ---- files ---- */
+  --file-xlsx: #1d7a45;
+  --file-docx: #2f5cb5;
+
+  /* ---- depth ---- */
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.06);
-  --shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.14);
-  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --shadow-lg: 0 12px 32px rgba(16, 24, 40, 0.14), 0 2px 6px rgba(16, 24, 40, 0.06);
+  --scrim: rgba(17, 24, 39, 0.45);
+  --toast-bg: #1b2230;
+
+  /* ---- focus: one ring for every control ---- */
+  --focus-color: #2b6fd6;
+  --focus-ring: 0 0 0 3px rgba(43, 111, 214, 0.28);
+  --focus-outline: 2px solid var(--focus-color);
+
+  /* ---- motion ---- */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur: 180ms;
+
+  /* ---- page ---- */
+  --page-max: 1240px;
+  --measure: 72ch;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+  }
 }

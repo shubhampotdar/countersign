@@ -4,12 +4,16 @@
   display: flex;
   gap: 2px;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 18px;
+  margin-bottom: var(--space-5);
 }
 .tab {
-  padding: 10px 14px;
-  color: var(--text-2);
-  font-weight: 550;
+  padding: 10px var(--space-1);
+  margin-right: var(--space-4);
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+  transition:
+    color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
   display: inline-flex;
@@ -23,16 +27,21 @@
 }
 .tab:hover {
   color: var(--text);
+  border-bottom-color: var(--border-strong);
   text-decoration: none;
 }
 .tab.active {
   color: var(--text);
-  border-bottom-color: #e07b39;
+  font-weight: var(--weight-semibold);
+  border-bottom-color: var(--brand-2);
 }
 .tab .count {
-  background: #eceef2;
-  border-radius: 999px;
+  background: var(--surface-sunken);
+  border-radius: var(--radius-pill);
   padding: 0 7px;
-  font-size: 12px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  line-height: 18px;
   color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }

@@ -15,13 +15,13 @@
 }
 .compare-zone.has {
   border-style: solid;
-  border-color: #bfe3c8;
+  border-color: var(--ok-line);
   background: var(--ok-soft);
 }
 .compare-arrow {
   display: grid;
   place-items: center;
-  font-size: 22px;
+  font-size: var(--text-2xl);
   color: var(--muted);
 }
 .home-compare {
@@ -30,8 +30,8 @@
   align-items: center;
   padding: 18px;
   color: inherit;
-  border-color: #c8d5ee;
-  background: linear-gradient(90deg, #f4f7fd, #fff);
+  border-color: var(--brand-line);
+  background: linear-gradient(90deg, var(--brand-tint), var(--surface));
 }
 .home-compare:hover {
   text-decoration: none;

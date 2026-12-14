@@ -1,17 +1,14 @@
-/* The document defaults: font, colours, box sizing and plain elements. */
+/* The document defaults: font, colours, box sizing, plain elements and the focus ring. */
 
 :root {
-  font-family:
-    'Inter Variable',
-    Inter,
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    sans-serif;
-  font-size: 14px;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading);
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 * {
@@ -21,38 +18,63 @@ body {
   margin: 0;
   background: var(--bg);
 }
+::selection {
+  background: var(--brand-soft);
+  color: var(--text);
+}
+
 a {
   color: var(--brand-2);
   text-decoration: none;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
 }
 a:hover {
   text-decoration: underline;
 }
+
 h1,
 h2,
 h3,
 h4 {
   margin: 0;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--leading-tight);
+  text-wrap: balance;
 }
 h1 {
-  font-size: 22px;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-display);
 }
 h2 {
-  font-size: 17px;
+  font-size: var(--text-xl);
 }
 h3 {
-  font-size: 15px;
+  font-size: var(--text-lg);
+}
+h4 {
+  font-size: var(--text-base);
 }
 p {
   margin: 0;
+  text-wrap: pretty;
 }
 code,
 .mono {
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 0.9em;
+  font-feature-settings: normal;
 }
+
+/* numbers line up in columns, counts and figures (only there: Inter's tabular set widens hyphens too) */
+.num,
+.count,
+time {
+  font-variant-numeric: tabular-nums;
+}
+
 button {
   font: inherit;
 }
@@ -61,4 +83,29 @@ textarea,
 select {
   font: inherit;
   color: inherit;
+}
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+/* One focus ring for everything the keyboard reaches; a mouse click shows none. */
+:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+/* a heading or region focused by the app so a screen reader starts there: no ring, it is not a control */
+[tabindex='-1']:not(
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    td,
+    [role='option'],
+    [role='tab'],
+    [role='menuitem'],
+    [role='gridcell']
+  ):focus {
+  outline: none;
 }

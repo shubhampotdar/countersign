@@ -6,7 +6,7 @@
   width: 100%;
   margin: 0;
   border: 2px dashed var(--border-strong);
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 22px;
   text-align: center;
   color: var(--muted);
@@ -15,6 +15,6 @@
 }
 .dropzone.over {
   border-color: var(--brand-2);
-  background: #eef3fc;
+  background: var(--brand-tint);
   color: var(--brand);
 }
