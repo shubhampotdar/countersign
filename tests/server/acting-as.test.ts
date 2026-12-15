@@ -622,9 +622,10 @@ describe('an answer made for the person who asks (a download, an export, an evid
 
 describe('a HEAD request', () => {
   for (const mode of ['real', 'demo'] as const)
-    it(`is answered as an unknown route is, on every GET of the router, writing nothing (${mode})`, async () => {
+    it(`is refused with 405 and the methods allowed, on every GET of the router, writing nothing (${mode})`, async () => {
       // the app never sends HEAD; Express would answer one with the GET route, which may write
-      // (an audit export recorded that nobody received: review 8, minor 1)
+      // (an audit export recorded that nobody received: review 8, minor 1). It is not an unknown
+      // route either (review 9): 405, with Allow naming GET
       const a = askers[mode];
       const wrong: string[] = [];
       for (const route of a.gets) {
@@ -639,12 +640,19 @@ describe('a HEAD request', () => {
           const before = snapshot(a.s);
           const reply = await browser.call('HEAD', url, { headers });
           const what = `HEAD ${route}${headers[ACTING_AS_HEADER] ? ' (header)' : ''}`;
-          if (reply.status !== 404) wrong.push(`${what}: ${reply.status}`);
+          if (reply.status !== 405) wrong.push(`${what}: ${reply.status}`);
+          const allow = (reply.headers.get('allow') ?? '').split(/,\s*/);
+          if (!allow.includes('GET') || allow.includes('HEAD'))
+            wrong.push(`${what}: Allow ${reply.headers.get('allow')}`);
+          if (reply.bytes.length) wrong.push(`${what}: a body`);
           if (reply.headers.get(USER_HEADER) !== a.id) wrong.push(`${what}: does not name him`);
           if (reply.headers.get('content-disposition')) wrong.push(`${what}: a download`);
           if (snapshot(a.s) !== before) wrong.push(`${what}: wrote something`);
         }
       }
+      // a path no route has is still unknown
+      const unknown = await a.browser().call('HEAD', '/no-such-thing');
+      expect(unknown.status).toBe(404);
       expect(wrong).toEqual([]);
     });
 });

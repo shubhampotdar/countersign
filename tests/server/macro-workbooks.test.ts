@@ -8,8 +8,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FILE_KINDS } from '../../src/engine/common/file-kinds';
+import { MAIN_PART_TYPES } from '../../src/server/file-kinds';
 import { stem } from '../../src/server/text';
 import { checkName } from '../../src/server/workflow/files';
+import JSZip from 'jszip';
 import { makeXlsx } from '../helpers';
 import {
   addPeople,
@@ -122,8 +124,8 @@ async function workspace() {
 function refused(
   services: TestServices,
   reply: { status: number; json?: unknown },
-  file: 'xlsx' | 'xlsm',
-  uploaded: 'xlsx' | 'xlsm',
+  file: string,
+  uploaded: string,
 ) {
   expect(reply.status).toBe(422);
   const body = reply.json as { code: string; error: string; extensions?: unknown };
@@ -208,5 +210,71 @@ describe('an upload of the other workbook kind', () => {
     );
     const names = services.db.files.inWorkspace(ws).map((file) => file.name);
     expect(names.toSorted()).toEqual(['Model.xlsm', 'Plain.xlsx']);
+  });
+});
+
+/** `bytes` with the content type of its main part (workbook or document) changed to `type`. */
+async function retyped(bytes: Uint8Array, type: string): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(bytes);
+  const types = await zip.file('[Content_Types].xml')?.async('string');
+  zip.file(
+    '[Content_Types].xml',
+    (types ?? '').replace(
+      /(PartName="\/(?:xl\/workbook|word\/document)\.xml" ContentType=")[^"]+"/,
+      `$1${type}"`,
+    ),
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+describe('an upload whose content type is not its file’s', () => {
+  // templates, add-ins and macro documents are their own kinds of Office file: Excel and Word
+  // open none of them under another kind's extension, and a VBA project under the plain
+  // workbook type is a plain workbook, which Excel will not open as .xlsm
+  it('is refused, naming both, for every main part type but the one the extension takes', async () => {
+    const { services, ws, ana, plain, macro, book } = await workspace();
+    const place = (fileId: number, bytes: Uint8Array, name: string) =>
+      ana.call('POST', `/files/${fileId}/place`, { form: upload(bytes, name) });
+    const template = await retyped(
+      plain,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml',
+    );
+    refused(services, await place(book.id, template, 'Plain.xlsx'), 'xlsx', 'xltx');
+    const addIn = await retyped(MACRO_BOOK, 'application/vnd.ms-excel.addin.macroEnabled.main+xml');
+    refused(services, await place(macro.id, addIn, 'Model.xlsm'), 'xlsm', 'xlam');
+    const macroTemplate = await retyped(
+      plain,
+      'application/vnd.ms-excel.template.macroEnabled.main+xml',
+    );
+    refused(services, await place(macro.id, macroTemplate, 'Model.xlsm'), 'xlsm', 'xltm');
+    const plainTyped = await retyped(
+      MACRO_BOOK,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml',
+    );
+    refused(services, await place(macro.id, plainTyped, 'Model.xlsm'), 'xlsm', 'xlsx');
+    const docm = await retyped(
+      readFileSync(path.resolve('tests/fixtures/real/docx/SampleDoc.docx')),
+      'application/vnd.ms-word.document.macroEnabled.main+xml',
+    );
+    refused(
+      services,
+      await ana.call('POST', `/workspaces/${ws}/files`, { form: upload(docm, 'Memo.docx') }),
+      'docx',
+      'docm',
+    );
+  });
+
+  it('has a main part type for every extension Countersign keeps', () => {
+    const kept = Object.values(FILE_KINDS).flatMap((kind) => kind.extensions);
+    expect(kept.filter((extension) => !MAIN_PART_TYPES[extension])).toEqual([]);
+  });
+
+  it('is taken when the type is the extension’s, a document as a workbook is', async () => {
+    const { ws, ana } = await workspace();
+    const doc = readFileSync(path.resolve('tests/fixtures/real/docx/SampleDoc.docx'));
+    const reply = await ana.call('POST', `/workspaces/${ws}/files`, {
+      form: upload(doc, 'Memo.docx'),
+    });
+    expect(reply.status, JSON.stringify(reply.json)).toBe(200);
   });
 });

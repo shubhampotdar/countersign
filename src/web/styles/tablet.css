@@ -96,12 +96,37 @@
   .topbar .row {
     flex-wrap: nowrap;
   }
+  /* a list row's buttons go under its words; a long button label wraps inside the button */
+  .list-item {
+    flex-wrap: wrap;
+  }
+  /* words beside controls keep a width (.grow alone has none), so the controls wrap instead */
+  .row > .grow,
+  .list-item > .grow {
+    flex-basis: 10rem;
+  }
+  .btn {
+    white-space: normal;
+    text-align: center;
+  }
   .page {
     padding: var(--space-4) var(--space-4) var(--space-12);
+  }
+  /* the merge footer would cover a phone's screen if it stuck, and its note squeezed beside the
+     button would read one word to a line: it sits at the end of the page, its note above the button */
+  .merge-footer {
+    position: static;
+  }
+  .row > .merge-note {
+    flex-basis: 100%;
   }
   .ph {
     flex-direction: column;
     gap: var(--space-3);
+  }
+  /* stacked, the title takes its own height: the width it keeps beside actions does not apply */
+  .ph > .grow {
+    flex-basis: auto;
   }
   .ph .actions {
     margin-left: 0;

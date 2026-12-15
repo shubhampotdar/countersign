@@ -24,6 +24,7 @@ import {
   valueOr,
 } from '../workflow/read-refusals';
 import { FileReply, OK, RawJson, type Route, route } from './route';
+import { boundNotCarried, selfCheckOf, storedNotCarried } from '../not-carried';
 import {
   commentView,
   draftVersionsOf,
@@ -94,10 +95,11 @@ export function mergeRecordOf(wf: Workflow, crId: number): api.MergeRecord | nul
     mergedBy: record.mergedBy,
     writer: record.writer,
     notices: JSON.parse(record.notices ?? '[]'),
-    selfCheck: JSON.parse(record.selfCheck ?? 'null'),
+    selfCheck: selfCheckOf(record.selfCheck),
     lost: JSON.parse(record.lost ?? '[]'),
     notRecalculated: JSON.parse(record.notRecalculated ?? '[]'),
-    notCarried: JSON.parse(record.notCarried ?? '[]'),
+    // absent from a merge recorded before it was kept: not known, never none
+    ...storedNotCarried(record.notCarried),
     mergeChecks: JSON.parse(record.mergeChecks ?? '[]'),
   };
 }
@@ -245,9 +247,9 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             };
         if (mergeRefusal && blockers[0] !== mergeRefusal.message)
           blockers.unshift(mergeRefusal.message);
-        // from the check the blockers waited for, as the merge page has it; left off while unknown
-        const notCarried =
-          isOpen && plan && !mergeRefusal ? await wf.plannedNotCarried(cr.id) : null;
+        // from the check the blockers waited for, as the merge page has it, for the merge this page
+        // worked out: never a new merge (Main may have moved meanwhile). Left off while unknown
+        const notCarried = isOpen && plan && !mergeRefusal ? wf.knownNotCarried(plan) : null;
         const access = accessTo(who(), found[0]);
         // closed, and allowed to reopen it by role: whether it can be, now
         const reopening =
@@ -285,7 +287,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           required,
           blockers,
           checkingMergedFile,
-          ...(notCarried ? { notCarried } : {}),
+          ...(notCarried ? boundNotCarried(notCarried) : {}),
           mergeRefusal,
           rule,
           impact,
@@ -491,6 +493,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen), until)) ?? [];
         // from the check the blockers waited for; null when it has not finished (the blockers say why)
         const notCarried = await wf.plannedNotCarried(crId, chosen);
+        const carried = notCarried ? boundNotCarried(notCarried) : { notCarried: null };
         return {
           mainVersionId: plan.main.id,
           draftVersionId: plan.head.id,
@@ -512,7 +515,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           required,
           rule,
           checkingMergedFile,
-          notCarried,
+          ...carried,
           ...(plan.notices.length ? { notices: plan.notices } : {}),
           ...(checkedAtMerge.length ? { mergeChecks: checkedAtMerge } : {}),
         };

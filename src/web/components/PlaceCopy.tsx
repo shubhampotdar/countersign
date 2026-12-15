@@ -199,7 +199,7 @@ export function PlaceCopyModal({
       footer={
         canOpen ? (
           <>
-            <BusyButton type="button" className="btn" onClick={close} busy={busy} failed={failed}>
+            <BusyButton type="button" className="btn" onClick={close} busy={busy} quiet>
               Cancel
             </BusyButton>
             <BusyButton
@@ -220,6 +220,7 @@ export function PlaceCopyModal({
       <AttemptNotice
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
+        onClear={attempt.end}
         what="draft from this copy"
         check={{
           look: 'the file’s drafts',

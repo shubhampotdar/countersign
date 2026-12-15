@@ -137,8 +137,8 @@ describe('a workbook comparison lists every change and counts what it lists', ()
       ),
     );
     const diff = await compared(base, wider);
-    expect(diff.alsoDifferent).toEqual(['column widths on S1']);
-    expect(diff.summary).toBe('also different: column widths on S1');
+    expect(diff.alsoDifferent).toEqual(['column widths on “S1”']);
+    expect(diff.summary).toBe('also different: column widths on “S1”');
     expect(diff.counts.changes).toBe(1);
   });
 });

@@ -14,6 +14,7 @@ import type { EvidencePack } from '../shared/api/evidence';
 import type { Impact } from '../shared/api/records';
 import type { WorkspaceRow } from './db/tables/workspaces';
 import type { Workflow } from './workflow';
+import { selfCheckOf, storedNotCarried } from './not-carried';
 import type { ReviewVerdict } from './workflow/approvals';
 import type { MergeDecision } from './workflow/merge';
 import { attempt, CHANGES_NOT_CHECKED, MERGE_NOT_CHECKED, valueOr } from './workflow/read-refusals';
@@ -273,14 +274,15 @@ export async function buildEvidence(
           notices: JSON.parse(merge.notices ?? '[]'),
           lost: JSON.parse(merge.lost ?? '[]'),
           notRecalculated: JSON.parse(merge.notRecalculated ?? '[]'),
-          notCarried: JSON.parse(merge.notCarried ?? '[]'),
+          // absent from a merge recorded before it was kept: not known, never none
+          ...storedNotCarried(merge.notCarried),
           checksAtMerge: (JSON.parse(merge.mergeChecks ?? '[]') as MergeTimeCheck[]).map((c) => ({
             check: c.name,
             key: c.key,
             result: c.status,
             summary: c.summary,
           })),
-          selfCheck: JSON.parse(merge.selfCheck ?? 'null'),
+          selfCheck: selfCheckOf(merge.selfCheck),
           refusedAttempts: failedMerges.map((m) => {
             const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');
             return {

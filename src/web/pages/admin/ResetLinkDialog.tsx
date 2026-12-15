@@ -38,7 +38,7 @@ export function ResetLinkDialog({
           </button>
         ) : (
           <>
-            <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
+            <BusyButton type="button" className="btn" onClick={onClose} busy={busy} quiet>
               Cancel
             </BusyButton>
             <BusyButton
@@ -46,6 +46,7 @@ export function ResetLinkDialog({
               className="btn primary"
               onClick={() => void make()}
               busy={busy}
+              failed={failed}
             >
               {busy ? 'Making…' : 'Make link'}
             </BusyButton>

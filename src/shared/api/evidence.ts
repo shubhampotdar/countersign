@@ -262,8 +262,12 @@ export const EvidencePack = z.object({
       lost: z.array(z.string()).optional(),
       /** cells written with their old value, which may be out of date */
       notRecalculated: z.array(z.string()).optional(),
-      /** what a side changed that the merged file does not have, by place (not blocking) */
+      /**
+       * what a side changed that the merged file does not have, by place (not blocking): at
+       * most NOT_CARRIED_SHOWN of them, and how many in all; absent when not known
+       */
       notCarried: z.array(z.string()).optional(),
+      notCarriedCount: z.number().int().min(0).optional(),
       /** checks run on Main and the merged file read back */
       checksAtMerge: z
         .array(

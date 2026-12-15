@@ -54,11 +54,30 @@ export interface AddedRename {
 }
 
 /**
+ * Whether Main's column `mainColumn` of sheet `mainSheet` and the draft's
+ * `draftColumn` of `draftSheet` are one column in the merged file (each
+ * sheet as its side names it).
+ */
+export type OneColumn = (
+  mainSheet: string,
+  mainColumn: number,
+  draftSheet: string,
+  draftColumn: number,
+) => boolean;
+
+/**
  * The columns the draft added to a table (not the starting point's, by id or
  * else by name) whose names Main's table has, each with the name Excel gives
- * a second one: the name and the next free number, from 2.
+ * a second one: the name and the next free number, from 2. A column the
+ * pairing made one with Main's of that name (both added it at the same
+ * place) is no clash: one column keeps its name.
  */
-function addedClashes(base: TableRange, ours: TableRange, theirs: TableRange): AddedRename[] {
+function addedClashes(
+  base: TableRange,
+  ours: TableRange,
+  theirs: TableRange,
+  oneColumn?: OneColumn,
+): AddedRename[] {
   const baseIds = new Set(base.columnIds ?? []);
   const baseNames = new Set((base.columns ?? []).map(lower));
   const taken = new Set([...(ours.columns ?? []), ...(theirs.columns ?? [])].map(lower));
@@ -69,6 +88,11 @@ function addedClashes(base: TableRange, ours: TableRange, theirs: TableRange): A
     const added =
       id !== undefined && base.columnIds?.length ? !baseIds.has(id) : !baseNames.has(lower(column));
     if (!added || !mainNames.has(lower(column))) return;
+    const mains = (ours.columns ?? []).flatMap((name, j) =>
+      lower(name) === lower(column) ? [j] : [],
+    );
+    if (mains.some((j) => oneColumn?.(ours.sheet, ours.c1 + j, theirs.sheet, theirs.c1 + index)))
+      return;
     // Main's own column of that name, when it is the starting point's renamed or one Main added
     let n = 2;
     while (taken.has(lower(`${column}${n}`))) n++;
@@ -142,6 +166,8 @@ export function tableNaming(
   sides: Record<SourceSide, readonly TableRange[] | undefined>,
   /** each side's sheets, by the starting point's lower-cased names: where a renamed sheet's tables are */
   sheets?: Record<Side, Map<string, SheetTransform>>,
+  /** which columns of Main's and the draft's are one in the merged file */
+  oneColumn?: OneColumn,
 ): TableNaming {
   const base = sides.base ?? [];
   const main = paired(base, sides.main ?? [], sheets?.main);
@@ -185,7 +211,7 @@ export function tableNaming(
       return pick(theirs, i) ?? mine ?? baseColumns[i];
     };
     const merged = baseColumns.map((_, i) => columnAt(i));
-    const clashes = ours && theirs ? addedClashes(table, ours, theirs) : [];
+    const clashes = ours && theirs ? addedClashes(table, ours, theirs, oneColumn) : [];
     addedRenamed.push(...clashes);
     for (const [side, own] of [
       ['base', table],

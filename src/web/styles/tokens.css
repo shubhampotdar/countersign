@@ -90,6 +90,8 @@
   --accent: #0f766e;
   --on-brand: #ffffff;
   --on-brand-2: rgba(255, 255, 255, 0.78);
+  /* a quieter line on the brand, solid so it stays readable on the person button's hover fill */
+  --on-brand-quiet: #dfe5ef;
   --on-brand-fill: rgba(255, 255, 255, 0.12);
   --on-brand-fill-hover: rgba(255, 255, 255, 0.2);
   --on-brand-line: rgba(255, 255, 255, 0.24);

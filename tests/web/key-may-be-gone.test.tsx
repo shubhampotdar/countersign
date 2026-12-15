@@ -66,6 +66,7 @@ describe('said on the page', () => {
         <AttemptNotice
           outcome={{ state: 'unknown', words: MAY_BE_FORGOTTEN }}
           onCheckAgain={() => undefined}
+          onClear={() => undefined}
           what="upload"
           check={{ link: { words: 'See the draft’s versions', href: '#versions' } }}
           testId="u"
@@ -74,7 +75,9 @@ describe('said on the page', () => {
     );
     const said = screen.getByTestId('u-unknown');
     expect(said.textContent).toContain('could not tell whether your upload went through');
-    expect(said.textContent).toContain('check the file’s versions before sending it again');
+    // the words point at the link beside them, not at another place
+    expect(said.textContent).toContain('check what is there now before sending it again');
+    expect(said.textContent).not.toContain('the file’s versions');
     expect(said.textContent).not.toMatch(/nothing was (done|changed|written)|did not go through/);
     expect(
       screen.getByRole('link', { name: 'See the draft’s versions' }).getAttribute('href'),
@@ -101,6 +104,7 @@ describe('"none" for a young key: not made so far', () => {
       <AttemptNotice
         outcome={{ state: 'not-made' }}
         onCheckAgain={() => undefined}
+        onClear={() => undefined}
         what="upload"
         testId="n"
       />,
@@ -162,5 +166,43 @@ describe('"none" for a young key: not made so far', () => {
       resent = again.result.current.begin(about, same);
     });
     expect(resent).toBe(key);
+  });
+});
+
+describe('cleared once looked into', () => {
+  it('“I have checked” clears the notice', () => {
+    const onClear = vi.fn();
+    render(
+      <MemoryRouter>
+        <AttemptNotice
+          outcome={{ state: 'unknown', words: MAY_BE_FORGOTTEN }}
+          onCheckAgain={() => undefined}
+          onClear={onClear}
+          what="upload"
+          check={{ link: { words: 'See the draft’s versions', href: '#versions' } }}
+          testId="u"
+        />
+      </MemoryRouter>,
+    );
+    screen.getByRole('button', { name: 'I have checked' }).click();
+    expect(onClear).toHaveBeenCalledOnce();
+  });
+
+  it('with no link, the words name the place to look', () => {
+    render(
+      <MemoryRouter>
+        <AttemptNotice
+          outcome={{ state: 'unknown', words: MAY_BE_FORGOTTEN }}
+          onCheckAgain={() => undefined}
+          onClear={() => undefined}
+          what="merge"
+          check={{ look: 'the request’s page' }}
+          testId="m"
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('m-unknown').textContent).toContain(
+      'check the request’s page before sending it again',
+    );
   });
 });

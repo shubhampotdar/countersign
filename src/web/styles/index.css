@@ -24,10 +24,11 @@
 @import './formula-bar.css';
 @import './widgets.css';
 @import './key-outputs.css';
-@import './tablet.css';
-@import './print.css';
 @import './evidence.css';
 @import './compare.css';
 @import './change-kinds.css';
 @import './drivers.css';
 @import './identity.css';
+/* last: the narrow-screen and print rules restate base rules and win only by coming after them */
+@import './tablet.css';
+@import './print.css';

@@ -6,6 +6,7 @@
 import path from 'node:path';
 import type { ElementHandle, HTTPRequest, Page } from 'puppeteer-core';
 import { BASE, SHOTS, sleep } from './harness';
+import { checkContrast } from './contrast';
 import { checkWidths } from './widths';
 
 // pauses that let the page settle: a CSS transition before a screenshot, a re-render after
@@ -61,6 +62,7 @@ export class Ui {
   async go(appPath: string): Promise<void> {
     await this.page.goto(`${this.base}${appPath}`, { waitUntil: 'networkidle0' });
     await checkWidths(this.page);
+    await checkContrast(this.page);
   }
 
   /** Waits until the app's address is `appPath`, and measures the page as `go` does. */
@@ -68,6 +70,12 @@ export class Ui {
     await this.page.waitForFunction((wanted) => location.pathname === wanted, {}, appPath);
     await this.settled().catch(() => undefined);
     await checkWidths(this.page);
+    await checkContrast(this.page);
+  }
+
+  /** Measures the page as it is now, in a state a flow names, as `go` measures a page it opens. */
+  async measure(state: string): Promise<void> {
+    await checkWidths(this.page, state);
   }
 
   async shot(name: string, fullPage = false): Promise<void> {
@@ -87,6 +95,17 @@ export class Ui {
 
   async click(testId: string): Promise<void> {
     const element = await this.visible(testId, CLICK_TIMEOUT_MS);
+    await element.click();
+  }
+
+  /** Presses a button once it can be pressed: not disabled, and not held (aria-disabled) while the page checks. */
+  async press(testId: string): Promise<void> {
+    const ready = `${byTestId(testId)}:not([disabled]):not([aria-disabled='true'])`;
+    const element = await this.page.waitForSelector(ready, {
+      visible: true,
+      timeout: CLICK_TIMEOUT_MS,
+    });
+    if (!element) throw new Error(`${testId} could not be pressed`);
     await element.click();
   }
 

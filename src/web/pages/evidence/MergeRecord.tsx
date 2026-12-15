@@ -40,7 +40,11 @@ export function MergeDetails({ merge }: { merge: MergeFacts }): ReactElement {
         Merged {absTime(merge.at)} by {who(merge.by)}; writer: {merge.writer}.
         {merge.notices.length ? ` ${merge.notices.join(' ')}` : ''}
       </p>
-      <MergeLosses lost={merge.lost} notCarried={merge.notCarried} />
+      <MergeLosses
+        lost={merge.lost}
+        notCarried={merge.notCarried}
+        notCarriedCount={merge.notCarriedCount}
+      />
       {merge.refusedAttempts.length > 0 ? (
         <div className="ev-p small warn-text" data-testid="evidence-refused-attempts">
           {merge.refusedAttempts.length} earlier merge attempt(s) were refused by the self-check:

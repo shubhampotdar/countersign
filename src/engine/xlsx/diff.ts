@@ -159,7 +159,7 @@ export interface WorkbookDiff extends Partial<WorkbookItemChanges> {
   summary: string;
   /**
    * What the later version holds otherwise than the earlier and no list
-   * above has an item for, one phrase each ("column widths on Sales");
+   * above has an item for, one phrase each ("column widths on “Sales”");
    * absent when there is nothing (also-different.ts)
    */
   alsoDifferent?: string[];

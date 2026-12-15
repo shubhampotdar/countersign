@@ -900,7 +900,9 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       );
       continue;
     }
-    const carriedText = xml && draftMoved ? draftMoved.text : undefined;
+    // the draft's own stamp is its copy's, not a change: never carried (the thirteenth review, F)
+    const carriedText =
+      xml && draftMoved ? withoutStampProperties(name, draftMoved.text) : undefined;
     const kept =
       carriedText === undefined
         ? undefined
@@ -1559,10 +1561,17 @@ const SHIFTED = new Set([
   'ignoredErrors',
   'cellWatches',
   'rowBreaks',
+  'colBreaks',
   'oleObjects',
   'controls',
   'ext:{05C60535-1F16-4fd2-B633-F4F36F0B64E0}',
 ]);
+
+/**
+ * Blocks the shift moves exactly on a sheet whose columns moved too: a page
+ * break follows its own row or column (shift-refs.ts sheetRangeSplices).
+ */
+const SHIFTED_WITH_COLUMNS = new Set(['rowBreaks', 'colBreaks']);
 
 /** What a part or block reads as once moved into the merged file's positions, and whether that is exact. */
 export interface Moved {
@@ -1720,7 +1729,7 @@ export class Moves {
         const local = key.replace(/#\d+$/, '');
         if (POSITIONLESS.has(local)) return true;
         if (!transform) return ok;
-        if (this.colsMoved.has(name.toLowerCase())) return false;
+        if (this.colsMoved.has(name.toLowerCase())) return ok && SHIFTED_WITH_COLUMNS.has(local);
         return ok && SHIFTED.has(key.startsWith('ext:') ? key : local);
       },
     };

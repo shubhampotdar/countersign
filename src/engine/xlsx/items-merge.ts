@@ -312,6 +312,8 @@ export function mergeItems(
   log: ConflictLog,
   /** the tables and table columns each side's items lose to the other side's deletions (renames.ts) */
   removedFor: Partial<Record<Side, ReadonlySet<string>>> = {},
+  /** each version's formula with its tables and columns named as the merged workbook names them (renames.ts) */
+  rename: Partial<Record<Version, (formula: string) => string>> = {},
 ): void {
   const layouts: Record<Version, Layout> = {
     base: planLayout(plan, versions.base, 'base'),
@@ -319,7 +321,8 @@ export function mergeItems(
     branch: planLayout(plan, versions.branch, 'branch'),
   };
   const mapped: Three<MappedItems> = {};
-  for (const version of VERSIONS) mapped[version] = mapItems(versions[version], layouts[version]);
+  for (const version of VERSIONS)
+    mapped[version] = mapItems(versions[version], layouts[version], rename[version]);
   const lists = <T>(get: (items: MappedItems) => Map<string, T>): Three<Map<string, T>> => ({
     base: get(mapped.base as MappedItems),
     main: get(mapped.main as MappedItems),

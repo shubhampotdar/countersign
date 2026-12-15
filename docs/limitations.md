@@ -152,7 +152,10 @@ There are no moves: a row or column cut from one place and inserted at another i
 
 When both sides add a column of the same name to one table, which cannot have two, the draft's is
 named as Excel names a second one, the next free number after it ("Note2"), in its header cell and
-in the draft's formulas that name it, and the merge says so.
+in the draft's formulas, defined names, data validations and conditional formats that name it, and
+the merge says so. A column both sides added at the same place, which the merge pairs as one, is
+one column and keeps its name. A table column Main renamed reaches the draft's names, validations
+and conditional formats the same way.
 
 Rows and columns inserted or deleted anywhere else are patched, and a sheet's parts move with
 them: Excel tables and their filters and sorts, notes and threaded comments and the boxes that show them,
@@ -171,7 +174,9 @@ number to a column of its own. A deleted column's definition goes, and so do the
 condition and the sort condition on it. A formula that names a deleted column breaks the way Excel
 breaks it: in the table's own calculated or totals formulas it becomes `#REF!`, and a formula the
 other side added or edited that names it is a conflict that says so, with the choice to keep it
-as `#REF!` or clear the cell.
+as `#REF!` or clear the cell. A chart series, a sparkline or a pivot table's source left reading
+cells the other side deleted shows `#REF!` too; the merge names it in a notice, not a conflict, as
+the engine has no model of charts to decide on.
 All 19 real workbooks take a row insert and a row delete on the patch writer.
 
 A sheet renamed by either side is renamed in place: in the workbook, the document properties, every

@@ -112,7 +112,9 @@ export function ItemConflictRow({
   children?: ReactNode;
 }): ReactElement {
   const against = (text: string | null): ReactNode => {
-    if (text === null) return <span className="muted">(removed)</span>;
+    // a side that never had it (nor did the starting point) did not remove it
+    if (text === null)
+      return <span className="muted">{base === null ? '(not there)' : '(removed)'}</span>;
     if (base === null) return text;
     return <Parts parts={wordDiff(base, text).after} mark="ins" />;
   };

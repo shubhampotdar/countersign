@@ -742,9 +742,22 @@ export function mergeWorkbooks(
   }
 
   // a table or a column one side renamed is named so in the other side's formulas too
+  // the columns the plan made one (both sides added the same column at the same place, say)
+  const oneColumns = new Set<string>();
+  for (const sheet of planSheets)
+    if (sheet.mainName !== undefined && sheet.branchName !== undefined)
+      for (const origin of sheet.cols)
+        if (origin.main !== undefined && origin.branch !== undefined)
+          oneColumns.add(
+            `${sheet.mainName.toLowerCase()}\u0000${origin.main}\u0000${sheet.branchName.toLowerCase()}\u0000${origin.branch}`,
+          );
   const naming = tableNaming(
     { base: base.tables, main: main.tables, branch: branch.tables },
     { main: mainContext.transforms, branch: branchContext.transforms },
+    (mainSheet, mainColumn, draftSheet, draftColumn) =>
+      oneColumns.has(
+        `${mainSheet.toLowerCase()}\u0000${mainColumn}\u0000${draftSheet.toLowerCase()}\u0000${draftColumn}`,
+      ),
   );
   const sheets = mergeCells(
     planSheets,
@@ -774,7 +787,7 @@ export function mergeWorkbooks(
   };
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
   const carriedBefore = runReads.carried;
-  mergeItems({ base, main, branch }, plan, model, log, naming.removedFor);
+  mergeItems({ base, main, branch }, plan, model, log, naming.removedFor, naming.rewrite);
   if (log.conflicts.length) plan.conflicted = true;
   model.tables = tablesThrough(naming.tables, plan) ?? [];
   // a name, a table, a validation or a format range a side stretched over its added rows (should 3)

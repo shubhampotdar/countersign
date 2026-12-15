@@ -22,7 +22,20 @@ function isConflictKind(kind: string): kind is MergeConflict['kind'] {
   return Object.hasOwn(KIND_TITLE, kind);
 }
 
-/** The heading for a conflict of this kind; the evidence pack's kinds are any string, so a kind added later reads as a conflict. */
-export function conflictTitle(kind: string): string {
+/** What a side holds, as far as the heading needs: whether it has the item at all. */
+type Held = { readonly exists: boolean; readonly text?: string } | null | undefined;
+
+/**
+ * The heading for a conflict of this kind; the evidence pack's kinds are any string, so a kind added
+ * later reads as a conflict. An item only one side has (a name it added using a table column the
+ * other side deleted) is headed by that, not by "both sides changed".
+ */
+export function conflictTitle(
+  kind: string,
+  sides?: { base?: Held; main?: Held; branch?: Held },
+): string {
+  const has = (side: Held): boolean => side?.exists === true;
+  if (kind === 'item' && sides && !has(sides.base) && has(sides.main) !== has(sides.branch))
+    return 'Uses something the other side deleted';
   return isConflictKind(kind) ? KIND_TITLE[kind] : 'Both sides changed this differently';
 }

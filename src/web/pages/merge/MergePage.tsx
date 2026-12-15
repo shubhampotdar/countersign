@@ -116,6 +116,10 @@ export function MergePage(): ReactElement {
   const { data: page, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
   const [resolutions, setResolutions] = useState<Resolutions>({});
   const [customText, setCustomText] = useState<Readonly<Record<string, string>>>({});
+  // the choice each conflict held before its value was typed: erasing the typed value gives it back
+  const [beforeTyping, setBeforeTyping] = useState<Readonly<Record<string, string | undefined>>>(
+    {},
+  );
   /** each decision's conflict as it was when the decision was made */
   const [madeOn, setMadeOn] = useState<Readonly<Record<string, string>>>({});
   /**
@@ -204,7 +208,17 @@ export function MergePage(): ReactElement {
   };
   const typeCustom = (conflictId: string, text: string): void => {
     setCustomText((current) => ({ ...current, [conflictId]: text }));
-    choose(conflictId, `${CUSTOM_CHOICE_PREFIX}${text}`);
+    const held = resolutions[conflictId];
+    const typing = held?.startsWith(CUSTOM_CHOICE_PREFIX) ?? false;
+    if (!typing) setBeforeTyping((was) => ({ ...was, [conflictId]: held }));
+    if (text) {
+      choose(conflictId, `${CUSTOM_CHOICE_PREFIX}${text}`);
+      return;
+    }
+    // an empty box decides nothing: back to what was chosen before typing, or to undecided
+    const earlier = typing ? beforeTyping[conflictId] : held;
+    if (earlier) choose(conflictId, earlier);
+    else setResolutions(({ [conflictId]: _typed, ...rest }) => rest);
   };
   const merge = (): Promise<boolean> => {
     refusedHere.clear();
@@ -298,6 +312,18 @@ export function MergePage(): ReactElement {
   else if (blockers.length) footerNote = blockers.join(' ');
   else if (allDecided)
     footerNote = `Merging creates a new version of ${T.main} and closes the request.`;
+  // every conflict decided and nothing said against merging: the merged file is being checked
+  // for these decisions (asked again after a pause, or still being checked)
+  const waiting =
+    allDecided &&
+    !refused &&
+    !previewError &&
+    blockers.length === 0 &&
+    (preview.decisions !== decisionsToken(resolutions) || !preview.ready);
+  const undecided = conflicts.length - decided;
+  let heldWhy = footerNote;
+  if (waiting) heldWhy = 'Merge waits while the merged file is checked for these decisions.';
+  else if (undecided > 0) heldWhy = `Decide ${plural(undecided, 'more conflict')} first.`;
   return (
     <div className="page" style={{ maxWidth: 1100 }} ref={pageRef}>
       <ReloadFailed error={error} onRetry={reload} />
@@ -406,6 +432,7 @@ export function MergePage(): ReactElement {
       <AttemptNotice
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
+        onClear={attempt.end}
         what="merge"
         check={{ link: { words: 'See the file’s versions', href: `/f/${page.file.id}` } }}
         testId="merge-attempt"
@@ -416,7 +443,10 @@ export function MergePage(): ReactElement {
         note={footerNote}
         notices={preview.notices ?? []}
         notCarried={preview.notCarried}
+        notCarriedCount={preview.notCarriedCount}
         // a preview that failed to update may not reflect the latest decisions
+        waiting={waiting}
+        heldWhy={heldWhy}
         canMerge={
           // right after a decision the preview shown is the one from before it: Merge waits for the
           // one worked out for the decisions held now, and for its word that the merge would go through

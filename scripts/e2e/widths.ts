@@ -54,6 +54,46 @@ async function overflows(page: Page): Promise<string[]> {
       });
       found.push(`the page scrolls sideways by ${extra} px (${names.join(', ')})`);
     }
+    // words squeezed into a sliver beside something wider read one word to a line: a sentence of
+    // its own (six words or more) narrower than this has been left too little of the row
+    const SLIVER_PX = 110;
+    for (const element of document.body.querySelectorAll('*')) {
+      const own = [...element.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.textContent ?? '')
+        .join(' ')
+        .trim();
+      if (own.split(/\s+/).length < 6) continue;
+      const box = element.getBoundingClientRect();
+      if (!box.width || box.width >= SLIVER_PX) continue;
+      // inside a box that scrolls or clips sideways (a table's columns), narrow is by design
+      let inScroller = false;
+      for (let up = element.parentElement; up && up !== document.body; up = up.parentElement)
+        if (getComputedStyle(up).overflowX !== 'visible') inScroller = true;
+      if (inScroller) continue;
+      const id = element.getAttribute('data-testid');
+      const name = id ?? `“${own.slice(0, 40)}${own.length > 40 ? '…' : ''}”`;
+      found.push(`${name} is squeezed to ${Math.round(box.width)} px wide`);
+    }
+    // a control cut off by a box that clips (a card): the page does not widen, but the end of
+    // its label, or the control itself, is out of sight and out of reach
+    for (const control of document.body.querySelectorAll('button, a.btn, input, select')) {
+      const box = control.getBoundingClientRect();
+      if (!box.width) continue;
+      for (let up = control.parentElement; up && up !== document.body; up = up.parentElement) {
+        const overflowX = getComputedStyle(up).overflowX;
+        // a box that scrolls sideways is reached by scrolling it
+        if (overflowX === 'auto' || overflowX === 'scroll') break;
+        if (overflowX !== 'hidden' && overflowX !== 'clip') continue;
+        const past = Math.round(box.right - up.getBoundingClientRect().right);
+        if (past > 1) {
+          const id = control.getAttribute('data-testid');
+          const words = (control.textContent ?? '').trim().slice(0, 40);
+          found.push(`${id ?? `“${words}”`} is cut off ${past} px by its box`);
+        }
+        break;
+      }
+    }
     for (const table of document.querySelectorAll('table')) {
       if (!table.getClientRects().length) continue;
       const parent = table.parentElement;
@@ -105,11 +145,12 @@ const routeOf = (pathname: string): string => pathname.replace(/\d+/g, ':n');
  * Measures the page now shown at each screen width (and, for a printed page, in print at A4), the
  * first time the run comes to its route; what is wider than the page is kept for the end of the run.
  */
-export async function checkWidths(page: Page): Promise<void> {
+export async function checkWidths(page: Page, state?: string): Promise<void> {
   const pathname = new URL(page.url()).pathname;
   // a document's comparison is laid out apart from a workbook's: measured as a page of its own
   const ofDocument = (await page.$('[data-testid="doc-page"]')) !== null;
-  const route = `${routeOf(pathname)}${ofDocument ? ' (document)' : ''}`;
+  // a state a flow names (a dialog open, a long refusal shown) is measured apart from its page
+  const route = `${routeOf(pathname)}${ofDocument ? ' (document)' : ''}${state ? `, ${state}` : ''}`;
   if (measured.has(route)) return;
   measured.add(route);
   const viewport = page.viewport();
@@ -132,7 +173,8 @@ export async function checkWidths(page: Page): Promise<void> {
     await page.setViewport(viewport);
     await sleep(SETTLE_MS);
   }
-  if (problems.length) tooWide.push(`${pathname}: ${problems.join('; ')}`);
+  if (problems.length)
+    tooWide.push(`${pathname}${state ? ` (${state})` : ''}: ${problems.join('; ')}`);
   pagesMeasured += 1;
 }
 

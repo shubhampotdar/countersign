@@ -2,9 +2,14 @@
 
 .ph {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-4);
   margin-bottom: var(--space-5);
+}
+/* the title keeps a width: long actions (an editor's message box and Save) go under it instead */
+.ph > .grow {
+  flex-basis: 16rem;
 }
 .ph .title-row {
   display: flex;

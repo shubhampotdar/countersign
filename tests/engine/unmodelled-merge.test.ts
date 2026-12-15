@@ -137,17 +137,17 @@ describe('a sheet’s blocks outside its cells', () => {
     expect(out.check.status).toBe('failed');
   });
 
-  it('page breaks between columns added in the draft while Main inserted a row are named: the engine cannot move them', async () => {
+  it('page breaks between columns added in the draft while Main inserted a row are carried: a row moves no column break', async () => {
     const base = sheetBook(row1(1), MARGINS(0.7));
     const main = (await applyEditsDetailed(base, [{ kind: 'insertRow', sheet: 'S1', row: 1 }]))
       .buffer;
     const BREAKS =
       '<colBreaks count="1" manualBreakCount="1"><brk id="2" max="1048575" man="1"/></colBreaks>';
     const out = await merged(base, main, sheetBook(row1(1), MARGINS(0.7) + BREAKS));
-    expect(out.written.lost).toEqual([
-      'The draft’s change to the page breaks between columns on “S1” is not in the merged file (rows or columns it is about moved, and the engine cannot move it with them): Main’s is kept.',
-    ]);
-    expect(out.check.status).toBe('failed');
+    expect(out.written.lost ?? []).toEqual([]);
+    expect(await part(out.written.buffer, 'xl/worksheets/sheet1.xml')).toContain('<brk id="2"');
+    expect(out.check.status).toBe('passed');
+    expect(out.selfCheck.ok).toBe(true);
   });
 
   it('page margins changed in the draft while Main inserted a row are the draft’s: they hold no position', async () => {

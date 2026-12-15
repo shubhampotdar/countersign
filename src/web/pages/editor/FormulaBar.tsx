@@ -9,6 +9,7 @@ export function FormulaBar({
   text,
   onText,
   onCommit,
+  onLeave,
   onRevert,
   onShiftRows,
   describedBy,
@@ -20,6 +21,8 @@ export function FormulaBar({
   onText: (text: string) => void;
   /** keep what was typed; `moveDown` for Enter, which moves to the cell below as Excel does */
   onCommit: (moveDown: boolean) => void;
+  /** the bar lost the focus: what it holds is kept in its cell, as Excel keeps it */
+  onLeave: () => void;
   /** put back what the cell held before typing */
   onRevert: () => void;
   onShiftRows: (at: number, delta: 1 | -1) => void;
@@ -42,6 +45,7 @@ export function FormulaBar({
         aria-describedby={describedBy}
         aria-invalid={describedBy ? true : undefined}
         onChange={(e) => onText(e.target.value)}
+        onBlur={onLeave}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();

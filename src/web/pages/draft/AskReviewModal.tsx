@@ -120,7 +120,7 @@ export function AskReviewModal({
       width={600}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} quiet>
             Cancel
           </BusyButton>
           <BusyButton

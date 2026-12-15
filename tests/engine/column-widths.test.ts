@@ -23,7 +23,7 @@ const widthOfE = (w: number): Buffer =>
 describe('column widths past the cells', () => {
   it('a width changed on a column past the last cell is a change', async () => {
     const diff = xlsxEngine.diff(await parseXlsx(widthOfE(10)), await parseXlsx(widthOfE(40)));
-    expect(diff.summary).toContain('column widths on S1');
+    expect(diff.summary).toContain('column widths on “S1”');
   });
 
   it('a span to the last column is read as one run', async () => {

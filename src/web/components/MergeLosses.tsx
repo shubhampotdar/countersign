@@ -9,13 +9,17 @@ import type { ReactElement } from 'react';
 function Listed({
   title,
   items,
+  total,
   testId,
 }: {
   title: string;
   items: readonly string[] | null | undefined;
+  /** how many there are in all, when the server sent only the first of them */
+  total?: number;
   testId: string;
 }): ReactElement | null {
   if (!items?.length) return null;
+  const more = total === undefined ? 0 : total - items.length;
   return (
     <div className="small" data-testid={testId}>
       <b>{title}</b>
@@ -23,6 +27,7 @@ function Listed({
         {items.map((item) => (
           <li key={item}>{item}</li>
         ))}
+        {more > 0 ? <li className="muted">and {more} more</li> : null}
       </ul>
     </div>
   );
@@ -31,10 +36,13 @@ function Listed({
 export function MergeLosses({
   lost,
   notCarried,
+  notCarriedCount,
   merged = true,
 }: {
   lost?: readonly string[] | null;
   notCarried?: readonly string[] | null;
+  /** how many `notCarried` holds in all: the server sends at most the first fifty */
+  notCarriedCount?: number;
   /** false before merging: what the merge would not carry */
   merged?: boolean;
 }): ReactElement | null {
@@ -53,6 +61,7 @@ export function MergeLosses({
             : 'Would not be carried into the merged file:'
         }
         items={notCarried}
+        total={notCarriedCount}
         testId="merge-not-carried"
       />
     </div>

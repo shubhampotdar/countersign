@@ -42,6 +42,22 @@ const replaced = (part: string, from: RegExp | string, to: string) => async (zip
   zip.file(part, text.replace(from, to));
 };
 
+/** The file with its VBA project taken out: what Excel saves for an .xlsm with no macros. */
+async function withoutProject(bytes: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(bytes);
+  const text = async (name: string) => (await zip.file(name)?.async('string')) ?? '';
+  zip.remove('xl/vbaProject.bin');
+  zip.file(
+    'xl/_rels/workbook.xml.rels',
+    (await text('xl/_rels/workbook.xml.rels')).replace(/<Relationship[^>]*vbaProject[^>]*\/>/, ''),
+  );
+  zip.file(
+    '[Content_Types].xml',
+    (await text('[Content_Types].xml')).replace(/<(Default|Override)[^>]*vbaProject[^>]*\/>/g, ''),
+  );
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
 /** The draft with a sheet "Added" (code name `code`, a link of its own when `linked`). */
 const added = (code: string, linked: boolean) =>
   changed(async (zip) => {
@@ -182,6 +198,26 @@ describe('a macro workbook keeps its macros', async () => {
           Added: undefined,
         });
       },
+    );
+  });
+
+  it('an .xlsm with no VBA project (as Excel saves one without macros), through the rebuild: still an .xlsm', async () => {
+    const base = await withoutProject(BASE);
+    const draft = await withoutProject(await added('AddedCode', true));
+    expect((await macros(base)).project).toBeUndefined();
+    const [b, d] = await Promise.all([base, draft].map((bytes) => xlsxEngine.parse(bytes)));
+    const written = await xlsxEngine.merge(b, b, d, {}).write({ base, main: base, branch: draft });
+    expect(written.writer).toBe('rebuild');
+    const types = await (
+      await JSZip.loadAsync(written.buffer)
+    )
+      .file('[Content_Types].xml')
+      ?.async('string');
+    expect(types).toMatch(
+      /PartName="\/xl\/workbook\.xml" ContentType="application\/vnd\.ms-excel\.sheet\.macroEnabled\.main\+xml"/,
+    );
+    expect(await macros(written.buffer)).toEqual(
+      expect.objectContaining({ project: undefined, link: null }),
     );
   });
 

@@ -95,8 +95,8 @@ export function alsoDifferent(a: WorkbookModel, b: WorkbookModel, ctx: DiffConte
     const sheetB = b.sheets[pair.b];
     const to = ctx.transforms.get(sheetA.name.toLowerCase());
     if (!to) continue;
-    if (widthsDiffer(sheetA, sheetB, to)) out.push(`column widths on ${sheetB.name}`);
-    if (mergesDiffer(sheetA, sheetB, to)) out.push(`merged cells on ${sheetB.name}`);
+    if (widthsDiffer(sheetA, sheetB, to)) out.push(`column widths on “${sheetB.name}”`);
+    if (mergesDiffer(sheetA, sheetB, to)) out.push(`merged cells on “${sheetB.name}”`);
   }
   if (Boolean(a.date1904) !== Boolean(b.date1904))
     out.push(

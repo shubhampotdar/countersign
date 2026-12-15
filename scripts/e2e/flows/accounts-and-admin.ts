@@ -186,6 +186,11 @@ async function administration(accounts: Accounts): Promise<void> {
   const gracesId = Number(new URL(grace.page.url()).pathname.split('/')[2]);
   ok('anyone signed in can create a workspace while the instance allows it');
 
+  // every account with its controls: on a phone, "Reset link" and "End access" go under the name
+  await admin.go('/admin');
+  await admin.page.waitForSelector('[data-testid="users"] .list-item');
+  await admin.measure('every account listed');
+
   await admin.go('/admin/workspaces');
   await press(admin, `Become an owner of ${GRACES_WORKSPACE}`);
   await press(admin, 'Become an owner');

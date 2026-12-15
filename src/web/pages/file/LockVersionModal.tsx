@@ -36,7 +36,7 @@ export function LockVersionModal({
       onSubmit={() => void save()}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} quiet>
             Cancel
           </BusyButton>
           <BusyButton

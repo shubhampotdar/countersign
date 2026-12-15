@@ -85,7 +85,7 @@
   white-space: pre-wrap;
 }
 .comment-card.resolved {
-  opacity: 0.75;
+  color: var(--muted);
 }
 .reply {
   border-top: 1px solid var(--border);

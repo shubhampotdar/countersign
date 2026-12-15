@@ -23,8 +23,11 @@
 .chip.clickable {
   cursor: pointer;
 }
+/* a kind of change filtered out: quieter, and outlined rather than filled */
 .chip.off {
-  opacity: 0.45;
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
 }
 .swatch {
   width: 11px;

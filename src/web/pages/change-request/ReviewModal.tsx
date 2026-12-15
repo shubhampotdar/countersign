@@ -89,7 +89,7 @@ export function ReviewModal({
       onSubmit={() => void submit()}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} quiet>
             Cancel
           </BusyButton>
           {outdated ? (

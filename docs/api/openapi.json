@@ -2881,6 +2881,11 @@
                             "lost": { "type": "array", "items": { "type": "string" } },
                             "notRecalculated": { "type": "array", "items": { "type": "string" } },
                             "notCarried": { "type": "array", "items": { "type": "string" } },
+                            "notCarriedCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
                             "mergeChecks": { "$ref": "#/components/schemas/Shape29267404f0" }
                           },
                           "required": [
@@ -2950,6 +2955,11 @@
                     "blockers": { "type": "array", "items": { "type": "string" } },
                     "checkingMergedFile": { "type": "boolean" },
                     "notCarried": { "type": "array", "items": { "type": "string" } },
+                    "notCarriedCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "mergeRefusal": {
                       "anyOf": [
                         {
@@ -3964,6 +3974,11 @@
                             "lost": { "type": "array", "items": { "type": "string" } },
                             "notRecalculated": { "type": "array", "items": { "type": "string" } },
                             "notCarried": { "type": "array", "items": { "type": "string" } },
+                            "notCarriedCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
                             "checksAtMerge": {
                               "type": "array",
                               "items": {
@@ -4363,6 +4378,11 @@
                         { "type": "array", "items": { "type": "string" } },
                         { "type": "null" }
                       ]
+                    },
+                    "notCarriedCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "notices": { "type": "array", "items": { "type": "string" } },
                     "mergeChecks": { "$ref": "#/components/schemas/Shape29267404f0" }

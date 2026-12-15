@@ -35,7 +35,6 @@
 }
 .cf-opt.disabled {
   cursor: default;
-  opacity: 0.85;
 }
 .cf-opt .who {
   font-size: var(--text-xs);
@@ -114,4 +113,19 @@
   padding-left: 30px;
   border-bottom: 1px solid var(--border);
   color: var(--release-text);
+}
+
+/* the merge page's footer stays in view at the bottom while the conflicts above it are decided */
+.merge-footer {
+  position: sticky;
+  bottom: 12px;
+  box-shadow: var(--shadow-lg);
+}
+/* why Merge waits, said when it is pressed meanwhile: kept in the page (a live region must be
+   there before its words), taking no room until there is something to say */
+.merge-held-why {
+  display: block;
+}
+.merge-held-why:empty {
+  padding: 0;
 }

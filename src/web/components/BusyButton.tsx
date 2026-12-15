@@ -31,6 +31,13 @@ type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'> & {
    * are ignored and it says it is unavailable, but it keeps the focus it had when pressed
    */
   held?: boolean;
+  /**
+   * waits with the button beside it (a dialog's Cancel) and says nothing: the button doing the work
+   * says how it went, once
+   */
+  quiet?: boolean;
+  /** pressed while held (not busy): for saying why it is held, where the press would otherwise do nothing */
+  onHeldPress?: () => void;
   /** for a page that moves the focus to it (the document editor's Ctrl+S) */
   ref?: Ref<HTMLButtonElement>;
   /** a form's submit button: Enter in a field presses it, and a press while busy is ignored */
@@ -42,6 +49,8 @@ export function BusyButton({
   busyLabel,
   failed,
   held = false,
+  quiet = false,
+  onHeldPress,
   children,
   onClick,
   type = 'button',
@@ -68,6 +77,7 @@ export function BusyButton({
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
       if (busy || held) {
         event.preventDefault();
+        if (held && !busy) onHeldPress?.();
         return;
       }
       onClick?.(event);
@@ -81,7 +91,7 @@ export function BusyButton({
       ) : (
         <button type="button" {...shared} />
       )}
-      <output className="sr-only">{said}</output>
+      {quiet ? null : <output className="sr-only">{said}</output>}
     </>
   );
 }

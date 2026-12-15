@@ -6,9 +6,13 @@
   .toasts {
     display: none !important;
   }
+  /* the tints, counts and pills mark what kind of change each is: printed as they are, even
+     where the browser would leave out background graphics */
   body,
   :root {
     background: #fff;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
   }
   .page {
     max-width: none;

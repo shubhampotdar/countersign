@@ -20,7 +20,7 @@ export const TASKS = {
   recalcOnOpen: files.recalcOnOpen,
   stamp: files.stamp,
   readCopy: files.readCopy,
-  workbookExtension: files.workbookExtension,
+  mainPartType: files.mainPartType,
   stampOf: files.stampOf,
   closest: files.closest,
   compareUploads: files.compareUploads,

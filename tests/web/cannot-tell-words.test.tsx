@@ -17,6 +17,7 @@ function notice(what: string, kept?: string): string {
     <AttemptNotice
       outcome={UNKNOWN}
       onCheckAgain={() => undefined}
+      onClear={() => undefined}
       what={what}
       kept={kept}
       testId="t"
@@ -43,6 +44,7 @@ describe('cannot tell, said for the act', () => {
       <AttemptNotice
         outcome={{ state: 'unknown', words: 'Your session has ended.' }}
         onCheckAgain={() => undefined}
+        onClear={() => undefined}
         what="merge"
         testId="s"
       />,

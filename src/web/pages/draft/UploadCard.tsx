@@ -165,6 +165,7 @@ export function UploadCard({
         <AttemptNotice
           outcome={attempt.outcome}
           onCheckAgain={attempt.checkAgain}
+          onClear={attempt.end}
           what="upload"
           check={{ link: { words: 'See the draft’s versions', href: '#draft-versions' } }}
           // after a reload the attempt is still asked about, but the chosen file is gone

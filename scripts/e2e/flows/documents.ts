@@ -68,7 +68,7 @@ export async function documents(ui: Ui): Promise<void> {
   );
   await ui.waitText('2 of 2 decided');
   await ui.shot('21-document-conflicts', true);
-  await ui.click('complete-merge');
+  await ui.press('complete-merge');
   await ui.waitText('Merged into Main as version');
   await page.waitForSelector('[data-testid="merge-verified"]');
 

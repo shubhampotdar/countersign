@@ -78,6 +78,8 @@ function open(preview: unknown): FakeCall[] {
 }
 
 const merge = (): HTMLButtonElement => screen.getByTestId('complete-merge') as HTMLButtonElement;
+/** Held, but still in the tab order: pressing it says why rather than doing nothing. */
+const held = (): boolean => !merge().disabled && merge().getAttribute('aria-disabled') === 'true';
 const merges = (calls: FakeCall[]): FakeCall[] =>
   calls.filter((c) => c.path === '/change-requests/5/merge');
 const previews = (calls: FakeCall[]): FakeCall[] =>
@@ -88,10 +90,10 @@ describe('Complete merge waits for the preview of the decisions on the page', ()
     const calls = open(previewAnswer(PARTS));
     fireEvent.click(await screen.findByTestId('option-branch'));
     // the preview on screen is still the one from before the decision
-    expect(merge().disabled).toBe(true);
+    expect(held()).toBe(true);
     fireEvent.click(merge());
     expect(merges(calls)).toHaveLength(0);
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     expect(previews(calls).at(-1)?.body).toEqual({ resolutions: { [NOTE.id]: 'branch' } });
   });
 
@@ -104,7 +106,7 @@ describe('Complete merge waits for the preview of the decisions on the page', ()
     fireEvent.click(await screen.findByTestId('option-branch'));
     await waitFor(() => expect(previews(calls).length).toBeGreaterThan(1));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(merge().disabled).toBe(true);
+    expect(held()).toBe(true);
   });
 
   it('held while the preview answered is for other decisions than the page holds', async () => {
@@ -112,6 +114,29 @@ describe('Complete merge waits for the preview of the decisions on the page', ()
     fireEvent.click(await screen.findByTestId('option-branch'));
     await waitFor(() => expect(previews(calls).length).toBeGreaterThan(1));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(merge().disabled).toBe(true);
+    expect(held()).toBe(true);
+  });
+});
+
+describe('Complete merge while it waits', () => {
+  it('says it is checking the merged file, stays in the tab order, and says why when pressed', async () => {
+    const calls = open(previewAnswer(PARTS));
+    fireEvent.click(await screen.findByTestId('option-branch'));
+    expect(held()).toBe(true);
+    expect(merge().textContent).toContain('Checking the merged file…');
+    merge().focus();
+    expect(document.activeElement).toBe(merge());
+    fireEvent.click(merge());
+    expect(merges(calls)).toHaveLength(0);
+    expect(screen.getByTestId('merge-held-why').textContent).toMatch(/checked for these decisions/);
+    await waitFor(() => expect(merge().textContent).toContain('Complete merge'));
+  });
+
+  it('pressed with a conflict undecided: says what is left to decide', async () => {
+    open(previewAnswer(PARTS));
+    await screen.findByTestId('option-branch');
+    expect(merge().textContent).toContain('Complete merge');
+    fireEvent.click(merge());
+    expect(screen.getByTestId('merge-held-why').textContent).toMatch(/Decide 1 more conflict/);
   });
 });

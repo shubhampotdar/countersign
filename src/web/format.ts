@@ -98,7 +98,8 @@ export function capitalize(s: string): string {
  * only its sheet is said here, and the item is named by its label beside it.
  */
 export function conflictPlace(c: { sheet: string; location: string }): string {
-  if (c.sheet === 'Document') return c.location;
+  // a document's place, or a defined name that belongs to no sheet
+  if (c.sheet === 'Document' || !c.sheet) return c.location;
   if (ITEM_KEY.test(c.location)) return c.sheet;
   return /^[A-Z]+\d+$/.test(c.location) ? `${c.sheet}!${c.location}` : `${c.sheet} · ${c.location}`;
 }

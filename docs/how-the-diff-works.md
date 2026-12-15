@@ -65,6 +65,18 @@ compare such a cell the same way. A row with no label whose every cell one side 
 taken for a row deleted and another inserted; in a merge where the other side edited it, that is a
 conflict worded as a deletion ([limitations](limitations.md#4-what-a-merge-compares-and-what-it-carries-whole)).
 
+Where a sheet holds records, their identity is decided by a key before similarity
+([`byKey`](../src/engine/xlsx/align.ts)). In each block of rows, a column is a key when its values are
+constant (numbers, dates or text, not formulas), unique and non-empty over at least three
+consecutive rows of the starting point, and at least two of those values are still there in the new
+version; the most persistent key is chosen. Where a key exists, rows pair by key: a row whose key
+changed pairs only with the row at its place, and only when no other row holds that key, and a row
+is never paired with one whose key belongs to another row. A key that two new rows share is not
+used. A number key that would move a row from where the alignment put it counts only when the
+row's other cells agree (repeated values in a column carry no weight), or when it explains more
+rows than the alignment did. So relabelling a record, or a delete and an insert beside an edit,
+pairs each record with itself. Where no column is unique, similarity above decides.
+
 Rows and columns depend on each other: to compare two rows you need to know which columns line up.
 [`alignSheets`](../src/engine/xlsx/align.ts) aligns columns over all rows, then rows over the paired
 columns, then columns again over the paired rows, then rows again.

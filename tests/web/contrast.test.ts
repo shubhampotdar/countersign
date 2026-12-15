@@ -216,3 +216,27 @@ describe('text and icon colours against their backgrounds', () => {
     expect(below).toEqual([]);
   });
 });
+
+/**
+ * Opacity fades text by an amount the colour pairs above cannot see: white at 75% on a hover fill,
+ * a struck-through paragraph at 75%. Text is quieted with a token colour instead; opacity stays
+ * only on what is not read (a disabled control, a separator).
+ */
+const OPACITY_ALLOWED = new Set(['.btn:disabled', ".btn[aria-disabled='true']", '.crumbs .sep']);
+
+describe('text faded by opacity', () => {
+  it('no rule fades text with opacity', () => {
+    const faded: string[] = [];
+    for (const file of readdirSync(STYLES).filter((f) => f.endsWith('.css') && f !== 'print.css')) {
+      const css = readFileSync(path.join(STYLES, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const value = /(?:^|[;\s])opacity:\s*([\d.]+)/.exec(m[2])?.[1];
+        if (value === undefined || Number(value) >= 1) continue;
+        const selectors = m[1].split(',').map((s) => s.trim().replace(/\s+/g, ' '));
+        if (selectors.every((s) => OPACITY_ALLOWED.has(s))) continue;
+        faded.push(`${file}: ${selectors.join(', ')} (opacity ${value})`);
+      }
+    }
+    expect(faded).toEqual([]);
+  });
+});

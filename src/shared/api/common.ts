@@ -118,9 +118,10 @@ export const ErrorCode = z.enum([
    */
   'acting_as_required',
   /**
-   * a workbook whose content is the other kind of workbook than the file's
-   * extension says (a macro workbook onto an .xlsx file, a plain one onto an
-   * .xlsm), which Excel would not open: `extensions` names both
+   * an upload whose main part has another content type than the file's
+   * extension takes (a macro workbook onto an .xlsx file, a plain one onto an
+   * .xlsm, a template, an add-in or a macro document), which Excel or Word
+   * would not open: `extensions` names both
    */
   'file_kind_mismatch',
 ]);
@@ -230,7 +231,7 @@ export const ErrorBody = z.object({
   conflicts: z.array(z.custom<MergeConflict>()).optional(),
   /** a merge whose result failed its self-check: what the check found */
   residue: z.array(z.string()).optional(),
-  /** `file_kind_mismatch`: the extension the file keeps, and the one the upload's content is */
+  /** `file_kind_mismatch`: the extension the file keeps, and the one the upload's content type is (`other` for none) */
   extensions: z.object({ file: z.string(), upload: z.string() }).optional(),
 });
 export type ErrorBody = z.infer<typeof ErrorBody>;

@@ -60,6 +60,23 @@ export interface ItemCheckInput {
   merged: WorkbookModel;
   /** each version's sheets, rows and columns in the merged file's layout */
   layouts: { base: Layout; main: Layout; draft: Layout };
+  /** each version's formula with its tables and columns as the merged file names them (renames.ts) */
+  rename?: {
+    base: (formula: string) => string;
+    main: (formula: string) => string;
+    draft: (formula: string) => string;
+  };
+  /**
+   * each side's formula with what names a table or a table column the other
+   * side deleted as #REF!, as the merge breaks an item a side wrote over it
+   * (items-merge.ts `breakRemoved`): the merged item may be the side's so
+   */
+  broken?: {
+    main: (formula: string) => string;
+    draft: (formula: string) => string;
+  };
+  /** the items (`name|key`, `validation|key`, `format|key`) a person decided to remove */
+  removedByDecision?: ReadonlySet<string>;
 }
 
 export interface ItemCheckResult {
@@ -97,16 +114,52 @@ function keyedAs(base: Map<string, Entry>, version: Map<string, Entry>): Map<str
 }
 
 export function checkItems(input: ItemCheckInput): ItemCheckResult {
-  const base = entries(mapItems(input.base, input.layouts.base));
-  const main = keyedAs(base, entries(mapItems(input.main, input.layouts.main)));
-  const draft = keyedAs(base, entries(mapItems(input.draft, input.layouts.draft)));
+  const base = entries(mapItems(input.base, input.layouts.base, input.rename?.base));
+  const main = keyedAs(base, entries(mapItems(input.main, input.layouts.main, input.rename?.main)));
+  const draft = keyedAs(
+    base,
+    entries(mapItems(input.draft, input.layouts.draft, input.rename?.draft)),
+  );
   const written = keyedAs(base, entries(mapItems(input.merged, ownLayout(input.merged))));
+  // each side's items as the merge breaks them where they name what the other side deleted
+  const brokenOf = (
+    model: WorkbookModel,
+    layout: Layout,
+    rename: ((formula: string) => string) | undefined,
+    broken: ((formula: string) => string) | undefined,
+  ): Map<string, Entry> | undefined =>
+    broken &&
+    keyedAs(
+      base,
+      entries(mapItems(model, layout, (formula) => broken(rename ? rename(formula) : formula))),
+    );
+  const mainBroken = brokenOf(
+    input.main,
+    input.layouts.main,
+    input.rename?.main,
+    input.broken?.main,
+  );
+  const draftBroken = brokenOf(
+    input.draft,
+    input.layouts.draft,
+    input.rename?.draft,
+    input.broken?.draft,
+  );
   const result: ItemCheckResult = { residue: [], notes: [], fromMain: 0, fromDraft: 0 };
   const keys = new Set([...base.keys(), ...main.keys(), ...draft.keys(), ...written.keys()]);
   for (const key of keys) {
-    const [b, m, d, w] = [base, main, draft, written].map((list) => list.get(key)?.value);
+    const [b, m, d] = [base, main, draft].map((list) => list.get(key)?.value);
+    let w = written.get(key)?.value;
     const entry = written.get(key) ?? draft.get(key) ?? main.get(key) ?? base.get(key);
     if (!entry) continue;
+    // a side's item broken (#REF!) over what the other side deleted is that side's, as merged
+    for (const [plain, broken] of [
+      [m, mainBroken?.get(key)?.value],
+      [d, draftBroken?.get(key)?.value],
+    ])
+      if (w !== undefined && broken !== undefined && broken !== plain && w === broken) w = plain;
+    // and one a person decided to remove is their choice
+    if (w === undefined && input.removedByDecision?.has(key)) continue;
     let problem: string | undefined;
     if (m === d) {
       if (w !== m) problem = `${upper(entry.label)} in the merged file differs from both versions.`;

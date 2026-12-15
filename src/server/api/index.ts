@@ -165,10 +165,22 @@ export function apiRouter(
   // who asks, named on every answer under /api, the ones no route makes included
   router.use(whoAsks(gate));
   // HEAD is answered only where a route declares it, and none does (\`Method\`): Express would
-  // answer it with the GET route, which may write (an audit export nobody received)
-  router.use((req: Request, _res: Response, next: NextFunction) => {
-    if (req.method === 'HEAD') throw notFound(req);
-    next();
+  // answer it with the GET route, which may write (an audit export nobody received). On a path a
+  // route has, 405 and the methods it allows; on any other, unknown
+  const paths = routes.map(({ endpoint }) => ({
+    pattern: new RegExp(
+      `^${endpoint.path.replaceAll('.', '\\.').replace(/:\w+/g, '[^/]+')}/?$`,
+      'i',
+    ),
+    method: endpoint.method,
+  }));
+  router.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'HEAD') return next();
+    const allowed = [
+      ...new Set(paths.filter((p) => p.pattern.test(req.path)).map((p) => p.method)),
+    ];
+    if (!allowed.length) throw notFound(req);
+    res.status(405).set('Allow', allowed.join(', ')).end();
   });
   mountRoutes(router, routes, {
     gate,

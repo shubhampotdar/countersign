@@ -156,8 +156,11 @@ interface Page {
   ownWords?: (reason: ConflictReason) => boolean;
 }
 
+/** Not pressable: gone, disabled, or held (aria-disabled, still focusable, saying why when pressed). */
 const disabled = (element: HTMLElement | null): boolean =>
-  element === null || (element as HTMLButtonElement).disabled;
+  element === null ||
+  (element as HTMLButtonElement).disabled ||
+  element.getAttribute('aria-disabled') === 'true';
 
 const PAGES: Page[] = [
   {
@@ -377,7 +380,7 @@ const PAGES: Page[] = [
     ),
     act: async () => {
       const button = await screen.findByTestId('complete-merge');
-      await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+      await waitFor(() => expect(button.getAttribute('aria-disabled')).toBeNull());
       press(button);
     },
     after: async () => undefined,

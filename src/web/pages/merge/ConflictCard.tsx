@@ -9,6 +9,7 @@ import { conflictTitle } from './conflict-kinds';
 import { ReplaceSides } from './ReplaceSides';
 import { DANGLING_REFERENCE_PREFIX, SideOption, type Side } from './SideOption';
 import { REPLACE_KINDS, takesTypedValue } from './typed-value';
+import { isDecided } from './decisions';
 
 /** A side's text, or null where that side has no such item. */
 function textOf(version: MergeConflict['base']): string | null {
@@ -102,6 +103,8 @@ export function ConflictCard({
     { key: 'branch', who: 'This draft', version: conflict.branch },
   ];
   const isCustom = choice?.startsWith(CUSTOM_CHOICE_PREFIX) ?? false;
+  // a typed value decides only while it holds something
+  const decided = isDecided(choice);
   const isReplace = REPLACE_KINDS.has(conflict.kind);
   const isItem = conflict.kind === 'item';
   const optionButtons = (
@@ -122,7 +125,7 @@ export function ConflictCard({
   );
   return (
     <div
-      className={`card conflict ${choice ? 'decided' : ''}`}
+      className={`card conflict ${decided ? 'decided' : ''}`}
       data-testid="conflict"
       data-decide-again={decideAgain || undefined}
       // focus lands on the first to decide again after a merge refused because Main moved
@@ -135,15 +138,15 @@ export function ConflictCard({
           <b>
             {isDangling
               ? 'Formula points at something the other side deleted'
-              : conflictTitle(conflict.kind)}
+              : conflictTitle(conflict.kind, conflict)}
           </b>
           <div className="small muted">
             {conflictPlace(conflict)}
-            {conflict.label ? ` · ${conflict.label}` : ''}
+            {conflict.label && conflict.label !== conflict.location ? ` · ${conflict.label}` : ''}
           </div>
         </div>
-        {decideAgain && !choice ? <span className="tag warn">decide again</span> : null}
-        {choice ? (
+        {decideAgain && !decided ? <span className="tag warn">decide again</span> : null}
+        {decided ? (
           <span className="tag ok">
             <Check size={11} /> decided
           </span>

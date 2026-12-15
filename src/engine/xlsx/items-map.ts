@@ -156,22 +156,30 @@ const FORMULA_ELEMENTS = ['*:formula', '*:formula1', '*:formula2', '*:f'];
  * A rule with its range and formulas moved into the target layout, as Excel
  * moves them with their rows: its text says the moved formulas too.
  */
-function movedRule(item: RangeItem, fromSheet: string, ref: string, layout: Layout): RangeItem {
+function movedRule(
+  item: RangeItem,
+  fromSheet: string,
+  ref: string,
+  layout: Layout,
+  rename: (formula: string) => string,
+): RangeItem {
   const part = new XmlText(item.xml, [...FORMULA_ELEMENTS, '*:cfvo']);
   let text = item.text;
   // a threshold given as a reference or formula moves too, as the writer moves it (shift-refs.ts)
   const thresholds = part.named('*:cfvo').flatMap((element) => {
     const value = part.attribute(element, 'val');
     if (value === undefined || !/[A-Za-z]/.test(value)) return [];
-    const moved = transformFormula(value, fromSheet, layout);
+    const moved = rename(transformFormula(value, fromSheet, layout));
     return moved === value ? [] : [part.setAttribute(element, 'val', moved)];
   });
   const splices = FORMULA_ELEMENTS.flatMap((name) => part.named(name)).flatMap((element) => {
     const formula = part.textOf(element);
     if (formula === null) return [];
     // re-based on the rule's new first cell when its old one was deleted, as Excel does
-    const moved = shiftRuleFormula(formula, item.ref, fromSheet, (written, own) =>
-      transformFormula(written, own, layout),
+    const moved = rename(
+      shiftRuleFormula(formula, item.ref, fromSheet, (written, own) =>
+        transformFormula(written, own, layout),
+      ),
     );
     if (moved === formula) return [];
     text = text.replace(formula, moved);
@@ -191,11 +199,12 @@ function mapRules(
   layout: Layout,
   items: RangeItem[] | undefined,
   into: Map<string, MappedRule>,
+  rename: (formula: string) => string,
 ): void {
   if (!items) return;
   const mapped = items.flatMap((item) => {
     const ref = mapRef(item.ref, transform);
-    return ref === null ? [] : [{ item: movedRule(item, sheet.name, ref, layout), ref }];
+    return ref === null ? [] : [{ item: movedRule(item, sheet.name, ref, layout, rename), ref }];
   });
   const keys = ruleKeys(
     kind,
@@ -207,8 +216,18 @@ function mapRules(
   );
 }
 
-/** A version's items in the target layout. */
-export function mapItems(model: WorkbookModel, layout: Layout): MappedItems {
+const unrenamed = (formula: string): string => formula;
+
+/**
+ * A version's items in the target layout, their formulas naming tables and
+ * table columns as the merged workbook names them (`rename`, renames.ts), as
+ * the version's cells do.
+ */
+export function mapItems(
+  model: WorkbookModel,
+  layout: Layout,
+  rename: (formula: string) => string = unrenamed,
+): MappedItems {
   const out: MappedItems = {
     names: new Map(),
     notes: new Map(),
@@ -225,7 +244,7 @@ export function mapItems(model: WorkbookModel, layout: Layout): MappedItems {
       scope = moved;
     }
     const firstSheet = model.sheets[0]?.name ?? '';
-    const formula = transformFormula(name.formula, name.scope ?? firstSheet, layout);
+    const formula = rename(transformFormula(name.formula, name.scope ?? firstSheet, layout));
     const mapped: DefinedNameModel = { ...name, formula };
     if (scope === undefined) delete mapped.scope;
     else mapped.scope = scope;
@@ -259,7 +278,16 @@ export function mapItems(model: WorkbookModel, layout: Layout): MappedItems {
         from: { sheet: sheet.name, r, c },
       });
     }
-    mapRules('validation', sheet, target, transform, layout, sheet.validations, out.validations);
+    mapRules(
+      'validation',
+      sheet,
+      target,
+      transform,
+      layout,
+      sheet.validations,
+      out.validations,
+      rename,
+    );
     mapRules(
       'format',
       sheet,
@@ -268,6 +296,7 @@ export function mapItems(model: WorkbookModel, layout: Layout): MappedItems {
       layout,
       sheet.conditionalFormats,
       out.conditionalFormats,
+      rename,
     );
   }
   return out;

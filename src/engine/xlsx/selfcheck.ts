@@ -43,7 +43,7 @@ import { formatValue, sameConstant } from './values';
 import { checkItems } from './items-check';
 import type { MergePlan } from './plan';
 import { planLayout } from './plan-layout';
-import { tableNaming, type AddedRename } from './renames';
+import { tableNaming, withTablesBroken, type AddedRename } from './renames';
 import { sameRuns } from './rich-text';
 
 /** What a message shows of a cell. */
@@ -150,6 +150,8 @@ interface Decisions {
   /** base sheet names, lower-cased */
   sheetsDeleted: Set<string>;
   sheetsKept: Set<string>;
+  /** a sheet both sides added under one name (lower-cased) -> the side whose sheet a person kept */
+  sheetsChosen: Map<string, SideKey>;
   /** lines [from, to) of a base sheet (lower-cased) both sides replaced, and the side whose lines a person dropped */
   replaced: Array<{ axis: 'row' | 'col'; sheet: string; from: number; to: number; loser: SideKey }>;
   count: number;
@@ -158,6 +160,22 @@ interface Decisions {
 type SideKey = 'main' | 'branch';
 
 const CELL_ADDRESS = /^([A-Z]+)(\d+)$/;
+
+/** The items a person decided to remove (items-merge.ts `breakRemoved`), keyed as the item check keys them. */
+function itemsRemovedBy(conflicts: MergeConflict[]): Set<string> {
+  const KINDS: Record<string, string> = {
+    definedName: 'name',
+    dataValidation: 'validation',
+    conditionalFormat: 'format',
+  };
+  const out = new Set<string>();
+  for (const conflict of conflicts) {
+    if (conflict.resolution !== 'remove') continue;
+    const [what, kind, ...key] = conflict.id.split('|');
+    if (what === 'removed' && KINDS[kind]) out.add(`${KINDS[kind]}|${key.join('|')}`);
+  }
+  return out;
+}
 
 function decisionsOf(conflicts: MergeConflict[]): Decisions {
   const decisions: Decisions = {
@@ -168,6 +186,7 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     colsKept: new Set(),
     sheetsDeleted: new Set(),
     sheetsKept: new Set(),
+    sheetsChosen: new Map(),
     replaced: [],
     count: 0,
   };
@@ -235,6 +254,11 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
       }
       case 'sheet-delete-edit':
         (kept ? decisions.sheetsKept : decisions.sheetsDeleted).add(sheet.toLowerCase());
+        break;
+      case 'sheet-add-add':
+        // ids are `addadd|name`; the decision is the side whose sheet is kept
+        if (conflict.resolution === 'main' || conflict.resolution === 'branch')
+          decisions.sheetsChosen.set(sheet.toLowerCase(), conflict.resolution);
         break;
       default:
         break;
@@ -477,6 +501,9 @@ class SideCheck {
       sheetNamed(this.input.side, sheetDiff.newName),
       'a sheet the side has is in its workbook',
     );
+    // a sheet both sides added, where a person kept the other side's
+    const chosen = this.decisions.sheetsChosen.get(sideSheet.name.toLowerCase());
+    if (sheetDiff.status === 'added' && chosen && chosen !== this.input.sideKey) return;
     const transform = this.sideToMerged.transforms.get(sideSheet.name.toLowerCase());
     if (!transform?.newName) {
       if (sheetDiff.oldName && this.decisions.sheetsDeleted.has(sheetDiff.oldName.toLowerCase()))
@@ -659,7 +686,11 @@ class SideCheck {
           )
         : false;
       const deletedByDecision =
-        !!baseName && this.decisions.sheetsDeleted.has(baseName.toLowerCase());
+        (!!baseName && this.decisions.sheetsDeleted.has(baseName.toLowerCase())) ||
+        // the other side's added sheet, where a person kept this side's of that name
+        (!baseName &&
+          this.decisions.sheetsChosen.get((sheetDiff.oldName ?? '').toLowerCase()) ===
+            this.input.sideKey);
       if (!deletedBySide && !deletedByDecision)
         this.residue.push(
           `${otherName}’s sheet “${sheetDiff.oldName}” disappeared from the merged file.`,
@@ -668,6 +699,14 @@ class SideCheck {
     }
     if (!mergedSheet) return;
     if (sheetDiff.status === 'added') {
+      // a starting point's sheet the other side deleted and a person kept (it keeps its name): the
+      // side's changes to it are checked as arrived, and the rest is the starting point's
+      const kept = [...this.decisions.sheetsKept].some(
+        (name) =>
+          name === mergedSheet.name.toLowerCase() ||
+          this.baseToMerged.transforms.get(name)?.newName === mergedSheet.name,
+      );
+      if (kept) return;
       for (const cell of Object.values(mergedSheet.cells))
         this.explain(mergedSheet.name, cell.r, cell.c, `new sheet content ${show(cell)}`);
       return;
@@ -984,9 +1023,22 @@ export function selfCheckXlsx(
     }
   const diffs = new CheckDiffs(seeded, layouts);
   // a table or a column one side renamed is named so in the other side's formulas (renames.ts)
+  // a column of Main's and one of the draft's in one place of the merged file are one column
+  const inMerged = (side: WorkbookModel, sheet: string, column: number): string | undefined => {
+    const transform = diffs.context(side, merged).transforms.get(sheet.toLowerCase());
+    if (!transform) return `${sheet.toLowerCase()}\u0000${column}`;
+    const at = transform.cols.get(column);
+    return at === null || !transform.newName
+      ? undefined
+      : `${transform.newName.toLowerCase()}\u0000${at}`;
+  };
   const naming = tableNaming(
     { base: base.tables, main: main.tables, branch: draft.tables },
     { main: diffs.context(base, main).transforms, branch: diffs.context(base, draft).transforms },
+    (mainSheet, mainColumn, draftSheet, draftColumn) => {
+      const one = inMerged(main, mainSheet, mainColumn);
+      return one !== undefined && one === inMerged(draft, draftSheet, draftColumn);
+    },
   );
   const renamedHeaders = headersRenamedIn(naming.addedRenamed, diffs.context(draft, merged));
   const fromDraft = new SideCheck(
@@ -1036,6 +1088,12 @@ export function selfCheckXlsx(
     draft,
     merged,
     layouts: { base: layoutOf(base), main: layoutOf(main), draft: layoutOf(draft) },
+    rename: { base: naming.rewrite.base, main: naming.rewrite.main, draft: naming.rewrite.branch },
+    broken: {
+      main: (formula) => withTablesBroken(formula, naming.removedFor.main),
+      draft: (formula) => withTablesBroken(formula, naming.removedFor.branch),
+    },
+    removedByDecision: itemsRemovedBy(conflicts),
   });
   residue.push(...items.residue);
   notes.push(...items.notes);
@@ -1053,7 +1111,14 @@ export function selfCheckXlsx(
     },
     residue: [...new Set(residue)],
     notes: notes.length ? [...new Set(notes)] : undefined,
-    ...(notCarried.length ? { notCarried: [...new Set(notCarried)] } : {}),
+    ...(notCarried.length
+      ? {
+          notCarried: boundedNotCarried(
+            notCarried,
+            merged.sheets.map((sheet) => sheet.name),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -1063,9 +1128,86 @@ const has = (map: Map<string, Set<string>>, place: string, one: string): boolean
   return !!at && (at.has(one) || at.has(''));
 };
 
-/** A place with the columns, rows or cells meant there. */
+/** The most sentences the not-carried list holds; past it, one more says how many there are in all. */
+export const MAX_NOT_CARRIED = 40;
+/** The most columns, rows or cells (or runs of them) a sentence lists; past it, how many more. */
+const MAX_LISTED = 12;
+/** The most sheets a sentence said for many names; past it, how many more. */
+const MAX_SHEETS_LISTED = 3;
+/** The longest a sentence is written, whatever its place's name holds. */
+const MAX_SENTENCE = 1000;
+
+/** `items` listed, the first `most` by name and the rest as a count: "A, B and 3 more". */
+function listed(items: string[], most: number, more = 'more'): string {
+  if (items.length <= 1) return items.join('');
+  if (items.length <= most) return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+  return `${items.slice(0, most).join(', ')} and ${items.length - most} ${more}`;
+}
+
+/** Columns or rows as runs of consecutive ones (A:XFD, 1:1048576); cells, or a mix, as they are. */
+function runsOf(ones: string[]): string[] {
+  const columns = ones.every((one) => /^[A-Z]+$/.test(one));
+  const rows = !columns && ones.every((one) => /^\d+$/.test(one));
+  if (!columns && !rows) return ones;
+  const indexes = [
+    ...new Set(ones.map((one) => (columns ? lettersToCol(one) : Number(one)))),
+  ].toSorted((a, b) => a - b);
+  const name = (index: number): string => (columns ? colToLetters(index) : String(index));
+  const runs: string[] = [];
+  for (let i = 0; i < indexes.length;) {
+    let j = i;
+    while (j + 1 < indexes.length && indexes[j + 1] === indexes[j] + 1) j++;
+    runs.push(j === i ? name(indexes[i]) : `${name(indexes[i])}:${name(indexes[j])}`);
+    i = j + 1;
+  }
+  return runs;
+}
+
+/** A place with the columns, rows or cells meant there, consecutive ones as ranges, at most `MAX_LISTED`. */
 const placeWith = (place: string, ones: string[]): string =>
-  ones.length && ones[0] ? `${place} (${ones.join(', ')})` : place;
+  ones.length && ones[0]
+    ? `${place} (${listed(runsOf(ones), MAX_LISTED).replace(/ and (?=\S+$)/, ', ')})`
+    : place;
+
+/**
+ * The not-carried list with a fixed ceiling on its size: the same sentence
+ * on several sheets said once for them all, at most `MAX_NOT_CARRIED`
+ * sentences and one saying how many more, and none longer than
+ * `MAX_SENTENCE`.
+ */
+export function boundedNotCarried(sentences: string[], sheetNames: Iterable<string>): string[] {
+  const sheets = new Set(sheetNames);
+  const groups = new Map<string, { sentence: string; sheets: string[] }>();
+  for (const sentence of new Set(sentences)) {
+    const quoted = [...sentence.matchAll(/“([^”]*)”/g)].filter(([, name]) => sheets.has(name));
+    const only = quoted.length === 1 ? quoted[0] : undefined;
+    const key =
+      only?.index === undefined
+        ? sentence
+        : `${sentence.slice(0, only.index)}\u0000${sentence.slice(only.index + only[0].length)}`;
+    const group = groups.get(key);
+    if (group && only) group.sheets.push(only[0]);
+    else groups.set(key, { sentence, sheets: only ? [only[0]] : [] });
+  }
+  const said = [...groups].map(([key, { sentence, sheets: names }]) =>
+    names.length > 1
+      ? key.replace(
+          '\u0000',
+          names.length <= MAX_SHEETS_LISTED
+            ? listed(names, MAX_SHEETS_LISTED)
+            : listed(names, MAX_SHEETS_LISTED, 'more sheets'),
+        )
+      : sentence,
+  );
+  const clipped = said.map((sentence) =>
+    sentence.length > MAX_SENTENCE ? `${sentence.slice(0, MAX_SENTENCE - 1)}…` : sentence,
+  );
+  if (clipped.length <= MAX_NOT_CARRIED) return clipped;
+  return [
+    ...clipped.slice(0, MAX_NOT_CARRIED),
+    `And ${clipped.length - MAX_NOT_CARRIED} more not carried (${clipped.length} in all).`,
+  ];
+}
 
 /**
  * A place as the comparison names it, the same whichever way it is read:

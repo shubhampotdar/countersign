@@ -167,6 +167,8 @@ export async function itemsAndConflicts(ui: Ui): Promise<void> {
 
   await approve(sarah, bookCr);
   await takeTheDraftsSide(ui, bookCr, 'item-conflict');
+  // every conflict decided: the footer says what merging will do beside the button
+  await ui.measure('every conflict decided');
   // the notices are a list named "Before you merge" beside the button
   const footer = await ui.textOf('[data-testid="merge-footer"] ul[aria-label="Before you merge"]');
   assert(
@@ -174,7 +176,7 @@ export async function itemsAndConflicts(ui: Ui): Promise<void> {
     'beside the merge button: what the merge cannot recalculate, before anyone merges',
   );
   await ui.shot('43-item-conflict-decided');
-  await ui.click('complete-merge');
+  await ui.press('complete-merge');
   await ui.waitText('Merged into Main as version');
   ok('both sides changed one cell note: decided on the merge page as an item, and merged');
 
@@ -238,7 +240,7 @@ export async function itemsAndConflicts(ui: Ui): Promise<void> {
   const typed = await page.$$('[data-testid="conflict"] [data-testid="custom-input"]');
   assert(typed.length === 0, 'a rewritten clause is taken from one side or the other, never typed');
   await ui.shot('46-paragraph-replace-decided');
-  await ui.click('complete-merge');
+  await ui.press('complete-merge');
   await ui.waitText('Merged into Main as version');
   ok('the draft’s clause and header are merged into Main');
 }

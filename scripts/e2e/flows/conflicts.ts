@@ -81,7 +81,7 @@ export async function conflicts(ui: Ui): Promise<void> {
     `resolution screen shows outputs for the chosen decisions: IRR ${irr?.before.text} → ${irr?.after.text}`,
   );
   await ui.shot('16-conflicts-decided-with-live-outputs', true);
-  await tabTo(ui, '[data-testid="complete-merge"]:not([disabled])');
+  await tabTo(ui, '[data-testid="complete-merge"]:not([aria-disabled="true"])');
   await page.keyboard.press('Enter');
   await ui.waitText('Merged into Main as version');
   ok('conflicts decided and the merge completed by keyboard alone');

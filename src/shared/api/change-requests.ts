@@ -113,6 +113,19 @@ export const Interactions = z.object({
 });
 export type Interactions = z.infer<typeof Interactions>;
 
+/**
+ * What a merge did not carry is kept and sent bounded, however long the
+ * engine's list: at most this many entries, each at most
+ * `NOT_CARRIED_ENTRY_CHARS` characters, beside `notCarriedCount`, the number
+ * the engine found.
+ */
+export const NOT_CARRIED_SHOWN = 50;
+// the engine groups each sheet's items into one sentence of at most 1,000 characters
+export const NOT_CARRIED_ENTRY_CHARS = 1000;
+
+/** How many things a merge did not carry in all; present with `notCarried`, which shows the first ones. */
+const NotCarriedCount = z.number().int().min(0).optional();
+
 /** The latest merge attempt. */
 export const MergeRecord = z.object({
   id: Id,
@@ -132,9 +145,10 @@ export const MergeRecord = z.object({
   /**
    * what a side changed that the merged file does not have, found by the self-check:
    * formatting and parts beyond the cells, each named by place. Not blocking; shown with
-   * `lost` (absent from merges recorded before it was kept)
+   * `lost`. At most `NOT_CARRIED_SHOWN` of them; absent from merges recorded before it was kept
    */
   notCarried: z.array(z.string()).optional(),
+  notCarriedCount: NotCarriedCount,
   /** checks run on Main and the merged file */
   mergeChecks: z.array(MergeTimeCheck).optional(),
 });
@@ -249,6 +263,7 @@ export const ChangeRequestPageData = z.object({
    * worked out; and on a request that is not open (`mergeRecord` keeps what a merge did not carry)
    */
   notCarried: z.array(z.string()).optional(),
+  notCarriedCount: NotCarriedCount,
   /**
    * set when the merge of an open request cannot be worked out: over the
    * merge budget (`too_large`), a file the engine refuses, or work that
@@ -409,6 +424,8 @@ export const MergePreview = z.object({
    * Main has not moved; null while conflicts are undecided or the merged file is still being checked
    */
   notCarried: z.array(z.string()).nullable(),
+  /** how many in all, when `notCarried` is a list: it shows at most `NOT_CARRIED_SHOWN` */
+  notCarriedCount: NotCarriedCount,
   /** only when a work budget made the merge coarser than usual: what to know before merging */
   notices: z.array(z.string()).optional(),
   /**

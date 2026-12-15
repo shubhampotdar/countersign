@@ -268,6 +268,10 @@ export async function kindsOfChange(ui: Ui): Promise<void> {
   const history = await json<FileJson>(`/files/${model.id}`);
   const icMemo = history.versions.find((version) => version.locked);
   if (!icMemo) throw new Error('The Bayview model has no locked version');
+  // the file page with its locked versions, each with a long "What changed since …" link
+  await ui.go(`/f/${model.id}`);
+  await page.waitForSelector('[data-testid="locked-versions"]');
+  await ui.measure('locked versions listed');
   await ui.go(`/f/${model.id}/since/${icMemo.id}`);
   await page.waitForSelector('[data-testid="since-kinds"]');
   const sinceKinds = await ui.kindsIn('[data-testid="since-kinds"]');

@@ -46,6 +46,7 @@ export function ConfirmDialog({
             onClick={onCancel}
             busy={busy === true}
             data-autofocus
+            quiet
           >
             Cancel
           </BusyButton>

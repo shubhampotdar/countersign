@@ -88,12 +88,19 @@ export function attributesOf(tagText: string): Record<string, string> {
 
 /**
  * Set (or remove with null) one attribute in the text of a start tag, keeping
- * the others as written, quotes and order included. `value` is written as it
- * is: escape it first.
+ * the others as written, quotes and order included. `text` is a tag's
+ * attributes, or a whole start tag with its `>` or `/>`: an attribute added
+ * goes inside the tag, never after it. `value` is written as it is: escape it
+ * first.
  */
 export function setAttribute(text: string, name: string, value: string | null): string {
   const span = attributeSpans(text).find((candidate) => candidate.name === name);
-  if (!span) return value === null ? text : `${text} ${name}="${value}"`;
+  if (!span) {
+    if (value === null) return text;
+    const close = /\s*\/?>$/.exec(text);
+    const at = close ? close.index : text.length;
+    return `${text.slice(0, at)} ${name}="${value}"${text.slice(at)}`;
+  }
   if (value !== null)
     return text.slice(0, span.nameStart) + `${name}="${value}"` + text.slice(span.valueEnd + 1);
   let from = span.nameStart;

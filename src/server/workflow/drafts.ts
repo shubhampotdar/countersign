@@ -68,7 +68,7 @@ export async function addDraftVersion(
 ): Promise<VersionRow> {
   const draft = startingHead(core, draftId, headVersionId);
   const file = core.records.file(draft.fileId);
-  // an upload keeps to the file's kind of workbook; the engine's own writes keep to it already
+  // an upload keeps to the file's kind (its extension's content type); the engine's own writes do already
   const keeps = originalName ? { name: file.name, isNew: false } : undefined;
   const stored = await storeContent(core, file.kind, content, originalName, keeps);
   return addStoredVersion(core, draftId, stored, message, actor, source, draft.headVersionId, {

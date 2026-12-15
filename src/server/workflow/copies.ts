@@ -17,7 +17,7 @@ import type { DraftRow } from '../db/tables/drafts';
 import type { VersionRow } from '../db/tables/versions';
 import type { WorkflowCore } from './core';
 import { addStoredVersion, type NewDraft } from './drafts';
-import { checkName, checkWorkbookKind, type Content, stage } from './files';
+import { checkName, checkFileKind, type Content, stage } from './files';
 /** Similarity is shown to three decimals. */
 const SIMILARITY_DECIMALS = 3;
 
@@ -80,7 +80,7 @@ export async function placeCopy(
   });
   try {
     // a copy keeps to the file's kind of workbook, as a new version must
-    await checkWorkbookKind(core, file.kind, staged, { name: file.name, isNew: false });
+    await checkFileKind(core, file.kind, staged, { name: file.name, isNew: false });
   } catch (e) {
     await core.blobs.deleteStaged(staged.path);
     throw e;

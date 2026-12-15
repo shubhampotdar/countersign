@@ -20,6 +20,7 @@ import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import { computeMerge, interactions, mergeChecks, type MergePlan } from './merge-plan';
 import { allBlockers, mergeBlockers } from './merge-rules';
 import { selfCheckRefusal } from './refusals';
+import { storeNotCarried, withoutNotCarried } from '../not-carried';
 
 function headMoved(): never {
   throw new HttpError(
@@ -214,7 +215,8 @@ export async function merge(
       mergedBy: actor,
       ok: versionId !== null,
       decisions: JSON.stringify(decisions),
-      selfCheck: JSON.stringify(check),
+      // what it did not carry is kept once, in its own column, bounded
+      selfCheck: JSON.stringify(withoutNotCarried(check)),
       writer,
       notices: JSON.stringify(notices),
       impact: impact ? JSON.stringify(impact) : null,
@@ -222,7 +224,7 @@ export async function merge(
       lost: JSON.stringify(lost),
       notRecalculated: JSON.stringify(notRecalculated),
       // the self-check's: what a side changed that the merged file does not have
-      notCarried: JSON.stringify(check.notCarried ?? []),
+      notCarried: storeNotCarried(check.notCarried ?? []),
       mergeChecks: JSON.stringify(checkedAtMerge),
       // which approvals counted, as they stood when the merge was made: the evidence keeps this
       approvals: versionId === null ? null : JSON.stringify(reviewVerdicts(core, crId)),

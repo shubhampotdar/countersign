@@ -36,6 +36,8 @@ export interface PackageProblem {
   name?: string;
   /** a #REF! in a cell's formula, not a rule's */
   cell?: boolean;
+  /** a #REF! in a chart's series, a sparkline's source or a pivot table's source */
+  item?: 'chart' | 'sparkline' | 'pivot';
   where: string;
   message: string;
 }
@@ -290,10 +292,23 @@ function sheetProblems(xml: string, sheet: string): PackageProblem[] {
   for (const match of xml.matchAll(/\bsqref="\s*"|<(?:\w+:)?sqref>\s*<\/(?:\w+:)?sqref>/g))
     problems.push({ kind: 'package', where: sheet, message: `an empty sqref (${match[0]})` });
   const tail = xml.slice(Math.max(0, xml.lastIndexOf('</sheetData>')));
+  // a sparkline's source is an xm:f inside the sheet's sparkline groups
+  const sparklines = [
+    ...tail.matchAll(/<(?:\w+:)?sparklineGroups\b[\s\S]*?<\/(?:\w+:)?sparklineGroups>/g),
+  ].map((group) => [group.index, group.index + group[0].length]);
   for (const match of tail.matchAll(
     /<((?:\w+:)?(?:formula|formula1|formula2|f))>([^<]*#REF![^<]*)</g,
   ))
-    problems.push({ kind: 'ref', where: sheet, message: `#REF! in a rule formula: ${match[2]}` });
+    problems.push(
+      sparklines.some(([from, to]) => match.index >= from && match.index < to)
+        ? {
+            kind: 'ref',
+            where: sheet,
+            item: 'sparkline',
+            message: `#REF! in a sparkline's source: ${match[2]}`,
+          }
+        : { kind: 'ref', where: sheet, message: `#REF! in a rule formula: ${match[2]}` },
+    );
   return problems;
 }
 
@@ -1002,6 +1017,26 @@ export function validatePackage(
           );
       });
     }
+  }
+  // a chart's series and a pivot table's source read cells as formulas do: #REF! where they are gone
+  for (const part of pkg.names) {
+    if (/^xl\/charts\/[^/]+\.xml$/i.test(part))
+      for (const match of text(pkg, part).matchAll(/<(?:\w+:)?f>([^<]*#REF![^<]*)</g))
+        problems.push({
+          kind: 'ref',
+          where: part,
+          item: 'chart',
+          message: `#REF! in a chart's series: ${match[1]}`,
+        });
+    if (/^xl\/pivotCache\/[^/]+\.xml$/i.test(part))
+      for (const tag of text(pkg, part).match(/<(?:\w+:)?worksheetSource\b[^>]*>/g) ?? [])
+        if ((attributesOf(tag).ref ?? '').includes('#REF!'))
+          problems.push({
+            kind: 'ref',
+            where: part,
+            item: 'pivot',
+            message: `#REF! in a pivot table's source (${tag})`,
+          });
   }
   return problems;
 }

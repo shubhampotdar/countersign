@@ -45,7 +45,11 @@ export function MergedBox({ data }: { data: ChangeRequestPageData }): ReactEleme
       ) : null}
       {mergeRecord?.lost?.length || mergeRecord?.notCarried?.length ? (
         <div className="mb-row">
-          <MergeLosses lost={mergeRecord.lost} notCarried={mergeRecord.notCarried} />
+          <MergeLosses
+            lost={mergeRecord.lost}
+            notCarried={mergeRecord.notCarried}
+            notCarriedCount={mergeRecord.notCarriedCount}
+          />
         </div>
       ) : null}
     </div>

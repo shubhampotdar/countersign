@@ -208,7 +208,11 @@ export function OpenMergeBox({
       {/* what merging now would not carry, said before anyone presses Merge (absent until known) */}
       {data.notCarried?.length ? (
         <div className="mb-row" data-testid="merge-box-not-carried">
-          <MergeLosses notCarried={data.notCarried} merged={false} />
+          <MergeLosses
+            notCarried={data.notCarried}
+            notCarriedCount={data.notCarriedCount}
+            merged={false}
+          />
         </div>
       ) : null}
       {mergeRefused.banner}
@@ -216,6 +220,7 @@ export function OpenMergeBox({
       <AttemptNotice
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
+        onClear={attempt.end}
         what="merge"
         check={{ link: { words: 'See the file’s versions', href: `/f/${data.file.id}` } }}
         testId="merge-attempt"

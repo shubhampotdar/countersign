@@ -165,17 +165,13 @@ async function backAfterMerge(ui: Ui): Promise<void> {
   await approve(sarah, crId);
   await ui.switchUser('marcus');
   await ui.go(`/cr/${crId}/merge`);
-  await ui.page.waitForFunction(
-    () =>
-      !(document.querySelector('[data-testid="complete-merge"]') as HTMLButtonElement)?.disabled,
-  );
-  await ui.click('complete-merge');
+  await ui.press('complete-merge');
   await ui.at(`/cr/${crId}`);
   await ui.waitText('Merged');
   await ui.page.goBack();
   await ui.settled(500);
   const offered = await ui.page
-    .$eval('[data-testid="complete-merge"]', (b) => !(b as HTMLButtonElement).disabled)
+    .$eval('[data-testid="complete-merge"]', (b) => b.getAttribute('aria-disabled') !== 'true')
     .catch(() => false);
   assert(!offered, 'Back to the merge page after merging: the merge is not offered again');
 }

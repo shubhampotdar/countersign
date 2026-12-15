@@ -96,7 +96,7 @@ function openMerge(answer: () => Response, conflict: MergeConflict = ROWS): void
 /** Presses Complete merge once the preview for the decisions made says the merge would go through. */
 async function pressMerge(): Promise<void> {
   const button = (await screen.findByTestId('complete-merge')) as HTMLButtonElement;
-  await waitFor(() => expect(button.disabled).toBe(false));
+  await waitFor(() => expect(button.getAttribute('aria-disabled')).toBeNull());
   fireEvent.click(button);
 }
 
@@ -127,11 +127,11 @@ describe('deciding conflicts on the merge page', () => {
     expect(refusal.textContent).toBe(NOT_GUESSED);
     expect(box.value).toBe('3/4/2024');
     expect(box.getAttribute('aria-describedby')).toBe(refusal.id);
-    expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('complete-merge').getAttribute('aria-disabled')).toBe('true');
     fireEvent.change(box, { target: { value: '2024-03-04' } });
     expect(within(card).queryByRole('alert')).toBeNull();
     await waitFor(() =>
-      expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(false),
+      expect(screen.getByTestId('complete-merge').getAttribute('aria-disabled')).toBeNull(),
     );
   });
 
@@ -151,7 +151,7 @@ describe('deciding conflicts on the merge page', () => {
     const here = await screen.findByTestId('merge-refused-here');
     expect(here.textContent).toContain(engineSaid.residue[0]);
     expect(here.textContent).toContain(engineSaid.wayThrough);
-    expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('complete-merge').getAttribute('aria-disabled')).toBe('true');
   });
 
   it('repeats the merge notices beside the merge button', async () => {

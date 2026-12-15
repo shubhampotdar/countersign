@@ -122,10 +122,25 @@ function writtenProblems(
     notices.push(
       `${names.length === 1 ? '1 name refers' : `${names.length} names refer`} to cells that were deleted, and ${names.length === 1 ? 'shows' : 'show'} #REF!: ${listText(names.map((problem) => problem.name ?? ''))}.`,
     );
+  // charts, sparklines and pivot tables, each counted once over the file
+  const items = { chart: 0, sparkline: 0, pivot: 0 };
+  for (const problem of found) if (problem.kind === 'ref' && problem.item) items[problem.item]++;
+  const ITEM_WORDS = {
+    chart: ['chart', 'charts'],
+    sparkline: ['sparkline', 'sparklines'],
+    pivot: ['pivot table', 'pivot tables'],
+  } as const;
+  for (const item of ['chart', 'sparkline', 'pivot'] as const) {
+    const count = items[item];
+    if (count)
+      notices.push(
+        `${count === 1 ? `1 ${ITEM_WORDS[item][0]}` : `${count} ${ITEM_WORDS[item][1]}`} ${count === 1 ? 'refers' : 'refer'} to cells that were deleted, and ${count === 1 ? 'shows' : 'show'} #REF!.`,
+      );
+  }
   const rules = new Map<string, number>();
   const formulas = new Map<string, number>();
   for (const problem of found)
-    if (problem.kind === 'ref' && problem.name === undefined) {
+    if (problem.kind === 'ref' && problem.name === undefined && !problem.item) {
       const counts = problem.cell ? formulas : rules;
       counts.set(problem.where, (counts.get(problem.where) ?? 0) + 1);
     }

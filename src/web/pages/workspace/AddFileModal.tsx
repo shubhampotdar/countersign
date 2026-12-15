@@ -100,7 +100,7 @@ export function AddFileModal({
       failure={failure}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} quiet>
             Cancel
           </BusyButton>
           <BusyButton
@@ -122,6 +122,7 @@ export function AddFileModal({
       <AttemptNotice
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
+        onClear={attempt.end}
         what="new file"
         // the workspace's files are on the page behind this dialog
         check={{ look: 'the workspace’s files' }}

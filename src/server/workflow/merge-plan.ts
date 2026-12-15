@@ -140,7 +140,14 @@ export async function plannedNotCarried(
   crId: number,
   resolutions: Resolutions = {},
 ): Promise<string[] | null> {
-  const plan = await computeMerge(core, crId, resolutions);
+  return knownNotCarried(core, await computeMerge(core, crId, resolutions));
+}
+
+/**
+ * The same, for a merge already worked out (a page's `plan`): from what is
+ * known, never starting work, so a page read never merges again to fill it.
+ */
+export function knownNotCarried(core: WorkflowCore, plan: MergePlan): string[] | null {
   if (!plan.key) return [];
   if (plan.unresolved.length) return null;
   // what the blockers' own check found: never a second check, nor one older decisions' work keeps alive

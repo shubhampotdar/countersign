@@ -173,6 +173,8 @@ interface SheetIndex {
   /** rows / columns holding exactly one cell, a constant (titles, notes, inputs): its position on the other axis */
   loneConstantInRow: Map<number, number>;
   loneConstantInCol: Map<number, number>;
+  /** the cells an array formula fills (not the formula itself): its output, not anyone's entry */
+  computed: Set<CellModel>;
 }
 
 function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -198,6 +200,7 @@ function indexSheet(sheet: SheetModel, ids: Interner, alias?: SheetAlias): Sheet
     colLabels: new Map(),
     loneConstantInRow: new Map(),
     loneConstantInCol: new Map(),
+    computed: new Set(),
   };
   // in reading order, so the first text cell of a row or column is its label
   const cells = Object.values(sheet.cells);
@@ -212,6 +215,7 @@ function indexSheet(sheet: SheetModel, ids: Interner, alias?: SheetAlias): Sheet
     const loose = from
       ? `A${cell.r - from.r},${cell.c - from.c}${pairingSignature(from)}`
       : pairingSignature(cell);
+    if (from && from !== cell) index.computed.add(cell);
     index.strong.set(cell, ids.id(strong));
     index.loose.set(cell, ids.id(loose));
     pushTo(index.byRow, cell.r, cell);
@@ -600,6 +604,8 @@ interface RowCells {
   at: Int32Array;
   loose: Int32Array;
   text: Uint8Array;
+  /** whether the cell is an array formula's output */
+  computed: Uint8Array;
 }
 
 const NO_LINE: CellModel[] = [];
@@ -618,8 +624,9 @@ function rowCells(index: SheetIndex, column: Position): RowCells {
     at: new Int32Array(count),
     loose: new Int32Array(count),
     text: new Uint8Array(count),
+    computed: new Uint8Array(count),
   };
-  const { at, loose, text } = cells;
+  const { at, loose, text, computed } = cells;
   const missing = index.ids.id(MISSING);
   let k = 0;
   for (let r = 1; r <= rows; r++) {
@@ -632,10 +639,12 @@ function rowCells(index: SheetIndex, column: Position): RowCells {
         at[p] = at[p - 1];
         loose[p] = loose[p - 1];
         text[p] = text[p - 1];
+        computed[p] = computed[p - 1];
       }
       at[p] = position;
       loose[p] = index.loose.get(cell) ?? missing;
       text[p] = isTextCell(cell) ? 1 : 0;
+      computed[p] = index.computed.has(cell) ? 1 : 0;
       k++;
     }
   }
@@ -739,11 +748,391 @@ function alignRows(
     }
     return true;
   };
-  return recordsApart(
-    unshifted(pairs, similarity, ROW_THRESHOLD, sameRecord),
-    (i) => textKey(rowsA, i),
-    (j) => textKey(rowsB, j),
+  // the rest of a row like the row at its place, the key aside: a value repeated down its column
+  // in the block (a status, a region) says nothing either way
+  const alikeApartFromKey = (i: number, j: number, block: KeyedBlock): Likeness => {
+    const repeated = repeatsIn(block);
+    let total = 0;
+    let same = 0;
+    let p = rowsA.start[i + 1];
+    const endA = rowsA.start[i + 2];
+    let q = rowsB.start[j + 1];
+    const endB = rowsB.start[j + 2];
+    // a row emptied in place (its cells cleared, or its row element gone) is that row, cleared:
+    // it holds nothing to say it is another record
+    if (q === endB) return 'nothing-to-tell';
+    while (p < endA || q < endB) {
+      const atA = p < endA ? rowsA.at[p] : Infinity;
+      const atB = q < endB ? rowsB.at[q] : Infinity;
+      const at = Math.min(atA, atB);
+      const looseA = atA === at ? rowsA.loose[p] : missing;
+      const looseB = atB === at ? rowsB.loose[q] : missing;
+      // an array formula's output follows its formula: it says nothing of which record a row is
+      // (a formula's own text is compared: rewriting it is an edit)
+      const computed =
+        (atA === at && rowsA.computed[p] === 1) || (atB === at && rowsB.computed[q] === 1);
+      if (at !== block.position && !computed && !repeated(at, looseA)) {
+        total++;
+        if (looseA === looseB) same++;
+      }
+      if (atA === at) p++;
+      if (atB === at) q++;
+    }
+    if (total === 0) return 'nothing-to-tell';
+    return same * 2 >= total ? 'alike' : 'unlike';
+  };
+  // how many times each value stands in each column of the block, on the starting side
+  const repeats = new Map<KeyedBlock, Map<string, number>>();
+  const repeatsIn = (block: KeyedBlock) => {
+    let counts = repeats.get(block);
+    if (!counts) {
+      counts = new Map();
+      for (let i = block.a0; i <= block.a1; i++)
+        for (let p = rowsA.start[i + 1]; p < rowsA.start[i + 2]; p++) {
+          const key = `${rowsA.at[p]}:${rowsA.loose[p]}`;
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+      repeats.set(block, counts);
+    }
+    const found = counts;
+    return (at: number, loose: number) => (found.get(`${at}:${loose}`) ?? 0) > 1;
+  };
+  return byKey(
+    recordsApart(
+      unshifted(pairs, similarity, ROW_THRESHOLD, sameRecord),
+      (i) => textKey(rowsA, i),
+      (j) => textKey(rowsB, j),
+    ),
+    indexA,
+    indexB,
+    cols,
+    alikeApartFromKey,
   );
+}
+
+/** Fewest records a block needs before a column of it can be its key. */
+const MIN_KEYED_RECORDS = 3;
+
+/** Most rows on either side of a gap between keyed records that are paired by place (beyond it, none are). */
+const MAX_GAP_PAIRING = 64;
+
+/**
+ * A block of records and the column that tells them apart: rows `a0`..`a1`
+ * (0-based) of the starting sheet, whose cells in paired column `position`
+ * are constants, non-empty and each unlike the others.
+ */
+interface KeyedBlock {
+  position: number;
+  a0: number;
+  a1: number;
+  /** the key's value (a loose signature), by its row */
+  keyOfA: Map<number, number>;
+  /** the row, by its key's value */
+  rowOfKey: Map<number, number>;
+  /** how many rows of the new sheet hold one of the keys in the same column */
+  persists: number;
+  /** whether every key is text (a name), not a number (which may be an input typed over) */
+  text: boolean;
+}
+
+/** How a row compares with another, its key aside: unlike, alike by what they hold, or alike for want of anything to tell. */
+type Likeness = 'unlike' | 'alike' | 'nothing-to-tell';
+
+/** A column's constants, by row (0-based), in the paired column `position`. */
+function constantsIn(index: SheetIndex, column: number, texts?: Set<number>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const cell of index.byCol.get(column) ?? NO_LINE)
+    if (!cell.formula && !isEmptyCell(cell)) {
+      out.set(cell.r - 1, index.loose.get(cell) ?? -1);
+      if (texts && isTextCell(cell)) texts.add(cell.r - 1);
+    }
+  return out;
+}
+
+/**
+ * The blocks of records that have a key (the thirteenth review, B and C):
+ * per paired column, each run of consecutive rows holding a constant, every
+ * one unlike the others, kept when at least two of its values are still in
+ * that column of the new sheet (rows whose key went pair only by what else
+ * they hold). Where runs of several columns overlap, the one
+ * whose values persist most is the key (then the longer, then the one
+ * further left): by how unique and lasting it is, not by being text.
+ */
+function keyedBlocks(indexA: SheetIndex, indexB: SheetIndex, cols: PairedLines): KeyedBlock[] {
+  const candidates: KeyedBlock[] = [];
+  for (let k = 0; k < cols.a.length; k++) {
+    const texts = new Set<number>();
+    const inA = constantsIn(indexA, cols.a[k], texts);
+    if (inA.size < MIN_KEYED_RECORDS) continue;
+    const inB = new Set(constantsIn(indexB, cols.b[k]).values());
+    const rows = [...inA.keys()].toSorted((x, y) => x - y);
+    for (let i = 0; i < rows.length;) {
+      let j = i;
+      while (j + 1 < rows.length && rows[j + 1] === rows[j] + 1) j++;
+      if (j - i + 1 >= MIN_KEYED_RECORDS) {
+        const keyOfA = new Map<number, number>();
+        const rowOfKey = new Map<number, number>();
+        let unique = true;
+        let text = true;
+        for (let p = i; p <= j && unique; p++) {
+          text &&= texts.has(rows[p]);
+          const key = inA.get(rows[p]) as number;
+          unique = !rowOfKey.has(key);
+          keyOfA.set(rows[p], key);
+          rowOfKey.set(key, rows[p]);
+        }
+        if (unique) {
+          let persists = 0;
+          for (const key of rowOfKey.keys()) if (inB.has(key)) persists++;
+          if (persists >= 2)
+            candidates.push({
+              position: k,
+              a0: rows[i],
+              a1: rows[j],
+              keyOfA,
+              rowOfKey,
+              persists,
+              text,
+            });
+        }
+      }
+      i = j + 1;
+    }
+  }
+  candidates.sort(
+    (x, y) => y.persists - x.persists || y.a1 - y.a0 - (x.a1 - x.a0) || x.position - y.position,
+  );
+  const taken: KeyedBlock[] = [];
+  for (const block of candidates)
+    if (taken.every((other) => block.a1 < other.a0 || block.a0 > other.a1)) taken.push(block);
+  return taken.toSorted((x, y) => x.a0 - y.a0);
+}
+
+/** The longest run of `pairs` (ascending in a) also ascending in b. */
+function ascending(pairs: Array<[number, number]>): Array<[number, number]> {
+  const tails: number[] = [];
+  const previous = new Int32Array(pairs.length).fill(-1);
+  for (let i = 0; i < pairs.length; i++) {
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tails[mid]][1] < pairs[i][1]) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) previous[i] = tails[lo - 1];
+    tails[lo] = i;
+  }
+  const out: Array<[number, number]> = [];
+  for (let i = tails.at(-1) ?? -1; i >= 0; i = previous[i]) out.push(pairs[i]);
+  return out.toReversed();
+}
+
+/**
+ * Rows paired by their records' keys, within each keyed block
+ * (`keyedBlocks`); the alignment found otherwise stands outside them. In a
+ * block, a row pairs with the one holding its key; a row whose key changed
+ * pairs only with a row at its place (between the same keyed records) whose
+ * key no other row holds, and only when the rest of it is still that row's
+ * (`alike`). A row never pairs with one whose key belongs to another row: a
+ * record that moved past others is deleted and inserted.
+ */
+function byKey(
+  pairs: AlignPair[],
+  indexA: SheetIndex,
+  indexB: SheetIndex,
+  cols: PairedLines,
+  alike: (a: number, b: number, block: KeyedBlock) => Likeness,
+): AlignPair[] {
+  const blocks = keyedBlocks(indexA, indexB, cols);
+  if (!blocks.length) return pairs;
+  const rowsA = indexA.sheet.rowCount;
+  const rowsB = indexB.sheet.rowCount;
+  // for each row of the starting sheet, the new row the alignment paired last above it and first below
+  const pairedB = new Int32Array(rowsA + 1).fill(-1);
+  for (const pair of pairs) if (pair.a !== null && pair.b !== null) pairedB[pair.a] = pair.b;
+  const above = new Int32Array(rowsA + 1);
+  for (let a = 0, last = -1; a <= rowsA; a++) {
+    above[a] = last;
+    if (pairedB[a] >= 0) last = pairedB[a];
+  }
+  const below = new Int32Array(rowsA + 1);
+  for (let a = rowsA, next = rowsB; a >= 0; a--) {
+    below[a] = next;
+    if (pairedB[a] >= 0) next = pairedB[a];
+  }
+  const kinds = new Map<number, AlignPair['kind']>();
+  for (const pair of pairs)
+    if (pair.a !== null && pair.b !== null) kinds.set(pair.a * (rowsB + 1) + pair.b, pair.kind);
+  // each block's pairs, and the rows it spans on each side; blocks in order, apart on both sides
+  const spans: Array<{ a0: number; a1: number; b0: number; b1: number; pairs: AlignPair[] }> = [];
+  for (const block of blocks) {
+    const b0 = above[block.a0] + 1;
+    const b1 = Math.min(below[block.a1], rowsB) - 1;
+    const last = spans.at(-1);
+    if (b1 < b0 || (last && b0 <= last.b1)) continue;
+    const keysB = constantsIn(indexB, cols.b[block.position]);
+    const keyed = (strict: boolean) =>
+      keyedIn(
+        block,
+        b0,
+        b1,
+        keysB,
+        alike,
+        (a, b) => (kinds.get(a * (rowsB + 1) + b) === 'exact' ? 'exact' : 'similar'),
+        (a, b) => !strict || pairedB[a] === b || (above[a] < b && b < below[a]),
+      );
+    // what a reading of the block leaves unexplained: rows deleted or inserted, and rows paired
+    // though their keys differ
+    const unexplained = (list: Iterable<AlignPair>): number => {
+      let count = 0;
+      for (const pair of list)
+        if (pair.a === null || pair.b === null) count++;
+        else if (block.keyOfA.get(pair.a) !== keysB.get(pair.b)) count++;
+      return count;
+    };
+    // a name pairs by its key; a number by its key where that explains the block better than the
+    // alignment did, and otherwise only where the rest of the row agrees
+    let own = keyed(false);
+    if (own && !block.text) {
+      const before = unexplained(
+        pairs.filter(
+          (pair) =>
+            (pair.a !== null && pair.a >= block.a0 && pair.a <= block.a1) ||
+            (pair.b !== null && pair.b >= b0 && pair.b <= b1),
+        ),
+      );
+      if (unexplained(own) >= before) own = keyed(true);
+    }
+    if (own) spans.push({ a0: block.a0, a1: block.a1, b0, b1, pairs: own });
+  }
+  if (!spans.length) return pairs;
+  // the alignment's own pairs outside the blocks, each block's in its place
+  const out: AlignPair[] = [];
+  let next = 0;
+  const flush = (pair: AlignPair | null): void => {
+    for (; next < spans.length; next++) {
+      const span = spans[next];
+      const past =
+        pair === null ||
+        (pair.a !== null && pair.a > span.a1) ||
+        (pair.b !== null && pair.b > span.b1);
+      if (!past) return;
+      for (const one of span.pairs) out.push(one);
+    }
+  };
+  const insideA = new Uint8Array(rowsA + 1);
+  const insideB = new Uint8Array(rowsB + 1);
+  for (const span of spans) {
+    insideA.fill(1, span.a0, span.a1 + 1);
+    insideB.fill(1, span.b0, span.b1 + 1);
+  }
+  for (const pair of pairs) {
+    flush(pair);
+    if ((pair.a !== null && insideA[pair.a]) || (pair.b !== null && insideB[pair.b])) continue;
+    out.push(pair);
+  }
+  flush(null);
+  return out;
+}
+
+/** A block's pairs, its new rows `b0`..`b1`; null when its keys say nothing there. */
+function keyedIn(
+  block: KeyedBlock,
+  b0: number,
+  b1: number,
+  inB: Map<number, number>,
+  alike: (a: number, b: number, block: KeyedBlock) => Likeness,
+  kindOf: (a: number, b: number) => 'exact' | 'similar',
+  atItsPlace: (a: number, b: number) => boolean,
+): AlignPair[] | null {
+  const { a0, a1 } = block;
+  // a key two new rows hold tells neither apart: both are paired by place
+  const holders = new Map<number, number>();
+  for (const [b, key] of inB) if (b >= b0 && b <= b1) holders.set(key, (holders.get(key) ?? 0) + 1);
+  const keyed: Array<[number, number]> = [];
+  const claimed = new Set<number>();
+  const keyedB = new Set<number>();
+  for (const [b, key] of inB) {
+    if (b < b0 || b > b1 || holders.get(key) !== 1) continue;
+    const a = block.rowOfKey.get(key);
+    if (a === undefined) continue;
+    // a key that moves a row from where the alignment put it counts when it is a name, or the rest
+    // of the row agrees: a number with nothing beside it to say so is as likely a value typed over
+    // another's (side-changed test)
+    if (!atItsPlace(a, b) && !block.text && alike(a, b, block) !== 'alike') continue;
+    claimed.add(a);
+    keyedB.add(b);
+    keyed.push([a, b]);
+  }
+  if (!keyed.length) return null;
+  keyed.sort(([x], [y]) => x - y);
+  const anchors = ascending(keyed);
+  const out: AlignPair[] = [];
+  let lastA = a0 - 1;
+  let lastB = b0 - 1;
+  const gap = (untilA: number, untilB: number): void => {
+    // rows whose key another row holds go; the rest pair by place when the rest of the row is
+    // still that row's
+    const freeA: number[] = [];
+    for (let a = lastA + 1; a < untilA; a++) if (!claimed.has(a)) freeA.push(a);
+    const freeB: number[] = [];
+    for (let b = lastB + 1; b < untilB; b++) if (!keyedB.has(b)) freeB.push(b);
+    const placed =
+      freeA.length <= MAX_GAP_PAIRING && freeB.length <= MAX_GAP_PAIRING
+        ? inOrder(freeA, freeB, (a, b) => alike(a, b, block) !== 'unlike')
+        : [];
+    // every row of the gap in order on each side, the pairs among them
+    let a = lastA + 1;
+    let b = lastB + 1;
+    for (const [pa, pb] of [...placed, [untilA, untilB] as [number, number]]) {
+      for (; a < pa; a++) out.push({ a, b: null, kind: 'deleted' });
+      for (; b < pb; b++) out.push({ a: null, b, kind: 'inserted' });
+      if (pa < untilA) out.push({ a: pa, b: pb, kind: 'similar' });
+      a = pa + 1;
+      b = pb + 1;
+    }
+  };
+  for (const [a, b] of anchors) {
+    gap(a, b);
+    out.push({ a, b, kind: kindOf(a, b) });
+    lastA = a;
+    lastB = b;
+  }
+  gap(a1 + 1, b1 + 1);
+  return out;
+}
+
+/** The most pairs of `as` and `bs`, each in order, that `alike` allows. */
+function inOrder(
+  as: number[],
+  bs: number[],
+  alike: (a: number, b: number) => boolean,
+): Array<[number, number]> {
+  if (!as.length || !bs.length) return [];
+  const width = bs.length + 1;
+  const best = new Int32Array((as.length + 1) * width);
+  const ok = (i: number, j: number) => alike(as[i], bs[j]);
+  const matches = new Uint8Array(as.length * bs.length);
+  for (let i = 0; i < as.length; i++)
+    for (let j = 0; j < bs.length; j++) matches[i * bs.length + j] = ok(i, j) ? 1 : 0;
+  for (let i = as.length - 1; i >= 0; i--)
+    for (let j = bs.length - 1; j >= 0; j--)
+      best[i * width + j] = Math.max(
+        best[(i + 1) * width + j],
+        best[i * width + j + 1],
+        matches[i * bs.length + j] ? 1 + best[(i + 1) * width + j + 1] : 0,
+      );
+  const out: Array<[number, number]> = [];
+  for (let i = 0, j = 0; i < as.length && j < bs.length;) {
+    if (matches[i * bs.length + j] && best[i * width + j] === 1 + best[(i + 1) * width + j + 1]) {
+      out.push([as[i], bs[j]]);
+      i++;
+      j++;
+    } else if (best[(i + 1) * width + j] >= best[i * width + j + 1]) i++;
+    else j++;
+  }
+  return out;
 }
 
 /** The 1-based positions paired on both sides. */

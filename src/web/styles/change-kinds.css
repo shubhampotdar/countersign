@@ -280,7 +280,6 @@ table.sheet td.in-run {
 .blk.b-move-from .moved-away-text {
   text-decoration: line-through;
   text-decoration-color: var(--move-strike);
-  opacity: 0.75;
 }
 .type-badge.move {
   background: var(--move-strong);

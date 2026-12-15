@@ -72,7 +72,7 @@ export async function replaceEdit(ui: Ui): Promise<void> {
   );
   await ui.click('option-both');
   await ui.shot('47-row-replace-edit-keep-both');
-  await ui.click('complete-merge');
+  await ui.press('complete-merge');
   await ui.waitText('Merged into Main as version');
 
   const file = await json<FileJson>(`/files/${book.id}`);

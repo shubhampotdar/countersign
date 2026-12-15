@@ -4,6 +4,7 @@
  * change of either side, so a merge of stamped versions, in any mix, carries
  * both sides' changes and names nothing lost.
  */
+import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { docxEngine } from '../../src/engine/docx/engine';
 import { stampPackage } from '../../src/engine/stamp';
@@ -82,5 +83,79 @@ describe('a document merged from stamped copies', () => {
     const again = await docxEngine.parse(written.buffer);
     expect(again.blocks.map((block) => block.text)).toEqual(['First Main', 'Middle', 'Last draft']);
     expect(result.selfCheck(again).ok).toBe(true);
+  });
+});
+
+const PROPERTIES = (inner: string) =>
+  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">${inner}</Properties>`;
+
+/** The file with a custom property Owner of `owner` (its part, relationship and type added if it had none). */
+async function owned(file: Buffer, owner: string): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(file);
+  const now = (await zip.file('docProps/custom.xml')?.async('string')) ?? PROPERTIES('');
+  const property = `<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Owner"><vt:lpwstr>${owner}</vt:lpwstr></property>`;
+  const existing = /<property [^>]*name="Owner"[^>]*>[\s\S]*?<\/property>/;
+  zip.file(
+    'docProps/custom.xml',
+    existing.test(now)
+      ? now.replace(existing, property)
+      : now.replace('</Properties>', `${property}</Properties>`),
+  );
+  const types = (await zip.file('[Content_Types].xml')?.async('string')) ?? '';
+  if (!types.includes('/docProps/custom.xml'))
+    zip.file(
+      '[Content_Types].xml',
+      types.replace(
+        '</Types>',
+        '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>',
+      ),
+    );
+  const rels = (await zip.file('_rels/.rels')?.async('string')) ?? '';
+  if (!rels.includes('docProps/custom.xml'))
+    zip.file(
+      '_rels/.rels',
+      rels.replace(
+        '</Relationships>',
+        '<Relationship Id="rIdCustom" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/></Relationships>',
+      ),
+    );
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+describe('a stamped draft that changed another custom property (the thirteenth review, F)', () => {
+  it.each([
+    ['workbook', xlsxEngine, book(1, 2), book(10, 2), book(1, 20)],
+    [
+      'document',
+      docxEngine,
+      doc('First', 'Last'),
+      doc('First Main', 'Last'),
+      doc('First', 'Last draft'),
+    ],
+  ] as const)('%s: the property carried, the draft’s stamp not', async (_, engine, b, m, d) => {
+    const base = await owned(b, 'Ann');
+    const main = await owned(m, 'Ann');
+    const draft = await owned(await stamped(await owned(d, 'Ann'), 1, 'Main version 1'), 'Bob');
+    const models = await Promise.all(
+      [base, main, draft].map((file) => engine.parse(file as Buffer)),
+    );
+    // the engines take their own models: each pair here is one engine's
+    const result = (engine.merge as (...args: unknown[]) => ReturnType<typeof xlsxEngine.merge>)(
+      models[0],
+      models[1],
+      models[2],
+      {},
+    );
+    expect(result.conflicts).toEqual([]);
+    const written = await result.write({ base, main, branch: draft });
+    expect(written.lost ?? []).toEqual([]);
+    const custom =
+      (await (
+        await JSZip.loadAsync(written.buffer)
+      )
+        .file('docProps/custom.xml')
+        ?.async('string')) ?? '';
+    expect(custom).toContain('<vt:lpwstr>Bob</vt:lpwstr>');
+    expect(custom).not.toMatch(/name="Countersign/);
   });
 });

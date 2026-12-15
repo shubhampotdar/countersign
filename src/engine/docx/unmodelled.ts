@@ -418,7 +418,13 @@ export async function mergeDocxParts(input: {
     }
     const bytes = draft.content(name);
     if (!bytes) continue;
-    zip.file(name, bytes);
+    // the draft's own stamp is its copy's, not a change: never carried (the thirteenth review, F)
+    zip.file(
+      name,
+      /^docProps\/custom\.xml$/i.test(name)
+        ? withoutStampProperties(name, UTF8.decode(bytes).replace(/^\uFEFF/, ''))
+        : bytes,
+    );
     carried.push(what);
     changed = true;
   }

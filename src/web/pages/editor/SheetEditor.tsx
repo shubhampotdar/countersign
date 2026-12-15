@@ -64,6 +64,26 @@ function byCell(places: ReadonlyMap<string, string>): TypedCells {
   return typed;
 }
 
+/**
+ * The edits with what the formula bar holds for the selected cell, typed but not yet entered. It
+ * is kept as Excel keeps it: when the person leaves the bar, picks another cell or sheet, or saves.
+ */
+function withBarText(
+  typed: TypedCells,
+  sheet: SheetModel,
+  selected: Selection | null,
+  text: string,
+): TypedCells {
+  if (!selected) return typed;
+  const key = cellKey(selected.r, selected.c);
+  const original = rawInput(sheet.cells[key]);
+  if (text === (typed[sheet.name]?.[key] ?? original)) return typed;
+  const cells = { ...typed[sheet.name] };
+  if (text === original) delete cells[key];
+  else cells[key] = text;
+  return { ...typed, [sheet.name]: cells };
+}
+
 /** What a save of the workbook sent, as kept with its attempt; null if it does not read as one. */
 function sheetSent(sent: unknown): SheetEditsNow | null {
   if (typeof sent !== 'object' || sent === null) return null;
@@ -137,8 +157,18 @@ export function SheetEditor({
   // the same axes until the sheet's size changes, so typing redraws no cell
   const rows = useMemo(() => plainAxis(sheet.rowCount, EXTRA_ROWS), [sheet.rowCount]);
   const cols = useMemo(() => plainAxis(sheet.colCount, EXTRA_COLS), [sheet.colCount]);
+  const typedNow = useMemo(
+    () => withBarText(typed, sheet, selected, text),
+    [typed, sheet, selected, text],
+  );
+  /** keeps what the bar holds in its cell, and gives the edits with it */
+  const keepBar = (): TypedCells => {
+    if (typedNow !== typed) setTyped(typedNow);
+    return typedNow;
+  };
   const editCount =
-    Object.values(typed).reduce((n, cells) => n + Object.keys(cells).length, 0) + rowEdits.length;
+    Object.values(typedNow).reduce((n, cells) => n + Object.keys(cells).length, 0) +
+    rowEdits.length;
   const savingOn = head.headVersionId;
   // the edits as they are now, for a save that finishes after more was typed
   const latest = useRef({ typed, rowEdits, message, sheets });
@@ -204,23 +234,24 @@ export function SheetEditor({
     return sheetTyped?.[key] ?? rawInput(sheet.cells[key]);
   };
   const selectCell = (selection: Selection, by: SelectedBy = 'keyboard'): void => {
+    keepBar();
     setSelected(selection);
     if (by === 'pointer') setTypingAt(selection);
     setText(inputFor(selection.r, selection.c));
   };
   const commit = (moveDown: boolean): void => {
     if (!selected) return;
-    const key = cellKey(selected.r, selected.c);
-    const original = rawInput(sheet.cells[key]);
-    setTyped((current) => {
-      const cells = { ...current[sheet.name] };
-      if (text === original) delete cells[key];
-      else cells[key] = text;
-      return { ...current, [sheet.name]: cells };
-    });
+    keepBar();
     if (moveDown) selectCell({ r: selected.r + 1, c: selected.c, side: 'new' });
   };
   const shiftRows = (at: number, delta: 1 | -1): void => {
+    const withBar = keepBar();
+    // the selected cell now holds what the shift put there: the bar shows that, not what it held
+    if (selected) {
+      const key = cellKey(selected.r, selected.c);
+      const moved = shiftTyped(withBar[sheet.name] ?? {}, at, delta);
+      setText(moved[key] ?? rawInput(shiftSheet(sheet, at, delta).cells[key]));
+    }
     setSheets((all) => all.map((s, i) => (i === sheetIndex ? shiftSheet(s, at, delta) : s)));
     setTyped((current) => ({
       ...current,
@@ -238,7 +269,13 @@ export function SheetEditor({
   const sentNow = pendingSent ? sentWhereNow(pendingSent, rowEdits) : null;
   const rowsSinceSent = rowEdits.length !== (pendingSent?.rowEdits.length ?? 0);
   const discard = (): void => {
-    setTyped(byCell(discarded(pendingSent ? flat(pendingSent.typed) : null)));
+    const left = byCell(discarded(pendingSent ? flat(pendingSent.typed) : null));
+    setTyped(left);
+    // the bar shows what the selected cell holds now, not what was discarded
+    if (selected) {
+      const key = cellKey(selected.r, selected.c);
+      setText(left[sheet.name]?.[key] ?? rawInput(sheet.cells[key]));
+    }
     const rowsKept = pendingSent?.rowEdits ?? [];
     setRowEdits([...rowsKept]);
     setSheets(replayRows(copySheets(model), rowsKept));
@@ -275,8 +312,9 @@ export function SheetEditor({
     return true;
   };
   const save = (): Promise<boolean> => {
+    const edits = keepBar();
     const before = Object.fromEntries(
-      Object.entries(typed).map(([name, cells]) => {
+      Object.entries(edits).map(([name, cells]) => {
         const shown = sheets.find((s) => s.name === name);
         return [
           name,
@@ -284,7 +322,7 @@ export function SheetEditor({
         ];
       }),
     );
-    const sending: SheetEditsNow = { typed, rowEdits, message, before };
+    const sending: SheetEditsNow = { typed: edits, rowEdits, message, before };
     const key = attempt.begin(head.headVersionId, sending);
     return run(
       async () => {
@@ -293,7 +331,7 @@ export function SheetEditor({
           onStillWorking,
           idempotencyKey: key,
           body: {
-            edits: cellEdits(typed, rowEdits),
+            edits: cellEdits(edits, rowEdits),
             message,
             // what was edited: if another version arrived since, the server refuses (409)
             headVersionId: head.headVersionId,
@@ -372,6 +410,7 @@ export function SheetEditor({
             text={text}
             onText={setText}
             onCommit={commit}
+            onLeave={keepBar}
             onRevert={() => {
               if (selected) setText(inputFor(selected.r, selected.c));
             }}
@@ -417,6 +456,7 @@ export function SheetEditor({
                   className={`sheet-tab ${i === sheetIndex ? 'active' : ''}`}
                   aria-pressed={i === sheetIndex}
                   onClick={() => {
+                    keepBar();
                     setSheetIndex(i);
                     setSelected(null);
                   }}

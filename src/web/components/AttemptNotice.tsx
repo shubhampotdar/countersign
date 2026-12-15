@@ -11,6 +11,7 @@ import type { AttemptOutcome } from '../api/keyed-attempt';
 export function AttemptNotice({
   outcome,
   onCheckAgain,
+  onClear,
   what,
   kept,
   check,
@@ -18,6 +19,8 @@ export function AttemptNotice({
 }: {
   outcome: AttemptOutcome;
   onCheckAgain: () => void;
+  /** the person has looked and needs the notice no more (the attempt's `end`) */
+  onClear: () => void;
   /** the write, as the person would name it: "merge", "upload", "new file" */
   what: string;
   /** what the person entered that is still here, as a sentence; none for a press of a button */
@@ -53,12 +56,25 @@ export function AttemptNotice({
         return (
           <div className="banner warn small" role="alert" data-testid={`${testId}-unknown`}>
             <div>
-              {mayBeForgotten(what, check?.look)}{' '}
+              {/* with a link to look at, the words point at it rather than name another place */}
+              {mayBeForgotten(
+                what,
+                check?.look ?? (check?.link ? 'what is there now' : undefined),
+              )}{' '}
               {check?.link ? (
                 <a className="btn sm" href={check.link.href} data-testid={`${testId}-see`}>
                   {check.link.words}
                 </a>
-              ) : null}
+              ) : null}{' '}
+              {/* asking the server again would only say the same: once looked into, it is cleared */}
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={onClear}
+                data-testid={`${testId}-clear`}
+              >
+                I have checked
+              </button>
             </div>
           </div>
         );

@@ -123,7 +123,7 @@ describe('merging after Main moved', () => {
       '/change-requests/5/merge': { ...crFixture.main, id: 52, number: 4 },
     });
     fireEvent.click(await screen.findByTestId('option-branch'));
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(merge());
     await waitFor(() => expect(merges(calls)).toHaveLength(1));
     expect(merges(calls)[0]).toEqual({ resolutions: { [RATE.id]: 'branch' }, ...SEEN });
@@ -135,7 +135,7 @@ describe('merging after Main moved', () => {
     const [first, second] = await screen.findAllByTestId('option-branch');
     fireEvent.click(first);
     fireEvent.click(second);
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     merge().focus();
     fireEvent.click(merge());
     const again = await screen.findByTestId('decide-again');
@@ -144,9 +144,9 @@ describe('merging after Main moved', () => {
     expect(screen.getByText(MOVED, { exact: false })).toBeTruthy();
     await waitFor(() => expect(document.activeElement).toBe(screen.getAllByTestId('conflict')[0]));
     // the other decision stands; the dropped one is made again, on the newer Main
-    expect(merge().disabled).toBe(true);
+    expect(merge().getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(screen.getAllByTestId('option-branch')[0]);
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(merge());
     await waitFor(() => expect(merges(calls)).toHaveLength(2));
     expect(merges(calls)[1]).toEqual({
@@ -157,13 +157,13 @@ describe('merging after Main moved', () => {
 
   it('refused with no conflicts: compares again at once, says so and lands on it', async () => {
     const calls = mainMovesOnFirstMerge([], []);
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     merge().focus();
     fireEvent.click(merge());
     const moved = await screen.findByTestId('main-moved');
     expect(moved.textContent).toContain(MOVED);
     await waitFor(() => expect(document.activeElement).toBe(moved));
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(merge());
     await waitFor(() => expect(merges(calls)).toHaveLength(2));
     expect(merges(calls)[1]).toEqual({ resolutions: {}, ...NEWER });
@@ -189,7 +189,7 @@ describe('merging a request closed elsewhere', () => {
       },
     });
     fireEvent.click(await screen.findByTestId('option-branch'));
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(merge());
     expect(await screen.findByText(/This change request is closed/)).toBeTruthy();
     await waitFor(() => expect(screen.queryByTestId('complete-merge')).toBeNull());
@@ -211,7 +211,7 @@ describe('merging after the draft moved (should 4)', () => {
       },
     });
     fireEvent.click(await screen.findByTestId('option-branch'));
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(merge());
     const again = await screen.findByTestId('decide-again');
     expect(again.textContent).toContain('the draft got a newer version');
@@ -236,16 +236,16 @@ describe('a merge refused by its self-check (should 5)', () => {
       }),
     });
     fireEvent.click(await screen.findByTestId('option-branch'));
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(merge());
     const said = await screen.findByTestId('merge-refused-here');
     expect(said.textContent).toContain(FAILED);
     expect(said.closest('.toasts')).toBeNull();
-    await waitFor(() => expect(merge().disabled).toBe(true));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBe('true'));
     // the same decisions would be refused the same way; another decision may not be
     fireEvent.click(screen.getByTestId('option-main'));
     await waitFor(() => expect(screen.queryByTestId('merge-refused-here')).toBeNull());
-    await waitFor(() => expect(merge().disabled).toBe(false));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
   });
 });
 

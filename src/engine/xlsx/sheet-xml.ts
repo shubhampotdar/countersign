@@ -176,6 +176,7 @@ const WORKSHEET_ELEMENTS = [
   'cellWatches',
   'cellWatch',
   'rowBreaks',
+  'colBreaks',
   'brk',
   'sortState',
   'sortCondition',

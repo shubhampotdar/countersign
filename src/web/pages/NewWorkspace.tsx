@@ -45,13 +45,7 @@ export function NewWorkspaceModal({ onClose }: { onClose: () => void }): ReactEl
       failure={form.failure}
       footer={
         <>
-          <BusyButton
-            type="button"
-            className="btn"
-            onClick={onClose}
-            busy={form.busy}
-            failed={form.failed}
-          >
+          <BusyButton type="button" className="btn" onClick={onClose} busy={form.busy} quiet>
             Cancel
           </BusyButton>
           <BusyButton type="submit" className="btn primary" busy={form.busy} failed={form.failed}>

@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { ChangeRequestPageData } from '../../src/shared/api/change-requests';
@@ -108,13 +108,13 @@ describe('a very long word in what was not carried', () => {
 });
 
 /** The request page's merge box, with what merging now would not carry. */
-function box(notCarried: string[] | undefined): void {
+function box(notCarried: string[] | undefined, notCarriedCount?: number): void {
   fakeApi({ '/bootstrap': bootstrap });
   render(
     <MemoryRouter>
       <ToastProvider>
         <SessionProvider userId="priya" account={null}>
-          <OpenMergeBox data={{ ...CR_5, notCarried }} reload={() => undefined} />
+          <OpenMergeBox data={{ ...CR_5, notCarried, notCarriedCount }} reload={() => undefined} />
         </SessionProvider>
       </ToastProvider>
     </MemoryRouter>,
@@ -135,5 +135,89 @@ describe('the request page, before Merge', () => {
   ])('says nothing when it is %s', (_, notCarried) => {
     box(notCarried);
     expect(screen.queryByTestId('merge-not-carried')).toBeNull();
+  });
+});
+
+/** What the server sends of a long list: the first few, and how many there are in all. */
+const SHOWN = ['Fill colour of Model!B4', 'Fill colour of Model!B5', 'Fill colour of Model!B6'];
+const IN_ALL = 62;
+
+describe('a list longer than the server sends', () => {
+  it('says how many more there are than it shows, counted from the number in all', () => {
+    render(<MergeLosses notCarried={SHOWN} notCarriedCount={IN_ALL} />);
+    const listed = screen.getByTestId('merge-not-carried');
+    expect(within(listed).getAllByRole('listitem')).toHaveLength(SHOWN.length + 1);
+    expect(listed.textContent).toContain(`and ${IN_ALL - SHOWN.length} more`);
+  });
+
+  it.each([
+    ['every one is shown', SHOWN.length],
+    ['the number in all is not known', undefined],
+  ])('says no more when %s', (_, count) => {
+    render(<MergeLosses notCarried={SHOWN} notCarriedCount={count} />);
+    expect(screen.getByTestId('merge-not-carried').textContent).not.toMatch(/more/);
+  });
+
+  it('in every place the list is said', () => {
+    const more = `and ${IN_ALL - SHOWN.length} more`;
+    const places: Array<() => HTMLElement> = [
+      () => {
+        box(SHOWN, IN_ALL);
+        return screen.getByTestId('merge-box');
+      },
+      () => {
+        const data = {
+          cr: { id: 5, status: 'merged', mergedBy: null, mergedAt: null },
+          file: { name: 'Model.xlsx' },
+          mergedVersion: null,
+          mergeRecord: {
+            id: 1,
+            createdAt: '2026-12-10T10:00:00.000Z',
+            mergedBy: 'priya',
+            writer: 'patch',
+            notices: [],
+            selfCheck: null,
+            lost: [],
+            notCarried: SHOWN,
+            notCarriedCount: IN_ALL,
+          },
+        } as unknown as ChangeRequestPageData;
+        render(
+          <MemoryRouter>
+            <MergedBox data={data} />
+          </MemoryRouter>,
+        );
+        return screen.getByTestId('merge-box');
+      },
+      () => {
+        const merge = {
+          ...evidence.merge,
+          lost: [],
+          notCarried: SHOWN,
+          notCarriedCount: IN_ALL,
+        } as unknown as NonNullable<EvidencePack['merge']>;
+        return render(<MergeDetails merge={merge} />).container;
+      },
+      () =>
+        render(
+          <MergeFooter
+            decided={1}
+            total={1}
+            note=""
+            notices={[]}
+            notCarried={SHOWN}
+            notCarriedCount={IN_ALL}
+            canMerge
+            busy={false}
+            stillWorking={false}
+            onMerge={() => undefined}
+          />,
+        ).container,
+    ];
+    for (const place of places) {
+      const at = place();
+      expect(within(at).getByTestId('merge-not-carried').textContent).toContain(more);
+      cleanup();
+    }
   });
 });

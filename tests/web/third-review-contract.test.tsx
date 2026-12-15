@@ -132,7 +132,7 @@ describe('a merge blocker that says “conflict”', () => {
       '/change-requests/5/merge-preview': previewOf({ blockers: [BLOCKER] }),
     });
     expect(await screen.findByText(BLOCKER, { exact: false })).toBeTruthy();
-    expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('complete-merge').getAttribute('aria-disabled')).toBe('true');
   });
 });
 
@@ -149,9 +149,9 @@ describe('a merged file still being checked', () => {
       },
     });
     expect(await screen.findByText(CHECKING, { exact: false })).toBeTruthy();
-    expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('complete-merge').getAttribute('aria-disabled')).toBe('true');
     await waitFor(() =>
-      expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(false),
+      expect(screen.getByTestId('complete-merge').getAttribute('aria-disabled')).toBeNull(),
     );
     expect(calls.filter((c) => c.path === '/change-requests/5/merge-preview').length).toBe(2);
   });

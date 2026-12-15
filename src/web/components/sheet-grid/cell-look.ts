@@ -39,6 +39,29 @@ export function styleOf(cell: CellModel | undefined): { cls: string; style: CSSP
 }
 
 /**
+ * The darkest of the diff's highlights (--formula, #e7defc) as relative luminance: a file's text
+ * colour must reach AA (4.5:1) on it to be kept on a highlighted cell.
+ */
+const DARKEST_TINT_LUMINANCE = 0.75;
+const TEXT_AA = 4.5;
+
+/** Relative luminance of a "#RRGGBB" colour (WCAG 2). */
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((at) => {
+    const v = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** A file's text colour that reads on every highlight; a lighter one gives way to the grid's own. */
+function readableOnTints(color: CSSProperties['color']): CSSProperties['color'] {
+  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return undefined;
+  const ratio = (DARKEST_TINT_LUMINANCE + 0.05) / (luminance(color) + 0.05);
+  return ratio >= TEXT_AA ? color : undefined;
+}
+
+/**
  * A cell's own colours under the diff's highlights. A cell with its own fill
  * (a dark header, say) keeps fill and text colour inside a tinted inserted or
  * deleted row or column (the tint shows as an edge instead), and a highlighted
@@ -49,8 +72,8 @@ export function cellStyle(
   changed: boolean,
   tinted: boolean,
 ): CSSProperties | undefined {
-  if (changed) return style.background ? undefined : { color: style.color };
-  if (tinted) return style.background ? style : { color: style.color };
+  if (changed) return style.background ? undefined : { color: readableOnTints(style.color) };
+  if (tinted) return style.background ? style : { color: readableOnTints(style.color) };
   return style;
 }
 
