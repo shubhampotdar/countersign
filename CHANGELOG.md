@@ -69,6 +69,10 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A merge is three-way over the whole workbook, not only its cells: a cell's full format, row heights and column widths, hidden rows and columns, sheet and workbook settings, and any part of the file only one side changed are taken from the side that changed them. Formatting a merge cannot carry is named by place in a list of its own, "Not carried", beside what the merge lost.
 - Workbooks with macros (`.xlsm`) are compared, merged and downloaded, and the macros are written back byte for byte.
 - The evidence pack lists the items behind each count it gives.
+- A conflict for rows one side replaced while the other edited one of them: keep the replacing side's rows, the other side's row, or both, and each choice shows the rows it would write.
+- `countersign merge` lists what the merge did not carry, in its text and `--json` output and in its summary line.
+- The request page lists what a merge would not carry before Merge is pressed.
+- A value typed into the cells a formula's results spill into is kept, and the formula is marked "not recalculated" with the reason, as Excel shows `#SPILL!` there.
 - Tests against 38 files saved by Excel, Word and LibreOffice, from Office 2007 to Excel Online, with macros, a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
@@ -154,6 +158,13 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Whether another server is alive is decided by a counter it advances, never by comparing clocks, and a server that loses its data folder exits with an error.
 - Discard while a save is on its way applies only to what was typed since the save was sent.
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
+- Adding, removing or reordering sheets in a merge keeps the rest of the file as it was saved.
+- Formatting inside a cell's text (bold, strikethrough and the like on part of it) is merged three ways; one side rewording a cell the other side reformatted is a conflict.
+- Text boxes in a Word document are merged with their paragraph, and both sides changing one is a conflict.
+- A merge carries the formats of empty cells past the data and the default styles of rows and columns.
+- An upload whose contents are the other kind of workbook than the file (a macro workbook onto a plain one, or the reverse) is refused with 422 `file_kind_mismatch`, and the web app offers only the file's own kind.
+- Every text colour in the web app meets WCAG AA against its background, checked by a test, and every page fits a 375 px phone screen; wide tables scroll in their own box.
+- A busy button says when what it started did not go through.
 - Renaming a sheet or a table in a merge keeps the rest of the file as it was saved, where it used to rebuild the workbook.
 - What a comparison needs beyond the cells is built only when a comparison or a check asks for it, so edits and recalculation of the largest workbooks use less memory.
 - The server and the web app read the kinds of file they accept from one table.
@@ -274,6 +285,14 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Discard pressed during a save came back as an offer to undo that save.
 - After a lost answer to a merge or a new file, a second click sent a second request under a new key.
 - A comment or review whose answer could not be read did not load the thread again before offering to send again.
+- A merge where the draft added the first link, note or drawing to a sheet failed with "The file is damaged".
+- Adding a sheet dropped text boxes and the descriptions of pictures, while its notice said it kept them.
+- A merge of a workbook with macros removed the names that tie the macros to the workbook and its sheets.
+- The list of what a merge did not carry named things that were carried, and when rows or columns moved, things nobody changed.
+- Rewriting the only formula on the last row of a sheet could refuse the merge.
+- A note the draft added lost its author, and a cell's link to a named style was lost.
+- After a sheet was renamed, the file's properties still listed its print titles under the old name.
+- The merge page offered "type the final value" for conflicts that take no typed value.
 - A change to a format no cell uses, such as a font's character set, was dropped by a merge without a word.
 - A changed number format could compare as "No changes".
 - A merge could read a deleted row as a deleted column.
