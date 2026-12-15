@@ -20,6 +20,7 @@ import { Empty, ErrorState } from '../../components/states';
 import { Avatar, Time } from '../../components/ui';
 import { useCrumbs } from '../../crumbs';
 import { useToast } from '../../toast';
+import { BusyButton } from '../../components/BusyButton';
 
 /** Where a notification leads: its change request (at its comment), else its workspace. */
 function targetOf(notification: Notification): string {
@@ -64,14 +65,14 @@ function NotificationRow({
           {notification.workspace.name} · <Time iso={notification.createdAt} />
         </div>
       </div>
-      <button
+      <BusyButton
         type="button"
         className="btn ghost sm"
-        disabled={marking.busy}
+        busy={marking.busy}
         onClick={() => void mark(unread)}
       >
         {unread ? 'Mark read' : 'Mark unread'}
-      </button>
+      </BusyButton>
     </div>
   );
 }
@@ -107,14 +108,14 @@ export function NotificationsPage(): ReactElement {
               Unread
             </button>
           </fieldset>
-          <button
+          <BusyButton
             type="button"
             className="btn"
-            disabled={markingAll.busy}
+            busy={markingAll.busy}
             onClick={() => void markAll()}
           >
             <CheckCheck size={15} aria-hidden /> Mark all read
-          </button>
+          </BusyButton>
         </div>
       </div>
       <div className="card">

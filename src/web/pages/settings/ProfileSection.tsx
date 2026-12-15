@@ -7,6 +7,7 @@ import { FormFailure, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
 import { useSession } from '../../session';
 import { useToast } from '../../toast';
+import { BusyButton } from '../../components/BusyButton';
 
 export function ProfileSection({ me }: { me: Me }): ReactElement {
   const { signedIn } = useIdentity();
@@ -63,9 +64,9 @@ export function ProfileSection({ me }: { me: Me }): ReactElement {
       />
       <FormFailure failure={form.failure} />
       <div>
-        <button type="submit" className="btn primary" disabled={form.busy}>
+        <BusyButton type="submit" className="btn primary" busy={form.busy}>
           {form.busy ? 'Saving…' : 'Save profile'}
-        </button>
+        </BusyButton>
       </div>
     </form>
   );

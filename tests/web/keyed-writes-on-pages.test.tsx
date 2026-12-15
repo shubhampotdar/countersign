@@ -4,7 +4,7 @@
  * server that cannot be asked about it, leave the page saying it cannot tell, with Check again.
  * Sending again uses the same key (the server gives its first outcome); Check again asks the
  * key's status; and the page ends showing what is so (done: what the write made; not made: that
- * nothing was done). One key is ever sent for the one write. The editor's two saves are in
+ * it has not gone through so far, and sending again is safe). One key is ever sent for the one write. The editor's two saves are in
  * save-owns-its-edits.test.tsx.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -102,7 +102,15 @@ const WRITES: Write[] = [
     made: { ...crFixture.head, notices: [] },
     reads: {},
     open: async (done) => {
-      inShell(<UploadCard draftId={9} headVersionId={44} kind="xlsx" onDone={done} />);
+      inShell(
+        <UploadCard
+          draftId={9}
+          headVersionId={44}
+          kind="xlsx"
+          fileName="Model.xlsx"
+          onDone={done}
+        />,
+      );
       choose('upload-input', 'Model.xlsx');
       await screen.findByTestId('upload-submit');
     },
@@ -257,7 +265,7 @@ describe.each(ROWS)('$label: $answer, made $made', ({ write, bad, made }) => {
     } else {
       await passUntil(() => screen.queryByTestId(`${write.notice}-not-made`) !== null);
       expect(screen.getByTestId(`${write.notice}-not-made`).textContent).toContain(
-        'nothing was done',
+        'has not gone through so far',
       );
     }
     expect(server.keys.length).toBe(2);

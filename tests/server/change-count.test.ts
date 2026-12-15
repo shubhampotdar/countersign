@@ -29,6 +29,7 @@ import {
   WorkbookCounts,
   XlsxMergeStats,
 } from '../../src/shared/api/engine';
+import type { EvidencePack } from '../../src/shared/api/evidence';
 import { makeXlsx, must } from '../helpers';
 import {
   addPeople,
@@ -220,6 +221,26 @@ const PAIRS: Pair[] = [
     expect: (d) => expect(d.counts.recalc).toBe(2),
   },
   {
+    name: 'a cell’s number format changed (formatting is listed, not only counted)',
+    kind: 'xlsx',
+    base: () => makeXlsx({ Data: [[1, 0.5]] }),
+    head: () => makeXlsx({ Data: [[1, 0.5]] }, { 'Data!B1': '0.0%' }),
+    expect: (d) => expect(d.counts.format).toBe(1),
+  },
+  {
+    name: 'a row added at the end',
+    kind: 'xlsx',
+    base: () => makeXlsx({ Data: [[1, 2]] }),
+    head: () =>
+      makeXlsx({
+        Data: [
+          [1, 2],
+          [3, 4],
+        ],
+      }),
+    expect: (d) => expect(d.counts.rowsAdded).toBe(1),
+  },
+  {
     name: 'a workbook written again, nothing changed',
     kind: 'xlsx',
     base: () => makeXlsx({ Data: [[1, 2]] }),
@@ -249,6 +270,79 @@ const PAIRS: Pair[] = [
     expect: (d) => expect(d.summary).toBe('No changes'),
   },
 ];
+
+/**
+ * The evidence pack's numbers are the entries it lists (the review: "2 cells
+ * changed: 2 formatting" above an empty table), and each entry is the
+ * engine's whole (the review: a row added at the end recorded as inserted).
+ */
+function packListsWhatItCounts(
+  pack: EvidencePack['whatChanged'],
+  mine: WorkbookDiff | DocDiff,
+): void {
+  const also = pack.alsoDifferent ?? [];
+  if ('sheets' in mine) {
+    const cells = pack.cells ?? [];
+    const structural = pack.structural ?? [];
+    expect(pack.changes, 'every entry, counted').toBe(
+      cells.length + structural.length + pack.items.length + also.length,
+    );
+    const ofType = (type: string) => cells.filter((c) => c.type === type).length;
+    const { counts } = mine;
+    expect(pack.recalculatedCells, 'recalculated, counted').toBe(ofType('value recalculated'));
+    expect(ofType('value recalculated'), 'recalculated, listed').toBe(counts.recalc);
+    expect(ofType('formatting changed'), 'formatting, listed').toBe(counts.format);
+    expect(ofType('input changed'), 'typed values, listed').toBe(counts.input);
+    expect(ofType('formula changed') + ofType('formula replaced by a typed value')).toBe(
+      counts.formula,
+    );
+    expect(ofType('formula replaced by a typed value')).toBe(counts.hardcoded);
+    // each engine item, whole: cells by type and place, lines as the engine gave them
+    const engineCells = mine.sheets.flatMap((sh) =>
+      sh.changes.map((c) => ({ sheet: sh.newName ?? sh.oldName ?? '', c })),
+    );
+    expect(cells.length, 'one entry per cell change').toBe(engineCells.length);
+    engineCells.forEach(({ sheet, c }, i) => {
+      const entry = cells[i];
+      expect(entry, `cell ${i}`).toMatchObject({ sheet, cell: c.newAddr });
+      expect(entry.formatToo ?? false, `cell ${i}: formatting too`).toBe(c.formatToo ?? false);
+      expect(entry.before.numberFormat ?? null).toBe(c.before?.numFmt ?? null);
+      expect(entry.after.numberFormat ?? null).toBe(c.after?.numFmt ?? null);
+    });
+    const engineLines = mine.sheets.flatMap((sh) =>
+      sh.structural.map((st) => ({ ...st, sheet: sh.newName ?? sh.oldName ?? '' })),
+    );
+    expect(
+      structural.filter((st) => !st.kind.startsWith('sheet-')),
+      'lines, as the engine gave them',
+    ).toEqual(engineLines);
+  } else {
+    const paragraphs = pack.paragraphs ?? [];
+    expect(pack.changes, 'every entry, counted').toBe(
+      paragraphs.length + pack.items.length + also.length,
+    );
+    const shown = mine.blocks.filter(
+      (b) => b.status !== 'same' && !(b.move && b.status === 'deleted'),
+    );
+    expect(paragraphs.length).toBe(shown.length);
+    shown.forEach((b, i) => {
+      expect(paragraphs[i].formatChanged ?? false, `paragraph ${i}: formatting`).toBe(
+        b.formatChanged ?? false,
+      );
+      expect(paragraphs[i].styleChanged ?? false, `paragraph ${i}: style`).toBe(
+        b.styleChanged ?? false,
+      );
+    });
+  }
+  // the other lists' entries, whole (`sheet` is null where the engine gives none)
+  const engineItems = Object.entries(mine)
+    .filter(([key, value]) => !NOT_ITEMS.has(key) && Array.isArray(value))
+    .flatMap(([, value]) => value as Array<Record<string, unknown>>);
+  expect(
+    pack.items.map((entry) => (entry.sheet === null ? { ...entry, sheet: undefined } : entry)),
+    'items, as the engine gave them',
+  ).toEqual(engineItems);
+}
 
 /** The `changes` of counts an answer gives. */
 function changesOf(counts: unknown, where: string): number {
@@ -301,7 +395,7 @@ interface Answer {
   stats?: unknown;
   mainMoved?: boolean;
   items?: Array<{ id?: number; diff?: { counts: unknown }; changes?: { counts: unknown } | null }>;
-  whatChanged?: { changes?: number; alsoDifferent?: string[]; items: unknown[] };
+  whatChanged?: EvidencePack['whatChanged'];
 }
 
 async function get(url: string): Promise<Answer> {
@@ -361,7 +455,7 @@ describe('the number of changes is what the comparison lists', () => {
       json: { resolutions: {} },
     });
     expect(copy.status, JSON.stringify(copy.json)).toBe(200);
-    expect(copy.json as Answer).toMatchObject({ mainMoved: false, stats: null });
+    expect(copy.json as Answer).toMatchObject({ mainMoved: false, stats: null, notCarried: [] });
 
     // merged (Main had not moved: the merged file is the draft's, byte for byte)
     wf.review(cr.id, 'approved', '', 'vp', headVersionId);
@@ -380,6 +474,7 @@ describe('the number of changes is what the comparison lists', () => {
       .filter(([key, value]) => !NOT_ITEMS.has(key) && Array.isArray(value))
       .reduce((n, [, value]) => n + (value as unknown[]).length, 0);
     expect(pack.items.length, 'evidence items').toBe(items);
+    packListsWhatItCounts(pack, mine);
 
     // a merge preview once Main has moved (to the starting point written again): the engine's stats
     const other = await wf.addFile(workspaceId, `${pair.name}, merged.${pair.kind}`, base, 'ana');
@@ -398,6 +493,7 @@ describe('the number of changes is what the comparison lists', () => {
     expect(preview.status, JSON.stringify(preview.json)).toBe(200);
     const merged = preview.json as Answer;
     expect(merged.mainMoved).toBe(true);
+    expect(Array.isArray((preview.json as { notCarried: unknown }).notCarried)).toBe(true);
     const Stats = pair.kind === 'xlsx' ? XlsxMergeStats : DocxMergeStats;
     sameCounts(
       Stats,

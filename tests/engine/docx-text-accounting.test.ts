@@ -12,6 +12,7 @@ import { docxEngine } from '../../src/engine/docx/engine';
 import { parseDocx } from '../../src/engine/docx/parse';
 import { documentParts } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const p = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
 const table = (...cells: string[]) =>
@@ -106,7 +107,7 @@ describe('every real document', () => {
     'delins.docx': /^This document has tracked changes \(32 insertions and 4 deletions, by pavel\)/,
   };
 
-  it.each(readdirSync(dir).filter((name) => name.endsWith('.docx')))(
+  it.each(readdirSync(dir).filter((name) => isKind(name, 'docx')))(
     '%s: the model holds all its body text, or says what it does not',
     async (name) => {
       const model = await parseDocx(readFileSync(join(dir, name)));

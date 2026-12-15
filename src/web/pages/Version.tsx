@@ -84,9 +84,12 @@ export function VersionPage(): ReactElement {
             </div>
           </div>
           <div className="actions">
-            <VersionDownload versionId={version.id}>
-              <Download size={15} /> Download
-            </VersionDownload>
+            <VersionDownload
+              version={version}
+              fileName={file.file.name}
+              icon={<Download size={15} />}
+              words="Download"
+            />
           </div>
         </div>
         {/* a comparison's own notices already include its versions' */}

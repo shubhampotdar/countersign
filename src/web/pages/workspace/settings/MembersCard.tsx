@@ -105,8 +105,11 @@ export function MembersCard({
                   style={{ width: 130 }}
                   aria-label={`Role of ${member.user.name}`}
                   value={member.role}
-                  disabled={changing.busy}
+                  // busy, it keeps the focus and says so; a choice made meanwhile is ignored
+                  aria-busy={changing.busy || undefined}
+                  aria-disabled={changing.busy || undefined}
                   onChange={(e) => {
+                    if (changing.busy) return;
                     const role = ROLES.find((r) => r === e.target.value);
                     if (role && role !== member.role) setMoving({ member, role });
                   }}

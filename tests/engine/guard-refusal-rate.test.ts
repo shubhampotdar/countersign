@@ -22,6 +22,7 @@ const paragraph = (text: string): string =>
  * INDIRECT("B9") and an ADDRESS with "[Book1]" in its text.
  */
 import { readdirSync, readFileSync } from 'node:fs';
+import { isKind, type KnownKind } from '../../src/engine/common/file-kinds';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { docxEngine } from '../../src/engine/docx/engine';
@@ -35,9 +36,9 @@ type Outcome = 'written' | 'marked' | 'lost' | 'refused' | 'failed';
 
 const XLSX = 'tests/fixtures/real/xlsx';
 const DOCX = 'tests/fixtures/real/docx';
-const files = (dir: string, extension: string): string[] =>
+const files = (dir: string, kind: KnownKind): string[] =>
   readdirSync(dir)
-    .filter((name) => name.endsWith(extension))
+    .filter((name) => isKind(name, kind))
     .toSorted();
 
 /** What an operation came to: written as asked, written with marks, written losing something, refused, or failed. */
@@ -58,7 +59,7 @@ async function outcomeOf(
 
 async function xlsxRows(): Promise<Map<string, Record<string, [Outcome, string]>>> {
   const table = new Map<string, Record<string, [Outcome, string]>>();
-  for (const name of files(XLSX, '.xlsx')) {
+  for (const name of files(XLSX, 'xlsx')) {
     const bytes = readFileSync(`${XLSX}/${name}`);
     const model = await parseXlsx(bytes).catch(() => null);
     const row: Record<string, [Outcome, string]> = {};
@@ -108,7 +109,7 @@ async function xlsxRows(): Promise<Map<string, Record<string, [Outcome, string]>
 
 async function docxRows(): Promise<Map<string, [Outcome, string]>> {
   const table = new Map<string, [Outcome, string]>();
-  for (const name of files(DOCX, '.docx')) {
+  for (const name of files(DOCX, 'docx')) {
     const base = readFileSync(`${DOCX}/${name}`);
     const side = async (where: 'start' | 'end', text: string): Promise<Buffer> => {
       const zip = await JSZip.loadAsync(base);
@@ -151,14 +152,14 @@ describe('guard Q: refusal rate over the real files', () => {
         counts[operation][outcome]++;
         if (outcome !== 'written') lines.push(`${operation} ${outcome} ${name}: ${why}`);
       }
-    const marked = { written: 18, marked: 1, lost: 0, refused: 0, failed: 0 };
-    const moved = { written: 15, marked: 4, lost: 0, refused: 0, failed: 0 };
+    const marked = { written: 20, marked: 1, lost: 0, refused: 0, failed: 0 };
+    const moved = { written: 17, marked: 4, lost: 0, refused: 0, failed: 0 };
     expect(counts, lines.join('\n')).toEqual({
       number: marked,
       formula: marked,
       label: marked,
       insertRow: moved,
-      deleteRow: { written: 19, marked: 0, lost: 0, refused: 0, failed: 0 },
+      deleteRow: { written: 21, marked: 0, lost: 0, refused: 0, failed: 0 },
       mergeCells: marked,
       mergeRow: moved,
     });
@@ -182,7 +183,7 @@ describe('guard Q: refusal rate over the real files', () => {
       if (outcome !== 'written') lines.push(`${outcome} ${name}: ${why}`);
     }
     expect(counts, lines.join('\n')).toEqual({
-      written: 16,
+      written: 17,
       marked: 0,
       lost: 0,
       refused: 0,

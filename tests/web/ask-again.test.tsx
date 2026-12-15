@@ -43,6 +43,7 @@ function previewOf(checking: boolean): MergePreview {
     conflicts: [],
     unresolved: 0,
     stats: null,
+    notCarried: null,
     impact: null,
     writer: null,
     interactions: null,

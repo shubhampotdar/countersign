@@ -129,6 +129,12 @@ export const MergeRecord = z.object({
   lost: z.array(z.string()).optional(),
   /** cells written with their old value, which may be out of date */
   notRecalculated: z.array(z.string()).optional(),
+  /**
+   * what a side changed that the merged file does not have, found by the self-check:
+   * formatting and parts beyond the cells, each named by place. Not blocking; shown with
+   * `lost` (absent from merges recorded before it was kept)
+   */
+  notCarried: z.array(z.string()).optional(),
   /** checks run on Main and the merged file */
   mergeChecks: z.array(MergeTimeCheck).optional(),
 });
@@ -368,6 +374,11 @@ export const MergePreview = z.object({
   approvals: z.number().int().min(0),
   required: z.number().int().min(0),
   rule: ImpactRule.nullable(),
+  /**
+   * what the merge would not carry, as the merge record will keep it (`notCarried`): empty when
+   * Main has not moved; null while conflicts are undecided or the merged file is still being checked
+   */
+  notCarried: z.array(z.string()).nullable(),
   /** only when a work budget made the merge coarser than usual: what to know before merging */
   notices: z.array(z.string()).optional(),
   /**

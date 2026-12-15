@@ -104,8 +104,11 @@ export function UsersSection({ me }: { me: Me }): ReactElement {
               style={{ width: 150 }}
               aria-label={`Instance role of ${user.name}`}
               value={user.role}
-              disabled={changing.busy}
+              // busy, it keeps the focus and says so; a choice made meanwhile is ignored
+              aria-busy={changing.busy || undefined}
+              aria-disabled={changing.busy || undefined}
               onChange={(e) => {
+                if (changing.busy) return;
                 const role = InstanceRole.options.find((r) => r === e.target.value);
                 if (role && role !== user.role) setMoving({ user, role });
               }}

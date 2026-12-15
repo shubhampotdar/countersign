@@ -283,3 +283,29 @@ export function kindChips(
     return [{ ...def, n, text: `${n.toLocaleString('en-US')} ${n === 1 ? def.one : def.many}` }];
   });
 }
+
+/**
+ * The kind of a row, column or sheet change, as the engine and the evidence pack name it
+ * ("row-inserted", "sheet-renamed"); a line added past the end of the data is its own kind.
+ * Null for a name this table does not know.
+ */
+const STRUCTURAL_KIND: Record<string, KindKey> = {
+  'row-inserted': 'rowsInserted',
+  'row-deleted': 'rowsDeleted',
+  'col-inserted': 'colsInserted',
+  'col-deleted': 'colsDeleted',
+  'sheet-added': 'sheetsAdded',
+  'sheet-removed': 'sheetsRemoved',
+  'sheet-renamed': 'sheetsRenamed',
+};
+
+export function structuralKindKey(change: { kind: string; atEnd?: true }): KindKey | null {
+  if (change.atEnd && change.kind === 'row-inserted') return 'rowsAdded';
+  if (change.atEnd && change.kind === 'col-inserted') return 'colsAdded';
+  return STRUCTURAL_KIND[change.kind] ?? null;
+}
+
+/** One change of a kind in words, as the pages say it ("row added at the end"). */
+export function kindName(key: KindKey): string {
+  return [...XLSX_KINDS, ...DOCX_KINDS].find((kind) => kind.key === key)?.one ?? key;
+}

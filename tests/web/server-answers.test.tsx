@@ -126,6 +126,7 @@ async function mergeRefused(answer: () => Response): Promise<FakeCall[]> {
     conflicts: [],
     unresolved: 0,
     stats: null,
+    notCarried: null,
     impact: null,
     writer: null,
     interactions: null,

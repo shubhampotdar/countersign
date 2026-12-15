@@ -18,6 +18,7 @@ import {
   ErrorBody,
   ErrorCode,
   IDEMPOTENCY_HEADER,
+  IDEMPOTENCY_HOURS,
   USER_HEADER,
 } from '../../shared/api/common';
 import { KeyOutcome } from '../../shared/api/idempotency';
@@ -217,6 +218,8 @@ export function onMaybeChanged(listener: () => void): () => void {
   return () => maybeChangedListeners.delete(listener);
 }
 const UNREACHABLE = 'The server could not be reached. Check your connection and try again.';
+const CUT_OFF =
+  'The server’s answer was cut off before all of it arrived. Check your connection and try again.';
 
 /** The text to show for anything a request, or other async work, threw. */
 export function errorMessage(e: unknown): string {
@@ -268,16 +271,30 @@ function limitedSignal(caller: AbortSignal | undefined, ms: number) {
   return { signal: controller.signal, timedOut, done };
 }
 
-async function send(path: string, opts: RequestOptions): Promise<Response> {
+/**
+ * Sends a request and reads its answer with `read`, to the last byte. Reading the body is part of
+ * the request: it runs out of the same time, and a failure anywhere from sending to the last byte
+ * is said in the same plain words, never as the browser's own.
+ */
+async function send<T>(
+  path: string,
+  opts: RequestOptions,
+  read: (res: Response) => Promise<T>,
+): Promise<T> {
   if (leftBehind) throw new ApiError(LEFT_BEHIND, 'another-person', 0);
-  const res = await sendOnce(path, opts);
-  // an answer for someone else: another tab signed out and in, and this one is not theirs
-  const answeredFor = res.headers.get(USER_HEADER);
-  if (shown && answeredFor !== null && answeredFor !== shown.id) throw anotherPerson(answeredFor);
-  return res;
+  return sendOnce(path, opts, (res) => {
+    // an answer for someone else: another tab signed out and in, and this one is not theirs
+    const answeredFor = res.headers.get(USER_HEADER);
+    if (shown && answeredFor !== null && answeredFor !== shown.id) throw anotherPerson(answeredFor);
+    return read(res);
+  });
 }
 
-async function sendOnce(path: string, opts: RequestOptions): Promise<Response> {
+async function sendOnce<T>(
+  path: string,
+  opts: RequestOptions,
+  read: (res: Response) => Promise<T>,
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.idempotencyKey) headers[IDEMPOTENCY_HEADER] = opts.idempotencyKey;
   if (opts.fresh) headers['cache-control'] = 'no-cache';
@@ -294,12 +311,18 @@ async function sendOnce(path: string, opts: RequestOptions): Promise<Response> {
   // a tab whose person is no longer the one signed in here, so it never acts or answers for another
   if (shown) headers[ACTING_AS_HEADER] = shown.id;
   const limit = limitedSignal(opts.signal, timeLimitOf(opts));
+  // the status, once an answer began to arrive: a failure after it is an answer cut off
+  let answered: number | null = null;
+  const exchange = async (): Promise<T> => {
+    const res = await fetch(`/api${path}`, { method, headers, body, signal: limit.signal });
+    answered = res.status;
+    return read(res);
+  };
   try {
-    return await Promise.race([
-      fetch(`/api${path}`, { method, headers, body, signal: limit.signal }),
-      limit.timedOut,
-    ]);
-  } catch {
+    return await Promise.race([exchange(), limit.timedOut]);
+  } catch (e) {
+    // the app's own words (a refusal read, another person) are already what is said
+    if (e instanceof ApiError) throw e;
     if (opts.signal?.aborted) throw new ApiError('The request was cancelled.', 'cancelled', 0);
     if (limit.signal.aborted) {
       if (!changes) throw new ApiError(TOO_SLOW_TO_READ, 'timed-out', 0);
@@ -308,6 +331,7 @@ async function sendOnce(path: string, opts: RequestOptions): Promise<Response> {
       for (const listener of maybeChangedListeners) listener();
       throw new ApiError(TOO_SLOW_TO_CHANGE, 'timed-out', 0);
     }
+    if (answered !== null) throw new ApiError(CUT_OFF, 'network', answered);
     throw new ApiError(UNREACHABLE, 'network', 0);
   } finally {
     limit.done();
@@ -436,9 +460,38 @@ function serversOwnAnswer(e: unknown): boolean {
   return e.status >= 400 && e.status < 500 && ErrorBody.safeParse(e.body).success;
 }
 
-export const NOT_MADE = 'This did not go through: nothing was changed. You can send it again.';
+/**
+ * "None" for a key the server still keeps: nothing made under it so far. The request may still be
+ * on its way, so it is never "nothing was done"; sending again with the same key is made once.
+ */
+export const NOT_MADE =
+  'This has not gone through so far. You can send it again: it will be made only once.';
+/** said for writes of every kind, so it promises nothing about the page: the page says what it kept */
 export const CANNOT_TELL =
-  'The app cannot tell whether this went through: the server has not said. What you entered is still on this page. Check again in a moment before sending it again.';
+  'The app cannot tell whether this went through: the server has not said. Check again in a moment before sending it again.';
+
+/**
+ * "Cannot tell" for one act, said where it was: names it, and what is still on the page when
+ * the person entered something there (`kept`, a sentence); nothing about entered text otherwise.
+ */
+export function cannotTell(what: string, kept?: string): string {
+  return `The app cannot tell whether your ${what} went through: the server has not said.${kept ? ` ${kept}` : ''} Check again in a moment before sending it again.`;
+}
+
+/**
+ * "None" for a key the server may have let go: it answers as for a key never sent, so whether the
+ * write was made cannot be told. The page names the act and where to look (AttemptNotice).
+ */
+export const MAY_BE_FORGOTTEN =
+  'The app could not tell whether this went through: it was sent too long ago for the server to remember. Check what is there now before sending it again.';
+
+/** MAY_BE_FORGOTTEN for one act, said where it was, with what to look at (the file's versions). */
+export function mayBeForgotten(what: string, look = 'the file’s versions'): string {
+  return `The app could not tell whether your ${what} went through: it was sent too long ago for the server to remember. Please check ${look} before sending it again.`;
+}
+
+/** An hour short of the server's keeping time: the client's clock and the server's may differ. */
+const KEY_MAY_BE_GONE_MS = (IDEMPOTENCY_HOURS - 1) * 60 * 60 * 1000;
 
 /**
  * What became of a write sent with `key`, as the server keeps it; null when the server could not
@@ -491,7 +544,11 @@ function answerOf<T>(outcome: Extract<KeyOutcome, { state: 'done' }>): T {
  */
 export async function untilKnown<T>(
   key: string,
-  opts: Pick<RequestOptions, 'signal' | 'onStillWorking'> & { budgetMs: number },
+  opts: Pick<RequestOptions, 'signal' | 'onStillWorking'> & {
+    budgetMs: number;
+    /** when the key was first sent (ms): "none" means "not made" only for a key the server still keeps */
+    sentAt: number;
+  },
 ): Promise<T> {
   const giveUpAt = Date.now() + opts.budgetMs;
   for (let round = 0; ; round += 1) {
@@ -499,7 +556,11 @@ export async function untilKnown<T>(
     await pause(askAgainGap(round), opts.signal);
     const outcome = await askOutcome(key, opts.signal);
     if (outcome?.state === 'done') return answerOf<T>(outcome);
-    if (outcome?.state === 'none') throw new ApiError(NOT_MADE, 'not-made', 0);
+    if (outcome?.state === 'none') {
+      if (Date.now() - opts.sentAt >= KEY_MAY_BE_GONE_MS)
+        throw new ApiError(MAY_BE_FORGOTTEN, 'outcome-unknown', 0);
+      throw new ApiError(NOT_MADE, 'not-made', 0);
+    }
     if (round + 1 >= ASK_AGAIN_ROUNDS || Date.now() >= giveUpAt) {
       throw new ApiError(CANNOT_TELL, 'outcome-unknown', 0);
     }
@@ -546,6 +607,8 @@ async function unkeyed<T>(path: string, opts: RequestOptions): Promise<T> {
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
   const key = opts.idempotencyKey;
   if (!key) return unkeyed<T>(path, opts);
+  // sent now: the server keeps this send under the key (anew, if it had let an older one go)
+  const sentAt = Date.now();
   try {
     return await requestOnce<T>(path, opts);
   } catch (e) {
@@ -554,6 +617,7 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
       signal: opts.signal,
       onStillWorking: opts.onStillWorking,
       budgetMs: 2 * timeLimitOf(opts),
+      sentAt,
     }).catch((asked: unknown) => {
       // ran out of time and, it turns out, not made: the server's words say what to try instead
       const ranOut = e instanceof ApiError && errorCode(e) === 'timed_out';
@@ -563,20 +627,21 @@ export async function request<T = unknown>(path: string, opts: RequestOptions = 
 }
 
 async function requestOnce<T>(path: string, opts: RequestOptions): Promise<T> {
-  const res = await send(path, opts);
-  if (!res.ok) throw await failure(res);
-  const read = await readJson(res);
-  if (!read) {
-    throw new ApiError(
-      'The server sent an answer the app could not read.',
-      'unreadable',
-      res.status,
-      null,
-      res.headers.get('x-request-id'),
-    );
-  }
-  // the response's shape is the server's contract for this path
-  return read.json as T;
+  return send(path, opts, async (res) => {
+    if (!res.ok) throw await failure(res);
+    const read = await readJson(res);
+    if (!read) {
+      throw new ApiError(
+        'The server sent an answer the app could not read.',
+        'unreadable',
+        res.status,
+        null,
+        res.headers.get('x-request-id'),
+      );
+    }
+    // the response's shape is the server's contract for this path
+    return read.json as T;
+  });
 }
 
 /**
@@ -602,16 +667,18 @@ export async function requestFile(
   fallback: string,
   opts: RequestOptions = {},
 ): Promise<File> {
-  const res = await send(path, opts);
-  if (!res.ok) throw await failure(res);
-  const blob = await res.blob();
-  const name = fileNameOf(res.headers.get('content-disposition')) ?? fallback;
-  return new File([blob], name, { type: blob.type });
+  return send(path, opts, async (res) => {
+    if (!res.ok) throw await failure(res);
+    const blob = await res.blob();
+    const name = fileNameOf(res.headers.get('content-disposition')) ?? fallback;
+    return new File([blob], name, { type: blob.type });
+  });
 }
 
 /** Fetch a file the server serves (a sample file, a download). */
 export async function requestBlob(path: string, opts: RequestOptions = {}): Promise<Blob> {
-  const res = await send(path, opts);
-  if (!res.ok) throw await failure(res);
-  return res.blob();
+  return send(path, opts, async (res) => {
+    if (!res.ok) throw await failure(res);
+    return res.blob();
+  });
 }

@@ -15,6 +15,15 @@ export type {
   SelfCheckResult,
 } from './types';
 export type { CheckFinding } from './checks/types';
+// the one table of the kinds of file kept, by name (it imports nothing): uploads, downloads, lists
+export {
+  acceptFor,
+  FILE_KINDS,
+  isKind,
+  kindFromName,
+  mimeOf,
+  type KnownKind,
+} from './common/file-kinds';
 export type { CellChange, CellSnapshot, ChangeType } from './xlsx/classify';
 export type { ChangeRun } from './xlsx/runs';
 export type { AxisEntry, DiffCounts, SheetDiff, StructuralChange, WorkbookDiff } from './xlsx/diff';

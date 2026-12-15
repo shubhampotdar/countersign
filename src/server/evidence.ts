@@ -273,6 +273,7 @@ export async function buildEvidence(
           notices: JSON.parse(merge.notices ?? '[]'),
           lost: JSON.parse(merge.lost ?? '[]'),
           notRecalculated: JSON.parse(merge.notRecalculated ?? '[]'),
+          notCarried: JSON.parse(merge.notCarried ?? '[]'),
           checksAtMerge: (JSON.parse(merge.mergeChecks ?? '[]') as MergeTimeCheck[]).map((c) => ({
             check: c.name,
             key: c.key,

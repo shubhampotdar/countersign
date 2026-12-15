@@ -7,6 +7,7 @@ import { FormFailure, PasswordField, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
+import { BusyButton } from '../../components/BusyButton';
 
 export function SignInPage(): ReactElement {
   const { signedIn } = useIdentity();
@@ -41,14 +42,14 @@ export function SignInPage(): ReactElement {
           autoComplete="current-password"
           testId="sign-in-password"
         />
-        <button
+        <BusyButton
           type="submit"
           className="btn primary lg"
-          disabled={form.busy}
+          busy={form.busy}
           data-testid="sign-in-submit"
         >
           Sign in
-        </button>
+        </BusyButton>
         <p className="small">
           <Link to="/forgot-password">Forgot your password?</Link>
         </p>

@@ -10,6 +10,7 @@ import { FormFailure, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
+import { BusyButton } from '../../components/BusyButton';
 
 const BACK = (
   <p className="small">
@@ -63,14 +64,14 @@ export function ForgotPasswordPage(): ReactElement {
           first
           testId="reset-email"
         />
-        <button
+        <BusyButton
           type="submit"
           className="btn primary lg"
-          disabled={form.busy}
+          busy={form.busy}
           data-testid="reset-send"
         >
           Send link
-        </button>
+        </BusyButton>
         {BACK}
       </form>
     </AuthFrame>

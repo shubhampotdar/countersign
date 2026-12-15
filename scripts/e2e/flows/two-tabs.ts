@@ -2,13 +2,14 @@
  * Two tabs of one browser: Priya half writes a comment in the first; in the second, the demo acts
  * as Sarah. Back in the first, the tab finds out (its read on being shown, or the server refusing
  * the post: the tab acts as Priya, who is no longer the one signed in here): nothing is posted,
- * and the page gives way to a notice naming both. Continuing reloads it as Sarah, whose box is empty; Priya, back, finds her
- * words still kept. Every control used is reached from the keyboard as well as the pointer.
+ * and a notice over the page (kept behind it, scrolled where it was) names both. Continuing reloads
+ * it as Sarah, whose box is empty; Priya, back, finds her words still kept. Every control used is reached from the keyboard as well as the pointer.
  */
 import { json } from '../api';
 import { assert, ok } from '../harness';
 import { Downloads } from '../downloads';
 import { Ui } from '../ui';
+import { isKind } from '../../../src/engine/browser';
 import { asPerson, editCell, openRequest, startDraft } from '../workflow';
 
 const WORDS = 'Two tabs: half a thought from Priya';
@@ -45,10 +46,7 @@ async function downloadLeftBehind(ui: Ui): Promise<void> {
   const before = downloads.names();
   await ui.click('download-latest');
   const own = await downloads.next(before);
-  assert(
-    own.name.endsWith('.xlsx'),
-    'Download latest saves the workbook, for the tab’s own person',
-  );
+  assert(isKind(own.name, 'xlsx'), 'Download latest saves the workbook, for the tab’s own person');
 
   await signInElsewhere(ui, 'sarah');
   await ui.page.bringToFront();
@@ -80,6 +78,12 @@ export async function twoTabs(ui: Ui): Promise<void> {
   const request = await priyasRequest();
   await ui.go(`/cr/${request}`);
   await ui.type('new-comment', WORDS);
+  // scrolled down to the comment box and its Post button (pressed below, which scrolls nothing
+  // once it is in view): the notice must not lose that place
+  await ui.page.$eval('[data-testid="post-comment"]', (post) =>
+    post.scrollIntoView({ block: 'end' }),
+  );
+  const scrolled = await ui.page.evaluate(() => window.scrollY);
 
   await signInElsewhere(ui, 'sarah');
 
@@ -90,6 +94,13 @@ export async function twoTabs(ui: Ui): Promise<void> {
   await ui.visible('another-person');
   await ui.waitText('This page was Priya');
   await ui.waitText('Continue as Sarah');
+  const scrolledNow = await ui.page.evaluate(() => window.scrollY);
+  assert(
+    scrolledNow === scrolled,
+    `the notice is over the page, which stays scrolled where it was (${scrolled} px, now ${scrolledNow} px)`,
+  );
+  const typedNow = await boxValue(ui);
+  assert(typedNow === WORDS, `behind the notice, the typing is kept (“${typedNow}”)`);
   const seen = JSON.stringify(await json(`/change-requests/${request}`, 'priya'));
   assert(!seen.includes(WORDS), 'the comment from the tab left behind was not posted');
   ok('a tab left behind by a sign-in in another tab posts nothing and says who is signed in now');

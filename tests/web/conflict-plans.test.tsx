@@ -61,6 +61,7 @@ const NO_CONFLICTS: MergePreview = {
   conflicts: [],
   unresolved: 0,
   stats: null,
+  notCarried: null,
   impact: null,
   writer: null,
   interactions: null,
@@ -162,7 +163,13 @@ const PAGES: Page[] = [
     path: `/drafts/${DRAFT_ID}/versions`,
     answers: { [`/drafts/${DRAFT_ID}`]: { ...DRAFT_PAGE, head: { ...DRAFT_PAGE.head, id: 99 } } },
     draw: (spy) => (
-      <UploadCard draftId={DRAFT_ID} headVersionId={DRAFT_PAGE.head.id} kind="xlsx" onDone={spy} />
+      <UploadCard
+        draftId={DRAFT_ID}
+        headVersionId={DRAFT_PAGE.head.id}
+        kind="xlsx"
+        fileName="Model.xlsx"
+        onDone={spy}
+      />
     ),
     act: async () => {
       fireEvent.change(screen.getByTestId('upload-input'), {

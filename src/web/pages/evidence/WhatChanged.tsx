@@ -5,7 +5,10 @@ import type {
   EvidencePack,
   EvidenceStructuralChange,
 } from '../../../shared/api/evidence';
+import { kindName, structuralKindKey } from '../../../shared/kinds';
 import { itemKindName } from '../../components/item-changes/item-kinds';
+import { colLetters } from '../../components/sheet-grid/addresses';
+import { plural } from '../../format';
 import type { KeyOutputImpact } from './parts';
 
 /** Defined names, notes, rules, headers and the like, one row each. */
@@ -39,12 +42,24 @@ function ItemTable({ items }: { items: EvidenceItemChange[] }): ReactElement | n
   );
 }
 
-/** "row insert on “Model” at row 14: Total opex". */
+/**
+ * "Row inserted on “Model” at row 14: Total opex", in the words the pages use (one table, in
+ * shared/kinds), "added at the end" included.
+ */
 function structuralText(change: EvidenceStructuralChange): string {
-  const axis = change.kind.startsWith('col') ? 'column' : 'row';
-  const at = change.index ? ` at ${axis} ${change.index}` : '';
+  const key = structuralKindKey(change);
+  const what = key ? kindName(key) : 'structure changed';
+  const said = what.charAt(0).toUpperCase() + what.slice(1);
+  if (key === 'sheetsRenamed') return `${said}: “${change.from ?? ''}” is now “${change.sheet}”`;
+  if (key === 'sheetsAdded' || key === 'sheetsRemoved') return `${said}: “${change.sheet}”`;
+  const column = change.kind.startsWith('col');
+  const at = change.index
+    ? column
+      ? ` at column ${colLetters(change.index)}`
+      : ` at row ${change.index}`
+    : '';
   const label = change.label ? `: ${change.label}` : '';
-  return `${change.kind.replace('-', ' ')} on “${change.sheet}”${at}${label}`;
+  return `${said} on “${change.sheet}”${at}${label}`;
 }
 
 function structuralKey(change: EvidenceStructuralChange): string {
@@ -53,6 +68,12 @@ function structuralKey(change: EvidenceStructuralChange): string {
 
 export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] }): ReactElement {
   const structural = changed.structural ?? [];
+  const cells = changed.cells ?? [];
+  const paragraphs = changed.paragraphs ?? [];
+  // a count of changes with none of them listed here: said, never an empty table under it
+  const counted = changed.changes;
+  const listsNone = [structural, cells, paragraphs, changed.items].every((list) => !list.length);
+  const noneListed = counted !== undefined && counted > 0 && listsNone ? counted : null;
   return (
     <>
       {changed.notices.length ? (
@@ -72,14 +93,20 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
           ? ` (${changed.recalculatedCells} cells only recalculated and are not listed).`
           : ''}
       </p>
+      {noneListed !== null ? (
+        <p className="ev-p" data-testid="evidence-none-listed">
+          The comparison counts {plural(noneListed, 'change')}, and this record lists none of them
+          one by one.
+        </p>
+      ) : null}
       {structural.length > 0 ? (
-        <ul className="ev-list">
+        <ul className="ev-list" data-testid="evidence-structural">
           {structural.map((change) => (
             <li key={structuralKey(change)}>{structuralText(change)}</li>
           ))}
         </ul>
       ) : null}
-      {changed.cells ? (
+      {cells.length > 0 ? (
         <table className="ev-table" data-testid="evidence-cells">
           <thead>
             <tr>
@@ -90,7 +117,7 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
             </tr>
           </thead>
           <tbody>
-            {changed.cells.map((cell) => (
+            {cells.map((cell) => (
               // a cell is listed once, at its address in the draft
               <tr key={`${cell.sheet}!${cell.cell}`}>
                 <td>
@@ -117,7 +144,7 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
           </tbody>
         </table>
       ) : null}
-      {changed.paragraphs ? (
+      {paragraphs.length > 0 ? (
         <table className="ev-table">
           <thead>
             <tr>
@@ -127,7 +154,7 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
             </tr>
           </thead>
           <tbody>
-            {changed.paragraphs.map((paragraph, index) => (
+            {paragraphs.map((paragraph, index) => (
               // oxlint-disable-next-line react/no-array-index-key -- paragraph changes carry no id; the list is fixed and never reordered
               <tr key={index}>
                 <td>

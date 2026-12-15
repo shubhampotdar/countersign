@@ -85,6 +85,7 @@ export function EvidencePage(): ReactElement {
         <DownloadButton
           className="btn sm"
           testId="evidence-json"
+          label={`Download JSON: evidence pack for change request #${id}`}
           get={() =>
             download(getEvidence, { ...asked, query: { download: '1' } }, `evidence-${id}.json`)
           }

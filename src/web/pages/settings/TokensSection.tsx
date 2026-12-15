@@ -23,6 +23,7 @@ import { useCheckedForm } from '../../identity/form';
 import { useToast } from '../../toast';
 import { useFocusAfterRemoval } from '../../components/useFocusAfterRemoval';
 import { MoreButton } from '../../components/MoreButton';
+import { BusyButton } from '../../components/BusyButton';
 
 const SCOPE_WORDS: Record<TokenScope, string> = {
   read: 'Read only',
@@ -120,9 +121,9 @@ export function TokensSection(): ReactElement {
               ))}
             </select>
           </label>
-          <button type="submit" className="btn primary" disabled={form.busy}>
+          <BusyButton type="submit" className="btn primary" busy={form.busy}>
             {form.busy ? 'Making…' : 'Make token'}
-          </button>
+          </BusyButton>
         </div>
         <FormFailure failure={form.failure} />
         {secret ? (

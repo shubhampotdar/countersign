@@ -212,7 +212,9 @@ const nothingLost: XlsxCheck = {
     if (!lost.length)
       return {
         status: 'passed',
-        summary: 'Everything the version before holds beyond its cells is still there.',
+        // what it counts, no more: settings and formats are the self-check's (its notCarried)
+        summary:
+          'None of the charts, pivot tables, pictures, comments, tables, macros or embedded objects the version before has is missing.',
         findings: [],
       };
     return {

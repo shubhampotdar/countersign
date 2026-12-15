@@ -38,6 +38,7 @@ import {
   droppedWords,
   refusedAsStale,
 } from './webhook-words';
+import { BusyButton } from '../../../components/BusyButton';
 
 /** How a receiver checks a delivery came from here: the scheme in the contract's own words. */
 function SigningScheme(): ReactElement {
@@ -206,31 +207,32 @@ function WebhookRow({
         >
           Deliveries
         </button>
-        <button
+        <BusyButton
           type="button"
           className="btn sm"
-          disabled={acting.busy || !webhook.active}
+          busy={acting.busy}
+          disabled={!webhook.active}
           aria-describedby={offReasonId}
           onClick={() => void ping()}
         >
           Send a test
-        </button>
-        <button
+        </BusyButton>
+        <BusyButton
           type="button"
           className="btn sm"
-          disabled={acting.busy}
+          busy={acting.busy}
           onClick={() => void setActive()}
         >
           {activeLabel(webhook)}
-        </button>
-        <button
+        </BusyButton>
+        <BusyButton
           type="button"
           className="btn sm"
-          disabled={acting.busy}
+          busy={acting.busy}
           onClick={() => setReplacing(true)}
         >
           Replace secret
-        </button>
+        </BusyButton>
         <button type="button" className="btn sm danger" onClick={() => setRemoving(true)}>
           Remove
         </button>
@@ -396,9 +398,9 @@ export function WebhooksCard({ workspaceId }: { workspaceId: number }): ReactEle
         <EventChoices chosen={events} onChange={setEvents} error={form.errors.events} />
         <FormFailure failure={form.failure} />
         <div>
-          <button type="submit" className="btn primary" disabled={form.busy}>
+          <BusyButton type="submit" className="btn primary" busy={form.busy}>
             {form.busy ? 'Adding…' : 'Add webhook'}
-          </button>
+          </BusyButton>
         </div>
       </form>
     </div>

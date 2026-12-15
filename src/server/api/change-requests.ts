@@ -12,7 +12,7 @@ import { buildEvidence } from '../evidence';
 import { RateLimit } from '../auth/rate-limit';
 import type { AuditEntry } from '../auth/audit';
 import { HttpError } from '../errors';
-import { MIME_TYPES } from '../file-kinds';
+import { FILE_KINDS } from '../file-kinds';
 import type { Logger } from '../log';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
@@ -85,7 +85,7 @@ function reviewerRows(
 }
 
 /** The latest merge attempt, with its JSON columns parsed. */
-function mergeRecord(wf: Workflow, crId: number): api.MergeRecord | null {
+export function mergeRecordOf(wf: Workflow, crId: number): api.MergeRecord | null {
   const record = wf.db.merges.latest(crId);
   if (!record) return null;
   return {
@@ -97,6 +97,7 @@ function mergeRecord(wf: Workflow, crId: number): api.MergeRecord | null {
     selfCheck: JSON.parse(record.selfCheck ?? 'null'),
     lost: JSON.parse(record.lost ?? '[]'),
     notRecalculated: JSON.parse(record.notRecalculated ?? '[]'),
+    notCarried: JSON.parse(record.notCarried ?? '[]'),
     mergeChecks: JSON.parse(record.mergeChecks ?? '[]'),
   };
 }
@@ -274,7 +275,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
                 )
               : null,
           interactions,
-          mergeRecord: mergeRecord(wf, cr.id),
+          mergeRecord: mergeRecordOf(wf, cr.id),
           reviewers,
           askedReviewers: wf.db.reviewers.of(cr.id),
           approvals,
@@ -396,7 +397,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       return new FileReply(
         Buffer.from(redline.buffer, redline.byteOffset, redline.byteLength),
         `${stem(file.name)} - redline #${cr.number}.docx`,
-        MIME_TYPES.docx,
+        FILE_KINDS.docx.mime.docx,
       );
     }),
 
@@ -484,6 +485,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           until,
         );
         const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen), until)) ?? [];
+        // from the check the blockers waited for; null when it has not finished (the blockers say why)
+        const notCarried = await wf.plannedNotCarried(crId, chosen);
         return {
           mainVersionId: plan.main.id,
           draftVersionId: plan.head.id,
@@ -502,6 +505,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           required,
           rule,
           checkingMergedFile,
+          notCarried,
           ...(plan.notices.length ? { notices: plan.notices } : {}),
           ...(checkedAtMerge.length ? { mergeChecks: checkedAtMerge } : {}),
         };

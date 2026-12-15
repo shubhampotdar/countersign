@@ -3,7 +3,7 @@
  * them, staged by holding the browser's requests:
  * - a redirect to a sign-in page (a proxy whose session lapsed), for the save and for every ask
  *   about it: the page says it cannot tell, with Check again; once the server can be asked, Check
- *   again says nothing was saved, and the edits are still there;
+ *   again says it has not gone through so far, and the edits are still there;
  * - a body cut off, for a save the server did: the page finds out it went through; one version;
  * - 409 signed_in_as_another (someone else signed in from another tab): the tab stops, says so,
  *   and no version is made.
@@ -133,7 +133,7 @@ export async function oddAnswers(ui: Ui): Promise<void> {
     await page.waitForSelector('[data-testid="save-not-made"]', { timeout: 30000 });
     assert(
       (await messageNow(ui)).includes('sign-in redirect') && (await versionCount(draftId)) === 0,
-      'Check again, once the server can be asked: nothing was saved, and the edits are still there',
+      'Check again, once the server can be asked: not gone through so far, and the edits are still there',
     );
   } finally {
     await staged.done();

@@ -17,6 +17,7 @@ import { validatePackage } from '../../src/engine/common/validate';
 import { docxEngine } from '../../src/engine/docx/engine';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { mutations, type Mutation } from './builders/sweep';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 type Kind = 'xlsx' | 'docx';
 
@@ -373,7 +374,7 @@ function compare(kind: Kind, a: unknown, b: unknown): { summary: string; changes
 async function guard(kind: Kind, perFile: number, sweepSample: number) {
   const dir = `tests/fixtures/real/${kind}`;
   const names = readdirSync(dir)
-    .filter((name) => name.endsWith(`.${kind}`))
+    .filter((name) => isKind(name, kind))
     .toSorted();
   const random = generator(Number(process.env.GUARD_SEED ?? 1010));
   const tally: Record<string, number> = { refused: 0, named: 0 };
@@ -442,4 +443,78 @@ describe('a changed file is refused, compared as different, or changed only in w
     },
     600_000,
   );
+});
+
+/**
+ * Column definitions past the last cell (round 11): ExcelJS reads a copy with
+ * column spans clipped to the cells' reach, so a width there compared as no
+ * change. Each real workbook's first sheet part gets one column past every
+ * cell and every column definition, once per setting; each changed file is
+ * refused or compared as different.
+ */
+const COLUMN_SETTINGS = {
+  width: 'width="33" customWidth="1"',
+  hidden: 'width="9" hidden="1"',
+  style: 'width="9" style="1"',
+  outline: 'width="9" outlineLevel="1"',
+};
+
+async function columnPastTheCells(
+  bytes: Buffer,
+  settings: string,
+): Promise<{ changed: Buffer } | undefined> {
+  const zip = await JSZip.loadAsync(bytes);
+  const part = 'xl/worksheets/sheet1.xml';
+  const xml = await zip.file(part)?.async('string');
+  if (!xml) return undefined;
+  const styles = (await zip.file('xl/styles.xml')?.async('string')) ?? '';
+  const xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] ?? '';
+  if (settings.includes('style=') && (xfs.match(/<xf\b/g) ?? []).length < 2) return undefined;
+  const letters = [...xml.matchAll(/<c\b[^>]*\br="([A-Z]+)\d+"/g)].map((m) =>
+    [...m[1]].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0),
+  );
+  const maxes = [...xml.matchAll(/<col\b[^>]*\bmax="(\d+)"/g)].map((m) => Number(m[1]));
+  const column = Math.max(0, ...letters, ...maxes) + 2;
+  if (column > 16384) return undefined;
+  const col = `<col min="${column}" max="${column}" ${settings}/>`;
+  const next = xml.includes('</cols>')
+    ? xml.replace('</cols>', `${col}</cols>`)
+    : xml.replace(/<sheetData\b/, `<cols>${col}</cols><sheetData`);
+  if (next === xml) return undefined;
+  zip.file(part, next);
+  return { changed: await zip.generateAsync({ type: 'nodebuffer' }) };
+}
+
+describe('a column definition changed past the last cell', () => {
+  it('is refused or compared as different, for each setting', { timeout: 600_000 }, async () => {
+    const dir = 'tests/fixtures/real/xlsx';
+    const silent: string[] = [];
+    let tried = 0;
+    for (const name of readdirSync(dir)
+      .filter((file) => isKind(file, 'xlsx'))
+      .toSorted()) {
+      const bytes = readFileSync(`${dir}/${name}`);
+      const before = new Set(
+        validatePackage(bytes, { cells: true }).map((p) => `${p.where}|${p.message}`),
+      );
+      const original = await engines.xlsx(bytes);
+      for (const [setting, attributes] of Object.entries(COLUMN_SETTINGS)) {
+        const mutation = await columnPastTheCells(bytes, attributes);
+        if (!mutation) continue;
+        tried++;
+        const refused = validatePackage(mutation.changed, { cells: true }).some(
+          (p) => !before.has(`${p.where}|${p.message}`),
+        );
+        if (refused) continue;
+        const { summary, changes } = compare(
+          'xlsx',
+          original,
+          await engines.xlsx(mutation.changed),
+        );
+        if (summary === 'No changes' && changes === 0) silent.push(`${name}: ${setting}`);
+      }
+    }
+    expect(silent).toEqual([]);
+    expect(tried).toBeGreaterThan(50);
+  });
 });

@@ -13,6 +13,7 @@ import { docxEngine } from '../../src/engine/docx/engine';
 import { parseDocx, type DocModel } from '../../src/engine/docx/parse';
 import { must } from '../helpers';
 import { docWithItems, type DocBook } from './builders/doc-items';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const BASE: DocBook = {
   paragraphs: ['Intro', { text: 'Claim', notes: ['Source A'] }, 'Outro'],
@@ -211,7 +212,7 @@ describe('the self-check of document items', () => {
 describe('every real document with headers, footers or notes', () => {
   const dir = join(__dirname, '../fixtures/real/docx');
   const cases: Array<[string, string]> = [];
-  for (const name of readdirSync(dir).filter((file) => file.endsWith('.docx'))) {
+  for (const name of readdirSync(dir).filter((file) => isKind(file, 'docx'))) {
     const parts = Object.keys(unzipSync(readFileSync(join(dir, name))));
     for (const part of parts)
       if (/^word\/(header\d*|footer\d*|footnotes|endnotes)\.xml$/.test(part))

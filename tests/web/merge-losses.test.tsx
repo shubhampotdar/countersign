@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+/**
+ * What a merge did not carry is said wherever the merge is: the parts the merged file does not
+ * hold (`lost`) and what a side changed that it does not have (`notCarried`), one list each, the
+ * same way in the merge box, the evidence pack and, before merging, the merge page's footer.
+ */
+import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import type { ChangeRequestPageData } from '../../src/shared/api/change-requests';
+import type { EvidencePack } from '../../src/shared/api/evidence';
+import { MergedBox } from '../../src/web/pages/change-request/merge-box/MergedBox';
+import { MergeDetails } from '../../src/web/pages/evidence/MergeRecord';
+import { MergeFooter } from '../../src/web/pages/merge/MergeFooter';
+import evidence from './fixtures/change-requests-20-evidence.json';
+
+const LOST = ['1 chart'];
+const NOT_CARRIED = ['Fill colour of Model!B4, changed on the draft'];
+
+function expectBoth(place: HTMLElement): void {
+  const lost = within(place).getByTestId('merge-lost');
+  const notCarried = within(place).getByTestId('merge-not-carried');
+  expect(lost.textContent).toContain(LOST[0]);
+  expect(notCarried.textContent).toContain(NOT_CARRIED[0]);
+  expect(notCarried.textContent).toMatch(/not carried/i);
+}
+
+describe('what a merge did not carry', () => {
+  it('in the merge box', () => {
+    const data = {
+      cr: { id: 5, status: 'merged', mergedBy: null, mergedAt: null },
+      file: { name: 'Model.xlsx' },
+      mergedVersion: null,
+      mergeRecord: {
+        id: 1,
+        createdAt: '2026-12-10T10:00:00.000Z',
+        mergedBy: 'priya',
+        writer: 'patch',
+        notices: [],
+        selfCheck: null,
+        lost: LOST,
+        notCarried: NOT_CARRIED,
+      },
+    } as unknown as ChangeRequestPageData;
+    render(
+      <MemoryRouter>
+        <MergedBox data={data} />
+      </MemoryRouter>,
+    );
+    expectBoth(screen.getByTestId('merge-box'));
+  });
+
+  it('in the evidence pack', () => {
+    const merge = {
+      ...evidence.merge,
+      lost: LOST,
+      notCarried: NOT_CARRIED,
+    } as unknown as NonNullable<EvidencePack['merge']>;
+    const { container } = render(<MergeDetails merge={merge} />);
+    expectBoth(container);
+  });
+
+  it('before merging, in the footer', () => {
+    render(
+      <MergeFooter
+        decided={1}
+        total={1}
+        note=""
+        notices={[]}
+        notCarried={NOT_CARRIED}
+        canMerge
+        busy={false}
+        stillWorking={false}
+        onMerge={() => undefined}
+      />,
+    );
+    expect(screen.getByTestId('merge-not-carried').textContent).toContain(NOT_CARRIED[0]);
+  });
+
+  it('nothing to say: no list', () => {
+    const merge = { ...evidence.merge, lost: [], notCarried: [] } as unknown as NonNullable<
+      EvidencePack['merge']
+    >;
+    render(<MergeDetails merge={merge} />);
+    expect(screen.queryByTestId('merge-lost')).toBeNull();
+    expect(screen.queryByTestId('merge-not-carried')).toBeNull();
+  });
+});

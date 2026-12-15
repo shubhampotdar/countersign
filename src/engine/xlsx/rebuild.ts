@@ -94,13 +94,16 @@ function settingCopy<T extends object>(value: T | undefined): T {
   return value ? copyOf(value) : ({} as T);
 }
 
-type StyleLookup = (key: string) => ExcelJS.Cell | undefined;
+/** The cell a merged cell takes its style from; null: the side it comes from has no cell (the default format). */
+type StyleLookup = (key: string) => ExcelJS.Cell | null | undefined;
 
 /** Rewrite one worksheet in place so its values and formulas match `sheet`. */
 function updateSheetInPlace(
   worksheet: ExcelJS.Worksheet,
   sheet: SheetModel,
   styleFrom: StyleLookup,
+  /** places whose format is the draft's that hold no content (an empty cell's format, a cleared one) */
+  formattedOnly: string[] = [],
 ): void {
   // clear cells that no longer have content (keep their styling)
   worksheet.eachRow({ includeEmpty: false }, (row, r) => {
@@ -113,8 +116,16 @@ function updateSheetInPlace(
     const target = worksheet.getCell(cell.r, cell.c);
     const source = styleFrom(key);
     if (source) target.style = cloneStyle(source.style);
+    else if (source === null) target.style = {};
     target.value = toExcelCellValue(cell);
     if (cell.numFmt && target.numFmt !== cell.numFmt) target.numFmt = cell.numFmt;
+  }
+  for (const key of formattedOnly) {
+    if (sheet.cells[key]) continue;
+    const { r, c } = splitCellKey(key);
+    const source = styleFrom(key);
+    if (source) worksheet.getCell(r, c).style = cloneStyle(source.style);
+    else if (source === null && worksheet.findCell(r, c)) worksheet.getCell(r, c).style = {};
   }
 }
 
@@ -168,12 +179,13 @@ class Sources {
     return name ? this.workbooks[side]?.getWorksheet(name) : undefined;
   }
 
-  /** The source cell a merged cell takes its style from, per the plan. */
-  styleCell(planSheet: PlanSheet, key: string): ExcelJS.Cell | undefined {
+  /** The source cell a merged cell takes its style from, per the plan; null when that side has none there. */
+  styleCell(planSheet: PlanSheet, key: string): ExcelJS.Cell | null | undefined {
     const source = planSheet.styleFrom[key];
     if (!source) return undefined;
     const worksheet = this.worksheet(source.side, sourceSheetName(planSheet, source.side));
-    return worksheet?.findCell(source.r, source.c);
+    if (!worksheet) return undefined;
+    return worksheet.findCell(source.r, source.c) ?? null;
   }
 }
 
@@ -282,9 +294,10 @@ function rebuildSheet(
   for (const { r, c } of styledPositions(planSheet, sources)) {
     const row = planSheet.rows[r - 1];
     const col = planSheet.cols[c - 1];
-    const styleCell =
-      sources.styleCell(planSheet, cellKey(r, c)) ??
-      fallbackStyleCell(sources, planSheet, row, col);
+    const own = sources.styleCell(planSheet, cellKey(r, c));
+    // the side the format comes from has no cell there: the default format
+    if (own === null) continue;
+    const styleCell = own ?? fallbackStyleCell(sources, planSheet, row, col);
     if (styleCell?.style && Object.keys(styleCell.style).length)
       worksheet.getCell(r, c).style = cloneStyle(styleCell.style);
   }
@@ -340,8 +353,16 @@ export async function writeMergedXlsx(
         `Main's file has the sheet “${planSheet.mainName}”`,
       );
       // style only needs copying where it came from the draft
-      updateSheetInPlace(worksheet, sheet, (key) =>
-        planSheet.styleFrom[key]?.side === 'branch' ? sources.styleCell(planSheet, key) : undefined,
+      updateSheetInPlace(
+        worksheet,
+        sheet,
+        (key) =>
+          planSheet.styleFrom[key]?.side === 'branch'
+            ? sources.styleCell(planSheet, key)
+            : undefined,
+        Object.keys(planSheet.styleFrom).filter(
+          (key) => planSheet.styleFrom[key].side === 'branch',
+        ),
       );
       finalOrder.push(worksheet);
       inPlaceSheets.set(planSheet.name, planSheet.mainName as string);

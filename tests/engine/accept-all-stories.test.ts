@@ -21,9 +21,10 @@ import {
   acceptAllStory,
 } from './builders/accept-all';
 import { docWithItems } from './builders/doc-items';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const REAL = join(__dirname, '../fixtures/real/docx');
-const FILES = readdirSync(REAL).filter((name) => name.endsWith('.docx'));
+const FILES = readdirSync(REAL).filter((name) => isKind(name, 'docx'));
 const D = 'w:id="9" w:author="Ann" w:date="2026-01-01T00:00:00Z"';
 
 /** The main part's relationships, id to part path, read with a pattern of their own. */
@@ -109,8 +110,8 @@ describe('headers, footers and notes: the reader and the model', () => {
   it('read every header, footer and note of the real documents that have them', async () => {
     let compared = 0;
     for (const name of FILES) compared += await agree(readFileSync(join(REAL, name)));
-    // 5 documents: 13 headers and footers, and 1 note referenced from a body
-    expect(compared).toBe(14);
+    // 6 documents: 15 headers and footers, and 1 note referenced from a body
+    expect(compared).toBe(16);
   });
 
   it('agree on tracked changes in a header, a footer and a footnote', async () => {

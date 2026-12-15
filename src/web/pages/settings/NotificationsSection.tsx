@@ -36,14 +36,22 @@ export function NotificationsSection(): ReactElement {
           This server cannot send email, so none is sent. Your choices are kept for when it can.
         </div>
       )}
-      <fieldset className="plain-fieldset col" style={{ gap: 6 }} disabled={saving.busy}>
+      {/* busy, the boxes keep the focus and say so; a box pressed meanwhile is ignored */}
+      <fieldset
+        className="plain-fieldset col"
+        style={{ gap: 6 }}
+        aria-busy={saving.busy || undefined}
+      >
         <legend className="bold">Email me when</legend>
         {NotificationType.options.map((type) => (
           <label key={type} className="toggle">
             <input
               type="checkbox"
               checked={data.email[type] ?? false}
-              onChange={(e) => void choose(type, e.target.checked)}
+              aria-disabled={saving.busy || undefined}
+              onChange={(e) => {
+                if (!saving.busy) void choose(type, e.target.checked);
+              }}
             />{' '}
             {NOTIFICATION_WORDS[type]}
           </label>

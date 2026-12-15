@@ -403,7 +403,8 @@ export async function writeXlsxTiered(
     lost.push(NOTE_BOXES);
   const lostNotice = lost.length
     ? `It does not have ${listText(lost)} that ${source} has: they are lost if this file is used.`
-    : `Nothing ${source} holds beyond its cells (charts, pivot tables, pictures, comments, macros) was dropped.`;
+    : // what the inventory counts is all there; the rest (settings, formats) the check names by place
+      `It keeps the charts, pivot tables, pictures, comments and macros ${source} has; anything else of ${source}’s it does not keep is named, place by place, by the check of the merged file.`;
   return {
     buffer,
     writer: 'rebuild',

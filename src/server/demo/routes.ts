@@ -12,17 +12,15 @@ import { me } from '../auth/accounts';
 import type { IdentityCore } from '../auth/core';
 import { FileReply, type Route, route } from '../api/route';
 import { HttpError } from '../errors';
-import { MIME_TYPES } from '../file-kinds';
+import { extensionFor, kindFromName, mimeOf } from '../file-kinds';
 import { addressKey } from '../auth/rate-limit';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { draftAt, inWorkspace, PUBLIC, SIGNED_IN } from '../api/access';
 
-const DEMO_FILE = /\.(xlsx|docx)$/;
-
 async function demoFiles(dir: string): Promise<string[]> {
   try {
-    const names = (await readdir(dir)).filter((name) => DEMO_FILE.test(name));
+    const names = (await readdir(dir)).filter((name) => kindFromName(name) !== null);
     names.sort();
     return names;
   } catch {
@@ -51,9 +49,10 @@ export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: st
       // only names from the listing, so the path cannot leave the folder
       if (!(await demoFiles(examplesDir)).includes(params.name))
         throw new HttpError('not_found', 'No such sample file.');
-      const kind = params.name.endsWith('.xlsx') ? 'xlsx' : 'docx';
+      // listed, so of a kind kept
+      const kind = kindFromName(params.name) ?? 'xlsx';
       const bytes = await readFile(path.join(examplesDir, params.name));
-      return new FileReply(bytes, params.name, MIME_TYPES[kind]);
+      return new FileReply(bytes, params.name, mimeOf(params.name, kind));
     }),
 
     route(api.sampleEdit, inWorkspace('read', draftAt()), async ({ params, query, actor }) => {
@@ -67,8 +66,8 @@ export function demoRoutes(wf: Workflow, identity: IdentityCore, examplesDir: st
       });
       return new FileReply(
         Buffer.from(edited.buffer, edited.byteOffset, edited.byteLength),
-        `${stem(file.name)} - edited.${file.kind}`,
-        MIME_TYPES[file.kind],
+        `${stem(file.name)} - edited.${extensionFor(file.name, file.kind)}`,
+        mimeOf(file.name, file.kind),
       );
     }),
   ];

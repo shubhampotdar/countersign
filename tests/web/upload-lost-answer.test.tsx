@@ -45,6 +45,7 @@ function Card({ onDone }: { onDone: () => void }): ReactElement {
               draftId={DRAFT_ID}
               headVersionId={DRAFT_PAGE.head.id}
               kind="xlsx"
+              fileName="Model.xlsx"
               onDone={onDone}
             />
           </KnownPeople>

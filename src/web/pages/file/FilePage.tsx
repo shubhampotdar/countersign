@@ -108,9 +108,12 @@ export function FilePage(): ReactElement {
             </div>
           </div>
           <div className="actions">
-            <VersionDownload versionId={main.id}>
-              <Download size={15} /> Download
-            </VersionDownload>
+            <VersionDownload
+              version={main}
+              fileName={file.name}
+              icon={<Download size={15} />}
+              words="Download"
+            />
             {contributes ? (
               <>
                 <button

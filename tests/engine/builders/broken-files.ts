@@ -5,6 +5,8 @@
  * kept as files, so each fault is written down next to its name; the sound
  * ones they start from are `soundWorkbook` and `soundDocument`.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import JSZip from 'jszip';
 import { documentParts, worksheet, workbookParts } from './packages';
 import { tableBook } from './table-book';
@@ -45,6 +47,14 @@ async function changed(
   for (const entry of more) zip.file(entry.name, entry.content);
   return zip.generateAsync({ type: 'nodebuffer' });
 }
+
+/** A real workbook with a styles part (Excel's own), for faults of the formats. */
+const styled = (edit: (xml: string) => string) =>
+  changed(
+    readFileSync(join(__dirname, '../../fixtures/real/xlsx/Formatting.xlsx')),
+    'xl/styles.xml',
+    edit,
+  );
 
 const sheet = (edit: (xml: string) => string, more: RawEntry[] = []) =>
   changed(soundWorkbook(), SHEET, edit, more);
@@ -394,6 +404,46 @@ export async function brokenFiles(): Promise<BrokenFile[]> {
         body: '<w:p/><w:sectPr><w:headerReference w:type="default" r:id="rX"/></w:sectPr>',
       }),
       found: 'the relationship “rX” it uses is not in its relationships',
+    },
+    // the formats and the column definitions (round 11: what the sweep's mutations made and Excel repairs)
+    {
+      fault: 'two column definitions over one column',
+      file: await sheet((x) =>
+        x.replace(
+          '<sheetData>',
+          '<cols><col min="1" max="2" width="9"/><col min="2" max="2" width="20"/></cols><sheetData>',
+        ),
+      ),
+      found: 'the column definitions overlap at columns 2 to 2',
+    },
+    {
+      fault: 'a column definition that is no run of columns',
+      file: await sheet((x) =>
+        x.replace('<sheetData>', '<cols><col min="3" max="2" width="9"/></cols><sheetData>'),
+      ),
+      found: 'the column definition 3:2 is not a run of columns',
+    },
+    {
+      fault: 'a cell format whose font the styles do not have',
+      file: await styled((x) =>
+        x.replace('<xf numFmtId="0" fontId="1"', '<xf numFmtId="0" fontId="99"'),
+      ),
+      found: 'fontId="99", which the styles do not have',
+    },
+    {
+      fault: 'a cell format whose named style the styles do not have',
+      file: await styled((x) =>
+        x.replace(
+          '<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0"',
+          '<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="7"',
+        ),
+      ),
+      found: 'xfId="7", which the styles do not have',
+    },
+    {
+      fault: 'a cell format whose number format the styles do not define',
+      file: await styled((x) => x.replace('<numFmt numFmtId="165" formatCode="yyyy/mm/dd"/>', '')),
+      found: 'the number format 165, which the styles do not define',
     },
   ];
 }

@@ -10,6 +10,7 @@ import { useAction } from '../../api/hooks';
 import { Modal } from '../../components/Modal';
 import { OneTimeSecret } from '../../components/OneTimeSecret';
 import { Time } from '../../components/ui';
+import { BusyButton } from '../../components/BusyButton';
 
 export function ResetLinkDialog({
   user,
@@ -37,17 +38,17 @@ export function ResetLinkDialog({
           </button>
         ) : (
           <>
-            <button type="button" className="btn" onClick={onClose} disabled={busy}>
+            <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
               Cancel
-            </button>
-            <button
+            </BusyButton>
+            <BusyButton
               type="button"
               className="btn primary"
               onClick={() => void make()}
-              disabled={busy}
+              busy={busy}
             >
               {busy ? 'Making…' : 'Make link'}
-            </button>
+            </BusyButton>
           </>
         )
       }

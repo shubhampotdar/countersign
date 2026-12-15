@@ -56,6 +56,7 @@ function previewOf(over: Partial<MergePreview>): MergePreview {
     conflicts: [],
     unresolved: 0,
     stats: null,
+    notCarried: null,
     impact: null,
     writer: null,
     interactions: null,

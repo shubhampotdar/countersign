@@ -91,6 +91,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
               {data.file.kind === 'docx' ? (
                 <DownloadButton
                   testId="redline-button"
+                  label={`Redline (.docx): ${data.file.name} with these changes tracked`}
                   title="Word document with these changes as tracked changes"
                   get={() =>
                     download(downloadRedline, { params: { id: cr.id } }, `redline-${cr.id}.docx`)

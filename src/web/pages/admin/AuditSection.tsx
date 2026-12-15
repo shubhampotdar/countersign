@@ -106,6 +106,7 @@ export function AuditSection(): ReactElement {
         <DownloadButton
           className="btn sm"
           testId="audit-export"
+          label="Export as CSV: the audit log, as filtered"
           get={() => download(exportAuditEvents, { query: filter }, 'audit-log.csv')}
         >
           <Download size={13} /> Export as CSV

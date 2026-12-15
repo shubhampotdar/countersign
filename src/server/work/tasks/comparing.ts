@@ -16,15 +16,21 @@ import {
   type FileKind,
   type WorkbookDiff,
 } from '../../../engine';
+import type { z } from 'zod';
 import type { ItemChange } from '../../../engine/items';
-import { DocCounts, type DiffCounts, WorkbookCounts } from '../../../shared/api/engine';
+import {
+  DocCounts,
+  type DiffCounts,
+  SheetCounts,
+  WorkbookCounts,
+} from '../../../shared/api/engine';
 import type {
   EvidenceCellChange,
   EvidenceItemChange,
   EvidencePack,
   EvidenceStructuralChange,
 } from '../../../shared/api/evidence';
-import { errorInfo } from '../../log';
+import { ContractBreach, errorInfo } from '../../log';
 import type { ErrorInfo } from '../protocol';
 import { asWorkbook, jsonBytes, type WorkContext } from './context';
 
@@ -79,13 +85,20 @@ export function itemChanges(found: AnyDiff): ItemChange[] {
  * each (DiffCounts); counts without one are from an engine that counted otherwise.
  */
 export function countsOf(found: AnyDiff): DiffCounts {
-  const declared = 'sheets' in found ? WorkbookCounts : DocCounts;
-  const checked = declared.safeParse(found.counts);
-  if (!checked.success)
-    throw new Error(
-      `The comparison did not count ${checked.error.issues.map((i) => i.path.join('.')).join(', ')}`,
+  const missing = notGiven('counts', 'sheets' in found ? WorkbookCounts : DocCounts, found.counts);
+  // each sheet's counts are sent with the comparison, and shown as they are too
+  if ('sheets' in found)
+    found.sheets.forEach((sheet, i) =>
+      missing.push(...notGiven(`sheets.${i}.counts`, SheetCounts, sheet.counts)),
     );
+  if (missing.length) throw new ContractBreach('The comparison', missing);
   return found.counts as DiffCounts;
+}
+
+/** The fields of `value` that `declared` requires and it does not give as declared. */
+export function notGiven(where: string, declared: z.ZodType, value: unknown): string[] {
+  const checked = declared.safeParse(value);
+  return checked.success ? [] : checked.error.issues.map((i) => [where, ...i.path].join('.'));
 }
 
 /** Follow an anchor from one stored version to another; null when what it pointed at is gone. */
@@ -196,27 +209,41 @@ export async function evidenceChanges(
   return documentChanges(found, before, after);
 }
 
+/** How the pack names each kind of cell change. */
+const CELL_TYPES: Record<CellChange['type'], string> = {
+  input: 'input changed',
+  formula: 'formula changed',
+  format: 'formatting changed',
+  recalc: 'value recalculated',
+};
+
+/** One side of a cell change: its value as text, its formula and number format. */
+const side = (snap: CellChange['before']) => ({
+  value: snap?.text ?? '',
+  formula: snap?.formula ? `=${snap.formula}` : null,
+  ...(snap?.numFmt ? { numberFormat: snap.numFmt } : {}),
+});
+
+/** A cell change as the pack lists it: the engine's whole, its values as text and its rows and columns as addresses. */
 function cellEntry(sheet: string, c: CellChange): EvidenceCellChange {
-  let type = c.type === 'input' ? 'input changed' : 'formula changed';
-  if (c.hardcoded) type = 'formula replaced by a typed value';
+  const type = c.hardcoded ? 'formula replaced by a typed value' : CELL_TYPES[c.type];
   return {
     sheet,
     cell: c.newAddr,
     wasCell: c.oldAddr !== c.newAddr ? c.oldAddr : undefined,
     label: c.label ?? null,
     type,
-    before: {
-      value: c.before?.text ?? '',
-      formula: c.before?.formula ? `=${c.before.formula}` : null,
-    },
-    after: {
-      value: c.after?.text ?? '',
-      formula: c.after?.formula ? `=${c.after.formula}` : null,
-    },
+    ...(c.formatToo ? { formatToo: true as const } : {}),
+    before: side(c.before),
+    after: side(c.after),
   };
 }
 
-/** Typed-in and formula changes cell by cell, and structural changes; recalculated values are only counted. */
+/**
+ * Every cell change the comparison lists (typed, formula, formatting and
+ * recalculated), every line as the engine gave it, and the other lists' entries
+ * whole: each number the pack gives is the entries it lists.
+ */
 function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
   const cells: EvidenceCellChange[] = [];
   const structural: EvidenceStructuralChange[] = [];
@@ -225,10 +252,8 @@ function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
     const sheet = s.newName ?? s.oldName ?? '';
     if (s.status === 'added' || s.status === 'removed' || s.status === 'renamed')
       structural.push({ kind: `sheet-${s.status}`, sheet, from: s.oldName });
-    for (const st of s.structural)
-      structural.push({ kind: st.kind, sheet, index: st.index, label: st.label ?? null });
-    for (const c of s.changes)
-      if (c.type === 'input' || c.type === 'formula') cells.push(cellEntry(sheet, c));
+    for (const st of s.structural) structural.push({ ...st, sheet });
+    for (const c of s.changes) cells.push(cellEntry(sheet, c));
   }
   return {
     summary: changed.summary,
@@ -243,15 +268,9 @@ function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
   };
 }
 
+/** An entry of the other lists, the engine's whole (`sheet` null where it has none). */
 function itemEntry(item: ItemChange): EvidenceItemChange {
-  return {
-    kind: item.kind,
-    label: item.label,
-    change: item.change,
-    before: item.before,
-    after: item.after,
-    sheet: item.sheet ?? null,
-  };
+  return { ...item, sheet: item.sheet ?? null };
 }
 
 function changeOf(b: BlockDiff): string {
@@ -281,6 +300,8 @@ function documentChanges(
       .map((b) => ({
         change: changeOf(b),
         section: b.section ?? null,
+        ...(b.formatChanged ? { formatChanged: true as const } : {}),
+        ...(b.styleChanged ? { styleChanged: true as const } : {}),
         before: textBefore(b),
         after: b.newIndex !== null ? (after.blocks[b.newIndex]?.text ?? null) : null,
       })),

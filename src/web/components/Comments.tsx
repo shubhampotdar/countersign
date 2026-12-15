@@ -26,6 +26,7 @@ import { focusIfLost } from './focus-landing';
 import { useRefusedHere } from './useRefusedHere';
 import { Avatar, Time } from './ui';
 import { NotKeptNote } from './NotKeptNote';
+import { BusyButton } from './BusyButton';
 
 /** "Cash Flow!F12" or "Paragraph 14" (blocks are counted from 1 for people). */
 function anchorLabel(anchor: Anchor | null): string | null {
@@ -61,10 +62,6 @@ function refusedAsStale(error: unknown): boolean {
 }
 
 /**
- * After posting, the button that was pressed is disabled (the box is empty, or posting waits):
- * focus goes back into the box, to write the next one or to see what was kept.
- */
-/**
  * A comment the server refused for the state of the request (409) is said under its box, where
  * it stays until the text changes; anything else (no connection, too many at once) in a toast.
  */
@@ -77,9 +74,19 @@ function sayRefused(
   else toast('error', errorMessage(error));
 }
 
+/**
+ * After posting, focus goes back into the box, to write the next one or to see what was kept:
+ * from the button that was pressed (kept focused while it posted), or from the page if the
+ * emptied box disabled it. Focus the person moved elsewhere meanwhile stays where they put it.
+ */
 function backToTheBox(box: HTMLElement | null): void {
-  // a render later: the button is disabled by then, and the browser has dropped focus
-  setTimeout(() => focusIfLost(box?.querySelector('textarea, input')));
+  // a render later: the box is emptied, and the button disabled for that, by then
+  setTimeout(() => {
+    const field = box?.querySelector<HTMLElement>('textarea, input');
+    const focused = document.activeElement;
+    if (field && focused instanceof HTMLButtonElement && box?.contains(focused)) field.focus();
+    else focusIfLost(field);
+  });
 }
 
 export function ReplyBox({
@@ -157,15 +164,16 @@ export function ReplyBox({
           {thread.resolved ? 'Reopen' : 'Resolve'}
         </button>
         <span className="grow" />
-        <button
+        <BusyButton
           type="button"
           className="btn sm primary"
-          disabled={!reply.trim() || busy || pause.paused}
+          busy={busy}
+          disabled={!reply.trim() || pause.paused}
           aria-describedby={pause.describedBy}
           onClick={send}
         >
           Reply
-        </button>
+        </BusyButton>
       </div>
       {pause.note}
     </div>
@@ -311,16 +319,17 @@ export function NewComment({
       />
       <div className="row">
         <span className="grow" />
-        <button
+        <BusyButton
           type="button"
           className="btn primary sm"
-          disabled={!body.trim() || busy || pause.paused}
+          busy={busy}
+          disabled={!body.trim() || pause.paused}
           aria-describedby={pause.describedBy}
           onClick={post}
           data-testid="post-comment"
         >
           <MessageSquare size={13} /> Comment
-        </button>
+        </BusyButton>
       </div>
       {pause.note}
     </div>

@@ -21,8 +21,15 @@ import {
 } from '../common/align';
 import { parseRange } from './a1';
 import { AxisMap, lineShapeSignature, relativeSignature, shapeSignature } from './formula';
+import { bothRead, widthAt } from './column-widths';
 import { isTextCell } from './labels';
-import { isEmptyCell, type CellModel, type SheetModel, type WorkbookModel } from './types';
+import {
+  isEmptyCell,
+  lineHolds,
+  type CellModel,
+  type SheetModel,
+  type WorkbookModel,
+} from './types';
 import { valueToString } from './values';
 
 export interface SheetAlignment {
@@ -623,10 +630,61 @@ export function alignSheets(
   rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget));
   const lineOf = { rows: (cell: CellModel) => cell.r - 1, cols: (cell: CellModel) => cell.c - 1 };
   const keptRows = emptiedAtEnd(rows, cols, sheetA, lineOf.rows, lineOf.cols);
-  const keptCols = emptiedAtEnd(cols, rows, sheetA, lineOf.cols, lineOf.rows);
-  rows = keptRows;
-  cols = keptCols;
+  const keptCols = emptiedAtEnd(cols, rows, sheetA, lineOf.cols, lineOf.rows, (a, b) =>
+    widthStayed(sheetA, sheetB, a + 1, b + 1),
+  );
+  rows = emptyKeptAtEnd(keptRows, sheetA.rowCount, (line) => lineHolds(sheetA, 'row', line));
+  cols = emptyKeptAtEnd(keptCols, sheetA.colCount, (line) => lineHolds(sheetA, 'col', line));
   return coarse.rows || coarse.cols ? { rows, cols, coarse } : { rows, cols };
+}
+
+/**
+ * The old sheet's empty lines past the last line both versions share, kept
+ * at their positions rather than deleted: the new sheet ends sooner only
+ * because its size is counted from its cells, and an empty line is not
+ * deleted with the line after it (58325_db.xlsx: an empty first row above
+ * the only cell's row, that row deleted). As `pastTheEnd` has them for the
+ * comparison, so the axis maps and the merge plan move what lies below by
+ * the lines deleted, not by every line the old sheet had. A kept line's new
+ * position may lie past the new sheet's end, as `emptiedAtEnd`'s do; the
+ * new sheet's own lines stay as the alignment has them, and nothing is
+ * paired past the old sheet's end.
+ */
+function emptyKeptAtEnd(
+  pairs: AlignPair[],
+  lengthA: number,
+  holdsA: (line: number) => boolean,
+): AlignPair[] {
+  let endA = -1;
+  let endB = -1;
+  for (const pair of pairs)
+    if (pair.a !== null && pair.b !== null && pair.a > endA) {
+      endA = pair.a;
+      endB = pair.b;
+    }
+  const emptied = pairs.some(
+    (pair) => pair.b === null && pair.a !== null && pair.a > endA && !holdsA(1 + pair.a),
+  );
+  if (!emptied) return pairs;
+  const inside = pairs.filter((pair) =>
+    pair.a === null ? pair.b <= endB : pair.b !== null || pair.a <= endA,
+  );
+  const newLines: number[] = [];
+  for (const pair of pairs) if (pair.a === null && pair.b > endB) newLines.push(pair.b);
+  const isNew = new Set(newLines);
+  const tail: AlignPair[] = [];
+  let b = endB + 1;
+  for (let a = endA + 1; a < lengthA; a++) {
+    if (holdsA(1 + a)) {
+      tail.push({ a, b: null, kind: 'deleted' });
+      continue;
+    }
+    // the new lines before this one's position come first, as inserted
+    while (isNew.has(b)) tail.push({ a: null, b: b++, kind: 'inserted' });
+    tail.push({ a, b: b++, kind: 'similar' });
+  }
+  for (const line of newLines) if (line >= b) tail.push({ a: null, b: line, kind: 'inserted' });
+  return [...inside, ...tail];
 }
 
 /**
@@ -643,6 +701,8 @@ function emptiedAtEnd(
   sheetA: SheetModel,
   along: (cell: CellModel) => number,
   acrossOf: (cell: CellModel) => number,
+  /** whether the old line `a` is still the new one's `b` by what the cells do not show (a column's width) */
+  stayed?: (a: number, b: number) => boolean,
 ): AlignPair[] {
   let lastA = -1;
   let lastB = -1;
@@ -664,15 +724,38 @@ function emptiedAtEnd(
   const deleted = new Set<number>();
   for (const pair of across)
     if (pair.a !== null && pair.b === null && pair.a < lastKept) deleted.add(pair.a);
-  if (!deleted.size) return pairs;
   const tailLines = new Set(tail.map((pair) => pair.a));
+  const keptInPlace = (): AlignPair[] =>
+    pairs.map((pair) =>
+      pair.a !== null && tailLines.has(pair.a)
+        ? { a: pair.a, b: lastB + (pair.a - lastA), kind: 'similar' as const }
+        : pair,
+    );
+  // nothing kept across to tell (the other axis's deletions took every cell): the lines still
+  // where they were by what the cells do not show are emptied, not deleted
+  if (!deleted.size)
+    return stayed &&
+      tail.every((pair) => stayed(pair.a as number, lastB + ((pair.a as number) - lastA)))
+      ? keptInPlace()
+      : pairs;
   for (const cell of Object.values(sheetA.cells))
     if (tailLines.has(along(cell)) && !isEmptyCell(cell) && !deleted.has(acrossOf(cell)))
       return pairs;
-  return pairs.map((pair) =>
-    pair.a !== null && tailLines.has(pair.a)
-      ? { a: pair.a, b: lastB + (pair.a - lastA), kind: 'similar' as const }
-      : pair,
+  return keptInPlace();
+}
+
+/**
+ * Whether column `a` of the old sheet is still column `b` of the new one by
+ * its width: the new one has the old width there, and a deletion would have
+ * moved another width into it (the next column's differs). Columns 1-based.
+ */
+function widthStayed(sheetA: SheetModel, sheetB: SheetModel, a: number, b: number): boolean {
+  const asWritten = bothRead(sheetA, sheetB);
+  const width = widthAt(sheetA, a, asWritten);
+  return (
+    width !== undefined &&
+    widthAt(sheetB, b, asWritten) === width &&
+    widthAt(sheetA, a + 1, asWritten) !== width
   );
 }
 

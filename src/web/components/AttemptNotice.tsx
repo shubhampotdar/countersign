@@ -1,22 +1,29 @@
 /**
  * What is known of a keyed write whose answer was lost (api/keyed-attempt.ts), said where the
- * person sent it: being checked, cannot tell (with Check again, which asks the server), nothing
- * written, or done for something the person can no longer open. Nothing while there is no word.
+ * person sent it: being checked, cannot tell (with Check again, which asks the server), not made
+ * so far (sending again is safe), or done for something the person can no longer open. Nothing while there is no word.
  */
 import type { ReactElement } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { CANNOT_TELL, cannotTell, MAY_BE_FORGOTTEN, mayBeForgotten } from '../api/client';
 import type { AttemptOutcome } from '../api/keyed-attempt';
 
 export function AttemptNotice({
   outcome,
   onCheckAgain,
   what,
+  kept,
+  check,
   testId,
 }: {
   outcome: AttemptOutcome;
   onCheckAgain: () => void;
   /** the write, as the person would name it: "merge", "upload", "new file" */
   what: string;
+  /** what the person entered that is still here, as a sentence; none for a press of a button */
+  kept?: string;
+  /** where to see what is there now, for a write the server may no longer remember */
+  check?: { look?: string; link?: { words: string; href: string } };
   testId: string;
 }): ReactElement | null {
   switch (outcome.state) {
@@ -31,7 +38,7 @@ export function AttemptNotice({
     case 'not-made':
       return (
         <div className="banner warn small" role="alert" data-testid={`${testId}-not-made`}>
-          Your {what} did not go through: the server says nothing was done. You can send it again.
+          Your {what} has not gone through so far. You can send it again: it will be made only once.
         </div>
       );
     case 'out-of-reach':
@@ -41,10 +48,25 @@ export function AttemptNotice({
         </div>
       );
     case 'unknown':
+      // sent too long ago: asking again would only say "none" again, so where to look instead
+      if (outcome.words === MAY_BE_FORGOTTEN) {
+        return (
+          <div className="banner warn small" role="alert" data-testid={`${testId}-unknown`}>
+            <div>
+              {mayBeForgotten(what, check?.look)}{' '}
+              {check?.link ? (
+                <a className="btn sm" href={check.link.href} data-testid={`${testId}-see`}>
+                  {check.link.words}
+                </a>
+              ) : null}
+            </div>
+          </div>
+        );
+      }
       return (
         <div className="banner warn small" role="alert" data-testid={`${testId}-unknown`}>
           <div>
-            {outcome.words}{' '}
+            {outcome.words === CANNOT_TELL ? cannotTell(what, kept) : outcome.words}{' '}
             <button
               type="button"
               className="btn sm"

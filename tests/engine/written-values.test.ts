@@ -24,6 +24,7 @@ import { workbookParts, worksheet } from './builders/packages';
 import { writtenOrRefused } from './builders/valid';
 import { buildZip } from './builders/zip';
 import { complete } from '../../src/engine/xlsx/types';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 /** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
 const recalcModel = (
@@ -222,7 +223,7 @@ describe('the values of a written file', () => {
   }, 120_000);
 
   const dir = join(__dirname, '../fixtures/real/xlsx');
-  it.each(readdirSync(dir).filter((name) => name.endsWith('.xlsx')))(
+  it.each(readdirSync(dir).filter((name) => isKind(name, 'xlsx')))(
     'holds only errors Excel has, after a row edit on %s',
     async (name) => {
       const bytes = readFileSync(join(dir, name));

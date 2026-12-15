@@ -33,6 +33,7 @@ import { KEEP_AS_TEXT, parseUserInput } from '../../src/engine/xlsx/values';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { oneSheet } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 /** A sheet S1 with keys in A1:A2 and numbers in B1:C2. */
 const BOOK = buildZip(
@@ -174,7 +175,7 @@ describe('generated over the function table', () => {
     const dir = join(__dirname, '../fixtures/real/xlsx');
     const prefixed = new Set<string>();
     let formulas = 0;
-    for (const name of readdirSync(dir).filter((file) => /\.xls[xm]$/.test(file))) {
+    for (const name of readdirSync(dir).filter((file) => isKind(file, 'xlsx'))) {
       const zip = await JSZip.loadAsync(readFileSync(join(dir, name)));
       for (const part of Object.keys(zip.files).filter((file) => file.endsWith('.xml'))) {
         const xml = (await zip.file(part)?.async('string')) ?? '';

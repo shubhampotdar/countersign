@@ -70,6 +70,14 @@ class Section {
   indexOf(item: string): number {
     return this.index.get(item) ?? -1;
   }
+
+  /** Puts `item` at `at` in place of what was there. */
+  replace(at: number, item: string): void {
+    const old = this.items[at];
+    if (old !== undefined && this.index.get(old) === at) this.index.delete(old);
+    this.items[at] = item;
+    if (!this.index.has(item)) this.index.set(item, at);
+  }
 }
 
 /** A styles part read once by the scanner. */
@@ -198,12 +206,34 @@ export class StyleImporter {
   importXf(s: string | undefined): string | undefined {
     const key = s ?? '0';
     if (this.imported.has(key)) return this.imported.get(key);
-    const xf = this.source.cellXfs.items[Number(key)];
-    const parsed = xf === undefined ? null : parseItem(xf, 'xf');
-    if (!parsed) {
+    const xf = this.remappedXf(this.source.cellXfs.items[Number(key)]);
+    if (xf === undefined) {
       this.imported.set(key, undefined);
       return undefined;
     }
+    const index = String(this.findOrAdd('cellXfs', xf));
+    this.imported.set(key, index);
+    return index;
+  }
+
+  /**
+   * Main's default format (its format 0) made the draft's: the format of
+   * every cell without one of its own (round 11). The draft's cells without a
+   * format then have Main's 0. The named styles are a block of their own,
+   * merged with the parts beyond the cells (unmodelled.ts).
+   */
+  importDefault(): void {
+    const xf = this.remappedXf(this.source.cellXfs.items[0]);
+    if (xf === undefined) return;
+    this.target.cellXfs.replace(0, xf);
+    this.imported.set('0', '0');
+    this.changed = true;
+  }
+
+  /** A draft xf as Main's file says it: its font, fill, border and number format by Main's numbers. */
+  private remappedXf(xf: string | undefined): string | undefined {
+    const parsed = xf === undefined ? null : parseItem(xf, 'xf');
+    if (!parsed) return undefined;
     const { attributes } = parsed;
     let attrText = parsed.attrText;
     const remap = (section: IndexedSection, attribute: string): void => {
@@ -220,9 +250,7 @@ export class StyleImporter {
     // a named cell style Main does not have: fall back to Normal
     if (attributes.xfId !== undefined && Number(attributes.xfId) >= this.cellStyleXfs)
       attrText = setAttribute(attrText, 'xfId', '0');
-    const index = String(this.findOrAdd('cellXfs', `<xf${attrText}${parsed.tail}`));
-    this.imported.set(key, index);
-    return index;
+    return `<xf${attrText}${parsed.tail}`;
   }
 
   /**

@@ -26,6 +26,7 @@ import { REVIEWING_ROLES } from '../workspace/settings/roles';
 import { useToast } from '../../toast';
 import { useRefusedHere } from '../../components/useRefusedHere';
 import { NotKeptNote } from '../../components/NotKeptNote';
+import { BusyButton } from '../../components/BusyButton';
 
 /** Who the demo suggests as reviewer: General Counsel for documents, the VP for workbooks. */
 const SUGGESTED_REVIEWER: Record<FileKind, string> = { docx: 'david', xlsx: 'elena' };
@@ -119,17 +120,18 @@ export function AskReviewModal({
       width={600}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
             Cancel
-          </button>
-          <button
+          </BusyButton>
+          <BusyButton
             type="submit"
             className="btn primary"
-            disabled={!title.trim() || busy || refusedHere.holds}
+            busy={busy}
+            disabled={!title.trim() || refusedHere.holds}
             data-testid="open-cr"
           >
             <GitPullRequest size={15} /> Open {T.changeRequest.toLowerCase()}
-          </button>
+          </BusyButton>
         </>
       }
     >

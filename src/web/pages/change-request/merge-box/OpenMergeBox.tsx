@@ -28,6 +28,7 @@ import {
   RuleCondition,
   mainStatus,
 } from './conditions';
+import { BusyButton } from '../../../components/BusyButton';
 
 /** The server refuses a merge that has conflicts and lists them in the error body. */
 function hasConflicts({ body }: ApiError): boolean {
@@ -209,6 +210,7 @@ export function OpenMergeBox({
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
         what="merge"
+        check={{ link: { words: 'See the file’s versions', href: `/f/${data.file.id}` } }}
         testId="merge-attempt"
       />
       <div className="mb-row" style={{ background: 'var(--surface-2)' }}>
@@ -217,23 +219,19 @@ export function OpenMergeBox({
             <GitMerge size={15} /> Resolve conflicts{otherBlockers ? '' : ' and merge'}
           </Link>
         ) : (
-          <button
+          <BusyButton
             type="button"
             className="btn merge"
-            disabled={
-              otherBlockers ||
-              busy ||
-              refused !== null ||
-              mergeRefused.holds ||
-              attempt.outcome.state === 'checking'
-            }
+            // asking whether the last merge went through is part of the work it started
+            busy={busy || attempt.outcome.state === 'checking'}
+            disabled={otherBlockers || refused !== null || mergeRefused.holds}
             aria-describedby={refused ? 'merge-refused' : undefined}
             onClick={() => void merge()}
             data-testid="merge-button"
           >
             <GitMerge size={15} />{' '}
             {merging.busy ? (merging.stillWorking ? 'Still merging…' : 'Merging…') : T.merge}
-          </button>
+          </BusyButton>
         )}
         <span className="grow small muted" style={{ alignSelf: 'center' }}>
           {refused ? (
@@ -244,14 +242,14 @@ export function OpenMergeBox({
           {otherBlockers ? blockers.join(' ') : ''}
         </span>
         {can(data.access, 'contribute') ? (
-          <button
+          <BusyButton
             type="button"
             className="btn sm ghost"
-            disabled={busy}
+            busy={busy}
             onClick={() => void close()}
           >
             {closing.busy ? 'Closing…' : 'Close request'}
-          </button>
+          </BusyButton>
         ) : null}
       </div>
     </div>

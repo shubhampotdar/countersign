@@ -12,16 +12,18 @@ import { usePeople } from '../../people';
 export function VersionsCard({
   versions,
   base,
+  fileName,
   more,
 }: {
   versions: VersionView[];
   base: VersionView;
+  fileName: string;
   /** the way to older versions, while there are more than those shown */
   more?: ReactNode;
 }): ReactElement {
   const personOf = usePeople();
   return (
-    <div className="card">
+    <div className="card" id="draft-versions">
       <div className="card-h">
         <h3>{T.versions} in this draft</h3>
       </div>
@@ -49,13 +51,12 @@ export function VersionsCard({
               ) : null}
             </div>
             <VersionDownload
-              versionId={v.id}
+              version={v}
+              fileName={fileName}
               className="btn sm ghost"
               title="Download"
-              label={`Download version ${v.number}`}
-            >
-              <Download size={13} />
-            </VersionDownload>
+              icon={<Download size={13} />}
+            />
           </div>
         ))}
         {more}

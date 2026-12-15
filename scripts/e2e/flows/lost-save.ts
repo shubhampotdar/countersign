@@ -2,7 +2,7 @@
  * A reload while the editor says "Still saving": the save's answer was lost, so its outcome is
  * known only to the server, which the page asks again (by the save's idempotency key) once it is
  * back. Both outcomes, staged by holding the browser's requests:
- * - the save never reached the server: the page says nothing was saved and keeps the edits, and
+ * - the save never reached the server: the page says it has not gone through so far and keeps the edits, and
  *   saving again makes one version;
  * - the save was done but its answer was lost: the page finds that out and leaves the editor,
  *   and there is one version, not two.
@@ -99,7 +99,7 @@ export async function lostSave(ui: Ui): Promise<void> {
   const versions = await versionCount(notSent);
   assert(
     kept.includes('never-arrives') && versions === 0,
-    `a save that never reached the server, then a reload: “nothing was saved”, the edits kept (message “${kept}”, versions ${versions})`,
+    `a save that never reached the server, then a reload: “not gone through so far”, the edits kept (message “${kept}”, versions ${versions})`,
   );
   await ui.click('save-edits');
   await ui.page.waitForFunction(() => /^\/d\/\d+$/.test(location.pathname), { timeout: 30000 });

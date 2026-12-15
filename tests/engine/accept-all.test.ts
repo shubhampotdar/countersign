@@ -18,6 +18,7 @@ import { acceptAllBlocks } from './builders/accept-all';
 import { rejectAll } from './builders/revisions';
 import { documentParts } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const REAL = join(__dirname, '../fixtures/real/docx');
 const D = 'w:id="1" w:author="Ann" w:date="2026-01-01T00:00:00Z"';
@@ -122,7 +123,7 @@ describe('the independent accept-all reader and the model', () => {
     expect(await modelText(file)).toEqual(expected);
   });
 
-  it.each(readdirSync(REAL).filter((name) => name.endsWith('.docx')))(
+  it.each(readdirSync(REAL).filter((name) => isKind(name, 'docx')))(
     'agree on the real document %s',
     async (name) => {
       const file = readFileSync(join(REAL, name));

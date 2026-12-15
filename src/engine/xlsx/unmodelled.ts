@@ -45,7 +45,11 @@ import { workbookParts } from './items-read';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { partKindName } from './parts';
 import { must } from '../common/must';
+import { colToLetters } from './a1';
 import { movedRowSettings, rowSettings, withRowSettings } from './row-attributes';
+import { columnSettings, movedColumnAttributes, withColumnAttributes } from './col-attributes';
+import { cellFormatsOf } from './style-formats';
+import { StyleImporter } from './styles';
 import { transformFormula, type SheetTransform } from './formula';
 import { axisMapFromOrigins, isIdentityAxis, keepsPositions, type MergePlan } from './plan';
 import { WorksheetText } from './sheet-xml';
@@ -149,6 +153,27 @@ export const SHEET_MODELLED = new Set([
   'legacyDrawing',
   'tableParts',
 ]);
+
+/** The sheet blocks the block merge leaves alone: the modelled ones, and the columns (merged column by column). */
+const COLS_MERGED = new Set([...SHEET_MODELLED, 'cols']);
+
+/** A style number as the format it is in `whole` (a file's formats); a row's or column's 0 as none. */
+const formatIn =
+  (whole: string[]) =>
+  (index: number): string =>
+    index === 0 ? '' : (whole[index] ?? `#${index}`);
+
+/** A row's settings with its style as the format it is: what the three-way compares. */
+const rowKey = (settings: string, style: (index: number) => string): string =>
+  settings.replace(/(^| )s=(\d+)/, (_, lead: string, s: string) => `${lead}s=${style(Number(s))}`);
+
+/** Columns as letters, the first three and how many more. */
+function columnList(cols: number[]): string {
+  const letters = cols.toSorted((a, b) => a - b).map(colToLetters);
+  return letters.length <= 3
+    ? letters.join(', ')
+    : `${letters.slice(0, 3).join(', ')} and ${letters.length - 3} more`;
+}
 
 /** The workbook part's children, in order. */
 const WORKBOOK_ORDER = [
@@ -838,11 +863,13 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       paths: paths as [string, string, string, string],
       names: [sheet.baseName, sheet.mainName, sheet.branchName],
       order: SHEET_ORDER,
-      modelled: SHEET_MODELLED,
+      // the columns are merged column by column, below
+      modelled: COLS_MERGED,
     });
   }
+  // the styles first: the rows' and columns' styles are brought into what they become
   if ([base, main, draft, result].every((pkg) => pkg.has(STYLES_PART)))
-    pairs.push({
+    pairs.unshift({
       what: 'of the styles',
       paths: [STYLES_PART, STYLES_PART, STYLES_PART, STYLES_PART],
       order: STYLES_ORDER,
@@ -855,10 +882,31 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     modelled: WORKBOOK_MODELLED,
   });
   const blockVerdicts: Array<{ path: string; key: string; verdict: Verdict }> = [];
-  const stylesText = (pkg: Package): string => canonicalXml(textOf(pkg, STYLES_PART) ?? '');
-  const sameStyles =
-    stylesText(main) === stylesText(draft) && stylesText(result) === stylesText(main);
   const rowVerdicts: Array<{ path: string; what: string; wanted: Map<number, string> }> = [];
+  // a row's or column's style as the format it is in its own file (cell-format.ts: the default's is none)
+  const formats = {
+    base: cellFormatsOf(base),
+    main: cellFormatsOf(main),
+    draft: cellFormatsOf(draft),
+  };
+  const styleIn = {
+    base: formatIn(formats.base),
+    main: formatIn(formats.main),
+    draft: formatIn(formats.draft),
+  };
+  // the draft's styles brought into the merged file's, made once its styles part is final
+  let importer: StyleImporter | null | undefined;
+  const draftStyle = async (index: string): Promise<string | undefined> => {
+    if (importer === undefined) {
+      const target = (await zip.file(STYLES_PART)?.async('string'))?.replace(/^\uFEFF/, '');
+      const source = textOf(draft, STYLES_PART);
+      importer =
+        target !== undefined && source !== undefined
+          ? new StyleImporter(target, source, limits.depth)
+          : null;
+    }
+    return index === '0' ? '0' : importer?.importXf(index);
+  };
   for (const pair of pairs) {
     const [basePath, mainPath, draftPath, resultPath] = pair.paths;
     // each side's part as it reads in the merged file's positions
@@ -986,11 +1034,20 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       sameAll(b.every, m.every, b.links, m.links) &&
       !!resultEvery &&
       sameAll(m.every, resultEvery, m.links, resultLinks);
+    // every style list the draft changed keeps its numbering: each can be the draft's alone
     const stylesAlone =
       stylesAsBase &&
-      [...everyKey].filter(
-        (k) => canonicalBlock(b.every.get(k), b.links) !== canonicalBlock(d.every.get(k), d.links),
-      ).length === 1;
+      [...everyKey]
+        .filter(
+          (k) =>
+            canonicalBlock(b.every.get(k), b.links) !== canonicalBlock(d.every.get(k), d.links),
+        )
+        .every(
+          (k) =>
+            !STYLE_ITEM[k] ||
+            styleItems(b.every.get(k)?.text, k).length ===
+              styleItems(d.every.get(k)?.text, k).length,
+        );
     for (const key of everyKey) {
       // a conflict's decision is the model's: not filled in from the draft's file
       if (!resultEvery || input.plan.conflicted) continue;
@@ -1024,7 +1081,19 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         // differential format is named by its number from conditional formats and table styles,
         // which the model does not carry: one removed or put in between gives every later one
         // another number, so the draft's change cannot be carried
-        if (renumbered && key !== 'dxfs') continue;
+        // a cell's, row's or column's font, fill, border and number format are carried by value
+        // (the writers and the rows and columns below bring in what they use): what the draft's
+        // list holds that the merged file's does not, no cell carried (a font no cell uses, say)
+        if (renumbered && key !== 'dxfs') {
+          const kept = new Set(styleItems(resultEvery.get(key)?.text, key).map(canonicalXml));
+          const before = new Set(was.map(canonicalXml));
+          const lost = now.map(canonicalXml).filter((item) => !before.has(item) && !kept.has(item));
+          if (lost.length)
+            unmerged.push(
+              `The draft’s change to ${lost.length === 1 ? 'one of' : `${lost.length} of`} the ${blockName(key)} ${pair.what} is not in the merged file (no cell uses ${lost.length === 1 ? 'it' : 'them'}, and the lists are numbered differently in the versions): Main’s is kept.`,
+            );
+          continue;
+        }
         if (renumbered) {
           unmerged.push(
             `The draft’s change to the ${blockName(key)} ${pair.what} is not in the merged file (it added or removed some in between, so the others’ numbers differ): Main’s is kept.`,
@@ -1069,29 +1138,93 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       for (const r of new Set([...rb.keys(), ...rm.keys(), ...rd.keys()])) {
         const [sb, sm, sd] = [rb.get(r) ?? '', rm.get(r) ?? '', rd.get(r) ?? ''];
         const what = `the height, hiding, grouping or style of row ${r} ${sheetWhat}`;
-        if (sd === sb || sd === sm) {
+        // compared with each style as the format it is: files number their styles differently
+        const [kb, km, kd] = [
+          rowKey(sb, styleIn.base),
+          rowKey(sm, styleIn.main),
+          rowKey(sd, styleIn.draft),
+        ];
+        if (kd === kb || kd === km) {
           if (sm || rowSettings(resultXml).has(r)) wanted.set(r, sm);
           continue;
         }
-        if (sm !== sb) {
+        if (km !== kb) {
           unmerged.push(`The draft’s change to ${what}, which Main also changed: Main’s is kept.`);
           if (sm) wanted.set(r, sm);
           continue;
         }
-        // a style is an index into the styles part: the draft's means the same only if the parts are alike
-        const restyled = styleOf(sd) !== styleOf(sb) && !sameStyles;
-        const placed = rebuilt || restyled ? null : withRowSettings(resultXml, r, sd);
-        if (placed === null) {
+        // the draft's style as the merged file numbers it
+        const style = styleOf(sd);
+        const brought = style && !rebuilt ? await draftStyle(style) : style;
+        const own = brought === undefined ? undefined : sd.replace(/(^| )s=\d+/, `$1s=${brought}`);
+        const placed = rebuilt || own === undefined ? null : withRowSettings(resultXml, r, own);
+        if (placed === null || own === undefined) {
           unmerged.push(
-            `The draft’s change to ${what} is not in the merged file (${rebuilt ? 'the file was rebuilt' : restyled ? 'the two files number their styles differently' : 'it could not be placed'}): Main’s is kept.`,
+            `The draft’s change to ${what} is not in the merged file (${rebuilt ? 'the file was rebuilt' : brought === undefined ? 'its style could not be brought in' : 'it could not be placed'}): Main’s is kept.`,
           );
           continue;
         }
         resultXml = placed;
         carried.push(what);
-        wanted.set(r, sd);
+        wanted.set(r, own);
       }
       if (!rebuilt) rowVerdicts.push({ path: resultPath, what: sheetWhat, wanted });
+      // each column's settings, three ways, each style as the format it is
+      const colsOf = (sideMoves: Moves, name: string, pkg: Package, path: string) =>
+        movedColumnAttributes(
+          textOf(pkg, path) ?? '',
+          sideMoves.transforms.get(name.toLowerCase())?.cols,
+        );
+      const [colsB, colsM, colsD] = [
+        colsOf(moves.base, pair.names[0], base, basePath),
+        colsOf(moves.main, pair.names[1], main, mainPath),
+        colsOf(moves.branch, pair.names[2], draft, draftPath),
+      ];
+      const columns = movedColumnAttributes(resultXml, undefined);
+      const columnsBoth: number[] = [];
+      const columnsLost: number[] = [];
+      const columnsCarried: number[] = [];
+      for (const c of new Set([...colsB.keys(), ...colsM.keys(), ...colsD.keys()])) {
+        const [kb, km, kd] = [
+          columnSettings(colsB.get(c), styleIn.base),
+          columnSettings(colsM.get(c), styleIn.main),
+          columnSettings(colsD.get(c), styleIn.draft),
+        ];
+        if (kd === kb || kd === km) continue;
+        if (km !== kb) {
+          columnsBoth.push(c);
+          continue;
+        }
+        const own = { ...colsD.get(c) };
+        const brought =
+          own.style === undefined || rebuilt ? own.style : await draftStyle(own.style);
+        if (rebuilt || (own.style !== undefined && brought === undefined)) {
+          columnsLost.push(c);
+          continue;
+        }
+        if (brought !== undefined) own.style = brought;
+        if (Object.keys(own).length) columns.set(c, own);
+        else columns.delete(c);
+        columnsCarried.push(c);
+      }
+      const columnsWhat = (list: number[]): string =>
+        `the style, width, hiding or grouping of column${list.length > 1 ? 's' : ''} ${columnList(list)} ${sheetWhat}`;
+      if (columnsCarried.length) {
+        const placed = withColumnAttributes(resultXml, columns);
+        if (placed === null) columnsLost.push(...columnsCarried);
+        else {
+          resultXml = placed;
+          carried.push(columnsWhat(columnsCarried));
+        }
+      }
+      if (columnsBoth.length)
+        unmerged.push(
+          `The draft’s change to ${columnsWhat(columnsBoth)}, which Main also changed: Main’s is kept.`,
+        );
+      if (columnsLost.length)
+        unmerged.push(
+          `The draft’s change to ${columnsWhat(columnsLost)} is not in the merged file (${rebuilt ? 'the file was rebuilt' : 'its style could not be brought in'}): Main’s is kept.`,
+        );
     }
     if (addedLinks.length) {
       const rels =
@@ -1122,6 +1255,12 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     }
   }
 
+  // the draft's styles the rows and columns brought in
+  if (importer?.changed) {
+    zip.file(STYLES_PART, importer.xml());
+    touchedParts.push(STYLES_PART);
+    changed = true;
+  }
   const buffer = changed ? await result.write(zip) : input.written;
 
   // the written file against what the rule expects: a difference nobody decided is named

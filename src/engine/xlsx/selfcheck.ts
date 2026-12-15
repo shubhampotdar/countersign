@@ -15,10 +15,12 @@ import { faultResidue } from '../common/written-faults';
 import { must } from '../common/must';
 import type { MergeConflict, SelfCheckResult } from '../types';
 import { lettersToCol, toA1 } from './a1';
-import { formatSignature, type CellChange } from './classify';
+import type { CellChange } from './classify';
+import { formatsDiffer } from './cell-format';
 import {
   buildDiffContext,
   diffWorkbooks,
+  placesListed,
   type DiffContext,
   type SheetDiff,
   type WorkbookDiff,
@@ -28,6 +30,7 @@ import { spilledCells } from './align';
 import { rowLabel } from './labels';
 import {
   cellKey,
+  getCell,
   isEmptyCell,
   linesOf,
   type CellModel,
@@ -364,6 +367,8 @@ class SideCheck {
     private readonly residue: string[],
     private readonly notes: string[],
     diffs: CheckDiffs,
+    /** what the side changed beyond values and structure that the merged file lacks: named, not blocking */
+    private readonly notCarried: string[] = [],
   ) {
     const { base, side, other, merged } = input;
     this.baseToSide = diffs.diff(base, side);
@@ -464,12 +469,21 @@ class SideCheck {
       this.formatExpected.add(key);
       if (otherFormatted.has(`${change.oldR}|${change.oldC}`) || this.decisions.cells.has(key))
         continue;
-      const sideCell = sideSheet.cells[cellKey(change.newR, change.newC)];
-      const mergedCell = mergedSheet.cells[cellKey(mergedRow, mergedCol)];
-      if (formatSignature(sideCell) !== formatSignature(mergedCell)) {
+      if (
+        formatsDiffer(
+          { sheet: sideSheet, r: change.newR, c: change.newC },
+          { sheet: mergedSheet, r: mergedRow, c: mergedCol },
+        )
+      ) {
+        // a format is named where it was not carried, never blocking (round 11): the number
+        // format apart, as it is meaning (5% against 0.05)
         const label = change.label ? ` (${change.label})` : '';
-        this.residue.push(
-          `${this.input.sideName}’s formatting of ${sideSheet.name}!${toA1(change.newR, change.newC)}${label} did not arrive in the merged file.`,
+        const sideCell = getCell(sideSheet, change.newR, change.newC);
+        const mergedCell = getCell(mergedSheet, mergedRow, mergedCol);
+        const what =
+          (sideCell?.numFmt ?? '') === (mergedCell?.numFmt ?? '') ? 'format' : 'number format';
+        this.notCarried.push(
+          `${this.input.sideName}’s ${what} for ${sideSheet.name}!${toA1(change.newR, change.newC)}${label} was not carried.`,
         );
         continue;
       }
@@ -892,6 +906,7 @@ export function selfCheckXlsx(
 ): SelfCheckResult {
   const residue: string[] = [];
   const notes: string[] = [];
+  const notCarried: string[] = [];
   const decisions = decisionsOf(conflicts);
   const seeded: Array<[WorkbookModel, WorkbookModel, WorkbookDiff]> = [];
   if (known.baseToMain) seeded.push([base, main, known.baseToMain]);
@@ -930,6 +945,7 @@ export function selfCheckXlsx(
     residue,
     notes,
     diffs,
+    notCarried,
   ).run();
   const fromMain = new SideCheck(
     {
@@ -946,6 +962,7 @@ export function selfCheckXlsx(
     residue,
     notes,
     diffs,
+    notCarried,
   ).run();
   // names, notes, rules and hidden sheets, each held to the three-way rule
   const layoutOf = (from: WorkbookModel) => {
@@ -962,6 +979,8 @@ export function selfCheckXlsx(
   residue.push(...items.residue);
   notes.push(...items.notes);
   residue.push(...faultResidue(merged.faults ?? [], 'Excel'));
+  // what the packages hold beyond the models, three ways: named where a side's is not in the merged file
+  notCarried.push(...packagePlaces(diffs, { base, main, draft, merged }));
   const wayThrough = merged.faults?.length ? merged.wayThrough : undefined;
   return {
     ...(wayThrough ? { wayThrough } : {}),
@@ -973,5 +992,80 @@ export function selfCheckXlsx(
     },
     residue: [...new Set(residue)],
     notes: notes.length ? [...new Set(notes)] : undefined,
+    ...(notCarried.length ? { notCarried: [...new Set(notCarried)] } : {}),
   };
+}
+
+/** Whether a difference is said at `place` for `one` of its columns, rows or cells (or for all of it). */
+const has = (map: Map<string, Set<string>>, place: string, one: string): boolean => {
+  const at = map.get(place);
+  return !!at && (at.has(one) || at.has(''));
+};
+
+/** A place with the columns, rows or cells meant there. */
+const placeWith = (place: string, ones: string[]): string =>
+  ones.length && ones[0] ? `${place} (${ones.join(', ')})` : place;
+
+/** A place as the comparison names it, less the cells it lists there (they differ from pair to pair). */
+const placeOf = (phrase: string): string => phrase.replace(/” \([^()]*\)$/, '”');
+
+/**
+ * The three-way rule over what the packages hold beyond the models (the
+ * comparison's `alsoDifferent`, round 11): where the merged file is not a
+ * side's, it must be the other side's because that side changed it; and it
+ * is one side's or the other's, never a third. A place breaking it is named
+ * in the comparison's words, unless the writer named it already (the
+ * merged file's `unmerged`). These are formatting and parts beyond the
+ * cells: named, never blocking; values and structure the side checks hold.
+ */
+function packagePlaces(
+  diffs: CheckDiffs,
+  sides: { base: WorkbookModel; main: WorkbookModel; draft: WorkbookModel; merged: WorkbookModel },
+): string[] {
+  const { base, main, draft, merged } = sides;
+  // each difference as its place and, where the phrase lists them, one column, row or cell there
+  const said = (from: WorkbookModel, to: WorkbookModel): Map<string, Set<string>> => {
+    const diff = diffs.diff(from, to);
+    const out = new Map<string, Set<string>>();
+    for (const phrase of diff.alsoDifferent ?? []) {
+      const place = placeOf(phrase);
+      const at = out.get(place) ?? new Set<string>();
+      for (const one of placesListed(diff, phrase) ?? ['']) at.add(one);
+      out.set(place, at);
+    }
+    return out;
+  };
+  const changed = { main: said(base, main), draft: said(base, draft) };
+  const left = { main: said(main, merged), draft: said(draft, merged) };
+  const named = (merged.unmerged ?? []).join('\n').toLowerCase();
+  const unnamed = (place: string): boolean => !named.includes(place.toLowerCase());
+  const out: string[] = [];
+  for (const [side, other, name, otherName] of [
+    ['draft', 'main', 'The draft’s', 'Main’s'],
+    ['main', 'draft', 'Main’s', 'the draft’s'],
+  ] as const)
+    for (const [place, ones] of left[side]) {
+      if (!unnamed(place)) continue;
+      const lost = [...ones].filter(
+        (one) => !has(left[other], place, one) && !has(changed[other], place, one),
+      );
+      // a change the side made, or what the side kept as it was that the writer did not keep
+      const made = lost.filter((one) => has(changed[side], place, one));
+      const kept = lost.filter((one) => !has(changed[side], place, one));
+      if (made.length)
+        out.push(
+          `${name} change to ${placeWith(place, made)} was not carried: the merged file has ${otherName}.`,
+        );
+      if (kept.length)
+        out.push(
+          `The merged file does not have ${name.replace(/’s$/, '')}’s ${placeWith(place, kept)}, which neither side changed.`,
+        );
+    }
+  for (const [place, ones] of left.main) {
+    if (!unnamed(place)) continue;
+    const third = [...ones].filter((one) => has(left.draft, place, one));
+    if (third.length)
+      out.push(`The merged file’s ${placeWith(place, third)} is neither Main’s nor the draft’s.`);
+  }
+  return out;
 }

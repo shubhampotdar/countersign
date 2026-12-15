@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { ArrowLeftRight, Lock, RotateCcw, Wand2 } from 'lucide-react';
-import type { FileKind } from '../../../engine/browser';
+import { kindFromName, type FileKind } from '../../../engine/browser';
 import { downloadDemoFile } from '../../../shared/api/demo';
 import { compareFiles, type CompareResult } from '../../../shared/api/workspaces';
 import { call } from '../../api/call';
@@ -19,14 +19,13 @@ const SAMPLE_FILES: Record<FileKind, [string, string]> = {
   xlsx: ['Harbor Way Model - as sent.xlsx', 'Harbor Way Model - edited.xlsx'],
   docx: ['Office Lease - as sent to tenant.docx', 'Office Lease - tenant comments.docx'],
 };
-const OFFICE_FILE = /\.(xlsx|docx)$/i;
 
 /**
  * Two files dropped at once, oldest first by modification time (the usual
  * order of "as sent" and "edited"); null unless there are at least two.
  */
 function pairOf(files: FileList): [File, File] | null {
-  const office = [...files].filter((f) => OFFICE_FILE.test(f.name));
+  const office = [...files].filter((f) => kindFromName(f.name) !== null);
   if (office.length < 2) return null;
   const [first, second] = office;
   return first.lastModified <= second.lastModified ? [first, second] : [second, first];

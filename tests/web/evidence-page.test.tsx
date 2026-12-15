@@ -110,6 +110,49 @@ describe('the evidence page', () => {
     expect(screen.getByTestId('evidence-not-recalculated').textContent).toContain("'Rent Roll'!C4");
   });
 
+  it('names rows, columns and sheets in the pages’ words, “added at the end” included', async () => {
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        paragraphs: undefined,
+        cells: [],
+        structural: [
+          { kind: 'col-inserted', sheet: 'Model', index: 4 },
+          { kind: 'row-inserted', sheet: 'Model', index: 38, atEnd: true, label: 'Total' },
+          { kind: 'sheet-renamed', sheet: 'Inputs', from: 'Assumptions' },
+        ],
+      },
+    });
+    const list = await screen.findByTestId('evidence-structural');
+    const lines = [...list.querySelectorAll('li')].map((li) => li.textContent);
+    expect(lines).toEqual([
+      'Column inserted on “Model” at column D',
+      'Row added at the end on “Model” at row 38: Total',
+      'Sheet renamed: “Assumptions” is now “Inputs”',
+    ]);
+    expect(list.textContent).not.toMatch(/col inserted|row inserted on|-/);
+  });
+
+  it('draws no empty table under a count, and says when the count lists nothing here', async () => {
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        changes: 3,
+        paragraphs: [],
+        cells: [],
+        structural: [],
+        items: [],
+      },
+    });
+    const listed = await screen.findByTestId('evidence-none-listed');
+    expect(listed.textContent).toContain('3 changes');
+    expect(document.querySelectorAll('.ev-table tbody').length).toBe(
+      [...document.querySelectorAll('.ev-table tbody')].filter((b) => b.children.length > 0).length,
+    );
+  });
+
   it('lists what is also different, and a table among the items', async () => {
     openEvidence(DEMO_INSTANCE, {
       ...evidence,

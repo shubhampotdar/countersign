@@ -138,7 +138,7 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
   const onStillWorking = useCallback(() => {
     if (mounted.current) setStillWorking(true);
   }, []);
-  /** the control that started the action: disabled while busy, which drops focus in a browser */
+  /** the control that started the action: back on it if the page took the focus meanwhile */
   const startedFrom = useRef<Element | null>(null);
   useEffect(() => {
     if (busy) return;

@@ -14,6 +14,8 @@ import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
 import { AttemptNotice } from '../../components/AttemptNotice';
 import { KEPT } from '../../kept';
 import { useToast } from '../../toast';
+import { acceptFor, FILE_KINDS } from '../../../engine/browser';
+import { BusyButton } from '../../components/BusyButton';
 
 export function AddFileModal({
   workspaceId,
@@ -96,20 +98,21 @@ export function AddFileModal({
       failure={failure}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
             Cancel
-          </button>
-          <button
+          </BusyButton>
+          <BusyButton
             type="button"
             className="btn primary"
-            disabled={!file || busy}
+            busy={busy}
+            disabled={!file}
             data-testid="add-file-submit"
             onClick={() => {
               if (file) void submit(file);
             }}
           >
             {busy && stillWorking ? 'Still adding…' : 'Add file'}
-          </button>
+          </BusyButton>
         </>
       }
     >
@@ -117,17 +120,23 @@ export function AddFileModal({
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
         what="new file"
+        // the workspace's files are on the page behind this dialog
+        check={{ look: 'the workspace’s files' }}
+        // after a reload the attempt is still asked about, but the chosen file is gone
+        kept={file ? 'The file you chose is still here.' : undefined}
         testId="add-file-attempt"
       />
       <FileDrop
-        accept=".xlsx,.docx"
+        accept={acceptFor()}
         acceptsDrop={false}
         inputTestId="add-file-input"
         onFiles={(files) => setFile(files[0] ?? null)}
       >
         <Upload size={20} />
         <div className="mt-sm">
-          {file ? file.name : 'Choose an Excel workbook (.xlsx) or Word document (.docx)'}
+          {file
+            ? file.name
+            : `Choose an Excel ${FILE_KINDS.xlsx.noun} or Word ${FILE_KINDS.docx.noun}`}
         </div>
       </FileDrop>
       <div className="small muted">

@@ -19,9 +19,10 @@ import { excelDigits } from '../../src/engine/xlsx/excel-rounding';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { recalcModel } from '../../src/engine/xlsx/recalc';
 import type { CellValue } from '../../src/engine/xlsx/types';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
-const FILES = readdirSync(DIR).filter((name) => name.endsWith('.xlsx'));
+const FILES = readdirSync(DIR).filter((name) => isKind(name, 'xlsx'));
 
 /**
  * Inputs on which the engine still computes otherwise than Excel, and does

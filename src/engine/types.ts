@@ -127,13 +127,20 @@ export interface SelfCheckResult {
   /**
    * When the merged file would be one Excel repairs because a change the
    * engine cannot yet merge made it rebuild the file (columns inserted or
-   * deleted, a sheet renamed, added, removed or moved): what the person can
+   * deleted, a sheet added, removed or moved): what the person can
    * do instead, as `cannotMergeYet` words it. Set only with a failed check;
    * the problems themselves stay in `residue`.
    */
   wayThrough?: string;
   /** formatting that differs although neither side changed it (reported, not blocking) */
   notes?: string[];
+  /**
+   * What a side changed that the merged file does not have, found by
+   * comparing the merged file with both sides and the starting point
+   * (round 11): formatting and parts beyond the cells, each named by
+   * place. Not blocking: shown with the write's `lost`, which it adds to.
+   */
+  notCarried?: string[];
 }
 
 export interface EngineMergeResult<M> {

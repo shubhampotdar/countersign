@@ -104,9 +104,13 @@ export function DraftPage(): ReactElement {
             </div>
           </div>
           <div className="actions">
-            <VersionDownload versionId={data.head.id} testId="download-latest">
-              <Download size={15} /> Download latest
-            </VersionDownload>
+            <VersionDownload
+              version={data.head}
+              fileName={file.name}
+              testId="download-latest"
+              icon={<Download size={15} />}
+              words="Download latest"
+            />
             {changeable ? (
               <Link className="btn" to={`/d/${draft.id}/edit`} data-testid="edit-in-browser">
                 <PencilLine size={15} /> Edit in browser
@@ -174,6 +178,7 @@ export function DraftPage(): ReactElement {
                 draftId={draft.id}
                 headVersionId={data.head.id}
                 kind={file.kind}
+                fileName={file.name}
                 onDone={reload}
                 onDraftClosed={setUploadRefused}
               />
@@ -183,6 +188,7 @@ export function DraftPage(): ReactElement {
             <VersionsCard
               versions={versions.items ?? data.versions}
               base={data.base}
+              fileName={file.name}
               more={
                 <MoreButton
                   more={versions.more}

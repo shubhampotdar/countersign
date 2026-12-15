@@ -385,7 +385,66 @@ interface BookFacts {
   misstored: Set<string>;
 }
 
-/** Sheet-level checks that read the whole part: order, merges, links, rule formats. */
+/** The last column a sheet has (XFD). */
+const MAX_COLUMN = 16384;
+
+/** The number formats Excel has without a definition in the file (0 to 163 are its own). */
+const FIRST_CUSTOM_FORMAT = 164;
+
+/**
+ * The styles part's formats each pointing at what the part has: a font, fill
+ * and border by number, a named style (cell formats only), and a number
+ * format Excel has or the part defines. Excel repairs a file where one points
+ * at nothing.
+ */
+function styleProblems(xml: string): string[] {
+  if (!xml) return [];
+  const counts = {
+    fontId: listed(xml, 'fonts', 'font'),
+    fillId: listed(xml, 'fills', 'fill'),
+    borderId: listed(xml, 'borders', 'border'),
+    xfId: listed(xml, 'cellStyleXfs', 'xf'),
+  };
+  // defined by <numFmts> alone: a rule's differential format (<dxf>) has a <numFmt> of its own
+  const numFmts = /<(?:\w+:)?numFmts\b[^>]*>([\s\S]*?)<\/(?:\w+:)?numFmts>/.exec(xml)?.[1] ?? '';
+  const defined = new Set(
+    (numFmts.match(/<(?:\w+:)?numFmt\b[^>]*>/g) ?? []).map((tag) => attributesOf(tag).numFmtId),
+  );
+  const problems: string[] = [];
+  for (const [list, named] of [
+    ['cellStyleXfs', false],
+    ['cellXfs', true],
+  ] as const) {
+    const body =
+      new RegExp(`<(?:\\w+:)?${list}\\b[^>]*?(?:/>|>([\\s\\S]*?)</(?:\\w+:)?${list}>)`).exec(
+        xml,
+      )?.[1] ?? '';
+    (body.match(/<(?:\w+:)?xf\b[^>]*>/g) ?? []).forEach((tag, index) => {
+      const a = attributesOf(tag);
+      const keys: Array<keyof typeof counts> = [
+        'fontId',
+        'fillId',
+        'borderId',
+        ...(named ? (['xfId'] as const) : []),
+      ];
+      for (const key of keys) {
+        const value = a[key];
+        if (value !== undefined && !(Number(value) >= 0 && Number(value) < counts[key]))
+          problems.push(
+            `the format ${index} of ${list} has ${key}="${value}", which the styles do not have (${counts[key]})`,
+          );
+      }
+      const format = a.numFmtId;
+      if (format !== undefined && Number(format) >= FIRST_CUSTOM_FORMAT && !defined.has(format))
+        problems.push(
+          `the format ${index} of ${list} has the number format ${format}, which the styles do not define`,
+        );
+    });
+  }
+  return problems;
+}
+
+/** Sheet-level checks that read the whole part: order, merges, columns, links, rule formats. */
 function sheetShapeProblems(xml: string, sheet: string, facts: BookFacts): string[] {
   const problems: string[] = [];
   const late = outOfOrder(topLevel(xml));
@@ -398,6 +457,26 @@ function sheetShapeProblems(xml: string, sheet: string, facts: BookFacts): strin
     const other = merges.find((merge) => overlap(merge, ref));
     if (other) problems.push(`the merge ${attributesOf(tag).ref} overlaps another`);
     merges.push(ref);
+  }
+  // column definitions: each a run of columns on the sheet, no two over the same column
+  const runs: Array<[number, number]> = [];
+  const cols = /<cols\b[^>]*>([\s\S]*?)<\/cols>/.exec(xml)?.[1] ?? '';
+  for (const tag of cols.match(/<col\b[^>]*>/g) ?? []) {
+    const { min, max } = attributesOf(tag);
+    const [from, to] = [Number(min), Number(max)];
+    if (
+      !Number.isInteger(from) ||
+      !Number.isInteger(to) ||
+      from < 1 ||
+      to < from ||
+      to > MAX_COLUMN
+    ) {
+      problems.push(`the column definition ${min}:${max} is not a run of columns`);
+      continue;
+    }
+    if (runs.some(([a, b]) => from <= b && a <= to))
+      problems.push(`the column definitions overlap at columns ${from} to ${to}`);
+    runs.push([from, to]);
   }
   for (const tag of xml.match(/<(?:\w+:)?hyperlink\b[^>]*>/g) ?? []) {
     const ref = attributesOf(tag).ref ?? '';
@@ -755,6 +834,7 @@ export function validatePackage(
     tables: new Map(),
     misstored: new Set(),
   };
+  for (const message of styleProblems(stylesXml)) packageProblem('Styles', message);
   // the sheet list: names and ids once each, each pointing at a sheet part of the right type
   const sheetTags = (book.match(/<(?:\w+:)?sheet\b[^>]*>/g) ?? []).map((tag) => attributesOf(tag));
   const names = new Set<string>();

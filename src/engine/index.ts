@@ -125,13 +125,8 @@ export function engineFor<K extends FileKind>(kind: K): FileEngine<K> {
   return engines[kind];
 }
 
-/** The kind of file a name refers to, from its extension; null when it is neither. */
-export function kindFromName(name: string): FileKind | null {
-  const ext = name.toLowerCase().split('.').pop();
-  if (ext === 'xlsx' || ext === 'xlsm') return 'xlsx';
-  if (ext === 'docx') return 'docx';
-  return null;
-}
+/** The kind of file a name refers to, from its extension (the one table, common/file-kinds.ts); null when it is neither. */
+export { kindFromName, FILE_KINDS, isKind, mimeOf, acceptFor } from './common/file-kinds';
 
 /**
  * How alike two versions of a file are, from 0 to 1: the share of cells with

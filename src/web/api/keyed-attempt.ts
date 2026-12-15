@@ -18,7 +18,7 @@ export type AttemptOutcome =
   | { state: 'none' }
   /** an attempt kept from before (a reload), or Check again: the server is being asked */
   | { state: 'checking' }
-  /** the server says nothing was written: what was entered is still there, to send again */
+  /** the server has nothing under the key so far: sending again (with it) is safe */
   | { state: 'not-made' }
   /** the server could not say: it may or may not have gone through */
   | { state: 'unknown'; words: string }
@@ -28,6 +28,14 @@ export type AttemptOutcome =
 interface Kept<T> {
   key: string;
   about: T;
+  /** when it was last sent (ms): past the server's keeping time, "none" cannot tell */
+  sentAt: number;
+  /**
+   * the server had nothing under the key so far: nothing to ask about or say on opening, but
+   * sending the same write again (after a reload too) uses this key, since the first send may
+   * still be on its way and the server makes a key once
+   */
+  notMade?: true;
 }
 
 export interface KeyedAttempt<T> {
@@ -58,7 +66,10 @@ function readAttempt<T>(where: string, read: (about: unknown) => T | null): Kept
     if (typeof kept !== 'object' || kept === null || !('key' in kept)) return null;
     if (typeof kept.key !== 'string') return null;
     const about = read('about' in kept ? kept.about : null);
-    return about === null ? null : { key: kept.key, about };
+    // kept before the time was: as if sent long ago, so "none" is not taken as "not made"
+    const sentAt = 'sentAt' in kept && typeof kept.sentAt === 'number' ? kept.sentAt : 0;
+    const notMade = 'notMade' in kept && kept.notMade === true ? { notMade: true as const } : {};
+    return about === null ? null : { key: kept.key, about, sentAt, ...notMade };
   } catch {
     // unreadable: as if there were none
     return null;
@@ -75,7 +86,14 @@ export function useKeyedAttempt<T>(
   read: (about: unknown) => T | null,
   done: (about: T, answer: unknown) => void,
 ): KeyedAttempt<T> {
-  const [pending, setPending] = useState<Kept<T> | null>(() => readAttempt(where, read));
+  const [opened] = useState(() => readAttempt(where, read));
+  // not made so far: kept only to send again under the same key, not pending
+  const [pending, setPending] = useState<Kept<T> | null>(opened?.notMade ? null : opened);
+  const [notMade, setNotMade] = useState<Kept<T> | null>(opened?.notMade ? opened : null);
+  const current = useRef(pending);
+  useEffect(() => {
+    current.current = pending;
+  });
   const [outcome, setOutcome] = useState<AttemptOutcome>(() =>
     pending ? { state: 'checking' } : { state: 'none' },
   );
@@ -91,9 +109,17 @@ export function useKeyedAttempt<T>(
     [where],
   );
   const settle = useCallback(
-    (to: AttemptOutcome) => {
-      if (to.state !== 'unknown') {
+    (to: AttemptOutcome, attempt: Kept<T> | null = current.current) => {
+      if (to.state === 'not-made' && attempt) {
+        // perhaps still on its way: kept (across a reload too) so the same write sent again goes
+        // under the same key, which the server makes once however many times it arrives
+        const held = { ...attempt, notMade: true as const };
+        keep(held);
+        setNotMade(held);
+        setPending(null);
+      } else if (to.state !== 'unknown') {
         keep(null);
+        setNotMade(null);
         setPending(null);
       }
       setOutcome(to);
@@ -103,7 +129,11 @@ export function useKeyedAttempt<T>(
 
   const ask = useCallback(
     (attempt: Kept<T>, signal: AbortSignal) => {
-      untilKnown<unknown>(attempt.key, { signal, budgetMs: WRITE_TIME_LIMIT_MS })
+      untilKnown<unknown>(attempt.key, {
+        signal,
+        budgetMs: WRITE_TIME_LIMIT_MS,
+        sentAt: attempt.sentAt,
+      })
         .then((answer) => {
           settle({ state: 'none' });
           onDone.current(attempt.about, answer);
@@ -111,7 +141,7 @@ export function useKeyedAttempt<T>(
         .catch((e: unknown) => {
           if (signal.aborted) return;
           const error = e as ApiError;
-          if (error.reason === 'not-made') settle({ state: 'not-made' });
+          if (error.reason === 'not-made') settle({ state: 'not-made' }, attempt);
           else if (error.reason === 'out-of-reach')
             settle({ state: 'out-of-reach', words: error.message });
           // refused under its key (what it was for closed meanwhile): its answer came, said by the page
@@ -128,7 +158,7 @@ export function useKeyedAttempt<T>(
   const [checks, setChecks] = useState(0);
   useEffect(() => {
     const attempt = checks === 0 ? askedOnOpen : readAttempt(where, reader.current);
-    if (!attempt) return;
+    if (!attempt || attempt.notMade) return;
     const controller = new AbortController();
     ask(attempt, controller.signal);
     return () => controller.abort();
@@ -138,9 +168,14 @@ export function useKeyedAttempt<T>(
     outcome,
     pending: pending?.about ?? null,
     begin: (about, same) => {
-      const attempt =
-        pending && same(pending.about) ? pending : { key: crypto.randomUUID(), about };
+      // the same key sent again: the server keeps it from this send on, if it had let it go
+      const before = pending ?? notMade;
+      const attempt: Kept<T> =
+        before && same(before.about)
+          ? { key: before.key, about: before.about, sentAt: Date.now() }
+          : { key: crypto.randomUUID(), about, sentAt: Date.now() };
       keep(attempt);
+      setNotMade(null);
       setPending(attempt);
       setOutcome({ state: 'none' });
       return attempt.key;

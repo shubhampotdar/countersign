@@ -9,6 +9,7 @@ import { download } from '../api/call';
 import { toApiError } from '../api/client';
 import { saveFile } from '../save-file';
 import { useToast } from '../toast';
+import { BusyButton } from './BusyButton';
 
 /** Failures something else already says: a session that ended, another person signed in here. */
 const SAID_ELSEWHERE = new Set(['cancelled', 'signed-out', 'another-person']);
@@ -27,8 +28,11 @@ export function DownloadButton({
   className?: string;
   testId?: string;
   title?: string;
-  /** the accessible name, when the content alone does not say what is downloaded */
-  label?: string;
+  /**
+   * the accessible name: the words on the button, then what is downloaded (a list of buttons all
+   * read as "Download" says nothing)
+   */
+  label: string;
 }): ReactElement {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -43,30 +47,53 @@ export function DownloadButton({
       .finally(() => setBusy(false));
   };
   return (
-    <button
-      type="button"
+    <BusyButton
       className={className}
       onClick={start}
-      disabled={busy}
-      aria-busy={busy}
+      busy={busy}
+      busyLabel="Downloading…"
       data-testid={testId}
       title={title}
-      aria-label={label}
+      aria-label={busy ? `${label} (downloading)` : label}
     >
       {children}
-    </button>
+    </BusyButton>
   );
 }
 
-/** A version's file. */
+/**
+ * A version's file. Its name says the words on the button, then the file and version
+ * ("Download latest: Model.xlsx, version 4").
+ */
 export function VersionDownload({
-  versionId,
-  ...rest
-}: { versionId: number } & Omit<Parameters<typeof DownloadButton>[0], 'get'>): ReactElement {
+  version,
+  fileName,
+  words,
+  icon,
+  className,
+  testId,
+  title,
+}: {
+  version: { id: number; number: number };
+  fileName: string;
+  /** what the button says; none for an icon alone, which is then named "Download" */
+  words?: string;
+  icon?: ReactNode;
+  className?: string;
+  testId?: string;
+  title?: string;
+}): ReactElement {
   return (
     <DownloadButton
-      get={() => download(downloadVersion, { params: { id: versionId } }, `version-${versionId}`)}
-      {...rest}
-    />
+      get={() => download(downloadVersion, { params: { id: version.id } }, `version-${version.id}`)}
+      label={`${words ?? 'Download'}: ${fileName}, version ${version.number}`}
+      className={className}
+      testId={testId}
+      title={title}
+    >
+      {icon}
+      {icon && words ? ' ' : null}
+      {words}
+    </DownloadButton>
   );
 }

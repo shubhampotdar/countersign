@@ -35,9 +35,12 @@ export const KeyOutcome = z.discriminatedUnion('state', [
   /** the first request with this key is still being worked on: ask again in a moment */
   z.object({ state: z.literal('running') }),
   /**
-   * nothing was written under this key: it was refused or failed, never sent,
-   * cut short by a restart, expired, or is not one of yours. Sending the
-   * write again is safe.
+   * no write under this key is known. For a key first sent less than
+   * `IDEMPOTENCY_HOURS` ago that means nothing has been written under it so far:
+   * it was refused or failed, cut short by a restart, or has not reached the
+   * server, and sending the write again with it is safe (it is then made once).
+   * Past that time the server cannot tell: a kept answer is gone, and the key
+   * answers as one never sent, or another person's, does.
    */
   z.object({ state: z.literal('none') }),
 ]);

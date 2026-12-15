@@ -9,6 +9,7 @@ import { call } from '../../api/call';
 import { useAction, useApi } from '../../api/hooks';
 import { PageState } from '../../components/states';
 import { useToast } from '../../toast';
+import { BusyButton } from '../../components/BusyButton';
 
 type Creation = InstanceSettings['workspaceCreation'];
 
@@ -50,9 +51,9 @@ function SettingsForm({
         ))}
       </fieldset>
       <div>
-        <button type="button" className="btn primary" disabled={busy} onClick={() => void save()}>
+        <BusyButton type="button" className="btn primary" busy={busy} onClick={() => void save()}>
           Save settings
-        </button>
+        </BusyButton>
       </div>
     </div>
   );

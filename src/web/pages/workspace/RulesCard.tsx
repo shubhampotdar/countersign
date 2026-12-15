@@ -26,6 +26,7 @@ import {
   type RulesClash,
   type RulesForm,
 } from './rules-form';
+import { BusyButton } from '../../components/BusyButton';
 
 /** The choices for how many approvals a merge needs. */
 const APPROVAL_CHOICES = [1, 2, 3];
@@ -270,15 +271,16 @@ export function RulesCard({
         ) : null}
         {editable ? (
           <div>
-            <button
+            <BusyButton
               type="button"
               className="btn primary"
               // a rule both changed differently is chosen first
-              disabled={busy || clashes.length > 0}
+              busy={busy}
+              disabled={clashes.length > 0}
               onClick={() => void save()}
             >
               Save rules
-            </button>
+            </BusyButton>
           </div>
         ) : null}
       </fieldset>

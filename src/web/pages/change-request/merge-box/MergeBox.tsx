@@ -19,6 +19,7 @@ import { takeLostFocus } from '../../../components/focus-landing';
 import { useRefusedHere } from '../../../components/useRefusedHere';
 import { MergedBox } from './MergedBox';
 import { OpenMergeBox } from './OpenMergeBox';
+import { BusyButton } from '../../../components/BusyButton';
 
 export function MergeBox({
   data,
@@ -108,14 +109,15 @@ function ClosedBox({
           <b>Closed without merging</b>
         </div>
         {canReopen && !refused ? (
-          <button
+          <BusyButton
             type="button"
             className="btn sm"
-            disabled={busy || refusedHere.holds}
+            busy={busy}
+            disabled={refusedHere.holds}
             onClick={() => void reopen()}
           >
             <RotateCcw size={13} /> Reopen
-          </button>
+          </BusyButton>
         ) : null}
       </div>
       {refused ? null : refusedHere.banner}

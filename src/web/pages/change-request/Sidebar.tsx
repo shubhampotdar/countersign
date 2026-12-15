@@ -114,16 +114,28 @@ export function Sidebar({ data }: { data: ChangeRequestPageData }): ReactElement
       <div className="sidebar-section">
         <h4>Downloads</h4>
         <div className="col small" style={{ gap: 6 }}>
-          <VersionDownload versionId={data.base.id} className="link-btn">
-            <Download size={12} /> Starting point ({T.main} v{data.base.number})
-          </VersionDownload>
-          <VersionDownload versionId={data.head.id} className="link-btn">
-            <Download size={12} /> Latest draft version
-          </VersionDownload>
+          <VersionDownload
+            version={data.base}
+            fileName={data.file.name}
+            className="link-btn"
+            icon={<Download size={12} />}
+            words={`Starting point (${T.main} v${data.base.number})`}
+          />
+          <VersionDownload
+            version={data.head}
+            fileName={data.file.name}
+            className="link-btn"
+            icon={<Download size={12} />}
+            words="Latest draft version"
+          />
           {data.mergedVersion ? (
-            <VersionDownload versionId={data.mergedVersion.id} className="link-btn">
-              <Download size={12} /> Merged result ({T.main} v{data.mergedVersion.number})
-            </VersionDownload>
+            <VersionDownload
+              version={data.mergedVersion}
+              fileName={data.file.name}
+              className="link-btn"
+              icon={<Download size={12} />}
+              words={`Merged result (${T.main} v${data.mergedVersion.number})`}
+            />
           ) : null}
         </div>
       </div>

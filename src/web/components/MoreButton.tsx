@@ -2,6 +2,7 @@
 import type { ReactElement } from 'react';
 import type { ApiError } from '../api/client';
 import { ErrorState } from './states';
+import { BusyButton } from './BusyButton';
 
 export function MoreButton({
   more,
@@ -20,9 +21,9 @@ export function MoreButton({
   return (
     <div className="list-item col" style={{ alignItems: 'flex-start' }}>
       {error ? <ErrorState error={error} /> : null}
-      <button type="button" className="btn sm ghost" disabled={busy} onClick={more}>
+      <BusyButton type="button" className="btn sm ghost" busy={busy} onClick={more}>
         {busy ? 'Loading…' : label}
-      </button>
+      </BusyButton>
     </div>
   );
 }

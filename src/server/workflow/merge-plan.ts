@@ -129,6 +129,25 @@ export async function plannedSelfCheck(
   return core.results.of('selfCheck', plan.key);
 }
 
+/**
+ * What the merge would not carry (the self-check's `notCarried`), to show
+ * before merging; none when Main has not moved, as the merged file is then the
+ * draft's own, and null while conflicts are undecided or the merged file has
+ * not been checked (still running, or it failed): it starts no work of its own.
+ */
+export async function plannedNotCarried(
+  core: WorkflowCore,
+  crId: number,
+  resolutions: Resolutions = {},
+): Promise<string[] | null> {
+  const plan = await computeMerge(core, crId, resolutions);
+  if (!plan.key) return [];
+  if (plan.unresolved.length) return null;
+  // what the blockers' own check found: never a second check, nor one older decisions' work keeps alive
+  const known = core.results.known('selfCheck', plan.key);
+  return known?.ok ? (known.value.notCarried ?? []) : null;
+}
+
 /** Which writer a merge would use, and any warning to show before merging; null while conflicts are undecided. */
 export async function plannedWriter(
   core: WorkflowCore,

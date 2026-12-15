@@ -94,6 +94,14 @@
       "appVersion": "12.0000"
     },
     {
+      "file": "docx/saut_page.docx",
+      "from": "test-data/document/saut_page.docx",
+      "bytes": 2959626,
+      "sha256": "748f34f3dc285f4d48474930758b2c37382d17965545a1729cb7400cada793da",
+      "savedBy": "LibreOffice/25.8.4.2$Linux_X86_64 LibreOffice_project/0366609b1de41a39e1896ae41e33c673f2a73802",
+      "appVersion": "15.0000"
+    },
+    {
       "file": "docx/testComment.docx",
       "from": "test-data/document/testComment.docx",
       "bytes": 65298,
@@ -140,6 +148,14 @@
       "sha256": "ba91f677a35478dcdb5452a9ec65235ea506d352f74d624f8c96bfb319cd83b0",
       "savedBy": "Microsoft Excel",
       "appVersion": "12.0000"
+    },
+    {
+      "file": "xlsx/58325_db.xlsx",
+      "from": "test-data/spreadsheet/58325_db.xlsx",
+      "bytes": 2698159,
+      "sha256": "a3320089b55a71f35bce6c51eb15bc37361823807e01f585a1dd77154acbf7fe",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "14.0300"
     },
     {
       "file": "xlsx/comments.xlsx",
@@ -236,6 +252,14 @@
       "sha256": "cae00c6894b95743017aeded4186f15a12c2d8382d71760029df490d58197db6",
       "savedBy": "Microsoft Excel",
       "appVersion": "16.0300"
+    },
+    {
+      "file": "xlsx/SimpleMacro.xlsm",
+      "from": "test-data/spreadsheet/SimpleMacro.xlsm",
+      "bytes": 13796,
+      "sha256": "f76c986f4ebc25c2cc57c088b2511a1269f4bd61d6223a2ab58db351da348ba6",
+      "savedBy": "Microsoft Excel",
+      "appVersion": "14.0300"
     },
     {
       "file": "xlsx/StructuredReferences.xlsx",

@@ -63,11 +63,18 @@ it('refuses a comparison that left a count out, rather than counting it itself',
   for (const missing of ['changes', 'items', 'edits', 'rowsAdded'] as const) {
     const { [missing]: _, ...uncounted } = BOOK_COUNTS;
     const old = { sheets: [], counts: uncounted, summary: '' } as unknown as AnyDiff;
-    expect(() => countsOf(old), missing).toThrow(`did not count ${missing}`);
+    expect(() => countsOf(old), missing).toThrow(`did not give counts.${missing}`);
   }
   const { alsoDifferent: _, ...uncounted } = DOC_COUNTS;
   const doc = { blocks: [], counts: uncounted, summary: '' } as unknown as AnyDiff;
-  expect(() => countsOf(doc)).toThrow('did not count alsoDifferent');
+  expect(() => countsOf(doc)).toThrow('did not give counts.alsoDifferent');
+});
+
+it('refuses a comparison with a sheet whose counts left one out', () => {
+  const { linesInserted: _, ...uncounted } = BOOK_COUNTS;
+  const sheet = { counts: uncounted };
+  const book = { sheets: [sheet], counts: BOOK_COUNTS, summary: '' } as unknown as AnyDiff;
+  expect(() => countsOf(book)).toThrow('did not give sheets.0.counts.linesInserted');
 });
 
 it("passes the engine's counts on as they are, workbook and document", () => {

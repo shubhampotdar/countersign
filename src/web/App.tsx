@@ -53,13 +53,16 @@ function SignedInApp({
   userId,
   account,
   demo,
-  ended,
+  over,
 }: {
   userId: string;
   account: User | null;
   demo: boolean;
-  /** shown over the page when the session ended mid-work */
-  ended?: ReactElement | null;
+  /**
+   * shown over the page, which stays as it was behind it (typing, scroll): the session ended
+   * mid-work, or someone else is signed in now
+   */
+  over?: ReactElement | null;
 }): ReactElement {
   return (
     // keyed by person: when someone else signs in, nothing the previous person loaded survives
@@ -73,11 +76,7 @@ function SignedInApp({
           </Shell>
         }
       />
-      {ended ? (
-        <ErrorBoundary resetKey="session-ended" fallback={<SessionEndedFallback />}>
-          {ended}
-        </ErrorBoundary>
-      ) : null}
+      {over}
     </SessionProvider>
   );
 }
@@ -87,6 +86,15 @@ function SessionEndedFallback(): ReactElement {
   return (
     <div className="banner bad session-ended-fallback" role="alert">
       Your session has ended. Copy anything you typed, then reload the page to sign in again.
+    </div>
+  );
+}
+
+/** If the notice itself fails, the page under it stays, and this says what to do. */
+function AnotherPersonFallback(): ReactElement {
+  return (
+    <div className="banner bad session-ended-fallback" role="alert">
+      Someone else is signed in in this browser now. Copy anything you typed, then reload the page.
     </div>
   );
 }
@@ -129,15 +137,33 @@ function Gate(): ReactElement {
       return <SignedOutRoutes />;
     case 'demo':
       return <SignedInApp userId={state.actingAs} account={null} demo />;
-    case 'another-person':
-      return <AnotherPerson was={state.was} now={state.now} />;
+    case 'another-person': {
+      // the page stays as it was, behind the notice: nothing more is sent from it (client.ts)
+      const notice = (
+        <ErrorBoundary resetKey="another-person" fallback={<AnotherPersonFallback />}>
+          <AnotherPerson was={state.was} now={state.now} />
+        </ErrorBoundary>
+      );
+      const { back } = state;
+      return back.status === 'demo' ? (
+        <SignedInApp userId={back.actingAs} account={null} demo over={notice} />
+      ) : (
+        <SignedInApp userId={back.me.id} account={back.me} demo={false} over={notice} />
+      );
+    }
     case 'signed-in':
       return (
         <SignedInApp
           userId={state.me.id}
           account={state.me}
           demo={false}
-          ended={state.sessionEnded ? <SessionEndedDialog me={state.me} /> : null}
+          over={
+            state.sessionEnded ? (
+              <ErrorBoundary resetKey="session-ended" fallback={<SessionEndedFallback />}>
+                <SessionEndedDialog me={state.me} />
+              </ErrorBoundary>
+            ) : null
+          }
         />
       );
   }

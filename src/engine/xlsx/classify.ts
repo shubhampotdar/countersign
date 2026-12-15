@@ -90,7 +90,11 @@ export function classify(
   lookup: (sheetName: string) => SheetTransform | undefined,
   /** whether a formula's value changes on every recalculation (default: it calls a volatile function itself) */
   volatile: (formula: string) => boolean = usesVolatile,
+  /** whether the format changed, as cell-format.ts answers it (default: the models' number format and look) */
+  formatChanged?: boolean,
 ): Classification | null {
+  const format = (): boolean =>
+    formatChanged ?? (!!before && !!after && formatDiffers(before, after));
   const beforeEmpty = isEmptyCell(before);
   const afterEmpty = isEmptyCell(after);
   if (beforeEmpty && afterEmpty) return null;
@@ -98,14 +102,14 @@ export function classify(
     if (!onlyMoved(before.formula, oldSheet, lookup, after.formula)) return { type: 'formula' };
     if (!sameComputed(before.value, after.value) && !volatile(after.formula))
       return { type: 'recalc' };
-    return formatDiffers(before, after) ? { type: 'format' } : null;
+    return format() ? { type: 'format' } : null;
   }
   if (before?.formula) return { type: 'formula', hardcoded: !afterEmpty };
   if (after?.formula) return { type: 'formula' };
   // two constants, or a constant where there was nothing (both empty returned above)
   if (beforeEmpty !== afterEmpty || !before || !after) return { type: 'input' };
   if (!sameConstant(before.value, after.value)) return { type: 'input' };
-  return formatDiffers(before, after) ? { type: 'format' } : null;
+  return format() ? { type: 'format' } : null;
 }
 
 /** What a change list shows of a cell. */

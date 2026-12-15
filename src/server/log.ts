@@ -104,15 +104,43 @@ function framesOf(error: Error): string {
 export function errorFields(error: unknown): LogFields {
   if (error instanceof RemoteError) return { ...error.info };
   if (!(error instanceof Error)) return { errorType: typeof error };
-  return { errorType: classOf(error), stack: framesOf(error) };
+  return { ...errorInfo(error) };
 }
 
 /** `errorFields` as data, for an error that will be logged in another thread. */
-export function errorInfo(error: unknown): { errorType: string; stack: string } {
+export function errorInfo(error: unknown): ErrorFacts {
   if (error instanceof RemoteError) return error.info;
   if (!(error instanceof Error)) return { errorType: typeof error, stack: '' };
-  return { errorType: classOf(error), stack: framesOf(error) };
+  const facts = { errorType: classOf(error), stack: framesOf(error) };
+  return error instanceof ContractBreach ? { ...facts, fields: error.fields.join(', ') } : facts;
 }
+
+/** What the log records of an error: its class, its frames, and the fields a breach names. */
+export interface ErrorFacts {
+  errorType: string;
+  stack: string;
+  /** the fields a `ContractBreach` names, as a list: names only, never values */
+  fields?: string;
+}
+
+/**
+ * The engine gave the server what the contract says it never gives: a count
+ * it requires left out, or not a number. A bug, not anything a file did, so
+ * the log names the fields (`errorFields`): names only, never values.
+ */
+export class ContractBreach extends Error {
+  override name = 'ContractBreach';
+  constructor(
+    what: string,
+    readonly fields: string[],
+  ) {
+    super(`${what} did not give ${fields.join(', ')}`);
+  }
+}
+
+/** Whether `error` is a `ContractBreach`, here or in an engine worker. */
+export const isContractBreach = (error: unknown): boolean =>
+  errorInfo(error).errorType === 'ContractBreach';
 
 /**
  * An error thrown in another thread (an engine worker), known here only by
@@ -120,7 +148,7 @@ export function errorInfo(error: unknown): { errorType: string; stack: string } 
  */
 export class RemoteError extends Error {
   override name = 'RemoteError';
-  constructor(readonly info: { errorType: string; stack: string }) {
+  constructor(readonly info: ErrorFacts) {
     super(`${info.errorType} in an engine worker`);
   }
 }

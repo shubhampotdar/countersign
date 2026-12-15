@@ -19,6 +19,7 @@ import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { recalcModel as recalcWorkbook } from '../../src/engine/xlsx/recalc';
 import { cellKey, type SheetModel, type WorkbookModel } from '../../src/engine/xlsx/types';
 import { complete } from '../../src/engine/xlsx/types';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 /** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
 const recalcModel = (
@@ -155,7 +156,7 @@ describe('narrowed recalculation against a full one', () => {
   });
 
   const dir = join(__dirname, '../fixtures/real/xlsx');
-  it.each(readdirSync(dir).filter((name) => name.endsWith('.xlsx')))(
+  it.each(readdirSync(dir).filter((name) => isKind(name, 'xlsx')))(
     'on the real workbook %s, over generated edits',
     async (name) => {
       const read = await parseXlsx(readFileSync(join(dir, name)));

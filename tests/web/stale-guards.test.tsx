@@ -57,7 +57,13 @@ describe('acting on the version shown', () => {
       <MemoryRouter>
         <ToastProvider>
           <SessionProvider userId="priya" account={null}>
-            <UploadCard draftId={9} headVersionId={44} kind="xlsx" onDone={() => undefined} />
+            <UploadCard
+              draftId={9}
+              headVersionId={44}
+              kind="xlsx"
+              fileName="Model.xlsx"
+              onDone={() => undefined}
+            />
           </SessionProvider>
         </ToastProvider>
       </MemoryRouter>,
@@ -151,6 +157,7 @@ describe('refused as out of date (409)', () => {
                 draftId={DRAFT_PAGE.draft.id}
                 headVersionId={44}
                 kind="xlsx"
+                fileName="Model.xlsx"
                 onDone={onDone}
               />
             </KnownPeople>

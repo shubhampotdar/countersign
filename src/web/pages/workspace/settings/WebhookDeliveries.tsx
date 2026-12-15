@@ -18,6 +18,7 @@ import { ErrorState } from '../../../components/states';
 import { Time } from '../../../components/ui';
 import { useToast } from '../../../toast';
 import { EVENT_WORDS, STATUS_TONE, STATUS_WORDS, refusedAsStale } from './webhook-words';
+import { BusyButton } from '../../../components/BusyButton';
 
 /** long enough for a delivery to a receiver that answers promptly */
 const SETTLE_MS = 2500;
@@ -111,15 +112,16 @@ export function WebhookDeliveries({
             {delivery.error ? <div className="warn-text">{delivery.error}</div> : null}
           </div>
           {delivery.status === 'failed' ? (
-            <button
+            <BusyButton
               type="button"
               className="btn sm"
-              disabled={resending.busy || offReasonId !== undefined}
+              busy={resending.busy}
+              disabled={offReasonId !== undefined}
               aria-describedby={offReasonId}
               onClick={() => void resend(delivery)}
             >
               <RotateCcw size={13} aria-hidden /> Send again
-            </button>
+            </BusyButton>
           ) : null}
         </div>
       ))}

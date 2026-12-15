@@ -14,6 +14,7 @@ import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
 import { takeLostFocus } from '../../components/focus-landing';
 import { NotKeptNote } from '../../components/NotKeptNote';
+import { BusyButton } from '../../components/BusyButton';
 
 export type ReviewState = 'approved' | 'changes_requested';
 
@@ -88,9 +89,9 @@ export function ReviewModal({
       onSubmit={() => void submit()}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
             Cancel
-          </button>
+          </BusyButton>
           {outdated ? (
             <button
               type="button"
@@ -102,10 +103,11 @@ export function ReviewModal({
               {outdated === 'newer' ? 'Show the newer version' : 'Load the page again'}
             </button>
           ) : (
-            <button
+            <BusyButton
               type="submit"
               className={`btn ${approving ? 'ok' : 'primary'}`}
-              disabled={busy || pause.paused || (!approving && !body.trim())}
+              busy={busy}
+              disabled={pause.paused || (!approving && !body.trim())}
               aria-describedby={pause.describedBy}
               data-testid="submit-review"
             >
@@ -116,7 +118,7 @@ export function ReviewModal({
               ) : (
                 'Request changes'
               )}
-            </button>
+            </BusyButton>
           )}
         </>
       }

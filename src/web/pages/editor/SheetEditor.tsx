@@ -20,8 +20,10 @@ import { useSaveAttempt } from './save-attempt';
 import { useSession } from '../../session';
 import { EditorHeader } from './EditorHeader';
 import { FormulaBar } from './FormulaBar';
-import { anySince, sheetEditsSince, type SheetEditsNow } from './edits-since';
+import { anySince, sentWhereNow, sheetEditsSince, type SheetEditsNow } from './edits-since';
 import { keepEdits, readKeptEdits } from './kept-edits';
+import { canDiscard, canUndo, discarded, discardLabel, undoLabel, undone } from './owned-edits';
+import { BusyButton } from '../../components/BusyButton';
 import {
   cellEdits,
   copySheets,
@@ -41,6 +43,25 @@ const EXTRA_COLS = 2;
 interface SheetEdits {
   typed: TypedCells;
   rowEdits: RowEdit[];
+}
+
+/** Every typed cell as one place, keyed by sheet and cell, for the rule both editors share. */
+function flat(typed: TypedCells): Map<string, string> {
+  return new Map(
+    Object.entries(typed).flatMap(([sheet, cells]) =>
+      Object.entries(cells).map(([key, input]) => [JSON.stringify([sheet, key]), input] as const),
+    ),
+  );
+}
+
+/** Places back as typed cells, by sheet. */
+function byCell(places: ReadonlyMap<string, string>): TypedCells {
+  const typed: Record<string, Record<string, string>> = {};
+  for (const [place, input] of places) {
+    const [sheet, key] = JSON.parse(place) as [string, string];
+    typed[sheet] = { ...typed[sheet], [key]: input };
+  }
+  return typed;
 }
 
 /** What a save of the workbook sent, as kept with its attempt; null if it does not read as one. */
@@ -210,14 +231,30 @@ export function SheetEditor({
       { kind: delta === 1 ? 'insertRow' : 'deleteRow', sheet: sheet.name, row: at },
     ]);
   };
-  // a save whose outcome is not known owns what it sent: Discard takes back only what was typed
-  // since, and says so; once the outcome is known, Discard takes back everything not saved
+  // a save whose outcome is not known owns what it sent: Discard and Undo take back only what was
+  // typed since, and say so (owned-edits.ts, one rule for both editors); once the outcome is known,
+  // they take back everything not saved
   const pendingSent = sheetSent(attempt.sending);
+  const sentNow = pendingSent ? sentWhereNow(pendingSent, rowEdits) : null;
+  const rowsSinceSent = rowEdits.length !== (pendingSent?.rowEdits.length ?? 0);
   const discard = (): void => {
-    const keep = pendingSent ?? { typed: {}, rowEdits: [] };
-    setTyped(keep.typed);
-    setRowEdits([...keep.rowEdits]);
-    setSheets(replayRows(copySheets(model), keep.rowEdits));
+    setTyped(byCell(discarded(pendingSent ? flat(pendingSent.typed) : null)));
+    const rowsKept = pendingSent?.rowEdits ?? [];
+    setRowEdits([...rowsKept]);
+    setSheets(replayRows(copySheets(model), rowsKept));
+  };
+  const mayDiscard = canDiscard(flat(typed), sentNow ? flat(sentNow) : null) || rowsSinceSent;
+  // Undo on the selected cell: what was typed there since the send, or every edit there once known
+  const place = selected ? JSON.stringify([sheet.name, cellKey(selected.r, selected.c)]) : null;
+  const mayUndo = place !== null && canUndo(flat(typed), sentNow ? flat(sentNow) : null, place);
+  const undoCell = (): void => {
+    if (!place || !selected) return;
+    const left = byCell(undone(flat(typed), sentNow ? flat(sentNow) : null, place));
+    setTyped(left);
+    setText(
+      left[sheet.name]?.[cellKey(selected.r, selected.c)] ??
+        rawInput(sheet.cells[cellKey(selected.r, selected.c)]),
+    );
   };
   // the server would not read what was typed into one cell: that cell is selected, with what was
   // typed in the formula bar to correct, and every other edit kept
@@ -285,33 +322,30 @@ export function SheetEditor({
         onMessage={setMessage}
         messageTestId="edit-message"
       >
-        <button type="button" className="btn" disabled={!editCount} onClick={discard}>
-          <Undo2 size={15} /> {pendingSent ? 'Discard changes since saving' : 'Discard'}
+        <button type="button" className="btn" disabled={!mayDiscard} onClick={discard}>
+          <Undo2 size={15} /> {discardLabel(pendingSent !== null)}
         </button>
-        <button
-          type="button"
+        <BusyButton
           className="btn primary"
-          // held while the last save's outcome is being asked for, or cannot be told
+          // asking whether the last save went through is part of the save; while that cannot be
+          // told, presses are ignored: Save keeps the focus it had either way
+          busy={busy || attempt.outcome.state === 'checking'}
+          busyLabel={
+            stillWorking || attempt.outcome.state === 'checking' ? 'Still saving…' : 'Saving…'
+          }
+          held={attempt.outcome.state === 'unknown'}
           disabled={
             !editCount ||
-            busy ||
             head.stopped !== null ||
             // based on a version that is no longer the newest: refused again until put on it
             head.newer !== null ||
-            refusedNow !== null ||
-            attempt.outcome.state === 'checking' ||
-            attempt.outcome.state === 'unknown'
+            refusedNow !== null
           }
           onClick={() => void save()}
           data-testid="save-edits"
         >
-          <Save size={15} />{' '}
-          {busy || attempt.outcome.state === 'checking'
-            ? stillWorking || attempt.outcome.state === 'checking'
-              ? 'Still saving…'
-              : 'Saving…'
-            : `Save ${editCount ? plural(editCount, 'change') : ''} as new version`}
-        </button>
+          <Save size={15} /> {`Save ${editCount ? plural(editCount, 'change') : ''} as new version`}
+        </BusyButton>
       </EditorHeader>
       <DraftMoved
         draftId={draft.draft.id}
@@ -343,6 +377,11 @@ export function SheetEditor({
             onShiftRows={shiftRows}
             describedBy={refusedNow ? 'cell-refused' : undefined}
           />
+          {mayUndo ? (
+            <button type="button" className="btn sm" onClick={undoCell}>
+              <Undo2 size={13} /> {undoLabel('cell', pendingSent !== null)}
+            </button>
+          ) : null}
           {refusedNow ? (
             <div
               className="banner warn small"

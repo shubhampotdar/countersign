@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest';
 import { ReviewModal } from '../../src/web/pages/change-request/ReviewModal';
 import { ToastProvider } from '../../src/web/toast';
+import { unavailable } from './unavailable';
 import { fakeApi } from './fake-api';
 
 describe('P10 a busy dialog whose request never settles', () => {
@@ -34,7 +35,7 @@ describe('P10 a busy dialog whose request never settles', () => {
     );
     fireEvent.click(screen.getByTestId('submit-review'));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', true),
+      expect(unavailable(screen.getByRole('button', { name: 'Cancel' }))).toBe(true),
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
@@ -49,9 +50,8 @@ describe('P10 a busy dialog whose request never settles', () => {
     fireEvent.mouseDown(dialog);
     expect({
       requestHadAbortSignal: signals.some(Boolean),
-      cancelDisabled: (screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement)
-        .disabled,
-      closeDisabled: (screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement).disabled,
+      cancelDisabled: unavailable(screen.getByRole('button', { name: 'Cancel' })),
+      closeDisabled: unavailable(screen.getByRole('button', { name: 'Close' })),
       closedByEscape,
       closed: onClose.mock.calls.length > 0,
     }).toEqual({

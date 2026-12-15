@@ -25,6 +25,7 @@ import { useToast } from '../../../toast';
 import { MoreButton } from '../../../components/MoreButton';
 import { useFocusAfterRemoval } from '../../../components/useFocusAfterRemoval';
 import { ROLES, ROLE_WORDS } from './roles';
+import { BusyButton } from '../../../components/BusyButton';
 
 export function InvitationsCard({ workspaceId }: { workspaceId: number }): ReactElement {
   const toast = useToast();
@@ -90,9 +91,9 @@ export function InvitationsCard({ workspaceId }: { workspaceId: number }): React
               ))}
             </select>
           </label>
-          <button type="submit" className="btn primary" disabled={form.busy}>
+          <BusyButton type="submit" className="btn primary" busy={form.busy}>
             {form.busy ? 'Inviting…' : 'Invite'}
-          </button>
+          </BusyButton>
         </div>
         <FormFailure failure={form.failure} />
         {link ? (
@@ -122,15 +123,15 @@ export function InvitationsCard({ workspaceId }: { workspaceId: number }): React
                 <Time iso={invitation.expiresAt} />
               </div>
             </div>
-            <button
+            <BusyButton
               type="button"
               className="btn sm ghost"
-              disabled={withdrawing.busy}
+              busy={withdrawing.busy}
               aria-label={`Withdraw the invitation to ${invitation.email}`}
               onClick={() => void withdraw(invitation)}
             >
               Withdraw
-            </button>
+            </BusyButton>
           </div>
         ))}
         <MoreButton more={invitations.more} busy={invitations.loadingMore} />

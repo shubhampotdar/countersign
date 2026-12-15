@@ -6,6 +6,7 @@ import { T } from '../../../shared/glossary';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { Modal } from '../../components/Modal';
+import { BusyButton } from '../../components/BusyButton';
 
 export function StartDraftModal({
   fileId,
@@ -33,17 +34,18 @@ export function StartDraftModal({
       onSubmit={() => void start()}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
             Cancel
-          </button>
-          <button
+          </BusyButton>
+          <BusyButton
             type="submit"
             className="btn primary"
-            disabled={busy || !name.trim()}
+            busy={busy}
+            disabled={!name.trim()}
             data-testid="create-draft"
           >
             Start draft
-          </button>
+          </BusyButton>
         </>
       }
     >

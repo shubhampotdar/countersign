@@ -10,6 +10,7 @@ import { HyperFormula } from 'hyperformula';
 import { describe, expect, it } from 'vitest';
 import { AxisMap, transformFormula, type SheetTransform } from '../../src/engine/xlsx/formula';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 /** The protected stretches of a formula, read without the engine's scanner: strings, brackets, quoted names. */
 function protectedText(formula: string): string[] {
@@ -114,7 +115,7 @@ function generated(): string[] {
 async function realFormulas(): Promise<string[]> {
   const out = new Set<string>();
   const dir = 'tests/fixtures/real/xlsx';
-  for (const name of readdirSync(dir).filter((file) => file.endsWith('.xlsx'))) {
+  for (const name of readdirSync(dir).filter((file) => isKind(file, 'xlsx'))) {
     const model = await parseXlsx(readFileSync(`${dir}/${name}`)).catch(() => null);
     for (const sheet of model?.sheets ?? [])
       for (const cell of Object.values(sheet.cells)) if (cell.formula) out.add(cell.formula);

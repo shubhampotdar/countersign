@@ -651,3 +651,91 @@ describe('a route that waits, then writes', () => {
         expect(left).toEqual([]);
       });
 });
+
+// ---- the merge's recheck of the impact rule, and what it does not refuse
+
+const MERGE_KEY = 'merge-after-a-wait-0001';
+const CHANGED_DURING =
+  'The impact rule or the key outputs changed while this merge was being prepared. Merge again to apply the rule as it is now.';
+
+/** The merge of `w.cr`, under `MERGE_KEY`, after `prepare` (not part of the request). */
+function merging(prepare: (w: World) => void | Promise<void> = () => undefined): Row {
+  return {
+    send: async (w) => {
+      await prepare(w);
+      return w.ana.call('POST', `/change-requests/${w.cr}/merge`, {
+        json: { resolutions: {}, ...shown.merge(w.s, w.cr) },
+        headers: { 'Idempotency-Key': MERGE_KEY },
+      });
+    },
+    reads: [],
+  };
+}
+
+/** The impact rule on, with Vera (who approved) its approver: the merge passes it. */
+const ruleOnApproved = async (w: World): Promise<void> => {
+  await w.s.wf.addKeyOutput(w.book, { sheet: 'S', r: 0, c: 1, label: 'B' }, w.anaId);
+  w.s.wf.updateWorkspaceSettings(w.ws, { impactBps: 50, impactApprover: w.vpId });
+};
+
+const mainVersions = (w: World): number => w.s.db.versions.countOnMain(w.book);
+
+describe('a merge, when the rules are saved during its wait', () => {
+  for (const [what, settings] of [
+    ['the impact rule saved again with the same values', { impactBps: 50 }],
+    ['another rule changed: only owners merge', { onlyOwnersMerge: true }],
+    ['another rule changed: stale approvals dismissed', { dismissStaleApprovals: true }],
+  ] as const)
+    it(`is not refused for ${what}`, async () => {
+      const { reply, left } = await raced(merging(ruleOnApproved), {
+        what,
+        change: (w) =>
+          void w.s.wf.updateWorkspaceSettings(w.ws, { impactApprover: w.vpId, ...settings }),
+      });
+      expect(reply.status, JSON.stringify(reply.json)).toBe(200);
+      expect(left).toContain('versions');
+    });
+
+  it('is refused in these words when the impact rule changed; asked again, it runs again', async () => {
+    const switchedOn: Read = {
+      what: 'the impact rule (switched on)',
+      change: async (w) => {
+        await w.s.wf.addKeyOutput(w.book, { sheet: 'S', r: 0, c: 1, label: 'B' }, w.anaId);
+        w.s.wf.updateWorkspaceSettings(w.ws, { impactBps: 50, impactApprover: w.anaId });
+      },
+    };
+    const row = merging();
+    const { reply, left } = await raced(row, switchedOn);
+    expect(reply.status).toBe(409);
+    expect(reply.json).toMatchObject({
+      code: 'conflict',
+      error: CHANGED_DURING,
+      blockers: [CHANGED_DURING],
+      reason: 'merge_blocked',
+    });
+    // held mid-request, the key was reserved; the refusal released it (below: nothing under it)
+    expect(left).toEqual(['idempotency_keys']);
+    const w = open.at(-1) as World;
+    const versions = mainVersions(w);
+
+    // a refusal is not kept: the key is free, and asking again with it runs the merge again,
+    // judging the rule as it now stands. It does not apply here (B1 is a number, the rule is for
+    // percentages), so the merge lands, once; asked again after that, the success is replayed
+    const status = await w.ana.call('GET', `/idempotency/${MERGE_KEY}`);
+    expect(status.json).toEqual({ state: 'none' });
+    // the request as first sent: the versions it was shown, the same key
+    const sameRequest = {
+      json: { resolutions: {}, ...shown.merge(w.s, w.cr) },
+      headers: { 'Idempotency-Key': MERGE_KEY },
+    };
+    const resend = () => w.ana.call('POST', `/change-requests/${w.cr}/merge`, sameRequest);
+    const again = await resend();
+    expect(again.status, JSON.stringify(again.json)).toBe(200);
+    expect(again.headers.get('Idempotent-Replay')).toBeNull();
+    const replayed = await resend();
+    expect(replayed.status).toBe(200);
+    expect(replayed.headers.get('Idempotent-Replay')).toBe('true');
+    expect(replayed.json).toEqual(again.json);
+    expect(mainVersions(w)).toBe(versions + 1);
+  });
+});

@@ -1,3 +1,4 @@
+import { kindFromName } from './file-kinds';
 /** "1 conflict", "2 conflicts". */
 export function plural(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
@@ -14,7 +15,7 @@ export function safeFileName(name: string): string {
   return name.replace(/[/\\?%*:|"<>]/g, '-');
 }
 
-/** A file name without its .xlsx or .docx extension. */
+/** A file name without its extension, when it is one of a kind kept (file-kinds.ts); otherwise the name. */
 export function stem(name: string): string {
-  return name.replace(/\.(xlsx|docx)$/i, '');
+  return kindFromName(name) ? name.replace(/\.[^.]+$/, '') : name;
 }

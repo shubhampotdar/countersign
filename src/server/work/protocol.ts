@@ -12,6 +12,8 @@ import type { Limits } from '../../engine/common/limits';
 export interface ErrorInfo {
   errorType: string;
   stack: string;
+  /** the fields a breach of the contract names (log.ts ContractBreach) */
+  fields?: string;
 }
 
 /** The codes of the engine's refusals: too large (413) or not readable (400). */

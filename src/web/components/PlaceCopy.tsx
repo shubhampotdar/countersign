@@ -7,7 +7,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileInput, Fingerprint, GitBranch, Search, Upload } from 'lucide-react';
-import type { FileKind } from '../../engine/browser';
+import { acceptFor, type FileKind } from '../../engine/browser';
 import { getDraft } from '../../shared/api/drafts';
 import { draftFromCopy, placeCopy, type PlacedCopy } from '../../shared/api/files';
 import { call } from '../api/call';
@@ -25,6 +25,7 @@ import { KEPT, keptAcrossReload } from '../kept';
 import { readAbout, sameAs, useKeyedAttempt } from '../api/keyed-attempt';
 import { AttemptNotice } from './AttemptNotice';
 import { Modal } from './Modal';
+import { BusyButton } from './BusyButton';
 
 /** The file that was examined, what the server made of it, and until when the server holds it. */
 interface Examined {
@@ -129,7 +130,7 @@ export function PlaceCopyModal({
       setExamined({ fileName: file.name, placed, until: holdUntil(Date.now()) });
       setLapsed(null);
       // a name typed for the copy before it had to be chosen again is kept
-      setName((typed) => typed || `Returned copy: ${file.name.replace(/\.(xlsx|docx)$/i, '')}`);
+      setName((typed) => typed || `Returned copy: ${file.name.replace(/\.[^.]+$/, '')}`);
     });
     if (!read) setReading(null);
   };
@@ -196,19 +197,19 @@ export function PlaceCopyModal({
       footer={
         canOpen ? (
           <>
-            <button type="button" className="btn" onClick={close} disabled={busy}>
+            <BusyButton type="button" className="btn" onClick={close} busy={busy}>
               Cancel
-            </button>
-            <button
+            </BusyButton>
+            <BusyButton
               type="button"
               className="btn primary"
-              disabled={busy || deciding}
+              busy={busy || deciding}
               onClick={() => void openAsDraft()}
               data-testid="place-open"
             >
               <GitBranch size={15} />{' '}
               {busy && stillWorking ? 'Still opening…' : openButtonText(examined, ownDraft)}
-            </button>
+            </BusyButton>
           </>
         ) : undefined
       }
@@ -217,6 +218,10 @@ export function PlaceCopyModal({
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
         what="draft from this copy"
+        check={{
+          look: 'the file’s drafts',
+          link: { words: 'See the file’s drafts', href: `/f/${fileId}` },
+        }}
         testId="place-attempt"
       />
       {examined ? (
@@ -283,7 +288,7 @@ function ChooseCopy({
         was sent, so you can review it and merge it like any other change.
       </div>
       <FileDrop
-        accept={kind === 'xlsx' ? '.xlsx' : '.docx'}
+        accept={acceptFor(kind)}
         inputTestId="place-input"
         onFiles={(files) => {
           const file = files[0];

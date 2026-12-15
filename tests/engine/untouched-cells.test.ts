@@ -24,9 +24,10 @@ import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { must } from '../helpers';
 import { writtenOrRefused } from './builders/valid';
 import { recalculated, shiftedSheet, withValuesOf, type TableRows } from './builders/simple-shift';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
-const FILES = readdirSync(DIR).filter((name) => name.endsWith('.xlsx'));
+const FILES = readdirSync(DIR).filter((name) => isKind(name, 'xlsx'));
 
 /**
  * The edits skipped, per file, because the engine refuses them (it rebuilds

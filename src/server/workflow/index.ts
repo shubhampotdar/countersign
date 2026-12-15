@@ -140,6 +140,7 @@ export class Workflow {
   readonly computeMerge = this.op(mergePlan.computeMerge);
   readonly plannedWriter = this.op(mergePlan.plannedWriter);
   readonly mergeChecks = this.op(mergePlan.mergeChecks);
+  readonly plannedNotCarried = this.op(mergePlan.plannedNotCarried);
   readonly interactions = this.op(mergePlan.interactions);
   readonly merge = this.op(merging.merge);
 

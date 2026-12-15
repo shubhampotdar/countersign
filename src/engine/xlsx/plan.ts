@@ -52,6 +52,8 @@ export interface MergePlan {
   sheets: PlanSheet[];
   /** the merge had conflicts: what the model decided is not to be filled in from the draft's file */
   conflicted?: true;
+  /** the workbook's formats beyond each cell's (cell-format.ts): the default format the draft changed */
+  formats?: { default?: 'branch' };
 }
 
 /** The name of the sheet on `side` that a planned sheet comes from, if that side has one. */

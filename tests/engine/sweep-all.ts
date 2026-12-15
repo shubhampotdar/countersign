@@ -17,6 +17,7 @@ import { docxEngine } from '../../src/engine/docx/engine';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { comparisonFaults } from './builders/comparison';
 import { mutations, sweepOne, type Kind, type Outcome } from './builders/sweep';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const ROOT = fileURLToPath(new URL('../fixtures/real', import.meta.url));
 const kinds: Kind[] = process.argv[2] ? [process.argv[2] as Kind] : ['xlsx', 'docx'];
@@ -29,7 +30,7 @@ let compared = 0;
 const guarded: string[] = [];
 for (const kind of kinds) {
   for (const name of readdirSync(join(ROOT, kind)).filter(
-    (file) => file.endsWith(`.${kind}`) && file.includes(filter),
+    (file) => isKind(file, kind) && file.includes(filter),
   )) {
     const base = readFileSync(join(ROOT, kind, name));
     const engine = kind === 'xlsx' ? xlsxEngine : docxEngine;

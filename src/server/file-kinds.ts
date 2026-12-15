@@ -1,19 +1,18 @@
 /**
- * The kinds of file Countersign keeps, as the request thread needs them: from
- * a file's name, and the media type of a download. The engine has the same
- * knowledge, but the request thread does not load the engine (D12).
+ * The kinds of file Countersign keeps, for the request thread: the one table
+ * (src/engine/common/file-kinds.ts), taken through the engine's browser entry,
+ * which the request thread may load (D12).
  */
-import type { FileKind } from '../engine/types';
+import { FILE_KINDS, type KnownKind } from '../engine/browser';
 
-export const MIME_TYPES: Readonly<Record<FileKind, string>> = {
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-};
+export { FILE_KINDS, kindFromName, mimeOf } from '../engine/browser';
 
-/** The kind of file a name refers to, from its extension; null when it is neither. */
-export function kindFromName(name: string): FileKind | null {
-  const ext = name.toLowerCase().split('.').pop();
-  if (ext === 'xlsx' || ext === 'xlsm') return 'xlsx';
-  if (ext === 'docx') return 'docx';
-  return null;
+/**
+ * The extension a file made from `name` is given: its own when it is one of
+ * `kind`'s (a macro workbook stays .xlsm, which Excel requires), else the kind's own.
+ */
+export function extensionFor(name: string, kind: KnownKind): string {
+  const own = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  const { extensions } = FILE_KINDS[kind];
+  return name.includes('.') && extensions.includes(own) ? own : extensions[0];
 }

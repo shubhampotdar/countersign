@@ -14,7 +14,7 @@ parts byte for byte with their sources, by the validator ([item 6](#6-written-fi
 and by the merge self-check. Those checks show the files are well-formed and hold the intended
 changes. They do not show that Excel or Word display them as intended.
 
-The other way round is tested: 35 files saved by Excel, Word, Excel Online, Outlook and LibreOffice,
+The other way round is tested: 38 files saved by Excel, Word, Excel Online, Outlook and LibreOffice,
 from Apache POI's test data, are read and put through every writer
 ([item 7](#7-which-files-were-tried)). They test fidelity, not scale: none is larger than 150 KB, and
 none is known to have been saved by a current Microsoft 365 desktop build (the newest say 16.0300,
@@ -131,12 +131,12 @@ unit of the fifteenth digit ([`financial.test.ts`](../tests/engine/financial.tes
 HyperFormula is licensed under GPLv3 (or a commercial licence). Distributing this app, or a product
 built on it, means complying with the GPL or buying that licence.
 
-## 3. Columns and sheet renames are rebuilt, not patched
+## 3. Columns, and sheets added, removed or moved, are rebuilt, not patched
 
 A merge is written one of two ways. The patch writer edits Main's file in place and keeps every part
 it had no reason to touch, byte for byte. The rebuild writer writes the whole workbook again through
-ExcelJS, and loses what ExcelJS does not keep. In 1.0 the patch writer moves rows only, so the
-rebuild writer is used when columns are inserted or deleted, when sheets are added, removed, renamed
+ExcelJS, and loses what ExcelJS does not keep. In 1.0 the patch writer moves rows and renames sheets,
+so the rebuild writer is used when columns are inserted or deleted, when sheets are added, removed
 or reordered, and when a row edit does what Excel itself would not (deletes a table's header row, or
 every row of a table or of a pivot table's source, or falls inside a pivot table's output).
 
@@ -147,7 +147,12 @@ source range of a pivot cache fed by the sheet (marked to refresh when Excel ope
 added after the last row move nothing. All 19 real workbooks take a row insert and a row delete on
 the patch writer.
 
-The rebuild moves every cell, formula and defined name, and keeps a renamed sheet's tables. What it
+A sheet renamed by either side is renamed in place: in the workbook, the document properties, every
+formula, defined name, chart series, rule, link, table formula, form control and pivot source that
+names it, with the rest of Main's file kept byte for byte. A table renamed with it is carried the
+same way, and a macro workbook keeps its macros exactly.
+
+The rebuild moves every cell, formula and defined name. What it
 cannot carry it names, one by one, before anyone merges: on a sheet whose columns moved, its Excel
 tables, hyperlinks, filter and sort, protected ranges, ignored error checks, watched cells, scenarios,
 data consolidation, sparklines and page breaks; in the workbook, charts, pivot tables, drawings,
@@ -159,10 +164,14 @@ instead, with the way through:
 > Inserting or deleting columns on “Data” cannot be merged by Countersign yet. Make the change in
 > Excel on top of Main as it is now, and propose that file instead.
 
+What it does not keep of Main's settings and formats (views, page setup, default sizes, the default
+format) the check of the merged file names, place by place.
+
 This was checked for every kind of place a reference can live, on a column insert, a column delete
-and a rename ([`reference-places.test.ts`](../tests/engine/reference-places.test.ts)): each is moved,
-named, or the merge is refused; none is left silently. Columns and renames on the patch writer are
-the next engine item ([roadmap](roadmap.md)).
+and a rename ([`reference-places.test.ts`](../tests/engine/reference-places.test.ts)): on a rename
+each is moved; on a column edit each is moved, named, or the merge is refused; none is left
+silently. Columns, and sheets added, removed or moved, on the patch writer are the next engine item
+([roadmap](roadmap.md)).
 
 ## 4. What a merge compares, and what it carries whole
 
@@ -297,8 +306,8 @@ cannot do what Excel would:
 - a row edit that deletes a table's header row, or every data row of a table, when a formula names
   the table (its own totals row, say): the rebuild writer would drop the table and leave a file Excel
   repairs. Without such a formula the edit goes ahead, and the dropped table is named;
-- a column insert or delete, or a sheet renamed, added or removed, that would leave a file Excel
-  repairs on opening ([item 3](#3-columns-and-sheet-renames-are-rebuilt-not-patched)).
+- a column insert or delete, or a sheet added or removed, that would leave a file Excel repairs on
+  opening ([item 3](#3-columns-and-sheets-added-removed-or-moved-are-rebuilt-not-patched)).
 
 A row edit that deletes every row of a pivot table's source, or falls inside a pivot table's output,
 goes to the rebuild writer, which names what it loses.

@@ -8,8 +8,9 @@
  * - a column inserted and a column deleted, and the sheet renamed, by the
  *   draft of a merge whose Main changed a value on the same sheet.
  *
- * After a row edit every reference must be where the edit puts it. Column
- * edits and renames go to the rebuild writer, which keeps only what ExcelJS
+ * After a row edit, and after a rename (the patch writer renames a sheet in
+ * place, round 11), every reference must be where the edit puts it. Column
+ * edits go to the rebuild writer, which keeps only what ExcelJS
  * models: there each place is in one of two columns of the table below
  * (NOT_MOVED): moved to where the edit puts it, or dropped with the write
  * naming it in `lost` (LOSS says by which words). None is left where it was
@@ -137,10 +138,9 @@ const REBUILD_DROPS = [
 /** An Excel table: kept, its references moved, on a rename; dropped on a column edit. */
 const TABLE_PLACES = REFERENCE_PLACES.filter((place) => place.startsWith('table '));
 
-/** The table of guard H for the rebuild writer: per edit, the places not moved. */
+/** The table of guard H for the rebuild writer: per edit, the places not moved (a rename moves all). */
 const NOT_MOVED = {
   columns: [...REBUILD_DROPS, 'worksheet autoFilter ref', ...TABLE_PLACES],
-  rename: REBUILD_DROPS,
 };
 
 const ROW_INSERTED = layout('S1', [3], [], [], []);
@@ -176,7 +176,7 @@ const EDITS: Edit[] = [
   },
   {
     name: 'the sheet renamed',
-    notMoved: NOT_MOVED.rename,
+    notMoved: [],
     after: RENAMED,
     run: (g) => draftEdit(g, RENAMED),
   },

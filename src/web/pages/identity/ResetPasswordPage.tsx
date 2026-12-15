@@ -14,6 +14,7 @@ import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
 import { forgetToken, useTokenLookup } from './useTokenLookup';
+import { BusyButton } from '../../components/BusyButton';
 
 function NewPasswordForm({ token, email }: { token: string; email: string }): ReactElement {
   const { signedIn } = useIdentity();
@@ -47,14 +48,14 @@ function NewPasswordForm({ token, email }: { token: string; email: string }): Re
         first
         testId="new-password"
       />
-      <button
+      <BusyButton
         type="submit"
         className="btn primary lg"
-        disabled={form.busy}
+        busy={form.busy}
         data-testid="new-password-save"
       >
         Save password and sign in
-      </button>
+      </BusyButton>
     </form>
   );
 }

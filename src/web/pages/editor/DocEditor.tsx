@@ -1,5 +1,5 @@
 /** Editing a document in the browser: the wording of its paragraphs, with formatting kept. */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Save, Undo2 } from 'lucide-react';
 import type { DocModel } from '../../../engine/browser';
@@ -17,6 +17,8 @@ import { useSession } from '../../session';
 import { EditorHeader } from './EditorHeader';
 import { anySince, docEditsSince, type DocEditsNow } from './edits-since';
 import { keepEdits, readKeptEdits } from './kept-edits';
+import { BusyButton } from '../../components/BusyButton';
+import { canDiscard, canUndo, discarded, discardLabel, undoLabel, undone } from './owned-edits';
 
 /** What is kept of a document's edits: each changed paragraph's wording, by its index. */
 interface DocEdits {
@@ -69,6 +71,7 @@ export function DocEditor({
    */
   const [chosen, setChosen] = useState(0);
   const wording = useRef<HTMLTextAreaElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (chosen) wording.current?.focus();
   }, [chosen]);
@@ -87,12 +90,6 @@ export function DocEditor({
       // typing the wording back to what it was is no edit at all
       if (text === model.blocks[index].text) next.delete(index);
       else next.set(index, text);
-      return next;
-    });
-  const undoParagraph = (index: number): void =>
-    setEdits((previous) => {
-      const next = new Map(previous);
-      next.delete(index);
       return next;
     });
   const { busy, run, stillWorking, onStillWorking } = useAction();
@@ -147,6 +144,12 @@ export function DocEditor({
   useEffect(() => {
     if (notMade) onNotMade();
   }, [notMade, onNotMade]);
+  // a save whose outcome is not known owns what it sent: Discard and Undo take back only what was
+  // typed since (owned-edits.ts, one rule for both editors)
+  const pendingSent = docSent(attempt.sending);
+  const sentBlocks = pendingSent ? new Map(pendingSent.blocks) : null;
+  const discard = (): void => setEdits(discarded(sentBlocks));
+  const undoParagraph = (index: number): void => setEdits((now) => undone(now, sentBlocks, index));
   const savingOn = head.headVersionId;
   // every edit is kept at once, so nothing but the person (saving or undoing) loses it
   useEffect(() => {
@@ -189,8 +192,16 @@ export function DocEditor({
       (error) => attempt.failed(error) || head.moved(error),
     );
   };
+  const backToSave = (e: KeyboardEvent<HTMLDivElement>): void => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 's') return;
+    e.preventDefault();
+    saveButton.current?.focus();
+  };
   return (
-    <div className="page wide">
+    // Ctrl+S (⌘S) from anywhere in the editor goes back to Save, a page of paragraphs away for a
+    // keyboard; it does not save, so a key pressed out of habit sends nothing
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- keys from the fields inside it
+    <div className="page wide" onKeyDown={backToSave}>
       <EditorHeader
         draft={draft}
         detail={<>· {draft.file.name}</>}
@@ -199,27 +210,34 @@ export function DocEditor({
       >
         <button
           type="button"
+          className="btn"
+          disabled={!canDiscard(edits, sentBlocks)}
+          onClick={discard}
+        >
+          <Undo2 size={15} /> {discardLabel(sentBlocks !== null)}
+        </button>
+        <BusyButton
           className="btn primary"
-          // held while the last save's outcome is being asked for, or cannot be told
+          // asking whether the last save went through is part of the save; while that cannot be
+          // told, presses are ignored: Save keeps the focus it had either way
+          busy={busy || attempt.outcome.state === 'checking'}
+          busyLabel={
+            stillWorking || attempt.outcome.state === 'checking' ? 'Still saving…' : 'Saving…'
+          }
+          held={attempt.outcome.state === 'unknown'}
           disabled={
             !edits.size ||
-            busy ||
             head.stopped !== null ||
             // based on a version that is no longer the newest: refused again until put on it
-            head.newer !== null ||
-            attempt.outcome.state === 'checking' ||
-            attempt.outcome.state === 'unknown'
+            head.newer !== null
           }
           onClick={() => void save()}
           data-testid="save-doc-edits"
+          ref={saveButton}
         >
           <Save size={15} />{' '}
-          {busy || attempt.outcome.state === 'checking'
-            ? stillWorking || attempt.outcome.state === 'checking'
-              ? 'Still saving…'
-              : 'Saving…'
-            : `Save ${edits.size ? plural(edits.size, 'paragraph') : ''} as new version`}
-        </button>
+          {`Save ${edits.size ? plural(edits.size, 'paragraph') : ''} as new version`}
+        </BusyButton>
       </EditorHeader>
       <DraftMoved
         draftId={draft.draft.id}
@@ -249,10 +267,14 @@ export function DocEditor({
                   aria-label={`Paragraph ${selected + 1}`}
                   onChange={(e) => setParagraph(selected, e.target.value)}
                   data-testid="para-editor"
+                  aria-describedby="back-to-save"
                 />
-                {edits.has(selected) ? (
+                <p className="tiny muted" id="back-to-save" data-testid="back-to-save">
+                  Ctrl+S (⌘S on a Mac) goes back to Save.
+                </p>
+                {canUndo(edits, sentBlocks, selected) ? (
                   <button type="button" className="btn sm" onClick={() => undoParagraph(selected)}>
-                    <Undo2 size={13} /> Undo changes to this paragraph
+                    <Undo2 size={13} /> {undoLabel('paragraph', sentBlocks !== null)}
                   </button>
                 ) : null}
               </>

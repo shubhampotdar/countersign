@@ -309,26 +309,31 @@ describe('redlining a document', () => {
     ]);
   });
 
-  // time: the bar's redlineDocx-deleted-runs and redlineDocx-replaced-runs
-  it('redlines a paragraph of as many runs as the limits allow, deleted or replaced', async () => {
-    // as many runs as the node limit allows: each is two elements and a run of text
-    const runs = Math.floor(DEFAULT_LIMITS.documentNodes / 3) - 100;
-    const long = `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${'<w:r><w:t>x</w:t></w:r>'.repeat(runs)}</w:p>`;
-    const base = between(long);
-    for (const [head, middle] of [
-      [between(''), undefined],
-      [between(long.replace('<w:t>x</w:t>', '<w:t>y</w:t>')), 'yx'],
-    ] as const) {
-      const red = await redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z'));
-      const accepted = (await readRedline(red)).blocks.map((block) => block.text);
-      if (middle === undefined) expect(accepted).toEqual(['first', 'last']);
-      else {
-        expect(accepted).toHaveLength(3);
-        expect(accepted[1].startsWith(middle)).toBe(true);
-        expect(accepted[1]).toHaveLength(runs);
+  // time: the bar's redlineDocx-deleted-runs and redlineDocx-replaced-runs; here only the result,
+  // with room for a busy machine (round 11: the default 30 s timed out under a concurrent server run)
+  it(
+    'redlines a paragraph of as many runs as the limits allow, deleted or replaced',
+    { timeout: 300_000 },
+    async () => {
+      // as many runs as the node limit allows: each is two elements and a run of text
+      const runs = Math.floor(DEFAULT_LIMITS.documentNodes / 3) - 100;
+      const long = `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${'<w:r><w:t>x</w:t></w:r>'.repeat(runs)}</w:p>`;
+      const base = between(long);
+      for (const [head, middle] of [
+        [between(''), undefined],
+        [between(long.replace('<w:t>x</w:t>', '<w:t>y</w:t>')), 'yx'],
+      ] as const) {
+        const red = await redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z'));
+        const accepted = (await readRedline(red)).blocks.map((block) => block.text);
+        if (middle === undefined) expect(accepted).toEqual(['first', 'last']);
+        else {
+          expect(accepted).toHaveLength(3);
+          expect(accepted[1].startsWith(middle)).toBe(true);
+          expect(accepted[1]).toHaveLength(runs);
+        }
       }
-    }
-  });
+    },
+  );
 });
 
 describe('aligning rows and columns', () => {

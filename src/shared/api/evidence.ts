@@ -22,14 +22,26 @@ export const EvidenceVersionRef = z.object({
 });
 export type EvidenceVersionRef = z.infer<typeof EvidenceVersionRef>;
 
-const CellSide = z.object({ value: z.string(), formula: z.string().nullable() });
+const CellSide = z.object({
+  value: z.string(),
+  formula: z.string().nullable(),
+  /** the number format, where the cell has one */
+  numberFormat: z.string().optional(),
+});
 
 export const EvidenceCellChange = z.object({
   sheet: z.string(),
   cell: z.string(),
   wasCell: z.string().optional(),
   label: z.string().nullable(),
+  /**
+   * "input changed", "formula changed", "formula replaced by a typed value",
+   * "formatting changed" or "value recalculated" (packs made before
+   * the last two were listed counted them only)
+   */
   type: z.string(),
+  /** the formatting changed as well as the content */
+  formatToo: z.literal(true).optional(),
   before: CellSide,
   after: CellSide,
 });
@@ -41,6 +53,8 @@ export const EvidenceStructuralChange = z.object({
   from: z.string().optional(),
   index: z.number().optional(),
   label: z.string().nullable().optional(),
+  /** a line holding something added past the end of the earlier data, not inserted among it */
+  atEnd: z.literal(true).optional(),
 });
 export type EvidenceStructuralChange = z.infer<typeof EvidenceStructuralChange>;
 
@@ -52,6 +66,12 @@ export const EvidenceItemChange = z.object({
   before: z.string().nullable(),
   after: z.string().nullable(),
   sheet: z.string().nullable(),
+  /** the item's identity, the same in both versions */
+  key: z.string().optional(),
+  /** a cell or range on `sheet` */
+  address: z.string().optional(),
+  /** footnotes and endnotes: the paragraph that refers to it */
+  block: z.number().int().optional(),
 });
 export type EvidenceItemChange = z.infer<typeof EvidenceItemChange>;
 
@@ -60,6 +80,10 @@ export const EvidenceParagraphChange = z.object({
   section: z.string().nullable(),
   before: z.string().nullable(),
   after: z.string().nullable(),
+  /** the paragraph's formatting changed beyond its style (bold, alignment, numbering, spacing …) */
+  formatChanged: z.literal(true).optional(),
+  /** the paragraph's style changed */
+  styleChanged: z.literal(true).optional(),
 });
 export type EvidenceParagraphChange = z.infer<typeof EvidenceParagraphChange>;
 
@@ -238,6 +262,8 @@ export const EvidencePack = z.object({
       lost: z.array(z.string()).optional(),
       /** cells written with their old value, which may be out of date */
       notRecalculated: z.array(z.string()).optional(),
+      /** what a side changed that the merged file does not have, by place (not blocking) */
+      notCarried: z.array(z.string()).optional(),
       /** checks run on Main and the merged file read back */
       checksAtMerge: z
         .array(

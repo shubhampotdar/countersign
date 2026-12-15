@@ -205,6 +205,27 @@ export function shiftedSheet(xml: string, sheetName: string, edit: RowEdit): str
     );
     after = after.replace(emptyChild, '');
   }
+  // an embedded object's or a form control's corners (rows counted from 0): a kept row follows the
+  // edit; a corner in the deleted row stays at its number, the row that took its place, at its top
+  after = after.replace(/<(oleObjects|controls)\b[\s\S]*?<\/\1>/g, (list) =>
+    list.replace(
+      /<((?:\w+:)?)(from|to)>([\s\S]*?)<\/\1\2>/g,
+      (corner: string, prefix: string, which: string, body: string) => {
+        const row = /<((?:\w+:)?)row>(\d+)<\/\1row>/.exec(body);
+        if (!row) return corner;
+        const landed = movedRow(edit, Number(row[2]) + 1);
+        const inner = body.replace(
+          row[0],
+          `<${row[1]}row>${(landed ?? Number(row[2]) + 1) - 1}</${row[1]}row>`,
+        );
+        const topped =
+          landed === null
+            ? inner.replace(/<((?:\w+:)?)rowOff>\d+<\/\1rowOff>/, '<$1rowOff>0</$1rowOff>')
+            : inner;
+        return `<${prefix}${which}>${topped}</${prefix}${which}>`;
+      },
+    ),
+  );
   // a list left empty goes, and a list's count is what it holds
   after = after.replace(
     /<(mergeCells|dataValidations|hyperlinks|protectedRanges|ignoredErrors)\b([^>]*)>([\s\S]*?)<\/\1>/g,

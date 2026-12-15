@@ -19,9 +19,10 @@ import { oneSheet } from './builders/packages';
 import { refusedEdit } from './builders/refused-edits';
 import { newProblems, writtenOrRefused } from './builders/valid';
 import { buildZip } from './builders/zip';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
-const FILES = readdirSync(DIR).filter((name) => name.endsWith('.xlsx'));
+const FILES = readdirSync(DIR).filter((name) => isKind(name, 'xlsx'));
 
 /** A file edit a person makes in the app: a value typed, a row inserted or deleted. */
 function fileEdit(model: WorkbookModel, file: Buffer): fc.Arbitrary<CellEdit> {

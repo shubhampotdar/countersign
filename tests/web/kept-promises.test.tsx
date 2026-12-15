@@ -12,7 +12,7 @@ import type { Me } from '../../src/shared/api/identity';
 import { USER_HEADER } from '../../src/shared/api/common';
 import { App } from '../../src/web/App';
 import { NOT_KEPT } from '../../src/web/components/NotKeptNote';
-import { CANNOT_TELL } from '../../src/web/api/client';
+import { CANNOT_TELL, cannotTell } from '../../src/web/api/client';
 import { keepFor } from '../../src/web/kept';
 import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
@@ -134,7 +134,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
 
 it('“cannot tell” promises only what is on the page, which holds in every storage mode', () => {
   expect(CANNOT_TELL).not.toMatch(/is lost|kept/);
-  expect(CANNOT_TELL).toContain('still on this page');
+  expect(cannotTell('last save', 'Your edits are still here.')).not.toMatch(/is lost|kept/);
 });
 
 describe('the note that storage is not keeping text', () => {

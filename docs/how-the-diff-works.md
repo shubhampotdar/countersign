@@ -401,7 +401,7 @@ or column past the plan's, the check aligns as before.
 Anything left over is _residue_: something the merge or the writer lost or invented. A merge with
 residue is refused, Main does not move, and the attempt is kept in the merge record with the residue
 listed. When the residue is a fault Excel would repair, and a change the patch writer cannot make yet
-(columns, a sheet renamed, added or removed) caused it, the check also says what to do instead, apart
+(columns, a sheet added or removed) caused it, the check also says what to do instead, apart
 from the residue (`wayThrough`): make the change in Excel on top of Main as it is now. Merging `/cr/3` as above gives _confirmed: 2 changes from Main, 9 from the draft, residue:
 none_.
 

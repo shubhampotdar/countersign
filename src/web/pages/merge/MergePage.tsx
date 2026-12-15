@@ -405,6 +405,7 @@ export function MergePage(): ReactElement {
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
         what="merge"
+        check={{ link: { words: 'See the file’s versions', href: `/f/${page.file.id}` } }}
         testId="merge-attempt"
       />
       <MergeFooter
@@ -412,6 +413,7 @@ export function MergePage(): ReactElement {
         total={conflicts.length}
         note={footerNote}
         notices={preview.notices ?? []}
+        notCarried={preview.notCarried}
         // a preview that failed to update may not reflect the latest decisions
         canMerge={
           allDecided &&

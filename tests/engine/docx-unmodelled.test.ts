@@ -10,6 +10,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { docxEngine } from '../../src/engine/docx/engine';
 import { parseDocx } from '../../src/engine/docx/parse';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const FOLDER = join(__dirname, '../fixtures/real/docx');
 const sample = readFileSync(join(FOLDER, 'SampleDoc.docx'));
@@ -126,7 +127,7 @@ describe('a document’s styles, settings and properties', () => {
     expect(await part('word/comments.xml')).toContain('(edited)');
   });
 
-  it.each(readdirSync(FOLDER).filter((name) => name.endsWith('.docx')))(
+  it.each(readdirSync(FOLDER).filter((name) => isKind(name, 'docx')))(
     '%s saved again unchanged by the draft: nothing is named',
     async (name) => {
       const bytes = readFileSync(join(FOLDER, name));

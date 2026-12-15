@@ -164,6 +164,12 @@ export function apiRouter(
   const router = express.Router();
   // who asks, named on every answer under /api, the ones no route makes included
   router.use(whoAsks(gate));
+  // HEAD is answered only where a route declares it, and none does (\`Method\`): Express would
+  // answer it with the GET route, which may write (an audit export nobody received)
+  router.use((req: Request, _res: Response, next: NextFunction) => {
+    if (req.method === 'HEAD') throw notFound(req);
+    next();
+  });
   mountRoutes(router, routes, {
     gate,
     db: options.wf.db,
@@ -180,7 +186,7 @@ export function apiRouter(
     },
   });
   router.use((req: Request) => {
-    throw new HttpError('not_found', `No API route for ${req.method} ${req.path}`);
+    throw notFound(req);
   });
   router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const described = describeError(err, maxUploadBytes, options.checkResponses);
@@ -198,6 +204,11 @@ export function apiRouter(
     res.status(ERROR_STATUS[described.code]).json({ ...described, requestId: requestIdOf(res) });
   });
   return router;
+}
+
+/** What a request no route answers gets. */
+function notFound(req: Request): HttpError {
+  return new HttpError('not_found', `No API route for ${req.method} ${req.path}`);
 }
 
 /** The id the request middleware gave this request. */

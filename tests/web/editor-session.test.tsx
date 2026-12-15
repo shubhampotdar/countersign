@@ -14,6 +14,7 @@ import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
+import { unavailable } from './unavailable';
 import { INSTANCE, PRIYA } from './instances';
 
 const MAY_EDIT = {
@@ -94,7 +95,7 @@ describe('saving from the editor', () => {
     await edit();
     const button = screen.getByTestId('save-doc-edits') as HTMLButtonElement;
     fireEvent.click(button);
-    await waitFor(() => expect(button.disabled).toBe(true));
+    await waitFor(() => expect(unavailable(button)).toBe(true));
     fireEvent.click(button);
     expect(saved(calls)).toHaveLength(1);
     release(draft.head);
@@ -125,7 +126,13 @@ function card(): void {
     <MemoryRouter>
       <ToastProvider>
         <SessionProvider userId="priya" account={null}>
-          <UploadCard draftId={5} headVersionId={9} kind="docx" onDone={() => undefined} />
+          <UploadCard
+            draftId={5}
+            headVersionId={9}
+            kind="docx"
+            fileName="Model.docx"
+            onDone={() => undefined}
+          />
         </SessionProvider>
       </ToastProvider>
     </MemoryRouter>,
@@ -142,7 +149,7 @@ describe('uploading a version', () => {
     card();
     const button = screen.getByTestId('upload-submit') as HTMLButtonElement;
     fireEvent.click(button);
-    await waitFor(() => expect(button.disabled).toBe(true));
+    await waitFor(() => expect(unavailable(button)).toBe(true));
     fireEvent.click(button);
     expect(api.calls.filter((c) => c.path === '/drafts/5/versions')).toHaveLength(1);
     release(draft.head);
@@ -156,6 +163,6 @@ describe('uploading a version', () => {
     fireEvent.click(screen.getByTestId('upload-submit'));
     expect(await screen.findByText(/Too many uploads just now/)).toBeTruthy();
     expect(screen.getByText(/Lease\.docx/)).toBeTruthy();
-    expect((screen.getByTestId('upload-submit') as HTMLButtonElement).disabled).toBe(false);
+    expect(unavailable(screen.getByTestId('upload-submit'))).toBe(false);
   });
 });

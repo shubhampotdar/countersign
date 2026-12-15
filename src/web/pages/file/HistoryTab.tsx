@@ -104,9 +104,12 @@ function HistoryRow({
         <Link className="btn sm" to={`/v/${version.id}`}>
           <Eye size={13} /> View
         </Link>
-        <VersionDownload versionId={version.id} className="btn sm" label="Download">
-          <Download size={13} />
-        </VersionDownload>
+        <VersionDownload
+          version={version}
+          fileName={data.file.name}
+          className="btn sm"
+          icon={<Download size={13} />}
+        />
         <LockAction fileId={data.file.id} version={version} isCurrent={isCurrent} onLock={onLock} />
       </div>
     </div>

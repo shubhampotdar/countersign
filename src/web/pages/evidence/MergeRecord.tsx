@@ -7,6 +7,7 @@ import type { SelfCheck } from '../../../shared/api/engine';
 import type { EvidencePack } from '../../../shared/api/evidence';
 import type { EventData } from '../../../shared/api/records';
 import { absTime } from '../../format';
+import { MergeLosses } from '../../components/MergeLosses';
 import { who, type MergeFacts } from './parts';
 
 /** What follows the verdict: the note of a copy merge, or what a successful check confirmed. */
@@ -38,6 +39,7 @@ export function MergeDetails({ merge }: { merge: MergeFacts }): ReactElement {
         Merged {absTime(merge.at)} by {who(merge.by)}; writer: {merge.writer}.
         {merge.notices.length ? ` ${merge.notices.join(' ')}` : ''}
       </p>
+      <MergeLosses lost={merge.lost} notCarried={merge.notCarried} />
       {merge.refusedAttempts.length > 0 ? (
         <div className="ev-p small warn-text" data-testid="evidence-refused-attempts">
           {merge.refusedAttempts.length} earlier merge attempt(s) were refused by the self-check:

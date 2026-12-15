@@ -3,9 +3,11 @@
  * base is Main's version, head is the merged file read back from the bytes
  * the writer made. The merge preview shows it, a failure blocks where checks
  * are required, and what the writer lost or could not recalculate is kept in
- * the merge record and the evidence pack.
+ * the merge record and the evidence pack. So is what the merge did not carry
+ * (`notCarried`, from the self-check): formatting and parts beyond the cells.
  */
 import { afterEach, expect, it } from 'vitest';
+import { mergeRecordOf } from '../../src/server/api/change-requests';
 import { buildEvidence } from '../../src/server/evidence';
 import type { EngineWork } from '../../src/server/work/engine-work';
 import { Workflow } from '../../src/server/workflow';
@@ -121,4 +123,35 @@ it('does not block when checks are not required, and keeps what was lost', async
   expect(pack.merge?.checksAtMerge).toEqual([
     expect.objectContaining({ result: 'failed', summary: FAILED.summary }),
   ]);
+});
+
+it('keeps and shows what the merge did not carry, as it does what was lost', async () => {
+  const NOT_CARRIED = ['Fill of S!B1 (Main)', 'Column width of S!C (the draft)'];
+  const uncarried: Patch = (name, v) => {
+    if (name === 'selfCheck') return { ...v, notCarried: NOT_CARRIED };
+    if (name === 'writeMerge')
+      return { ...v, check: { ...(v.check as object), notCarried: NOT_CARRIED } };
+    return v;
+  };
+  const { wf, cr } = await secondOfTwo(uncarried, false);
+  // before merging: not known until the merged file is checked, which it never starts itself
+  expect(await wf.plannedNotCarried(cr.id)).toBeNull();
+  // the preview checks it (the blockers), then says it
+  await wf.allBlockers(cr.id, {});
+  expect(await wf.plannedNotCarried(cr.id)).toEqual(NOT_CARRIED);
+  await wf.merge(cr.id, {}, 'vp');
+  // the merge record keeps it beside what was lost
+  const record = s.db.merges.latest(cr.id);
+  expect(JSON.parse(record?.notCarried ?? '[]')).toEqual(NOT_CARRIED);
+  // the change request's page and the evidence pack show it
+  expect(mergeRecordOf(wf, cr.id)?.notCarried).toEqual(NOT_CARRIED);
+  const pack = await buildEvidence(wf, cr.id, 'vp');
+  expect(pack.merge).toMatchObject({ notCarried: NOT_CARRIED });
+});
+
+it('keeps an empty list when the merge left nothing behind', async () => {
+  const { wf, cr } = await secondOfTwo();
+  await wf.merge(cr.id, {}, 'vp');
+  expect(mergeRecordOf(wf, cr.id)?.notCarried).toEqual([]);
+  expect((await buildEvidence(wf, cr.id, 'vp')).merge).toMatchObject({ notCarried: [] });
 });

@@ -11,7 +11,7 @@ import type {
   StructuralChange,
   WorkbookDiff,
 } from '../../../engine/browser';
-import type { KindKey } from '../../../shared/kinds';
+import { structuralKindKey, type KindKey } from '../../../shared/kinds';
 import type { Selection } from '../sheet-grid/addresses';
 
 interface ItemBase {
@@ -38,17 +38,10 @@ export function runKind(change: { type: CellChange['type']; hardcoded?: boolean 
   return change.hardcoded ? 'hardcoded' : change.type;
 }
 
-const STRUCTURAL_KIND: Record<StructuralChange['kind'], KindKey> = {
-  'row-inserted': 'rowsInserted',
-  'row-deleted': 'rowsDeleted',
-  'col-inserted': 'colsInserted',
-  'col-deleted': 'colsDeleted',
-};
-
 /** A line added past the end of the data is its own kind (added at the end), not an insertion. */
 function structuralKind(change: StructuralChange): KindKey {
-  if (change.atEnd) return change.kind === 'row-inserted' ? 'rowsAdded' : 'colsAdded';
-  return STRUCTURAL_KIND[change.kind];
+  // every kind the engine gives a row or column change is in the shared table
+  return structuralKindKey(change) ?? 'items';
 }
 
 export function isInsertion(change: StructuralChange): boolean {

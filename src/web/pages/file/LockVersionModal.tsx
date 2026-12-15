@@ -7,6 +7,7 @@ import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { Modal } from '../../components/Modal';
 import { useToast } from '../../toast';
+import { BusyButton } from '../../components/BusyButton';
 
 export function LockVersionModal({
   version,
@@ -35,17 +36,18 @@ export function LockVersionModal({
       onSubmit={() => void save()}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose} disabled={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
             Cancel
-          </button>
-          <button
+          </BusyButton>
+          <BusyButton
             type="submit"
             className="btn primary"
-            disabled={busy || !name.trim()}
+            busy={busy}
+            disabled={!name.trim()}
             data-testid="lock-save"
           >
             <Lock size={14} /> Lock
-          </button>
+          </BusyButton>
         </>
       }
     >

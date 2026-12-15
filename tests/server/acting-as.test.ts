@@ -46,7 +46,11 @@ let elena = '';
 beforeAll(async () => {
   for (const demo of [false, true]) {
     const s = openTestServices({ demo });
-    if (demo) addPeople(s, [['priya', 'Priya', 'Analyst']]);
+    if (demo)
+      addPeople(s, [
+        ['priya', 'Priya', 'Analyst'],
+        ['omar', 'Omar', 'Associate'],
+      ]);
     const server = await startTestServer(s);
     const routes = apiRoutes({
       ...s,
@@ -614,4 +618,146 @@ describe('an answer made for the person who asks (a download, an export, an evid
       expect(wrong).toEqual([]);
       console.info(`made for the one who asks (${mode}):\n  ${found.join('\n  ')}`);
     });
+});
+
+describe('a HEAD request', () => {
+  for (const mode of ['real', 'demo'] as const)
+    it(`is answered as an unknown route is, on every GET of the router, writing nothing (${mode})`, async () => {
+      // the app never sends HEAD; Express would answer one with the GET route, which may write
+      // (an audit export recorded that nobody received: review 8, minor 1)
+      const a = askers[mode];
+      const wrong: string[] = [];
+      for (const route of a.gets) {
+        const url = a.fill(route);
+        if (url === null) continue;
+        for (const headers of [{ [ACTING_AS_HEADER]: a.id }, { [ACTING_AS_HEADER]: '' }]) {
+          const browser = a.browser();
+          // a session last seen elsewhere: any use of it would be written
+          (a.s.db as unknown as { sql: { run(sql: string, ...v: unknown[]): void } }).sql.run(
+            "UPDATE sessions SET address = '10.9.9.9'",
+          );
+          const before = snapshot(a.s);
+          const reply = await browser.call('HEAD', url, { headers });
+          const what = `HEAD ${route}${headers[ACTING_AS_HEADER] ? ' (header)' : ''}`;
+          if (reply.status !== 404) wrong.push(`${what}: ${reply.status}`);
+          if (reply.headers.get(USER_HEADER) !== a.id) wrong.push(`${what}: does not name him`);
+          if (reply.headers.get('content-disposition')) wrong.push(`${what}: a download`);
+          if (snapshot(a.s) !== before) wrong.push(`${what}: wrote something`);
+        }
+      }
+      expect(wrong).toEqual([]);
+    });
+});
+
+/** Who the browser is signed in as now. */
+const whoFor = async (browser: ApiClient): Promise<string | null> =>
+  (await browser.call('GET', '/me', { headers: { [ACTING_AS_HEADER]: '' } })).headers.get(
+    USER_HEADER,
+  );
+
+/** A browser in the demo that was Priya, then switched to Omar: its tabs may show either. */
+async function switched(): Promise<ApiClient> {
+  const w = worlds.demo;
+  const browser = await new ApiClient(w.server).demoSignIn('priya');
+  await browser.call('POST', '/demo/sign-in', {
+    json: { userId: 'omar' },
+    headers: { [ACTING_AS_HEADER]: 'priya' },
+  });
+  expect(await whoFor(browser)).toBe('omar');
+  return browser;
+}
+
+describe('the demo’s person switch', () => {
+  it('refuses an old tab, on every route of the demo, writing nothing', async () => {
+    const w = worlds.demo;
+    const browser = await switched();
+    const before = snapshot(w.s);
+    for (const { method, path } of w.routes)
+      refusedAsAnother(
+        await send(browser, method, path, { [ACTING_AS_HEADER]: 'priya' }),
+        `${method} ${path}`,
+      );
+    expect(snapshot(w.s)).toBe(before);
+    // the tab showing who is signed in now goes on
+    const me = await browser.call('GET', '/me', { headers: { [ACTING_AS_HEADER]: 'omar' } });
+    expect(me.status).toBe(200);
+    expect(me.headers.get(USER_HEADER)).toBe('omar');
+  });
+
+  it('refuses an old tab’s switch too: it must reload to see who it is now', async () => {
+    const browser = await switched();
+    const back = await browser.call('POST', '/demo/sign-in', {
+      json: { userId: 'priya' },
+      headers: { [ACTING_AS_HEADER]: 'priya' },
+    });
+    refusedAsAnother(back, 'POST /demo/sign-in from the old tab');
+    expect(await whoFor(browser), 'still Omar').toBe('omar');
+  });
+
+  it('holds without a session: the visitor is the first sample person, and a tab showing another is refused', async () => {
+    const w = worlds.demo;
+    const visitor = new ApiClient(w.server);
+    const first = (
+      await visitor.call('GET', '/me', { headers: { [ACTING_AS_HEADER]: '' } })
+    ).headers.get(USER_HEADER);
+    expect(first).toBeTruthy();
+    const other = first === 'omar' ? 'priya' : 'omar';
+    const before = snapshot(w.s);
+    for (const { method, path } of w.routes.filter((r) => r.path !== '/demo/sign-in'))
+      refusedAsAnother(
+        await send(new ApiClient(w.server), method, path, { [ACTING_AS_HEADER]: other }),
+        `${method} ${path}`,
+      );
+    expect(snapshot(w.s)).toBe(before);
+  });
+
+  it('a write in flight when the person switches is not made as the new person, and not at all', async () => {
+    const w = worlds.demo;
+    const { wf } = w.s;
+    const ws = wf.createWorkspace('Switching', '', {
+      members: { priya: 'owner', omar: 'owner' },
+    }).id;
+    const file = await wf.addFile(ws, 'Book.xlsx', await makeXlsx({ S: [[1, 2]] }), 'priya');
+    const draft = wf.startDraft(file.id, 'Priya’s', 'priya');
+    const browser = await new ApiClient(w.server).demoSignIn('priya');
+    const otherTab = new ApiClient(w.server);
+    // held while the engine works on the save
+    let release!: () => void;
+    const released = new Promise<void>((done) => (release = done));
+    let reached!: () => void;
+    const atTheEngine = new Promise<void>((done) => (reached = done));
+    const run = w.s.engine.run.bind(w.s.engine);
+    const held = vi.spyOn(w.s.engine, 'run').mockImplementation((async (
+      name: string,
+      args: unknown,
+    ) => {
+      reached();
+      await released;
+      return run(name as never, args as never);
+    }) as typeof w.s.engine.run);
+    const versions = w.s.db.versions.countInDraft(draft.id);
+    const saving = browser.call('POST', `/drafts/${draft.id}/edits`, {
+      json: {
+        edits: [{ kind: 'set', sheet: 'S', addr: 'A1', input: '9' }],
+        message: 'm',
+        headVersionId: wf.draft(draft.id).headVersionId,
+      },
+      headers: { [ACTING_AS_HEADER]: 'priya' },
+    });
+    await atTheEngine;
+    held.mockRestore();
+    // another tab of the same browser switches to Omar meanwhile
+    otherTab.cookie = browser.cookie;
+    const switching = await otherTab.call('POST', '/demo/sign-in', {
+      json: { userId: 'omar' },
+      headers: { [ACTING_AS_HEADER]: 'priya' },
+    });
+    expect(switching.status).toBe(200);
+    release();
+    const saved = await saving;
+    // the session the save came with is gone: refused, nothing written, as no one
+    expect(saved.status, JSON.stringify(saved.json)).toBe(401);
+    expect(w.s.db.versions.countInDraft(draft.id)).toBe(versions);
+    expect(wf.draft(draft.id).headVersionId).toBe(draft.headVersionId);
+  });
 });

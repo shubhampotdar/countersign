@@ -5,6 +5,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { ApiError } from '../api/client';
 import { Modal } from './Modal';
+import { BusyButton } from './BusyButton';
 
 export function ConfirmDialog({
   title,
@@ -30,18 +31,29 @@ export function ConfirmDialog({
     <Modal
       title={title}
       onClose={onCancel}
-      busy={busy}
+      busy={busy === true}
       failure={failure}
       onSubmit={onConfirm}
       footer={
         <>
           {/* the safe choice has the focus, so Enter does not destroy anything by accident */}
-          <button type="button" className="btn" onClick={onCancel} disabled={busy} data-autofocus>
+          <BusyButton
+            type="button"
+            className="btn"
+            onClick={onCancel}
+            busy={busy === true}
+            data-autofocus
+          >
             Cancel
-          </button>
-          <button type="submit" className="btn danger" disabled={busy} data-testid={testId}>
+          </BusyButton>
+          <BusyButton
+            type="submit"
+            className="btn danger"
+            busy={busy === true}
+            data-testid={testId}
+          >
             {confirmLabel}
-          </button>
+          </BusyButton>
         </>
       }
     >

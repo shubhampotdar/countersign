@@ -24,6 +24,7 @@ import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { itemWorkbook } from './builders/items';
 import { oneSheet } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const book = (a1: unknown = 1): Buffer =>
   itemWorkbook({ sheets: [{ name: 'S', rows: [[a1 as number]] }] });
@@ -182,7 +183,7 @@ describe('6. a typed formula is whole, or refused saying what is wrong', () => {
     const dir = join(__dirname, '../fixtures/real/xlsx');
     return Promise.all(
       readdirSync(dir)
-        .filter((name) => /\.xls[xm]$/.test(name))
+        .filter((name) => isKind(name, 'xlsx'))
         .map(async (name) => {
           const model = await parseXlsx(readFileSync(join(dir, name)));
           for (const sheet of model.sheets)

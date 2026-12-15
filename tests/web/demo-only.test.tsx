@@ -19,7 +19,13 @@ function card(instance: InstanceInfo): void {
       <ToastProvider>
         <InstanceContext.Provider value={instance}>
           <SessionProvider userId="priya" account={null}>
-            <UploadCard draftId={3} headVersionId={41} kind="xlsx" onDone={() => undefined} />
+            <UploadCard
+              draftId={3}
+              headVersionId={41}
+              kind="xlsx"
+              fileName="Model.xlsx"
+              onDone={() => undefined}
+            />
           </SessionProvider>
         </InstanceContext.Provider>
       </ToastProvider>

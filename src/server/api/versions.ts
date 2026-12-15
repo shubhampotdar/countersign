@@ -4,7 +4,7 @@
  */
 import * as api from '../../shared/api/versions';
 import { modelRef } from '../work/model-ref';
-import { MIME_TYPES } from '../file-kinds';
+import { extensionFor, mimeOf } from '../file-kinds';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { FileReply, OK, RawJson, type Route, route } from './route';
@@ -37,8 +37,8 @@ export function versionRoutes(wf: Workflow): Route[] {
           : `v${version.number}`;
         return new FileReply(
           bytes,
-          `${stem(file.name)} (${label}).${file.kind}`,
-          MIME_TYPES[file.kind],
+          `${stem(file.name)} (${label}).${extensionFor(file.name, file.kind)}`,
+          mimeOf(file.name, file.kind),
         );
       },
     ),

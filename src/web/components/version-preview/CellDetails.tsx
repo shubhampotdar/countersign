@@ -6,6 +6,7 @@ import { Blame } from '../Blame';
 import { focusIfLost, takeLostFocus } from '../focus-landing';
 import { a1, cellKey, type Selection } from '../sheet-grid/addresses';
 import type { NewKeyOutput } from './preview';
+import { BusyButton } from '../BusyButton';
 
 /** A key output already on this file, to mark its cell. */
 export interface OutputMarker {
@@ -154,15 +155,16 @@ function MakeOutputForm({
         <button type="button" className="btn sm" onClick={onClose}>
           Cancel
         </button>
-        <button
+        <BusyButton
           type="button"
           className="btn sm primary"
-          disabled={!label.trim() || busy}
+          busy={busy}
+          disabled={!label.trim()}
           onClick={save}
           data-testid="save-output"
         >
           Add key output
-        </button>
+        </BusyButton>
       </div>
     </div>
   );

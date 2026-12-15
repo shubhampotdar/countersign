@@ -5,7 +5,7 @@
 import * as api from '../../shared/api/workspaces';
 import { APP_NAME } from '../../shared/glossary';
 import { HttpError } from '../errors';
-import { kindFromName } from '../file-kinds';
+import { FILE_KINDS, kindFromName } from '../file-kinds';
 import type { IdentityCore } from '../auth/core';
 import type { ChangeRequestSearch } from '../db/tables/change-requests';
 import type { Workflow } from '../workflow';
@@ -130,7 +130,7 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
         if (!kind || !kindB)
           throw new HttpError(
             'invalid_request',
-            'Only .xlsx workbooks and .docx documents can be compared.',
+            `Only a ${FILE_KINDS.xlsx.noun} or a ${FILE_KINDS.docx.noun} can be compared.`,
           );
         if (kind !== kindB)
           throw new HttpError(

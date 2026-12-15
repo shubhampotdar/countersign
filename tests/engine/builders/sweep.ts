@@ -13,6 +13,7 @@
  * holds is mutated. What is left out is said here, each with its reason.
  */
 import JSZip from 'jszip';
+import { canonicalXml } from '../../../src/engine/common/canonical-xml';
 import { validatePackage } from '../../../src/engine/common/validate';
 import { diffDocs, type DocDiff } from '../../../src/engine/docx/diff';
 import { docxEngine } from '../../../src/engine/docx/engine';
@@ -258,11 +259,66 @@ export function documentEdits(diff: DocDiff): string[] {
 
 /**
  * Mutations of what the cell model holds (a cell's elements, its type and
- * style, a row's presence; styles as the cells show them): the merged file
- * holds them when it reads as the wanted file does, whatever its bytes.
+ * style, a row's presence): the merged file holds them when it reads as the
+ * wanted file does, whatever its bytes.
  */
 const MODELLED =
-  /^xl\/worksheets\/sheetN\.xml (c|v|f|is|t|r|rPh|row \(removed\)|row \(doubled\))(?=\s|$)(?! cm)|^xl\/styles\.xml (xf|font|fill|border|numFmt|b|i|u|sz|color|name|family|scheme|patternFill|fgColor|bgColor|left|right|top|bottom|alignment|protection)\b/;
+  /^xl\/worksheets\/sheetN\.xml (c|v|f|is|t|r|rPh|row \(removed\)|row \(doubled\))(?=\s|$)(?! cm)/;
+
+/** The styles part's numbered lists, and the item of each. */
+const STYLE_LISTS: Array<[string, string]> = [
+  ['numFmts', 'numFmt'],
+  ['fonts', 'font'],
+  ['fills', 'fill'],
+  ['borders', 'border'],
+  ['cellStyleXfs', 'xf'],
+  ['cellXfs', 'xf'],
+  ['dxfs', 'dxf'],
+];
+
+/** A styles part as items by list (a number format by its code: it is imported under the next free number) and the rest. */
+function styleItemsOf(xml: string): { items: Map<string, Set<string>>; rest: string } {
+  const items = new Map<string, Set<string>>();
+  let rest = xml;
+  for (const [list, tag] of STYLE_LISTS) {
+    const block =
+      new RegExp(`<(?:\\w+:)?${list}\\b[^>]*?(?:/>|>[\\s\\S]*?</(?:\\w+:)?${list}>)`).exec(
+        xml,
+      )?.[0] ?? '';
+    rest = rest.replace(block, '');
+    const found = new Set<string>();
+    for (const match of block.matchAll(
+      new RegExp(`<(?:\\w+:)?${tag}\\b[^>]*?(?:/>|>[\\s\\S]*?</(?:\\w+:)?${tag}>)`, 'g'),
+    ))
+      found.add(
+        canonicalXml(tag === 'numFmt' ? match[0].replace(/\snumFmtId="\d+"/, '') : match[0]),
+      );
+    items.set(list, found);
+  }
+  return { items, rest: canonicalXml(rest) };
+}
+
+/** A package's styles part as items by list. */
+const stylesOf = async (bytes: Buffer) =>
+  styleItemsOf((await (await JSZip.loadAsync(bytes)).file(STYLES)?.async('string')) ?? '');
+
+/**
+ * A styles mutation the merge carried by value: the cells' formats read as
+ * wanted (the model says so), every list item the mutated side has that base
+ * has not is in the merged file (a cell's new font, or one no cell uses, is
+ * there), and what is not in a list is as wanted. Base's items the merged
+ * file keeps beside them change nothing a cell shows.
+ */
+async function stylesCarried(written: Buffer, wantedBytes: Buffer, base: Buffer): Promise<boolean> {
+  const [b, w, r] = await Promise.all([stylesOf(base), stylesOf(wantedBytes), stylesOf(written)]);
+  if (w.rest !== r.rest) return false;
+  for (const [list, items] of w.items)
+    for (const item of items)
+      if (!b.items.get(list)?.has(item) && !r.items.get(list)?.has(item)) return false;
+  return true;
+}
+
+const STYLES = 'xl/styles.xml';
 
 /** Whether the merged file holds the mutation. */
 async function holds(
@@ -270,6 +326,7 @@ async function holds(
   mutation: Mutation,
   wanted: unknown,
   read: unknown,
+  base?: Buffer,
 ): Promise<boolean> {
   if (wanted !== undefined && read !== undefined) {
     const edits =
@@ -278,6 +335,8 @@ async function holds(
         : documentEdits(diffDocs(wanted as DocModel, read as DocModel));
     if (edits.length) return false;
     if (MODELLED.test(mutation.key)) return true;
+    if (mutation.part === STYLES && base && (await stylesCarried(written, mutation.bytes, base)))
+      return true;
   }
   const xml = (await (await JSZip.loadAsync(written)).file(mutation.part)?.async('string')) ?? '';
   const element = `<(?:[\\w.-]+:)?${escapeRegExp(mutation.element)}\\b`;
@@ -335,7 +394,7 @@ export async function sweepOne(
         buffer: Buffer;
         lost?: string[];
       }>;
-      selfCheck: (written: M) => { ok: boolean; residue: string[] };
+      selfCheck: (written: M) => { ok: boolean; residue: string[]; notCarried?: string[] };
     },
     parse: (buffer: Buffer) => Promise<M>,
   ): Promise<{ outcome: Outcome; said?: string }> {
@@ -343,10 +402,12 @@ export async function sweepOne(
     const written = await result.write({ base, main, branch: draft });
     const read = await parse(written.buffer);
     const wanted = await parse(mutation.bytes);
-    if (await holds(written.buffer, mutation, wanted, read)) return { outcome: 'carried' };
+    if (await holds(written.buffer, mutation, wanted, read, base)) return { outcome: 'carried' };
     if (written.lost?.length) return { outcome: 'named', said: written.lost.join(' ') };
     const check = result.selfCheck(read);
     if (!check.ok) return { outcome: 'refused', said: check.residue.join(' ') };
+    // what the comparison of the merged file with both sides named (round 11)
+    if (check.notCarried?.length) return { outcome: 'named', said: check.notCarried.join(' ') };
     return { outcome: 'silent' };
   }
 }

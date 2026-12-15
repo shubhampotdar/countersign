@@ -15,6 +15,7 @@ import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { AuthFrame } from '../../shell/AuthFrame';
 import { useToast } from '../../toast';
+import { BusyButton } from '../../components/BusyButton';
 
 export function SetupPage(): ReactElement {
   const { signedIn, retry } = useIdentity();
@@ -71,14 +72,14 @@ export function SetupPage(): ReactElement {
           autoComplete="new-password"
           testId="setup-password"
         />
-        <button
+        <BusyButton
           type="submit"
           className="btn primary lg"
-          disabled={form.busy}
+          busy={form.busy}
           data-testid="setup-submit"
         >
           Create account
-        </button>
+        </BusyButton>
       </form>
     </AuthFrame>
   );

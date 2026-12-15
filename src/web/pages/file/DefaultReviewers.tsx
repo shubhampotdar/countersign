@@ -16,6 +16,7 @@ import { useFocusAfterRemoval } from '../../components/useFocusAfterRemoval';
 import { Avatar } from '../../components/ui';
 import { nameOf, usePeople } from '../../people';
 import { listChanges, rebaseList } from '../../rebase';
+import { BusyButton } from '../../components/BusyButton';
 
 /** A change refused because the list changed since it was shown: what it was made on, and to. */
 interface Refused {
@@ -122,22 +123,22 @@ export function DefaultReviewers({
               change is kept on top of that, below; it is not saved yet.
             </span>
             <div className="row" style={{ gap: 8 }}>
-              <button
+              <BusyButton
                 type="button"
                 className="btn sm primary"
-                disabled={saving.busy}
+                busy={saving.busy}
                 onClick={() => void save(waiting.list)}
               >
                 Save the list
-              </button>
-              <button
+              </BusyButton>
+              <BusyButton
                 type="button"
                 className="btn sm"
-                disabled={saving.busy}
+                busy={saving.busy}
                 onClick={() => setWaiting(null)}
               >
                 Leave it as it is now
-              </button>
+              </BusyButton>
             </div>
           </div>
         ) : null}

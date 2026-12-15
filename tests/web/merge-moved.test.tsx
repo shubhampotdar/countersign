@@ -60,6 +60,7 @@ function previewOf(conflicts: MergeConflict[], on = SEEN): MergePreview {
     conflicts,
     unresolved: conflicts.length,
     stats: null,
+    notCarried: null,
     impact: null,
     writer: null,
     interactions: null,

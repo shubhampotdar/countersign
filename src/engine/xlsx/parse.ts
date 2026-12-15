@@ -19,11 +19,13 @@ import {
   type Workbook,
   type WorkbookModel,
 } from './types';
-import { addItems } from './items-read';
+import { addItems, workbookParts } from './items-read';
+import { keepWidthRuns, widthRunsOf } from './column-widths';
 import { formatValue } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 import { inventory } from './parts';
-import { attachResidue, residueOf } from './residue';
+import { attachFormatsWhenAsked } from './cell-format';
+import { attachResidueWhenAsked, residueOf } from './residue';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { unmergedOf } from './unmodelled';
 import { faultsOf, wayThroughOf } from '../common/written-faults';
@@ -197,10 +199,28 @@ export function modelFromWorkbook(
 }
 
 /** The model of a workbook's verified package: its cells, and its names, notes, rules and sheet states. */
+const SHEET_DATA = Buffer.from('sheetData');
+
+/** A sheet part up to its cells, where its column definitions are: a large sheet is not decoded whole. */
+function headOf(pkg: Package, path: string): string | undefined {
+  const bytes = pkg.content(path);
+  if (!bytes) return undefined;
+  const at = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).indexOf(SHEET_DATA);
+  return new TextDecoder().decode(at < 0 ? bytes : bytes.subarray(0, at)).replace(/^\uFEFF/, '');
+}
+
 export async function modelOf(pkg: Package, limits: Limits): Promise<Workbook> {
   const text = new TextCount(limits);
   const model = complete(modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits, text));
   addDataTables(model, pkg, limits);
+  // the widths as the parts write them: ExcelJS's copy has its column spans clipped (column-widths.ts)
+  const sheetParts = workbookParts(pkg, limits)?.sheets;
+  for (const sheet of model.sheets) {
+    const path = sheetParts?.get(sheet.name);
+    // the part as written, not the copy ExcelJS is given; only what comes before the cells
+    const xml = path ? headOf(pkg, path) : undefined;
+    if (xml) keepWidthRuns(sheet, widthRunsOf(xml));
+  }
   addItems(model, pkg, limits, text);
   const tables = [...tablesOf(pkg, limits)].flatMap(([sheet, list]) =>
     list.map((table) => ({
@@ -216,9 +236,18 @@ export async function modelOf(pkg: Package, limits: Limits): Promise<Workbook> {
   );
   model.tables = tables;
   model.parts = inventory(pkg, limits);
-  // what the package holds beyond the model, for comparisons (residue.ts)
-  const residue = residueOf(pkg, limits, model);
-  if (residue) attachResidue(model, residue);
+  // what the package holds beyond the model, for comparisons (residue.ts): built when one first
+  // asks, from the sheets' names as read now, so a write or a recalculation never pays for it
+  const names = model.sheets.map((sheet) => sheet.name);
+  let residue: ReturnType<typeof residueOf> | null = null;
+  const built = (): ReturnType<typeof residueOf> => (residue ??= residueOf(pkg, limits, names));
+  attachResidueWhenAsked(model, built);
+  // each cell's format, all it says: the one answer to whether it changed (cell-format.ts)
+  for (const [i, sheet] of model.sheets.entries())
+    attachFormatsWhenAsked(sheet, () => {
+      const read = built();
+      return read && { cells: read.sheets[names[i] ?? '']?.cells ?? {}, styles: read.cellStyles };
+    });
   // empty cells with a format stay out of the model, but ExcelJS holds them: the merge budget counts them
   const written = writtenCellsOf(pkg) ?? 0;
   let modelled = 0;

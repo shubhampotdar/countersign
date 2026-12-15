@@ -2,8 +2,9 @@
 /**
  * A tab belongs to the person it was opened as. When another tab signs out and in as someone
  * else (or, in the demo, acts as someone else), this tab finds out from the next answer, or from
- * the one read it makes when it is shown again: the page gives way to a notice naming whose page
- * it was and who is signed in now, nothing more is sent, and what was typed stays kept for the
+ * the one read it makes when it is shown again: a notice over the page (which stays as it was,
+ * scrolled where it was, behind it) names whose page it was and who is signed in now, nothing more
+ * is sent, and what was typed stays kept for the
  * person who typed it. Switching person in this tab, or the same person in two tabs, is no such
  * thing.
  */
@@ -87,13 +88,17 @@ describe.each([
     const calls = serve(demo);
     const close = open();
     await typeComment('Half a thought from Priya');
+    const box = screen.getByTestId('new-comment');
     // in another tab: Ada now
     signedIn = 'ada';
     showTab();
     const notice = await screen.findByTestId('another-person');
     await waitFor(() => expect(notice.textContent).toContain('Ada Lovelace'));
     expect(notice.textContent).toContain('This page was Priya Raman’s.');
-    expect(screen.queryByTestId('new-comment')).toBeNull();
+    // over the page, not in place of it: the same page, as it was, behind the notice
+    expect(notice.closest('dialog')).not.toBeNull();
+    expect(screen.getByTestId('new-comment')).toBe(box);
+    expect((box as HTMLTextAreaElement).value).toBe('Half a thought from Priya');
     expect(screen.getByTestId('another-person-reload').textContent).toContain(
       'Continue as Ada Lovelace',
     );

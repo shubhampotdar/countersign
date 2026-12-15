@@ -19,9 +19,10 @@ import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { oneSheet } from './builders/packages';
 import { buildZip, type RawEntry } from './builders/zip';
 import { must } from '../helpers';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
-const FILES = readdirSync(DIR).filter((name) => name.endsWith('.xlsx'));
+const FILES = readdirSync(DIR).filter((name) => isKind(name, 'xlsx'));
 const RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 

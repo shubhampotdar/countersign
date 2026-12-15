@@ -32,7 +32,8 @@ import type { SheetTransform } from './formula';
 import { workbookParts } from './items-read';
 import { partKindName } from './parts';
 import { ROW_SETTINGS, rowSettings } from './row-attributes';
-import { cellKey, type CellModel, type SheetModel, type WorkbookModel } from './types';
+import { stylesOf, type Styles } from './style-formats';
+import { cellKey, type CellModel, type SheetModel } from './types';
 import {
   BLOCK_NAMES,
   blocksByKey,
@@ -143,16 +144,6 @@ export function isOnlyStamp(part: string, xml: string): boolean {
   return /^docProps\/custom\.xml$/i.test(part) && !/<(?:\w+:)?property\b/.test(xml);
 }
 
-/** The styles part's lists by number, for a style index read whole. */
-interface Styles {
-  /** each cell format (cellXfs) as all it says: font, fill, border, number format, alignment, protection, named style */
-  whole: string[];
-  /** each cell format as what the model does not hold of it: protection, a leading apostrophe, the named style */
-  beyond: string[];
-  /** the differential formats (conditional formats, tables, table styles), canonical, by number */
-  dxfs: string[];
-}
-
 /** A text with each differential format it names by number (`…dxfId`) named by what that format says. */
 function withDxfs(text: string, dxfs: string[]): string {
   if (!dxfs.length) return text;
@@ -160,73 +151,6 @@ function withDxfs(text: string, dxfs: string[]): string {
     /\b(\w*[dD]xfId)\s*=\s*"(\d+)"/g,
     (_, name: string, index: string) => `${name}="${hash(dxfs[Number(index)] ?? index)}"`,
   );
-}
-
-/** A list's items as written (`raw`), or canonical. */
-function listOf(xml: string, list: string, item: string, raw = false): string[] {
-  const body = new RegExp(
-    `<(?:\\w+:)?${list}\\b[^>]*?(?:/>|>([\\s\\S]*?)</(?:\\w+:)?${list}>)`,
-  ).exec(xml)?.[1];
-  if (!body) return [];
-  return [
-    ...body.matchAll(
-      new RegExp(`<(?:\\w+:)?${item}\\b[^>]*?(?:/>|>[\\s\\S]*?</(?:\\w+:)?${item}>)`, 'g'),
-    ),
-  ].map((match) => (raw ? match[0] : canonicalXml(match[0])));
-}
-
-function stylesOf(pkg: Package): Styles {
-  const xml = textOf(pkg, STYLES_PART) ?? '';
-  const formats = new Map(
-    [...xml.matchAll(/<(?:\w+:)?numFmt\b[^>]*>/g)].map((match) => {
-      const attributes = attributesOf(match[0]);
-      return [attributes.numFmtId, attributes.formatCode ?? ''] as const;
-    }),
-  );
-  const fonts = listOf(xml, 'fonts', 'font');
-  const fills = listOf(xml, 'fills', 'fill');
-  const borders = listOf(xml, 'borders', 'border');
-  const named = new Map(
-    [...xml.matchAll(/<(?:\w+:)?cellStyle\b[^>]*>/g)].map((match) => {
-      const attributes = attributesOf(match[0]);
-      return [attributes.xfId, attributes.name ?? ''] as const;
-    }),
-  );
-  // as written: their attributes are read
-  const xfs = listOf(xml, 'cellXfs', 'xf', true);
-  const whole: string[] = [];
-  const beyond: string[] = [];
-  for (const xf of xfs) {
-    const attributes = attributesOf(/<[^>]*>/.exec(xf)?.[0] ?? '');
-    const protection = canonicalXml(/<(?:\w+:)?protection\b[^>]*\/?>/.exec(xf)?.[0] ?? '');
-    const style = named.get(attributes.xfId ?? '0') ?? '';
-    const beyondText = [
-      protection,
-      attributes.quotePrefix === '1' ? 'quotePrefix' : '',
-      style && style !== 'Normal' ? `style=${style}` : '',
-      attributes.pivotButton === '1' ? 'pivotButton' : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    beyond.push(beyondText);
-    const numFmt = attributes.numFmtId ?? '0';
-    // all the format says: what it points at, as what that is, and the rest of it as written
-    // (which parts Excel is told to apply are left out: it applies what the format says)
-    const own = canonicalXml(
-      xf.replace(/\s(fontId|fillId|borderId|numFmtId|xfId|apply\w+)\s*=\s*("[^"]*"|'[^']*')/g, ''),
-    );
-    whole.push(
-      [
-        fonts[Number(attributes.fontId ?? 0)] ?? '',
-        fills[Number(attributes.fillId ?? 0)] ?? '',
-        borders[Number(attributes.borderId ?? 0)] ?? '',
-        `numFmt=${formats.get(numFmt) ?? numFmt}`,
-        `base=${style || `#${attributes.xfId ?? 0}`}`,
-        own,
-      ].join('|'),
-    );
-  }
-  return { whole, beyond, dxfs: listOf(xml, 'dxfs', 'dxf') };
 }
 
 /** The shared strings that hold formatted runs, by number, canonical; empty when none does. */
@@ -390,11 +314,29 @@ export function attachResidue<T extends object>(model: T, residue: unknown): voi
   });
 }
 
-/** The workbook's residue, read from its package with its model (sheets' names as the model's). */
+/**
+ * Puts a residue on a model that is built only when something first asks for
+ * it (a comparison, a merge's check): reading a workbook to write it or
+ * recalculate it never does, and the residue's memory is spent only where it
+ * is used. Out of sight as `attachResidue` puts it.
+ */
+export function attachResidueWhenAsked<T extends object>(model: T, build: () => unknown): void {
+  Object.defineProperty(model, 'residue', {
+    get: () => {
+      const residue = build();
+      attachResidue(model, residue);
+      return residue;
+    },
+    enumerable: false,
+    configurable: true,
+  });
+}
+
+/** The workbook's residue, read from its package, its sheets named as the model names them. */
 export function residueOf(
   pkg: Package,
   limits: Limits,
-  model: WorkbookModel,
+  sheetNames: readonly string[],
 ): WorkbookResidue | undefined {
   const parts = workbookParts(pkg, limits);
   if (!parts) return undefined;
@@ -436,8 +378,8 @@ export function residueOf(
   }
   out.cellStyles = styles.whole;
   const rich = richStrings(pkg);
-  for (const sheet of model.sheets) {
-    const path = parts.sheets.get(sheet.name);
+  for (const name of sheetNames) {
+    const path = parts.sheets.get(name);
     const xml = path && textOf(pkg, path);
     if (!path || !xml) continue;
     const rows: Record<number, string> = {};
@@ -446,7 +388,7 @@ export function residueOf(
         /(^| )s=(\d+)/,
         (_, lead: string, s: string) => `${lead}s=${styles.whole[Number(s)] ?? s}`,
       );
-    out.sheets[sheet.name] = {
+    out.sheets[name] = {
       shell: withDxfs(shellOf(xml, linksOf(pkg, path)), styles.dxfs),
       rows,
       cells: cellExtras(xml, rich),
@@ -572,7 +514,9 @@ const listed = (places: string[]): string =>
  * their models, the earlier one's moved into the later one's layout by
  * `transforms` (by the earlier one's sheet names, lower-cased) and `pairs`
  * (the earlier sheet's name to the later one's). Empty when either has no
- * residue (a model the engine made, not read from a file).
+ * residue (a model the engine made, not read from a file). A phrase
+ * that lists columns, rows or cells (the first three) has the whole list
+ * in `places`, when given.
  */
 export function residueDifferences(
   a: WorkbookResidue | undefined,
@@ -580,6 +524,7 @@ export function residueDifferences(
   pairs: Array<{ a: string; b: string; sheetA?: SheetModel; sheetB?: SheetModel }>,
   transforms: Map<string, SheetTransform>,
   maxDepth: number,
+  places?: Map<string, string[]>,
 ): string[] {
   if (!a || !b) return [];
   const out: string[] = [];
@@ -650,10 +595,12 @@ export function residueDifferences(
     const colPhrases = new Map<string, number[]>();
     for (const c of new Set([...colsA.keys(), ...colsB.keys()]))
       for (const phrase of colPhrase(colsA.get(c), colsB.get(c))) appendTo(colPhrases, phrase, c);
-    for (const [phrase, cols] of colPhrases)
-      out.push(
-        `${phrase} on “${pair.b}” (column${cols.length > 1 ? 's' : ''} ${listed(cols.toSorted((p, q) => p - q).map(colToLetters))})`,
-      );
+    for (const [phrase, cols] of colPhrases) {
+      const letters = cols.toSorted((p, q) => p - q).map(colToLetters);
+      const said = `${phrase} on “${pair.b}” (column${cols.length > 1 ? 's' : ''} ${listed(letters)})`;
+      out.push(said);
+      places?.set(said, letters);
+    }
     const rowsA = new Map<number, string>();
     for (const [r, settings] of Object.entries(x.rows)) {
       const at = transform ? transform.rows.get(Number(r)) : Number(r);
@@ -662,10 +609,12 @@ export function residueDifferences(
     const rowPhrases = new Map<string, number[]>();
     for (const r of new Set([...rowsA.keys(), ...Object.keys(y.rows).map(Number)]))
       for (const phrase of rowPhrase(rowsA.get(r), y.rows[r])) appendTo(rowPhrases, phrase, r);
-    for (const [phrase, rows] of rowPhrases)
-      out.push(
-        `${phrase} on “${pair.b}” (row${rows.length > 1 ? 's' : ''} ${listed(rows.toSorted((p, q) => p - q).map(String))})`,
-      );
+    for (const [phrase, rows] of rowPhrases) {
+      const numbers = rows.toSorted((p, q) => p - q).map(String);
+      const said = `${phrase} on “${pair.b}” (row${rows.length > 1 ? 's' : ''} ${listed(numbers)})`;
+      out.push(said);
+      places?.set(said, numbers);
+    }
     const movedKey = (key: string): string | undefined => {
       const [r, c] = key.split(':').map(Number);
       const atR = transform ? transform.rows.get(r) : r;
@@ -698,14 +647,16 @@ export function residueDifferences(
       const [ea, eb] = [cellsA.get(key), y.cells[key]];
       for (const phrase of cellPhrase(ea, eb)) say(phrase, key);
       if (formatOf(ea, a.cellStyles) === formatOf(eb, b.cellStyles)) continue;
-      // a format the cell list shows already: a cell added or removed, or its bold, italic, colours or number format changed
+      // a format the cell list shows already: a cell either version has (cell-format.ts answers for it)
       const [ma, mb] = [modelCellA(key), pair.sheetB?.cells[key]];
-      if (!ma !== !mb) continue;
-      if (ma && mb && (ma.styleKey !== mb.styleKey || ma.numFmt !== mb.numFmt)) continue;
+      if (ma || mb) continue;
       say(CELL_FORMATS, key);
     }
-    for (const [phrase, cells] of cellPhrases)
-      out.push(`${phrase} on “${pair.b}” (${listed(cells)})`);
+    for (const [phrase, cells] of cellPhrases) {
+      const said = `${phrase} on “${pair.b}” (${listed(cells)})`;
+      out.push(said);
+      places?.set(said, cells);
+    }
   }
   for (const [label, x, y] of [
     ['of the styles', a.styles, b.styles],

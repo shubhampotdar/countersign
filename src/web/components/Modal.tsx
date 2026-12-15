@@ -13,6 +13,7 @@ import { X } from 'lucide-react';
 import type { ApiError } from '../api/client';
 import { ErrorState } from './states';
 import { takeFocusLeftLost } from './focus-landing';
+import { BusyButton } from './BusyButton';
 
 export function Modal({
   title,
@@ -108,15 +109,15 @@ export function Modal({
           {title}
         </h2>
         {dismissible ? (
-          <button
+          <BusyButton
             type="button"
             className="btn ghost sm"
             onClick={close}
-            disabled={busy}
+            busy={busy}
             aria-label="Close"
           >
             <X size={16} />
-          </button>
+          </BusyButton>
         ) : null}
       </div>
       {onSubmit ? (

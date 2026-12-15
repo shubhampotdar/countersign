@@ -16,6 +16,7 @@ import { useCheckedForm } from './form';
 import { useIdentity } from './IdentityProvider';
 import { keptAcrossReload, keptAnything } from '../kept';
 import { signInFor } from './next';
+import { BusyButton } from '../components/BusyButton';
 
 export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
   const { signedIn, signOut } = useIdentity();
@@ -48,17 +49,17 @@ export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
       onSubmit={form.submit}
       footer={
         <>
-          <button type="button" className="btn" onClick={leave} disabled={form.busy}>
+          <BusyButton type="button" className="btn" onClick={leave} busy={form.busy}>
             Go to sign-in page
-          </button>
-          <button
+          </BusyButton>
+          <BusyButton
             type="submit"
             className="btn primary"
-            disabled={form.busy}
+            busy={form.busy}
             data-testid="session-sign-in"
           >
             Sign in
-          </button>
+          </BusyButton>
         </>
       }
     >

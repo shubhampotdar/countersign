@@ -76,6 +76,7 @@ const FORMS: Form[] = [
         draftId={DRAFT_PAGE.draft.id}
         headVersionId={newest}
         kind="xlsx"
+        fileName="Model.xlsx"
         onDone={() => undefined}
       />
     ),

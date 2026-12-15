@@ -55,6 +55,7 @@ import {
   type WorkbookModel,
 } from './types';
 import type { AxisMap } from './formula';
+import { bothFormattedNotices, mergeFormats } from './cell-format';
 
 export interface MergeResult {
   model: WorkbookModel;
@@ -671,6 +672,9 @@ export function mergeWorkbooks(
     naming,
     axisNotices,
   );
+  // each place's format from the side that changed it, all it says (cell-format.ts)
+  const formats = mergeFormats(planSheets, { base, main, branch }, sheets);
+  axisNotices.push(...bothFormattedNotices(formats));
   // the merged file is Main's with the draft's changes: its date system, precision and tables
   let model: Workbook = {
     sheets,
@@ -678,7 +682,10 @@ export function mergeWorkbooks(
     precisionAsDisplayed: !!main.precisionAsDisplayed,
     tables: [],
   };
-  const plan: MergePlan = { sheets: planSheets };
+  const plan: MergePlan = {
+    sheets: planSheets,
+    ...(formats.default ? { formats: { default: formats.default } } : {}),
+  };
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
   const carriedBefore = runReads.carried;
   mergeItems({ base, main, branch }, plan, model, log);

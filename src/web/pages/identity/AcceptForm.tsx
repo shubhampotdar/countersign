@@ -20,6 +20,7 @@ import { FormFailure, PasswordField, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
 import { useIdentity } from '../../identity/IdentityProvider';
 import { forgetToken } from './useTokenLookup';
+import { BusyButton } from '../../components/BusyButton';
 
 /** What the invitation page is told after signing in: accept the invitation straight away. */
 export const JOIN_ON_ARRIVAL = { join: true } as const;
@@ -77,9 +78,9 @@ function NewAccountForm({ token, email }: { token: string; email: string }): Rea
         autoComplete="new-password"
         testId="accept-password"
       />
-      <button type="submit" className="btn primary lg" disabled={form.busy} data-testid="accept">
+      <BusyButton type="submit" className="btn primary lg" busy={form.busy} data-testid="accept">
         Create account and join
-      </button>
+      </BusyButton>
     </form>
   );
 }
@@ -115,9 +116,9 @@ function ExistingAccountForm({ email }: { email: string }): ReactElement {
         first
         testId="accept-password"
       />
-      <button type="submit" className="btn primary lg" disabled={form.busy} data-testid="accept">
+      <BusyButton type="submit" className="btn primary lg" busy={form.busy} data-testid="accept">
         Sign in and join
-      </button>
+      </BusyButton>
     </form>
   );
 }

@@ -6,6 +6,7 @@ import type { InstanceRole } from '../../../shared/api/identity';
 import { call } from '../../api/call';
 import { FormFailure, TextField } from '../../identity/fields';
 import { useCheckedForm } from '../../identity/form';
+import { BusyButton } from '../../components/BusyButton';
 
 /** The endpoint's own body schema, so the form refuses what the server would. */
 const NewAccountBody = createUser.body;
@@ -56,9 +57,9 @@ export function NewAccountForm({
             <option value="admin">Administrator</option>
           </select>
         </label>
-        <button type="submit" className="btn primary" disabled={form.busy}>
+        <BusyButton type="submit" className="btn primary" busy={form.busy}>
           {form.busy ? 'Making…' : 'Make account'}
-        </button>
+        </BusyButton>
       </div>
       <FormFailure failure={form.failure} />
     </form>

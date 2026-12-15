@@ -1,17 +1,16 @@
 /**
- * What the packages hold beyond the models, merged with nothing lost unsaid
- * (the tenth review). Once the comparison could see the parts beyond the
- * cells (must 4), the workbook sweep found 76 merges that lost a change
- * there with nothing said: the draft's default cell format, formats beyond
- * what the cell list shows, a cell cleared with its format.
+ * What the packages hold beyond the models, merged with nothing lost unsaid.
+ * Once the comparison could see the parts beyond the cells (the tenth
+ * review), the workbook sweep found merges that lost a change there with
+ * nothing said: the draft's default cell format, formats beyond what the
+ * cell list shows, a cell or a row cleared with its format.
  *
- * Done: the patch writer counts the cells that kept Main's formatting as
- * lost, as its notice says. Not done (reported, a decision is needed): the
- * rest. A self-check rule that stops a merge where the merged file is not a
- * side's and the other side did not change the place caught every case, but
- * stopped 47 merges of the suite whose loss the rebuild writer already
- * warns of in general words; the writer would first have to name each place
- * it cannot carry in `lost`.
+ * The eleventh review's rule: nothing a side changed is missing from the
+ * merged file unless it is carried, decided or named, and what was not
+ * carried is computed (the self-check's `notCarried`), not only reported by
+ * the writer. A cell's format is merged three ways like its value
+ * (cell-format.ts), in both writers; so are the default format and the
+ * rows' and columns' styles (unmodelled.ts). These were the sweep's cases.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +21,7 @@ import { mutations, workbookEdits } from './builders/sweep';
 
 const REAL = join(__dirname, '../fixtures/real/xlsx');
 
-/** The draft is the mutation, Main the file as it was: what the merge writes, and what it says. */
+/** The draft is the mutation, Main the file as it was: what the merge writes, says and checks. */
 async function merged(file: string, key: string) {
   const base = readFileSync(join(REAL, file));
   const mutation = (await mutations(base)).find((one) => one.key === key);
@@ -31,25 +30,51 @@ async function merged(file: string, key: string) {
   const result = xlsxEngine.merge(b, b, d, {});
   const written = await result.write({ base, main: base, branch: mutation.bytes });
   const read = await xlsxEngine.parse(written.buffer);
+  const check = result.selfCheck(read);
   return {
     // what of the draft the merged file does not hold
     missing: workbookEdits(diffWorkbooks(d, read)),
-    lost: written.lost ?? [],
+    named: [...(written.lost ?? []), ...(check.notCarried ?? [])],
+    ok: check.ok,
   };
 }
 
 describe('a change beyond the cells is carried, named, or stops the merge', () => {
-  it('cells that kept Main’s formatting are lost, as the notice says', async () => {
-    const { missing, lost } = await merged(
+  it.each([
+    [
       'right-to-left.xlsx',
       'xl/worksheets/sheetN.xml row (removed)',
-    );
-    expect(missing.length).toBeGreaterThan(0);
-    expect(lost).toEqual([expect.stringMatching(/kept Main’s formatting/)]);
+      'a row cleared with its format',
+    ],
+    ['comments.xlsx', 'xl/styles.xml font (removed)', 'the default font removed'],
+    ['comments.xlsx', 'xl/styles.xml sz val', 'the default font’s size'],
+    ['xlookup.xlsx', 'xl/worksheets/sheetN.xml c s', 'the style of a cell'],
+    [
+      'simple-monthly-budget.xlsx',
+      'xl/worksheets/sheetN.xml c (removed)',
+      'a cell cleared with its format',
+    ],
+    [
+      'simple-monthly-budget.xlsx',
+      'xl/worksheets/sheetN.xml row (removed)',
+      'a row with its format',
+    ],
+  ])('%s, %s (%s): carried, nothing named', async (file, key) => {
+    const { missing, named, ok } = await merged(file, key);
+    expect(missing).toEqual([]);
+    expect(named).toEqual([]);
+    expect(ok).toBe(true);
   });
 
-  // the sweep's silent cases, until the writer names each place it cannot carry
-  it.todo('comments.xlsx, the draft’s default font removed: carried or named');
-  it.todo('xlookup.xlsx, the draft’s style of a cell: carried or named');
-  it.todo('simple-monthly-budget.xlsx, a cell cleared with its format: carried or named');
+  it('a draft’s style the merged file cannot hold (a number format it does not define) is named by place', async () => {
+    const { missing, named, ok } = await merged(
+      'DateFormatTests.xlsx',
+      'xl/styles.xml numFmt numFmtId',
+    );
+    expect(missing.length).toBeGreaterThan(0);
+    expect(ok).toBe(true);
+    expect(named).toContainEqual(
+      expect.stringMatching(/^The draft’s .*Tests!C2 .* was not carried\.$/),
+    );
+  });
 });

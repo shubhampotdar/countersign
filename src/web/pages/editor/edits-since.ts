@@ -34,6 +34,34 @@ const messageSince = (sent: string, now: string): string => (now === sent ? '' :
 const sameRowEdit = (a: RowEdit, b: RowEdit): boolean =>
   a.kind === b.kind && a.sheet === b.sheet && a.row === b.row;
 
+/** The rows inserted or deleted since `sent`: those after the ones it sent, which came first. */
+function rowsSince(sent: readonly RowEdit[], now: readonly RowEdit[]): RowEdit[] {
+  const sentFirst = sent.length <= now.length && sent.every((edit, i) => sameRowEdit(edit, now[i]));
+  return sentFirst ? now.slice(sent.length) : [...now];
+}
+
+/** `cells` (per sheet), moved by the rows inserted or deleted in `rows`. */
+function shiftedBy(
+  cells: TypedCells,
+  rows: readonly RowEdit[],
+): Record<string, Record<string, string>> {
+  const moved: Record<string, Record<string, string>> = {};
+  for (const [sheet, typed] of Object.entries(cells)) moved[sheet] = { ...typed };
+  for (const edit of rows) {
+    moved[edit.sheet] = shiftTyped(
+      moved[edit.sheet] ?? {},
+      edit.row,
+      edit.kind === 'insertRow' ? 1 : -1,
+    );
+  }
+  return moved;
+}
+
+/** Where the cells `sent` typed are now, with what it typed there (rows changed since moved them). */
+export function sentWhereNow(sent: SheetEditsNow, nowRowEdits: readonly RowEdit[]): TypedCells {
+  return shiftedBy(sent.typed, rowsSince(sent.rowEdits, nowRowEdits));
+}
+
 /**
  * What is left to save of a workbook's edits once `sent` was saved. `originalAt` is what a cell
  * held before any edit, where it is now (rows inserted or deleted since moved it).
@@ -43,22 +71,10 @@ export function sheetEditsSince(
   now: SheetEditsNow,
   originalAt: (sheet: string, key: string) => string,
 ): SheetEditsNow {
-  // the rows changed since: those after the ones the save sent, which were changed first
-  const sentFirst =
-    sent.rowEdits.length <= now.rowEdits.length &&
-    sent.rowEdits.every((edit, i) => sameRowEdit(edit, now.rowEdits[i]));
-  const rowsSince = sentFirst ? now.rowEdits.slice(sent.rowEdits.length) : [...now.rowEdits];
-  // where the cells the save sent are now
-  const sentNow: Record<string, Record<string, string>> = {};
-  for (const [sheet, cells] of Object.entries(sent.typed)) sentNow[sheet] = { ...cells };
-  // and what they held before, moved the same way
-  const beforeNow: Record<string, Record<string, string>> = {};
-  for (const [sheet, cells] of Object.entries(sent.before ?? {})) beforeNow[sheet] = { ...cells };
-  for (const edit of rowsSince) {
-    const delta = edit.kind === 'insertRow' ? 1 : -1;
-    sentNow[edit.sheet] = shiftTyped(sentNow[edit.sheet] ?? {}, edit.row, delta);
-    beforeNow[edit.sheet] = shiftTyped(beforeNow[edit.sheet] ?? {}, edit.row, delta);
-  }
+  const since = rowsSince(sent.rowEdits, now.rowEdits);
+  // where the cells the save sent are now, and what they held before, moved the same way
+  const sentNow = shiftedBy(sent.typed, since);
+  const beforeNow = shiftedBy(sent.before ?? {}, since);
   const typed: Record<string, Record<string, string>> = {};
   const add = (sheet: string, key: string, input: string): void => {
     typed[sheet] = { ...typed[sheet], [key]: input };
@@ -75,7 +91,7 @@ export function sheetEditsSince(
         add(sheet, key, beforeNow[sheet]?.[key] ?? originalAt(sheet, key));
     }
   }
-  return { typed, rowEdits: rowsSince, message: messageSince(sent.message, now.message) };
+  return { typed, rowEdits: since, message: messageSince(sent.message, now.message) };
 }
 
 /** What is left to save of a document's edits once `sent` was saved. */

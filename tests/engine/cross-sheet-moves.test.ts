@@ -31,6 +31,7 @@ import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { applyEdit, type Edit } from './builders/edits';
 import { workbookParts, worksheet } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const DIR = join(__dirname, '../fixtures/real/xlsx');
 
@@ -125,7 +126,7 @@ const lineEdits = (reading: Reading): Array<[string, LineEdit]> =>
   ]);
 
 const CASES: Array<[string, string, Reading, LineEdit]> = [];
-for (const name of readdirSync(DIR).filter((file) => file.endsWith('.xlsx'))) {
+for (const name of readdirSync(DIR).filter((file) => isKind(file, 'xlsx'))) {
   const model = await parseXlsx(readFileSync(join(DIR, name)));
   for (const reading of readings(model)) {
     const where = `${model.sheets[reading.reader].name} reading ${model.sheets[reading.read].name}`;

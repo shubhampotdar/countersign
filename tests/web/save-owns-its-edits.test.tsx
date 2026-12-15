@@ -8,10 +8,12 @@
  * The table: when the person typed more (while it was sent, once the app could not tell, while it
  * was still running, or after a reload in the middle), what they did (nothing, typed another place,
  * typed the same place again, pressed Discard, typed another place then pressed Discard, put the
- * place sent back as it was, or, in a document (which has no Discard), pressed Undo on the
- * paragraph sent), and what became of the save. Discard while the outcome is not known
- * takes back only what was typed since: it cannot recall what was sent. Putting a sent place back
- * is typing, and is offered as one change once the save lands. After the outcome is known, Save
+ * place sent back as it was, typed the same place again then pressed Undo there, or looked for
+ * Undo on the place sent), and what became of the save. Every row runs for both editors, from one
+ * table: both have Discard and Undo, under one rule (owned-edits.ts). While the outcome is not
+ * known they take back only what was typed since: they cannot recall what was sent, and Undo is not
+ * offered on a sent place nothing was typed into since. Putting a sent place back is typing, and is
+ * offered as one change once the save lands. After the outcome is known, Save
  * never holds a change the person did not make. In every row nothing typed is lost, nothing is
  * saved twice, and the words are true. Run with the browser's storage working and full (the
  * column after a reload runs with storage working: full, the reload loses what only the page held,
@@ -29,6 +31,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
+import { unavailable } from './unavailable';
 import { freshTab, reloadTab } from './storage-modes';
 
 const MAY_EDIT = {
@@ -83,6 +86,7 @@ type Since =
   | 'Discard'
   | 'another place, then Discard'
   | 'the place sent put back'
+  | 'the same place again, then Undo'
   | 'Undo on the place sent';
 type Outcome = 'done' | 'not made' | 'still unknown';
 
@@ -219,15 +223,15 @@ const headOf = (call: FakeCall | undefined): unknown =>
 /** What is typed after the first save was sent, by place. */
 function typedSince(what: Since): Record<number, string> {
   if (what === 'another place' || what === 'another place, then Discard') return { 1: OTHER };
-  if (what === 'the same place again') return { 0: AGAIN };
+  if (what === 'the same place again' || what === 'the same place again, then Undo')
+    return { 0: AGAIN };
   if (what === 'the place sent put back') return { 0: ORIGINAL[0] };
   return {};
 }
 
 /** What is left to save once the first save is known done: what the person changed since. */
 function since(what: Since): Record<number, string> {
-  if (what === 'Undo on the place sent') return { 0: ORIGINAL[0] };
-  return what.includes('Discard') ? {} : typedSince(what);
+  return what.includes('Discard') || what.includes('Undo') ? {} : typedSince(what);
 }
 
 /** What the editor holds at the first place, whatever became of the save. */
@@ -245,12 +249,18 @@ const SINCES: Since[] = [
   'Discard',
   'another place, then Discard',
   'the place sent put back',
+  'the same place again, then Undo',
   'Undo on the place sent',
 ];
-/** The workbook editor has Discard; the document editor has Undo, one paragraph at a time. */
-const ASKED: Record<Kind, (s: Since) => boolean> = {
-  xlsx: (s) => s !== 'Undo on the place sent',
-  docx: (s) => !s.includes('Discard'),
+/** Chooses place 0 in the editor, where its Undo is offered. */
+const CHOOSE_FIRST: Record<Kind, () => void> = {
+  xlsx: () => fireEvent.click(drawnCell(1, 1)),
+  docx: () => fireEvent.click(screen.getByText(/^Clause 1:/, { ignore: 'textarea' })),
+};
+/** Undo for the place chosen, as each editor words it. */
+const UNDO_NAME: Record<Kind, RegExp> = {
+  xlsx: /Undo changes to this cell/,
+  docx: /Undo changes to this paragraph/,
 };
 const OUTCOMES: Outcome[] = ['done', 'not made', 'still unknown'];
 /**
@@ -262,9 +272,7 @@ const MODES = ['working', 'full'] as const;
 const ROWS = MODES.flatMap((mode) =>
   KINDS.flatMap((kind) =>
     WHENS.filter((when) => mode === 'working' || when !== 'reloaded').flatMap((when) =>
-      SINCES.filter(ASKED[kind]).flatMap((typed) =>
-        OUTCOMES.map((outcome) => ({ mode, kind, when, typed, outcome })),
-      ),
+      SINCES.flatMap((typed) => OUTCOMES.map((outcome) => ({ mode, kind, when, typed, outcome }))),
     ),
   ),
 );
@@ -281,6 +289,17 @@ afterEach(() => {
 /** Long enough for the app to ask every time it will and give up. */
 const GIVE_UP_MS = 10 * 60_000;
 
+/** The rows of one editor, without its name: the same list for both. */
+const rowsOf = (kind: Kind): string[] =>
+  ROWS.filter((row) => row.kind === kind).map(
+    (row) => `${row.mode} ${row.when} ${row.typed} ${row.outcome}`,
+  );
+
+it('runs every row for both editors', () => {
+  expect(rowsOf('docx')).toEqual(rowsOf('xlsx'));
+  expect(rowsOf('xlsx').length).toBeGreaterThan(0);
+});
+
 describe.each(ROWS)(
   'storage $mode, $kind: typed $typed, $when; the save was $outcome',
   ({ mode, kind, when, typed, outcome }) => {
@@ -295,9 +314,16 @@ describe.each(ROWS)(
       const typeSince = async (): Promise<void> => {
         for (const [place, text] of Object.entries(typedSince(typed)))
           await typeAt(kind, Number(place) as 0 | 1, text);
-        if (typed === 'Undo on the place sent') {
-          fireEvent.click(screen.getByText(/^Clause 1:/, { ignore: 'textarea' }));
-          fireEvent.click(screen.getByRole('button', { name: /Undo changes to this paragraph/ }));
+        if (typed.includes('Undo')) {
+          CHOOSE_FIRST[kind]();
+          const undo = screen.queryByRole('button', { name: UNDO_NAME[kind] });
+          if (typed === 'Undo on the place sent') {
+            // nothing typed there since: there is nothing Undo may take back
+            expect(undo).toBeNull();
+          } else {
+            expect(undo?.textContent).toContain('since saving');
+            if (undo) fireEvent.click(undo);
+          }
         }
         if (typed.includes('Discard')) {
           // while the outcome is not known, Discard says it takes back only what was typed since
@@ -363,7 +389,7 @@ describe.each(ROWS)(
         expect(screen.getByTestId('save-done-since').textContent).toContain(
           `version ${NEWER.number}`,
         );
-        await until(() => !saveButton(kind).disabled);
+        await until(() => !unavailable(saveButton(kind)));
         fireEvent.click(saveButton(kind));
         await until(() => server.calls.filter((c) => c.path === savePath(kind)).length === 2);
         const second = server.calls.filter((c) => c.path === savePath(kind))[1];
@@ -381,14 +407,14 @@ describe.each(ROWS)(
         // nothing written, and the one place typed is back as it was: nothing to save
         await until(() => screen.queryByTestId('save-not-made') !== null);
         await passTime(100);
-        expect(saveButton(kind).disabled).toBe(true);
+        expect(unavailable(saveButton(kind))).toBe(true);
         close();
         return;
       }
       if (outcome === 'not made') {
         await until(() => screen.queryByTestId('save-not-made') !== null);
-        expect(said()).toContain('nothing was saved');
-        await until(() => !saveButton(kind).disabled);
+        expect(said()).toContain('has not gone through so far');
+        await until(() => !unavailable(saveButton(kind)));
         fireEvent.click(saveButton(kind));
         await until(() => server.calls.filter((c) => c.path === savePath(kind)).length === 2);
         const again = server.calls.filter((c) => c.path === savePath(kind))[1];
@@ -401,7 +427,7 @@ describe.each(ROWS)(
       // still unknown: said so, everything typed is there, and Save waits
       await until(() => screen.queryByTestId('save-unknown') !== null);
       expect(said()).not.toContain('nothing was saved');
-      expect(saveButton(kind).disabled).toBe(true);
+      expect(unavailable(saveButton(kind))).toBe(true);
       if (kind === 'xlsx') {
         fireEvent.click(drawnCell(1, 1));
         expect((screen.getByTestId('formula-input') as HTMLInputElement).value).toBe(

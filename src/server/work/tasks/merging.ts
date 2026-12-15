@@ -18,6 +18,8 @@ import {
 } from '../../../engine';
 import type { Interactions, MergeTimeCheck } from '../../../shared/api/change-requests';
 import { DocxMergeStats, type MergeStats, XlsxMergeStats } from '../../../shared/api/engine';
+import { ContractBreach } from '../../log';
+import { notGiven } from './comparing';
 import { blobOf } from '../model-ref';
 import { errorInfo } from '../../log';
 import type { ErrorInfo } from '../protocol';
@@ -38,11 +40,8 @@ export interface MergeSummary {
  * (MergeStats); stats without one are from an engine that counted otherwise.
  */
 function statsOf(kind: FileKind, stats: Record<string, number>): MergeStats {
-  const checked = (kind === 'xlsx' ? XlsxMergeStats : DocxMergeStats).safeParse(stats);
-  if (!checked.success)
-    throw new Error(
-      `The merge did not count ${checked.error.issues.map((i) => i.path.join('.')).join(', ')}`,
-    );
+  const missing = notGiven('stats', kind === 'xlsx' ? XlsxMergeStats : DocxMergeStats, stats);
+  if (missing.length) throw new ContractBreach('The merge', missing);
   return stats as MergeStats;
 }
 

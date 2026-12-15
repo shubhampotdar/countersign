@@ -29,6 +29,7 @@ import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { readWorkbook } from '../../src/engine/xlsx/parse';
 import { headerAt, tablesOf } from '../../src/engine/xlsx/tables';
 import { newProblems } from './builders/valid';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const DIR = join(__dirname, '../fixtures/real');
 
@@ -44,8 +45,9 @@ interface Listed {
 const manifest = JSON.parse(readFileSync(join(DIR, 'manifest.json'), 'utf8')) as {
   files: Listed[];
 };
-const workbooks = manifest.files.filter((listed) => listed.file.endsWith('.xlsx'));
-const documents = manifest.files.filter((listed) => listed.file.endsWith('.docx'));
+// a macro workbook (.xlsm) is a workbook too: the same tests, and its macros kept
+const workbooks = manifest.files.filter((listed) => isKind(listed.file, 'xlsx'));
+const documents = manifest.files.filter((listed) => isKind(listed.file, 'docx'));
 
 const read = (file: string): Buffer => readFileSync(join(DIR, file));
 

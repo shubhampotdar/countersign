@@ -40,6 +40,8 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   on the last page. `users` maps the id of every person the page mentions to their name, so you
   need no second request to show who did what.
 - Every answer is `Cache-Control: no-store`.
+- No route under `/api` answers `HEAD`: it gets 404 `not_found`, as an unknown route does, and
+  nothing is done (a `HEAD` answered as a `GET` could record an export nobody received).
 - Wherever an answer counts what a comparison found (`counts` on a draft, a change request, the
   lists and the versions, and `whatChanged.changes` in the evidence pack), `counts.changes` is the
   number of entries the comparison lists. It counts:
@@ -208,8 +210,11 @@ answers for your own keys only:
   you can no longer open the workspace it was made in (you were removed from it, or it was
   deleted), so its answer is not given. Do not send it again;
 - `{ "state": "running" }`: the first request is still being worked on; ask again shortly;
-- `{ "state": "none" }`: nothing was written under this key, so sending the write again with it
-  is safe. Another person's key, a key never sent and an expired one all answer this.
+- `{ "state": "none" }`: no write under this key is known. For a key first sent less than 24 hours
+  ago, nothing has been written under it so far (it was refused or failed, cut short by a restart,
+  or has not reached the server yet), so sending the write again with the same key is safe: it is
+  made once. After 24 hours the server cannot tell: the kept answer is gone, and the key answers as
+  one never sent does. Another person's key answers this too.
 
 A client that lost an answer should ask here first, and send the write again only on `none`: a
 large upload is then sent once more at most, and a save is never made twice.

@@ -2,6 +2,7 @@
 import type { ReactElement } from 'react';
 import { Upload } from 'lucide-react';
 import { FileDrop } from '../../components/FileDrop';
+import { acceptFor, FILE_KINDS } from '../../../engine/browser';
 import { fmtBytes } from '../../format';
 
 export function Zone({
@@ -24,7 +25,7 @@ export function Zone({
   };
   return (
     <FileDrop
-      accept=".xlsx,.docx"
+      accept={acceptFor()}
       multiple
       className={`compare-zone ${file ? 'has' : ''}`}
       inputTestId={testId}
@@ -44,7 +45,9 @@ export function Zone({
       ) : (
         <div className="mt-sm">
           <Upload size={20} />
-          <div>Drop an .xlsx or .docx here, or click to choose</div>
+          <div>
+            Drop a {FILE_KINDS.xlsx.noun} or {FILE_KINDS.docx.noun} here, or click to choose
+          </div>
         </div>
       )}
     </FileDrop>

@@ -20,10 +20,11 @@ import type { CellEdit } from '../../src/engine/xlsx/edits';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const DIR = 'tests/fixtures/real/xlsx';
 const FILES = readdirSync(DIR)
-  .filter((name) => name.endsWith('.xlsx'))
+  .filter((name) => isKind(name, 'xlsx'))
   .toSorted();
 
 /** The addresses a file holds outside its cells: per part, sorted. */

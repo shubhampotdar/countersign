@@ -19,6 +19,7 @@
  *   is named in `alsoDifferent`, so a diff is "No changes" only for two
  *   workbooks equal in everything the model holds (review 9, item 12).
  */
+import { formatsDiffer } from './cell-format';
 import { AlignBudget, type AlignPair } from '../common/align';
 import { must } from '../common/must';
 import { plural } from '../common/text';
@@ -28,6 +29,14 @@ import { notRecalculatedNotice, staleCells } from './recalc';
 import { alsoDifferent } from './also-different';
 import { DEFAULT_LIMITS } from '../common/limits';
 import { residueDifferences } from './residue';
+
+/** Each listing phrase of a diff's `alsoDifferent` with every place it lists (it shows three). */
+const placesSaid = new WeakMap<WorkbookDiff, Map<string, string[]>>();
+
+/** The whole list of columns, rows or cells a phrase of `diff.alsoDifferent` names the first three of. */
+export function placesListed(diff: WorkbookDiff, phrase: string): string[] | undefined {
+  return placesSaid.get(diff)?.get(phrase);
+}
 import { diffItems, summarizeItems } from './items-diff';
 import {
   alignSheets,
@@ -38,14 +47,7 @@ import {
   type SheetAlignment,
   type WorkbookMatch,
 } from './align';
-import {
-  CHANGE_TYPE_ORDER,
-  classify,
-  formatSignature,
-  snapshot,
-  volatileIn,
-  type CellChange,
-} from './classify';
+import { CHANGE_TYPE_ORDER, classify, snapshot, volatileIn, type CellChange } from './classify';
 import { AxisMap, type SheetTransform } from './formula';
 import { cellLabel, colLabel, rowLabel } from './labels';
 import { groupRuns, type ChangeRun } from './runs';
@@ -363,6 +365,7 @@ export function diffWorkbooks(
   }
   const items = diffItems(a, b, lookup);
   // what the packages hold differently beyond the models (residue.ts)
+  const places = new Map<string, string[]>();
   const packages = residueDifferences(
     a.residue,
     b.residue,
@@ -380,6 +383,7 @@ export function diffWorkbooks(
     ),
     ctx.transforms,
     DEFAULT_LIMITS.depth,
+    places,
   );
   const others = [...new Set([...residue, ...alsoDifferent(a, b, ctx), ...packages])];
   const summary = [
@@ -391,6 +395,7 @@ export function diffWorkbooks(
     .join('; ');
   const diff: WorkbookDiff = { sheets, counts, summary: summary || 'No changes', ...items };
   if (others.length) diff.alsoDifferent = others;
+  if (places.size) placesSaid.set(diff, places);
   diff.counts = {
     ...counts,
     ...withTotals(counts, workbookEntries(diff, items)),
@@ -576,15 +581,19 @@ function diffSheet(
   const compare = (oldR: number, oldC: number, newR: number, newC: number): void => {
     const before = getCell(sheetA, oldR, oldC);
     const after = getCell(sheetB, newR, newC);
-    const classification = classify(before, after, sheetA.name, lookup, volatile);
+    // the one answer to whether the format changed, all it says (cell-format.ts)
+    const formatChanged = formatsDiffer(
+      { sheet: sheetA, r: oldR, c: oldC },
+      { sheet: sheetB, r: newR, c: newC },
+    );
+    const classification = classify(before, after, sheetA.name, lookup, volatile, formatChanged);
     if (!classification) {
       residueAt(before, after, sheetB.name, volatile, residue);
       return;
     }
     // a cell cleared with its formatting, or typed with a new one, changed its format too (an
     // absent cell has none): the self-check holds that change to the three-way rule as well
-    const formatToo =
-      classification.type !== 'format' && formatSignature(before) !== formatSignature(after);
+    const formatToo = classification.type !== 'format' && formatChanged;
     changes.push({
       type: classification.type,
       hardcoded: classification.hardcoded || undefined,

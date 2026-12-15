@@ -21,18 +21,29 @@ import type { SheetTransform } from './formula';
 import type { SheetModel, WorkbookModel } from './types';
 import { parseRange } from './a1';
 import { listText, lostParts } from './parts';
+import { bothRead, widthRuns } from './column-widths';
 
+/** Each column's width, by column, from runs (the last definition over a column holds). */
+function widthByColumn(sheet: SheetModel, asWritten: boolean): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [first, last, width] of widthRuns(sheet, asWritten))
+    for (let c = first; c <= last; c++) out.set(c, width);
+  return out;
+}
+
+/** Whether any column's width differs, the old ones where the new version moved them; widths as the parts write them. */
 function widthsDiffer(a: SheetModel, b: SheetModel, to: SheetTransform): boolean {
-  const before = a.colWidths ?? {};
-  const after = b.colWidths ?? {};
+  const asWritten = bothRead(a, b);
+  const after = widthByColumn(b, asWritten);
   const seen = new Set<number>();
-  for (const [col, width] of Object.entries(before)) {
-    const there = to.cols.get(Number(col));
+  for (const [col, width] of widthByColumn(a, asWritten)) {
+    const there = to.cols.get(col);
     if (there === null) continue;
     seen.add(there);
-    if (after[there] !== width) return true;
+    if (after.get(there) !== width) return true;
   }
-  return Object.keys(after).some((col) => !seen.has(Number(col)));
+  for (const col of after.keys()) if (!seen.has(col)) return true;
+  return false;
 }
 
 function mergesDiffer(a: SheetModel, b: SheetModel, to: SheetTransform): boolean {

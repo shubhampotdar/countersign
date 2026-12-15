@@ -6,7 +6,7 @@
  */
 import { useState, type ReactElement } from 'react';
 import { Download, Upload, Wand2 } from 'lucide-react';
-import type { FileKind } from '../../../engine/browser';
+import { acceptFor, FILE_KINDS, type FileKind } from '../../../engine/browser';
 import { T } from '../../../shared/glossary';
 import { sampleEdit } from '../../../shared/api/demo';
 import { uploadDraftVersion } from '../../../shared/api/drafts';
@@ -28,6 +28,7 @@ import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
 import { AttemptNotice } from '../../components/AttemptNotice';
 import { KEPT } from '../../kept';
 import { takeLostFocus } from '../../components/focus-landing';
+import { BusyButton } from '../../components/BusyButton';
 
 /** Every refusal of an upload as out of date drops the chosen file and loads the draft again. */
 const ON_CONFLICT: ConflictPlan<'drop-the-file'> = {
@@ -51,6 +52,7 @@ export function UploadCard({
   draftId,
   headVersionId,
   kind,
+  fileName,
   onDone,
   onDraftClosed,
 }: {
@@ -58,6 +60,7 @@ export function UploadCard({
   /** the draft's newest version on screen: if another arrives first, the server refuses (409) */
   headVersionId: number;
   kind: FileKind;
+  fileName: string;
   onDone: () => void;
   /**
    * the draft closed meanwhile, in the server's words: the page loading again takes this card
@@ -159,6 +162,9 @@ export function UploadCard({
           outcome={attempt.outcome}
           onCheckAgain={attempt.checkAgain}
           what="upload"
+          check={{ link: { words: 'See the draft’s versions', href: '#draft-versions' } }}
+          // after a reload the attempt is still asked about, but the chosen file is gone
+          kept={file ? 'The file you chose is still here.' : undefined}
           testId="upload-attempt"
         />
         {refusedWith !== null ? (
@@ -199,9 +205,13 @@ export function UploadCard({
                 {arrived.newer.number} and upload that.
               </span>
             )}
-            <VersionDownload versionId={arrived.newer.id} className="btn sm">
-              <Download size={13} aria-hidden /> Download version {arrived.newer.number}
-            </VersionDownload>
+            <VersionDownload
+              version={arrived.newer}
+              fileName={fileName}
+              className="btn sm"
+              icon={<Download size={13} aria-hidden />}
+              words={`Download version ${arrived.newer.number}`}
+            />
           </div>
         ) : null}
         <div className="small muted">
@@ -209,7 +219,7 @@ export function UploadCard({
           then upload it here.
         </div>
         <FileDrop
-          accept={kind === 'xlsx' ? '.xlsx' : '.docx'}
+          accept={acceptFor(kind)}
           inputTestId="upload-input"
           onFiles={(files) => choose(files[0] ?? null)}
         >
@@ -218,10 +228,7 @@ export function UploadCard({
             {file ? (
               <b>{file.name}</b>
             ) : (
-              <>
-                Drop your edited {kind === 'xlsx' ? 'workbook (.xlsx)' : 'document (.docx)'} here,
-                or click to choose
-              </>
+              <>Drop your edited {FILE_KINDS[kind].noun} here, or click to choose</>
             )}
           </div>
         </FileDrop>
@@ -242,16 +249,18 @@ export function UploadCard({
               className="link-btn small row"
               title="Demo helper: a copy of the latest version with a few realistic edits, as if edited in Office"
               get={() => download(sampleEdit, { params: { id: draftId } }, 'sample-edit')}
+              label={`Demo: download a sample edited copy of ${fileName}`}
             >
               <Wand2 size={13} /> Demo: download a sample edited copy
             </DownloadButton>
           ) : null}
           <span className="grow" />
-          <button
+          <BusyButton
             type="button"
             className="btn primary"
             // a file refused for its size stays chosen, to see which, but is not sent again
-            disabled={!file || busy || refusedWith !== null}
+            busy={busy}
+            disabled={!file || refusedWith !== null}
             onClick={() => {
               if (file) void submit(file);
             }}
@@ -259,7 +268,7 @@ export function UploadCard({
           >
             <Upload size={15} />{' '}
             {busy ? (stillWorking ? 'Still uploading…' : 'Uploading…') : 'Upload version'}
-          </button>
+          </BusyButton>
         </div>
       </div>
     </div>

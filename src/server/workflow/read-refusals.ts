@@ -7,7 +7,7 @@
  */
 import type { Refusal } from '../../shared/api/records';
 import { HttpError, Refusal as EngineRefusal } from '../errors';
-import { errorFields, type Logger } from '../log';
+import { errorFields, isContractBreach, type Logger } from '../log';
 
 /** Said when the merge stopped (a worker stopped in it, the server was busy). */
 export const MERGE_NOT_CHECKED =
@@ -73,7 +73,9 @@ export async function attempt<T>(
   } catch (error) {
     const refusal = readRefusal(error, notChecked);
     if (!refusal) throw error;
-    log.warn(`${what}: said on the page`, { kind: refusal.kind, ...errorFields(error) });
+    // a breach of the contract is a bug in the server or the engine: said on the page, and loudly here
+    const level = isContractBreach(error) ? 'error' : 'warn';
+    log[level](`${what}: said on the page`, { kind: refusal.kind, ...errorFields(error) });
     return { ok: false, refusal };
   }
 }

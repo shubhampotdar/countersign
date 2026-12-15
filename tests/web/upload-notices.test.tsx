@@ -42,7 +42,15 @@ describe('notices where a file arrives', () => {
       '/bootstrap': bootstrap,
       '/drafts/9/versions': { ...CR_5.head, notices: [TRACKED] },
     });
-    inShell(<UploadCard draftId={9} headVersionId={44} kind="docx" onDone={() => undefined} />);
+    inShell(
+      <UploadCard
+        draftId={9}
+        headVersionId={44}
+        kind="docx"
+        fileName="Model.docx"
+        onDone={() => undefined}
+      />,
+    );
     choose('upload-input', 'Lease.docx');
     fireEvent.click(screen.getByTestId('upload-submit'));
     expect((await screen.findByTestId('notices')).textContent).toContain(TRACKED);

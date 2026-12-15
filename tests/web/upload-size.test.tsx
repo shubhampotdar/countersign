@@ -7,13 +7,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { FileDrop } from '../../src/web/components/FileDrop';
 import { InstanceContext } from '../../src/web/identity/IdentityProvider';
+import { acceptFor } from '../../src/engine/browser';
 import { INSTANCE } from './instances';
 
 function choose(bytes: number): () => void {
   const onFiles = vi.fn();
   render(
     <InstanceContext.Provider value={{ ...INSTANCE, maxUploadBytes: 2 * 1024 * 1024 }}>
-      <FileDrop accept=".xlsx" inputTestId="pick" onFiles={onFiles}>
+      <FileDrop accept={acceptFor('xlsx')} inputTestId="pick" onFiles={onFiles}>
         Drop a file
       </FileDrop>
     </InstanceContext.Provider>,

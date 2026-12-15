@@ -147,6 +147,8 @@ export async function startTestServer(
     baseUrl?: string;
     trustProxy?: number;
     draining?: () => boolean;
+    /** check every JSON answer against its schema, as tests do unless told otherwise; off in production */
+    checkResponses?: boolean;
   } = {},
 ): Promise<TestServer> {
   const reached = new Set<EndpointSpec>();
@@ -162,7 +164,7 @@ export async function startTestServer(
     services,
     log: services.log,
     examplesDir: options.examplesDir ?? path.join(services.root, 'no-examples'),
-    checkResponses: true,
+    checkResponses: options.checkResponses ?? true,
     onRoute: (endpoint) => reached.add(endpoint),
     draining: options.draining,
   });
@@ -287,7 +289,8 @@ export class ApiClient {
     return {
       status: res.status,
       headers: res.headers,
-      json: isJson ? JSON.parse(bytes.toString('utf8')) : undefined,
+      // an answer to HEAD has no body, whatever its type
+      json: isJson && bytes.length > 0 ? JSON.parse(bytes.toString('utf8')) : undefined,
       bytes,
     };
   }

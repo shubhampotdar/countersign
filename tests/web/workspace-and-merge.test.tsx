@@ -14,6 +14,7 @@ import { ToastProvider } from '../../src/web/toast';
 import { fakeApi, notYet } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
+import { unavailable } from './unavailable';
 import { totalsOf } from './fixtures/typed';
 
 const summary = (id: number, status: ChangeRequestSummary['status']): ChangeRequestSummary =>
@@ -106,7 +107,7 @@ describe('the merge box', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Close request' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Closing/ })).toHaveProperty('disabled', true),
+      expect(unavailable(screen.getByRole('button', { name: /Closing/ }))).toBe(true),
     );
     expect(screen.getByTestId('merge-button').textContent).not.toMatch(/Merging/);
     await act(async () => answer());

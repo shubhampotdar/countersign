@@ -13,12 +13,12 @@ import type { WorkspaceSettingsBody } from '../../shared/api/workspaces';
 import { WORKSPACE_ACTIONS } from '../auth/policy';
 import type { StagedFile } from '../blobs/blob-store';
 import { HttpError } from '../errors';
-import { kindFromName } from '../file-kinds';
+import { FILE_KINDS, kindFromName } from '../file-kinds';
 import type { FileRow } from '../db/tables/files';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import type { WorkflowCore } from './core';
 
-export const UNSUPPORTED_TYPE = 'Only .xlsx workbooks and .docx documents are supported.';
+export const UNSUPPORTED_TYPE = `Only a ${FILE_KINDS.xlsx.noun} or a ${FILE_KINDS.docx.noun} is supported.`;
 
 /** New file content: bytes (scripts, tests), or an upload the route has staged already (D3). */
 export type Content = Buffer | StagedFile;
@@ -34,7 +34,7 @@ export function checkName(kind: FileKind, name: string): void {
   const uploaded = kindFromName(name);
   if (!uploaded) throw new HttpError('invalid_request', UNSUPPORTED_TYPE);
   if (uploaded !== kind) {
-    const expected = kind === 'xlsx' ? 'workbook (.xlsx)' : 'document (.docx)';
+    const expected = FILE_KINDS[kind].noun;
     throw new HttpError(
       'invalid_request',
       `This file is a ${expected}; you uploaded a .${name.split('.').pop()} file.`,

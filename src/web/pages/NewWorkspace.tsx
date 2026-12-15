@@ -14,6 +14,7 @@ import { TextField } from '../identity/fields';
 import { useCheckedForm } from '../identity/form';
 import { useSession } from '../session';
 import { useToast } from '../toast';
+import { BusyButton } from '../components/BusyButton';
 
 /** Why this person may not create a workspace, or null when they may. */
 export function creationRefusal(state: IdentityState): string | null {
@@ -44,12 +45,12 @@ export function NewWorkspaceModal({ onClose }: { onClose: () => void }): ReactEl
       failure={form.failure}
       footer={
         <>
-          <button type="button" className="btn" onClick={onClose} disabled={form.busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={form.busy}>
             Cancel
-          </button>
-          <button type="submit" className="btn primary" disabled={form.busy}>
+          </BusyButton>
+          <BusyButton type="submit" className="btn primary" busy={form.busy}>
             {form.busy ? 'Creating…' : 'Create workspace'}
-          </button>
+          </BusyButton>
         </>
       }
     >

@@ -23,6 +23,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
+import { unavailable } from './unavailable';
 import { freshTab, reloadTab, STORAGE_MODES } from './storage-modes';
 
 const MAY_EDIT = {
@@ -180,7 +181,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       );
       // the save is sent once: asking about it is not sending it again
       expect(saves(calls)).toHaveLength(1);
-      expect((screen.getByTestId('save-doc-edits') as HTMLButtonElement).disabled).toBe(true);
+      expect(unavailable(screen.getByTestId('save-doc-edits'))).toBe(true);
     });
 
     it('in a workbook: the server says it was done, so the editor leaves as after its own answer', async () => {
@@ -200,8 +201,10 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       await editParagraph();
       await saveAnswerLost('save-doc-edits');
       await until(() => screen.queryByTestId('save-not-made') !== null);
-      expect(screen.getByTestId('save-not-made').textContent).toContain('did not go through');
-      expect((screen.getByTestId('save-doc-edits') as HTMLButtonElement).disabled).toBe(false);
+      expect(screen.getByTestId('save-not-made').textContent).toContain(
+        'has not gone through so far',
+      );
+      expect(unavailable(screen.getByTestId('save-doc-edits'))).toBe(false);
       expect(saves(calls)).toHaveLength(1);
     });
 
@@ -328,10 +331,10 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
         // the banner names who and what to do; the server's general advice to make the change again
         // would contradict it, so it is not said as well
         expect(said()).not.toContain('make the change again');
-        expect((screen.getByTestId(testId) as HTMLButtonElement).disabled).toBe(true);
+        expect(unavailable(screen.getByTestId(testId))).toBe(true);
         fireEvent.click(screen.getByTestId('put-on-newer'));
-        await until(() => !(screen.getByTestId(testId) as HTMLButtonElement).disabled);
-        expect((screen.getByTestId(testId) as HTMLButtonElement).disabled).toBe(false);
+        await until(() => !unavailable(screen.getByTestId(testId)));
+        expect(unavailable(screen.getByTestId(testId))).toBe(false);
       },
     );
   });
@@ -368,9 +371,9 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       await until(() => screen.queryByTestId('put-on-newer') !== null);
       expect(said()).toContain('The rent is 120.');
       const save = screen.getByTestId('save-doc-edits') as HTMLButtonElement;
-      expect(save.disabled).toBe(true);
+      expect(unavailable(save)).toBe(true);
       fireEvent.click(screen.getByTestId('put-on-newer'));
-      await until(() => !save.disabled);
+      await until(() => !unavailable(save));
       fireEvent.click(save);
       await until(() => saves(again.calls).length === 1);
       expect(saves(again.calls)[0].body).toMatchObject({
@@ -410,7 +413,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       await until(() => screen.queryByTestId('save-checking') === null);
       expect(said()).not.toContain('nothing was saved');
       const save = screen.getByTestId(testId) as HTMLButtonElement;
-      if (!save.disabled) {
+      if (!unavailable(save)) {
         fireEvent.click(save);
         await act(async () => {
           await vi.advanceTimersByTimeAsync(2 * WRITE_TIME_LIMIT_MS);

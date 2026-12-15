@@ -43,6 +43,7 @@ const SHORTCUTS: { where: string; keys: { keys: string[]; does: string }[] }[] =
     keys: [
       { keys: ['Enter'], does: 'Keep what was typed in the formula bar' },
       { keys: ['Esc'], does: 'Put the cell back as it was' },
+      { keys: ['Ctrl S', '⌘ S'], does: 'In a document: go back to Save (it does not save)' },
     ],
   },
 ];

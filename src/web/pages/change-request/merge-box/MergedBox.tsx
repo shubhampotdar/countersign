@@ -7,6 +7,7 @@ import { T } from '../../../../shared/glossary';
 import { SelfCheckProblems } from '../../../components/self-check-problems';
 import { Person, Time } from '../../../components/ui';
 import { VersionDownload } from '../../../components/DownloadButton';
+import { MergeLosses } from '../../../components/MergeLosses';
 import { plural } from '../../../format';
 
 export function MergedBox({ data }: { data: ChangeRequestPageData }): ReactElement {
@@ -28,14 +29,23 @@ export function MergedBox({ data }: { data: ChangeRequestPageData }): ReactEleme
           ) : null}
         </div>
         {mergedVersion ? (
-          <VersionDownload versionId={mergedVersion.id} className="btn sm">
-            <Download size={13} /> Download merged file
-          </VersionDownload>
+          <VersionDownload
+            version={mergedVersion}
+            fileName={data.file.name}
+            className="btn sm"
+            icon={<Download size={13} />}
+            words="Download merged file"
+          />
         ) : null}
       </div>
       {mergeRecord?.selfCheck ? (
         <div className="mb-row">
           <VerifiedLine record={mergeRecord} />
+        </div>
+      ) : null}
+      {mergeRecord?.lost?.length || mergeRecord?.notCarried?.length ? (
+        <div className="mb-row">
+          <MergeLosses lost={mergeRecord.lost} notCarried={mergeRecord.notCarried} />
         </div>
       ) : null}
     </div>

@@ -31,6 +31,7 @@ import {
 import { mutations } from './builders/sweep';
 import { tableBook, withColumnInserted } from './builders/table-book';
 import { model } from '../helpers';
+import { isKind } from '../../src/engine/common/file-kinds';
 
 const WEB = 'tests/web/fixtures/self-check-fails';
 const parseBook = (file: Buffer) => xlsxEngine.parse(file);
@@ -207,7 +208,7 @@ async function guarded(kind: 'xlsx' | 'docx', sample: number) {
   const engine = kind === 'xlsx' ? xlsxEngine : docxEngine;
   const dir = `tests/fixtures/real/${kind}`;
   const names = readdirSync(dir)
-    .filter((name) => name.endsWith(`.${kind}`))
+    .filter((name) => isKind(name, kind))
     .toSorted();
   const models = new Map<string, unknown>();
   for (const name of names) models.set(name, await engine.parse(readFileSync(`${dir}/${name}`)));

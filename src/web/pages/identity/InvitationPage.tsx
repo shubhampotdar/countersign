@@ -23,6 +23,7 @@ import { useSession } from '../../session';
 import { AuthCard, AuthFrame } from '../../shell/AuthFrame';
 import { AcceptForm, arrivedToJoin } from './AcceptForm';
 import { forgetToken, useTokenLookup } from './useTokenLookup';
+import { BusyButton } from '../../components/BusyButton';
 
 function Offer({ invitation }: { invitation: InvitationLookup }): ReactElement {
   const role = WORKSPACE_ROLE[invitation.role];
@@ -84,9 +85,9 @@ function JoinAsSignedIn({
   return (
     <form className="stack" onSubmit={form.onSubmit} noValidate>
       <FormFailure failure={form.failure} />
-      <button type="submit" className="btn primary lg" disabled={form.busy} data-testid="join">
+      <BusyButton type="submit" className="btn primary lg" busy={form.busy} data-testid="join">
         Join {invitation.workspace.name}
-      </button>
+      </BusyButton>
     </form>
   );
 }

@@ -48,7 +48,13 @@ function card(): void {
     <MemoryRouter>
       <ToastProvider>
         <SessionProvider userId="priya" account={null}>
-          <UploadCard draftId={9} headVersionId={44} kind="xlsx" onDone={() => undefined} />
+          <UploadCard
+            draftId={9}
+            headVersionId={44}
+            kind="xlsx"
+            fileName="Model.xlsx"
+            onDone={() => undefined}
+          />
         </SessionProvider>
       </ToastProvider>
     </MemoryRouter>,

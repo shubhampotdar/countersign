@@ -221,6 +221,8 @@ export async function merge(
       interactions: found ? JSON.stringify(found) : null,
       lost: JSON.stringify(lost),
       notRecalculated: JSON.stringify(notRecalculated),
+      // the self-check's: what a side changed that the merged file does not have
+      notCarried: JSON.stringify(check.notCarried ?? []),
       mergeChecks: JSON.stringify(checkedAtMerge),
       // which approvals counted, as they stood when the merge was made: the evidence keeps this
       approvals: versionId === null ? null : JSON.stringify(reviewVerdicts(core, crId)),

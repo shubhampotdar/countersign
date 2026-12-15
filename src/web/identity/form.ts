@@ -105,7 +105,7 @@ export function useCheckedForm<S extends z.ZodType>(
       else setFailure(error);
     } finally {
       setBusy(false);
-      // the submit button was disabled while sending, which drops focus: back on it to try again
+      // back on the submit button if the page took the focus meanwhile, to try again
       // (a field to fix takes it first, above)
       requestAnimationFrame(() => focusIfLost(startedFrom));
     }

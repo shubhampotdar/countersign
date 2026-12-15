@@ -11,7 +11,13 @@ import { ArrowLeft, ExternalLink, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { DraftPageData } from '../../../shared/api/drafts';
 import type { UsersById, VersionView } from '../../../shared/api/records';
-import type { ApiError } from '../../api/client';
+import {
+  CANNOT_TELL,
+  cannotTell,
+  MAY_BE_FORGOTTEN,
+  mayBeForgotten,
+  type ApiError,
+} from '../../api/client';
 import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useExpectedVersion } from '../../api/useExpectedVersion';
 import { takeLostFocus } from '../../components/focus-landing';
@@ -93,9 +99,11 @@ export function useDraftHead(draft: DraftPageData, savingOn: number): DraftHead 
 function OutcomeNotice({
   outcome,
   onCheckAgain,
+  draftId,
 }: {
   outcome: SaveOutcome;
   onCheckAgain: () => void;
+  draftId: number;
 }): ReactElement | null {
   if (outcome.state === 'checking') {
     return (
@@ -113,8 +121,8 @@ function OutcomeNotice({
         tabIndex={-1}
         ref={takeLostFocus}
       >
-        Your last save did not go through, so nothing was saved. Your edits are still here: save
-        again when you are ready.
+        Your last save has not gone through so far. Your edits are still here: save again when you
+        are ready, and they are saved only once.
       </div>
     );
   }
@@ -132,6 +140,25 @@ function OutcomeNotice({
       </div>
     );
   }
+  if (outcome.state === 'unknown' && outcome.words === MAY_BE_FORGOTTEN) {
+    // asking again would only say "none" again: where to look instead, in a new tab (edits stay)
+    return (
+      <div
+        className="banner warn mb"
+        role="alert"
+        data-testid="save-unknown"
+        tabIndex={-1}
+        ref={takeLostFocus}
+      >
+        <div className="grow">
+          {mayBeForgotten('last save', 'the draft’s versions')} Your edits are still here.
+        </div>
+        <a className="btn sm" href={`/d/${draftId}`} target="_blank" rel="noreferrer">
+          <ExternalLink size={13} /> See the draft’s versions
+        </a>
+      </div>
+    );
+  }
   if (outcome.state === 'unknown') {
     return (
       <div
@@ -141,7 +168,11 @@ function OutcomeNotice({
         tabIndex={-1}
         ref={takeLostFocus}
       >
-        <div className="grow">{outcome.words}</div>
+        <div className="grow">
+          {outcome.words === CANNOT_TELL
+            ? cannotTell('last save', 'Your edits are still here.')
+            : outcome.words}
+        </div>
         <button type="button" className="btn sm primary" onClick={onCheckAgain}>
           <RefreshCw size={13} /> Check again
         </button>
@@ -182,7 +213,7 @@ export function DraftMoved({
       </div>
     );
   }
-  const notice = <OutcomeNotice outcome={outcome} onCheckAgain={onCheckAgain} />;
+  const notice = <OutcomeNotice outcome={outcome} onCheckAgain={onCheckAgain} draftId={draftId} />;
   // while the server is asked about the last save, its answer settles what to say
   if (!newer || outcome.state === 'checking') return notice;
   const mine = newer.authorId === me;

@@ -15,6 +15,7 @@ import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { useFocusAfterRemoval } from '../../components/useFocusAfterRemoval';
 import { MoreButton } from '../../components/MoreButton';
+import { BusyButton } from '../../components/BusyButton';
 
 export function SessionsSection(): ReactElement {
   const toast = useToast();
@@ -46,14 +47,14 @@ export function SessionsSection(): ReactElement {
           Signing in on a browser starts a session. It ends when you sign out, after a while unused,
           or when you or an administrator end it here.
         </span>
-        <button
+        <BusyButton
           type="button"
           className="btn sm"
-          disabled={ending.busy}
+          busy={ending.busy}
           onClick={() => void endOthers()}
         >
           Sign out everywhere else
-        </button>
+        </BusyButton>
       </div>
       {sessions.error && !sessions.items ? (
         <div className="card-b">
@@ -79,15 +80,15 @@ export function SessionsSection(): ReactElement {
               </div>
             </div>
             {session.current ? null : (
-              <button
+              <BusyButton
                 type="button"
                 className="btn sm ghost"
-                disabled={ending.busy}
+                busy={ending.busy}
                 aria-label={`Sign out of ${session.device || 'this unknown browser'}, last used from ${session.address}`}
                 onClick={() => void end(session)}
               >
                 Sign out
-              </button>
+              </BusyButton>
             )}
           </div>
         ))}
