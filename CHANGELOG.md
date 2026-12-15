@@ -66,7 +66,10 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A comparison that ran out of time answers 503 `timed_out`, and "Ask again" runs it again. Only a refusal for size is remembered for good.
 - After an answer that was lost, a merge, an upload, a new file and a draft from a returned copy offer "Check again" as the editors do, and sending again uses the same request key.
 - The limitations page gives, for six ordinary shapes of workbook, the measured size at which formulas stop being recalculated. Each is a case in the benchmark.
-- Tests against 35 files saved by Excel and Word themselves, from Office 2007 to Excel Online, with a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
+- A merge is three-way over the whole workbook, not only its cells: a cell's full format, row heights and column widths, hidden rows and columns, sheet and workbook settings, and any part of the file only one side changed are taken from the side that changed them. Formatting a merge cannot carry is named by place in a list of its own, "Not carried", beside what the merge lost.
+- Workbooks with macros (`.xlsm`) are compared, merged and downloaded, and the macros are written back byte for byte.
+- The evidence pack lists the items behind each count it gives.
+- Tests against 38 files saved by Excel, Word and LibreOffice, from Office 2007 to Excel Online, with macros, a pivot table, charts, pictures, comments and tracked changes. What they cover and what they do not is in [docs/limitations.md](docs/limitations.md).
 - `npm run bench:bar` measures the costliest accepted file for every engine operation, each in a fresh process, and fails when one takes more than 30 seconds or 1.5 GB.
 - The stamp inside a downloaded copy is signed with a key the instance keeps, so a returned copy says whether its stamp is genuine.
 - The server listens on this machine only (127.0.0.1) unless `COUNTERSIGN_HOST` says otherwise.
@@ -151,6 +154,12 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Whether another server is alive is decided by a counter it advances, never by comparing clocks, and a server that loses its data folder exits with an error.
 - Discard while a save is on its way applies only to what was typed since the save was sent.
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
+- Renaming a sheet or a table in a merge keeps the rest of the file as it was saved, where it used to rebuild the workbook.
+- What a comparison needs beyond the cells is built only when a comparison or a check asks for it, so edits and recalculation of the largest workbooks use less memory.
+- The server and the web app read the kinds of file they accept from one table.
+- The web app has one set of type sizes, spacing, colours and focus rings. Numbers line up in tables, documents are set in a book face, and the page header has a phone layout.
+- A busy button keeps keyboard focus and says it is working.
+- Undo in either editor while a save is on its way applies only to what was typed since the save was sent.
 - Every error from the API has one shape: `error`, `code`, `requestId`, and `fields` for a validation failure.
 - Every field in the API is camelCase. A request with a field the server does not know is refused with a message naming the field, and so is a number, text or list past its limit.
 - A file the engine refuses is answered with 413 (too large) or 400 (not a file it can read) and a plain reason.
@@ -265,6 +274,15 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Discard pressed during a save came back as an offer to undo that save.
 - After a lost answer to a merge or a new file, a second click sent a second request under a new key.
 - A comment or review whose answer could not be read did not load the thread again before offering to send again.
+- A change to a format no cell uses, such as a font's character set, was dropped by a merge without a word.
+- A changed number format could compare as "No changes".
+- A merge could read a deleted row as a deleted column.
+- A merge that rebuilt a workbook with macros changed how the macros were linked.
+- A `HEAD` request for the audit export wrote an entry to the audit log.
+- A download cut off on its way showed the browser's own error instead of saying what happened.
+- The evidence pack drew an empty table under a count of none.
+- A row added at the end of a sheet was shown as inserted.
+- `npm run dev` could not load the app: its proxy sent the app's own modules to the server.
 - Merging a Word document could pass its own check with a paragraph written twice.
 - A picture or chart anchored on a deleted row ended up on the wrong row.
 - The tracked-changes export left out tables that were added or deleted.
