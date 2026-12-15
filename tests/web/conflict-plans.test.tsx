@@ -31,6 +31,7 @@ import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
 import { endpointFor } from './contract';
 import { failing, fakeApi } from './fake-api';
+import { forDecisions } from './merge-preview-answer';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import { browserLikeFocus } from './focus';
@@ -53,24 +54,27 @@ function press(control: HTMLElement): void {
   fireEvent.click(control);
 }
 
-const NO_CONFLICTS: MergePreview = {
-  mainVersionId: 50,
-  draftVersionId: 60,
-  mainMoved: false,
-  checkingMergedFile: false,
-  conflicts: [],
-  unresolved: 0,
-  stats: null,
-  notCarried: null,
-  impact: null,
-  writer: null,
-  interactions: null,
-  blockers: [],
-  approvals: 1,
-  required: 1,
-  rule: null,
-  notices: [],
-};
+const NO_CONFLICTS: MergePreview = forDecisions(
+  {
+    mainVersionId: 50,
+    draftVersionId: 60,
+    mainMoved: false,
+    checkingMergedFile: false,
+    conflicts: [],
+    unresolved: 0,
+    stats: null,
+    notCarried: null,
+    impact: null,
+    writer: null,
+    interactions: null,
+    blockers: [],
+    approvals: 1,
+    required: 1,
+    rule: null,
+    notices: [],
+  },
+  {},
+);
 
 /** A refusal that says the request or its draft is no longer open: the page, loaded again, shows it closed. */
 /** refusals the merge page answers by comparing again, saying what moved */

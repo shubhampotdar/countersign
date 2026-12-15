@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MergePreview } from '../../src/shared/api/change-requests';
+import { forDecisions } from './merge-preview-answer';
 import { App } from '../../src/web/App';
 import { ASK_AGAIN_MOST_MS, askAgainGap } from '../../src/web/api/useAskAgain';
 import { ToastProvider } from '../../src/web/toast';
@@ -35,24 +36,27 @@ async function tick(ms: number): Promise<void> {
 }
 
 function previewOf(checking: boolean): MergePreview {
-  return {
-    mainVersionId: 50,
-    draftVersionId: 60,
-    mainMoved: false,
-    checkingMergedFile: checking,
-    conflicts: [],
-    unresolved: 0,
-    stats: null,
-    notCarried: null,
-    impact: null,
-    writer: null,
-    interactions: null,
-    blockers: checking ? [CHECKING] : [],
-    approvals: 1,
-    required: 1,
-    rule: null,
-    notices: [],
-  };
+  return forDecisions(
+    {
+      mainVersionId: 50,
+      draftVersionId: 60,
+      mainMoved: false,
+      checkingMergedFile: checking,
+      conflicts: [],
+      unresolved: 0,
+      stats: null,
+      notCarried: null,
+      impact: null,
+      writer: null,
+      interactions: null,
+      blockers: checking ? [CHECKING] : [],
+      approvals: 1,
+      required: 1,
+      rule: null,
+      notices: [],
+    },
+    {},
+  );
 }
 
 const requestOf = (checking: boolean): unknown => ({

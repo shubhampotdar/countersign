@@ -435,6 +435,15 @@ background, and asking again shares it rather than starting it over. Ask again u
 `checkingMergedFile` is `false`. A merge request itself waits for the check, however long it
 takes.
 
+A preview says whether merging with its decisions would go through as things stand: `ready` is
+`true` only when every conflict is decided, `blockers` is empty, and the merged file has been
+checked for those decisions. It is never `true` while that check is unknown. The merged file
+cannot be checked while a conflict is undecided, so such a preview has no blockers yet but is not
+ready. `decisions` names the decisions the preview was worked out for: the same decisions, in any
+order, give the same string (`decisionsToken` in `src/shared/api/change-requests.ts`). A client
+that changes a decision should treat the preview it holds as out of date until one arrives whose
+`decisions` names the new set.
+
 Once a reviewer approves the change request (`POST /api/change-requests/1/reviews` with the
 version they reviewed), the same merge request succeeds. Had a version been added to the draft, or
 Main moved, in between, it would be refused with `head_moved` or `main_moved`: preview again and

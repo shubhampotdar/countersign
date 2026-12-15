@@ -34,6 +34,7 @@ import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './pack
 import { partKindName } from './parts';
 import { ROW_SETTINGS, rowSettings } from './row-attributes';
 import { stylesOf, type Styles } from './style-formats';
+import { isOnlyStamp, withoutStamp } from './stamp-noise';
 import { cellKey, type CellModel, type SheetModel } from './types';
 import {
   BLOCK_NAMES,
@@ -125,28 +126,8 @@ const withoutPlaces = (text: string | undefined): string | undefined =>
 /** What the noise list leaves out of a part beyond the saved noise: the thumbnail, Countersign's stamp. */
 const NOISE_PART = /^docProps\/thumbnail\.\w+$/i;
 
-/**
- * A part without the noise a comparison leaves out beyond a save's
- * (common/saved-noise.ts): Countersign's stamp in the custom properties, and
- * the time the file was first saved, which a program writing a new file
- * sets to the moment it writes.
- */
-export function withoutStamp(part: string, xml: string): string {
-  if (/^docProps\/core\.xml$/i.test(part))
-    return xml.replace(/<(dcterms:created)\b[^>]*>[\s\S]*?<\/\1>/g, '');
-  if (!/^docProps\/custom\.xml$/i.test(part)) return xml;
-  return xml
-    .replace(
-      /<(?:\w+:)?property\b[^>]*\bname="Countersign[^"]*"[^>]*>[\s\S]*?<\/(?:\w+:)?property>/g,
-      '',
-    )
-    .replace(/\spid="[^"]*"/g, '');
-}
-
-/** Whether a part is a custom properties part left with no property once the stamp is taken out. */
-export function isOnlyStamp(part: string, xml: string): boolean {
-  return /^docProps\/custom\.xml$/i.test(part) && !/<(?:\w+:)?property\b/.test(xml);
-}
+// Countersign's stamp, left out of comparisons: its own module, as unmodelled.ts needs it too
+export { isOnlyStamp, withoutStamp, withoutStampProperties } from './stamp-noise';
 
 /** A text with each differential format it names by number (`…dxfId`) named by what that format says. */
 function withDxfs(text: string, dxfs: string[]): string {

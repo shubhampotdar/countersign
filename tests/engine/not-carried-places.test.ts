@@ -15,6 +15,7 @@
 import ExcelJS from 'exceljs';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { tableBook, withColumnInserted } from './builders/table-book';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import {
   notCarriedSentence,
@@ -98,11 +99,17 @@ async function sheetBook(rows: number): Promise<Buffer> {
 
 type Move = { kind: 'insertRow' | 'deleteRow'; at: number };
 
-/** The other side's own changes: a row hidden, a row made taller, a column widened, cells typed. */
+/** The other side's own changes: a row hidden, a row made taller, a column widened, cells typed, a note added. */
 async function otherSide(
   base: Buffer,
   rows: number,
-  change: { hide: number; tall: number; wide: boolean; typed: Array<{ r: number; value: number }> },
+  change: {
+    hide: number;
+    tall: number;
+    wide: boolean;
+    typed: Array<{ r: number; value: number }>;
+    note?: number;
+  },
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(base as unknown as ExcelJS.Buffer);
@@ -112,6 +119,7 @@ async function otherSide(
   sheet.getRow(1 + (change.tall % rows)).height = 42;
   if (change.wide) sheet.getColumn(4).width = 30;
   for (const cell of change.typed) sheet.getCell(1 + (cell.r % rows), 2).value = cell.value;
+  if (change.note !== undefined) sheet.getCell(1 + (change.note % rows), 1).note = 'check this';
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -134,6 +142,7 @@ describe('rows moved on one side, cells typed on the other', () => {
           typed: fc.array(fc.record({ r: fc.nat(), value: fc.integer({ min: 1, max: 999 }) }), {
             maxLength: 3,
           }),
+          note: fc.option(fc.nat(), { nil: undefined }),
         }),
         fc.boolean(),
         async (rows, moves: Move[], change, movesOnMain) => {
@@ -149,7 +158,10 @@ describe('rows moved on one side, cells typed on the other', () => {
           // nothing lost: the other side changes no row the moves deleted, and the styled row stays
           const kept = new Set(lines);
           fc.pre(
-            kept.has(4) && kept.has(1 + (change.hide % rows)) && kept.has(1 + (change.tall % rows)),
+            kept.has(4) &&
+              kept.has(1 + (change.hide % rows)) &&
+              kept.has(1 + (change.tall % rows)) &&
+              (change.note === undefined || kept.has(1 + (change.note % rows))),
           );
           const moved = (await applyEditsDetailed(base, moving)).buffer;
           const typedFile = await otherSide(base, rows, change);
@@ -208,5 +220,35 @@ describe('a picture and a note the draft added, Main having typed', () => {
       expect(sentence).not.toMatch(/neither side changed/);
       expect(sentence).not.toMatch(/^Main’s change/);
     }
+  });
+});
+
+type TableSide = { rename: boolean; insert?: 'B' | 'C' };
+
+describe('columns changed inside one table by both sides', () => {
+  // the twelfth review, should 7: a table holding both sides' column changes is not "neither"
+  it('generated: nothing is named as not carried when nothing was lost', async () => {
+    const tableSide = fc.record({
+      rename: fc.boolean(),
+      insert: fc.option(fc.constantFrom('B' as const, 'C' as const), { nil: undefined }),
+    });
+    await fc.assert(
+      fc.asyncProperty(tableSide, tableSide, async (ours: TableSide, theirs: TableSide) => {
+        const base = tableBook({ note: 'base' });
+        const side = async (change: TableSide, name: string): Promise<Buffer> => {
+          const renamed = change.rename ? tableBook({ note: 'base', amountName: 'Amount' }) : base;
+          return change.insert ? withColumnInserted(renamed, change.insert, { name }) : renamed;
+        };
+        const [main, draft] = [await side(ours, 'M'), await side(theirs, 'D')];
+        const [b, m, d] = await Promise.all([base, main, draft].map((x) => xlsxEngine.parse(x)));
+        const merged = xlsxEngine.merge(b, m, d, {});
+        if (merged.unresolved.length || merged.conflicts.length) return;
+        const written = await merged.write({ base, main, branch: draft });
+        if ((written.lost ?? []).length) return;
+        const check = merged.selfCheck(await xlsxEngine.parse(written.buffer));
+        expect(check.notCarried ?? [], JSON.stringify({ ours, theirs })).toEqual([]);
+      }),
+      { numRuns: 30 },
+    );
   });
 });

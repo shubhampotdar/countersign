@@ -4238,6 +4238,8 @@
                       "exclusiveMinimum": 0,
                       "maximum": 999999999999999
                     },
+                    "decisions": { "type": "string" },
+                    "ready": { "type": "boolean" },
                     "mainMoved": { "type": "boolean" },
                     "conflicts": { "type": "array", "items": {} },
                     "unresolved": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
@@ -4368,6 +4370,8 @@
                   "required": [
                     "mainVersionId",
                     "draftVersionId",
+                    "decisions",
+                    "ready",
                     "mainMoved",
                     "conflicts",
                     "unresolved",

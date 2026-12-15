@@ -43,7 +43,7 @@ import { formatValue, sameConstant } from './values';
 import { checkItems } from './items-check';
 import type { MergePlan } from './plan';
 import { planLayout } from './plan-layout';
-import { tableNaming } from './renames';
+import { tableNaming, type AddedRename } from './renames';
 import { sameRuns } from './rich-text';
 
 /** What a message shows of a cell. */
@@ -256,6 +256,25 @@ function mergedKey(sheet: string, r: number, c: number): string {
   return `${sheet.toLowerCase()}|${r}|${c}`;
 }
 
+/**
+ * Where each column the draft added under a name Main's table has has its
+ * header in the merged file, by merged key, and the name it should hold.
+ */
+function headersRenamedIn(
+  renamed: readonly AddedRename[],
+  draftToMerged: DiffContext,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const { table, index, to } of renamed) {
+    if (table.headerRows === 0) continue;
+    const transform = draftToMerged.transforms.get(table.sheet.toLowerCase());
+    const r = transform?.rows.get(table.r1);
+    const c = transform?.cols.get(table.c1 + index);
+    if (transform?.newName && r && c) out.set(mergedKey(transform.newName, r, c), to);
+  }
+  return out;
+}
+
 /** A sheet diff's rows by position: the old row of each new one, and the old rows deleted. */
 interface RowIndex {
   oldOf: Map<number, number>;
@@ -314,6 +333,12 @@ export interface SideCheckInput {
     other: (formula: string) => string;
     base: (formula: string) => string;
   };
+  /**
+   * The header cell, by merged key, of each column the draft added under a
+   * name Main's table has, and the name the merge gave it (renames.ts
+   * `addedClashes`): the draft's change there arrived when the cell holds it.
+   */
+  renamedHeaders?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -556,6 +581,11 @@ class SideCheck {
       this.expected.add(key);
       if (this.decisions.cells.has(key)) continue;
       const mergedCell = mergedSheet.cells[cellKey(mergedRow, mergedCol)];
+      const renamed = this.input.renamedHeaders?.get(key);
+      if (renamed !== undefined && !mergedCell?.formula && mergedCell?.value === renamed) {
+        this.confirmed++;
+        continue;
+      }
       if (
         !sameContent(sideCell, sideSheet.name, sideLookup, mergedCell, this.input.names.side) &&
         !this.renameGaveWay(sheetDiff, position, sideCell) &&
@@ -607,6 +637,7 @@ class SideCheck {
   private explain(sheet: string, r: number, c: number, what: string): void {
     const key = mergedKey(sheet, r, c);
     if (this.expected.has(key) || this.decisions.cells.has(key)) return;
+    if (this.input.renamedHeaders?.has(key)) return;
     if (this.keptRows.has(`${sheet.toLowerCase()}|${r}`)) return;
     if (this.keptCols.has(`${sheet.toLowerCase()}|${c}`)) return;
     this.residue.push(
@@ -957,6 +988,7 @@ export function selfCheckXlsx(
     { base: base.tables, main: main.tables, branch: draft.tables },
     { main: diffs.context(base, main).transforms, branch: diffs.context(base, draft).transforms },
   );
+  const renamedHeaders = headersRenamedIn(naming.addedRenamed, diffs.context(draft, merged));
   const fromDraft = new SideCheck(
     {
       base,
@@ -967,6 +999,7 @@ export function selfCheckXlsx(
       otherName: 'Main',
       sideKey: 'branch',
       names: { side: naming.rewrite.branch, other: naming.rewrite.main, base: naming.rewrite.base },
+      renamedHeaders,
     },
     decisions,
     residue,
@@ -984,6 +1017,7 @@ export function selfCheckXlsx(
       otherName: 'the draft',
       sideKey: 'main',
       names: { side: naming.rewrite.main, other: naming.rewrite.branch, base: naming.rewrite.base },
+      renamedHeaders,
     },
     decisions,
     residue,
@@ -1051,6 +1085,13 @@ const PARTS_PHRASE = /^parts beyond the cells: /;
  */
 const WRITTEN_AFRESH_PHRASE = /\bxl\/drawings\/[^\s]*\.vml\b/i;
 
+/**
+ * The values of formulas recalculated every time (NOW, RAND, INDIRECT and the
+ * like): Excel works them out when the file opens, which every written file
+ * asks for, so a side's value is no change to carry, as the diff says.
+ */
+const VOLATILE_PHRASE = /^values of formulas recalculated every time\b/;
+
 /** Who a sentence is about. */
 export type NotCarriedSide = 'main' | 'draft';
 
@@ -1095,6 +1136,72 @@ export function notCarriedSentence(
     case 'neither':
       return `In the merged file, ${thing} is neither Main’s nor the draft’s.`;
   }
+}
+
+/** A name as compared: Excel names tables and columns without regard to case. */
+const lower = (text: string) => text.toLowerCase();
+
+/**
+ * Whether the merged file's table `name` holds the columns the merge owes
+ * it, by what they are rather than how its part writes them (the twelfth
+ * review, should 7): the starting point's columns that neither side deleted,
+ * each named as the side that renamed it named it, and the columns each side
+ * added, a draft's whose name Main's has named as Excel names a second one
+ * (`Note2`), as many as its range is wide.
+ */
+function tableColumnsExplained(
+  name: string,
+  versions: {
+    base: WorkbookModel;
+    main: WorkbookModel;
+    draft: WorkbookModel;
+    merged: WorkbookModel;
+  },
+): boolean {
+  const find = (model: WorkbookModel) =>
+    model.tables?.find((one) => one.name.toLowerCase() === name.toLowerCase());
+  const [base, main, draft, merged] = [
+    find(versions.base),
+    find(versions.main),
+    find(versions.draft),
+    find(versions.merged),
+  ];
+  if (!base?.columns || !main?.columns || !draft?.columns || !merged?.columns) return false;
+  if (merged.c2 - merged.c1 + 1 !== merged.columns.length) return false;
+  // a side's column for a starting point's one: by its id, else by its name
+  const counterpart = (side: typeof base, i: number): string | null => {
+    const id = base.columnIds?.[i];
+    const at =
+      id !== undefined && side.columnIds?.length
+        ? side.columnIds.indexOf(id)
+        : (side.columns ?? []).findIndex(
+            (column) => lower(column) === lower(base.columns?.[i] ?? ''),
+          );
+    return at < 0 ? null : (side.columns?.[at] ?? null);
+  };
+  const isBase = (side: typeof base, i: number): boolean => {
+    const id = side.columnIds?.[i];
+    return id !== undefined && base.columnIds?.length
+      ? base.columnIds.includes(id)
+      : base.columns?.some((column) => lower(column) === lower(side.columns?.[i] ?? '')) === true;
+  };
+  const owed: string[] = [];
+  base.columns.forEach((was, i) => {
+    const [ours, theirs] = [counterpart(main, i), counterpart(draft, i)];
+    if (ours === null || theirs === null) return;
+    owed.push(lower(ours) !== lower(was) ? ours : theirs);
+  });
+  const addedBy = (side: typeof base) => (side.columns ?? []).filter((_, i) => !isBase(side, i));
+  owed.push(...addedBy(main));
+  const taken = new Set(owed.map(lower));
+  for (const column of addedBy(draft)) {
+    let named = column;
+    for (let n = 2; taken.has(lower(named)); n++) named = `${column}${n}`;
+    taken.add(lower(named));
+    owed.push(named);
+  }
+  const sorted = (list: string[]) => list.map(lower).toSorted().join('\u0000');
+  return sorted(owed) === sorted(merged.columns);
 }
 
 /** A column (C), row (5) or cell (C5) of a place moved by `transform`; null where it went. */
@@ -1169,7 +1276,12 @@ function packagePlaces(
     const diff = diffs.diff(from, to);
     const out = new Map<string, Set<string>>();
     for (const phrase of diff.alsoDifferent ?? []) {
-      if (PARTS_PHRASE.test(phrase) || WRITTEN_AFRESH_PHRASE.test(phrase)) continue;
+      if (
+        PARTS_PHRASE.test(phrase) ||
+        WRITTEN_AFRESH_PHRASE.test(phrase) ||
+        VOLATILE_PHRASE.test(phrase)
+      )
+        continue;
       const place = placeOf(phrase);
       const at = out.get(place) ?? new Set<string>();
       for (const one of placesListed(diff, phrase) ?? ['']) at.add(one);
@@ -1214,6 +1326,9 @@ function packagePlaces(
     }
   for (const [place, ones] of left.main) {
     if (!unnamed(place)) continue;
+    // a table both sides changed the columns of, holding each side's: the merge's, by design
+    const table = /Excel table “([^”]*)”/.exec(place)?.[1];
+    if (table !== undefined && tableColumnsExplained(table, sides)) continue;
     const third = [...ones].filter((one) => has(left.draft, place, one));
     if (third.length) out.push(notCarriedSentence(placeWith(place, third), 'main', 'neither'));
   }

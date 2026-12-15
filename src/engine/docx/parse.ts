@@ -289,7 +289,8 @@ function tableRows(table: Element, tally: Tally | undefined, depth: number): str
     .map((row) =>
       tablePartsNamed(row, 'w:tc')
         .filter((cell) => !cellDeleted(cell))
-        .map((cell) => cellText(cell, tally, depth)),
+        // a cell holds its text boxes' text, so a box edited goes with its cell (twelfth review, should 6)
+        .map((cell) => withBoxes(cellText(cell, tally, depth), cell)),
     );
 }
 
@@ -404,8 +405,12 @@ function textBoxText(elements: Element[]): string {
   return texts.join('\n');
 }
 
-/** A hash of the elements and attributes of `elements`, text left out but a text box's. */
-function shapeOf(elements: Element[]): string {
+/**
+ * A hash of the elements and attributes of `elements`, text left out but a
+ * text box's; a table's leaves its boxes' text out too (`boxes` false), as its
+ * cells hold it.
+ */
+function shapeOf(elements: Element[], boxes = true): string {
   const hash = createHash('sha256');
   const pending = elements.toReversed();
   for (let element = pending.pop(); element; element = pending.pop()) {
@@ -421,7 +426,7 @@ function shapeOf(elements: Element[]): string {
         attributes.push(`${attribute.name}=${attribute.value}`);
     }
     hash.update(attributes.toSorted().join(' '));
-    if (element.nodeName === TEXT_BOX) hash.update(`"${element.textContent ?? ''}"`);
+    if (boxes && element.nodeName === TEXT_BOX) hash.update(`"${element.textContent ?? ''}"`);
     pending.push(END);
     const children = childElements(element);
     for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
@@ -535,7 +540,8 @@ function tableBlock(
     kind: 'table',
     text: rows.map((row) => row.join(' | ')).join('\n'),
     rows,
-    shape: shapeOf([table]),
+    // its boxes' text is its cells' (`withBoxes`), not its shape
+    shape: shapeOf([table], false),
     look: lookOf([table]),
   };
   text.add(block.text);
@@ -597,6 +603,23 @@ function blockFromGroup(
   return block;
 }
 
+/**
+ * A header's, footer's or note's text, as a reader sees it: its paragraphs,
+ * then its text boxes' text, as the body's blocks hold theirs (`boxText`).
+ * Without the boxes a side that changed only a box in a header changed
+ * nothing the merge saw, and the other side's header stood (twelfth review,
+ * must 2).
+ */
+function itemText(element: Element): string {
+  return withBoxes(cellText(element, undefined, MAX_TABLE_NESTING), element);
+}
+
+/** A text with the text of the boxes in `element` after it, on a line of its own. */
+function withBoxes(text: string, element: Element): string {
+  const boxes = textBoxText([element]);
+  return boxes ? (text ? `${text}\n${boxes}` : boxes) : text;
+}
+
 /** The model of a loaded document's body; throws `EngineLimitError` once its text passes `limits.text`. */
 export function modelFromBody(
   body: Element,
@@ -610,9 +633,7 @@ export function modelFromBody(
     blocks: groups.map((group, i) => blockFromGroup(group, i, text, tally)),
   };
   if (pkg) {
-    const items = readDocItems(pkg, body, groups, limits, text, (element) =>
-      cellText(element, undefined, MAX_TABLE_NESTING),
-    );
+    const items = readDocItems(pkg, body, groups, limits, text, itemText);
     if (items.headersFooters.length) model.headersFooters = items.headersFooters;
     if (items.notes.length) model.notes = items.notes;
     attachResidue(model, docResidueOf(pkg, body, groups));

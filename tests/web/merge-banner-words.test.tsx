@@ -7,6 +7,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { MergePreview } from '../../src/shared/api/change-requests';
+import { forDecisions } from './merge-preview-answer';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { App } from '../../src/web/App';
 import { ToastProvider } from '../../src/web/toast';
@@ -56,24 +57,27 @@ const CELL: MergeConflict = {
 };
 
 function previewOf(conflicts: MergeConflict[]): MergePreview {
-  return {
-    mainVersionId: 50,
-    draftVersionId: 60,
-    mainMoved: true,
-    checkingMergedFile: false,
-    conflicts,
-    unresolved: conflicts.length,
-    stats: null,
-    notCarried: null,
-    impact: null,
-    writer: null,
-    interactions: null,
-    blockers: [],
-    approvals: 1,
-    required: 1,
-    rule: null,
-    notices: [],
-  };
+  return forDecisions(
+    {
+      mainVersionId: 50,
+      draftVersionId: 60,
+      mainMoved: true,
+      checkingMergedFile: false,
+      conflicts,
+      unresolved: conflicts.length,
+      stats: null,
+      notCarried: null,
+      impact: null,
+      writer: null,
+      interactions: null,
+      blockers: [],
+      approvals: 1,
+      required: 1,
+      rule: null,
+      notices: [],
+    },
+    {},
+  );
 }
 
 async function openingWords(conflicts: MergeConflict[]): Promise<string> {

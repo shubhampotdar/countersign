@@ -23,6 +23,7 @@ import { SessionProvider } from '../../src/web/session';
 import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi } from './fake-api';
 import { INSTANCE, PRIYA } from './instances';
+import { forDecisions } from './merge-preview-answer';
 import bootstrap from './fixtures/bootstrap.json';
 import crPage from './fixtures/change-requests-5.json';
 import { WORKSPACE_1 as workspace } from './fixtures/typed';
@@ -129,24 +130,27 @@ describe('notices from the engine', () => {
   });
 
   it('come first on the merge page, before what the merge combined', async () => {
-    const preview: MergePreview = {
-      mainVersionId: 50,
-      draftVersionId: 60,
-      mainMoved: true,
-      checkingMergedFile: false,
-      conflicts: [],
-      unresolved: 0,
-      stats: null,
-      notCarried: null,
-      impact: null,
-      writer: null,
-      interactions: null,
-      blockers: [],
-      approvals: 1,
-      required: 1,
-      rule: null,
-      notices: [NOTICE],
-    };
+    const preview: MergePreview = forDecisions(
+      {
+        mainVersionId: 50,
+        draftVersionId: 60,
+        mainMoved: true,
+        checkingMergedFile: false,
+        conflicts: [],
+        unresolved: 0,
+        stats: null,
+        notCarried: null,
+        impact: null,
+        writer: null,
+        interactions: null,
+        blockers: [],
+        approvals: 1,
+        required: 1,
+        rule: null,
+        notices: [NOTICE],
+      },
+      {},
+    );
     fakeApi({
       '/instance': INSTANCE,
       '/me': PRIYA,

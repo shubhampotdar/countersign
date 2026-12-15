@@ -6,10 +6,11 @@
  *
  * Columns are on the patch writer since round 11: a column inserted beside a
  * table moves it whole, and one inserted inside it gives it the inserting
- * side's table column (table-columns.test.ts), patched. Both sides adding a
- * column of the same name to a table is not: a table cannot have two, the
- * rebuild drops the table (it names that in `lost`), so the formula would
- * name a table the file does not have, and Excel would drop it.
+ * side's table column (table-columns.test.ts), patched. One whose
+ * calculated formula names cells by their addresses is not: those are the
+ * other side's places, which a column's definition does not carry, so the
+ * rebuild drops the table (it names that in `lost`), the formula would name
+ * a table the file does not have, and Excel would drop it.
  */
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
@@ -53,13 +54,10 @@ describe('a column inserted on a sheet with an Excel table a formula uses', () =
     expect(result.selfCheck(await parseXlsx(written.buffer)).ok).toBe(true);
   });
 
-  it('a column of the same name added by both sides: refused, with the problems in the residue and the way through in its own field', async () => {
+  it('a calculated column naming cells by address: refused, with the problems in the residue and the way through in its own field', async () => {
     const base = tableBook({ note: 'base' });
-    const main = await withColumnInserted(tableBook({ note: 'main' }), 'B', { id: 3 });
-    const draft = await withColumnInserted(base, 'C', {
-      id: 3,
-      formula: 'Table1[[#This Row],[Amt]]*2',
-    });
+    const main = tableBook({ note: 'main' });
+    const draft = await withColumnInserted(base, 'B', { name: 'Twice', id: 3, formula: 'C2*2' });
     const result = xlsxEngine.merge(
       await parseXlsx(base),
       await parseXlsx(main),
@@ -74,10 +72,10 @@ describe('a column inserted on a sheet with an Excel table a formula uses', () =
     expect(check.ok).toBe(false);
     // the way through is a field of its own; the residue holds only the problems
     expect(check.wayThrough).toBe(
-      cannotMergeYet('adding a second column named “Note” to the table “Table1” on “S1”'),
+      cannotMergeYet('inserting or deleting columns inside the table “Table1” on “S1”'),
     );
     expect(check.wayThrough).toBe(
-      'Adding a second column named “Note” to the table “Table1” on “S1” cannot be merged by Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file instead.',
+      'Inserting or deleting columns inside the table “Table1” on “S1” cannot be merged by Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file instead.',
     );
     expect(check.residue.join('\n')).toContain('Table1[Amt] names no table');
     expect(

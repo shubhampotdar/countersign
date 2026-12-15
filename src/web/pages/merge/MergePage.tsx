@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Info } from 'lucide-react';
 import {
+  decisionsToken,
   getChangeRequest,
   merge as mergeEndpoint,
   type MergePreview,
@@ -417,6 +418,10 @@ export function MergePage(): ReactElement {
         notCarried={preview.notCarried}
         // a preview that failed to update may not reflect the latest decisions
         canMerge={
+          // right after a decision the preview shown is the one from before it: Merge waits for the
+          // one worked out for the decisions held now, and for its word that the merge would go through
+          preview.ready &&
+          preview.decisions === decisionsToken(resolutions) &&
           allDecided &&
           blockers.length === 0 &&
           !previewError &&

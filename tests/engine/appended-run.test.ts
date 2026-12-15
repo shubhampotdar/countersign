@@ -228,6 +228,32 @@ describe('the review’s cases (p/t14, p/t15)', () => {
   });
 });
 
+/** `main` with D5 = `formula` in a row Main added; the draft as given. */
+const withRow5 = (workbook: Workbook, formula: string): Workbook => ({
+  ...workbook,
+  sheets: workbook.sheets.map((sheet) => ({
+    ...sheet,
+    rowCount: 5,
+    cells: { ...sheet.cells, [cellKey(5, 4)]: { r: 5, c: 4, value: 0, formula } },
+  })),
+});
+
+describe('a formula a side wrote in its own added line (the twelfth review, minor 10)', () => {
+  it('reading the records above it is not "ending before" any: not named', () => {
+    const { base, draft, main } = sides([], false, [], false);
+    const result = mergeWorkbooks(base, withRow5(main, 'INDEX(B2:E4,1,3)'), draft);
+    expect(result.conflicts).toEqual([]);
+    expect((result.notices ?? []).join(' ')).not.toMatch(/just before the records/);
+  });
+
+  it('with a record the draft added beside it, still named', () => {
+    const { base, draft, main } = sides([], false, [['e', 20]], false);
+    const result = mergeWorkbooks(base, withRow5(main, 'SUM(B2:E4)'), draft);
+    expect(result.conflicts).toEqual([]);
+    expect((result.notices ?? []).join(' ')).toMatch(/just before the records/);
+  });
+});
+
 describe('generated: any appends, either side extending the total or not', () => {
   it('reads through the last record when a side extended it, as written otherwise', () => {
     fc.assert(

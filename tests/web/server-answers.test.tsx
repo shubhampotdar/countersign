@@ -16,6 +16,7 @@ import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import { INSTANCE, PRIYA } from './instances';
+import { forDecisions } from './merge-preview-answer';
 
 const OWNER = {
   role: 'owner',
@@ -118,24 +119,27 @@ const previews = (calls: FakeCall[]): number =>
   calls.filter((c) => c.path === '/change-requests/5/merge-preview').length;
 
 async function mergeRefused(answer: () => Response): Promise<FakeCall[]> {
-  const preview: MergePreview = {
-    mainVersionId: 50,
-    draftVersionId: 60,
-    mainMoved: true,
-    checkingMergedFile: false,
-    conflicts: [],
-    unresolved: 0,
-    stats: null,
-    notCarried: null,
-    impact: null,
-    writer: null,
-    interactions: null,
-    blockers: [],
-    approvals: 1,
-    required: 1,
-    rule: null,
-    notices: [],
-  };
+  const preview: MergePreview = forDecisions(
+    {
+      mainVersionId: 50,
+      draftVersionId: 60,
+      mainMoved: true,
+      checkingMergedFile: false,
+      conflicts: [],
+      unresolved: 0,
+      stats: null,
+      notCarried: null,
+      impact: null,
+      writer: null,
+      interactions: null,
+      blockers: [],
+      approvals: 1,
+      required: 1,
+      rule: null,
+      notices: [],
+    },
+    {},
+  );
   const api = fakeApi({
     '/instance': INSTANCE,
     '/me': PRIYA,

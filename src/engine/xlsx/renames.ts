@@ -35,6 +35,48 @@ export interface TableNaming {
    * removes stays as Main's, whose table part is kept (unmodelled.ts).
    */
   removedFor: Record<Side, ReadonlySet<string>>;
+  /**
+   * A column the draft added to a table under a name Main's table has too:
+   * named as Excel names a second one, the next free number after it
+   * ("Note2"), in its header cell and in the draft's formulas.
+   */
+  addedRenamed: AddedRename[];
+}
+
+/** A column the draft added to a table, renamed because Main's table has one of that name. */
+export interface AddedRename {
+  /** the draft's table, and its sheet as the draft names it */
+  table: TableRange;
+  /** the column's place in the draft's table, from its first column */
+  index: number;
+  from: string;
+  to: string;
+}
+
+/**
+ * The columns the draft added to a table (not the starting point's, by id or
+ * else by name) whose names Main's table has, each with the name Excel gives
+ * a second one: the name and the next free number, from 2.
+ */
+function addedClashes(base: TableRange, ours: TableRange, theirs: TableRange): AddedRename[] {
+  const baseIds = new Set(base.columnIds ?? []);
+  const baseNames = new Set((base.columns ?? []).map(lower));
+  const taken = new Set([...(ours.columns ?? []), ...(theirs.columns ?? [])].map(lower));
+  const mainNames = new Set((ours.columns ?? []).map(lower));
+  const out: AddedRename[] = [];
+  (theirs.columns ?? []).forEach((column, index) => {
+    const id = theirs.columnIds?.[index];
+    const added =
+      id !== undefined && base.columnIds?.length ? !baseIds.has(id) : !baseNames.has(lower(column));
+    if (!added || !mainNames.has(lower(column))) return;
+    // Main's own column of that name, when it is the starting point's renamed or one Main added
+    let n = 2;
+    while (taken.has(lower(`${column}${n}`))) n++;
+    const to = `${column}${n}`;
+    taken.add(lower(to));
+    out.push({ table: theirs, index, from: column, to });
+  });
+  return out;
 }
 
 const lower = (text: string) => text.toLowerCase();
@@ -113,6 +155,7 @@ export function tableNaming(
   const renamedTable = new Map<TableRange, { name: string; columns?: string[] }>();
   const removedByMain = new Set<string>();
   const removedByDraft = new Set<string>();
+  const addedRenamed: AddedRename[] = [];
   for (const table of base) {
     const key = lower(table.name);
     const ours = main.get(key);
@@ -142,6 +185,8 @@ export function tableNaming(
       return pick(theirs, i) ?? mine ?? baseColumns[i];
     };
     const merged = baseColumns.map((_, i) => columnAt(i));
+    const clashes = ours && theirs ? addedClashes(table, ours, theirs) : [];
+    addedRenamed.push(...clashes);
     for (const [side, own] of [
       ['base', table],
       ['main', ours],
@@ -153,6 +198,8 @@ export function tableNaming(
         const column = pick(own, i);
         if (column !== undefined && column !== merged[i]) columns.set(lower(column), merged[i]);
       });
+      // the draft's added column that Main's table has a column of the same name for
+      if (side === 'branch') for (const clash of clashes) columns.set(lower(clash.from), clash.to);
       if (own.name !== name || columns.size) names[side].set(lower(own.name), { name, columns });
       if (own.name !== name || columns.size)
         renamedTable.set(own, {
@@ -172,6 +219,7 @@ export function tableNaming(
     rewrite: { base: rewriter('base'), main: rewriter('main'), branch: rewriter('branch') },
     tables: { base: tablesOf('base'), main: tablesOf('main'), branch: tablesOf('branch') },
     removedFor: { main: removedByDraft, branch: removedByMain },
+    addedRenamed,
   };
 }
 

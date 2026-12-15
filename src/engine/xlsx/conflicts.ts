@@ -136,7 +136,39 @@ export interface LineDeleteEdit {
   label: string | undefined;
 }
 
-/** One side deleted a row or column the other side edited. Decisions: 'delete' or 'keep'. */
+/** A line's content: each value by its place along the line, empty for a line with none. */
+function lineContent(sheet: SheetModel, axis: Axis, index: number): string {
+  return cellsOnLine(sheet, axis, index)
+    .filter((cell) => !isEmptyCell(cell))
+    .map((cell) => `${axis === 'row' ? cell.c : cell.r}=${JSON.stringify(cell.value)}`)
+    .join(';');
+}
+
+/**
+ * Where the side that deleted a line has a line of the same content that the
+ * starting point did not: the line cut and inserted there (there are no
+ * moves, so the merge reads it as deleted and inserted). 0 when there is none.
+ */
+function insertedCopy(line: LineDeleteEdit): number {
+  const { axis, basePosition } = line;
+  const content = lineContent(line.base, axis, basePosition);
+  if (!content) return 0;
+  const [sheet, length] =
+    line.deletedBy === 'main'
+      ? [line.main, axis === 'row' ? line.main.rowCount : line.main.colCount]
+      : [line.branch, axis === 'row' ? line.branch.rowCount : line.branch.colCount];
+  const baseLength = axis === 'row' ? line.base.rowCount : line.base.colCount;
+  for (let at = 1; at <= baseLength; at++)
+    if (at !== basePosition && lineContent(line.base, axis, at) === content) return 0;
+  for (let at = 1; at <= length; at++) if (lineContent(sheet, axis, at) === content) return at;
+  return 0;
+}
+
+/**
+ * One side deleted a row or column the other side edited. Decisions: 'delete'
+ * or 'keep'. Where the deleting side has the same content elsewhere, the line
+ * was cut and inserted there: the words say so (the twelfth review, should 5).
+ */
 export function lineDeleteEditConflict(line: LineDeleteEdit): MergeConflict {
   const { axis, basePosition, deletedBy, label } = line;
   const word = axis === 'row' ? 'row' : 'column';
@@ -146,9 +178,16 @@ export function lineDeleteEditConflict(line: LineDeleteEdit): MergeConflict {
       ? `${capitalised} ${basePosition}`
       : `${capitalised} ${colToLetters(basePosition)}`;
   const named = label ? ` (“${label}”)` : '';
+  const copy = insertedCopy(line);
+  // as the deleting side numbers it
+  const copyName = axis === 'row' ? String(copy) : colToLetters(copy);
   const version = (sheet: SheetModel, position: number): ConflictVersion => ({
     exists: !!position,
-    text: position ? lineSummary(sheet, axis, position) : `${capitalised} deleted`,
+    text: position
+      ? lineSummary(sheet, axis, position)
+      : copy
+        ? `${capitalised} moved to ${copyName}`
+        : `${capitalised} deleted`,
   });
   return {
     id: `${axis}|${line.base.name}|${basePosition}`,
@@ -156,14 +195,30 @@ export function lineDeleteEditConflict(line: LineDeleteEdit): MergeConflict {
     sheet: line.sheetName,
     location: `${where} (at the starting point)`,
     label,
-    description: `${sideSubject(deletedBy)} deleted this ${word}${named}, but ${sideObject(otherSide(deletedBy))} edited it.`,
+    description: copy
+      ? `${sideSubject(deletedBy)} removed this ${word}${named} here and inserted the same content as ${word} ${copyName}, but ${sideObject(otherSide(deletedBy))} edited it here. The merge cannot follow a moved ${word}: ${sideOwner(otherSide(deletedBy))}’s edits stay only if it is kept here, next to the copy.`
+      : `${sideSubject(deletedBy)} deleted this ${word}${named}, but ${sideObject(otherSide(deletedBy))} edited it.`,
     base: { exists: true, text: lineSummary(line.base, axis, basePosition) },
     main: version(line.main, line.mainPosition),
     branch: version(line.branch, line.branchPosition),
-    options: [
-      { key: 'delete', label: `Delete the ${word}` },
-      { key: 'keep', label: `Keep the ${word} with ${sideOwner(otherSide(deletedBy))}’s edits` },
-    ],
+    options: copy
+      ? [
+          {
+            key: 'delete',
+            label: `Remove it here, keeping ${sideOwner(deletedBy)}’s ${word} ${copyName} (${sideOwner(otherSide(deletedBy))}’s edits to it are lost)`,
+          },
+          {
+            key: 'keep',
+            label: `Keep it here with ${sideOwner(otherSide(deletedBy))}’s edits, as well as ${word} ${copyName}`,
+          },
+        ]
+      : [
+          { key: 'delete', label: `Delete the ${word}` },
+          {
+            key: 'keep',
+            label: `Keep the ${word} with ${sideOwner(otherSide(deletedBy))}’s edits`,
+          },
+        ],
     allowCustom: false,
   };
 }

@@ -6,6 +6,7 @@
  * resolution says otherwise.
  */
 import { ConflictLog } from '../common/conflicts';
+import { escapeXml, unescapeXml } from '../common/xml';
 import type { MergeConflict } from '../types';
 import {
   cellLabel,
@@ -16,7 +17,8 @@ import {
   type MappedItems,
   type MappedRule,
 } from './items-map';
-import type { MergePlan } from './plan';
+import type { MergePlan, Side } from './plan';
+import { namedIn, withTablesBroken } from './renames';
 import {
   cellKey,
   type DefinedNameModel,
@@ -103,6 +105,7 @@ function mergeKeyed<T>(
   text: (item: T) => string,
   describe: (key: string, item: T) => { label: string; sheet: string },
   log: ConflictLog,
+  sides?: Map<string, Version>,
 ): Map<string, T> {
   const keys = new Set<string>();
   for (const version of VERSIONS) for (const key of lists[version]?.keys() ?? []) keys.add(key);
@@ -128,9 +131,95 @@ function mergeKeyed<T>(
     }
     const chosen = three[from];
     if (chosen !== undefined) out.set(key, chosen);
+    sides?.set(key, from);
   }
   return out;
 }
+
+/** How a merged item is held to the rule for table columns the other side deleted. */
+interface Breakable<T> {
+  kind: keyof typeof KIND_NAMES;
+  /** the formulas the item holds */
+  formulas: (item: T) => string[];
+  /** the item with each reference to something in `removed` #REF! */
+  broken: (item: T, removed: ReadonlySet<string>) => T;
+  describe: (key: string, item: T) => { label: string; sheet: string };
+}
+
+/**
+ * Each merged item a side wrote (it is not the starting point's) that names a
+ * table or a table column the other side deleted, as a cell formula is held
+ * (merge-cells.ts `checkNames`): #REF! in the file, as Excel writes a broken
+ * reference, and a conflict, kept so or the item removed. Without it a name
+ * Main added over a column the draft deleted was left naming a column the
+ * table does not have (the twelfth review, must 3).
+ */
+function breakRemoved<T>(
+  merged: Map<string, T>,
+  sides: Map<string, Version>,
+  base: Map<string, T> | undefined,
+  removedFor: Partial<Record<Side, ReadonlySet<string>>>,
+  how: Breakable<T>,
+  log: ConflictLog,
+): void {
+  for (const [key, item] of merged) {
+    const side = sides.get(key);
+    if (side !== 'main' && side !== 'branch') continue;
+    const removed = removedFor[side];
+    if (!removed?.size) continue;
+    const before = base?.get(key);
+    const already = new Set(
+      before ? how.formulas(before).flatMap((one) => [...namedIn(one).keys()]) : [],
+    );
+    const used = how
+      .formulas(item)
+      .flatMap((one) => [...namedIn(one)])
+      .find(([lower]) => removed.has(lower) && !already.has(lower));
+    if (!used) continue;
+    const { label, sheet } = how.describe(key, item);
+    const what = KIND_NAMES[how.kind];
+    const text = how.formulas(item).join(' ');
+    const decided = log.decide(
+      {
+        id: `removed|${how.kind}|${key}`,
+        kind: 'item',
+        sheet,
+        location: label,
+        label,
+        description: `${side === 'main' ? 'Main' : 'The draft'} has the ${what} ${label} use the ${used[1].includes('[') ? 'table column' : 'table'} “${used[1]}”, which the other side deleted, so it would break (#REF!).`,
+        ...(side === 'main' ? { main: conflictVersion(text) } : { branch: conflictVersion(text) }),
+        options: [
+          { key: 'accept', label: 'Keep it as merged (#REF!)' },
+          { key: 'remove', label: `Remove the ${what}` },
+        ],
+        allowCustom: false,
+      },
+      'accept',
+    );
+    if (decided === 'remove') merged.delete(key);
+    else merged.set(key, how.broken(item, removed));
+  }
+}
+
+/** A rule's formulas, as its element writes them. */
+const RULE_FORMULA = /(<((?:\w+:)?formula[12]?)>)([^<]*)(<\/\2>)/g;
+
+const ruleBreakable = (kind: 'dataValidation' | 'conditionalFormat'): Breakable<MappedRule> => ({
+  kind,
+  formulas: (rule) => [...rule.item.xml.matchAll(RULE_FORMULA)].map((m) => unescapeXml(m[3])),
+  broken: (rule, removed) => ({
+    ...rule,
+    item: {
+      ...rule.item,
+      xml: rule.item.xml.replace(
+        RULE_FORMULA,
+        (_, open: string, __: string, text: string, close: string) =>
+          open + escapeXml(withTablesBroken(unescapeXml(text), removed)) + close,
+      ),
+    },
+  }),
+  describe: describeRule,
+});
 
 /** A rule in the merged layout: `mapItems` moved its range and formulas there. */
 function placedRule(rule: MappedRule, _layout: Layout): RangeItem {
@@ -210,11 +299,19 @@ function pairMovedRules(rules: Three<Map<string, MappedRule>>): void {
 /** A rule as compared across versions: its range and its body. */
 const ruleText = (rule: MappedRule): string => `${rule.ref}\u0000${rule.item.sig}`;
 
+/** A defined name as a conflict names it. */
+const describeName = (_: string, name: { label: string; name: DefinedNameModel }) => ({
+  label: name.label,
+  sheet: name.name.scope ?? '',
+});
+
 export function mergeItems(
   versions: { base: WorkbookModel; main: WorkbookModel; branch: WorkbookModel },
   plan: MergePlan,
   model: WorkbookModel,
   log: ConflictLog,
+  /** the tables and table columns each side's items lose to the other side's deletions (renames.ts) */
+  removedFor: Partial<Record<Side, ReadonlySet<string>>> = {},
 ): void {
   const layouts: Record<Version, Layout> = {
     base: planLayout(plan, versions.base, 'base'),
@@ -229,11 +326,30 @@ export function mergeItems(
     branch: get(mapped.branch as MappedItems),
   });
 
+  const nameSides = new Map<string, Version>();
+  const nameLists = lists((items) => items.names);
   const names = mergeKeyed(
     'definedName',
-    lists((items) => items.names),
+    nameLists,
     (name) => name.text,
-    (_, name) => ({ label: name.label, sheet: name.name.scope ?? '' }),
+    describeName,
+    log,
+    nameSides,
+  );
+  breakRemoved(
+    names,
+    nameSides,
+    nameLists.base,
+    removedFor,
+    {
+      kind: 'definedName',
+      formulas: (name) => [name.name.formula],
+      broken: (name, removed) => ({
+        ...name,
+        name: { ...name.name, formula: withTablesBroken(name.name.formula, removed) },
+      }),
+      describe: describeName,
+    },
     log,
   );
   const order = (mapped.main?.names ? [...mapped.main.names.keys()] : []).concat(
@@ -263,8 +379,40 @@ export function mergeItems(
   const formatLists = lists((items) => items.conditionalFormats);
   pairMovedRules(validationLists);
   pairMovedRules(formatLists);
-  const validations = mergeKeyed('dataValidation', validationLists, ruleText, describeRule, log);
-  const formats = mergeKeyed('conditionalFormat', formatLists, ruleText, describeRule, log);
+  const validationSides = new Map<string, Version>();
+  const formatSides = new Map<string, Version>();
+  const validations = mergeKeyed(
+    'dataValidation',
+    validationLists,
+    ruleText,
+    describeRule,
+    log,
+    validationSides,
+  );
+  const formats = mergeKeyed(
+    'conditionalFormat',
+    formatLists,
+    ruleText,
+    describeRule,
+    log,
+    formatSides,
+  );
+  breakRemoved(
+    validations,
+    validationSides,
+    validationLists.base,
+    removedFor,
+    ruleBreakable('dataValidation'),
+    log,
+  );
+  breakRemoved(
+    formats,
+    formatSides,
+    formatLists.base,
+    removedFor,
+    ruleBreakable('conditionalFormat'),
+    log,
+  );
 
   const states = mergeKeyed(
     'sheetVisibility',

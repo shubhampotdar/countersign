@@ -506,11 +506,17 @@ const SHIFT_WINDOW = 16;
  * point paired with that row, and the merge moved the other side's edit of
  * the row to the next one, or deleted a row nobody deleted (side-changed
  * test, after round 11).
+ *
+ * Never where a record moved: a line whose text is not its place's
+ * (`sameRecord`) is another record, a name deleted here and another put
+ * there, and reading those by position would move the other side's edit of
+ * one record onto another (moved-records test, the twelfth review).
  */
 function unshifted(
   pairs: AlignPair[],
   similarity: (a: number, b: number) => number,
   threshold: number,
+  sameRecord: (a: number, b: number) => boolean = () => true,
 ): AlignPair[] {
   const out: AlignPair[] = [];
   for (let i = 0; i < pairs.length; i++) {
@@ -534,12 +540,50 @@ function unshifted(
     for (let k = 0; k < length && alike; k++) {
       const score = similarity(a0 + k, b0 + k);
       placed += score;
-      alike = score >= threshold;
+      alike = score >= threshold && sameRecord(a0 + k, b0 + k);
     }
     if (!alike || placed < now) continue;
     out.pop();
     for (let k = 0; k < length; k++) out.push({ a: a0 + k, b: b0 + k, kind: 'similar' });
     i = j;
+  }
+  return out;
+}
+
+/**
+ * A row paired as like another though its text is not that row's, while the
+ * row it does match, text for text, was left unpaired: two records, one
+ * moved (the draft swapped two and inserted one above them, say), not one
+ * record edited. Read as the one deleted and the other inserted, so the
+ * other side's edit of the record is not put on the record that took its
+ * place; a line of numbers alone has no text to tell (`unshifted`).
+ */
+function recordsApart(
+  pairs: AlignPair[],
+  keyA: (a: number) => string | undefined,
+  keyB: (b: number) => string | undefined,
+): AlignPair[] {
+  const unpairedA = new Set<string>();
+  const unpairedB = new Set<string>();
+  for (const pair of pairs) {
+    const key =
+      pair.kind === 'deleted' ? keyA(pair.a) : pair.kind === 'inserted' ? keyB(pair.b) : undefined;
+    if (key !== undefined) (pair.kind === 'deleted' ? unpairedA : unpairedB).add(key);
+  }
+  if (!unpairedA.size && !unpairedB.size) return pairs;
+  const out: AlignPair[] = [];
+  for (const pair of pairs) {
+    if (pair.kind === 'similar') {
+      const [a, b] = [keyA(pair.a), keyB(pair.b)];
+      if (
+        a !== b &&
+        ((a !== undefined && unpairedB.has(a)) || (b !== undefined && unpairedA.has(b)))
+      ) {
+        out.push({ a: pair.a, b: null, kind: 'deleted' }, { a: null, b: pair.b, kind: 'inserted' });
+        continue;
+      }
+    }
+    out.push(pair);
   }
   return out;
 }
@@ -598,6 +642,14 @@ function rowCells(index: SheetIndex, column: Position): RowCells {
   return cells;
 }
 
+/** A row's text cells, each by its column and loose signature: undefined for a row with none. */
+const textKey = (rows: RowCells, i: number): string | undefined => {
+  let key = '';
+  for (let p = rows.start[i + 1]; p < rows.start[i + 2]; p++)
+    if (rows.text[p] === 1) key += `${rows.at[p]}:${rows.loose[p]};`;
+  return key || undefined;
+};
+
 /** Align rows, comparing them over the column pairs found so far. */
 function alignRows(
   indexA: SheetIndex,
@@ -629,6 +681,7 @@ function alignRows(
     const endB = rowsB.start[j + 2];
     if ((p === endA) !== (q === endB)) return emptyLine(ROW_EQUAL_GAP_THRESHOLD);
     let sameColumns = true;
+    let differing = 0;
     while (p < endA || q < endB) {
       const atA = p < endA ? rowsA.at[p] : Infinity;
       const atB = q < endB ? rowsB.at[q] : Infinity;
@@ -639,9 +692,15 @@ function alignRows(
       const weight = text ? ROW_TEXT_WEIGHT : 1;
       total += weight;
       if (looseA === looseB) same += weight;
+      else differing++;
       if (atA <= atB) p++;
       if (atB <= atA) q++;
     }
+    // another label and more changed besides: another record, one deleted and one put in its place,
+    // not one edited (a label alone changed is one record renamed)
+    const [labelA, labelB] = [indexA.rowLabels.get(i + 1), indexB.rowLabels.get(j + 1)];
+    if (labelA !== undefined && labelB !== undefined && labelA !== labelB && differing > 1)
+      return 0;
     const alike = labelBoost(
       total === 0 ? 1 : same / total,
       indexA.rowLabels.get(i + 1),
@@ -662,7 +721,29 @@ function alignRows(
     threshold: ROW_THRESHOLD,
     equalGapThreshold: ROW_EQUAL_GAP_THRESHOLD,
   });
-  return unshifted(pairs, similarity, ROW_THRESHOLD);
+  // two rows are one record when their text agrees, column by column: a name is not a number that
+  // happened to come out the same
+  const sameRecord = (i: number, j: number): boolean => {
+    let p = rowsA.start[i + 1];
+    const endA = rowsA.start[i + 2];
+    let q = rowsB.start[j + 1];
+    const endB = rowsB.start[j + 2];
+    while (p < endA || q < endB) {
+      const atA = p < endA ? rowsA.at[p] : Infinity;
+      const atB = q < endB ? rowsB.at[q] : Infinity;
+      const textA = atA <= atB && rowsA.text[p] === 1;
+      const textB = atB <= atA && rowsB.text[q] === 1;
+      if ((textA || textB) && (atA !== atB || rowsA.loose[p] !== rowsB.loose[q])) return false;
+      if (atA <= atB) p++;
+      if (atB <= atA) q++;
+    }
+    return true;
+  };
+  return recordsApart(
+    unshifted(pairs, similarity, ROW_THRESHOLD, sameRecord),
+    (i) => textKey(rowsA, i),
+    (j) => textKey(rowsB, j),
+  );
 }
 
 /** The 1-based positions paired on both sides. */

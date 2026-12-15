@@ -19,6 +19,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import evidence from './fixtures/change-requests-20-evidence.json';
 import { DEMO_INSTANCE, INSTANCE, PRIYA } from './instances';
+import { forDecisions, type PreviewParts } from './merge-preview-answer';
 
 const OWNER = {
   role: 'owner',
@@ -47,26 +48,29 @@ function shell(element: ReactElement): void {
   );
 }
 
-function previewOf(over: Partial<MergePreview>): MergePreview {
-  return {
-    mainVersionId: 50,
-    draftVersionId: 60,
-    mainMoved: false,
-    checkingMergedFile: false,
-    conflicts: [],
-    unresolved: 0,
-    stats: null,
-    notCarried: null,
-    impact: null,
-    writer: null,
-    interactions: null,
-    blockers: [],
-    approvals: 1,
-    required: 1,
-    rule: null,
-    notices: [],
-    ...over,
-  };
+function previewOf(over: Partial<PreviewParts>): MergePreview {
+  return forDecisions(
+    {
+      mainVersionId: 50,
+      draftVersionId: 60,
+      mainMoved: false,
+      checkingMergedFile: false,
+      conflicts: [],
+      unresolved: 0,
+      stats: null,
+      notCarried: null,
+      impact: null,
+      writer: null,
+      interactions: null,
+      blockers: [],
+      approvals: 1,
+      required: 1,
+      rule: null,
+      notices: [],
+      ...over,
+    },
+    {},
+  );
 }
 
 describe('an evidence pack’s approvals', () => {

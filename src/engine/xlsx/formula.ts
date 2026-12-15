@@ -332,7 +332,12 @@ export interface AppendedRun {
  * `before`, ending just before the run and covering none of it, left as it is.
  * Counted while moving one formula (merge-cells.ts), which is synchronous.
  */
-export const runReads = { carried: 0, before: 0 };
+export const runReads: {
+  carried: number;
+  before: number;
+  /** the merged cell of the formula being moved: its own line is no record it ends before */
+  own?: { r: number; c: number };
+} = { carried: 0, before: 0 };
 
 /**
  * Maps positions along one axis (rows or columns) from an old layout to a new one.
@@ -379,7 +384,7 @@ export class AxisMap {
    * added lines to the last of them with content in that span reaches the last line of the run with
    * content in that span (AppendedRun); without it nothing stretches.
    */
-  rangeEnd(a: number, b: number, across?: readonly [number, number]): number | null {
+  rangeEnd(a: number, b: number, across?: readonly [number, number], own?: number): number | null {
     const end = this.lastSurviving(a, b);
     const run = this.run;
     if (!run || !across || end === null) return end;
@@ -399,7 +404,9 @@ export class AxisMap {
         }
       return last;
     }
-    const lines = [...run.mine.keys(), ...run.theirs.keys()];
+    // a line other than the formula's own: written in a line a side added, reading the data
+    // above, it is that line's content, not a formula stopping short of records (minor 10)
+    const lines = [...run.mine.keys(), ...run.theirs.keys()].filter((line) => line !== own);
     if (a < b && end === run.start - 1 && lines.some(inside)) runReads.before++;
     return end;
   }
@@ -454,14 +461,14 @@ function transformRef(ref: RefToken, transform: SheetTransform): RefToken | null
   // a range shrinks to the rows and columns that survive
   if (ref.kind !== 'cols') {
     const first = transform.rows.rangeStart(ref.r1, ref.r2);
-    const last = transform.rows.rangeEnd(ref.r1, ref.r2, colsPlain);
+    const last = transform.rows.rangeEnd(ref.r1, ref.r2, colsPlain, runReads.own?.r);
     if (first === null || last === null) return null;
     moved.r1 = first;
     moved.r2 = last;
   }
   if (ref.kind !== 'rows') {
     const first = transform.cols.rangeStart(ref.c1, ref.c2);
-    const last = transform.cols.rangeEnd(ref.c1, ref.c2, rowsPlain);
+    const last = transform.cols.rangeEnd(ref.c1, ref.c2, rowsPlain, runReads.own?.c);
     if (first === null || last === null) return null;
     moved.c1 = first;
     moved.c2 = last;

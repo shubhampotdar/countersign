@@ -46,6 +46,12 @@ export interface PlanSheet {
    * below the data, which moves what lies past it though no cell's row says so
    */
   mainLength?: number;
+  /**
+   * Each column the draft added to a table under a name Main's table has: the
+   * table, the column's place on the draft's sheet, and the name the merge
+   * gave it, as Excel names a second one (renames.ts `addedClashes`).
+   */
+  columnsRenamed?: Array<{ table: string; branchCol: number; to: string }>;
 }
 
 export interface MergePlan {

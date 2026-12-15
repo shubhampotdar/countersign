@@ -625,7 +625,12 @@ class CellMerger {
   private noteRun(at: CellTarget, side: SourceSide, source: SideCell, merged: CellModel): void {
     if (!source.cell?.formula || !merged.formula) return;
     const { carried, before } = runReads;
-    this.into(source.cell.formula, side, source.sheet.name);
+    runReads.own = { r: at.r, c: at.c };
+    try {
+      this.into(source.cell.formula, side, source.sheet.name);
+    } finally {
+      runReads.own = undefined;
+    }
     if (runReads.carried === carried && runReads.before === before) return;
     const name = `${quoteSheetName(at.planSheet.name)}!${toA1(at.r, at.c)} (=${merged.formula})`;
     this.runFormulas[runReads.carried > carried ? 'carried' : 'before'].push(name);

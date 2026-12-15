@@ -128,6 +128,77 @@ describe('a column inserted inside an Excel table', () => {
   });
 });
 
+describe('a column of the same name added to one table by both sides', () => {
+  it('the draft’s is named as Excel names a second one, the next free number, and said so', async () => {
+    const base = tableBook({ note: 'base' });
+    const main = await withColumnInserted(tableBook({ note: 'main' }), 'B', { id: 3 });
+    const draft = await withColumnInserted(base, 'C', {
+      id: 3,
+      formula: 'Table1[[#This Row],[Amt]]*2',
+    });
+    const { result, written, table, sheet, check } = await merged(base, main, draft);
+    expect(written.writer).toBe('patch');
+    expect(written.lost ?? []).toEqual([]);
+    // Main's Note at B; the draft's after Amt, as Note2, numbered after Main's ids
+    expect(columnsOf(table)).toEqual([
+      ['1', 'Name'],
+      ['3', 'Note'],
+      ['2', 'Amt'],
+      ['4', 'Note2'],
+    ]);
+    expect(table).toContain('ref="A1:D5"');
+    // its header cell holds its new name, as Excel keeps the two the same
+    expect(sheet).toMatch(/<c r="D1"[^>]*><is><t[^>]*>Note2<\/t>/);
+    expect(result.notices).toContain(
+      'Both sides added a column named “Note” to the table “Table1” on “S1”: the draft’s is named “Note2” in the merged file, as Excel names a second one.',
+    );
+    expect(check.residue).toEqual([]);
+    expect(check.ok).toBe(true);
+  });
+
+  it('a draft formula naming its added column names it by its new name', async () => {
+    const base = tableBook({ note: 'base' });
+    const main = await withColumnInserted(tableBook({ note: 'main' }), 'B', { id: 3 });
+    const added = await withColumnInserted(base, 'C', {
+      id: 3,
+      formula: 'Table1[[#This Row],[Amt]]*2',
+    });
+    const zip = await JSZip.loadAsync(added);
+    const path = 'xl/worksheets/sheet1.xml';
+    const xml = (await zip.file(path)?.async('string')) ?? '';
+    zip.file(
+      path,
+      xml.replace(
+        '</sheetData>',
+        '<row r="7"><c r="A7"><f>SUM(Table1[Note])</f><v>12</v></c></row></sheetData>',
+      ),
+    );
+    const draft = await zip.generateAsync({ type: 'nodebuffer' });
+    const { written, sheet, check } = await merged(base, main, draft);
+    expect(written.writer).toBe('patch');
+    expect(sheet).toContain('<c r="A7"><f>SUM(Table1[Note2])</f>');
+    expect(check.ok).toBe(true);
+  });
+});
+
+describe('both sides insert a column at one place, under one id', () => {
+  // the twelfth review, minor 9: Main's column keeps its id, the draft's is numbered anew
+  it('Main’s keeps its id; the draft’s takes the next free one', async () => {
+    const base = tableBook({ note: 'base' });
+    const main = await withColumnInserted(base, 'B', { name: 'M' });
+    const draft = await withColumnInserted(base, 'B', { name: 'D' });
+    const { written, table, check } = await merged(base, main, draft);
+    expect(written.writer).toBe('patch');
+    expect(columnsOf(table)).toEqual([
+      ['1', 'Name'],
+      ['99', 'M'],
+      ['100', 'D'],
+      ['2', 'Amt'],
+    ]);
+    expect(check.ok).toBe(true);
+  });
+});
+
 describe('a column deleted inside an Excel table', () => {
   it('is patched: the table narrows, the column’s definition gone', async () => {
     const base = tableBook({ note: 'base', extraColumn: 'Tax' });

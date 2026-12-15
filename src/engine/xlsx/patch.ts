@@ -1390,7 +1390,10 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         draftPkg && draftPath && !transform.cols.isIdentity()
           ? columnSource(
               planSheet,
-              { branch: tablesOnSheet(draftPkg.verified, draftPath, input.limits.depth) },
+              {
+                main: tablesOnSheet(pkg.verified, path, input.limits.depth),
+                branch: tablesOnSheet(draftPkg.verified, draftPath, input.limits.depth),
+              },
               'main',
             )
           : undefined;

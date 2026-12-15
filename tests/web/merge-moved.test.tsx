@@ -11,7 +11,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { FakeCall } from './fake-api';
-import type { MergePreview } from '../../src/shared/api/change-requests';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { App } from '../../src/web/App';
 import { ToastProvider } from '../../src/web/toast';
@@ -19,6 +18,7 @@ import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import { INSTANCE, PRIYA } from './instances';
+import { previewAnswer, type PreviewParts } from './merge-preview-answer';
 
 const OWNER = {
   role: 'owner',
@@ -52,7 +52,7 @@ const OTHER: MergeConflict = {
 const SEEN = { mainVersionId: 50, draftVersionId: 60 };
 const NEWER = { mainVersionId: 51, draftVersionId: 60 };
 
-function previewOf(conflicts: MergeConflict[], on = SEEN): MergePreview {
+function previewOf(conflicts: MergeConflict[], on = SEEN): PreviewParts {
   return {
     ...on,
     mainMoved: true,
@@ -79,6 +79,11 @@ function open(answers: Record<string, unknown>): FakeCall[] {
     '/bootstrap': bootstrap,
     '/change-requests/5': { ...crFixture, access: OWNER },
     ...answers,
+    // each preview answers for the decisions the page sent, as the server does
+    '/change-requests/5/merge-preview': previewAnswer(
+      answers['/change-requests/5/merge-preview'] as
+        PreviewParts | ((call: FakeCall) => PreviewParts | Response),
+    ),
   });
   render(
     <MemoryRouter initialEntries={['/cr/5/merge']}>

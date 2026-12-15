@@ -6,7 +6,7 @@
  */
 import type { OutputImpact, Resolutions } from '../../engine';
 import { modelRef } from '../work/model-ref';
-import type { ImpactRule } from '../../shared/api/change-requests';
+import { decisionsToken, type ImpactRule } from '../../shared/api/change-requests';
 import type { Impact, Refusal } from '../../shared/api/records';
 import type { MergeRow } from '../db/tables/merges';
 import { plural, sentence } from '../text';
@@ -397,9 +397,7 @@ function asNewestDecisions<T>(
     byRequest = new Map();
     newest.set(core, byRequest);
   }
-  const decisions = JSON.stringify(
-    Object.entries(resolutions).toSorted(([a], [b]) => a.localeCompare(b)),
-  );
+  const decisions = decisionsToken(resolutions);
   let latest = byRequest.get(crId);
   if (latest?.decisions !== decisions) {
     latest?.superseded.abort();

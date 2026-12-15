@@ -32,6 +32,7 @@ import { createHash } from 'node:crypto';
 import type { Package } from '../common/archive';
 import { canonicalXml } from '../common/canonical-xml';
 import { withoutSavedNoise } from '../common/saved-noise';
+import { isOnlyStamp, withoutStamp, withoutStampProperties } from '../xlsx/stamp-noise';
 import type { Limits } from '../common/limits';
 import { COMMENT_PARTS, mergeComments } from './comments-merge';
 import { SECTION } from './page-setup';
@@ -86,12 +87,32 @@ function partName(name: string): string {
 const UTF8 = new TextDecoder('utf-8');
 const hashOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-/** A part's content, what every save changes left out. */
+/**
+ * A part's content, what every save changes left out, and the app's stamp on
+ * a copy it gave out: a part holding only the stamp reads as no part.
+ */
 function keyOf(pkg: Package, name: string): string | undefined {
   const bytes = pkg.content(name);
   if (!bytes) return undefined;
   if (!/\.xml$/i.test(name)) return hashOf(bytes);
-  return canonicalXml(withoutSavedNoise(name, UTF8.decode(bytes).replace(/^\uFEFF/, '')));
+  const text = withoutStampProperties(
+    name,
+    withoutSavedNoise(name, UTF8.decode(bytes).replace(/^\uFEFF/, '')),
+  );
+  return isOnlyStamp(name, text) ? undefined : canonicalXml(text);
+}
+
+/**
+ * A part's key without when the file was first saved either, which a program
+ * writing a file anew sets to that moment: a draft that changed only that
+ * changed nothing to keep where Main changed the part too.
+ */
+function keyWithoutCreated(pkg: Package, name: string): string | undefined {
+  const bytes = pkg.content(name);
+  if (!bytes || !/\.xml$/i.test(name)) return undefined;
+  return canonicalXml(
+    withoutStamp(name, withoutSavedNoise(name, UTF8.decode(bytes).replace(/^\uFEFF/, ''))),
+  );
 }
 
 /**
@@ -356,6 +377,14 @@ export async function mergeDocxParts(input: {
         }
         continue;
       }
+    }
+    if (m !== b && m !== undefined && d !== undefined) {
+      const draftOwn = keyWithoutCreated(draft, name);
+      if (
+        draftOwn !== undefined &&
+        (draftOwn === keyWithoutCreated(main, name) || draftOwn === keyWithoutCreated(base, name))
+      )
+        continue;
     }
     if (m !== b) {
       lost.push(`The draft’s change to ${what}, which Main also changed: Main’s is kept.`);

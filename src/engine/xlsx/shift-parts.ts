@@ -10,9 +10,11 @@
  * with it; a box or object over deleted rows shrinks to the rows left. What
  * cannot be moved this way is refused, with a reason, so the merge goes to
  * the rebuild writer instead: an edit that deletes a table's header row, or
- * every row of a table or of a pivot table's source; a column edit inside a
- * table, a pivot table or the range a pivot table reads, which changes their
- * columns.
+ * every row of a table or of a pivot table's source; a column edit through a
+ * pivot table's output, which Excel itself refuses; and a column inserted
+ * inside a table calculated from cells by their addresses. Both sides adding
+ * a column of the same name to a table is not refused: the draft's is named
+ * as Excel names a second one (table-columns.ts `draftAdded`).
  */
 import { must } from '../common/must';
 import { escapeXml, setAttribute as setAttributeText, unescapeXml } from '../common/xml';
@@ -427,7 +429,7 @@ function tableColumnsMoved(
   const holder = part.childOf(table, '*:tableColumns');
   const own = holder ? part.childrenOf(holder, '*:tableColumn') : [];
   const wanted = { id: part.attribute(table, 'id'), name };
-  const source = inserted ? (c: number) => inserted(wanted, c) : () => undefined;
+  const source = (c: number): string | undefined => inserted?.inserted(wanted, c);
   // moved whole, with nothing the other side added at its edges: only its range moves
   if (whole && source(newLeft - 1) === undefined && source(newRight + 1) === undefined)
     return { newLeft, newRight, splices: [] };
@@ -440,7 +442,11 @@ function tableColumnsMoved(
       removed.add(
         `${name.toLowerCase()}[${unescapeXml(part.attribute(element, 'name') ?? '').toLowerCase()}]`,
       );
-    else placed.set(at, part.outer(element));
+    else
+      placed.set(
+        at,
+        inserted ? inserted.settled(wanted, at, part.outer(element)) : part.outer(element),
+      );
   });
   if (!placed.size)
     return { refusal: `a column edit deletes every column of the table “${name}” on “${sheet}”` };
@@ -594,14 +600,13 @@ export function shiftLegacyDrawing(
 // ---------------------------------------------------------------------------
 // Pivot tables
 
-/** How many columns a range spans past its first. */
-const widthOf = (range: RegExpExecArray): number =>
-  lettersToCol((range[3] ?? range[1]).replace('$', '')) - lettersToCol(range[1].replace('$', ''));
-
 /**
  * A pivot cache fed by the sheet with its source range moved and set to
  * refresh when the file opens, so the pivot tables show the moved rows; or
- * why it cannot be.
+ * why it cannot be. A column inserted or deleted inside the source widens or
+ * narrows it, its fields kept as last refreshed, as Excel saves it: the
+ * refresh on opening makes the new column a field and takes a deleted one's
+ * away, as Excel's own refresh does.
  */
 export function shiftPivotCache(
   xml: string,
@@ -618,13 +623,8 @@ export function shiftPivotCache(
     if (ref === undefined) continue;
     const moved = shift(ref, sheet);
     if (moved.includes(REF))
-      return { refusal: `a row edit deletes every row a pivot table reads on “${sheet}”` };
-    // its columns are its fields, each cached: a column edit inside them changes them
-    const [was, now] = [RANGE_ROWS.exec(ref), RANGE_ROWS.exec(moved)];
-    if (was && now && widthOf(was) !== widthOf(now))
       return {
-        refusal: `a column edit falls inside the range a pivot table reads on “${sheet}”`,
-        change: `inserting or deleting columns inside the range a pivot table reads on “${sheet}”`,
+        refusal: `a row or column edit deletes every row or column a pivot table reads on “${sheet}”`,
       };
     // a source left with its header row alone keeps one data row, as a table does
     const one = RANGE_ROWS.exec(moved);

@@ -97,8 +97,8 @@ the draft's. `%O` is the version both started from.
 - **Not merged:** the driver leaves `%A` as the current branch had it and exits 1. Git reports a
   conflict in that file. This happens when both branches changed the same thing differently, when
   the self-check finds a change missing, when the merged file would hold a fault Excel or Word
-  repairs on opening (both branches adding a column of the same name to a table, say, which leaves a formula naming a table
-  the rebuilt file does not have; the last line then says to make the change in Excel on top of the current
+  repairs on opening (a column inserted inside a table and calculated from cells by their addresses, say, which leaves a
+  formula naming a table the rebuilt file does not have; the last line then says to make the change in Excel on top of the current
   branch), or when writing would lose parts the engine does not compare (see
   [limitations](limitations.md)). A version the driver cannot read also leaves a
   conflict, with exit code 3. The reason goes to the error stream, and each

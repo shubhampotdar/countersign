@@ -42,7 +42,7 @@ import {
 } from './plan';
 import { calibrationsFor, changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
-import { tableNaming } from './renames';
+import { tableNaming, type AddedRename } from './renames';
 import { notRecalculatedNotice, recalcModel } from './recalc';
 import {
   cellKey,
@@ -572,6 +572,46 @@ function tablesThrough(
   return out;
 }
 
+/**
+ * The header cell of each column the draft added under a name Main's table
+ * has, holding the name Excel gives a second one; and a notice for each.
+ */
+function headersRenamed(
+  renamed: readonly AddedRename[],
+  planSheets: readonly PlanSheet[],
+  sheets: SheetModel[],
+): string[] {
+  const notices: string[] = [];
+  for (const { table, index, from, to } of renamed) {
+    const planSheet = planSheets.find(
+      (one) => one.branchName?.toLowerCase() === table.sheet.toLowerCase(),
+    );
+    const sheet = planSheet && sheets.find((one) => one.name === planSheet.name);
+    if (!planSheet || !sheet) continue;
+    (planSheet.columnsRenamed ??= []).push({ table: table.name, branchCol: table.c1 + index, to });
+    if (table.headerRows !== 0) {
+      const r = planSheet.rows.findIndex((origin) => origin.branch === table.r1) + 1;
+      const c = planSheet.cols.findIndex((origin) => origin.branch === table.c1 + index) + 1;
+      const key = `${r}:${c}`;
+      const header = sheet.cells[key];
+      if (r > 0 && c > 0)
+        sheet.cells[key] = {
+          ...header,
+          r,
+          c,
+          value: to,
+          text: to,
+          runs: undefined,
+          formula: undefined,
+        };
+    }
+    notices.push(
+      `Both sides added a column named “${from}” to the table “${table.name}” on “${planSheet.name}”: the draft’s is named “${to}” in the merged file, as Excel names a second one.`,
+    );
+  }
+  return notices;
+}
+
 export function mergeWorkbooks(
   base: WorkbookModel,
   main: WorkbookModel,
@@ -716,6 +756,8 @@ export function mergeWorkbooks(
     naming,
     axisNotices,
   );
+  // a column both sides added to a table under one name: the draft's named as Excel names a second
+  axisNotices.push(...headersRenamed(naming.addedRenamed, planSheets, sheets));
   // each place's format from the side that changed it, all it says (cell-format.ts)
   const formats = mergeFormats(planSheets, { base, main, branch }, sheets);
   axisNotices.push(...bothFormattedNotices(formats));
@@ -732,7 +774,7 @@ export function mergeWorkbooks(
   };
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
   const carriedBefore = runReads.carried;
-  mergeItems({ base, main, branch }, plan, model, log);
+  mergeItems({ base, main, branch }, plan, model, log, naming.removedFor);
   if (log.conflicts.length) plan.conflicted = true;
   model.tables = tablesThrough(naming.tables, plan) ?? [];
   // a name, a table, a validation or a format range a side stretched over its added rows (should 3)

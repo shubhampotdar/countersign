@@ -166,7 +166,20 @@ export function shiftedSheet(xml: string, sheetName: string, edit: RowEdit): str
   if (!own) return formulas(xml);
   const start = xml.indexOf('<sheetData');
   const end = xml.indexOf('</sheetData>');
-  const head = xml.slice(0, start);
+  // a frozen pane: a row inserted or deleted among the frozen rows freezes one more or fewer
+  const head = xml.slice(0, start).replace(/<pane\b[^>]*>/g, (pane) => {
+    const y = Number(/\sySplit="(\d+)"/.exec(pane)?.[1] ?? 0);
+    if (!/\sstate="frozen(?:Split)?"/.test(pane) || !y || edit.row > y) return pane;
+    const delta = edit.kind === 'insertRow' ? 1 : -1;
+    if (y + delta < 1) return pane;
+    return pane
+      .replace(/(\sySplit=")\d+"/, `$1${y + delta}"`)
+      .replace(
+        /(\stopLeftCell="[A-Z]+)(\d+)"/,
+        (_m, open: string, row: string) =>
+          `${open}${Math.max(Number(row) + delta, y + delta + 1)}"`,
+      );
+  });
   const data = rerooted(start < 0 || end < 0 ? xml.slice(start) : xml.slice(start, end), edit);
   const tail = end < 0 ? '' : xml.slice(end);
   // rows and cells

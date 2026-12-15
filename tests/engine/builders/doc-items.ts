@@ -25,6 +25,8 @@ export interface DocParagraph {
 export interface DocBook {
   paragraphs: Array<string | DocParagraph>;
   header?: string;
+  /** a text box in the default header, holding this text: after the header's text, or alone when the header is '' */
+  headerBox?: string;
   footer?: string;
   firstHeader?: string;
   /** an even-page header, with “different odd and even pages” on in the settings */
@@ -57,9 +59,13 @@ export function docWithItems(book: DocBook): Buffer {
     rels.push(`<Relationship Id="${id}" Type="${R}/${kind}" Target="${name}"/>`);
     types.push(`<Override PartName="/word/${name}" ContentType="${TYPE}.${kind}+xml"/>`);
     const root = kind === 'header' ? 'w:hdr' : 'w:ftr';
+    const box =
+      id === 'rIdH1' && book.headerBox !== undefined
+        ? `<w:p><w:r><w:pict><v:shape style="width:100pt;height:40pt"><v:textbox><w:txbxContent>${paragraphXml(book.headerBox)}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>`
+        : '';
     entries.push({
       name: `word/${name}`,
-      content: `${XML}<${root} ${NAMESPACES}>${paragraphXml(text)}</${root}>`,
+      content: `${XML}<${root} ${NAMESPACES}>${text || !box ? paragraphXml(text) : ''}${box}</${root}>`,
     });
   };
   let references = '';

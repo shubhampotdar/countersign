@@ -355,10 +355,33 @@ export const PreviewBody = z.strictObject({ resolutions: Resolutions.default({})
  */
 export const MergeBody = PreviewBody.extend({ mainVersionId: Id, draftVersionId: Id });
 
+/**
+ * The token naming a set of decisions (conflict id to decision), as a merge
+ * preview gives it back in `decisions`: the same decisions, in any order, give
+ * the same token. A page compares the preview's with the token of the
+ * decisions it holds now; while they differ, the preview is not for them.
+ */
+export function decisionsToken(resolutions: Readonly<Record<string, string>>): string {
+  return JSON.stringify(
+    Object.entries(resolutions).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  );
+}
+
 export const MergePreview = z.object({
   /** the versions of Main and of the draft this was worked out on: send both with the merge */
   mainVersionId: Id,
   draftVersionId: Id,
+  /**
+   * the decisions this preview was worked out for, as `decisionsToken` names them: a preview
+   * whose token is not that of the decisions a page holds now says nothing about them
+   */
+  decisions: z.string(),
+  /**
+   * merging with these decisions would go through as things stand: every conflict decided,
+   * nothing in `blockers`, and the file the merge would write checked for these decisions.
+   * Never true while that check is unknown (a conflict undecided, or `checkingMergedFile`)
+   */
+  ready: z.boolean(),
   mainMoved: z.boolean(),
   conflicts: z.array(MergeConflict),
   unresolved: z.number().int().min(0),

@@ -182,7 +182,7 @@ See [limitations](limitations.md#how-large-a-merge-can-be).
 
 The merged file is written by patching Main's file where the merge allows it, so everything the
 engine does not compare (charts, pivot tables, images, macros, styles) is kept byte for byte. Some
-merges (a column inserted or deleted inside a pivot table, both sides adding a column of the same name to an Excel table, a sheet added with drawings, notes or tables of its own, a sheet
+merges (a column inserted or deleted through a pivot table's output, a column inserted inside an Excel table calculated from cells by their addresses, a sheet added with drawings, notes or tables of its own, a sheet
 removed that a chart or a formula elsewhere still reads) rebuild the file instead, which can lose
 parts. What the engine does not compare is also merged three ways as a
 whole: a change only the draft made to one of them (a table's definition, a filter, page setup) is
@@ -197,7 +197,7 @@ added or removed, made the merge rebuild the file, the last line says what to do
 ```text
 Not merged: the merged file is one Excel or Word would repair on opening.
   Excel would repair the merged file on opening: Data: Data!D2: Prices[Amount] names no table of the workbook
-Adding a second column named “Note” to the table “Prices” on “Data” cannot be merged by Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file instead.
+Inserting or deleting columns inside the table “Prices” on “Data” cannot be merged by Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file instead.
 ```
 
 With `--json` the advice is the outcome's `wayThrough`, apart from `residue`.

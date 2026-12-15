@@ -21,7 +21,7 @@ import type { Package } from '../common/archive';
 import { canonicalXml } from '../common/canonical-xml';
 import { withoutSavedNoise } from '../common/saved-noise';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from '../xlsx/package';
-import { isOnlyStamp, withoutStamp } from '../xlsx/residue';
+import { isOnlyStamp, withoutStamp } from '../xlsx/stamp-noise';
 import { childElements } from './word-xml';
 
 /** What a document's package holds beyond its model. */

@@ -135,7 +135,7 @@ built on it, means complying with the GPL or buying that licence.
 
 A merge is written one of two ways. The patch writer edits Main's file in place and keeps every part
 it had no reason to touch, byte for byte. The rebuild writer writes the whole workbook again through
-ExcelJS, and loses what ExcelJS does not keep. In 1.0 the patch writer inserts, deletes and moves
+ExcelJS, and loses what ExcelJS does not keep. In 1.0 the patch writer inserts and deletes
 rows and columns, and renames, reorders, removes and adds sheets. A sheet the draft added is brought into Main's file with its
 formats (as Main's style indexes), strings, row heights and column widths; one with parts of its own
 (drawings, notes, tables, links, printer settings) or extensions (sparklines, newer rules) is not. A
@@ -143,15 +143,24 @@ sheet removed takes with it every part only it reached; one that a part staying 
 (a chart's series, a validation list, a pivot cache, a formula naming a table on it) is not. So the
 rebuild writer is used for those sheets added or removed; when a row edit does what Excel itself
 would not (deletes a table's header row, or every row of a table or of a pivot table's source, or
-falls inside a pivot table's output); when a column edit falls inside a pivot table or the range a
-pivot table reads; and when both sides add a column of the same name to one Excel table, which
-cannot have two.
+falls inside a pivot table's output); when a column edit goes through a pivot table's output, which
+Excel itself refuses (only a side that had no pivot table there can make one); and when a column
+inserted inside an Excel table is calculated from cells by their addresses (`=C2*2`), which are the
+other side's places and which its definition does not move.
 
-Rows and columns inserted, deleted or moved anywhere else are patched, and a sheet's parts move with
+There are no moves: a row or column cut from one place and inserted at another is read as one deleted and one inserted. Where the other side edited the one deleted, the merge asks, and says when the inserted one holds the same content, so the move shows for what it is; it is never merged silently.
+
+When both sides add a column of the same name to one table, which cannot have two, the draft's is
+named as Excel names a second one, the next free number after it ("Note2"), in its header cell and
+in the draft's formulas that name it, and the merge says so.
+
+Rows and columns inserted or deleted anywhere else are patched, and a sheet's parts move with
 them: Excel tables and their filters and sorts, notes and threaded comments and the boxes that show them,
 extended conditional formats and data validation, sparklines, page breaks, the anchors of drawings,
 embedded objects and form controls, and the source range of a pivot cache fed by the sheet (marked
-to refresh when Excel opens the file). Each column's own settings (its width, style, hiding and
+to refresh when Excel opens the file). A column inserted or deleted inside a pivot table's source
+widens or narrows the range and keeps the cache's fields as they were, as Excel saves it before a
+refresh: the refresh on opening makes the new column a field and takes a deleted one away. Each column's own settings (its width, style, hiding and
 outline level) move with it and go with a deleted column; a column the draft inserted has the
 draft's; a sheet filter's filtered columns keep their own. Lines added after the last move nothing.
 
@@ -179,7 +188,7 @@ cells. When what is left would be a file Excel repairs on opening (a formula sti
 rebuild dropped, a table whose header cells no longer match its columns), the merge is refused
 instead, with the way through:
 
-> Adding a second column named “Note” to the table “Prices” on “Data” cannot be merged by
+> Inserting or deleting columns inside the table “Prices” on “Data” cannot be merged by
 > Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file
 > instead.
 
@@ -263,7 +272,7 @@ right for the edits people usually make (rows and columns inserted or deleted, f
 paragraphs edited or moved). It can pair rows wrongly when a table is sorted, or when many similar
 rows change at once; the diff then lists more or different changes than were made. A changed cell is
 not hidden by a wrong pairing, because every cell of the new sheet is either compared with a cell of
-the old one or reported as inserted. Rows moved within a sheet are shown as deleted and inserted.
+the old one or reported as inserted. Rows and columns moved within a sheet are shown as deleted and inserted.
 A row with no label whose every cell one side changed (an input and the formula beside it, say) is
 also taken for a row deleted and another inserted. In a merge where the other side edited that row,
 this is a conflict worded as a deletion ("This draft deleted this row, but Main edited it"):
@@ -327,12 +336,13 @@ cannot do what Excel would:
 - a row edit that deletes a table's header row, or every data row of a table, when a formula names
   the table (its own totals row, say): the rebuild writer would drop the table and leave a file Excel
   repairs. Without such a formula the edit goes ahead, and the dropped table is named;
-- a column of the same name added to one table by both sides, a column edit inside a pivot table,
-  or a sheet added or removed, that would leave a file Excel repairs on
+- a column inserted inside a table and calculated from cells by their addresses, or a sheet added
+  or removed, that
+  would leave a file Excel repairs on
   opening ([item 3](#3-some-merges-are-rebuilt-not-patched)).
 
-A row edit that deletes every row of a pivot table's source, or falls inside a pivot table's output,
-goes to the rebuild writer, which names what it loses.
+A row edit that deletes every row of a pivot table's source, or a row or column edit through a pivot
+table's output, goes to the rebuild writer, which names what it loses.
 
 ## 6. Written files are checked for what Excel and Word repair
 

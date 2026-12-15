@@ -1,11 +1,12 @@
 /**
  * A merge whose written file fails the self-check for real, from three files the engine track
- * made: Main and the draft each add a column named “Note” to an Excel table a formula uses, which
- * cannot be patched, and the rebuilt file drops the table. The request page says so before anyone
- * presses Merge (the preview runs the self-check), with the engine's problem and its way through;
- * a merge sent anyway is refused as blocked in the same words, before anything is written. The timeline's and evidence pack's
- * "merge refused" entries come only from a check that fails at merge time after the preview's
- * passed, which these files cannot reach: the component tests cover them with the engine's answer.
+ * made: the draft inserts a column inside an Excel table whose calculated formula names cells by
+ * address, which cannot be patched, and the rebuilt file drops the table that another formula
+ * uses. The request page says so before anyone presses Merge (the preview runs the self-check),
+ * with the engine's problem and its way through; a merge sent anyway is refused as blocked in the
+ * same words, before anything is written. The timeline's and evidence pack's "merge refused"
+ * entries come only from a check that fails at merge time after the preview's passed, which these
+ * files cannot reach: the component tests cover them with the engine's answer.
  */
 import path from 'node:path';
 import { attempt } from '../api';
@@ -27,7 +28,7 @@ const HARBOR_WAY = 1;
 /** what the engine says of this merge (tests/web/fixtures/engine-self-check-failed.json) */
 const PROBLEM = 'S1!C5: Table1[Amt] names no table of the workbook';
 const WAY =
-  'Adding a second column named “Note” to the table “Table1” on “S1” cannot be merged by Countersign yet.';
+  'Inserting or deleting columns inside the table “Table1” on “S1” cannot be merged by Countersign yet.';
 const marcus = asPerson('marcus');
 const elena = asPerson('elena');
 

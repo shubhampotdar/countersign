@@ -36,9 +36,10 @@
 import { createHash } from 'node:crypto';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
-import { attributesOf } from '../common/xml';
+import { attributesOf, setAttribute } from '../common/xml';
 import { canonicalXml } from '../common/canonical-xml';
 import { withoutSavedNoise } from '../common/saved-noise';
+import { isOnlyStamp, withoutStamp, withoutStampProperties } from './stamp-noise';
 import { readWorkbook } from './workbook-package';
 import { reach } from './carry';
 import { workbookParts } from './items-read';
@@ -82,6 +83,12 @@ import {
   type ShiftRefs,
 } from './shift-refs';
 
+/** A part's text as compared: save noise and the app's stamp left out; undefined when only the stamp was there. */
+function stampless(name: string, text: string): string | undefined {
+  const kept = withoutStampProperties(name, withoutSavedNoise(name, text));
+  return isOnlyStamp(name, kept) ? undefined : canonicalXml(kept);
+}
+
 /** Parts the writers write from the model, or that are written afresh: not merged here. */
 export const MODELLED_PART =
   /^(\[Content_Types\]\.xml|.*\.rels|xl\/styles\.xml|xl\/sharedStrings\.xml|xl\/calcChain\.xml|xl\/comments[^/]*\.xml|xl\/drawings\/[^/]*\.vml)$/i;
@@ -90,23 +97,48 @@ export const MODELLED_PART =
 export const COMMENTS_PART = /^xl\/comments[^/]*\.xml$/i;
 
 /**
- * The shapes of a comments part's notes: each note's XML with its text and
- * cell left out, and the list of authors. A draft whose part holds a shape
- * the base's does not changed what the model does not hold: a note's
- * formatting, or who wrote it.
+ * The shapes of a comments part's notes, as they read: each note's XML with
+ * its text and cell left out and its author named, not numbered; and the
+ * authors the notes name. A draft whose part holds a shape the base's does not
+ * changed what the model does not hold: a note's formatting, or who wrote it.
+ * How a part writes the same notes is not a change: a text's spacing kept
+ * (xml:space, which the writer adds), or an author no note names (the
+ * writer's own empty one) moving the others' numbers (the twelfth review,
+ * should 7).
  */
 export function noteShapes(pkg: Package, name: string): Set<string> | undefined {
   const bytes = pkg.content(name);
   if (!bytes) return undefined;
+  const raw = UTF8.decode(bytes).replace(/^\uFEFF/, '');
+  // each author by name, as the list numbers them
+  const list = /<(?:\w+:)?authors\b[^>]*>([\s\S]*?)<\/(?:\w+:)?authors>/.exec(raw)?.[1] ?? '';
+  const authors = [
+    ...list.matchAll(
+      /<(?:\w+:)?author\b[^>]*>([\s\S]*?)<\/(?:\w+:)?author>|<(?:\w+:)?author\b[^>]*\/>/g,
+    ),
+  ].map((match) => match[1] ?? '');
+  const named = new Set<string>();
   const xml = canonicalXml(
-    UTF8.decode(bytes)
-      .replace(/^\uFEFF/, '')
-      .replace(/(<(?:\w+:)?t\b[^>]*>)[^<]*(<\/(?:\w+:)?t>)/g, '$1$2')
+    raw
+      .replace(/<(?:\w+:)?authors\b[^>]*>[\s\S]*?<\/(?:\w+:)?authors>|<(?:\w+:)?authors\s*\/>/, '')
+      .replace(/\sauthorId="(\d+)"/g, (_, id: string) => {
+        const author = authors[Number(id)] ?? `#${id}`;
+        named.add(author);
+        return ` author="${author}"`;
+      })
+      // a text's spacing rule says something only of a text with spaces it could drop
+      .replace(
+        /(<(?:\w+:)?t\b)([^>]*)>([^<]*)(<\/(?:\w+:)?t>)/g,
+        (_, open: string, attributes: string, text: string, close: string) =>
+          `${open}${/^\s|\s$|\s\s|[\t\n\r]/.test(text) ? attributes : attributes.replace(/\sxml:space="[^"]*"/, '')}>${close}`,
+      )
       .replace(/\sref="[^"]*"/g, ''),
   );
   return new Set([
-    /<authors>[\s\S]*?<\/authors>|<authors\/>/.exec(xml)?.[0] ?? '',
-    ...[...xml.matchAll(/<comment\b[\s\S]*?<\/comment>/g)].map((match) => match[0]),
+    `authors:${[...named].toSorted().join('\u0000')}`,
+    ...[...xml.matchAll(/<(?:\w+:)?comment\b[\s\S]*?<\/(?:\w+:)?comment>/g)].map(
+      (match) => match[0],
+    ),
   ]);
 }
 
@@ -655,6 +687,34 @@ export function partName(pkg: Package, name: string): string {
   return `the ${kind} ${name}`;
 }
 
+const PIVOT_CACHE = /^xl\/pivotCache\/pivotCacheDefinition[^/]*\.xml$/i;
+const REFRESH_ON_LOAD = /<(?:\w+:)?pivotCacheDefinition\b[^>]*\srefreshOnLoad="(?:1|true)"/;
+
+/**
+ * The draft's pivot cache, carried, still refreshed on opening when the
+ * writer marked Main's so (its source moved with rows or columns): the draft
+ * saved it before a refresh, and without the mark Excel would show the
+ * fields and figures as they were until someone refreshes.
+ */
+function refreshKept(
+  name: string,
+  carried: string,
+  written: Uint8Array | undefined,
+  mainBytes: Uint8Array | undefined,
+): string {
+  if (!PIVOT_CACHE.test(name) || !written || REFRESH_ON_LOAD.test(carried)) return carried;
+  const marked = (bytes: Uint8Array | undefined) =>
+    bytes !== undefined && REFRESH_ON_LOAD.test(UTF8.decode(bytes));
+  if (!marked(written) || marked(mainBytes)) return carried;
+  const tag = /<(?:\w+:)?pivotCacheDefinition\b[^>]*>/.exec(carried);
+  if (!tag) return carried;
+  return (
+    carried.slice(0, tag.index) +
+    setAttribute(tag[0], 'refreshOnLoad', '1') +
+    carried.slice(tag.index + tag[0].length)
+  );
+}
+
 /** Each package's parts, by the sheets (by name) whose relationships reach them: worked out once a package. */
 const reachedBy = new WeakMap<Package, Map<string, Set<string>>>();
 
@@ -757,10 +817,14 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     // with where it points outside the file: a linked workbook's path lives in its relationships
     const key = (pkg: Package, moved: Moved | undefined): string | undefined => {
       if (!moved) return undefined;
-      // what every save changes is not a change (the time of the last save, the statistics)
-      const own = xml
-        ? canonicalXml(withoutSavedNoise(name, moved.text))
-        : hashOf(must(pkg.content(name), 'the part'));
+      // what every save changes is not a change (the time of the last save, the statistics), nor
+      // is the app's stamp on a copy it gave out: a part holding only that reads as no part
+      const text = xml
+        ? withoutStampProperties(name, withoutSavedNoise(name, moved.text))
+        : undefined;
+      if (text !== undefined && isOnlyStamp(name, text)) return undefined;
+      const own =
+        text !== undefined ? canonicalXml(text) : hashOf(must(pkg.content(name), 'the part'));
       const outside = relsKey(pkg, name, 'external');
       return outside ? `${own}\n${outside}` : own;
     };
@@ -793,6 +857,22 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       continue;
     }
     const what = partName(d === undefined ? main : draft, name);
+    // both changed it, the draft only in when the file was first saved, which a program writing
+    // a file anew sets to that moment: nothing of the draft's to keep, so Main's stands, unnamed
+    if (m !== b && m !== undefined && xml && draftMoved && mainMoved) {
+      // with where it points outside the file, as the key has it
+      const created = (pkg: Package, moved: Moved): string =>
+        `${canonicalXml(withoutStamp(name, withoutSavedNoise(name, moved.text)))}\n${relsKey(pkg, name, 'external')}`;
+      const baseMoved = movedPart(base, moves.base, baseParts.sheets);
+      const draftOwn = created(draft, draftMoved);
+      if (
+        draftOwn === created(main, mainMoved) ||
+        (baseMoved !== undefined && draftOwn === created(base, baseMoved))
+      ) {
+        verdicts.set(name, { what: partName(main, name), want: 'main', canonicalWanted: m });
+        continue;
+      }
+    }
     if (m !== b) {
       unmerged.push(`The draft’s change to ${what}, which Main also changed: Main’s is kept.`);
       continue;
@@ -820,7 +900,12 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
       );
       continue;
     }
-    zip.file(name, xml && draftMoved ? draftMoved.text : must(draft.content(name), 'the part'));
+    const carriedText = xml && draftMoved ? draftMoved.text : undefined;
+    const kept =
+      carriedText === undefined
+        ? undefined
+        : refreshKept(name, carriedText, result.content(name), main.content(name));
+    zip.file(name, kept ?? must(draft.content(name), 'the part'));
     touchedParts.push(name);
     // where it points outside the file, as the draft has it (its links to parts are Main's, the same)
     if (relsKey(main, name, 'external') !== relsKey(draft, name, 'external')) {
@@ -829,7 +914,9 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     }
     changed = true;
     carried.push(what);
-    verdicts.set(name, { what, want: 'draft', canonicalWanted: d });
+    // the draft's, with the writer's mark to refresh on opening kept
+    const wanted = kept === carriedText ? d : key(draft, { text: kept ?? '', exact: true });
+    verdicts.set(name, { what, want: 'draft', canonicalWanted: wanted ?? d });
   }
 
   // the notes: their text is the writer's, their formatting and authors are carried or named
@@ -1303,7 +1390,7 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         bytes === undefined
           ? undefined
           : /\.(xml|vml)$/i.test(name)
-            ? canonicalXml(withoutSavedNoise(name, UTF8.decode(bytes).replace(/^﻿/, '')))
+            ? stampless(name, UTF8.decode(bytes).replace(/^﻿/, ''))
             : hashOf(bytes);
       const outside = relsKey(written, name, 'external');
       const now = own !== undefined && outside ? `${own}\n${outside}` : own;

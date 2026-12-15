@@ -343,7 +343,7 @@ There are three ways the merged workbook becomes bytes, tried in this order:
    only what the merge changed. Every zip entry that is not touched is copied byte for byte: charts,
    drawings, images, pivot tables, themes, macros. On a sheet whose rows and columns did not
    move, only the changed `<c>` elements are rewritten. On a sheet where rows or columns were
-   inserted, deleted or moved, the cell data is regenerated with each cell keeping its original
+   inserted or deleted, the cell data is regenerated with each cell keeping its original
    style, each column's own settings move with it, and every other address in the
    sheet (merged ranges, conditional formats, data validation, hyperlinks, the autofilter, drawing
    anchors), chart series that point at it, and defined names are shifted the way Excel would shift
@@ -360,8 +360,8 @@ There are three ways the merged workbook becomes bytes, tried in this order:
    ([`patch-sheets.ts`](../src/engine/xlsx/patch-sheets.ts)). The calculation chain is dropped and
    the workbook is marked to recalculate fully when Excel opens it.
 3. **Rebuild** ([`rebuild.ts`](../src/engine/xlsx/rebuild.ts)). When the patch writer declines (a column
-   edit inside a pivot table or the range it reads; both sides adding a column of the same name to
-   one Excel table; a sheet added with parts of its own, or removed while a part staying behind
+   edit through a pivot table's output, which Excel itself refuses; a column inserted inside an Excel table whose calculated
+   formula names cells by their addresses; a sheet added with parts of its own, or removed while a part staying behind
    reads it ([`patch-sheets.ts`](../src/engine/xlsx/patch-sheets.ts)); a row edit that deletes an Excel
    table's header row or every row of a table or of a pivot table's source, or that falls inside a
    pivot table's output), the workbook is rebuilt with ExcelJS on top of
@@ -527,8 +527,9 @@ after accepting and after rejecting all revisions; it has not been opened in Wor
 
 - **Row pairing is a heuristic.** Sorting a table, or rewriting many similar rows at once, can make
   the aligner pair rows differently from how a person would. The result then lists changes that are
-  correct for that pairing but longer than necessary. A row moved within a sheet is reported as
-  deleted and inserted.
+  correct for that pairing but longer than necessary. A row or column moved within a sheet is
+  reported as deleted and inserted; in a merge where the other side edited it, that is a conflict
+  that names the content found inserted elsewhere.
 - **Thresholds are tuned on the demo data.** They work for the seeded models and the unit tests,
   which cover each kind of change, not for a corpus of real models.
 - **Recalculated values are HyperFormula's.** See [limitations](limitations.md).

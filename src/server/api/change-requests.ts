@@ -494,6 +494,9 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         return {
           mainVersionId: plan.main.id,
           draftVersionId: plan.head.id,
+          decisions: api.decisionsToken(chosen),
+          // the merged file is checked for these decisions only once every conflict is decided
+          ready: plan.unresolved.length === 0 && blockers.length === 0 && !checkingMergedFile,
           mainMoved: plan.mainMoved,
           conflicts: plan.conflicts,
           unresolved: plan.unresolved.length,

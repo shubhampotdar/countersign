@@ -312,6 +312,40 @@ export function sheetRangeSplices(
         });
       }
     }
+  // a frozen pane: the columns and rows it freezes are counted (xSplit, ySplit), so a line
+  // inserted or deleted among them freezes one more or one fewer, as Excel does; its first
+  // unfrozen cell follows (the twelfth review, minor 8). A split that is not frozen is
+  // measured in twips, not lines, and stays
+  for (const pane of part.named('pane')) {
+    const state = part.attribute(pane, 'state');
+    if (state !== 'frozen' && state !== 'frozenSplit') continue;
+    const [x, y] = ['xSplit', 'ySplit'].map((attribute) => {
+      const value = Number(part.attribute(pane, attribute) ?? '0');
+      return Number.isInteger(value) && value > 0 ? value : 0;
+    });
+    if (!x && !y) continue;
+    // the frozen lines as a range, moved: a line inserted inside them widens it, one inserted
+    // just past them does not, as Excel moves a range; its end is how many are frozen
+    const frozen = !x ? `1:${y}` : !y ? `A:${colToLetters(x)}` : `A1:${colToLetters(x)}${y}`;
+    const end = shift(frozen, name).split(':')[1] ?? '';
+    const toX = x ? lettersToCol(/[A-Z]{1,3}/.exec(end)?.[0] ?? '') : 0;
+    const toY = y ? Number(/\d+/.exec(end)?.[0] ?? '0') : 0;
+    if ((x && !toX) || (y && !toY)) continue;
+    if (toX === x && toY === y) continue;
+    let text = part.attributeText(pane);
+    if (x) text = setAttributeText(text, 'xSplit', String(toX));
+    if (y) text = setAttributeText(text, 'ySplit', String(toY));
+    const topLeft = part.attribute(pane, 'topLeftCell');
+    if (topLeft !== undefined) {
+      const at = /^\$?([A-Z]{1,3})\$?(\d+)$/i.exec(topLeft);
+      if (at) {
+        const col = Math.max(lettersToCol(at[1].toUpperCase()) + toX - x, toX + 1);
+        const row = Math.max(Number(at[2]) + toY - y, toY + 1);
+        text = setAttributeText(text, 'topLeftCell', `${colToLetters(col)}${row}`);
+      }
+    }
+    splices.push({ from: pane.nameEnd, to: pane.openEnd - (pane.empty ? 2 : 1), text });
+  }
   // a link to a place in the workbook: a reference, moved as a formula's
   for (const element of part.named('hyperlink')) {
     if (gone.has(element) || inRemoved(element)) continue;

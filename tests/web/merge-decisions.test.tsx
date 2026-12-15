@@ -3,10 +3,9 @@
  * The merge page's answers about decisions: a decision the server refuses is shown on its own
  * conflict, and what the merge will lose or simplify is repeated beside the merge button.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import type { MergePreview } from '../../src/shared/api/change-requests';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { App } from '../../src/web/App';
 import { ToastProvider } from '../../src/web/toast';
@@ -15,6 +14,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import engineSaid from './fixtures/engine-self-check-failed.json';
 import { INSTANCE, PRIYA } from './instances';
+import { previewAnswer, type PreviewParts } from './merge-preview-answer';
 
 const OWNER = {
   role: 'owner',
@@ -58,7 +58,7 @@ const NOT_GUESSED =
 const LOST = 'Merging keeps everything: no part of either file is lost.';
 
 function openMerge(answer: () => Response, conflict: MergeConflict = ROWS): void {
-  const preview: MergePreview = {
+  const preview: PreviewParts = {
     mainVersionId: 50,
     draftVersionId: 60,
     mainMoved: true,
@@ -81,7 +81,7 @@ function openMerge(answer: () => Response, conflict: MergeConflict = ROWS): void
     '/me': PRIYA,
     '/bootstrap': bootstrap,
     '/change-requests/5': { ...crFixture, access: OWNER },
-    '/change-requests/5/merge-preview': preview,
+    '/change-requests/5/merge-preview': previewAnswer(preview),
     '/change-requests/5/merge': answer,
   });
   render(
@@ -93,6 +93,13 @@ function openMerge(answer: () => Response, conflict: MergeConflict = ROWS): void
   );
 }
 
+/** Presses Complete merge once the preview for the decisions made says the merge would go through. */
+async function pressMerge(): Promise<void> {
+  const button = (await screen.findByTestId('complete-merge')) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+}
+
 describe('deciding conflicts on the merge page', () => {
   it('shows a refused decision on its own conflict, until another is chosen', async () => {
     openMerge(
@@ -102,7 +109,7 @@ describe('deciding conflicts on the merge page', () => {
       }),
     );
     fireEvent.click(await screen.findByTestId('option-branch'));
-    fireEvent.click(await screen.findByTestId('complete-merge'));
+    await pressMerge();
     const card = screen.getByTestId('conflict');
     const refusal = await within(card).findByRole('alert');
     expect(refusal.textContent).toBe('Pick Main’s rows or the draft’s.');
@@ -114,7 +121,7 @@ describe('deciding conflicts on the merge page', () => {
     openMerge(failing(400, NOT_GUESSED, { code: 'invalid_request' }), CELL);
     const box = (await screen.findByTestId('custom-input')) as HTMLInputElement;
     fireEvent.change(box, { target: { value: '3/4/2024' } });
-    fireEvent.click(await screen.findByTestId('complete-merge'));
+    await pressMerge();
     const card = screen.getByTestId('conflict');
     const refusal = await within(card).findByRole('alert');
     expect(refusal.textContent).toBe(NOT_GUESSED);
@@ -123,7 +130,9 @@ describe('deciding conflicts on the merge page', () => {
     expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(box, { target: { value: '2024-03-04' } });
     expect(within(card).queryByRole('alert')).toBeNull();
-    expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(false);
+    await waitFor(() =>
+      expect((screen.getByTestId('complete-merge') as HTMLButtonElement).disabled).toBe(false),
+    );
   });
 
   it('a merge refused by the engine’s self-check, in the server’s words: kept beside the button, which is held', async () => {
@@ -138,7 +147,7 @@ describe('deciding conflicts on the merge page', () => {
       { ...ROWS, allowCustom: false },
     );
     fireEvent.click(await screen.findByTestId('option-branch'));
-    fireEvent.click(await screen.findByTestId('complete-merge'));
+    await pressMerge();
     const here = await screen.findByTestId('merge-refused-here');
     expect(here.textContent).toContain(engineSaid.residue[0]);
     expect(here.textContent).toContain(engineSaid.wayThrough);

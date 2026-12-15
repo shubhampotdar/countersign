@@ -184,18 +184,18 @@ describe('the merge driver', () => {
   }, 60_000);
 
   it('leaves %A as it was and exits 1 when the merged file is one Excel would repair, saying what to do', async () => {
-    // both branches add a column named Note to a table a formula uses: a table cannot have two,
-    // and the rebuild drops the table
+    // the other branch inserts a column inside a table a formula uses, calculated from cells by
+    // address, which a column's definition cannot carry: the rebuild drops the table
     const tableBase = await tableWorkbook('base');
-    const current = await tableWorkbook('main', 'inside');
-    const other = await tableWorkbook('base', 'after');
+    const current = await tableWorkbook('main');
+    const other = await tableWorkbook('base', 'calc');
     const run = gitMerge('models/table.xlsx', tableBase, current, other);
     expect(run.status).toBe(1);
     expect(run.stderr).toContain(
       'Not merged: the merged file is one Excel or Word would repair on opening.',
     );
     expect(run.stderr).toContain(
-      cannotMergeYet('adding a second column named “Note” to the table “Table1” on “S1”'),
+      cannotMergeYet('inserting or deleting columns inside the table “Table1” on “S1”'),
     );
     expect(run.result.equals(current)).toBe(true);
   }, 60_000);

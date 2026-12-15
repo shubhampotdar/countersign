@@ -185,6 +185,7 @@ const WORKSHEET_ELEMENTS = [
   'dataConsolidate',
   'dataRefs',
   'dataRef',
+  'pane',
 ];
 
 /** The elements of a worksheet outside its rows and cells. */
