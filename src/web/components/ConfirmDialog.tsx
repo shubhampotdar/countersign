@@ -12,6 +12,7 @@ export function ConfirmDialog({
   children,
   confirmLabel,
   busy,
+  failed,
   failure,
   onConfirm,
   onCancel,
@@ -22,6 +23,8 @@ export function ConfirmDialog({
   children: ReactNode;
   confirmLabel: string;
   busy?: boolean;
+  /** how the last confirmation ended, from the hook that ran it */
+  failed?: boolean;
   failure?: ApiError | null;
   onConfirm: () => void;
   onCancel: () => void;
@@ -50,6 +53,7 @@ export function ConfirmDialog({
             type="submit"
             className="btn danger"
             busy={busy === true}
+            failed={failed}
             data-testid={testId}
           >
             {confirmLabel}

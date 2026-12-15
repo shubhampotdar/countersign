@@ -92,7 +92,9 @@ export function PlaceCopyModal({
   const [lapsed, setLapsed] = useState<string | null>(() =>
     kept && !stillHeld(kept, Date.now()) ? kept.fileName : null,
   );
-  const { busy, failure, run, stillWorking, onStillWorking } = useAction({ inDialog: true });
+  const { busy, failed, failure, run, stillWorking, onStillWorking } = useAction({
+    inDialog: true,
+  });
   const [name, setName] = useState(kept?.name ?? '');
   const [message, setMessage] = useState(kept?.message ?? '');
   // kept as it changes, so a reload finds the copy and the typing as they are now
@@ -197,13 +199,14 @@ export function PlaceCopyModal({
       footer={
         canOpen ? (
           <>
-            <BusyButton type="button" className="btn" onClick={close} busy={busy}>
+            <BusyButton type="button" className="btn" onClick={close} busy={busy} failed={failed}>
               Cancel
             </BusyButton>
             <BusyButton
               type="button"
               className="btn primary"
               busy={busy || deciding}
+              failed={failed}
               onClick={() => void openAsDraft()}
               data-testid="place-open"
             >

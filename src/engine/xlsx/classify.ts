@@ -9,6 +9,7 @@ import { callsVolatile, FormulaReader } from './reads';
 import { isEmptyCell, type CellModel, type CellValue, type WorkbookModel } from './types';
 import { displayFormula } from './stored-form';
 import { formatValue, sameComputed, sameConstant } from './values';
+import { sameRuns } from './rich-text';
 
 export type ChangeType = 'input' | 'formula' | 'recalc' | 'format';
 
@@ -109,6 +110,8 @@ export function classify(
   // two constants, or a constant where there was nothing (both empty returned above)
   if (beforeEmpty !== afterEmpty || !before || !after) return { type: 'input' };
   if (!sameConstant(before.value, after.value)) return { type: 'input' };
+  // the same text with its runs reformatted (a word struck through): the cell's content changed
+  if (!sameRuns(before.runs, after.runs)) return { type: 'input' };
   return format() ? { type: 'format' } : null;
 }
 

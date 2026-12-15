@@ -333,7 +333,8 @@ async function holds(
       'sheets' in (wanted as object)
         ? workbookEdits(diffWorkbooks(wanted as WorkbookModel, read as WorkbookModel))
         : documentEdits(diffDocs(wanted as DocModel, read as DocModel));
-    if (edits.length) return false;
+    // the comment boxes, which every writer writes afresh from the notes (as the self-check skips them)
+    if (edits.some((edit) => !COMMENT_BOXES.test(edit))) return false;
     if (MODELLED.test(mutation.key)) return true;
     if (mutation.part === STYLES && base && (await stylesCarried(written, mutation.bytes, base)))
       return true;
@@ -349,6 +350,10 @@ async function holds(
   const count = (xml.match(new RegExp(`${element}[\\s/>]`, 'g')) ?? []).length;
   return count === mutation.count;
 }
+
+/** The comparison's phrase for a sheet's comment-box drawing. */
+const COMMENT_BOXES =
+  /^also different: the comment box or form control drawing xl\/drawings\/[^ ]+\.vml on /;
 
 /** A validator problem as compared between files. */
 const key = (problem: { where: string; message: string }): string =>

@@ -49,6 +49,8 @@ export interface MappedNote {
   r: number;
   c: number;
   text: string;
+  /** who wrote it, where its file says: it goes with the text */
+  author?: string;
   /** where it is in its own version */
   from: { sheet: string; r: number; c: number };
 }
@@ -253,6 +255,7 @@ export function mapItems(model: WorkbookModel, layout: Layout): MappedItems {
         r: row,
         c: col,
         text,
+        ...(sheet.noteAuthors?.[cell] ? { author: sheet.noteAuthors[cell] } : {}),
         from: { sheet: sheet.name, r, c },
       });
     }

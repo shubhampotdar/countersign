@@ -92,7 +92,7 @@ export function DocEditor({
       else next.set(index, text);
       return next;
     });
-  const { busy, run, stillWorking, onStillWorking } = useAction();
+  const { busy, failed, run, stillWorking, onStillWorking } = useAction();
   const head = useDraftHead(draft, kept?.savingOn ?? version.id);
   const { userId } = useSession();
   // the edits as they are now, for a save that finishes after more was typed
@@ -221,6 +221,7 @@ export function DocEditor({
           // asking whether the last save went through is part of the save; while that cannot be
           // told, presses are ignored: Save keeps the focus it had either way
           busy={busy || attempt.outcome.state === 'checking'}
+          failed={failed}
           busyLabel={
             stillWorking || attempt.outcome.state === 'checking' ? 'Still saving…' : 'Saving…'
           }

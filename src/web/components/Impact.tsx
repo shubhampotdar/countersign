@@ -9,6 +9,7 @@ import { Gauge, Info, ShieldAlert, ShieldCheck } from 'lucide-react';
 import type { DriverRef, OutputImpact } from '../../engine/browser';
 import type { ImpactRule } from '../../shared/api/change-requests';
 import type { Impact } from '../../shared/api/records';
+import { TableScroll } from './TableScroll';
 import { XLSX_KINDS, type KindDef } from '../../shared/kinds';
 
 const KIND_BY_KEY = new Map<string, KindDef>(XLSX_KINDS.map((def) => [def.key, def]));
@@ -267,29 +268,31 @@ export function ImpactPanel({
           {impact.from} → {impact.to}
         </span>
       </div>
-      <table className="impact-table">
-        <thead>
-          <tr>
-            <th>Key output</th>
-            <th className="num">{shortLabel(impact.from)}</th>
-            <th className="num">{shortLabel(impact.to)}</th>
-            <th className="num">Change</th>
-          </tr>
-        </thead>
-        <tbody>
-          {impact.rows.map((row) => (
-            <OutputRows
-              key={row.id}
-              row={row}
-              rule={rule}
-              triggered={triggered.has(row.id)}
-              compact={compact}
-              linkFor={linkFor}
-              onPick={onPick}
-            />
-          ))}
-        </tbody>
-      </table>
+      <TableScroll label="Key outputs">
+        <table className="impact-table">
+          <thead>
+            <tr>
+              <th>Key output</th>
+              <th className="num">{shortLabel(impact.from)}</th>
+              <th className="num">{shortLabel(impact.to)}</th>
+              <th className="num">Change</th>
+            </tr>
+          </thead>
+          <tbody>
+            {impact.rows.map((row) => (
+              <OutputRows
+                key={row.id}
+                row={row}
+                rule={rule}
+                triggered={triggered.has(row.id)}
+                compact={compact}
+                linkFor={linkFor}
+                onPick={onPick}
+              />
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
       {showFoot ? (
         <div className="impact-foot small">
           {impact.note ? (

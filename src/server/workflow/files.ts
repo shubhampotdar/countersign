@@ -13,7 +13,7 @@ import type { WorkspaceSettingsBody } from '../../shared/api/workspaces';
 import { WORKSPACE_ACTIONS } from '../auth/policy';
 import type { StagedFile } from '../blobs/blob-store';
 import { HttpError } from '../errors';
-import { FILE_KINDS, kindFromName } from '../file-kinds';
+import { extensionFor, FILE_KINDS, kindFromName } from '../file-kinds';
 import type { FileRow } from '../db/tables/files';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import type { WorkflowCore } from './core';
@@ -49,22 +49,63 @@ export function stage(core: WorkflowCore, content: Content): Promise<StagedFile>
     : Promise.resolve(content);
 }
 
+/** What a workbook of each extension is called in a refusal. */
+const WORKBOOK_KIND: Readonly<Record<string, string>> = {
+  xlsx: 'a workbook without macros (.xlsx)',
+  xlsm: 'a macro workbook (.xlsm)',
+};
+
+/** The file name a workbook's content must keep to: the file's own, or a new file's. */
+export interface Keeps {
+  name: string;
+  /** the upload is a new file, named `name` by the person adding it */
+  isNew: boolean;
+}
+
+/**
+ * Refuse a staged workbook whose content is the other kind of workbook than
+ * `keeps.name` ends in: Excel opens neither a macro workbook named .xlsx nor
+ * a plain one named .xlsm. Judged by the package, never by the upload's own
+ * name; a document has one kind and passes. Asked after the engine has read
+ * the file (`validate`), which holds it to the limits.
+ */
+export async function checkWorkbookKind(
+  core: WorkflowCore,
+  kind: FileKind,
+  staged: StagedFile,
+  keeps: Keeps,
+): Promise<void> {
+  if (kind !== 'xlsx') return;
+  const file = extensionFor(keeps.name, kind);
+  const upload = await core.engine.run('workbookExtension', {
+    file: { path: staged.path, sha256: staged.sha256 },
+  });
+  if (upload === file) return;
+  const message = keeps.isNew
+    ? `This file is ${WORKBOOK_KIND[upload]}, but its name ends in .${file}, and Excel would not open it under that name. Nothing was added: rename it to end in .${upload} and add it again.`
+    : `“${keeps.name}” is ${WORKBOOK_KIND[file]}, and this file is ${WORKBOOK_KIND[upload]}. Excel would not open the result, so nothing was saved. Upload ${WORKBOOK_KIND[file]} saved from this file, or add this one as a file of its own.`;
+  throw new HttpError('file_kind_mismatch', message, { extensions: { file, upload } });
+}
+
 /**
  * Refuse anything that is not a readable file of `kind`: a different type
  * (judged by the name when there is one), an old binary Office file, a
- * password-protected file, or one the engine cannot parse. A readable file is
- * stored; a refused one never reaches the store.
+ * password-protected file, one the engine cannot parse, or a workbook of the
+ * other kind than the name `keeps` gives. A readable file is stored; a
+ * refused one never reaches the store.
  */
 export async function storeContent(
   core: WorkflowCore,
   kind: FileKind,
   content: Content,
   name?: string,
+  keeps?: Keeps,
 ): Promise<StoredContent> {
   if (name) checkName(kind, name);
   const staged = await stage(core, content);
   try {
     await core.engine.run('validate', { kind, file: { path: staged.path, sha256: staged.sha256 } });
+    if (keeps) await checkWorkbookKind(core, kind, staged, keeps);
   } catch (e) {
     await core.blobs.deleteStaged(staged.path);
     throw e;
@@ -235,7 +276,7 @@ export async function addFile(
     throw new HttpError('conflict', 'A file with this name already exists in the workspace.', {
       reason: 'already_exists',
     });
-  const { blob, size } = await storeContent(core, kind, content);
+  const { blob, size } = await storeContent(core, kind, content, undefined, { name, isNew: true });
   // a new file has no parent but the version its stamp names, if any
   const parents = await lineage(core, kind, blob, null);
   const notices = [

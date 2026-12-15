@@ -40,7 +40,7 @@ export function MergeLosses({
 }): ReactElement | null {
   if (!lost?.length && !notCarried?.length) return null;
   return (
-    <div className="col" style={{ gap: 6 }}>
+    <div className="col merge-losses">
       <Listed
         title={merged ? 'Not in the merged file:' : 'The merged file would not hold:'}
         items={lost}

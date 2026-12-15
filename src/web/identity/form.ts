@@ -52,6 +52,8 @@ export interface FormState {
   /** a failure that is not about one field: a wrong password, the server unreachable */
   failure: ApiError | null;
   busy: boolean;
+  /** whether the last send did not go through; false before any */
+  failed: boolean;
   /** check `values`, then send them; `form` is the form element, where focus goes to a mistake */
   submit: (form?: HTMLFormElement) => void;
   /** the same, as the handler of a form's submit event */
@@ -72,6 +74,7 @@ export function useCheckedForm<S extends z.ZodType>(
   const [errors, setErrors] = useState<FieldErrors>({});
   const [failure, setFailure] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const formElement = useRef<HTMLFormElement | null>(null);
   /** `whole`: the server's failure, shown as well if a field it names has no box here */
   const showErrors = (found: FieldErrors, whole: ApiError | null = null): void => {
@@ -96,9 +99,11 @@ export function useCheckedForm<S extends z.ZodType>(
     setFailure(null);
     const startedFrom = document.activeElement;
     setBusy(true);
+    setFailed(false);
     try {
       await send(checked.data);
     } catch (e) {
+      setFailed(true);
       const error = toApiError(e);
       const fieldErrors = serverFieldErrors(error);
       if (Object.keys(fieldErrors).length > 0) showErrors(fieldErrors, error);
@@ -114,6 +119,7 @@ export function useCheckedForm<S extends z.ZodType>(
     errors,
     failure,
     busy,
+    failed,
     submit: (form) => void check(form),
     onSubmit: (e) => {
       e.preventDefault();

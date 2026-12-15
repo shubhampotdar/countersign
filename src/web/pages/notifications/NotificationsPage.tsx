@@ -69,6 +69,7 @@ function NotificationRow({
         type="button"
         className="btn ghost sm"
         busy={marking.busy}
+        failed={marking.failed}
         onClick={() => void mark(unread)}
       >
         {unread ? 'Mark read' : 'Mark unread'}
@@ -112,6 +113,7 @@ export function NotificationsPage(): ReactElement {
             type="button"
             className="btn"
             busy={markingAll.busy}
+            failed={markingAll.failed}
             onClick={() => void markAll()}
           >
             <CheckCheck size={15} aria-hidden /> Mark all read

@@ -57,7 +57,7 @@ export function NewAccountForm({
             <option value="admin">Administrator</option>
           </select>
         </label>
-        <BusyButton type="submit" className="btn primary" busy={form.busy}>
+        <BusyButton type="submit" className="btn primary" busy={form.busy} failed={form.failed}>
           {form.busy ? 'Making…' : 'Make account'}
         </BusyButton>
       </div>

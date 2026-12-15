@@ -38,7 +38,7 @@ const BASE: ItemBook = {
 };
 
 /** Main types a cell; the draft changes one item of every kind. */
-function versions(extraSheet = false) {
+function versions(extraSheet?: 'plain' | 'with a note') {
   const main = structuredClone(BASE);
   must(main.sheets[0].rows, 'rows')[1][0] = 40;
   const draft = structuredClone(BASE);
@@ -50,8 +50,11 @@ function versions(extraSheet = false) {
   draft.dxfs = [fill('FF0000'), fill('00FF00')];
   draft.sheets[0].notes = { C1: 'Base note', A2: 'Draft note' };
   draft.sheets[1].state = 'hidden';
-  // a sheet added on the draft sends the merge to the rebuild writer
-  if (extraSheet) draft.sheets.push({ name: 'U', rows: [[9]] });
+  // a sheet added on the draft: the patch writer brings it in, but not with a note of its own, which
+  // sends the merge to the rebuild writer
+  if (extraSheet === 'plain') draft.sheets.push({ name: 'U', rows: [[9]] });
+  if (extraSheet === 'with a note')
+    draft.sheets.push({ name: 'U', rows: [[9]], notes: { A1: 'Added note' } });
   return { base: itemWorkbook(BASE), main: itemWorkbook(main), branch: itemWorkbook(draft) };
 }
 
@@ -77,9 +80,10 @@ const decideAll = (conflicts: MergeConflict[], choice: string): Record<string, s
   Object.fromEntries(conflicts.map((conflict) => [conflict.id, choice]));
 
 describe.each([
-  ['patch', false],
-  ['rebuild', true],
-])('the %s writer', (writer, extraSheet) => {
+  ['patch', undefined],
+  ['patch', 'plain'],
+  ['rebuild', 'with a note'],
+] as const)('the %s writer (a sheet added: %s)', (writer, extraSheet) => {
   it('writes every item the draft changed, beside Main’s cell, and checks clean', async () => {
     const files = versions(extraSheet);
     const merged = xlsxEngine.merge(...(await models(files)), {});

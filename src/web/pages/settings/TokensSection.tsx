@@ -121,7 +121,7 @@ export function TokensSection(): ReactElement {
               ))}
             </select>
           </label>
-          <BusyButton type="submit" className="btn primary" busy={form.busy}>
+          <BusyButton type="submit" className="btn primary" busy={form.busy} failed={form.failed}>
             {form.busy ? 'Making…' : 'Make token'}
           </BusyButton>
         </div>
@@ -188,6 +188,7 @@ export function TokensSection(): ReactElement {
           title={`Revoke ${revoking.name}?`}
           confirmLabel="Revoke"
           busy={revoke.busy}
+          failed={revoke.failed}
           failure={revoke.failure}
           onConfirm={() => void confirmRevoke(revoking)}
           onCancel={() => setRevoking(null)}

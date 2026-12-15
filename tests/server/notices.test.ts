@@ -70,7 +70,7 @@ async function throughMerge(fileId: number, edit: (draftId: number) => Promise<u
 it('carries text a document holds that is not compared, from upload to evidence', async () => {
   const doc = await docOf(p('Intro') + BOXED + p('End'));
   const file = await s.wf.addFile(wsId, 'Boxed.docx', doc, 'ana');
-  const notice = expect.stringMatching(/not compared or merged.*Boxed words/);
+  const notice = expect.stringMatching(/text boxes is not compared.*Boxed words/);
   expect(file.notices).toEqual([notice]);
   expect(versionView(s.wf.version(s.wf.file(file.id).mainVersionId ?? 0)).notices).toEqual([
     notice,

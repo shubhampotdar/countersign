@@ -314,6 +314,8 @@ export async function writeXlsxTiered(
   mainModel?: WorkbookModel,
   /** the file written from, as the notice naming lost parts calls it */
   source = 'Main’s file',
+  /** the draft as a model: the patch writer brings in a sheet it added only with it */
+  branchModel?: WorkbookModel,
 ): Promise<WriteOutcome> {
   // never write a file this app would refuse to read: a merge's output stays within the limits its inputs met
   checkLimit(
@@ -331,6 +333,7 @@ export async function writeXlsxTiered(
     model,
     plan,
     limits,
+    branchModel,
   });
   // formulas written with Excel's value, not recalculated: a stored file read again cannot tell
   const stale = staleCells(model).map(
@@ -363,10 +366,15 @@ export async function writeXlsxTiered(
     };
   };
   if (patched.ok) {
-    // names, notes, rules and hidden sheets: Main's stand unless the model's differ
-    const items = patchKeepsItems(model, plan, main)
-      ? { buffer: patched.buffer, notices: [] }
-      : await writeItems(patched.buffer, model, limits);
+    // names, notes, rules and hidden sheets: Main's stand unless the model's differ, or a sheet was
+    // added or removed (a name may read it, and sheets are counted by place)
+    const sameSheets =
+      plan.sheets.length === main.sheets.length &&
+      plan.sheets.every((planSheet) => planSheet.kind !== 'branch');
+    const items =
+      sameSheets && patchKeepsItems(model, plan, main)
+        ? { buffer: patched.buffer, notices: [] }
+        : await writeItems(patched.buffer, model, limits);
     const whole = await unmodelled(read, items.buffer, 'patch', patched.touched, plan, limits);
     const { buffer, ...notRecalculated } = await settled(whole.buffer, whole.calculationChanged);
     return {
@@ -404,7 +412,7 @@ export async function writeXlsxTiered(
   const lostNotice = lost.length
     ? `It does not have ${listText(lost)} that ${source} has: they are lost if this file is used.`
     : // what the inventory counts is all there; the rest (settings, formats) the check names by place
-      `It keeps the charts, pivot tables, pictures, comments and macros ${source} has; anything else of ${source}’s it does not keep is named, place by place, by the check of the merged file.`;
+      `It keeps the charts, pivot tables, pictures, comments and macros ${source} has; anything else of ${source}’s it does not keep is listed, place by place, as not carried into the merged file.`;
   return {
     buffer,
     writer: 'rebuild',

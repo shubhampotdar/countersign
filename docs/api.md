@@ -82,21 +82,22 @@ Every failure is JSON with the same shape:
 log line for the request, so quote it when you report a problem. Branch on `code`, never on the
 words:
 
-| `code`                 | Status | Meaning                                                                                                                                          |
-| ---------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `invalid_request`      | 400    | The request is wrong; `fields` says what was wrong with each part.                                                                               |
-| `unauthenticated`      | 401    | Not signed in, or the token is unknown, expired or revoked.                                                                                      |
-| `forbidden`            | 403    | Signed in, but your role or your token's scope does not allow this.                                                                              |
-| `not_found`            | 404    | It does not exist, or it is in a workspace you are not in. The two look the same.                                                                |
-| `conflict`             | 409    | The state changed or a rule refused it; `reason` says which (see below).                                                                         |
-| `signed_in_as_another` | 409    | The request said it acts as someone who is not signed in here ([who a tab acts as](#who-a-tab-acts-as)). Nothing was done.                       |
-| `key_reused`           | 422    | An `Idempotency-Key` sent before with a different request ([asking again](#asking-again)).                                                       |
-| `too_large`            | 413    | An upload or a file past a limit ([configuration](configuration.md)).                                                                            |
-| `rate_limited`         | 429    | Too many attempts. `Retry-After` says how many seconds to wait.                                                                                  |
-| `internal`             | 500    | A fault in the server. The message is generic; the log has the details under `requestId`.                                                        |
-| `unavailable`          | 503    | The server is busy or stopping. `Retry-After` says when to try again.                                                                            |
-| `acting_as_required`   | 428    | A browser asked for a download or an evidence pack without saying who its tab shows ([who a tab acts as](#who-a-tab-acts-as)). Nothing was done. |
-| `timed_out`            | 503    | Engine work ran out of the time one task may take. It depends on how busy the server was: asking again may work.                                 |
+| `code`                 | Status | Meaning                                                                                                                                                                                         |
+| ---------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_request`      | 400    | The request is wrong; `fields` says what was wrong with each part.                                                                                                                              |
+| `unauthenticated`      | 401    | Not signed in, or the token is unknown, expired or revoked.                                                                                                                                     |
+| `forbidden`            | 403    | Signed in, but your role or your token's scope does not allow this.                                                                                                                             |
+| `not_found`            | 404    | It does not exist, or it is in a workspace you are not in. The two look the same.                                                                                                               |
+| `conflict`             | 409    | The state changed or a rule refused it; `reason` says which (see below).                                                                                                                        |
+| `signed_in_as_another` | 409    | The request said it acts as someone who is not signed in here ([who a tab acts as](#who-a-tab-acts-as)). Nothing was done.                                                                      |
+| `key_reused`           | 422    | An `Idempotency-Key` sent before with a different request ([asking again](#asking-again)).                                                                                                      |
+| `file_kind_mismatch`   | 422    | A workbook of the other kind than the file: a macro workbook onto an .xlsx file, a plain one onto an .xlsm, or a new file named as the other kind. `extensions` names both. Nothing was stored. |
+| `too_large`            | 413    | An upload or a file past a limit ([configuration](configuration.md)).                                                                                                                           |
+| `rate_limited`         | 429    | Too many attempts. `Retry-After` says how many seconds to wait.                                                                                                                                 |
+| `internal`             | 500    | A fault in the server. The message is generic; the log has the details under `requestId`.                                                                                                       |
+| `unavailable`          | 503    | The server is busy or stopping. `Retry-After` says when to try again.                                                                                                                           |
+| `acting_as_required`   | 428    | A browser asked for a download or an evidence pack without saying who its tab shows ([who a tab acts as](#who-a-tab-acts-as)). Nothing was done.                                                |
+| `timed_out`            | 503    | Engine work ran out of the time one task may take. It depends on how busy the server was: asking again may work.                                                                                |
 
 A 409 always carries a `reason`:
 

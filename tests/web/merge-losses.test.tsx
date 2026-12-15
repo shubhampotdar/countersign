@@ -4,15 +4,24 @@
  * hold (`lost`) and what a side changed that it does not have (`notCarried`), one list each, the
  * same way in the merge box, the evidence pack and, before merging, the merge page's footer.
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { ChangeRequestPageData } from '../../src/shared/api/change-requests';
 import type { EvidencePack } from '../../src/shared/api/evidence';
+import { MergeLosses } from '../../src/web/components/MergeLosses';
+import { OpenMergeBox } from '../../src/web/pages/change-request/merge-box/OpenMergeBox';
 import { MergedBox } from '../../src/web/pages/change-request/merge-box/MergedBox';
 import { MergeDetails } from '../../src/web/pages/evidence/MergeRecord';
 import { MergeFooter } from '../../src/web/pages/merge/MergeFooter';
+import { SessionProvider } from '../../src/web/session';
+import { ToastProvider } from '../../src/web/toast';
+import { fakeApi } from './fake-api';
+import bootstrap from './fixtures/bootstrap.json';
 import evidence from './fixtures/change-requests-20-evidence.json';
+import { CR_5 } from './fixtures/typed';
 
 const LOST = ['1 chart'];
 const NOT_CARRIED = ['Fill colour of Model!B4, changed on the draft'];
@@ -83,6 +92,48 @@ describe('what a merge did not carry', () => {
     >;
     render(<MergeDetails merge={merge} />);
     expect(screen.queryByTestId('merge-lost')).toBeNull();
+    expect(screen.queryByTestId('merge-not-carried')).toBeNull();
+  });
+});
+
+describe('a very long word in what was not carried', () => {
+  it('wraps inside the list rather than running past the page', () => {
+    const word = `Sheet!${'A'.repeat(120)}`;
+    render(<MergeLosses notCarried={[word]} />);
+    const list = screen.getByTestId('merge-not-carried').closest('.merge-losses');
+    expect(list).not.toBeNull();
+    const css = readFileSync(path.join(__dirname, '../../src/web/styles/merge-box.css'), 'utf8');
+    expect(/\.merge-losses\s*\{[^}]*overflow-wrap:\s*anywhere/.test(css)).toBe(true);
+  });
+});
+
+/** The request page's merge box, with what merging now would not carry. */
+function box(notCarried: string[] | undefined): void {
+  fakeApi({ '/bootstrap': bootstrap });
+  render(
+    <MemoryRouter>
+      <ToastProvider>
+        <SessionProvider userId="priya" account={null}>
+          <OpenMergeBox data={{ ...CR_5, notCarried }} reload={() => undefined} />
+        </SessionProvider>
+      </ToastProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe('the request page, before Merge', () => {
+  it('says what the merge would not carry, beside the merge button', () => {
+    box(NOT_CARRIED);
+    const listed = within(screen.getByTestId('merge-box')).getByTestId('merge-not-carried');
+    expect(listed.textContent).toContain('Would not be carried into the merged file:');
+    expect(listed.textContent).toContain(NOT_CARRIED[0]);
+  });
+
+  it.each([
+    ['not known yet', undefined],
+    ['nothing', []],
+  ])('says nothing when it is %s', (_, notCarried) => {
+    box(notCarried);
     expect(screen.queryByTestId('merge-not-carried')).toBeNull();
   });
 });

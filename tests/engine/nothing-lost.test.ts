@@ -80,8 +80,9 @@ describe('a merge the rebuild writer writes', () => {
   it('names the lost parts in the notices the merge preview shows', async () => {
     const buf = real('WithThreeCharts.xlsx');
     const model = await parseXlsx(buf);
-    // a sheet deleted on the draft: the patch writer cannot add or remove sheets
-    const branch = applyEdit(model, { kind: 'deleteSheet', sheet: model.sheets.length - 1 });
+    // the draft deletes Sheet1, which the charts on the other sheets read: the patch writer does
+    // not rewrite a chart's series
+    const branch = applyEdit(model, { kind: 'deleteSheet', sheet: 0 });
     const merged = xlsxEngine.merge(model, model, branch, {});
     const out = await merged.write({ base: buf, main: buf, branch: buf });
     expect(out.writer).toBe('rebuild');
@@ -172,6 +173,28 @@ describe('what lives inside a sheet', () => {
   });
 });
 
+/**
+ * The draft of a workbook without Sheet3, which a validation list on Sheet2
+ * reads in both: the patch writer does not rewrite what reads a removed sheet,
+ * so the merge is rebuilt. Main is the zip with the list added.
+ */
+async function withoutSheet3(zip: JSZip): Promise<{ main: Buffer; draft: Buffer }> {
+  const sheet = must(await zip.file('xl/worksheets/sheet2.xml')?.async('string'), 'sheet');
+  const list =
+    '<dataValidations count="1"><dataValidation type="list" allowBlank="1" sqref="H1"><formula1>Sheet3!$A$1:$A$2</formula1></dataValidation></dataValidations>';
+  zip.file(
+    'xl/worksheets/sheet2.xml',
+    sheet.replace(
+      /(?=<(?:hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|drawing|legacyDrawing|tableParts|extLst)\b|<\/worksheet>)/,
+      list,
+    ),
+  );
+  const main = await zip.generateAsync({ type: 'nodebuffer' });
+  const workbook = must(await zip.file('xl/workbook.xml')?.async('string'), 'workbook');
+  zip.file('xl/workbook.xml', workbook.replace(/<sheet name="Sheet3"[^>]*\/>/, ''));
+  return { main, draft: await zip.generateAsync({ type: 'nodebuffer' }) };
+}
+
 /** xlookup.xlsx with a data connection, a Power Query mashup and its dynamic-array metadata */
 async function withQueries(): Promise<Buffer> {
   const zip = await JSZip.loadAsync(real('xlookup.xlsx'));
@@ -204,12 +227,7 @@ async function withQueries(): Promise<Buffer> {
 
 describe('the rebuild writer (fourth review, item 3)', () => {
   it('carries connections and custom XML, names what it drops, and not a sheet the draft deleted', async () => {
-    const main = await withQueries();
-    // the draft deletes Sheet3, so the merge is rebuilt
-    const zip = await JSZip.loadAsync(main);
-    const workbook = must(await zip.file('xl/workbook.xml')?.async('string'), 'workbook');
-    zip.file('xl/workbook.xml', workbook.replace(/<sheet name="Sheet3"[^>]*\/>/, ''));
-    const draft = await zip.generateAsync({ type: 'nodebuffer' });
+    const { main, draft } = await withoutSheet3(await JSZip.loadAsync(await withQueries()));
     const [b, m, d] = await Promise.all(
       [main, main, draft].map((bytes) => xlsxEngine.parse(bytes)),
     );
@@ -264,10 +282,7 @@ describe('the rebuild writer (fourth review, item 3)', () => {
         '<Default Extension="bin" ContentType="application/vnd.openxmlformats-officedocument.oleObject"/><Override PartName="/xl/slicers/slicer1.xml" ContentType="application/vnd.ms-excel.slicer+xml"/></Types>',
       ),
     );
-    const main = await zip.generateAsync({ type: 'nodebuffer' });
-    const workbook = must(await zip.file('xl/workbook.xml')?.async('string'), 'workbook');
-    zip.file('xl/workbook.xml', workbook.replace(/<sheet name="Sheet3"[^>]*\/>/, ''));
-    const draft = await zip.generateAsync({ type: 'nodebuffer' });
+    const { main, draft } = await withoutSheet3(zip);
     const [b, m, d] = await Promise.all(
       [main, main, draft].map((bytes) => xlsxEngine.parse(bytes)),
     );
@@ -289,10 +304,7 @@ describe('the rebuild writer (fourth review, item 3)', () => {
         '<Override PartName="/xl/mystery.xml" ContentType="application/x-mystery+xml"/></Types>',
       ),
     );
-    const main = await zip.generateAsync({ type: 'nodebuffer' });
-    const workbook = must(await zip.file('xl/workbook.xml')?.async('string'), 'workbook');
-    zip.file('xl/workbook.xml', workbook.replace(/<sheet name="Sheet3"[^>]*\/>/, ''));
-    const draft = await zip.generateAsync({ type: 'nodebuffer' });
+    const { main, draft } = await withoutSheet3(zip);
     const [b, m, d] = await Promise.all(
       [main, main, draft].map((bytes) => xlsxEngine.parse(bytes)),
     );

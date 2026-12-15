@@ -252,6 +252,35 @@ describe('migrations', () => {
     ]);
   });
 
+  it('gives people with the old teal the darker one, and leaves every other colour as it was', () => {
+    // white initials on #0d9488 were 3.74:1, under the 4.5:1 text needs; #0f766e is 5.47:1
+    const sql = new Connection(databaseFile());
+    const before = MIGRATIONS.findIndex((m) => m.name === 'a darker teal');
+    expect(before).toBeGreaterThan(0);
+    migrate(sql, MIGRATIONS.slice(0, before));
+    const colored = [
+      ['teal', '#0d9488'],
+      ['blue', '#2563eb'],
+      ['shouty', '#0D9488'],
+      ['chosen', '#0d9489'],
+    ];
+    for (const [id, color] of colored)
+      sql.exec(
+        `INSERT INTO users (id, name, title, team, initials, color) VALUES ('${id}', '${id}', '', '', 'X', '${color}')`,
+      );
+    migrate(sql, MIGRATIONS);
+    const colors = sql.all<{ id: string; color: string }>(
+      'SELECT id, color FROM users ORDER BY id',
+    );
+    expect(Object.fromEntries(colors.map((row) => [row.id, row.color]))).toEqual({
+      teal: '#0f766e',
+      blue: '#2563eb',
+      shouty: '#0D9488',
+      chosen: '#0d9489',
+    });
+    sql.close();
+  });
+
   it('numbers the migrations 1 to n, each once', () => {
     expect(MIGRATIONS.map((m) => m.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
   });

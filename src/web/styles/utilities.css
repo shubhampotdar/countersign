@@ -117,3 +117,11 @@ fieldset.plain > legend {
   color: var(--ok);
   font-weight: var(--weight-semibold);
 }
+
+/* a table that may be wider than a phone: it scrolls inside its box, never the page (TableScroll) */
+@media screen {
+  .table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}

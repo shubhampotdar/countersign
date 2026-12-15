@@ -27,7 +27,7 @@ function SettingsForm({
 }): ReactElement {
   const toast = useToast();
   const [creation, setCreation] = useState<Creation>(saved.workspaceCreation);
-  const { busy, run } = useAction();
+  const { busy, failed, run } = useAction();
   const save = (): Promise<boolean> =>
     run(async () => {
       await call(updateInstanceSettings, { body: { workspaceCreation: creation } });
@@ -51,7 +51,13 @@ function SettingsForm({
         ))}
       </fieldset>
       <div>
-        <BusyButton type="button" className="btn primary" busy={busy} onClick={() => void save()}>
+        <BusyButton
+          type="button"
+          className="btn primary"
+          busy={busy}
+          failed={failed}
+          onClick={() => void save()}
+        >
           Save settings
         </BusyButton>
       </div>

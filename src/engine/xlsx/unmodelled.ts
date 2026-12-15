@@ -1153,14 +1153,15 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
           if (sm) wanted.set(r, sm);
           continue;
         }
-        // the draft's style as the merged file numbers it
+        // the draft's style as the merged file numbers it, the rebuild's styles part as much as
+        // Main's: it is final by now (eleventh review, must 5)
         const style = styleOf(sd);
-        const brought = style && !rebuilt ? await draftStyle(style) : style;
+        const brought = style ? await draftStyle(style) : style;
         const own = brought === undefined ? undefined : sd.replace(/(^| )s=\d+/, `$1s=${brought}`);
-        const placed = rebuilt || own === undefined ? null : withRowSettings(resultXml, r, own);
+        const placed = own === undefined ? null : withRowSettings(resultXml, r, own);
         if (placed === null || own === undefined) {
           unmerged.push(
-            `The draft’s change to ${what} is not in the merged file (${rebuilt ? 'the file was rebuilt' : brought === undefined ? 'its style could not be brought in' : 'it could not be placed'}): Main’s is kept.`,
+            `The draft’s change to ${what} is not in the merged file (${brought === undefined ? 'its style could not be brought in' : 'it could not be placed'}): Main’s is kept.`,
           );
           continue;
         }
@@ -1196,9 +1197,8 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
           continue;
         }
         const own = { ...colsD.get(c) };
-        const brought =
-          own.style === undefined || rebuilt ? own.style : await draftStyle(own.style);
-        if (rebuilt || (own.style !== undefined && brought === undefined)) {
+        const brought = own.style === undefined ? own.style : await draftStyle(own.style);
+        if (own.style !== undefined && brought === undefined) {
           columnsLost.push(c);
           continue;
         }
@@ -1223,7 +1223,7 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         );
       if (columnsLost.length)
         unmerged.push(
-          `The draft’s change to ${columnsWhat(columnsLost)} is not in the merged file (${rebuilt ? 'the file was rebuilt' : 'its style could not be brought in'}): Main’s is kept.`,
+          `The draft’s change to ${columnsWhat(columnsLost)} is not in the merged file (its style could not be brought in): Main’s is kept.`,
         );
     }
     if (addedLinks.length) {

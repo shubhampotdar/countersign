@@ -1,11 +1,14 @@
 /**
- * Both sides replaced the same rows, columns or paragraphs with different ones: the two versions
- * as blocks of lines next to each other, each a button. One side's lines stay, never both, and
- * there is nothing to type: the engine offers exactly these choices.
+ * Rows, columns or paragraphs replaced on one side and replaced or edited on the other: each
+ * option as the block of lines it writes, next to each other, each a button. There is nothing to
+ * type: the engine offers exactly these choices, and each says what it writes (`lines`), whatever
+ * its key, so "Keep both rows" shows both in the order they will stand.
  */
 import type { ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import type { MergeConflict } from '../../../engine/browser';
+
+type Option = MergeConflict['options'][number];
 
 function linesOf(text: string | undefined): string[] {
   return text ? text.split('\n') : [];
@@ -14,6 +17,21 @@ function linesOf(text: string | undefined): string[] {
 /** Lines with a key each: the same line may appear twice, and lines never reorder, so its place is its identity. */
 function keyed(lines: readonly string[]): { line: string; key: string }[] {
   return lines.map((line, place) => ({ line, key: `${place}:${line}` }));
+}
+
+function hasLines(option: Option): option is Option & { lines: string[] } {
+  return option.lines !== undefined;
+}
+
+/**
+ * An option that does not say what it writes is not offered: picking it blind could write rows
+ * the person never saw. Saying so keeps the missing choice from passing unnoticed.
+ */
+function unshownWords(unshown: readonly Option[]): string {
+  const names = unshown.map((option) => `“${option.label}”`).join(', ');
+  return unshown.length === 1
+    ? `One more choice, ${names}, is not offered here: this page cannot show what it would write.`
+    : `${unshown.length} more choices, ${names}, are not offered here: this page cannot show what they would write.`;
 }
 
 export function ReplaceSides({
@@ -26,18 +44,17 @@ export function ReplaceSides({
   onChoose: (choice: string) => void;
 }): ReactElement {
   const replaced = linesOf(conflict.base?.text);
+  const shown = conflict.options.filter(hasLines);
+  const unshown = conflict.options.filter((option) => !hasLines(option));
   return (
-    <div className="col" style={{ gap: 8 }}>
+    <div className="col replace">
       {replaced.length ? (
         <div className="small muted">
           In place of: <span className="mono">{replaced.join(' · ')}</span>
         </div>
       ) : null}
       <div className="replace-sides">
-        {conflict.options.map((option) => {
-          const side =
-            option.key === 'main' || option.key === 'branch' ? conflict[option.key] : undefined;
-          const lines = linesOf(side?.text);
+        {shown.map((option) => {
           const chosen = choice === option.key;
           return (
             <button
@@ -48,13 +65,13 @@ export function ReplaceSides({
               onClick={() => onChoose(option.key)}
               data-testid={`option-${option.key}`}
             >
-              <span className="bold row" style={{ gap: 6 }}>
+              <span className="bold row replace-label">
                 {chosen ? <Check size={14} aria-hidden /> : null}
                 {option.label}
               </span>
-              {lines.length ? (
+              {option.lines.length ? (
                 <ul className="replace-lines mono small">
-                  {keyed(lines).map(({ line, key }) => (
+                  {keyed(option.lines).map(({ line, key }) => (
                     <li key={key}>{line}</li>
                   ))}
                 </ul>
@@ -65,6 +82,11 @@ export function ReplaceSides({
           );
         })}
       </div>
+      {unshown.length ? (
+        <p className="small muted replace-unshown" data-testid="replace-unshown">
+          {unshownWords(unshown)}
+        </p>
+      ) : null}
     </div>
   );
 }

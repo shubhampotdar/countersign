@@ -137,7 +137,7 @@ table.sheet tr.r-del td.own-fill {
 
 /* an approval the server does not count: said in the warning colour, never the approved green */
 .you-approved.not-counted {
-  color: var(--warn);
+  color: var(--warn-text);
   font-weight: var(--weight-book);
   max-width: 420px;
 }

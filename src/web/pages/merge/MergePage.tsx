@@ -1,8 +1,9 @@
 /**
  * Resolving conflicts: Main changed after the draft started and some of the
  * same cells or paragraphs changed on both sides. Each conflict is decided
- * here (keep one side, or type the final value); the preview of the merged
- * outputs updates with every decision, and Complete merge applies them.
+ * here (keep one side, or type the final value where that conflict takes one);
+ * the preview of the merged outputs updates with every decision, and Complete
+ * merge applies them.
  */
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -40,6 +41,7 @@ import {
 } from './decisions';
 import { MergeFooter } from './MergeFooter';
 import { useMergePreview } from './useMergePreview';
+import { decideWords } from './typed-value';
 import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
 import { AttemptNotice } from '../../components/AttemptNotice';
 import { KEPT } from '../../kept';
@@ -314,8 +316,7 @@ export function MergePage(): ReactElement {
         <div>
           {T.main} changed after this draft started. Everything that does not clash has been
           combined automatically
-          {combinedText(preview.stats, isDoc)}. For each item below, choose which version to keep,
-          or type the final value.
+          {combinedText(preview.stats, isDoc)}. {decideWords(conflicts)}
         </div>
       </div>
       {preview.impact ? (

@@ -1,4 +1,5 @@
 import type { WorkbookResidue } from './residue';
+import type { RichRun } from './rich-text';
 /**
  * Normalised, JSON-serialisable model of an .xlsx workbook.
  * Rows and columns are 1-based, like Excel.
@@ -16,6 +17,11 @@ export interface CellModel {
   value: CellValue;
   /** Excel number format code, e.g. '#,##0.00' or '0.0%'. */
   numFmt?: string;
+  /**
+   * A constant string's rich text: its runs, each with a font of its own (rich-text.ts). Part of
+   * the cell's content, with its value; absent for plain text.
+   */
+  runs?: RichRun[];
   /** Display text (value formatted with numFmt). Filled by the parser. */
   text?: string;
   /** Short fingerprint of visual style (font/fill/border/alignment), used for format-change detection. */
@@ -45,6 +51,8 @@ export interface SheetModel {
   state?: 'hidden' | 'veryHidden';
   /** cell notes (Excel's legacy comments) as their text, keyed by `${r}:${c}` */
   notes?: Record<string, string>;
+  /** who wrote each note, keyed as `notes`; absent where the file names no one */
+  noteAuthors?: Record<string, string>;
   /** data validation, one item per rule */
   validations?: RangeItem[];
   /** conditional formats, one item per range and its rules */

@@ -85,7 +85,7 @@ describe('the newest version’s notices', () => {
       </MemoryRouter>,
     );
     fireEvent.change(await screen.findByTestId('upload-input'), {
-      target: { files: [new File(['x'], 'Model.xlsx')] },
+      target: { files: [new File(['x'], 'Lease.docx')] },
     });
     fireEvent.click(screen.getByTestId('upload-submit'));
     await screen.findByTestId('notices');

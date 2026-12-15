@@ -59,6 +59,43 @@
 
 /* a phone: the page title takes the full width, its actions go under it, headings step down */
 @media (max-width: 640px) {
+  /* the top bar keeps its controls and the current page's name; the brand's name, the person's
+     name and the demo note's detail are hidden from sight but still read out */
+  .topbar {
+    padding: 0 var(--space-3);
+    gap: var(--space-2);
+  }
+  .brand-name,
+  .user-btn .who,
+  .demo-more {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .crumbs > span:not(:last-child),
+  .crumbs > span:last-child .sep {
+    display: none;
+  }
+  .user-btn {
+    gap: var(--space-1);
+    padding: var(--space-1);
+  }
+  .demo-note {
+    margin-right: 0;
+  }
+  /* a row of controls or facts, and a page's tabs, go onto a second line rather than push the
+     page wider than the screen */
+  .row,
+  .tabs {
+    flex-wrap: wrap;
+  }
+  .topbar .row {
+    flex-wrap: nowrap;
+  }
   .page {
     padding: var(--space-4) var(--space-4) var(--space-12);
   }

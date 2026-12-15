@@ -55,7 +55,7 @@ import {
   type WorkbookModel,
 } from './types';
 import type { AxisMap } from './formula';
-import { bothFormattedNotices, mergeFormats } from './cell-format';
+import { bothFormattedNotices, formattedExtent, mergeFormats } from './cell-format';
 
 export interface MergeResult {
   model: WorkbookModel;
@@ -401,6 +401,42 @@ function spansOf(
  * other axis in the result: a range carried through the run reaches the last
  * record in its own span, not a cell typed elsewhere (should 3).
  */
+/**
+ * The lines with `origins`, and after them the lines past the plan that
+ * some side only formats (an empty cell filled yellow below the data).
+ * Without them a format there had no place in the merged file (eleventh
+ * review, must 5). Each side's line sits where the writers already put a
+ * line past the plan (`axisMapFromOrigins`: shifted as the side's last
+ * planned line is), so the tail moves nothing.
+ */
+function withFormattedTail(
+  origins: Origin[],
+  axis: 'row' | 'col',
+  sheets: Record<'base' | Side, SheetModel>,
+): Origin[] {
+  const sides = ['base', 'main', 'branch'] as const;
+  const shift = { base: 0, main: 0, branch: 0 };
+  for (const side of sides) {
+    const count = axis === 'row' ? sheets[side].rowCount : sheets[side].colCount;
+    let last: { from: number; to: number } | undefined;
+    origins.forEach((origin, i) => {
+      const position = origin[side];
+      if (position !== undefined && position <= count && (!last || position > last.from))
+        last = { from: position, to: i + 1 };
+    });
+    shift[side] = last ? last.to - count : count ? origins.length - count : 0;
+  }
+  const more = Math.max(
+    ...sides.map((side) => formattedExtent(sheets[side], axis) + shift[side] - origins.length),
+  );
+  if (more <= 0) return origins;
+  const tail = Array.from({ length: more }, (_, k): Origin => {
+    const at = origins.length + k + 1;
+    return { base: at - shift.base, main: at - shift.main, branch: at - shift.branch };
+  });
+  return [...origins, ...tail];
+}
+
 function withAcross(
   origins: Origin[],
   crossOrigins: readonly Origin[],
@@ -651,8 +687,16 @@ export function mergeWorkbooks(
       baseName: baseSheet.name,
       mainName: mainSheet.name,
       branchName: branchSheet.name,
-      rows: withAcross(rows.origins, cols.origins, 'row', { main: mainSheet, branch: branchSheet }),
-      cols: withAcross(cols.origins, rows.origins, 'col', { main: mainSheet, branch: branchSheet }),
+      rows: withFormattedTail(
+        withAcross(rows.origins, cols.origins, 'row', { main: mainSheet, branch: branchSheet }),
+        'row',
+        { base: baseSheet, main: mainSheet, branch: branchSheet },
+      ),
+      cols: withFormattedTail(
+        withAcross(cols.origins, rows.origins, 'col', { main: mainSheet, branch: branchSheet }),
+        'col',
+        { base: baseSheet, main: mainSheet, branch: branchSheet },
+      ),
       styleFrom: {},
     });
   }

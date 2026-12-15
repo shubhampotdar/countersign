@@ -31,6 +31,16 @@ function letters(col: number): string {
 /** Sheet names that are not ASCII. */
 export const sheetName = (i: number): string => `Übersicht € ${i + 1}`;
 
+/** The workbook, its last sheet with a relationship of its own (a link): parts the patch writer does not bring. */
+function withLinkedSheet(sheets: Array<Iterable<[number, number, number]>>): Buffer {
+  return workbook(sheets, [
+    {
+      name: `xl/worksheets/_rels/sheet${sheets.length}.xml.rels`,
+      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/></Relationships>`,
+    },
+  ]);
+}
+
 /** A workbook of these sheets (each a cell list: [row, column, value]), named by `sheetName`. */
 function workbook(sheets: Array<Iterable<[number, number, number]>>, extra: Part[] = []): Buffer {
   const parts = workbookParts(
@@ -240,18 +250,33 @@ export const CASES: OperationCases = {
   }),
   'merge-rebuild': operationCase({
     operation: 'three-way merge: rebuild writer, read back, self-check',
-    what: `${BUDGET_TEXT}; Main changes every other row of one sheet, the draft adds a sheet (so the whole workbook is written again)`,
+    what: `${BUDGET_TEXT}; Main changes every other row of one sheet, the draft adds a sheet with a link of its own (which the patch writer does not bring, so the whole workbook is written again)`,
     prepare: async (): Promise<MergeInput> => {
       // a cell short of the budget, for the draft's new sheet
       const total = MERGE_CELLS - 1;
       return {
         base: workbook(gridSheets(plain, total)),
         main: workbook(gridSheets((s, i) => (s === 0 && evenRow(i) ? -i - 1 : i), total)),
-        branch: workbook([...gridSheets(plain, total), [[1, 1, 42]]]),
+        branch: withLinkedSheet([...gridSheets(plain, total), [[1, 1, 42]]]),
       };
     },
     load: loadWorkbooks,
     run: (input: Loaded<WorkbookModel>) => mergeWorkbooks(input, 'rebuild'),
+  }),
+  'merge-sheet-added': operationCase({
+    operation: 'three-way merge: a sheet added, patch writer, read back, self-check',
+    what: `${BUDGET_TEXT}; Main changes every other row of one sheet, the draft adds the fourth sheet (a quarter of the budget), which the patch writer brings into Main's file`,
+    prepare: async (): Promise<MergeInput> => {
+      const total = MERGE_CELLS;
+      const three = (value: typeof plain) => [0, 1, 2].map((s) => grid(s, value, 0, total));
+      return {
+        base: workbook(three(plain)),
+        main: workbook(three((s, i) => (s === 0 && evenRow(i) ? -i - 1 : i))),
+        branch: workbook([...three(plain), grid(3, plain, 0, total)]),
+      };
+    },
+    load: loadWorkbooks,
+    run: (input: Loaded<WorkbookModel>) => mergeWorkbooks(input, 'patch'),
   }),
   'merge-rows-inserted': operationCase({
     operation: 'three-way merge: rows inserted on every sheet, read back, self-check',

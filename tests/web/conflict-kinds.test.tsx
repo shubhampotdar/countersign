@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Conflicts the engine added with B4: both sides replaced the same rows or paragraphs (one side's
- * lines stay, never both, never typed), and both sides changed one item (a name, a note, a
+ * Conflicts the engine added with B4: both sides replaced the same rows or paragraphs (each option
+ * shows the lines it writes, never typed), and both sides changed one item (a name, a note, a
  * footer) differently.
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -20,8 +20,12 @@ const ROWS: MergeConflict = {
   main: { exists: true, text: 'Row 4: Unit 101A · 1,250' },
   branch: { exists: true, text: 'Row 4: Unit 101 · 1,300\nRow 5: Unit 103 · 900' },
   options: [
-    { key: 'main', label: 'Keep Main’s rows' },
-    { key: 'branch', label: 'Use the draft’s rows' },
+    { key: 'main', label: 'Keep Main’s rows', lines: ['Row 4: Unit 101A · 1,250'] },
+    {
+      key: 'branch',
+      label: 'Use the draft’s rows',
+      lines: ['Row 4: Unit 101 · 1,300', 'Row 5: Unit 103 · 900'],
+    },
   ],
   allowCustom: false,
 };

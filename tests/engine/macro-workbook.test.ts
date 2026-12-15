@@ -42,6 +42,57 @@ const replaced = (part: string, from: RegExp | string, to: string) => async (zip
   zip.file(part, text.replace(from, to));
 };
 
+/** The draft with a sheet "Added" (code name `code`, a link of its own when `linked`). */
+const added = (code: string, linked: boolean) =>
+  changed(async (zip) => {
+    await replaced(
+      'xl/workbook.xml',
+      /<\/sheets>/,
+      '<sheet name="Added" sheetId="99" r:id="rId999"/></sheets>',
+    )(zip);
+    await replaced(
+      'xl/_rels/workbook.xml.rels',
+      '</Relationships>',
+      '<Relationship Id="rId999" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet99.xml"/></Relationships>',
+    )(zip);
+    await replaced(
+      '[Content_Types].xml',
+      '</Types>',
+      '<Override PartName="/xl/worksheets/sheet99.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
+    )(zip);
+    zip.file(
+      'xl/worksheets/sheet99.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr codeName="${code}"/><sheetData><row r="1"><c r="A1"><v>5</v></c></row></sheetData></worksheet>`,
+    );
+    if (linked)
+      zip.file(
+        'xl/worksheets/_rels/sheet99.xml.rels',
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/></Relationships>',
+      );
+  });
+
+/** The workbook's code name and each sheet's, by the sheet's name. */
+async function codeNames(bytes: Buffer) {
+  const zip = await JSZip.loadAsync(bytes);
+  const text = async (name: string) => (await zip.file(name)?.async('string')) ?? '';
+  const workbook = await text('xl/workbook.xml');
+  const rels = await text('xl/_rels/workbook.xml.rels');
+  const sheets: Record<string, string | undefined> = {};
+  for (const [, name, id] of workbook.matchAll(
+    /<sheet\b[^>]*?name="([^"]*)"[^>]*?r:id="([^"]*)"/g,
+  )) {
+    const target = new RegExp(
+      `Id="${id}"[^>]*Target="([^"]*)"|Target="([^"]*)"[^>]*Id="${id}"`,
+    ).exec(rels);
+    const path = `xl/${(target?.[1] ?? target?.[2] ?? '').replace(/^\/?xl\//, '')}`;
+    sheets[name] = /<(?:\w+:)?sheetPr\b[^>]*?codeName="([^"]*)"/.exec(await text(path))?.[1];
+  }
+  return {
+    workbook: /<(?:\w+:)?workbookPr\b[^>]*?codeName="([^"]*)"/.exec(workbook)?.[1],
+    sheets,
+  };
+}
+
 describe('a macro workbook keeps its macros', async () => {
   const before = await macros(BASE);
   const edited = await changed(
@@ -87,6 +138,52 @@ describe('a macro workbook keeps its macros', async () => {
       expect(written.lost ?? []).toEqual([]);
     },
   );
+
+  describe('VBA code names (the names the macros call the workbook and sheets by)', async () => {
+    const original = await codeNames(BASE);
+
+    it.each([
+      ['the patch writer', false, 'patch'],
+      ['the rebuild', true, 'rebuild'],
+    ])(
+      '%s keeps the workbook’s and every sheet’s, and the added sheet’s own',
+      async (_, linked, writer) => {
+        expect(original.workbook).toBeDefined();
+        const draft = await added('AddedCode', linked);
+        const [b, d] = await Promise.all([BASE, draft].map((bytes) => xlsxEngine.parse(bytes)));
+        const written = await xlsxEngine
+          .merge(b, b, d, {})
+          .write({ base: BASE, main: BASE, branch: draft });
+        expect(written.writer).toBe(writer);
+        expect(await codeNames(written.buffer)).toEqual({
+          workbook: original.workbook,
+          sheets: { ...original.sheets, Added: 'AddedCode' },
+        });
+        expect(await macros(written.buffer)).toEqual(
+          expect.objectContaining({ project: before.project }),
+        );
+      },
+    );
+
+    it.each([
+      ['the patch writer', false, 'patch'],
+      ['the rebuild', true, 'rebuild'],
+    ])(
+      '%s gives an added sheet none when a sheet of Main’s has its code name',
+      async (_, linked, writer) => {
+        const draft = await added('Sheet1', linked);
+        const [b, d] = await Promise.all([BASE, draft].map((bytes) => xlsxEngine.parse(bytes)));
+        const written = await xlsxEngine
+          .merge(b, b, d, {})
+          .write({ base: BASE, main: BASE, branch: draft });
+        expect(written.writer).toBe(writer);
+        expect((await codeNames(written.buffer)).sheets).toEqual({
+          ...original.sheets,
+          Added: undefined,
+        });
+      },
+    );
+  });
 
   // the rebuild writes the macros' relationship and content type its own way (an Override and
   // rIdVba1 for the extension default and rId7): valid, not byte for byte; columns reach it today

@@ -10,6 +10,7 @@
  */
 import ExcelJS from 'exceljs';
 import { Package } from '../common/archive';
+import { codeNamesOf, keepCodeNames, type CodeNames } from './code-names';
 import { keepMacros } from './macros';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
@@ -73,6 +74,9 @@ export function toExcelCellValue(cell: CellModel): ExcelJS.CellValue {
   const value = excelValue(cell.value);
   // ExcelJS treats a null result and no result alike
   if (cell.formula) return { formula: cell.formula, result: value ?? undefined };
+  // rich text keeps its runs (rich-text.ts)
+  if (cell.runs && typeof cell.value === 'string')
+    return { richText: cell.runs } as unknown as ExcelJS.CellRichTextValue;
   return value;
 }
 
@@ -326,6 +330,32 @@ function rebuildSheet(
 }
 
 /** Write a merged model to .xlsx using Main's file as the template. */
+/**
+ * The code names of the merged workbook: Main's, sheet by sheet as each
+ * sheet is named now; a sheet only the draft has keeps the draft's, unless
+ * another sheet already has it.
+ */
+function mergedCodeNames(plan: MergePlan, read: ReadSources, limits: Limits): CodeNames {
+  const main = codeNamesOf(read.main, limits);
+  const branch = read.branch
+    ? codeNamesOf(read.branch, limits)
+    : { sheets: new Map<string, string>() };
+  const sheets = new Map<string, string>();
+  for (const sheet of plan.sheets) {
+    const code = sheet.mainName !== undefined ? main.sheets.get(sheet.mainName) : undefined;
+    if (code !== undefined) sheets.set(sheet.name, code);
+  }
+  const taken = new Set(sheets.values());
+  for (const sheet of plan.sheets) {
+    if (sheet.mainName !== undefined || sheet.branchName === undefined) continue;
+    const code = branch.sheets.get(sheet.branchName);
+    if (code === undefined || taken.has(code)) continue;
+    sheets.set(sheet.name, code);
+    taken.add(code);
+  }
+  return { ...(main.workbook === undefined ? {} : { workbook: main.workbook }), sheets };
+}
+
 export async function writeMergedXlsx(
   model: WorkbookModel,
   plan: MergePlan,
@@ -396,10 +426,15 @@ export async function writeMergedXlsx(
   });
   out.calcProperties = { ...out.calcProperties, fullCalcOnLoad: true };
   for (const worksheet of out.worksheets) withoutUnreadRules(worksheet);
-  // ExcelJS drops a VBA project; Main's is put back as it was
-  // and its connections and custom XML (Power Query), which nothing in the cells points into
+  // ExcelJS drops a VBA project; Main's is put back as it was, with the code names its macros
+  // call the workbook and sheets by, and its connections and custom XML (Power Query), which
+  // nothing in the cells points into
   return carryFromMain(
-    await keepMacros(Buffer.from(await out.xlsx.writeBuffer()), read.main),
+    await keepCodeNames(
+      await keepMacros(Buffer.from(await out.xlsx.writeBuffer()), read.main),
+      mergedCodeNames(plan, read, limits),
+      limits,
+    ),
     read.main,
     inPlaceSheets,
     model,

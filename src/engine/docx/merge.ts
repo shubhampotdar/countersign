@@ -400,12 +400,23 @@ function replaceReplaceConflict(
     main: { exists: mainInserted.length > 0, text: blockTexts(main, mainInserted) },
     branch: { exists: branchInserted.length > 0, text: blockTexts(branch, branchInserted) },
     options: [
-      { key: 'main', label: 'Keep Main’s version' },
-      { key: 'branch', label: 'Use the draft’s version' },
+      {
+        key: 'main',
+        label: 'Keep Main’s version',
+        lines: mainInserted.map((index) => normText(main.blocks[index].text)),
+      },
+      {
+        key: 'branch',
+        label: 'Use the draft’s version',
+        lines: branchInserted.map((index) => normText(branch.blocks[index].text)),
+      },
     ],
     allowCustom: false,
   };
 }
+
+/** The text of a paragraph's text boxes, quoted. */
+const boxes = (block: DocBlock): string => `“${normText(block.boxText ?? '')}”`;
 
 function editEditConflict(
   index: number,
@@ -415,7 +426,8 @@ function editEditConflict(
   main: DocBlock,
   branch: DocBlock,
   work: DocWork,
-  notes = false,
+  /** what else differs, which keeps one version whole: its notes, or the text of its text boxes */
+  whole: false | 'notes' | 'boxes' = false,
 ): MergeConflict {
   return {
     id: `para|${index}`,
@@ -423,9 +435,12 @@ function editEditConflict(
     sheet: 'Document',
     location: `Paragraph ${mainIndex + 1}`,
     label: section,
-    description: notes
-      ? 'Both Main and this draft changed this paragraph differently: its footnotes or endnotes too, so one version is kept whole.'
-      : 'Both Main and this draft changed this paragraph differently.',
+    description:
+      whole === 'boxes'
+        ? `Both Main and this draft changed this paragraph differently: the text in its text box too (starting point ${boxes(base)}, Main ${boxes(main)}, the draft ${boxes(branch)}), so one version is kept whole.`
+        : whole
+          ? 'Both Main and this draft changed this paragraph differently: its footnotes or endnotes too, so one version is kept whole.'
+          : 'Both Main and this draft changed this paragraph differently.',
     base: { exists: true, text: base.text },
     main: {
       exists: true,
@@ -614,7 +629,16 @@ export function mergeDocs(
         notesPair(notesAt('main', mainIndex), notesAt('base', gap)) &&
         notesPair(notesAt('branch', branchIndex), notesAt('base', gap))
       );
-    if (noteClash) {
+    // both changed it, and one its text box's text, which goes with the paragraph whole: one
+    // version, never a silent winner (eleventh review, should 4)
+    const boxChanged = (block: DocBlock | undefined): boolean =>
+      (block?.boxText ?? '') !== (baseBlock?.boxText ?? '');
+    const boxClash =
+      (boxChanged(mainBlock) || boxChanged(branchBlock)) &&
+      !mainUnchanged &&
+      !branchUnchanged &&
+      !same(mainBlock, branchBlock);
+    if (noteClash || boxClash) {
       const conflict = editEditConflict(
         gap,
         mainIndex,
@@ -623,7 +647,7 @@ export function mergeDocs(
         mainBlock,
         branchBlock,
         work,
-        true,
+        noteClash ? 'notes' : 'boxes',
       );
       const choice = log.decide(conflict, 'main');
       const typed = typedText(choice);

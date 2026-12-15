@@ -85,7 +85,13 @@ function JoinAsSignedIn({
   return (
     <form className="stack" onSubmit={form.onSubmit} noValidate>
       <FormFailure failure={form.failure} />
-      <BusyButton type="submit" className="btn primary lg" busy={form.busy} data-testid="join">
+      <BusyButton
+        type="submit"
+        className="btn primary lg"
+        busy={form.busy}
+        failed={form.failed}
+        data-testid="join"
+      >
         Join {invitation.workspace.name}
       </BusyButton>
     </form>

@@ -45,6 +45,7 @@ import { formatValue, parseUserInput, sameConstant, typedFormat } from './values
 import { InvalidEditError } from '../common/errors';
 import type { MergeConflict } from '../types';
 import { parseRange, quoteSheetName, toA1 } from './a1';
+import { sameRuns, type RichRun } from './rich-text';
 
 /** How many cells came from each side; the merge adds its row counts to the same record. */
 export interface CellMergeCounts {
@@ -64,13 +65,15 @@ export type MergeSources = Record<SourceSide, WorkbookModel>;
 
 /** What a cell holds, in merged coordinates, for comparing the three sides. */
 type Content =
-  { kind: 'empty' } | { kind: 'formula'; formula: string } | { kind: 'value'; value: CellValue };
+  | { kind: 'empty' }
+  | { kind: 'formula'; formula: string }
+  | { kind: 'value'; value: CellValue; runs?: RichRun[] };
 
 function sameContent(x: Content, y: Content): boolean {
   if (x.kind === 'empty') return y.kind === 'empty';
   if (x.kind === 'formula') return y.kind === 'formula' && x.formula === y.formula;
-  // two constants: the same number only
-  return y.kind === 'value' && sameConstant(x.value, y.value);
+  // two constants: the same number only, and the same rich text runs
+  return y.kind === 'value' && sameConstant(x.value, y.value) && sameRuns(x.runs, y.runs);
 }
 
 type Lookup = (sheetName: string) => SheetTransform | undefined;
@@ -363,6 +366,20 @@ class CellMerger {
 
   sheets(): SheetModel[] {
     const sheets = this.planSheets.map((planSheet) => this.mergeSheet(planSheet));
+    // an array formula a typed value blocks: Excel shows #SPILL!, so its value is not current
+    const blockedNames: string[] = [];
+    for (const sheet of sheets)
+      for (const { r, c, at } of this.blockedSpills.get(sheet.name) ?? []) {
+        const key = cellKey(r, c);
+        const anchor = sheet.cells[key];
+        if (!anchor?.formula || anchor.stale) continue;
+        sheet.cells[key] = { ...anchor, stale: true };
+        blockedNames.push(`${quoteSheetName(sheet.name)}!${toA1(r, c)} (by ${at})`);
+      }
+    if (blockedNames.length)
+      this.notices?.push(
+        `${blockedNames.length === 1 ? 'A formula whose results fill' : `${blockedNames.length} formulas whose results fill`} the cells beside ${blockedNames.length === 1 ? 'it has' : 'them have'} a value typed in ${blockedNames.length === 1 ? 'its' : 'their'} way, so Excel shows #SPILL! there; ${blockedNames.length === 1 ? 'it is' : 'they are'} not recalculated: ${blockedNames.join(', ')}.`,
+      );
     const { carried, before } = this.runFormulas;
     if (carried.length)
       this.notices?.push(
@@ -394,6 +411,30 @@ class CellMerger {
     return spilled.get(cell);
   }
 
+  /**
+   * The anchor of the array formula whose results a side blocked by typing a
+   * value in their way: the cell holds a constant where the starting point's
+   * array spilled, and the side's anchor, the same formula, holds Excel's
+   * #SPILL! (an output a changed input recomputed leaves the anchor's value a
+   * result). Undefined otherwise.
+   */
+  private typedInSpill(side: Side, cell: SideCell, base: SideCell): CellModel | undefined {
+    if (!cell.cell || cell.cell.formula || isEmptyCell(cell.cell)) return undefined;
+    if (!base.cell || base.cell.formula) return undefined;
+    const baseAnchor = this.spilledFrom('base', base.sheet.name, base.cell);
+    if (!baseAnchor?.formula || isSpillError(baseAnchor.value)) return undefined;
+    const r = cell.cell.r - (base.cell.r - baseAnchor.r);
+    const c = cell.cell.c - (base.cell.c - baseAnchor.c);
+    const anchor = cell.sheet.cells[cellKey(r, c)];
+    if (!anchor?.formula || !isSpillError(anchor.value)) return undefined;
+    const formula = canonicalFormula(this.into(anchor.formula, side, cell.sheet.name));
+    const was = canonicalFormula(this.into(baseAnchor.formula, 'base', base.sheet.name));
+    return formula === was ? anchor : undefined;
+  }
+
+  /** Array formulas a value typed in their spill range blocks, by merged sheet: their positions there. */
+  private readonly blockedSpills = new Map<string, Array<{ r: number; c: number; at: string }>>();
+
   private contentOf(cell: CellModel | undefined, side: SourceSide, sheetName: string): Content {
     if (!cell || isEmptyCell(cell)) return { kind: 'empty' };
     // a cell an array spills into holds its output: the side changed it only by changing the array
@@ -403,7 +444,7 @@ class CellMerger {
         kind: 'formula',
         formula: `{${cell.r - from.r},${cell.c - from.c}}${canonicalFormula(this.into(from.formula, side, sheetName))}`,
       };
-    if (!cell.formula) return { kind: 'value', value: cell.value };
+    if (!cell.formula) return { kind: 'value', value: cell.value, runs: cell.runs };
     return { kind: 'formula', formula: canonicalFormula(this.into(cell.formula, side, sheetName)) };
   }
 
@@ -423,6 +464,7 @@ class CellMerger {
       numFmt: cell.numFmt,
       styleKey: cell.styleKey,
     };
+    if (cell.runs && !cell.formula) out.runs = cell.runs;
     if (cell.formula) out.formula = this.into(cell.formula, side, sheetName);
     // an array formula stays one, over its range moved into the merged file's positions
     if (cell.array) {
@@ -607,8 +649,27 @@ class CellMerger {
   /** All three sides have the cell: take the side that changed it, or ask. */
   private mergeThreeWay(at: CellTarget, base: SideCell, main: SideCell, branch: SideCell): void {
     const baseContent = this.contentOf(base.cell, 'base', base.sheet.name);
-    const mainContent = this.contentOf(main.cell, 'main', main.sheet.name);
-    const branchContent = this.contentOf(branch.cell, 'branch', branch.sheet.name);
+    let mainContent = this.contentOf(main.cell, 'main', main.sheet.name);
+    let branchContent = this.contentOf(branch.cell, 'branch', branch.sheet.name);
+    // a value a side typed in an array's spill range is that side's change, not the array's output
+    for (const [side, source] of [
+      ['main', main],
+      ['branch', branch],
+    ] as const) {
+      const anchor = this.typedInSpill(side, source, base);
+      if (!anchor || !source.cell) continue;
+      const typed: Content = { kind: 'value', value: source.cell.value, runs: source.cell.runs };
+      if (side === 'main') mainContent = typed;
+      else branchContent = typed;
+      const spot = source.cell;
+      const blocked = this.blockedSpills.get(at.planSheet.name) ?? [];
+      blocked.push({
+        r: at.r - (spot.r - anchor.r),
+        c: at.c - (spot.c - anchor.c),
+        at: toA1(at.r, at.c),
+      });
+      this.blockedSpills.set(at.planSheet.name, blocked);
+    }
     const mainSame = sameContent(mainContent, baseContent);
     const branchSame = sameContent(branchContent, baseContent);
     const mainUnchanged = mainSame || this.movedOnly(base, 'main', main);
@@ -736,6 +797,10 @@ function styleSource(side: Side, from: SideCell): StyleSource {
  * into `counts`, records changed cells in `changedBy`, and fills each plan
  * sheet's `styleFrom`.
  */
+/** Excel's value for an array formula whose results a cell's content blocks. */
+const isSpillError = (value: CellValue): boolean =>
+  typeof value === 'object' && value !== null && 'error' in value && value.error === '#SPILL!';
+
 /** How many formulas a notice names before it counts the rest. */
 const MAX_NAMED = 10;
 

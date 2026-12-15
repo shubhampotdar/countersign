@@ -575,7 +575,9 @@ function modelAlsoDifferent(a: DocModel, b: DocModel, blocks: BlockDiff[]): stri
       block.status === 'same' &&
       block.oldIndex !== null &&
       block.newIndex !== null &&
-      a.blocks[block.oldIndex].shape !== b.blocks[block.newIndex].shape
+      a.blocks[block.oldIndex].shape !== b.blocks[block.newIndex].shape &&
+      // a text box's text, which its shape holds, is named by the residue
+      (a.blocks[block.oldIndex].boxText ?? '') === (b.blocks[block.newIndex].boxText ?? '')
     )
       markup++;
   return markup

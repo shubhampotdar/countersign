@@ -79,7 +79,7 @@ function ClosedBox({
   openRequestId: number | null;
   reload: () => void;
 }): ReactElement {
-  const { busy, run } = useAction();
+  const { busy, failed, run } = useAction();
   // the refusal stays beside Reopen, which is held while pressing it would be refused again
   const refusedHere = useRefusedHere(String(canReopen), 'reopen-refused-here');
   const reopen = (): Promise<boolean> => {
@@ -113,6 +113,7 @@ function ClosedBox({
             type="button"
             className="btn sm"
             busy={busy}
+            failed={failed}
             disabled={refusedHere.holds}
             onClick={() => void reopen()}
           >

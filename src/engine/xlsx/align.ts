@@ -80,6 +80,17 @@ const ROW_EQUAL_GAP_THRESHOLD = 0.15;
 const emptyLine = (equalGapThreshold: number): number => equalGapThreshold;
 
 /**
+ * How alike two rows of formulas are at least when their cells sit in the
+ * same columns, however different the formulas: a formula belongs to its
+ * place, so where both sides hold as many rows it is the same row
+ * rewritten, paired at the equal-gap bar; where they do not, it stays below
+ * the bar. Rows of values are records, which a side may replace. Without it the only formula of a sheet's last
+ * row rewritten read as that row deleted and another inserted, and what lay
+ * below moved up a row (eleventh review, should 2).
+ */
+const sameColumnsLine = (equalGapThreshold: number): number => equalGapThreshold;
+
+/**
  * Column similarity mixes formula shapes with cached values: time-series
  * columns often share every formula shape, and their values break the tie.
  */
@@ -547,6 +558,15 @@ function alignRows(
   const missing = indexA.ids.id(MISSING);
   const rowsA = rowCells(indexA, columnA);
   const rowsB = rowCells(indexB, columnB);
+  /** rows whose every cell holds a formula */
+  const formulaRows = (index: SheetIndex): Set<number> => {
+    const out = new Set<number>();
+    for (const [r, cells] of index.byRow)
+      if (cells.length && cells.every((cell) => cell.formula !== undefined)) out.add(r);
+    return out;
+  };
+  const formulasA = formulaRows(indexA);
+  const formulasB = formulaRows(indexB);
   const similarity = (i: number, j: number): number => {
     let total = 0;
     let same = 0;
@@ -556,9 +576,11 @@ function alignRows(
     let q = rowsB.start[j + 1];
     const endB = rowsB.start[j + 2];
     if ((p === endA) !== (q === endB)) return emptyLine(ROW_EQUAL_GAP_THRESHOLD);
+    let sameColumns = true;
     while (p < endA || q < endB) {
       const atA = p < endA ? rowsA.at[p] : Infinity;
       const atB = q < endB ? rowsB.at[q] : Infinity;
+      if (atA !== atB) sameColumns = false;
       const looseA = atA <= atB ? rowsA.loose[p] : missing;
       const looseB = atB <= atA ? rowsB.loose[q] : missing;
       const text = (atA <= atB && rowsA.text[p] === 1) || (atB <= atA && rowsB.text[q] === 1);
@@ -568,13 +590,16 @@ function alignRows(
       if (atA <= atB) p++;
       if (atB <= atA) q++;
     }
-    return labelBoost(
+    const alike = labelBoost(
       total === 0 ? 1 : same / total,
       indexA.rowLabels.get(i + 1),
       indexB.rowLabels.get(j + 1),
       indexA.loneConstantInRow.get(i + 1),
       indexB.loneConstantInRow.get(j + 1),
     );
+    return sameColumns && formulasA.has(i + 1) && formulasB.has(j + 1)
+      ? Math.max(alike, sameColumnsLine(ROW_EQUAL_GAP_THRESHOLD))
+      : alike;
   };
   return alignSequences(rowSignatures(indexA, columnA), rowSignatures(indexB, columnB), {
     similarity,

@@ -49,13 +49,20 @@ export function SessionEndedDialog({ me }: { me: Me }): ReactElement {
       onSubmit={form.submit}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={leave} busy={form.busy}>
+          <BusyButton
+            type="button"
+            className="btn"
+            onClick={leave}
+            busy={form.busy}
+            failed={form.failed}
+          >
             Go to sign-in page
           </BusyButton>
           <BusyButton
             type="submit"
             className="btn primary"
             busy={form.busy}
+            failed={form.failed}
             data-testid="session-sign-in"
           >
             Sign in

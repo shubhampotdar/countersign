@@ -7,6 +7,8 @@ import { CUSTOM_CHOICE_PREFIX, conflictPlace } from '../../format';
 const RESOLUTION_TEXT: Record<string, string> = {
   main: `kept ${T.main}`,
   branch: 'used the draft',
+  // a replaced row and Main's edit of it: both rows stay, Main's first
+  both: 'kept both',
   base: 'reverted to the starting point',
   keep: 'kept it',
   delete: 'deleted it',

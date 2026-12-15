@@ -9,6 +9,7 @@ import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
 import { colToLetters, lettersToCol } from './a1';
 import { isEmptyCell, type CellModel, type CellValue, type SheetModel } from './types';
 import { dateToSerial } from './values';
+import { runsXml } from './rich-text';
 
 export { setAttribute };
 
@@ -400,6 +401,8 @@ export function cellXml(
     const open = cell.array ? `<f t="array" ref="${cell.spill ?? address}">` : '<f>';
     return `<c${attrs}${typeAttr}>${open}${escapeXml(cell.formula)}</f>${cached}</c>`;
   }
+  if (type === 'inlineStr' && cell.runs)
+    return `<c${attrs}${typeAttr}><is>${runsXml(cell.runs)}</is></c>`;
   if (type === 'inlineStr')
     return `<c${attrs}${typeAttr}><is><t xml:space="preserve">${escapeXml(text)}</t></is></c>`;
   return `<c${attrs}${typeAttr}><v>${escapeXml(text)}</v></c>`;

@@ -44,3 +44,9 @@
   background: var(--faint);
   color: var(--on-brand);
 }
+
+/* what a merge did not carry: a cell reference or a sheet name may be one very long word */
+.merge-losses {
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}

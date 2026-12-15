@@ -131,14 +131,19 @@ unit of the fifteenth digit ([`financial.test.ts`](../tests/engine/financial.tes
 HyperFormula is licensed under GPLv3 (or a commercial licence). Distributing this app, or a product
 built on it, means complying with the GPL or buying that licence.
 
-## 3. Columns, and sheets added, removed or moved, are rebuilt, not patched
+## 3. Columns are rebuilt, not patched, and so are some sheets added or removed
 
 A merge is written one of two ways. The patch writer edits Main's file in place and keeps every part
 it had no reason to touch, byte for byte. The rebuild writer writes the whole workbook again through
-ExcelJS, and loses what ExcelJS does not keep. In 1.0 the patch writer moves rows and renames sheets,
-so the rebuild writer is used when columns are inserted or deleted, when sheets are added, removed
-or reordered, and when a row edit does what Excel itself would not (deletes a table's header row, or
-every row of a table or of a pivot table's source, or falls inside a pivot table's output).
+ExcelJS, and loses what ExcelJS does not keep. In 1.0 the patch writer moves rows, and renames,
+reorders, removes and adds sheets. A sheet the draft added is brought into Main's file with its
+formats (as Main's style indexes), strings, row heights and column widths; one with parts of its own
+(drawings, notes, tables, links, printer settings) or extensions (sparklines, newer rules) is not. A
+sheet removed takes with it every part only it reached; one that a part staying behind still reads
+(a chart's series, a validation list, a pivot cache, a formula naming a table on it) is not. So the
+rebuild writer is used when columns are inserted or deleted, for those sheets added or removed, and
+when a row edit does what Excel itself would not (deletes a table's header row, or every row of a
+table or of a pivot table's source, or falls inside a pivot table's output).
 
 Rows inserted or deleted anywhere else are patched, and a sheet's parts move with them: Excel tables
 and their filters, notes and threaded comments and the boxes that show them, extended conditional
@@ -170,7 +175,7 @@ format) the check of the merged file names, place by place.
 This was checked for every kind of place a reference can live, on a column insert, a column delete
 and a rename ([`reference-places.test.ts`](../tests/engine/reference-places.test.ts)): on a rename
 each is moved; on a column edit each is moved, named, or the merge is refused; none is left
-silently. Columns, and sheets added, removed or moved, on the patch writer are the next engine item
+silently. Sheets added, removed or moved are on the patch writer; columns are the next engine item
 ([roadmap](roadmap.md)).
 
 ## 4. What a merge compares, and what it carries whole
@@ -193,15 +198,13 @@ active sheet) is not a change. Two draft changes cannot be carried at all, and a
 differential format (the formatting a conditional format applies) removed or added in the middle of
 its list, which gives every one after it another number; and a sheet's link to a table removed or
 written twice while the table itself stays. A cell's font, fill, border and number format are
-carried by value, however the draft's application numbered its style lists.
+carried by value, however the draft's application numbered its style lists: an empty cell's too,
+below or right of the last value, and a row's or a column's own style, whichever writer writes
+the file.
 
-Not every change outside the cells that a merge cannot carry is named yet. The workbook sweep, with
-the comparison that sees the parts beyond the cells, finds about 70 of its 7,560 merges where the
-merged file lacks the draft's change there and nothing says so, nearly all formatting kept in the
-style table: the default font, fill or border of cells, the format of an empty cell, a cell cleared
-together with its formatting. The merged file then has Main's formatting there. A check that stops
-such a merge would also stop merges whose rebuild already warns, in general words, that formatting
-may differ; the rebuild writer has to name each place it cannot carry first.
+A change outside the cells that a merge cannot carry is named: the merged file is compared with
+both sides, and each place where it has neither the change nor what the side kept is said, in one
+sentence per place and side. The workbook sweep finds none of its 8,246 merges silent.
 
 When rows move, every part of the file is read for references to the moved sheet
 ([`ref-scan.ts`](../src/engine/xlsx/ref-scan.ts)). A reference in a place the writer does not move is
@@ -226,7 +229,11 @@ removal leaves still used is kept defined: when the other side's new paragraph u
 said; when the side's own document still uses it, its removal is named, as a change the merged
 document cannot hold.
 
-Not represented, so neither compared nor merged, and kept as Main has them: text boxes and shapes;
+The text of a text box is not compared word by word: it goes with the paragraph that holds the
+box. A side that changed it changed that paragraph: the comparison names it (_the text in text boxes
+in paragraph 4_) and the merge takes the paragraph from that side; both sides changing that paragraph is a conflict, whichever part each changed.
+
+Not represented, so neither compared nor merged, and kept as Main has them: shapes;
 images, charts and embedded files as such; field codes (a field's last displayed result is read as
 text, and is not updated); numbering as displayed (a list item's number); section and page
 properties other than headers and footers. Tracked changes already in an uploaded document are read
@@ -297,7 +304,9 @@ cannot do what Excel would:
   inserted through one and spills again: the engine does not compute a spill's new shape;
 - a value typed into any cell an array formula, a spilled range or a data table covers, its first
   cell included: Excel refuses part of an array, and a value in a spill blocks it (`#SPILL!`),
-  which the engine does not write;
+  which the engine does not write. A value one side typed in a spill in Excel (the file holds
+  `#SPILL!` in the formula's cell) merges as that side's change: the merged file has the value, and
+  the formula is marked not recalculated and named, with the reason;
 - an edit of a kind the engine does not know (anything but a typed value, a row inserted or a row
   deleted), or one missing what its kind needs; and, in a merge, a decision that is not one of the
   conflict's own choices. Nothing is written;
@@ -307,7 +316,7 @@ cannot do what Excel would:
   the table (its own totals row, say): the rebuild writer would drop the table and leave a file Excel
   repairs. Without such a formula the edit goes ahead, and the dropped table is named;
 - a column insert or delete, or a sheet added or removed, that would leave a file Excel repairs on
-  opening ([item 3](#3-columns-and-sheets-added-removed-or-moved-are-rebuilt-not-patched)).
+  opening ([item 3](#3-columns-are-rebuilt-not-patched-and-so-are-some-sheets-added-or-removed)).
 
 A row edit that deletes every row of a pivot table's source, or falls inside a pivot table's output,
 goes to the rebuild writer, which names what it loses.
@@ -335,7 +344,7 @@ limits the engine reads is written without this check, as reading it back would 
 The self-check reads every merged file back and holds each cell, item and paragraph to the merge's
 decision. A sweep tests the whole ([`sweep-all.ts`](../tests/engine/sweep-all.ts)): in every real
 file, each kind of attribute changed and each kind of list element removed or doubled, one at a
-time, on Main and on the draft, and merged (18,234 merges in about 11 minutes; a sample runs in the
+time, on Main and on the draft, and merged (19,514 merges in about 38 minutes; a sample runs in the
 suite). Each change is carried, named, or the
 merge refused; none is silent. Tests also use an oracle apart from the engine: after a row insert or
 delete on every sheet of every real workbook (first, middle and last row), each worksheet part must be
@@ -516,8 +525,10 @@ are now, and its 487,855 cells are refused before any work.
 
 ## 9. Files the engine refuses
 
-Only `.xlsx`, `.xlsm` and `.docx` are accepted. Macros in an `.xlsm` are not compared; every writer
-keeps them byte for byte ([`macros.test.ts`](../tests/engine/macros.test.ts)). Old binary files
+Only `.xlsx`, `.xlsm` and `.docx` are accepted. Macros in an `.xlsm` are compared as one
+whole, not line by line: a changed macro project is named. A merge takes it from the side that
+changed it; a removal, or both sides changing it, keeps Main's and is named. Every writer writes
+the macro project it keeps byte for byte ([`macros.test.ts`](../tests/engine/macros.test.ts)). Old binary files
 (`.xls`, `.doc`), binary workbooks (`.xlsb`) and password-protected files are refused at upload. A
 workbook whose sheets are kept under part names other than `xl/worksheets/sheetN.xml` is refused:
 ExcelJS does not read them, and they would be left out; saving the file again in Excel names the

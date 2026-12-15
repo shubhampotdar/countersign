@@ -243,6 +243,13 @@ export const ChangeRequestPageData = z.object({
    */
   checkingMergedFile: z.boolean(),
   /**
+   * what merging now would not carry, as the merge page has it (`MergePreview.notCarried`)
+   * with no conflict decided: empty when Main has not moved. Absent while it is not known:
+   * conflicts undecided, the merged file still being checked, or a merge that cannot be
+   * worked out; and on a request that is not open (`mergeRecord` keeps what a merge did not carry)
+   */
+  notCarried: z.array(z.string()).optional(),
+  /**
    * set when the merge of an open request cannot be worked out: over the
    * merge budget (`too_large`), a file the engine refuses, or work that
    * stopped (`not_checked`, asking again tries again). Merging is not
@@ -334,7 +341,7 @@ export const ChangeRequestDiff = z.discriminatedUnion('kind', [
 ]);
 export type ChangeRequestDiff = z.infer<typeof ChangeRequestDiff>;
 
-/** Conflict id to decision: main, branch, base, keep, delete, or `custom:<typed input>`. */
+/** Conflict id to decision: one of the conflict's option keys (main, branch, base, keep, delete, both), or `custom:<typed input>`. */
 export const Resolutions = z.record(z.string().max(200), z.string().max(32_767));
 
 /** What a merge preview is asked about: the conflict decisions. */

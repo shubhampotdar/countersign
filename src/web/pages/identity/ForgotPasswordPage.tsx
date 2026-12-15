@@ -68,6 +68,7 @@ export function ForgotPasswordPage(): ReactElement {
           type="submit"
           className="btn primary lg"
           busy={form.busy}
+          failed={form.failed}
           data-testid="reset-send"
         >
           Send link

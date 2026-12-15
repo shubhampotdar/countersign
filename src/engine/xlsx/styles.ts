@@ -27,6 +27,7 @@ const SECTIONS = [
   ['borders', 'border'],
   ['cellStyleXfs', 'xf'],
   ['cellXfs', 'xf'],
+  ['cellStyles', 'cellStyle'],
 ] as const;
 
 /** Every child <styleSheet> may have, in schema order: a missing list goes before the first one present after it. */
@@ -139,8 +140,13 @@ export class StyleImporter {
   private readonly target: Sections;
   /** the draft's style lists */
   private readonly source: Sections;
-  /** number of cell style xfs in Main: an xf's xfId must stay below it */
-  private readonly cellStyleXfs: number;
+  /** the draft's named cell styles by their xf (xfId), as written */
+  private readonly sourceNamed = new Map<string, ParsedItem>();
+  /** Main's named cell styles' xfs, by name (lower case) and by built-in id */
+  private readonly targetByName = new Map<string, string>();
+  private readonly targetByBuiltin = new Map<string, string>();
+  /** Main's xfId for each of the draft's, as found or brought in */
+  private readonly importedNamed = new Map<string, string>();
   private readonly imported = new Map<string, string | undefined>();
   /** the draft's custom number formats by id */
   private readonly sourceFormats = new Map<number, string>();
@@ -155,10 +161,13 @@ export class StyleImporter {
     const sourceText = new StylesText(sourceXml, maxDepth);
     this.target = readSections(this.targetText);
     this.source = readSections(sourceText);
-    // a file without the list has the one implied Normal style
-    this.cellStyleXfs = this.targetText.child('cellStyleXfs')
-      ? this.target.cellStyleXfs.items.length
-      : 1;
+    for (const item of this.source.cellStyles.items) {
+      const parsed = parseItem(item, 'cellStyle');
+      const xfId = parsed?.attributes.xfId;
+      if (parsed && xfId !== undefined && !this.sourceNamed.has(xfId))
+        this.sourceNamed.set(xfId, parsed);
+    }
+    for (const item of this.target.cellStyles.items) this.noteTargetNamed(item);
     for (const item of this.source.numFmts.items) {
       const attributes = parseItem(item, 'numFmt')?.attributes;
       const id = Number(attributes?.numFmtId);
@@ -202,6 +211,54 @@ export class StyleImporter {
     return next;
   }
 
+  private noteTargetNamed(item: string): void {
+    const attributes = parseItem(item, 'cellStyle')?.attributes;
+    if (!attributes || attributes.xfId === undefined) return;
+    const name = attributes.name?.toLowerCase();
+    if (name !== undefined && !this.targetByName.has(name))
+      this.targetByName.set(name, attributes.xfId);
+    if (attributes.builtinId !== undefined && !this.targetByBuiltin.has(attributes.builtinId))
+      this.targetByBuiltin.set(attributes.builtinId, attributes.xfId);
+  }
+
+  /**
+   * Main's xfId for the draft's: the named cell style of the same name (or
+   * built-in id) in Main, or the draft's brought into Main's lists when Main
+   * has none; Normal (0) for the draft's Normal or an xf no style names.
+   */
+  private namedStyle(xfId: string): string {
+    if (xfId === '0') return '0';
+    const known = this.importedNamed.get(xfId);
+    if (known !== undefined) return known;
+    const named = this.sourceNamed.get(xfId);
+    const name = named?.attributes.name?.toLowerCase();
+    const builtin = named?.attributes.builtinId;
+    let found =
+      (name !== undefined ? this.targetByName.get(name) : undefined) ??
+      (builtin !== undefined ? this.targetByBuiltin.get(builtin) : undefined);
+    if (found === undefined && named) {
+      const xf = this.remappedXf(this.source.cellStyleXfs.items[Number(xfId)], false);
+      if (xf !== undefined) {
+        // a file without the list has the one implied Normal style: written out first
+        if (!this.target.cellStyleXfs.items.length)
+          this.target.cellStyleXfs.push('<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>');
+        if (!this.target.cellStyles.items.length) {
+          const normal = '<cellStyle name="Normal" xfId="0" builtinId="0"/>';
+          this.target.cellStyles.push(normal);
+          this.noteTargetNamed(normal);
+        }
+        found = String(this.target.cellStyleXfs.push(xf));
+        const style = `<cellStyle${setAttribute(named.attrText, 'xfId', found)}${named.tail}`;
+        this.target.cellStyles.push(style);
+        this.noteTargetNamed(style);
+        this.changed = true;
+      }
+    }
+    const out = found ?? '0';
+    this.importedNamed.set(xfId, out);
+    return out;
+  }
+
   /** Index in Main's cellXfs equivalent to the draft's style index `s` (undefined if the draft has no such style). */
   importXf(s: string | undefined): string | undefined {
     const key = s ?? '0';
@@ -230,8 +287,12 @@ export class StyleImporter {
     this.changed = true;
   }
 
-  /** A draft xf as Main's file says it: its font, fill, border and number format by Main's numbers. */
-  private remappedXf(xf: string | undefined): string | undefined {
+  /**
+   * A draft xf as Main's file says it: its font, fill, border and number
+   * format by Main's numbers, and the named cell style it is based on (a
+   * cell's xf, not a named style's own).
+   */
+  private remappedXf(xf: string | undefined, cellXf = true): string | undefined {
     const parsed = xf === undefined ? null : parseItem(xf, 'xf');
     if (!parsed) return undefined;
     const { attributes } = parsed;
@@ -247,9 +308,9 @@ export class StyleImporter {
     remap('borders', 'borderId');
     if (attributes.numFmtId !== undefined)
       attrText = setAttribute(attrText, 'numFmtId', this.numFmt(attributes.numFmtId));
-    // a named cell style Main does not have: fall back to Normal
-    if (attributes.xfId !== undefined && Number(attributes.xfId) >= this.cellStyleXfs)
-      attrText = setAttribute(attrText, 'xfId', '0');
+    // the named cell style it is based on, as Main's file numbers it (eleventh review, minor)
+    if (cellXf && attributes.xfId !== undefined)
+      attrText = setAttribute(attrText, 'xfId', this.namedStyle(attributes.xfId));
     return `<xf${attrText}${parsed.tail}`;
   }
 
@@ -272,7 +333,15 @@ export class StyleImporter {
     const { part, root } = this.targetText;
     if (!root) throw new Error('Engine invariant broken: styles written without a styleSheet');
     const splices: Splice[] = [];
-    for (const name of ['numFmts', 'fonts', 'fills', 'borders', 'cellXfs'] as const) {
+    for (const name of [
+      'numFmts',
+      'fonts',
+      'fills',
+      'borders',
+      'cellStyleXfs',
+      'cellXfs',
+      'cellStyles',
+    ] as const) {
       const section = this.target[name];
       if (!section.items.length) continue;
       const { element } = section;

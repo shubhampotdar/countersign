@@ -138,6 +138,12 @@ async function randomChanges(
 }
 
 const local = (name: string): string => name.replace(/^.*:/, '');
+/** Whether the calculation settings taken out held only the calculating version and the request to recalculate. */
+function calcMarksOnly(change: Change): boolean {
+  const tag = /<(?:\w+:)?calcPr\b([^>]*?)\/?>/.exec(change.xml)?.[1] ?? '';
+  return tag.replace(/\s(calcId|fullCalcOnLoad)="[^"]*"/g, '').trim() === '';
+}
+
 const inside = (change: Change, names: RegExp): boolean =>
   change.within.some((name) => names.test(local(name)));
 
@@ -284,7 +290,9 @@ const SILENT: Array<[string, (change: Change, used: Record<string, Set<number>>)
     (c) =>
       /^xl\/calcChain\.xml$/.test(c.part) ||
       inside(c, /^fileVersion$/) ||
-      (inside(c, /^calcPr$/) && /^(calcId|fullCalcOnLoad)$/.test(c.name ?? '')),
+      (inside(c, /^calcPr$/) && /^(calcId|fullCalcOnLoad)$/.test(c.name ?? '')) ||
+      // the settings element taken out when it says nothing else
+      (c.how === 'element' && local(c.name ?? '') === 'calcPr' && calcMarksOnly(c)),
   ],
   [
     'where the file was saved (and the wrapper Excel writes it in)',

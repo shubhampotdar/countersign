@@ -98,7 +98,7 @@ export function SheetEditor({
 }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
-  const { busy, run, stillWorking, onStillWorking } = useAction();
+  const { busy, failed, run, stillWorking, onStillWorking } = useAction();
   // edits kept from before (a reload, or leaving and coming back) on this same version
   const [kept] = useState(() => {
     const found = readKeptEdits<SheetEdits>(draft.draft.id, 'xlsx');
@@ -330,6 +330,7 @@ export function SheetEditor({
           // asking whether the last save went through is part of the save; while that cannot be
           // told, presses are ignored: Save keeps the focus it had either way
           busy={busy || attempt.outcome.state === 'checking'}
+          failed={failed}
           busyLabel={
             stillWorking || attempt.outcome.state === 'checking' ? 'Still saving…' : 'Saving…'
           }

@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 
 /** Colours with enough contrast for white initials (WCAG AA for large text). */
-const COLORS = ['#2563eb', '#0d9488', '#9333ea', '#c2410c', '#b45309', '#be123c', '#4d7c0f'];
+const COLORS = ['#2563eb', '#0f766e', '#9333ea', '#c2410c', '#b45309', '#be123c', '#4d7c0f'];
 
 /** "Priya Raman" → "PR"; "Prince" → "P". */
 export function initialsOf(name: string): string {

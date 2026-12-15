@@ -117,6 +117,12 @@ export const ErrorCode = z.enum([
    * export, an evidence pack) without saying who its tab shows (ACTING_AS_HEADER)
    */
   'acting_as_required',
+  /**
+   * a workbook whose content is the other kind of workbook than the file's
+   * extension says (a macro workbook onto an .xlsx file, a plain one onto an
+   * .xlsm), which Excel would not open: `extensions` names both
+   */
+  'file_kind_mismatch',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCode>;
 
@@ -135,6 +141,7 @@ export const ERROR_STATUS = {
   signed_in_as_another: 409,
   timed_out: 503,
   acting_as_required: 428,
+  file_kind_mismatch: 422,
 } as const satisfies Record<ErrorCode, number>;
 
 /**
@@ -223,6 +230,8 @@ export const ErrorBody = z.object({
   conflicts: z.array(z.custom<MergeConflict>()).optional(),
   /** a merge whose result failed its self-check: what the check found */
   residue: z.array(z.string()).optional(),
+  /** `file_kind_mismatch`: the extension the file keeps, and the one the upload's content is */
+  extensions: z.object({ file: z.string(), upload: z.string() }).optional(),
 });
 export type ErrorBody = z.infer<typeof ErrorBody>;
 

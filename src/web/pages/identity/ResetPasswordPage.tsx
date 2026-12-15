@@ -52,6 +52,7 @@ function NewPasswordForm({ token, email }: { token: string; email: string }): Re
         type="submit"
         className="btn primary lg"
         busy={form.busy}
+        failed={form.failed}
         data-testid="new-password-save"
       >
         Save password and sign in

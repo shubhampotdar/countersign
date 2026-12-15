@@ -8,6 +8,7 @@ import type { EvidencePack } from '../../../shared/api/evidence';
 import type { EventData } from '../../../shared/api/records';
 import { absTime } from '../../format';
 import { MergeLosses } from '../../components/MergeLosses';
+import { TableScroll } from '../../components/TableScroll';
 import { who, type MergeFacts } from './parts';
 
 /** What follows the verdict: the note of a copy merge, or what a successful check confirmed. */
@@ -78,28 +79,30 @@ function eventDetail(data: EventData): string {
 export function AuditTrail({ pack }: { pack: EvidencePack }): ReactElement {
   return (
     <>
-      <table className="ev-table">
-        <thead>
-          <tr>
-            <th>When</th>
-            <th>Who</th>
-            <th>Event</th>
-          </tr>
-        </thead>
-        <tbody>
-          {pack.auditTrail.map((entry, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- events carry no id and can share a time and an actor; the trail is fixed and never reordered
-            <tr key={index}>
-              <td className="nowrap">{absTime(entry.at)}</td>
-              <td>{entry.by?.name ?? 'System'}</td>
-              <td>
-                {eventName(entry.event)}
-                {eventDetail(entry.data)}
-              </td>
+      <TableScroll label="Audit trail">
+        <table className="ev-table">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Who</th>
+              <th>Event</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {pack.auditTrail.map((entry, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- events carry no id and can share a time and an actor; the trail is fixed and never reordered
+              <tr key={index}>
+                <td className="nowrap">{absTime(entry.at)}</td>
+                <td>{entry.by?.name ?? 'System'}</td>
+                <td>
+                  {eventName(entry.event)}
+                  {eventDetail(entry.data)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
       <p className="ev-p tiny muted">
         {pack.comments.threads} comment thread(s), {pack.comments.resolved} resolved.
       </p>

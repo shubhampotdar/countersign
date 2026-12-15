@@ -92,7 +92,7 @@ export function TopBar(): ReactElement {
     <header className="topbar">
       <Link to="/" className="brand">
         <BrandMark />
-        {APP_NAME}
+        <span className="brand-name">{APP_NAME}</span>
       </Link>
       <Breadcrumbs />
       <div className="spacer" />

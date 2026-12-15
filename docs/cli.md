@@ -182,8 +182,9 @@ See [limitations](limitations.md#how-large-a-merge-can-be).
 
 The merged file is written by patching Main's file where the merge allows it, so everything the
 engine does not compare (charts, pivot tables, images, macros, styles) is kept byte for byte. Some
-merges (sheets added, removed, renamed or reordered, columns inserted or deleted) rebuild the file
-instead, which can lose parts. What the engine does not compare is also merged three ways as a
+merges (columns inserted or deleted, a sheet added with drawings, notes or tables of its own, a sheet
+removed that a chart or a formula elsewhere still reads) rebuild the file instead, which can lose
+parts. What the engine does not compare is also merged three ways as a
 whole: a change only the draft made to one of them (a table's definition, a filter, page setup) is
 carried, and one it cannot carry (both sides changed it, or rows it is about moved) is named. When
 the merged file would not hold everything, the merge is not written unless `--accept-losses` is
@@ -191,8 +192,7 @@ given, and what is lost is listed either way. Before the file is kept it is read
 sides (the self-check); if a change from either side is missing, nothing is written. Nor is it
 when the merged file holds a fault Excel or Word would repair on opening that none of the three
 versions had; `--accept-losses` does not change that. When a column insert or delete, or a sheet
-added, removed, renamed or moved, made the merge rebuild the file, the last line says what to do
-instead:
+added or removed, made the merge rebuild the file, the last line says what to do instead:
 
 ```text
 Not merged: the merged file is one Excel or Word would repair on opening.
@@ -209,11 +209,14 @@ rather than replaced. See [limitations](limitations.md) for what
 the writers keep.
 
 On success it prints one line, for example `Merged main.xlsx: 4 changes from main, 2 from the
-draft, 1 decision applied; written by patching main’s file.`, and any notices. `--json` prints the
+draft, 1 decision applied; written by patching main’s file.`, and any notices. What a side changed
+that the merged file, read back, does not carry (a format it could not place, a part it could not
+keep) does not stop the merge, as on the server: the line counts it (`…; 2 changes not carried,
+listed below.`) and each place follows on its own line, `Not carried: …`. `--json` prints the
 outcome instead: `written`, `out`, `writer` (`patch` or `rebuild`), `conflicts` (each with `id`,
 `kind`, `sheet`, `location`, `label`, `description`, `choices` and the choice `decided`),
 `confirmed` (`fromMain`, `fromDraft`, `decisions`), `residue` (what the self-check found missing), `wayThrough` (see above),
-`lost`, `notices` and, when nothing was written, `reason`.
+`lost`, `notCarried` (the places not carried), `notices` and, when nothing was written, `reason`.
 
 `merge --git` is the form Git calls as a merge driver; see [Git](git.md).
 

@@ -116,6 +116,7 @@ export function WebhookDeliveries({
               type="button"
               className="btn sm"
               busy={resending.busy}
+              failed={resending.failed}
               disabled={offReasonId !== undefined}
               aria-describedby={offReasonId}
               onClick={() => void resend(delivery)}

@@ -263,7 +263,11 @@ opens as it is), _clear the cell_, or a typed value.
 and each side may have inserted rows in each gap between base rows. The merged order is: for each
 gap, Main's insertions then the draft's, with identical insertions from both sides collapsed into
 one; then the base row itself, unless a side deleted it. A deletion wins unless the other side edited
-a cell in that row, which is a conflict (_delete the row_ or _keep it with the edits_).
+a cell in that row, which is a conflict (_delete the row_ or _keep it with the edits_). When the
+deleting side put rows of its own in that place (it replaced the row) and the other side edited it,
+the conflict offers _the draft's row_, _Main's row_ or _both_ (Main's first), the replacing side's
+first. When both sides replaced the same rows differently, only one side's can stay. Every option of
+these replace conflicts lists the rows it writes, in the order it writes them.
 
 **Records added past the end.** The lines both sides add below (or right of) the data form one run:
 Main's first, then the draft's, one line where both wrote the same line alike. A range a side
@@ -344,10 +348,15 @@ There are three ways the merged workbook becomes bytes, tried in this order:
    objects and form controls, the pivot tables placed on it, and the source range of every pivot
    cache it feeds, which is also marked to refresh when Excel opens the file. A rule, note or
    sparkline whose cells were all deleted goes with them, and the lists that held it keep true counts. Formatting that the draft changed is carried by copying the draft's cell styles into Main's
-   style table ([`styles.ts`](../src/engine/xlsx/styles.ts)). The calculation chain is dropped and
+   style table ([`styles.ts`](../src/engine/xlsx/styles.ts)). Sheets put in another order keep
+   their parts, and what refers to a sheet by its place (a defined name's sheet, the selected tab)
+   moves with it; a sheet removed takes out every part only it reached; a sheet the draft added is
+   its own part brought in, its formats as Main's style indexes and its strings in its cells
+   ([`patch-sheets.ts`](../src/engine/xlsx/patch-sheets.ts)). The calculation chain is dropped and
    the workbook is marked to recalculate fully when Excel opens it.
-3. **Rebuild** ([`rebuild.ts`](../src/engine/xlsx/rebuild.ts)). When the patch writer declines (sheets
-   added, removed, renamed or reordered; columns inserted or deleted; a row edit that deletes an Excel
+3. **Rebuild** ([`rebuild.ts`](../src/engine/xlsx/rebuild.ts)). When the patch writer declines (columns
+   inserted or deleted; a sheet added with parts of its own, or removed while a part staying behind
+   reads it ([`patch-sheets.ts`](../src/engine/xlsx/patch-sheets.ts)); a row edit that deletes an Excel
    table's header row or every row of a table or of a pivot table's source, or that falls inside a
    pivot table's output), the workbook is rebuilt with ExcelJS on top of
    Main's file. This keeps cells, formulas, styles, widths and heights, but can lose charts, pivot

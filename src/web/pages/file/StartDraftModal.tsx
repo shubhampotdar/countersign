@@ -18,7 +18,7 @@ export function StartDraftModal({
   onClose: () => void;
 }): ReactElement {
   const navigate = useNavigate();
-  const { busy, failure, run } = useAction({ inDialog: true });
+  const { busy, failed, failure, run } = useAction({ inDialog: true });
   const [name, setName] = useState('');
   const start = (): Promise<boolean> =>
     run(async () => {
@@ -34,13 +34,14 @@ export function StartDraftModal({
       onSubmit={() => void start()}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
             Cancel
           </BusyButton>
           <BusyButton
             type="submit"
             className="btn primary"
             busy={busy}
+            failed={failed}
             disabled={!name.trim()}
             data-testid="create-draft"
           >

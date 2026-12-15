@@ -51,7 +51,7 @@ export function PasswordSection(): ReactElement {
       />
       <FormFailure failure={form.failure} />
       <div>
-        <BusyButton type="submit" className="btn primary" busy={form.busy}>
+        <BusyButton type="submit" className="btn primary" busy={form.busy} failed={form.failed}>
           {form.busy ? 'Changing…' : 'Change password'}
         </BusyButton>
       </div>

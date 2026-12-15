@@ -13,6 +13,7 @@ const KIND_TITLE: Record<MergeConflict['kind'], string> = {
   'row-replace': 'Both sides replaced these rows with different ones',
   'col-replace': 'Both sides replaced these columns with different ones',
   'paragraph-replace': 'Both sides replaced these paragraphs with different ones',
+  'row-replace-edit': 'Row replaced on one side, edited on the other',
   // a name, note, rule, header or the like: the conflict's own description says which
   item: 'Both sides changed this differently',
 };

@@ -84,7 +84,7 @@ export function AskReviewModal({
     picked ?? others.filter((u) => u.id === SUGGESTED_REVIEWER[file.kind]).map((u) => u.id);
   const toggleReviewer = (reviewerId: string, on: boolean): void =>
     setPicked(on ? [...reviewers, reviewerId] : reviewers.filter((r) => r !== reviewerId));
-  const { busy, failure, run } = useAction({ inDialog: true });
+  const { busy, failed, failure, run } = useAction({ inDialog: true });
   const refusedHere = useRefusedHere(
     JSON.stringify({ title, description, reviewers }),
     'ask-review-refused-here',
@@ -120,13 +120,14 @@ export function AskReviewModal({
       width={600}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
             Cancel
           </BusyButton>
           <BusyButton
             type="submit"
             className="btn primary"
             busy={busy}
+            failed={failed}
             disabled={!title.trim() || refusedHere.holds}
             data-testid="open-cr"
           >

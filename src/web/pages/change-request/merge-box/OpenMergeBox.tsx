@@ -29,6 +29,7 @@ import {
   mainStatus,
 } from './conditions';
 import { BusyButton } from '../../../components/BusyButton';
+import { MergeLosses } from '../../../components/MergeLosses';
 
 /** The server refuses a merge that has conflicts and lists them in the error body. */
 function hasConflicts({ body }: ApiError): boolean {
@@ -204,6 +205,12 @@ export function OpenMergeBox({
           detail={status.detail}
         />
       )}
+      {/* what merging now would not carry, said before anyone presses Merge (absent until known) */}
+      {data.notCarried?.length ? (
+        <div className="mb-row" data-testid="merge-box-not-carried">
+          <MergeLosses notCarried={data.notCarried} merged={false} />
+        </div>
+      ) : null}
       {mergeRefused.banner}
       {closeRefused.banner}
       <AttemptNotice

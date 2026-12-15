@@ -335,10 +335,15 @@ export interface LineReplace {
 /** At most this many lines of each version are shown in a replace conflict. */
 const REPLACE_SHOWN = 5;
 
-function linesText(sheet: SheetModel, axis: Axis, lines: number[]): string {
+/** The lines as a replace conflict shows them, at most REPLACE_SHOWN and a count of the rest. */
+function shownLines(sheet: SheetModel, axis: Axis, lines: number[]): string[] {
   const shown = lines.slice(0, REPLACE_SHOWN).map((line) => lineSummary(sheet, axis, line));
   if (lines.length > REPLACE_SHOWN) shown.push(`… and ${lines.length - REPLACE_SHOWN} more`);
-  return shown.join('\n');
+  return shown;
+}
+
+function linesText(sheet: SheetModel, axis: Axis, lines: number[]): string {
+  return shownLines(sheet, axis, lines).join('\n');
 }
 
 /**
@@ -369,8 +374,81 @@ export function lineReplaceConflict(line: LineReplace): MergeConflict {
       text: linesText(line.branch, axis, line.branchLines),
     },
     options: [
-      { key: 'main', label: `Keep Main’s ${word}` },
-      { key: 'branch', label: `Use the draft’s ${word}` },
+      {
+        key: 'main',
+        label: `Keep Main’s ${word}`,
+        lines: shownLines(line.main, axis, line.mainLines),
+      },
+      {
+        key: 'branch',
+        label: `Use the draft’s ${word}`,
+        lines: shownLines(line.branch, axis, line.branchLines),
+      },
+    ],
+    allowCustom: false,
+  };
+}
+
+export interface LineReplaceEdit {
+  /** the merged sheet's name */
+  sheetName: string;
+  base: SheetModel;
+  main: SheetModel;
+  branch: SheetModel;
+  /** the rows [from, to) of the starting point, 1-based, that one side replaced and the other edited */
+  from: number;
+  to: number;
+  replacedBy: Side;
+  /** the rows the replacing side put in their place, on that side */
+  newLines: number[];
+  /** where the editing side has the starting point's rows, in order */
+  editedLines: number[];
+}
+
+/**
+ * One side replaced rows (deleted them and put its own in their place) that
+ * the other side edited. Decisions: 'branch' (the draft's rows), 'main'
+ * (Main's), 'both' (Main's, then the draft's); the replacing side's option
+ * first. Each option carries the rows it writes, in order.
+ */
+export function lineReplaceEditConflict(line: LineReplaceEdit): MergeConflict {
+  const { from, to, replacedBy } = line;
+  const editedBy = otherSide(replacedBy);
+  const one = to - from === 1;
+  const where = one ? `Row ${from}` : `Rows ${from}–${to - 1}`;
+  const [word, these, it] = one ? ['row', 'this row', 'it'] : ['rows', 'these rows', 'them'];
+  const baseLines = Array.from({ length: to - from }, (_, i) => from + i);
+  const linesOf = (side: Side): string[] =>
+    side === replacedBy
+      ? shownLines(side === 'main' ? line.main : line.branch, 'row', line.newLines)
+      : shownLines(side === 'main' ? line.main : line.branch, 'row', line.editedLines);
+  const version = (side: Side): ConflictVersion => ({
+    exists: true,
+    text: linesOf(side).join('\n'),
+  });
+  const option = (side: Side) => ({
+    key: side,
+    label: side === 'main' ? `Use Main’s ${word}` : `Use the draft’s ${word}`,
+    lines: linesOf(side),
+  });
+  return {
+    // the end and the replacing side are in the id for the self-check
+    id: `rowreplaceedit|${line.base.name}|${from}|${to}|${replacedBy}`,
+    kind: 'row-replace-edit',
+    sheet: line.sheetName,
+    location: `${where} (at the starting point)`,
+    description: `${replacedBy === 'main' ? 'Main' : 'The draft'} replaced ${these}; ${editedBy === 'main' ? 'Main' : 'the draft'} edited ${it}.`,
+    base: { exists: true, text: linesText(line.base, 'row', baseLines) },
+    main: version('main'),
+    branch: version('branch'),
+    options: [
+      option(replacedBy),
+      option(editedBy),
+      {
+        key: 'both',
+        label: `Keep both ${one ? 'rows' : 'versions'}`,
+        lines: [...linesOf('main'), ...linesOf('branch')],
+      },
     ],
     allowCustom: false,
   };

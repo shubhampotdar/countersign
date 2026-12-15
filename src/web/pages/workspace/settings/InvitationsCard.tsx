@@ -91,7 +91,7 @@ export function InvitationsCard({ workspaceId }: { workspaceId: number }): React
               ))}
             </select>
           </label>
-          <BusyButton type="submit" className="btn primary" busy={form.busy}>
+          <BusyButton type="submit" className="btn primary" busy={form.busy} failed={form.failed}>
             {form.busy ? 'Inviting…' : 'Invite'}
           </BusyButton>
         </div>
@@ -127,6 +127,7 @@ export function InvitationsCard({ workspaceId }: { workspaceId: number }): React
               type="button"
               className="btn sm ghost"
               busy={withdrawing.busy}
+              failed={withdrawing.failed}
               aria-label={`Withdraw the invitation to ${invitation.email}`}
               onClick={() => void withdraw(invitation)}
             >

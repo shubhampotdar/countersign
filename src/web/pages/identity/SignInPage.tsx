@@ -46,6 +46,7 @@ export function SignInPage(): ReactElement {
           type="submit"
           className="btn primary lg"
           busy={form.busy}
+          failed={form.failed}
           data-testid="sign-in-submit"
         >
           Sign in

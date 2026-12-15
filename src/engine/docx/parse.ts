@@ -51,6 +51,8 @@ export interface DocBlock {
    * calls reformatted (diff.ts), where the merge keeps to `shape`
    */
   look?: string;
+  /** the text of the text boxes a paragraph holds, which `text` leaves out; absent when none */
+  boxText?: string;
 }
 
 export interface DocModel {
@@ -373,7 +375,36 @@ const SHAPE_NOISE = /^(xmlns(:.*)?|w:rsid\w*|w14:paraId|w14:textId)$/;
 /** Marks the end of an element in the walk below. */
 const END = {} as Element;
 
-/** A hash of the elements and attributes of `elements`, text left out. */
+/**
+ * The text of a text box, which the model does not read as text: it counts in
+ * the shape of the block that holds it, so a side that changed it changed
+ * that block for the merge (eleventh review, should 4). The comparison names
+ * it through the residue (the text in text boxes in paragraph N), not as the
+ * paragraph reformatted.
+ */
+const TEXT_BOX = 'w:txbxContent';
+
+/**
+ * The text of the text boxes in `elements`, each once: a box Word writes
+ * twice, as a drawing and as its fallback (mc:Fallback) for older readers,
+ * counts as the drawing.
+ */
+function textBoxText(elements: Element[]): string {
+  const texts: string[] = [];
+  const pending = elements.toReversed();
+  for (let element = pending.pop(); element; element = pending.pop()) {
+    if (element.nodeName === 'mc:Fallback') continue;
+    if (element.nodeName === TEXT_BOX) {
+      texts.push(element.textContent ?? '');
+      continue;
+    }
+    const children = childElements(element);
+    for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
+  }
+  return texts.join('\n');
+}
+
+/** A hash of the elements and attributes of `elements`, text left out but a text box's. */
 function shapeOf(elements: Element[]): string {
   const hash = createHash('sha256');
   const pending = elements.toReversed();
@@ -390,6 +421,7 @@ function shapeOf(elements: Element[]): string {
         attributes.push(`${attribute.name}=${attribute.value}`);
     }
     hash.update(attributes.toSorted().join(' '));
+    if (element.nodeName === TEXT_BOX) hash.update(`"${element.textContent ?? ''}"`);
     pending.push(END);
     const children = childElements(element);
     for (let i = children.length - 1; i >= 0; i--) pending.push(children[i]);
@@ -553,6 +585,8 @@ function blockFromGroup(
     shape: shapeOf(group),
     look: lookOf(group),
   };
+  const boxText = textBoxText(group);
+  if (boxText) block.boxText = boxText;
   if (style) block.style = style;
   const heading = style ? /^heading\s?(\d)$/i.exec(style) : null;
   if (heading) block.level = parseInt(heading[1], 10);
@@ -586,7 +620,7 @@ export function modelFromBody(
   const tracked = trackedChanges(body);
   if (tracked) model.tracked = tracked;
   const notices = [
-    unreadTextNotice(body, tally.chars),
+    ...unreadTextNotices(body, tally.chars),
     unknownContentNotice(body),
     trackedChangesNotice(model),
   ].filter((notice): notice is string => !!notice);
@@ -663,10 +697,13 @@ export function bodyTextChars(body: Element): {
   chars: number;
   containers: Set<string>;
   sample: string;
+  /** the characters in text boxes, and one of their texts */
+  boxed: { chars: number; sample: string };
 } {
   let chars = 0;
   const containers = new Set<string>();
   let sample = '';
+  const boxed = { chars: 0, sample: '' };
   const pending: Array<{ element: Element; container?: string }> = bodyGroups(body)
     .flat()
     .map((element) => ({ element }));
@@ -676,6 +713,11 @@ export function bodyTextChars(body: Element): {
     if (name === 'w:t') {
       const t = element.textContent ?? '';
       chars += t.length;
+      if (container === 'text boxes') {
+        boxed.chars += t.length;
+        boxed.sample ||= t.trim();
+        continue;
+      }
       if (container && t.trim()) {
         containers.add(container);
         sample ||= t.trim();
@@ -688,7 +730,7 @@ export function bodyTextChars(body: Element): {
     for (const child of childElements(element))
       pending.push({ element: child, container: UNREAD_CONTAINERS[name] ?? container });
   }
-  return { chars, containers, sample };
+  return { chars, containers, sample, boxed };
 }
 
 /** Body elements that hold no text of their own, or none a reader sees: markers and ranges. */
@@ -734,15 +776,33 @@ function unknownContentNotice(body: Element): string | undefined {
   return `Some content is not compared or merged: ${listOf(list)}. Changes to it are not shown, and a merge keeps the version it comes from as it is.`;
 }
 
-/** A notice when the body holds visible text the model does not, naming where it is. */
-function unreadTextNotice(body: Element, read: number): string | undefined {
-  const { chars, containers, sample } = bodyTextChars(body);
-  if (chars <= read) return undefined;
-  const where = containers.size ? ` in ${[...containers].join(' and ')}` : '';
-  const quoted = sample
-    ? `, such as “${sample.length > 40 ? `${sample.slice(0, 40)}…` : sample}”`
-    : '';
-  return `Some text${where} is not compared or merged: ${chars - read} characters${quoted}. Changes to it are not shown, and a merge keeps Main’s.`;
+/** “, such as “…”” for a sample text, or nothing. */
+const suchAs = (sample: string): string =>
+  sample ? `, such as “${sample.length > 40 ? `${sample.slice(0, 40)}…` : sample}”` : '';
+
+/**
+ * The notices when the body holds visible text the model does not, naming
+ * where it is: a text box's apart, which is compared with the paragraph that
+ * holds it, and the rest, which is not compared.
+ */
+function unreadTextNotices(body: Element, read: number): string[] {
+  const { chars, containers, sample, boxed } = bodyTextChars(body);
+  const out: string[] = [];
+  if (boxed.chars) {
+    // no count, which an edit changes: one sentence for every version of the document
+    const boxSample = suchAs(boxed.sample).replace(/^, (.*)$/, ' ($1)');
+    out.push(
+      `Text in text boxes is not compared word by word${boxSample}. A change to it is named as the text in text boxes of the paragraph that holds the box, and a merge takes that paragraph from the side that changed it.`,
+    );
+  }
+  const unread = chars - boxed.chars - read;
+  if (unread > 0) {
+    const where = containers.size ? ` in ${[...containers].join(' and ')}` : '';
+    out.push(
+      `Some text${where} is not compared or merged: ${unread} characters${suchAs(sample)}. Changes to it are not shown, and a merge keeps Main’s.`,
+    );
+  }
+  return out;
 }
 
 export async function parseDocx(

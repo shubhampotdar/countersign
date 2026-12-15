@@ -18,11 +18,13 @@
  * ExcelJS rebuild, which is reported to the user.
  */
 import type JSZip from 'jszip';
+import { sameRuns } from './rich-text';
+import { sheetCodeName } from './code-names';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
 import { XmlText, type Splice } from '../common/xml-edit';
-import { parseRange, toA1 } from './a1';
+import { parseRange, quoteSheetName, toA1 } from './a1';
 import { AxisMap, relativeSignature, transformFormula, type SheetTransform } from './formula';
 import {
   folderOf,
@@ -33,6 +35,14 @@ import {
   resolveTarget,
   type XlsxPackage,
 } from './package';
+import {
+  addedSheetXml,
+  addSheetPart,
+  removeSheetParts,
+  sheetsInOrder,
+  titlesInOrder,
+  type SheetSlot,
+} from './patch-sheets';
 import {
   axisMapFromOrigins,
   keepsPositions,
@@ -74,6 +84,7 @@ import {
 } from './types';
 import { sameComputed, sameConstant, TYPED_FORMATS } from './values';
 import { escapeXml } from '../common/xml';
+import { ROW_SETTINGS } from './row-attributes';
 import { unshiftedNotice, unshiftedReferences } from './ref-scan';
 import {
   extensionSplices,
@@ -113,6 +124,8 @@ export interface PatchInput {
   model: WorkbookModel;
   plan: MergePlan;
   limits: Limits;
+  /** the draft as a model (as parsed from `branch`): a sheet it added is brought in only with it */
+  branchModel?: WorkbookModel;
 }
 
 const PIVOT_CACHE_PART = /pivotCacheDefinition\d*\.xml$/;
@@ -129,18 +142,21 @@ function refuse(reason: string, change?: string): PatchRefusal {
 }
 
 /** The first reason the plan cannot be written by patching Main's package, if there is one. */
-function planRefusal(plan: MergePlan, pkg: XlsxPackage): PatchRefusal | null {
-  if (plan.sheets.length !== pkg.order.length)
-    return refuse('sheets were added or removed', 'adding or deleting a sheet');
-  for (let i = 0; i < plan.sheets.length; i++) {
-    const planSheet = plan.sheets[i];
-    // Main's sheet in its place, under its own name or a new one (renamed in place below)
-    const sameSheet = planSheet.kind !== 'branch' && planSheet.mainName === pkg.order[i];
-    if (!sameSheet)
-      return refuse(
-        'sheets were added, removed or reordered',
-        'adding, deleting or moving a sheet',
-      );
+function planRefusal(plan: MergePlan, pkg: XlsxPackage, canAdd: boolean): PatchRefusal | null {
+  // Main's sheets, each at most once, under its own name or a new one (renamed in place below),
+  // in any order (put in order below), some removed (taken out below); the draft's sheets added
+  // (brought in below) when the draft's file and model are given
+  const mainSheets = new Set(pkg.order);
+  const kept = plan.sheets.filter((planSheet) => planSheet.kind !== 'branch');
+  const planned = kept.map((planSheet) => planSheet.mainName);
+  if (
+    planned.some((name) => name === undefined || !mainSheets.has(name)) ||
+    new Set(planned).size !== planned.length
+  )
+    return refuse('sheets were added', 'adding a sheet');
+  if (!canAdd && kept.length < plan.sheets.length)
+    return refuse('sheets were added', 'adding a sheet');
+  for (const planSheet of kept) {
     // columns appended after Main's last move nothing; one inserted or deleted moves every address after it
     if (!keepsPositions(planSheet.cols, 'main'))
       return refuse(
@@ -348,7 +364,7 @@ function sameCellContent(before: CellModel | undefined, after: CellModel | undef
   // the same formula: its value at Excel's digits; two constants: the same number only
   if (before.formula) return sameComputed(before.value, after.value);
   if (typeof before.value !== typeof after.value) return false;
-  return sameConstant(before.value, after.value);
+  return sameConstant(before.value, after.value) && sameRuns(before.runs, after.runs);
 }
 
 /** The style index of each of Main's cells as written, by `r:c` (none for the default). */
@@ -552,6 +568,16 @@ function filledColumnsByRow(sheet: SheetModel): Map<number, number[]> {
  * and the style of any other column, from the nearest Main row above it.
  * Every step is linear in the rows and the cells, never in the positions.
  */
+/** A row tag's own settings: its height, hiding, grouping and borders (row-attributes.ts). */
+const LINE_SETTINGS = ROW_SETTINGS.filter((name) => name !== 's' && name !== 'customFormat');
+
+/** A row tag's attributes less its own settings (`LINE_SETTINGS`). */
+function withoutLineSettings(attrText: string): string {
+  let out = attrText;
+  for (const name of LINE_SETTINGS) out = setAttribute(out, name, null);
+  return out;
+}
+
 function regenerateRows(sheet: SheetPatch): string | PatchRefusal {
   const { planSheet, result } = sheet;
   const moved = movedMainCells(sheet);
@@ -639,11 +665,15 @@ function regenerateRows(sheet: SheetPatch): string | PatchRefusal {
       );
     }
     if (!cellsOut.length && !template) return;
+    // a row the draft's file adds takes the style of Main's row above, not its height, hiding
+    // or grouping: those are the row's own, which the settings merge brings from the draft. A
+    // row inserted with no draft file (an edit) takes them all, as Excel's Insert does
+    const fromDraft = isNewRow && origin.branch !== undefined && sheet.draftStyles.pkg !== null;
+    const attrText = fromDraft
+      ? withoutLineSettings(template?.attrText ?? '')
+      : (template?.attrText ?? '');
     out.push(
-      rowXml(
-        rowAttributes(template?.attrText ?? '', r, columnsKept ? written : undefined),
-        cellsOut.join(''),
-      ),
+      rowXml(rowAttributes(attrText, r, columnsKept ? written : undefined), cellsOut.join('')),
     );
   });
   // Main's rows past the last one the merge placed hold only formatting: they move with the rows above
@@ -884,7 +914,12 @@ function renamedSheets(
   return splices.length ? part.spliced(splices) : workbookXml;
 }
 
-/** The sheet names the document properties list (TitlesOfParts), renamed; the first of each. */
+/**
+ * The sheet names the document properties list (TitlesOfParts), renamed: a
+ * sheet's own title, the first of each (a workbook name may be spelled the
+ * same), and the names scoped to it, listed as `Sheet!Name` (eleventh
+ * review, minor).
+ */
 function renamedTitles(appXml: string, renames: Map<string, string>): string {
   let out = appXml;
   for (const [from, to] of renames) {
@@ -892,6 +927,8 @@ function renamedTitles(appXml: string, renames: Map<string, string>): string {
     const at = out.indexOf(was);
     if (at >= 0)
       out = `${out.slice(0, at)}<vt:lpstr>${escapeXml(to)}</vt:lpstr>${out.slice(at + was.length)}`;
+    const scoped = `<vt:lpstr>${escapeXml(quoteSheetName(from))}!`;
+    out = out.split(scoped).join(`<vt:lpstr>${escapeXml(quoteSheetName(to))}!`);
   }
   return out;
 }
@@ -1085,10 +1122,12 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
   const pkg = await openPackage(input.main, input.limits);
   if (!pkg) return refuse('the package layout was not recognised');
   const { zip } = pkg;
-  const plan = input.plan;
-  const refusal = planRefusal(plan, pkg);
-  if (refusal) return refusal;
   const draftStyles = await DraftStyles.open(zip, input.branch, input.limits);
+  const refusal = planRefusal(input.plan, pkg, !!input.branchModel && !!draftStyles.pkg);
+  if (refusal) return refusal;
+  // Main's sheets, as they are patched; the sheets the draft added are brought in below
+  const plan = { ...input.plan, sheets: input.plan.sheets.filter((ps) => ps.kind !== 'branch') };
+  const addedSheets = input.plan.sheets.filter((planSheet) => planSheet.kind === 'branch');
   if (input.plan.formats?.default === 'branch') draftStyles.importDefault();
 
   const notices: string[] = [];
@@ -1111,23 +1150,67 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       `Main's package has the sheet “${planSheet.mainName}”`,
     );
 
-  for (const planSheet of plan.sheets) {
-    const path = sheetPathOf(planSheet);
+  // the sheets the draft added: its part, with Main's style indexes and its strings in the cells,
+  // patched below like Main's own against the draft's sheet
+  const workbookBefore = await partText(zip, pkg.workbookPath);
+  const addedElements = new Map<string, string>();
+  const addedPaths = new Map<string, string>();
+  for (const planSheet of addedSheets) {
+    const draftName = must(planSheet.branchName, 'a sheet the draft added has its name there');
+    if (moved.has(planSheet.name.toLowerCase()) || renames.has(planSheet.name))
+      return refuse(`the draft added a sheet “${planSheet.name}” under a name Main’s sheets use`);
+    const built = await addedSheetXml(
+      must(draftStyles.pkg, 'the draft’s package'),
+      draftName,
+      (index) => draftStyles.styleIndex(`s="${index}"`),
+      input.limits.depth,
+      new Set(
+        await Promise.all(
+          [...pkg.sheetPaths.values()].map(async (path) =>
+            sheetCodeName(await zip.file(path)?.async('nodebuffer')),
+          ),
+        ).then((codes) => codes.filter((code) => code !== undefined)),
+      ),
+    );
+    if ('refusal' in built)
+      return refuse(built.refusal, 'adding a sheet with drawings, notes or tables');
+    const added = await addSheetPart(
+      zip,
+      pkg.workbookPath,
+      workbookBefore + [...addedElements.values()].join(''),
+      planSheet.name,
+      built.xml,
+      input.limits.depth,
+    );
+    if ('refusal' in added) return refuse(added.refusal);
+    addedElements.set(planSheet.name, added.element);
+    addedPaths.set(planSheet.name, added.path);
+    touched.push(...added.touched);
+  }
+
+  for (const planSheet of [...plan.sheets, ...addedSheets]) {
+    const isAdded = planSheet.kind === 'branch';
+    const path = isAdded
+      ? must(addedPaths.get(planSheet.name), 'an added sheet has its part')
+      : sheetPathOf(planSheet);
     const sheetXml = await partText(zip, path);
     const worksheet = new WorksheetText(sheetXml, input.limits.depth);
     if (!worksheet.child('sheetData'))
       return refuse(`could not read the cells of “${planSheet.name}”`);
     const rows = worksheet.rows();
     if (!rows) return refuse(`unusual cell markup on “${planSheet.name}”`);
-    const mainName = mainNameOf(planSheet);
-    const transform = moved.get(mainName.toLowerCase());
+    const mainName = isAdded ? planSheet.name : mainNameOf(planSheet);
+    const transform = isAdded ? undefined : moved.get(mainName.toLowerCase());
     const sheet: SheetPatch = {
       date1904: !!input.mainModel.date1904,
       planSheet,
       rows,
+      // an added sheet's cells as its part holds them: the draft's
       mainSheet: must(
-        input.mainModel.sheets.find((candidate) => candidate.name === planSheet.mainName),
-        `Main's model has the sheet “${planSheet.mainName}”`,
+        isAdded
+          ? input.branchModel?.sheets.find((candidate) => candidate.name === planSheet.branchName)
+          : input.mainModel.sheets.find((candidate) => candidate.name === planSheet.mainName),
+        `the sheet “${planSheet.name}” is in the model of the file its part comes from`,
       ),
       result: must(
         input.model.sheets.find((candidate) => candidate.name === planSheet.name),
@@ -1148,7 +1231,10 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       const patched = patchCells(sheet);
       if (patched !== null && typeof patched !== 'string') return patched;
       // a sheet whose cells are as they were still holds references to the sheets whose rows moved
-      if (patched === null && !transforms.size) continue;
+      if (patched === null && !transforms.size) {
+        if (isAdded) touched.push(path);
+        continue;
+      }
       inner = patched;
     }
     if (sheet.skippedStyles) {
@@ -1179,7 +1265,10 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       const dimension = worksheet.dimensionSplice(sheet.result, transform !== undefined);
       if (dimension) splices.push(dimension);
     }
-    if (!splices.length) continue;
+    if (!splices.length) {
+      if (isAdded) touched.push(path);
+      continue;
+    }
     zip.file(path, worksheet.part.spliced(splices));
     touched.push(path);
     if (transform) {
@@ -1302,17 +1391,41 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     if (shifted === null) return refuse('a defined name is stored in an unusual form');
     workbookXml = shifted;
   }
-  // a sheet renamed in place: its name in the workbook and in the document properties
+  // Main's sheets the merge removed, with what only they hold; the rest in the merged order (by
+  // Main's names), then a sheet renamed in place: in the workbook and in the document properties
+  const order = plan.sheets.map(mainNameOf);
+  const slots: SheetSlot[] = input.plan.sheets.map((planSheet) =>
+    planSheet.kind === 'branch'
+      ? { element: must(addedElements.get(planSheet.name), 'an added sheet has its element') }
+      : mainNameOf(planSheet),
+  );
+  const titles = input.plan.sheets.map((planSheet) =>
+    planSheet.kind === 'branch' ? planSheet.name : mainNameOf(planSheet),
+  );
+  const removed = pkg.order
+    .filter((name) => !order.includes(name))
+    .map((name) => ({
+      name,
+      path: must(pkg.sheetPaths.get(name), 'a sheet of Main’s has a part'),
+    }));
+  const taken = await removeSheetParts(zip, pkg.workbookPath, removed, input.limits.depth);
+  if ('refusal' in taken) return refuse(taken.refusal, 'deleting a sheet another part refers to');
+  touched.push(...taken.touched);
+  const ordered = sheetsInOrder(workbookXml, slots, input.limits.depth);
+  if (ordered !== null) workbookXml = ordered;
+  const reordered = ordered !== null;
   workbookXml = renamedSheets(workbookXml, renames, input.limits.depth);
-  if (renames.size) {
+  if (renames.size || reordered) {
     const appXml = await zip.file(APP_PART)?.async('string');
-    const renamed = appXml === undefined ? undefined : renamedTitles(appXml, renames);
+    const inOrder =
+      appXml === undefined || !reordered ? appXml : titlesInOrder(appXml, pkg.order, titles);
+    const renamed = inOrder === undefined ? undefined : renamedTitles(inOrder, renames);
     if (renamed !== undefined && renamed !== appXml) {
       zip.file(APP_PART, renamed);
       touched.push(APP_PART);
     }
   }
-  if (touched.length || renames.size) {
+  if (touched.length || renames.size || reordered) {
     workbookXml = requestFullCalculation(workbookXml, input.limits.depth);
     touched.push(...(await dropCalcChain(pkg, input.limits.depth)));
   }

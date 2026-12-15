@@ -106,12 +106,27 @@ export function formatsDiffer(a: FormatPlace, b: FormatPlace): boolean {
   return modelFormat(cellA) !== modelFormat(cellB);
 }
 
+const SIDES = ['base', 'main', 'branch'] as const;
+
 /** The places of a sheet whose cells have a format of their own or content, as `r:c`. */
 function formattedKeys(sheet: SheetModel | undefined): Iterable<string> {
   if (!sheet) return [];
   const formats = formatsOf(sheet);
   if (!formats) return Object.keys(sheet.cells);
   return new Set([...Object.keys(sheet.cells), ...Object.keys(formats.cells)]);
+}
+
+/**
+ * The last row or column a sheet has a cell or a format on: a format on an
+ * empty cell past the last value still has a place in the merged file.
+ */
+export function formattedExtent(sheet: SheetModel, axis: 'row' | 'col'): number {
+  let last = axis === 'row' ? sheet.rowCount : sheet.colCount;
+  for (const key of formattedKeys(sheet)) {
+    const { r, c } = splitCellKey(key);
+    last = Math.max(last, axis === 'row' ? r : c);
+  }
+  return last;
 }
 
 export interface FormatSides<T> {
@@ -220,7 +235,13 @@ export function mergeFormats(
       planSheet.styleFrom[key] = { side, r: at[side].r, c: at[side].c };
       const cell = result?.cells[key];
       if (!cell) continue;
-      const from = getCell(at[side].sheet, at[side].r, at[side].c);
+      // an empty cell with a format of its own on the format's side: the look a side's cell
+      // with that same format has, as the file writes it (a typed cell takes its column's)
+      const from =
+        getCell(at[side].sheet, at[side].r, at[side].c) ??
+        SIDES.map((other) => getCell(at[other].sheet, at[other].r, at[other].c)).find(
+          (found, k) => found && !formatsDiffer(at[SIDES[k]], at[side]),
+        );
       // as merge-cells sets them: the content's number format where the format's side has none
       const numFmt = from?.numFmt ?? cell.numFmt;
       if (numFmt !== undefined) cell.numFmt = numFmt;

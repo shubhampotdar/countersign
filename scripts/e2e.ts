@@ -37,6 +37,7 @@ import { tablet } from './e2e/flows/tablet';
 import { returnedCopies } from './e2e/flows/returned-copies';
 import { reviewRules } from './e2e/flows/review-rules';
 import { signIn } from './e2e/api';
+import { replaceEdit } from './e2e/flows/replace-edit';
 import { structuralMerge } from './e2e/flows/structural-merge';
 import {
   RESULTS_FILE,
@@ -65,6 +66,7 @@ const FLOWS = [
   outputDrivers,
   realFiles,
   itemsAndConflicts,
+  replaceEdit,
   collaboration,
   stalePages,
   lostSave,

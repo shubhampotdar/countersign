@@ -31,7 +31,9 @@ export function AddFileModal({
   const [file, setFile] = useState<File | null>(null);
   /** the file added, kept on screen when reading it could not represent everything */
   const [shown, setAdded] = useState<{ id: number; notices: string[] } | null>(null);
-  const { busy, failure, run, stillWorking, onStillWorking } = useAction({ inDialog: true });
+  const { busy, failed, failure, run, stillWorking, onStillWorking } = useAction({
+    inDialog: true,
+  });
   const added = (record: { id: number; name: string; notices: string[] }): void => {
     toast('ok', `${record.name} added to ${T.main}`);
     refreshBoot();
@@ -98,13 +100,14 @@ export function AddFileModal({
       failure={failure}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
             Cancel
           </BusyButton>
           <BusyButton
             type="button"
             className="btn primary"
             busy={busy}
+            failed={failed}
             disabled={!file}
             data-testid="add-file-submit"
             onClick={() => {

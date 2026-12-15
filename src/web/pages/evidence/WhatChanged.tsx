@@ -9,36 +9,39 @@ import { kindName, structuralKindKey } from '../../../shared/kinds';
 import { itemKindName } from '../../components/item-changes/item-kinds';
 import { colLetters } from '../../components/sheet-grid/addresses';
 import { plural } from '../../format';
+import { TableScroll } from '../../components/TableScroll';
 import type { KeyOutputImpact } from './parts';
 
 /** Defined names, notes, rules, headers and the like, one row each. */
 function ItemTable({ items }: { items: EvidenceItemChange[] }): ReactElement | null {
   if (items.length === 0) return null;
   return (
-    <table className="ev-table" data-testid="evidence-items">
-      <thead>
-        <tr>
-          <th>What</th>
-          <th>Change</th>
-          <th>Before</th>
-          <th>After</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((item) => (
-          <tr key={`${item.kind}|${item.sheet ?? ''}|${item.label}`}>
-            <td>
-              <div className="tiny muted">{itemKindName(item.kind)}</div>
-              {item.sheet ? `${item.sheet}: ` : ''}
-              {item.label}
-            </td>
-            <td>{item.change}</td>
-            <td className="mono">{item.before ?? '(none)'}</td>
-            <td className="mono">{item.after ?? '(none)'}</td>
+    <TableScroll label="Items changed">
+      <table className="ev-table" data-testid="evidence-items">
+        <thead>
+          <tr>
+            <th>What</th>
+            <th>Change</th>
+            <th>Before</th>
+            <th>After</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={`${item.kind}|${item.sheet ?? ''}|${item.label}`}>
+              <td>
+                <div className="tiny muted">{itemKindName(item.kind)}</div>
+                {item.sheet ? `${item.sheet}: ` : ''}
+                {item.label}
+              </td>
+              <td>{item.change}</td>
+              <td className="mono">{item.before ?? '(none)'}</td>
+              <td className="mono">{item.after ?? '(none)'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </TableScroll>
   );
 }
 
@@ -107,66 +110,72 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
         </ul>
       ) : null}
       {cells.length > 0 ? (
-        <table className="ev-table" data-testid="evidence-cells">
-          <thead>
-            <tr>
-              <th>Cell</th>
-              <th>What</th>
-              <th>Before</th>
-              <th>After</th>
-            </tr>
-          </thead>
-          <tbody>
-            {cells.map((cell) => (
-              // a cell is listed once, at its address in the draft
-              <tr key={`${cell.sheet}!${cell.cell}`}>
-                <td>
-                  <div className="mono">
-                    {cell.sheet}!{cell.cell}
-                  </div>
-                  {cell.label ? <div className="tiny muted">{cell.label}</div> : null}
-                </td>
-                <td>{cell.type}</td>
-                <td>
-                  {cell.before.value || '(empty)'}
-                  {cell.before.formula ? (
-                    <div className="mono tiny">{cell.before.formula}</div>
-                  ) : null}
-                </td>
-                <td>
-                  {cell.after.value || '(empty)'}
-                  {cell.after.formula ? (
-                    <div className="mono tiny">{cell.after.formula}</div>
-                  ) : null}
-                </td>
+        <TableScroll label="Cells changed">
+          <table className="ev-table" data-testid="evidence-cells">
+            <thead>
+              <tr>
+                <th>Cell</th>
+                <th>What</th>
+                <th>Before</th>
+                <th>After</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {cells.map((cell) => (
+                // a cell is listed once, at its address in the draft
+                <tr key={`${cell.sheet}!${cell.cell}`}>
+                  <td>
+                    <div className="mono">
+                      {cell.sheet}!{cell.cell}
+                    </div>
+                    {cell.label ? <div className="tiny muted">{cell.label}</div> : null}
+                  </td>
+                  <td>{cell.type}</td>
+                  <td>
+                    {cell.before.value || '(empty)'}
+                    {cell.before.formula ? (
+                      <div className="mono tiny">{cell.before.formula}</div>
+                    ) : null}
+                  </td>
+                  <td>
+                    {cell.after.value || '(empty)'}
+                    {cell.after.formula ? (
+                      <div className="mono tiny">{cell.after.formula}</div>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
       ) : null}
       {paragraphs.length > 0 ? (
-        <table className="ev-table">
-          <thead>
-            <tr>
-              <th>Change</th>
-              <th>Before</th>
-              <th>After</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paragraphs.map((paragraph, index) => (
-              // oxlint-disable-next-line react/no-array-index-key -- paragraph changes carry no id; the list is fixed and never reordered
-              <tr key={index}>
-                <td>
-                  {paragraph.change}
-                  {paragraph.section ? <div className="tiny muted">{paragraph.section}</div> : null}
-                </td>
-                <td className="serif">{paragraph.before ?? '—'}</td>
-                <td className="serif">{paragraph.after ?? '—'}</td>
+        <TableScroll label="Paragraphs changed">
+          <table className="ev-table">
+            <thead>
+              <tr>
+                <th>Change</th>
+                <th>Before</th>
+                <th>After</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {paragraphs.map((paragraph, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- paragraph changes carry no id; the list is fixed and never reordered
+                <tr key={index}>
+                  <td>
+                    {paragraph.change}
+                    {paragraph.section ? (
+                      <div className="tiny muted">{paragraph.section}</div>
+                    ) : null}
+                  </td>
+                  <td className="serif">{paragraph.before ?? '—'}</td>
+                  <td className="serif">{paragraph.after ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
       ) : null}
       <ItemTable items={changed.items} />
       {changed.alsoDifferent?.length ? (
@@ -193,30 +202,32 @@ export function OutputImpact({ impact }: { impact: KeyOutputImpact }): ReactElem
         {impact.comparison}
         {impact.note ? `. ${impact.note}` : ''}
       </p>
-      <table className="ev-table">
-        <thead>
-          <tr>
-            <th>Output</th>
-            <th>Cell</th>
-            <th className="num">Before</th>
-            <th className="num">After</th>
-            <th className="num">Change</th>
-          </tr>
-        </thead>
-        <tbody>
-          {impact.outputs.map((output) => (
-            <tr key={output.output}>
-              <td>{output.output}</td>
-              <td className="mono">{output.cell}</td>
-              <td className="num">{output.before}</td>
-              <td className="num">{output.after}</td>
-              <td className="num">
-                <b>{output.change}</b>
-              </td>
+      <TableScroll label="Key outputs">
+        <table className="ev-table">
+          <thead>
+            <tr>
+              <th>Output</th>
+              <th>Cell</th>
+              <th className="num">Before</th>
+              <th className="num">After</th>
+              <th className="num">Change</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {impact.outputs.map((output) => (
+              <tr key={output.output}>
+                <td>{output.output}</td>
+                <td className="mono">{output.cell}</td>
+                <td className="num">{output.before}</td>
+                <td className="num">{output.after}</td>
+                <td className="num">
+                  <b>{output.change}</b>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
     </>
   );
 }

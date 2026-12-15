@@ -171,7 +171,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
         </MemoryRouter>,
       );
       fireEvent.change(await screen.findByTestId('upload-input'), {
-        target: { files: [new File(['x'], 'Model.xlsx')] },
+        target: { files: [new File(['x'], 'Lease.docx')] },
       });
       fireEvent.click(screen.getByTestId('upload-submit'));
       const said = await screen.findByTestId('draft-not-active');

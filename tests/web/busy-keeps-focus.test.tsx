@@ -56,7 +56,7 @@ describe('a pressed button that is working', () => {
   it('keeps the focus, says it is busy and what it is doing, and ignores another press', () => {
     const pressed = vi.fn();
     const { rerender } = render(
-      <BusyButton busy={false} busyLabel="Saving…" onClick={pressed}>
+      <BusyButton busy={false} busyLabel="Saving…" failed={false} onClick={pressed}>
         Save
       </BusyButton>,
     );
@@ -65,7 +65,7 @@ describe('a pressed button that is working', () => {
     fireEvent.click(button);
     expect(pressed).toHaveBeenCalledTimes(1);
     rerender(
-      <BusyButton busy busyLabel="Saving…" onClick={pressed}>
+      <BusyButton busy busyLabel="Saving…" failed={false} onClick={pressed}>
         Save
       </BusyButton>,
     );
@@ -78,7 +78,7 @@ describe('a pressed button that is working', () => {
     fireEvent.click(button);
     expect(pressed).toHaveBeenCalledTimes(1);
     rerender(
-      <BusyButton busy={false} busyLabel="Saving…" onClick={pressed}>
+      <BusyButton busy={false} busyLabel="Saving…" failed={false} onClick={pressed}>
         Save
       </BusyButton>,
     );

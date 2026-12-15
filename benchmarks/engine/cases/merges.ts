@@ -83,10 +83,19 @@ function sheetOf(shape: Shape, records: Entry[]): string {
   return worksheet(`<sheetData>${rows.join('')}</sheetData>`);
 }
 
-/** The workbook of these sheets, named by `sheetName`. */
-function workbookOf(sheets: string[]): Buffer {
+/**
+ * The last sheet's own relationship (a link): a part the patch writer does
+ * not bring with a sheet the draft added, so the rebuild writes the workbook.
+ */
+const linkRels = (sheets: number) => ({
+  name: `xl/worksheets/_rels/sheet${sheets}.xml.rels`,
+  content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/></Relationships>`,
+});
+
+/** The workbook of these sheets, named by `sheetName`; `linked`: its last sheet with a link relationship. */
+function workbookOf(sheets: string[], linked = false): Buffer {
   return zip(
-    workbookParts(sheets).map((part) =>
+    [...workbookParts(sheets), ...(linked ? [linkRels(sheets.length)] : [])].map((part) =>
       part.name === 'xl/workbook.xml'
         ? {
             name: part.name,
@@ -110,7 +119,7 @@ function filesOf(shape: Shape): MergeInput {
   return {
     base: workbookOf([sheet('base')]),
     main: workbookOf([sheet('main')]),
-    branch: workbookOf([sheet('draft'), ...extra]),
+    branch: workbookOf([sheet('draft'), ...extra], shape.rebuild),
   };
 }
 

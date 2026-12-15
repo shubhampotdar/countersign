@@ -8,7 +8,7 @@ import { nameOf, usePeople } from '../people';
 import { heldModifier } from '../keyboard';
 
 /** Shown for someone no record on screen names (a removed account, say). */
-const UNKNOWN_AVATAR_COLOR = '#9aa3b2';
+const UNKNOWN_AVATAR_COLOR = 'var(--neutral)';
 
 export function Avatar({ user, size }: { user?: User | null; size?: 'sm' | 'lg' }): ReactElement {
   const className = `avatar ${size ?? ''}`;

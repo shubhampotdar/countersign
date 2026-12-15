@@ -16,6 +16,7 @@ import { oneServer } from './013-one-server';
 import { answersNameTheirWorkspace } from './014-answers-name-their-workspace';
 import { theLockCountsBeats } from './015-the-lock-counts-beats';
 import { whatAMergeDidNotCarry } from './016-what-a-merge-did-not-carry';
+import { aDarkerTeal } from './017-a-darker-teal';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -34,4 +35,5 @@ export const MIGRATIONS: readonly Migration[] = [
   answersNameTheirWorkspace,
   theLockCountsBeats,
   whatAMergeDidNotCarry,
+  aDarkerTeal,
 ];

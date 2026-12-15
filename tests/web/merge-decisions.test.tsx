@@ -31,8 +31,8 @@ const ROWS: MergeConflict = {
   main: { exists: true, text: 'Row 4: Unit 101A' },
   branch: { exists: true, text: 'Row 4: Unit 102' },
   options: [
-    { key: 'main', label: 'Keep Main’s rows' },
-    { key: 'branch', label: 'Use the draft’s rows' },
+    { key: 'main', label: 'Keep Main’s rows', lines: ['Row 4: Unit 101A'] },
+    { key: 'branch', label: 'Use the draft’s rows', lines: ['Row 4: Unit 102'] },
   ],
   allowCustom: false,
 };

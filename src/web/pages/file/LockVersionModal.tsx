@@ -19,7 +19,7 @@ export function LockVersionModal({
   onDone: () => void;
 }): ReactElement {
   const toast = useToast();
-  const { busy, failure, run } = useAction({ inDialog: true });
+  const { busy, failed, failure, run } = useAction({ inDialog: true });
   const [name, setName] = useState('');
   const save = (): Promise<boolean> =>
     run(async () => {
@@ -36,13 +36,14 @@ export function LockVersionModal({
       onSubmit={() => void save()}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
             Cancel
           </BusyButton>
           <BusyButton
             type="submit"
             className="btn primary"
             busy={busy}
+            failed={failed}
             disabled={!name.trim()}
             data-testid="lock-save"
           >

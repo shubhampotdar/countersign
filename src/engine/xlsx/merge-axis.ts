@@ -15,6 +15,7 @@ import {
   lineCutsSpanConflict,
   lineDeleteEditConflict,
   lineReplaceConflict,
+  lineReplaceEditConflict,
   type Axis,
   type Span,
 } from './conflicts';
@@ -331,6 +332,54 @@ function replacedRegion(
   return mainOwn && branchOwn ? { end, mainLines, branchLines } : null;
 }
 
+/** Rows [from, to) one side replaced and the other edited. */
+interface ReplaceEdit {
+  from: number;
+  to: number;
+  replacedBy: Side;
+}
+
+/**
+ * Where one side replaced rows the other edited: from each row, the run of
+ * rows one side deleted and the other kept, when the deleting side put rows
+ * of its own in their place (at a gap from just before the run to just after
+ * it) and the other side edited one of them. A run that starts just after a
+ * row both deleted, or that cuts an array formula or a data table, is left
+ * to the rules for each row. Rows only (a column replaced and edited is
+ * decided row by row as before).
+ */
+function replaceEdits(
+  input: AxisMergeInput,
+  main: SideLayout,
+  branch: SideLayout,
+  baseLength: number,
+  cuts: Cuts,
+): Map<number, ReplaceEdit> {
+  const out = new Map<number, ReplaceEdit>();
+  if (input.axis !== 'row') return out;
+  const sides: Array<[Side, SideLayout, SideLayout, Set<number>]> = [
+    ['main', main, branch, input.editedByBranch],
+    ['branch', branch, main, input.editedByMain],
+  ];
+  for (const [replacedBy, deleter, keeper, editedByKeeper] of sides) {
+    for (let from = 1; from <= baseLength; from++) {
+      const deletedHere = (line: number) =>
+        line <= baseLength && !deleter.positionOf[line] && !!keeper.positionOf[line];
+      if (!deletedHere(from) || cuts.has(from)) continue;
+      // a run just after a row both deleted is reached from inside that row's turn
+      if (from > 1 && !main.positionOf[from - 1] && !branch.positionOf[from - 1]) continue;
+      let to = from;
+      while (deletedHere(to) && !cuts.has(to)) to++;
+      const span = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+      const brought = span.some((gap) => deleter.insertedBefore.has(gap));
+      const edited = span.some((line) => line < to && editedByKeeper.has(line));
+      if (brought && edited && !out.has(from)) out.set(from, { from, to, replacedBy });
+      from = to;
+    }
+  }
+  return out;
+}
+
 /** The lines of the merged sheet along one axis, with where each came from. */
 export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeResult {
   const baseLength = input.axis === 'row' ? input.base.rowCount : input.base.colCount;
@@ -349,10 +398,64 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
       ? here.filter((origin) => origin.main !== undefined)
       : inBranchOrder(here, branchLines);
   };
+  const replacedAndEdited = replaceEdits(input, main, branch, baseLength, cuts);
+  const layoutOf = (side: Side) => (side === 'main' ? main : branch);
+  const onlyOf = (side: Side, at: number): Origin[] =>
+    (layoutOf(side).insertedBefore.get(at) ?? []).map((line) => ({ [side]: line }));
   for (let start = 1; start <= baseLength + 1; start++) {
     const region = replacedRegion(input, main, branch, start, baseLength);
+    const replaceEdit = region ? undefined : replacedAndEdited.get(start);
     let gap = start;
-    if (region) {
+    if (replaceEdit) {
+      // one side replaced these rows, the other edited them: the decision's rows, in its order
+      const { from, to, replacedBy } = replaceEdit;
+      const editedBy: Side = replacedBy === 'main' ? 'branch' : 'main';
+      const span = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+      const conflict = lineReplaceEditConflict({
+        ...input,
+        from,
+        to,
+        replacedBy,
+        newLines: span.flatMap((at) => layoutOf(replacedBy).insertedBefore.get(at) ?? []),
+        editedLines: span.slice(0, -1).map((line) => layoutOf(editedBy).positionOf[line]),
+      });
+      const choice = log.decide(conflict, replacedBy);
+      if (choice === replacedBy) {
+        // the replacing side's: as if nobody had edited the rows
+        for (gap = from; gap < to; gap++) {
+          const here = insertedLines(
+            input,
+            main.insertedBefore.get(gap) ?? [],
+            branch.insertedBefore.get(gap) ?? [],
+          );
+          origins.push(...here);
+          inserted += here.length;
+          deleted++;
+        }
+        const here = insertedLines(
+          input,
+          main.insertedBefore.get(to) ?? [],
+          branch.insertedBefore.get(to) ?? [],
+        );
+        origins.push(...here);
+        inserted += here.length;
+      } else {
+        // the edited rows, with what the editing side inserted around them
+        const editedRows: Origin[] = [];
+        for (gap = from; gap < to; gap++) {
+          editedRows.push(...onlyOf(editedBy, gap));
+          editedRows.push({ base: gap, [editedBy]: layoutOf(editedBy).positionOf[gap] });
+        }
+        editedRows.push(...onlyOf(editedBy, to));
+        // and for both, the replacing side's rows: Main's version first
+        const newRows = choice === 'both' ? span.flatMap((at) => onlyOf(replacedBy, at)) : [];
+        const here =
+          replacedBy === 'main' ? [...newRows, ...editedRows] : [...editedRows, ...newRows];
+        origins.push(...here);
+        inserted += here.filter((origin) => origin.base === undefined).length;
+      }
+      gap = to;
+    } else if (region) {
       // both replaced the same lines, differently: one side's version of them, never both
       const conflict = lineReplaceConflict({ ...input, from: start, to: region.end, ...region });
       const winner: Side = log.decide(conflict, 'main') === 'branch' ? 'branch' : 'main';

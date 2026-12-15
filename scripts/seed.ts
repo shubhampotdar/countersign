@@ -92,7 +92,7 @@ const at = (iso: string): void => clock.at(iso);
 // password: a visitor becomes one from the menu. With --real each is an account.
 const PEOPLE: Array<[string, string, string, string, string, string]> = [
   ['priya', 'Priya Raman', 'Analyst', 'Acquisitions', 'PR', '#2563eb'],
-  ['marcus', 'Marcus Chen', 'Associate', 'Acquisitions', 'MC', '#0d9488'],
+  ['marcus', 'Marcus Chen', 'Associate', 'Acquisitions', 'MC', '#0f766e'],
   ['elena', 'Elena Vasquez', 'Vice President', 'Acquisitions', 'EV', '#9333ea'],
   ['david', 'David Okafor', 'General Counsel', 'Legal', 'DO', '#c2410c'],
   ['sarah', 'Sarah Whitfield', 'Managing Partner', 'Investment Committee', 'SW', '#b45309'],

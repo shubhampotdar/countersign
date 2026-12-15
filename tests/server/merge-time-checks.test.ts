@@ -12,7 +12,13 @@ import { buildEvidence } from '../../src/server/evidence';
 import type { EngineWork } from '../../src/server/work/engine-work';
 import { Workflow } from '../../src/server/workflow';
 import { makeXlsx } from '../helpers';
-import { addPeople, openTestServices, type TestServices } from './harness';
+import {
+  addPeople,
+  ApiClient,
+  openTestServices,
+  startTestServer,
+  type TestServices,
+} from './harness';
 
 let s: TestServices;
 afterEach(() => s.close());
@@ -154,4 +160,46 @@ it('keeps an empty list when the merge left nothing behind', async () => {
   await wf.merge(cr.id, {}, 'vp');
   expect(mergeRecordOf(wf, cr.id)?.notCarried).toEqual([]);
   expect((await buildEvidence(wf, cr.id, 'vp')).merge).toMatchObject({ notCarried: [] });
+});
+
+it('shows on the request page what the merge would not carry, once the merged file is checked', async () => {
+  const NOT_CARRIED = ['Fill of S!B1 (Main)'];
+  const uncarried: Patch = (name, v) =>
+    name === 'selfCheck' ? { ...v, notCarried: NOT_CARRIED } : v;
+  const { wf, cr } = await secondOfTwo(uncarried, false);
+  const server = await startTestServer({ ...s, wf });
+  try {
+    s.db.users.insertAccount({
+      id: 'reader',
+      name: 'Reader',
+      title: '',
+      team: '',
+      initials: 'R',
+      color: '#000',
+      email: 'reader@example.com',
+      role: 'member',
+      passwordHash: await s.identity.passwords.hash('a long password'),
+    });
+    s.db.members.put(wf.cr(cr.id).workspaceId, 'reader', 'owner');
+    const reader = new ApiClient(server);
+    await reader.call('POST', '/auth/sign-in', {
+      json: { email: 'reader@example.com', password: 'a long password' },
+    });
+    const page = async () => {
+      const reply = await reader.call('GET', `/change-requests/${cr.id}`);
+      expect(reply.status, JSON.stringify(reply.json)).toBe(200);
+      return reply.json as { notCarried?: string[]; checkingMergedFile: boolean };
+    };
+    // the page checks the merged file (its blockers) and says what that check found, as the
+    // merge page does
+    const open = await page();
+    expect(open.checkingMergedFile).toBe(false);
+    expect(open.notCarried).toEqual(NOT_CARRIED);
+    // merged, the merge record says it; the page has no preview of its own
+    await wf.merge(cr.id, {}, 'vp');
+    const merged = await page();
+    expect('notCarried' in merged).toBe(false);
+  } finally {
+    await server.close();
+  }
 });

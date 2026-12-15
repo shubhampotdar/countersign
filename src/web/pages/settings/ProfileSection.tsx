@@ -64,7 +64,7 @@ export function ProfileSection({ me }: { me: Me }): ReactElement {
       />
       <FormFailure failure={form.failure} />
       <div>
-        <BusyButton type="submit" className="btn primary" busy={form.busy}>
+        <BusyButton type="submit" className="btn primary" busy={form.busy} failed={form.failed}>
           {form.busy ? 'Saving…' : 'Save profile'}
         </BusyButton>
       </div>

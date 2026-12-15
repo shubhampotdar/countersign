@@ -31,6 +31,7 @@ import { unmergedOf } from './unmodelled';
 import { faultsOf, wayThroughOf } from '../common/written-faults';
 import { addDataTables } from './data-tables';
 import { tablesOf } from './tables';
+import { runsOf } from './rich-text';
 
 export { readWorkbook };
 
@@ -163,6 +164,8 @@ function sheetFromWorksheet(ws: ExcelJS.Worksheet, text: TextCount): SheetModel 
         // styled but empty cells stay out of the model
         if (value === null || value === '') return;
         model = { r, c, value, numFmt };
+        const runs = runsOf(cell.value);
+        if (runs) model.runs = runs;
       }
       model.text = formatValue(model.value, numFmt);
       text.add(model.formula);

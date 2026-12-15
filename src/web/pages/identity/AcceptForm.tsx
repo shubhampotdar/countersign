@@ -78,7 +78,13 @@ function NewAccountForm({ token, email }: { token: string; email: string }): Rea
         autoComplete="new-password"
         testId="accept-password"
       />
-      <BusyButton type="submit" className="btn primary lg" busy={form.busy} data-testid="accept">
+      <BusyButton
+        type="submit"
+        className="btn primary lg"
+        busy={form.busy}
+        failed={form.failed}
+        data-testid="accept"
+      >
         Create account and join
       </BusyButton>
     </form>
@@ -116,7 +122,13 @@ function ExistingAccountForm({ email }: { email: string }): ReactElement {
         first
         testId="accept-password"
       />
-      <BusyButton type="submit" className="btn primary lg" busy={form.busy} data-testid="accept">
+      <BusyButton
+        type="submit"
+        className="btn primary lg"
+        busy={form.busy}
+        failed={form.failed}
+        data-testid="accept"
+      >
         Sign in and join
       </BusyButton>
     </form>

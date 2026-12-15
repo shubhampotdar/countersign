@@ -56,6 +56,14 @@ export interface ConflictVersion {
 export interface ConflictOption {
   key: string;
   label: string;
+  /**
+   * The lines this option writes, in the order it writes them, each as the
+   * conflict shows a line (a row's first values, a paragraph's text). Set on
+   * every option of a replace conflict ('row-replace', 'col-replace',
+   * 'paragraph-replace', 'row-replace-edit'), so each option can be shown as
+   * exactly what it writes, whatever its key.
+   */
+  lines?: string[];
 }
 
 /** Something both sides of a merge changed differently, which a person has to decide. */
@@ -74,6 +82,8 @@ export interface MergeConflict {
     | 'row-replace'
     | 'col-replace'
     | 'paragraph-replace'
+    /** one side replaced rows (deleted them and put its own in their place) the other side edited: the draft's, Main's, or both (Main's first) */
+    | 'row-replace-edit'
     /** a defined name, note, rule, sheet's visibility or the sheet order; a header, footer or note (`location` is the item's key) */
     | 'item';
   sheet: string;

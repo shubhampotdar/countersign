@@ -54,7 +54,7 @@ export function ReviewModal({
   onDone: () => void;
 }): ReactElement {
   const toast = useToast();
-  const { busy, failure, run } = useAction({ inDialog: true });
+  const { busy, failed, failure, run } = useAction({ inDialog: true });
   const [state, setState] = useState(initial);
   // the review is of the version on screen when the dialog opened, even if the page loads again
   const reviewed = useExpectedVersion(versionId, true);
@@ -89,7 +89,7 @@ export function ReviewModal({
       onSubmit={() => void submit()}
       footer={
         <>
-          <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
+          <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
             Cancel
           </BusyButton>
           {outdated ? (
@@ -107,6 +107,7 @@ export function ReviewModal({
               type="submit"
               className={`btn ${approving ? 'ok' : 'primary'}`}
               busy={busy}
+              failed={failed}
               disabled={pause.paused || (!approving && !body.trim())}
               aria-describedby={pause.describedBy}
               data-testid="submit-review"

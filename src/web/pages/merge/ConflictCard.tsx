@@ -8,12 +8,7 @@ import { ItemConflictRow } from '../../components/item-changes/ItemRow';
 import { conflictTitle } from './conflict-kinds';
 import { ReplaceSides } from './ReplaceSides';
 import { DANGLING_REFERENCE_PREFIX, SideOption, type Side } from './SideOption';
-
-const REPLACE_KINDS: ReadonlySet<MergeConflict['kind']> = new Set([
-  'row-replace',
-  'col-replace',
-  'paragraph-replace',
-]);
+import { REPLACE_KINDS, takesTypedValue } from './typed-value';
 
 /** A side's text, or null where that side has no such item. */
 function textOf(version: MergeConflict['base']): string | null {
@@ -190,7 +185,7 @@ export function ConflictCard({
             {threeWay ? null : optionButtons}
           </>
         )}
-        {conflict.allowCustom && !isReplace ? (
+        {takesTypedValue(conflict) ? (
           <CustomValue
             conflict={conflict}
             isPara={isPara}

@@ -54,8 +54,10 @@ export function relsPathFor(part: string): string {
   return `${part.slice(0, slash)}/_rels/${part.slice(slash + 1)}.rels`;
 }
 
-/** The relationships in a relationships part, read through the scanner; none when its root is not `Relationships`. */
+/** The relationships in a relationships part, read through the scanner; none when the part is missing or empty (''), or its root is not `Relationships`. */
 export function parseRelationships(xml: string, maxDepth = DEFAULT_LIMITS.depth): Relationship[] {
+  // a part with no relationships may be absent, or empty: neither is damage
+  if (!xml.trim()) return [];
   const part = new XmlText(xml, ['Relationships', 'Relationship'], maxDepth);
   const root = part.root();
   if (root?.name !== 'Relationships') return [];

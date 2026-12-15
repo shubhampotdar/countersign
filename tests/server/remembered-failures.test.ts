@@ -60,6 +60,8 @@ const BY_CODE: Record<ErrorCode, Rule> = {
   key_reused: NOT_KEPT,
   signed_in_as_another: NOT_KEPT,
   acting_as_required: NOT_KEPT,
+  // decided on the request thread from the upload, never by the pool
+  file_kind_mismatch: NOT_KEPT,
   // a busy machine: asking again may work
   timed_out: RETRIED,
 };

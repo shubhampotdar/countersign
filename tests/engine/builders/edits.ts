@@ -1,4 +1,29 @@
 /**
+ * The cells after a value is typed at (r, c), as Excel has them when that
+ * cell is in the way of a dynamic array's results (its spill range, not its
+ * own cell): the formula's cell shows #SPILL! and its other results are gone.
+ */
+function blockSpill(
+  cells: Record<string, CellModel>,
+  r: number,
+  c: number,
+): Record<string, CellModel> {
+  const anchor = Object.values(cells).find((cell) => {
+    if (!cell.formula || !cell.spill || (cell.r === r && cell.c === c)) return false;
+    const range = parseRange(cell.spill);
+    return r >= range.r1 && r <= range.r2 && c >= range.c1 && c <= range.c2;
+  });
+  if (!anchor?.spill) return cells;
+  const range = parseRange(anchor.spill);
+  const out = { ...cells };
+  for (let row = range.r1; row <= range.r2; row++)
+    for (let col = range.c1; col <= range.c2; col++)
+      if (row !== anchor.r || col !== anchor.c) delete out[cellKey(row, col)];
+  out[cellKey(anchor.r, anchor.c)] = { ...anchor, value: { error: '#SPILL!' }, text: '#SPILL!' };
+  return out;
+}
+
+/**
  * Edits a person makes in Excel, made at the model level: a value typed, a
  * row or column inserted or deleted, a sheet added or deleted, a defined name
  * pointed elsewhere. For tests that generate them (recalc-oracle,
@@ -147,7 +172,7 @@ export function applyEdit(model: WorkbookModel, edit: Edit): WorkbookModel {
       // typing over a cell keeps its format, as in Excel
       const was = sheet.cells[cellKey(edit.r, edit.c)];
       const cells = {
-        ...sheet.cells,
+        ...blockSpill(sheet.cells, edit.r, edit.c),
         [cellKey(edit.r, edit.c)]: {
           r: edit.r,
           c: edit.c,

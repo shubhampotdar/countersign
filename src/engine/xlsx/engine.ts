@@ -41,6 +41,8 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
             sources,
             limitsOf(options),
             main,
+            undefined,
+            branch,
           );
           // the file holds the values the merge holds: say when they were not recalculated
           return result.notices

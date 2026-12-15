@@ -6,7 +6,8 @@
  */
 import { useState, type ReactElement } from 'react';
 import { Download, Upload, Wand2 } from 'lucide-react';
-import { acceptFor, FILE_KINDS, type FileKind } from '../../../engine/browser';
+import { FILE_KINDS, type FileKind } from '../../../engine/browser';
+import { acceptForVersion, otherKindWords } from '../../file-names';
 import { T } from '../../../shared/glossary';
 import { sampleEdit } from '../../../shared/api/demo';
 import { uploadDraftVersion } from '../../../shared/api/drafts';
@@ -78,11 +79,13 @@ export function UploadCard({
   );
   const instance = useInstance();
   const { userId } = useSession();
-  const { busy, run, stillWorking, onStillWorking } = useAction();
+  const { busy, failed, run, stillWorking, onStillWorking } = useAction();
   const expected = useExpectedVersion(headVersionId);
   const arrived = useNewerVersion(draftId);
   /** why the last upload was refused, when not for a newer version (named below) */
   const [refusedWith, setRefusedWith] = useState<string | null>(null);
+  // a file of the other kind (dropped, or picked with the filter off) is named, and not sent
+  const otherKind = file ? otherKindWords(fileName, kind, file.name) : null;
   const choose = (chosen: File | null): void => {
     setFile(chosen);
     arrived.clear();
@@ -133,9 +136,10 @@ export function UploadCard({
   // a version that is no longer the newest, so it goes; the page loads again to show why
   const refused = (error: ApiError): boolean => {
     if (attempt.failed(error)) return true;
-    // too large: said in the card, and the same file is not offered to send again
-    // ran out of time and not made: said the same way, the file kept to send again
-    if (errorCode(error) === 'too_large' || errorCode(error) === 'timed_out') {
+    // too large, or the other kind of workbook inside: said in the card, and the same file is not
+    // offered to send again; ran out of time and not made: said the same way, the file kept
+    const code = errorCode(error);
+    if (code === 'too_large' || code === 'timed_out' || code === 'file_kind_mismatch') {
       setRefusedWith(error.message);
       return true;
     }
@@ -219,7 +223,7 @@ export function UploadCard({
           then upload it here.
         </div>
         <FileDrop
-          accept={acceptFor(kind)}
+          accept={acceptForVersion(fileName, kind)}
           inputTestId="upload-input"
           onFiles={(files) => choose(files[0] ?? null)}
         >
@@ -232,6 +236,11 @@ export function UploadCard({
             )}
           </div>
         </FileDrop>
+        {otherKind ? (
+          <div className="small warn-text" role="alert" data-testid="upload-other-kind">
+            {otherKind}
+          </div>
+        ) : null}
         <label className="field">
           What did you change?
           <input
@@ -260,7 +269,8 @@ export function UploadCard({
             className="btn primary"
             // a file refused for its size stays chosen, to see which, but is not sent again
             busy={busy}
-            disabled={!file || refusedWith !== null}
+            failed={failed}
+            disabled={!file || refusedWith !== null || otherKind !== null}
             onClick={() => {
               if (file) void submit(file);
             }}

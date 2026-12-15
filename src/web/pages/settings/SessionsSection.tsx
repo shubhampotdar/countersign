@@ -51,6 +51,7 @@ export function SessionsSection(): ReactElement {
           type="button"
           className="btn sm"
           busy={ending.busy}
+          failed={ending.failed}
           onClick={() => void endOthers()}
         >
           Sign out everywhere else
@@ -84,6 +85,7 @@ export function SessionsSection(): ReactElement {
                 type="button"
                 className="btn sm ghost"
                 busy={ending.busy}
+                failed={ending.failed}
                 aria-label={`Sign out of ${session.device || 'this unknown browser'}, last used from ${session.address}`}
                 onClick={() => void end(session)}
               >

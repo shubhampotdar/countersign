@@ -27,7 +27,7 @@ const SHEET = worksheet(
   '<sheetData><row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*3</f><v>6</v></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData>',
 );
 
-function macroWorkbook(sheets = [SHEET, SHEET]): Buffer {
+function macroWorkbook(sheets = [SHEET, SHEET], extra: RawEntry[] = []): Buffer {
   const parts: RawEntry[] = workbookParts(sheets).map((entry) => {
     const text = String(entry.content);
     if (entry.name === '[Content_Types].xml')
@@ -53,7 +53,7 @@ function macroWorkbook(sheets = [SHEET, SHEET]): Buffer {
       };
     return entry;
   });
-  return buildZip([...parts, { name: 'xl/vbaProject.bin', content: PROJECT }]);
+  return buildZip([...parts, { name: 'xl/vbaProject.bin', content: PROJECT }, ...extra]);
 }
 
 function part(bytes: Buffer, name: string): Buffer | undefined {
@@ -134,9 +134,30 @@ describe('a macro-enabled workbook keeps its macros through every writer', () =>
     expectMacrosKept(out.buffer);
   });
 
-  it('a merge written by the rebuild writer', async () => {
-    // the draft adds a sheet, which the patch writer does not do
+  it('a merge where the draft adds a sheet, which the patch writer brings in', async () => {
     const draft = macroWorkbook([SHEET, SHEET, SHEET]);
+    const [base, main, branch] = await Promise.all(
+      [file, file, draft].map((bytes) => xlsxEngine.parse(bytes)),
+    );
+    const merged = xlsxEngine.merge(base, main, branch, {});
+    const out = await merged.write({ base: file, main: file, branch: draft });
+    expect(out.writer).toBe('patch');
+    expect(merged.selfCheck(await xlsxEngine.parse(out.buffer)).ok).toBe(true);
+    expectMacrosKept(out.buffer);
+  });
+
+  it('a merge written by the rebuild writer', async () => {
+    // the draft adds a sheet with a link of its own, which the patch writer does not bring in
+    const draft = macroWorkbook(
+      [SHEET, SHEET, SHEET],
+      [
+        {
+          name: 'xl/worksheets/_rels/sheet3.xml.rels',
+          content:
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/></Relationships>',
+        },
+      ],
+    );
     const [base, main, branch] = await Promise.all(
       [file, file, draft].map((bytes) => xlsxEngine.parse(bytes)),
     );

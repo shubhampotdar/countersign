@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import { Gauge, Trash2 } from 'lucide-react';
 import type { KeyOutputValue } from '../../../shared/api/files';
 import type { Refusal } from '../../../shared/api/records';
+import { TableScroll } from '../../components/TableScroll';
 import { T } from '../../../shared/glossary';
 
 export function OutputsTab({
@@ -41,51 +42,53 @@ export function OutputsTab({
           <div>{refusal.message}</div>
         </output>
       ) : (
-        <table className="impact-table" style={{ marginTop: 12 }}>
-          <thead>
-            <tr>
-              <th>Label</th>
-              <th>Cell</th>
-              <th className="num">Value now</th>
-              <th aria-hidden />
-            </tr>
-          </thead>
-          <tbody>
-            {outputs.length === 0 ? (
+        <TableScroll label="Key outputs">
+          <table className="impact-table" style={{ marginTop: 12 }}>
+            <thead>
               <tr>
-                <td colSpan={4} className="muted">
-                  No key outputs yet.
-                </td>
+                <th>Label</th>
+                <th>Cell</th>
+                <th className="num">Value now</th>
+                <th aria-hidden />
               </tr>
-            ) : null}
-            {outputs.map((output) => (
-              <tr key={output.id} data-testid="output-row">
-                <td className="bold">{output.label}</td>
-                <td className="mono">
-                  {output.reading ? (
-                    `${output.reading.sheet}!${output.reading.addr}`
-                  ) : (
-                    <span className="warn-text">cell no longer found</span>
-                  )}
-                </td>
-                <td className="num bold">{output.reading?.text ?? '—'}</td>
-                <td className="num">
-                  {onRemove ? (
-                    <button
-                      type="button"
-                      className="btn sm ghost"
-                      title="Remove"
-                      aria-label={`Remove ${output.label}`}
-                      onClick={() => void onRemove(output.id)}
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {outputs.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="muted">
+                    No key outputs yet.
+                  </td>
+                </tr>
+              ) : null}
+              {outputs.map((output) => (
+                <tr key={output.id} data-testid="output-row">
+                  <td className="bold">{output.label}</td>
+                  <td className="mono">
+                    {output.reading ? (
+                      `${output.reading.sheet}!${output.reading.addr}`
+                    ) : (
+                      <span className="warn-text">cell no longer found</span>
+                    )}
+                  </td>
+                  <td className="num bold">{output.reading?.text ?? '—'}</td>
+                  <td className="num">
+                    {onRemove ? (
+                      <button
+                        type="button"
+                        className="btn sm ghost"
+                        title="Remove"
+                        aria-label={`Remove ${output.label}`}
+                        onClick={() => void onRemove(output.id)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableScroll>
       )}
     </div>
   );

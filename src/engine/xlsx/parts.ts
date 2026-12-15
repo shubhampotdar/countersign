@@ -13,7 +13,7 @@ import { XmlText } from '../common/xml-edit';
 import { reach } from './carry';
 import { sheetTail, workbookParts } from './items-read';
 import { contentTypeOf } from './macros';
-import { parseRelationships } from './package';
+import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 
 /** A kind of part, as a person would name it (singular, plural), and the part names that are one. */
 const KINDS: Array<[singular: string, plural: string, test: RegExp]> = [
@@ -130,6 +130,90 @@ const SHEET_NAMES = [
 /** Keys of in-sheet counts: the kind's plural, then the sheet. */
 const SHEET_KEY = '\u0000';
 
+/** Keys of a drawing's shapes: this, the sheet, then the shape (`shapeKey`). */
+const SHAPE_KEY = '\u0003';
+const FIELD = '\u0004';
+const DRAWING_RELATIONSHIP = /\/drawing$/;
+const ANCHORS = ['twoCellAnchor', 'oneCellAnchor', 'absoluteAnchor'];
+/** A drawing's shapes by element, as a person calls them. */
+const SHAPES: Record<string, string> = {
+  sp: 'shape',
+  pic: 'picture',
+  grpSp: 'group of shapes',
+  cxnSp: 'connector',
+};
+const DRAWING_NAMES = [
+  '*:wsDr',
+  ...ANCHORS.map((name) => `*:${name}`),
+  ...Object.keys(SHAPES).map((name) => `*:${name}`),
+  '*:cNvPr',
+  '*:cNvSpPr',
+  '*:t',
+];
+
+/** An element's name without its prefix. */
+const localName = (name: string): string => name.replace(/^.*:/, '');
+
+/**
+ * The shapes of a sheet's drawings, each as its kind, name, alt text and
+ * text: a writer that drops a text box or a picture's alt text loses a
+ * shape the part counts do not see (eleventh review, must 3). Where a shape
+ * sits is left out: rows inserted above move it, which loses nothing. A
+ * chart's frame is left out too: the chart is counted as a part.
+ */
+function shapesOf(pkg: Package, sheetPath: string, limits: Limits): string[] {
+  const rels = parseRelationships(pkg.text(relsPathFor(sheetPath)) ?? '', limits.depth);
+  const out: string[] = [];
+  for (const rel of rels) {
+    if (rel.mode === 'External' || !DRAWING_RELATIONSHIP.test(rel.type ?? '')) continue;
+    const xml = pkg.text(resolveTarget(folderOf(sheetPath), rel.target));
+    if (!xml) continue;
+    const drawing = new XmlText(xml, DRAWING_NAMES, limits.depth);
+    for (const anchor of drawing.elements.filter((element) =>
+      ANCHORS.includes(localName(element.name)),
+    )) {
+      for (const shape of anchor.children.filter((child) => localName(child.name) in SHAPES)) {
+        const inside: typeof drawing.elements = [];
+        const walk = (element: (typeof inside)[number]) => {
+          for (const child of element.children) {
+            inside.push(child);
+            walk(child);
+          }
+        };
+        walk(shape);
+        const props = inside.find((element) => localName(element.name) === 'cNvPr');
+        const textBox = inside.some(
+          (element) =>
+            localName(element.name) === 'cNvSpPr' && drawing.attribute(element, 'txBox') === '1',
+        );
+        const text = inside
+          .filter((element) => localName(element.name) === 't')
+          .map((element) => drawing.textOf(element) ?? '')
+          .join('');
+        out.push(
+          [
+            textBox ? 'text box' : SHAPES[localName(shape.name)],
+            (props && drawing.attribute(props, 'name')) ?? '',
+            (props && drawing.attribute(props, 'descr')) ?? '',
+            text,
+          ].join(FIELD),
+        );
+      }
+    }
+  }
+  return out;
+}
+
+/** A lost shape as a person reads it: "the text box “TextBox 1” on “Sheet1”, with its text". */
+function shapeText(key: string, missing: number): string {
+  const [sheet = '', shape = ''] = key.slice(SHAPE_KEY.length).split(SHEET_KEY);
+  const [kind = 'shape', name = '', descr = '', text = ''] = shape.split(FIELD);
+  const what = [text && 'its text', descr && 'its alt text'].filter(Boolean).join(' and ');
+  const which = name ? `the ${kind} “${name}”` : `a ${kind}`;
+  const times = missing > 1 ? ` (${missing} of them)` : '';
+  return `${which} on “${sheet}”${what ? `, with ${what}` : ''}${times}`;
+}
+
 /**
  * How many of each kind a package holds: its parts (as `partInventory`) and,
  * sheet by sheet, what lives inside each sheet (`SHEET_KINDS`).
@@ -174,6 +258,10 @@ export function inventory(
         const found = bytes.toString('latin1').match(test)?.length ?? 0;
         if (found) counts[`${plural}${SHEET_KEY}${sheet}`] = found;
       }
+    for (const shape of shapesOf(pkg, path, limits)) {
+      const key = `${SHAPE_KEY}${sheet}${SHEET_KEY}${shape}`;
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
     const tail = bytes && sheetTail(bytes);
     if (!tail) continue;
     const text = new XmlText(tail, SHEET_NAMES, limits.depth);
@@ -219,7 +307,8 @@ export function lostParts(before: Record<string, number>, after: Record<string, 
           ? `${missing} ${missing === 1 ? named[0] : named[1]}`
           : `${missing} ${missing === 1 ? 'part' : 'parts'} of type “${type}”`,
       );
-    } else if (key.startsWith(LINK_KEY))
+    } else if (key.startsWith(SHAPE_KEY)) lost.push(shapeText(key, missing));
+    else if (key.startsWith(LINK_KEY))
       lost.push(
         `${missing} ${missing === 1 ? 'link' : 'links'} to an outside file (${key.slice(LINK_KEY.length)})`,
       );
@@ -232,6 +321,36 @@ export function lostParts(before: Record<string, number>, after: Record<string, 
       if (missing > 0) lost.push(`${countText(plural, missing)} on “${sheet}”`);
     }
   return lost;
+}
+
+/**
+ * The kinds two tallies hold different counts of (the package's own stamp
+ * left out), as `inventory` keys: compared by key, an added part and the
+ * same part removed the other way are one place (selfcheck.ts).
+ */
+export function partsDiffering(a: Record<string, number>, b: Record<string, number>): string[] {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
+    (key) => !key.endsWith('custom-properties+xml') && (a[key] ?? 0) !== (b[key] ?? 0),
+  );
+}
+
+/**
+ * A kind of the tally as a bare place, no count and no article: "charts",
+ * "hyperlinks on “Data”", "text box “TextBox 1” on “Sheet1”".
+ */
+export function partPlace(key: string): string {
+  if (key.startsWith(SHAPE_KEY)) {
+    const [sheet = '', shape = ''] = key.slice(SHAPE_KEY.length).split(SHEET_KEY);
+    const [kind = 'shape', name = ''] = shape.split(FIELD);
+    return name ? `${kind} “${name}” on “${sheet}”` : `${kind} without a name on “${sheet}”`;
+  }
+  if (key.startsWith(TYPE_KEY)) {
+    const type = key.slice(TYPE_KEY.length);
+    return TYPE_NAMES.find(([, , test]) => test.test(type))?.[1] ?? `parts of type “${type}”`;
+  }
+  if (key.startsWith(LINK_KEY)) return `links to an outside file (${key.slice(LINK_KEY.length)})`;
+  const [plural, sheet] = key.split(SHEET_KEY);
+  return sheet === undefined ? plural : `${plural} on “${sheet}”`;
 }
 
 /** "a, b and c". */

@@ -19,7 +19,10 @@ import {
   type StampReading,
   RECALC_ON_OPEN_NOTICE,
 } from '../../../engine';
+import JSZip from 'jszip';
 import { readFile } from 'node:fs/promises';
+import { contentTypeOf } from '../../../engine/common/content-types';
+import { parseRelationships, relsPathFor, resolveTarget } from '../../../engine/xlsx/package';
 import { notRecalculatedNotice, staleCells } from '../../../engine/xlsx/recalc';
 import { asWorkbook, jsonBytes, Refused, refusingWith, type WorkContext } from './context';
 
@@ -43,6 +46,33 @@ export async function validate(
       ? ctx.models.model(args.kind, args.blob)
       : ctx.models.staged(args.kind, args.file.path, args.file.sha256),
   );
+}
+
+/** The workbook part's content type in a macro workbook: Excel loads its macros only under it. */
+const MACRO_WORKBOOK = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml';
+const VBA_PROJECT = /\/vbaProject$/;
+
+/**
+ * Which kind of workbook a staged upload is, by the extension Excel opens it
+ * under: `xlsm` when its workbook part has the macro-enabled content type or
+ * relates a VBA project, `xlsx` otherwise. Asked after `validate`, which has
+ * held the package to the limits, so only two small parts are read here.
+ */
+export async function workbookExtension(
+  _ctx: WorkContext,
+  args: { file: StagedFile },
+): Promise<'xlsx' | 'xlsm'> {
+  const zip = await JSZip.loadAsync(await readFile(args.file.path));
+  const text = async (name: string) => (await zip.file(name)?.async('string')) ?? '';
+  const office = parseRelationships(await text('_rels/.rels')).find((rel) =>
+    rel.type.endsWith('/officeDocument'),
+  );
+  const workbook = office ? resolveTarget('', office.target) : 'xl/workbook.xml';
+  if (contentTypeOf(await text('[Content_Types].xml'), workbook) === MACRO_WORKBOOK) return 'xlsm';
+  const relates = parseRelationships(await text(relsPathFor(workbook))).some(
+    (rel) => VBA_PROJECT.test(rel.type) && rel.mode !== 'External',
+  );
+  return relates ? 'xlsm' : 'xlsx';
 }
 
 /**

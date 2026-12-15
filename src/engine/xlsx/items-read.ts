@@ -424,20 +424,26 @@ function readRules(
   return { validations, conditionalFormats };
 }
 
-/** A sheet's notes, from its comments part, by cell. */
+/** A sheet's notes, from its comments part, by cell, and who wrote each where the part says. */
 function readNotes(
   pkg: Package,
   sheetPart: string,
   limits: Limits,
   text: TextCount,
-): Record<string, string> {
+): { notes: Record<string, string>; authors: Record<string, string> } {
   const rel = relationships(pkg, sheetPart, limits).find(
     (candidate) => candidate.type?.endsWith('/comments') && candidate.mode !== 'External',
   );
   const xml = rel ? pkg.text(resolveTarget(folderOf(sheetPart), rel.target)) : undefined;
   const notes: Record<string, string> = {};
-  if (!xml) return notes;
-  const part = new XmlText(xml, ['*:comments', '*:commentList', '*:comment', '*:t'], limits.depth);
+  const authors: Record<string, string> = {};
+  if (!xml) return { notes, authors };
+  const part = new XmlText(
+    xml,
+    ['*:comments', '*:authors', '*:author', '*:commentList', '*:comment', '*:t'],
+    limits.depth,
+  );
+  const names = part.named('*:author').map((author) => part.textOf(author) ?? '');
   for (const comment of part.named('*:comment')) {
     const ref = part.attribute(comment, 'ref');
     if (!ref) continue;
@@ -448,8 +454,10 @@ function readNotes(
       .join('');
     text.add(body);
     notes[cellKey(r, c)] = body;
+    const author = names[Number(part.attribute(comment, 'authorId') ?? 0)];
+    if (author) authors[cellKey(r, c)] = author;
   }
-  return notes;
+  return { notes, authors };
 }
 
 /**
@@ -493,8 +501,9 @@ function addSheetItems(
   const part = parts.sheets.get(sheet.name);
   const bytes = part ? pkg.content(part) : undefined;
   if (!part || !bytes) return;
-  const notes = readNotes(pkg, part, limits, text);
+  const { notes, authors } = readNotes(pkg, part, limits, text);
   if (Object.keys(notes).length) sheet.notes = notes;
+  if (Object.keys(authors).length) sheet.noteAuthors = authors;
   const tail = sheetTail(bytes);
   if (!tail) return;
   const { validations, conditionalFormats } = readRules(tail, formats, limits, text);

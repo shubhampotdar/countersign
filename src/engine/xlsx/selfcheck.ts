@@ -14,7 +14,8 @@
 import { faultResidue } from '../common/written-faults';
 import { must } from '../common/must';
 import type { MergeConflict, SelfCheckResult } from '../types';
-import { lettersToCol, toA1 } from './a1';
+import { colToLetters, lettersToCol, toA1 } from './a1';
+import { partPlace, partsDiffering } from './parts';
 import type { CellChange } from './classify';
 import { formatsDiffer } from './cell-format';
 import {
@@ -43,6 +44,7 @@ import { checkItems } from './items-check';
 import type { MergePlan } from './plan';
 import { planLayout } from './plan-layout';
 import { tableNaming } from './renames';
+import { sameRuns } from './rich-text';
 
 /** What a message shows of a cell. */
 type Shown = Pick<CellModel, 'formula' | 'value' | 'text' | 'numFmt'>;
@@ -132,8 +134,8 @@ function sameContent(
     if (!sideCell.formula || !mergedCell.formula) return false;
     return onlyMoved(names(sideCell.formula), sideSheet, lookup, mergedCell.formula);
   }
-  // two constants: the same number only
-  return sameConstant(sideCell.value, mergedCell.value);
+  // two constants: the same number only, and the same rich text runs
+  return sameConstant(sideCell.value, mergedCell.value) && sameRuns(sideCell.runs, mergedCell.runs);
 }
 
 /** The conflicts a person decided, in the forms the checks look them up by. */
@@ -204,6 +206,31 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
           to,
           loser: conflict.resolution === 'branch' ? 'main' : 'branch',
         });
+        break;
+      }
+      case 'row-replace-edit': {
+        // `rowreplaceedit|sheet|from|to|replacedBy`: the replacing side's rows, the edited rows, or both
+        const [, , , end, replacedBy] = conflict.id.split('|');
+        const from = Number(position);
+        const to = Number(end);
+        const rows = Array.from(
+          { length: to - from },
+          (_, i) => `${sheet.toLowerCase()}|${from + i}`,
+        );
+        if (conflict.resolution === replacedBy)
+          for (const row of rows) decisions.rowsDeleted.add(row);
+        else {
+          for (const row of rows) decisions.rowsKept.add(row);
+          // the edited rows alone: the replacing side's new rows went, as decided
+          if (conflict.resolution !== 'both')
+            decisions.replaced.push({
+              axis: 'row',
+              sheet: sheet.toLowerCase(),
+              from,
+              to,
+              loser: replacedBy === 'main' ? 'main' : 'branch',
+            });
+        }
         break;
       }
       case 'sheet-delete-edit':
@@ -1006,16 +1033,99 @@ const has = (map: Map<string, Set<string>>, place: string, one: string): boolean
 const placeWith = (place: string, ones: string[]): string =>
   ones.length && ones[0] ? `${place} (${ones.join(', ')})` : place;
 
-/** A place as the comparison names it, less the cells it lists there (they differ from pair to pair). */
-const placeOf = (phrase: string): string => phrase.replace(/” \([^()]*\)$/, '”');
+/**
+ * A place as the comparison names it, the same whichever way it is read:
+ * less the cells it lists there (they differ from pair to pair) and less
+ * "added" or "removed" (base to the draft adds what the draft to the merged
+ * file removes).
+ */
+const placeOf = (phrase: string): string =>
+  phrase.replace(/” \([^()]*\)$/, '”').replace(/ (?:added|removed)( on “[^”]*”)?$/, '$1');
+
+/** The comparison's phrase for parts beyond the cells: compared by the tally's keys instead. */
+const PARTS_PHRASE = /^parts beyond the cells: /;
+
+/**
+ * A note's box (a VML drawing), which the writers write afresh from the
+ * notes (unmodelled.ts `MODELLED_PART`): the note is compared as itself.
+ */
+const WRITTEN_AFRESH_PHRASE = /\bxl\/drawings\/[^\s]*\.vml\b/i;
+
+/** Who a sentence is about. */
+export type NotCarriedSide = 'main' | 'draft';
+
+/**
+ * What a sentence says of a place: the side's change was not carried (the
+ * merged file has the other's); a place on a sheet the side added is not
+ * there; the merged file's is not the side's though neither changed it; or
+ * it is neither side's.
+ */
+export type NotCarriedWhat = 'change' | 'added-sheet' | 'unchanged' | 'neither';
+
+/** A place's article: "the page setup", but "something else" and "where …" stand alone. */
+const withArticle = (place: string): string => {
+  const bare = place.replace(/^the /, '');
+  return /^(something|where|links?|parts?) /.test(bare) ? bare : `the ${bare}`;
+};
+
+const capitalised = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * Every sentence the self-check says of a place not carried, built from the
+ * place (bare, as the comparison names it), the side and what happened:
+ * one function, so the side's name, its case and the article are right in
+ * every kind (the web track's eighth look, must B).
+ */
+export function notCarriedSentence(
+  place: string,
+  side: NotCarriedSide,
+  what: NotCarriedWhat,
+): string {
+  const own = side === 'draft' ? 'the draft’s' : 'Main’s';
+  const other = side === 'draft' ? 'Main’s' : 'the draft’s';
+  const who = side === 'draft' ? 'the draft' : 'Main';
+  const thing = withArticle(place);
+  switch (what) {
+    case 'change':
+      return `${capitalised(own)} change to ${thing} was not carried: the merged file has ${other}.`;
+    case 'added-sheet':
+      return `On a sheet ${who} added, ${thing} is not in the merged file.`;
+    case 'unchanged':
+      return `In the merged file, ${thing} is not ${own}, though neither side changed it.`;
+    case 'neither':
+      return `In the merged file, ${thing} is neither Main’s nor the draft’s.`;
+  }
+}
+
+/** A column (C), row (5) or cell (C5) of a place moved by `transform`; null where it went. */
+function movedPlace(one: string, transform: SheetTransform | undefined): string | null {
+  if (!one || !transform) return one;
+  const cell = /^([A-Z]+)(\d+)$/.exec(one);
+  if (cell) {
+    const [r, c] = [transform.rows.get(Number(cell[2])), transform.cols.get(lettersToCol(cell[1]))];
+    return r === null || c === null ? null : toA1(r, c);
+  }
+  if (/^\d+$/.test(one)) {
+    const r = transform.rows.get(Number(one));
+    return r === null ? null : String(r);
+  }
+  if (/^[A-Z]+$/.test(one)) {
+    const c = transform.cols.get(lettersToCol(one));
+    return c === null ? null : colToLetters(c);
+  }
+  return one;
+}
 
 /**
  * The three-way rule over what the packages hold beyond the models (the
  * comparison's `alsoDifferent`, round 11): where the merged file is not a
  * side's, it must be the other side's because that side changed it; and it
  * is one side's or the other's, never a third. A place breaking it is named
- * in the comparison's words, unless the writer named it already (the
- * merged file's `unmerged`). These are formatting and parts beyond the
+ * (`notCarriedSentence`), unless the writer named it already (the merged
+ * file's `unmerged`). Every side's places are read in the merged file's
+ * layout, its sheet names and its rows and columns where the merge put them,
+ * so rows moved are not a difference (eleventh review, should 1); parts are
+ * compared by the tally's keys. These are formatting and parts beyond the
  * cells: named, never blocking; values and structure the side checks hold.
  */
 function packagePlaces(
@@ -1023,49 +1133,89 @@ function packagePlaces(
   sides: { base: WorkbookModel; main: WorkbookModel; draft: WorkbookModel; merged: WorkbookModel },
 ): string[] {
   const { base, main, draft, merged } = sides;
+  /** `from`'s places in the merged file's layout */
+  const intoMerged = (
+    from: WorkbookModel,
+    places: Map<string, Set<string>>,
+  ): Map<string, Set<string>> => {
+    if (from === merged) return places;
+    const context = diffs.context(from, merged);
+    const names = new Map<string, string>();
+    for (const pair of context.match.pairs)
+      if (pair.a !== null && pair.b !== null)
+        names.set(from.sheets[pair.a].name, merged.sheets[pair.b].name);
+    const out = new Map<string, Set<string>>();
+    for (const [place, ones] of places) {
+      let sheet: string | undefined;
+      const named = place.replace(/“([^”]*)”/g, (quoted, name: string) => {
+        const to = names.get(name);
+        if (to === undefined) return quoted;
+        sheet ??= name;
+        return `“${to}”`;
+      });
+      const transform =
+        sheet === undefined ? undefined : context.transforms.get(sheet.toLowerCase());
+      const at = out.get(named) ?? new Set<string>();
+      for (const one of ones) {
+        const moved = movedPlace(one, transform);
+        if (moved !== null) at.add(moved);
+      }
+      if (at.size) out.set(named, at);
+    }
+    return out;
+  };
   // each difference as its place and, where the phrase lists them, one column, row or cell there
   const said = (from: WorkbookModel, to: WorkbookModel): Map<string, Set<string>> => {
     const diff = diffs.diff(from, to);
     const out = new Map<string, Set<string>>();
     for (const phrase of diff.alsoDifferent ?? []) {
+      if (PARTS_PHRASE.test(phrase) || WRITTEN_AFRESH_PHRASE.test(phrase)) continue;
       const place = placeOf(phrase);
       const at = out.get(place) ?? new Set<string>();
       for (const one of placesListed(diff, phrase) ?? ['']) at.add(one);
       out.set(place, at);
     }
-    return out;
+    for (const key of from.parts && to.parts ? partsDiffering(from.parts, to.parts) : [])
+      out.set(partPlace(key), new Set(['']));
+    return intoMerged(to, out);
   };
   const changed = { main: said(base, main), draft: said(base, draft) };
   const left = { main: said(main, merged), draft: said(draft, merged) };
   const named = (merged.unmerged ?? []).join('\n').toLowerCase();
   const unnamed = (place: string): boolean => !named.includes(place.toLowerCase());
+  // the sheets each side added: what is on them is that side's change
+  const baseSheets = new Set(base.sheets.map((sheet) => sheet.name.toLowerCase()));
+  const addedBy = (model: WorkbookModel, place: string): boolean =>
+    [...place.matchAll(/“([^”]*)”/g)].some(
+      ([, name]) =>
+        !baseSheets.has(name.toLowerCase()) &&
+        model.sheets.some((sheet) => sheet.name.toLowerCase() === name.toLowerCase()),
+    );
   const out: string[] = [];
-  for (const [side, other, name, otherName] of [
-    ['draft', 'main', 'The draft’s', 'Main’s'],
-    ['main', 'draft', 'Main’s', 'the draft’s'],
+  for (const [side, other, model] of [
+    ['draft', 'main', draft],
+    ['main', 'draft', main],
   ] as const)
     for (const [place, ones] of left[side]) {
       if (!unnamed(place)) continue;
       const lost = [...ones].filter(
         (one) => !has(left[other], place, one) && !has(changed[other], place, one),
       );
+      if (!lost.length) continue;
+      if (addedBy(model, place)) {
+        out.push(notCarriedSentence(placeWith(place, lost), side, 'added-sheet'));
+        continue;
+      }
       // a change the side made, or what the side kept as it was that the writer did not keep
       const made = lost.filter((one) => has(changed[side], place, one));
       const kept = lost.filter((one) => !has(changed[side], place, one));
-      if (made.length)
-        out.push(
-          `${name} change to ${placeWith(place, made)} was not carried: the merged file has ${otherName}.`,
-        );
-      if (kept.length)
-        out.push(
-          `The merged file does not have ${name.replace(/’s$/, '')}’s ${placeWith(place, kept)}, which neither side changed.`,
-        );
+      if (made.length) out.push(notCarriedSentence(placeWith(place, made), side, 'change'));
+      if (kept.length) out.push(notCarriedSentence(placeWith(place, kept), side, 'unchanged'));
     }
   for (const [place, ones] of left.main) {
     if (!unnamed(place)) continue;
     const third = [...ones].filter((one) => has(left.draft, place, one));
-    if (third.length)
-      out.push(`The merged file’s ${placeWith(place, third)} is neither Main’s nor the draft’s.`);
+    if (third.length) out.push(notCarriedSentence(placeWith(place, third), 'main', 'neither'));
   }
   return out;
 }

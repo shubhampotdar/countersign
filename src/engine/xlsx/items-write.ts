@@ -193,7 +193,7 @@ export async function writeItems(
       changed = true;
     }
     if (want.notes !== have.notes) {
-      await new Notes(zip, path, limits).write(sheet.notes ?? {});
+      await new Notes(zip, path, limits).write(sheet.notes ?? {}, sheet.noteAuthors ?? {});
       changed = true;
     }
   }
@@ -528,7 +528,7 @@ class Notes {
     private readonly limits: Limits,
   ) {}
 
-  async write(notes: Record<string, string>): Promise<void> {
+  async write(notes: Record<string, string>, authors: Record<string, string> = {}): Promise<void> {
     const rels = new Rels(this.zip, this.sheetPath, this.limits);
     const existing = await rels.load();
     let commentsPath = existing.find((rel) => rel.type === COMMENTS_TYPE)?.path;
@@ -550,11 +550,16 @@ class Notes {
       await addContentType(this.zip, vmlPath, VML_CONTENT, 'vml');
       await this.addLegacyDrawing(id);
     }
-    await this.writeComments(commentsPath, notes, keys);
+    await this.writeComments(commentsPath, notes, keys, authors);
     await this.writeShapes(vmlPath, keys);
   }
 
-  private async writeComments(path: string, notes: Record<string, string>, keys: string[]) {
+  private async writeComments(
+    path: string,
+    notes: Record<string, string>,
+    keys: string[],
+    authors: Record<string, string>,
+  ) {
     const xml =
       (await partText(this.zip, path)) ??
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author></author></authors><commentList></commentList></comments>';
@@ -575,30 +580,35 @@ class Notes {
         .join('');
       kept.set(`${ref.replace(/:.*/, '')}\u0000${text}`, part.outer(comment));
     }
+    // the authors the part names, and those the new notes add after them
+    const names = part.named('*:author').map((author) => part.textOf(author) ?? '');
+    if (!names.length) names.push('');
+    const named = names.length;
+    const authorId = (key: string): number => {
+      const author = authors[key];
+      if (!author) return 0;
+      const at = names.indexOf(author);
+      if (at >= 0) return at;
+      names.push(author);
+      return names.length - 1;
+    };
     const elements = keys.map((key) => {
       const { r, c } = splitCellKey(key);
       const ref = toA1(r, c);
       return (
         kept.get(`${ref}\u0000${notes[key]}`) ??
-        `<${prefix}comment ref="${ref}" authorId="0"><${prefix}text><${prefix}r><${prefix}t xml:space="preserve">${escapeXml(notes[key])}</${prefix}t></${prefix}r></${prefix}text></${prefix}comment>`
+        `<${prefix}comment ref="${ref}" authorId="${authorId(key)}"><${prefix}text><${prefix}r><${prefix}t xml:space="preserve">${escapeXml(notes[key])}</${prefix}t></${prefix}r></${prefix}text></${prefix}comment>`
       );
     });
     const splices: Splice[] = [];
-    const authors = part.named('*:authors')[0];
+    const list0 = part.named('*:authors')[0];
     const root = part.named('*:comments')[0];
-    // a new note names the first author: there must be one
-    if (!authors && root)
-      splices.push({
-        from: root.openEnd,
-        to: root.openEnd,
-        text: `<${prefix}authors><${prefix}author></${prefix}author></${prefix}authors>`,
-      });
-    else if (authors && !authors.children.some((child) => part.matches(child, '*:author')))
-      splices.push({
-        from: authors.start,
-        to: authors.end,
-        text: `<${prefix}authors><${prefix}author></${prefix}author></${prefix}authors>`,
-      });
+    const authorsXml = `<${prefix}authors>${names.map((name) => `<${prefix}author>${escapeXml(name)}</${prefix}author>`).join('')}</${prefix}authors>`;
+    const hasAuthor = !!list0 && list0.children.some((child) => part.matches(child, '*:author'));
+    // a new note names an author: the list holds one at least, and each a note brings
+    if (!list0 && root) splices.push({ from: root.openEnd, to: root.openEnd, text: authorsXml });
+    else if (list0 && (!hasAuthor || names.length > named))
+      splices.push({ from: list0.start, to: list0.end, text: authorsXml });
     const list = part.named('*:commentList')[0];
     const listXml = `<${prefix}commentList>${elements.join('')}</${prefix}commentList>`;
     if (list) splices.push({ from: list.start, to: list.end, text: listXml });

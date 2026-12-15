@@ -112,6 +112,8 @@ export interface Action {
   busy: boolean;
   /** the last run's failure, for a dialog to show inside itself; null once a new run starts */
   failure: ApiError | null;
+  /** whether the last run did not go through (refused, failed or handled by the page); false before any */
+  failed: boolean;
   /**
    * Run `work`, which also does whatever follows success. A failure is shown as a toast (or kept
    * in `failure` for a dialog), unless `handled` returns true for it; a cancelled request is
@@ -133,6 +135,7 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
   const refresh = useOptionalIdentity()?.refresh;
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ApiError | null>(null);
+  const [failed, setFailed] = useState(false);
   const [stillWorking, setStillWorking] = useState(false);
   const mounted = useRef(true);
   const onStillWorking = useCallback(() => {
@@ -157,12 +160,14 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
       startedFrom.current = document.activeElement;
       setBusy(true);
       setFailure(null);
+      setFailed(false);
       setStillWorking(false);
       try {
         await work();
         return true;
       } catch (e) {
         if (isCancelled(e)) return false;
+        if (mounted.current) setFailed(true);
         const error = toApiError(e);
         // a refusal of what the page offered: a setting or your role changed since it loaded
         if (error.status === 403) void refresh?.().catch(() => undefined);
@@ -183,5 +188,5 @@ export function useAction({ inDialog = false }: { inDialog?: boolean } = {}): Ac
     },
     [toast, inDialog, refresh],
   );
-  return { busy, failure, run, stillWorking, onStillWorking };
+  return { busy, failure, failed, run, stillWorking, onStillWorking };
 }

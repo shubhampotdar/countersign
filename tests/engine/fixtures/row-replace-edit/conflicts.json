@@ -1,0 +1,58 @@
+{
+  "the draft replaced row 2, Main edited it (main = edited.xlsx, draft = replaced.xlsx)": [
+    {
+      "id": "rowreplaceedit|S|2|3|branch",
+      "kind": "row-replace-edit",
+      "sheet": "S",
+      "location": "Row 2 (at the starting point)",
+      "description": "The draft replaced this row; Main edited it.",
+      "base": { "exists": true, "text": "Rent · 1000" },
+      "main": { "exists": true, "text": "Rent · 1100" },
+      "branch": { "exists": true, "text": "Rent, indexed · 1030" },
+      "options": [
+        {
+          "key": "branch",
+          "label": "Use the draft’s row",
+          "lines": ["Rent, indexed · 1030"]
+        },
+        { "key": "main", "label": "Use Main’s row", "lines": ["Rent · 1100"] },
+        {
+          "key": "both",
+          "label": "Keep both rows",
+          "lines": ["Rent · 1100", "Rent, indexed · 1030"]
+        }
+      ],
+      "allowCustom": false
+    }
+  ],
+  "Main replaced row 2, the draft edited it (main = replaced.xlsx, draft = edited.xlsx)": [
+    {
+      "id": "rowreplaceedit|S|2|3|main",
+      "kind": "row-replace-edit",
+      "sheet": "S",
+      "location": "Row 2 (at the starting point)",
+      "description": "Main replaced this row; the draft edited it.",
+      "base": { "exists": true, "text": "Rent · 1000" },
+      "main": { "exists": true, "text": "Rent, indexed · 1030" },
+      "branch": { "exists": true, "text": "Rent · 1100" },
+      "options": [
+        {
+          "key": "main",
+          "label": "Use Main’s row",
+          "lines": ["Rent, indexed · 1030"]
+        },
+        {
+          "key": "branch",
+          "label": "Use the draft’s row",
+          "lines": ["Rent · 1100"]
+        },
+        {
+          "key": "both",
+          "label": "Keep both rows",
+          "lines": ["Rent, indexed · 1030", "Rent · 1100"]
+        }
+      ],
+      "allowCustom": false
+    }
+  ]
+}

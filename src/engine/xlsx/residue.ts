@@ -30,6 +30,7 @@ import { attributesOf } from '../common/xml';
 import { colToLetters } from './a1';
 import type { SheetTransform } from './formula';
 import { workbookParts } from './items-read';
+import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { partKindName } from './parts';
 import { ROW_SETTINGS, rowSettings } from './row-attributes';
 import { stylesOf, type Styles } from './style-formats';
@@ -70,7 +71,10 @@ export interface WorkbookResidue {
   parts: Record<string, string>;
   /** each part's name as a person calls it, and the sheet it is on */
   partNames: Record<string, { what: string; sheet?: string }>;
-  /** each comments part's notes' formatting and authors (their text is modelled) */
+  /**
+   * each sheet's notes' formatting and authors (their text is modelled), by
+   * the sheet's name: a comments part's own name differs from file to file
+   */
   notes: Record<string, string[]>;
   sheets: Record<string, SheetResidue>;
   /** the styles' and the workbook part's blocks the model does not hold, canonical */
@@ -153,15 +157,32 @@ function withDxfs(text: string, dxfs: string[]): string {
   );
 }
 
-/** The shared strings that hold formatted runs, by number, canonical; empty when none does. */
+/** A phonetic guide or its settings within a text. */
+const PHONETIC = /<(?:\w+:)?(rPh|phoneticPr)\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?\1>)/g;
+
+/**
+ * A text's phonetic guides and their settings, canonical; undefined when it
+ * has no guide. Its
+ * formatted runs are the model's (a cell's content, rich-text.ts), so they
+ * are not here, and a shared string and the same text written in its cell
+ * read alike.
+ */
+function phoneticOf(inner: string): string | undefined {
+  // the settings alone, which Excel writes on many a text, guide nothing
+  if (!/<(?:\w+:)?rPh\b/.test(inner)) return undefined;
+  const guides = [...inner.matchAll(PHONETIC)].map((match) => canonicalXml(match[0]));
+  return guides.length ? guides.join('') : undefined;
+}
+
+/** The shared strings that hold phonetic guides, by number; empty when none does. */
 function richStrings(pkg: Package): Map<number, string> {
   const out = new Map<number, string>();
   const xml = textOf(pkg, 'xl/sharedStrings.xml');
-  if (!xml || !/<(?:\w+:)?(r|rPh)\b/.test(xml)) return out;
+  if (!xml || !/<(?:\w+:)?rPh\b/.test(xml)) return out;
   let n = 0;
   for (const match of xml.matchAll(/<(?:\w+:)?si\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?si>)/g)) {
-    // formatted runs, or phonetic guides
-    if (/<(?:\w+:)?(r|rPh)\b/.test(match[1] ?? '')) out.set(n, canonicalXml(match[0]));
+    const guides = phoneticOf(match[1] ?? '');
+    if (guides) out.set(n, guides);
     n++;
   }
   return out;
@@ -196,6 +217,10 @@ function cellExtras(xml: string, rich: Map<number, string>): Record<string, stri
     if (attributes.t === 's' && rich.size) {
       const index = Number(/<(?:\w+:)?v>(\d+)</.exec(match[3] ?? '')?.[1]);
       const runs = rich.get(index);
+      if (runs) said.push(`runs ${runs}`);
+    }
+    if (attributes.t === 'inlineStr') {
+      const runs = phoneticOf(match[3] ?? '');
       if (runs) said.push(`runs ${runs}`);
     }
     if (said.length) out[key] = said.join(' ');
@@ -351,12 +376,18 @@ export function residueOf(
     cellStyles: [],
   };
   const styles = stylesOf(pkg);
+  // each comments part's sheet, by the sheet's relationship to it
+  const notesSheet = new Map<string, string>();
+  for (const [sheet, path] of parts.sheets)
+    for (const rel of parseRelationships(pkg.text(relsPathFor(path)) ?? '', limits.depth))
+      if (rel.mode !== 'External' && (rel.type ?? '').endsWith('/comments'))
+        notesSheet.set(resolveTarget(folderOf(path), rel.target), sheet);
   for (const name of pkg.names) {
     if (name.endsWith('/') || sheetPaths.has(name) || name === parts.workbook) continue;
     if (NOISE_PART.test(name)) continue;
     if (COMMENTS_PART.test(name)) {
       const shapes = noteShapes(pkg, name);
-      if (shapes) out.notes[name] = [...shapes].toSorted();
+      if (shapes) out.notes[notesSheet.get(name) ?? name] = [...shapes].toSorted();
       continue;
     }
     if (ACCOUNTED_PART.test(name)) continue;
@@ -411,11 +442,20 @@ export function residueOf(
   if (workbookBlocks) {
     const links = linksOf(pkg, parts.workbook);
     for (const [key, block] of workbookBlocks) {
-      // the date system and precision as displayed are the model's (also-different.ts)
+      // the date system and precision as displayed are the model's (also-different.ts); the
+      // request to recalculate and the version that calculated are a writer's own marks
       const own =
         key === 'workbookPr' || key === 'calcPr'
-          ? { ...block, text: block.text.replace(/\s(date1904|fullPrecision)="[^"]*"/g, '') }
+          ? {
+              ...block,
+              text: block.text.replace(
+                /\s(date1904|fullPrecision|fullCalcOnLoad|calcId)="[^"]*"/g,
+                '',
+              ),
+            }
           : block;
+      // a calculation setting that says nothing else is none
+      if (key === 'calcPr' && /^<(?:\w+:)?calcPr\s*\/>$/.test(own.text.trim())) continue;
       out.workbook[key] = canonicalBlock(own, links);
     }
   }
@@ -496,7 +536,7 @@ function cellPhrase(a: string | undefined, b: string | undefined): string[] {
     if (x.get(kind) !== y.get(kind))
       out.push(
         kind === 'runs'
-          ? 'formatting or phonetic guides within the text of cells'
+          ? 'phonetic guides within the text of cells'
           : kind === 'ph'
             ? 'phonetic guides in cells'
             : 'cell data types or pictures in cells',
@@ -567,9 +607,21 @@ export function residueDifferences(
   if ((a.cellStyles[0] ?? '') !== (b.cellStyles[0] ?? ''))
     out.push('the default format of cells (font, size, borders, alignment)');
   // the notes' formatting and authors
-  for (const name of new Set([...Object.keys(a.notes), ...Object.keys(b.notes)]))
-    if ((a.notes[name] ?? []).join('\n') !== (b.notes[name] ?? []).join('\n'))
-      out.push(`the formatting or authors of notes (${name})`);
+  // by the later one's sheet names; a sheet only one has is the sheet's difference, not its notes'
+  const renamed = new Map(pairs.map((pair) => [pair.a, pair.b]));
+  const notesA = new Map(
+    Object.entries(a.notes).flatMap(([sheet, shapes]) => {
+      const to = renamed.get(sheet);
+      return to === undefined ? [] : [[to, shapes] as const];
+    }),
+  );
+  const paired = new Set(renamed.values());
+  for (const sheet of new Set([...notesA.keys(), ...Object.keys(b.notes)]))
+    if (
+      paired.has(sheet) &&
+      (notesA.get(sheet) ?? []).join('\n') !== (b.notes[sheet] ?? []).join('\n')
+    )
+      out.push(`the formatting or authors of notes on “${sheet}”`);
   // each sheet: its blocks, its rows, its cells, in the later one's layout
   for (const pair of pairs) {
     const [x, y] = [a.sheets[pair.a], b.sheets[pair.b]];

@@ -14,7 +14,8 @@ import { useMenu } from '../shell/useMenu';
 function DemoNote(): ReactElement {
   return (
     <span className="demo-note" data-testid="demo-note">
-      Demo · sample data
+      {/* on a phone the bar says only "Demo"; the rest stays for a screen reader */}
+      Demo<span className="demo-more"> · sample data</span>
     </span>
   );
 }

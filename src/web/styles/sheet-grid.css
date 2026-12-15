@@ -224,7 +224,7 @@ table.sheet th.sel-col {
   font-weight: var(--weight-heavy);
 }
 .sheet-tab .dot.quiet {
-  background: var(--border-strong);
+  background: var(--muted);
 }
 
 .chg-group {

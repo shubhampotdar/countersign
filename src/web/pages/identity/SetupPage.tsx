@@ -76,6 +76,7 @@ export function SetupPage(): ReactElement {
           type="submit"
           className="btn primary lg"
           busy={form.busy}
+          failed={form.failed}
           data-testid="setup-submit"
         >
           Create account

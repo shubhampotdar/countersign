@@ -127,6 +127,7 @@ export function DefaultReviewers({
                 type="button"
                 className="btn sm primary"
                 busy={saving.busy}
+                failed={saving.failed}
                 onClick={() => void save(waiting.list)}
               >
                 Save the list
@@ -135,6 +136,7 @@ export function DefaultReviewers({
                 type="button"
                 className="btn sm"
                 busy={saving.busy}
+                failed={saving.failed}
                 onClick={() => setWaiting(null)}
               >
                 Leave it as it is now

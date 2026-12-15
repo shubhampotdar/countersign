@@ -80,7 +80,7 @@ export function RulesCard({
       title: '',
     });
   }
-  const { busy, run } = useAction();
+  const { busy, failed, run } = useAction();
   const [errors, setErrors] = useState<FieldErrors>({});
   const checks = checkNames(form.requiredChecks);
   const requiredChecksHint = useId();
@@ -276,6 +276,7 @@ export function RulesCard({
               className="btn primary"
               // a rule both changed differently is chosen first
               busy={busy}
+              failed={failed}
               disabled={clashes.length > 0}
               onClick={() => void save()}
             >

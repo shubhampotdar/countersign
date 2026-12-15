@@ -79,11 +79,13 @@ describe.each(WRAPPED)('text in %s', (_where, wrap) => {
 });
 
 describe('text the model does not hold', () => {
-  it('in a text box is named in a notice, which every diff and merge carries', async () => {
+  it('in a text box is named in a notice, which every diff and merge carries: compared with its paragraph, not word by word', async () => {
     const box = `<w:p><w:r><w:t>Before</w:t></w:r><w:r><w:pict><w:txbxContent>${p('Boxed words')}</w:txbxContent></w:pict></w:r></w:p>`;
     const model = await parseDocx(docOf(box));
     expect(model.notices).toEqual([
-      expect.stringMatching(/text boxes.*11 characters.*Boxed words/),
+      expect.stringMatching(
+        /^Text in text boxes is not compared word by word \(such as “Boxed words”\)\. A change to it is named as the text in text boxes of the paragraph that holds the box/,
+      ),
     ]);
     expect(diffDocs(model, model).notices).toEqual(model.notices);
     expect(docxEngine.merge(model, model, model, {}).notices).toEqual(model.notices);
@@ -103,7 +105,7 @@ describe('every real document', () => {
   const dir = join(__dirname, '../fixtures/real/docx');
   /** Real files with text the model does not hold, and where it is. */
   const KNOWN: Record<string, RegExp> = {
-    'WordWithAttachments.docx': /^Some text in text boxes/,
+    'WordWithAttachments.docx': /^Text in text boxes is not compared word by word/,
     'delins.docx': /^This document has tracked changes \(32 insertions and 4 deletions, by pavel\)/,
   };
 

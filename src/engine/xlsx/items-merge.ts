@@ -276,6 +276,7 @@ export function mergeItems(
 
   for (const sheet of model.sheets) {
     sheet.notes = undefined;
+    sheet.noteAuthors = undefined;
     sheet.validations = undefined;
     sheet.conditionalFormats = undefined;
     setState(sheet, states.get(sheet.name)?.state);
@@ -283,7 +284,10 @@ export function mergeItems(
   const byName = new Map(model.sheets.map((sheet) => [sheet.name, sheet]));
   for (const note of notes.values()) {
     const sheet = byName.get(note.sheet);
-    if (sheet) (sheet.notes ??= {})[cellKey(note.r, note.c)] = note.text;
+    if (!sheet) continue;
+    (sheet.notes ??= {})[cellKey(note.r, note.c)] = note.text;
+    // who wrote it goes with the text, from the side the text is (eleventh review, should 3)
+    if (note.author) (sheet.noteAuthors ??= {})[cellKey(note.r, note.c)] = note.author;
   }
   for (const [key, rule] of validations) {
     const sheet = byName.get(rule.sheet);
@@ -297,6 +301,7 @@ export function mergeItems(
   }
   for (const sheet of model.sheets) {
     if (!sheet.notes) delete sheet.notes;
+    if (!sheet.noteAuthors) delete sheet.noteAuthors;
     if (!sheet.validations) delete sheet.validations;
     if (!sheet.conditionalFormats) delete sheet.conditionalFormats;
   }

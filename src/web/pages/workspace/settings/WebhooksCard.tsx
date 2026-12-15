@@ -211,6 +211,7 @@ function WebhookRow({
           type="button"
           className="btn sm"
           busy={acting.busy}
+          failed={acting.failed}
           disabled={!webhook.active}
           aria-describedby={offReasonId}
           onClick={() => void ping()}
@@ -221,6 +222,7 @@ function WebhookRow({
           type="button"
           className="btn sm"
           busy={acting.busy}
+          failed={acting.failed}
           onClick={() => void setActive()}
         >
           {activeLabel(webhook)}
@@ -229,6 +231,7 @@ function WebhookRow({
           type="button"
           className="btn sm"
           busy={acting.busy}
+          failed={acting.failed}
           onClick={() => setReplacing(true)}
         >
           Replace secret
@@ -281,6 +284,7 @@ function WebhookRow({
           title="Replace this webhook's secret?"
           confirmLabel="Replace secret"
           busy={acting.busy}
+          failed={acting.failed}
           failure={acting.failure}
           onConfirm={() => void rotate()}
           onCancel={() => setReplacing(false)}
@@ -294,6 +298,7 @@ function WebhookRow({
           title="Remove this webhook?"
           confirmLabel="Remove"
           busy={acting.busy}
+          failed={acting.failed}
           failure={acting.failure}
           onConfirm={() => void remove()}
           onCancel={() => setRemoving(false)}
@@ -398,7 +403,7 @@ export function WebhooksCard({ workspaceId }: { workspaceId: number }): ReactEle
         <EventChoices chosen={events} onChange={setEvents} error={form.errors.events} />
         <FormFailure failure={form.failure} />
         <div>
-          <BusyButton type="submit" className="btn primary" busy={form.busy}>
+          <BusyButton type="submit" className="btn primary" busy={form.busy} failed={form.failed}>
             {form.busy ? 'Adding…' : 'Add webhook'}
           </BusyButton>
         </div>

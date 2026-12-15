@@ -8,7 +8,7 @@ import { ERROR_STATUS, type ErrorBody, type ErrorCode } from '../shared/api/comm
 
 export type ErrorExtra = Pick<
   ErrorBody,
-  'fields' | 'blockers' | 'conflicts' | 'residue' | 'reason'
+  'fields' | 'blockers' | 'conflicts' | 'residue' | 'reason' | 'extensions'
 >;
 
 export interface HttpErrorOptions extends ErrorOptions {

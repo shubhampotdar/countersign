@@ -245,6 +245,9 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             };
         if (mergeRefusal && blockers[0] !== mergeRefusal.message)
           blockers.unshift(mergeRefusal.message);
+        // from the check the blockers waited for, as the merge page has it; left off while unknown
+        const notCarried =
+          isOpen && plan && !mergeRefusal ? await wf.plannedNotCarried(cr.id) : null;
         const access = accessTo(who(), found[0]);
         // closed, and allowed to reopen it by role: whether it can be, now
         const reopening =
@@ -282,6 +285,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           required,
           blockers,
           checkingMergedFile,
+          ...(notCarried ? { notCarried } : {}),
           mergeRefusal,
           rule,
           impact,

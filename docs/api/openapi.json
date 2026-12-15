@@ -46,7 +46,8 @@
               "key_reused",
               "signed_in_as_another",
               "timed_out",
-              "acting_as_required"
+              "acting_as_required",
+              "file_kind_mismatch"
             ]
           },
           "reason": {
@@ -80,7 +81,13 @@
           },
           "blockers": { "type": "array", "items": { "type": "string" } },
           "conflicts": { "type": "array", "items": {} },
-          "residue": { "type": "array", "items": { "type": "string" } }
+          "residue": { "type": "array", "items": { "type": "string" } },
+          "extensions": {
+            "type": "object",
+            "properties": { "file": { "type": "string" }, "upload": { "type": "string" } },
+            "required": ["file", "upload"],
+            "additionalProperties": false
+          }
         },
         "required": ["error", "code", "requestId"],
         "additionalProperties": false
@@ -2942,6 +2949,7 @@
                     "required": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                     "blockers": { "type": "array", "items": { "type": "string" } },
                     "checkingMergedFile": { "type": "boolean" },
+                    "notCarried": { "type": "array", "items": { "type": "string" } },
                     "mergeRefusal": {
                       "anyOf": [
                         {

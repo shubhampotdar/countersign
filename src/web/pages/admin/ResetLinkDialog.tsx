@@ -19,7 +19,7 @@ export function ResetLinkDialog({
   user: AdminUser;
   onClose: () => void;
 }): ReactElement {
-  const { busy, failure, run } = useAction({ inDialog: true });
+  const { busy, failed, failure, run } = useAction({ inDialog: true });
   const [made, setMade] = useState<{ link: string; expiresAt: string } | null>(null);
   const make = (): Promise<boolean> =>
     run(async () => {
@@ -38,7 +38,7 @@ export function ResetLinkDialog({
           </button>
         ) : (
           <>
-            <BusyButton type="button" className="btn" onClick={onClose} busy={busy}>
+            <BusyButton type="button" className="btn" onClick={onClose} busy={busy} failed={failed}>
               Cancel
             </BusyButton>
             <BusyButton
