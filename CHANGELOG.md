@@ -160,6 +160,9 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
+- Manual page breaks between columns move with column inserts and deletes, as row breaks do.
+- A chart, sparkline or pivot table left reading cells the other side deleted is named in the merge's notices.
+- Uploading a file whose contents are another kind than its extension says (a template, an add-in, a macro document) is refused with both kinds named.
 - A column inserted or deleted inside the records a pivot table reads widens or narrows its source, and the pivot table refreshes when Excel opens the file.
 - When both sides add a column of the same name to one table, the draft's is renamed as Excel would (`Note2`), with its formulas, and a notice says so.
 - Text boxes in Word headers, footers and table cells are compared and merged like the rest of their text.
@@ -298,6 +301,18 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- A merge could put Main's edit on another record when records were keyed by a number and a text column repeated, and correcting a record's name along with another cell became a replaced row. Rows now pair by a column whose values are unique.
+- A column or row edit inside a pivot table's source wrote its refresh setting as stray text in the file.
+- Table renames reached cell formulas but not the draft's named ranges, validations and conditional formats.
+- Both sides adding the same column at the same place was refused as a clash.
+- The draft's signed stamp could be carried into the merged file.
+- Some conflict choices (a name over a deleted table column, one side's sheet when both added one of the same name, keeping a sheet Main deleted) failed the merged file's self-check, so the merge could not finish.
+- A workbook rebuilt by a merge lost its file type when it was a macro-format workbook without macros or a template.
+- The list of what a merge did not carry had no size limit and could reach tens of megabytes. It is grouped and capped, every page shows at most 50 entries with the full count, and a request page no longer starts a merge to fill it.
+- On a phone the merge page's footer could cover the screen, and several pages were wider than the screen.
+- A value typed in the sheet editor's formula bar was dropped when you clicked another cell or pressed Save without Enter.
+- Some faded text was below AA contrast; contrast is now measured as the browser draws each page.
+- A HEAD request to a route answered 404; it answers 405 with the allowed methods.
 - Merge on the merge page could be pressed before the preview had checked the merged file for the last decision, and the merge was then refused. The preview now says whether the merge is ready for exactly the decisions it reflects, and the button waits for it.
 - A merge where the draft added the first link, note or drawing to a sheet failed with "The file is damaged".
 - Adding a sheet dropped text boxes and the descriptions of pictures, while its notice said it kept them.
