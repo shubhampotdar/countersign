@@ -158,6 +158,8 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Whether another server is alive is decided by a counter it advances, never by comparing clocks, and a server that loses its data folder exits with an error.
 - Discard while a save is on its way applies only to what was typed since the save was sent.
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
+- Inserting, deleting or moving columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
+- A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Both sides adding a column of the same name to one table, and column edits inside a pivot table, are refused with the reason.
 - Adding, removing or reordering sheets in a merge keeps the rest of the file as it was saved.
 - Formatting inside a cell's text (bold, strikethrough and the like on part of it) is merged three ways; one side rewording a cell the other side reformatted is a conflict.
 - Text boxes in a Word document are merged with their paragraph, and both sides changing one is a conflict.
@@ -285,6 +287,7 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - Discard pressed during a save came back as an offer to undo that save.
 - After a lost answer to a merge or a new file, a second click sent a second request under a new key.
 - A comment or review whose answer could not be read did not load the thread again before offering to send again.
+- When one side's typed values made a row look like the row above it, a merge could read rows as moved: the other side's edit to that row landed one row lower without a word, or a conflict named a row nobody deleted.
 - A merge where the draft added the first link, note or drawing to a sheet failed with "The file is damaged".
 - Adding a sheet dropped text boxes and the descriptions of pictures, while its notice said it kept them.
 - A merge of a workbook with macros removed the names that tie the macros to the workbook and its sheets.
