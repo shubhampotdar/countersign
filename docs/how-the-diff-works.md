@@ -46,6 +46,10 @@ it, therefore has the same signature wherever it sits.
    paired by similarity with a small dynamic program that maximises total similarity, where a pair
    counts only if its similarity clears a threshold. Unpaired old rows are deletions, unpaired new
    rows are insertions.
+3. **Shifts undone.** A row inserted and one deleted with only paired rows between them (at most 16) move those rows by one, which no single Excel edit does. They are paired by position
+   instead, each row changed in place, when every row is still like the row at its place and
+   together they score at least as much (an exact row counts one). A row typed to equal the row
+   above it at the starting point is then that row edited, not the row above moved down a row.
 
 Row similarity is the share of cells (by formula shape or value) that agree, with text cells weighted
 three times, because a row's label says more about its identity than one number in it. Two rows
@@ -255,7 +259,7 @@ A formula the draft added with `Table1[Amt]`, where Main renamed the table to Sa
 `Sales[Amt]` ([`renames.ts`](../src/engine/xlsx/renames.ts)). A side's table is the starting point's
 by its id, which Excel keeps through a rename, and each column by its id the same way. When both
 sides renamed the same table or column, Main's name stands. A defined name one side deleted, or a
-table or table column Main removed, that the other side's new or edited formula uses is a conflict
+table or table column the other side removed, that a side's new or edited formula uses is a conflict
 naming the formula and what it uses: _keep it as merged_ (as `#NAME?` or `#REF!`, which Excel
 opens as it is), _clear the cell_, or a typed value.
 
@@ -337,9 +341,10 @@ There are three ways the merged workbook becomes bytes, tried in this order:
    byte. Every seeded merge is of this kind.
 2. **Patch** ([`patch.ts`](../src/engine/xlsx/patch.ts)). Open Main's own .xlsx package and change
    only what the merge changed. Every zip entry that is not touched is copied byte for byte: charts,
-   drawings, images, pivot tables, themes, macros. On a sheet whose rows did not move, only the
-   changed `<c>` elements are rewritten. On a sheet where rows were inserted or deleted, the cell
-   data is regenerated with each cell keeping its original style, and every other address in the
+   drawings, images, pivot tables, themes, macros. On a sheet whose rows and columns did not
+   move, only the changed `<c>` elements are rewritten. On a sheet where rows or columns were
+   inserted, deleted or moved, the cell data is regenerated with each cell keeping its original
+   style, each column's own settings move with it, and every other address in the
    sheet (merged ranges, conditional formats, data validation, hyperlinks, the autofilter, drawing
    anchors), chart series that point at it, and defined names are shifted the way Excel would shift
    them. So are the parts the sheet owns ([`shift-parts.ts`](../src/engine/xlsx/shift-parts.ts)):
@@ -354,8 +359,9 @@ There are three ways the merged workbook becomes bytes, tried in this order:
    its own part brought in, its formats as Main's style indexes and its strings in its cells
    ([`patch-sheets.ts`](../src/engine/xlsx/patch-sheets.ts)). The calculation chain is dropped and
    the workbook is marked to recalculate fully when Excel opens it.
-3. **Rebuild** ([`rebuild.ts`](../src/engine/xlsx/rebuild.ts)). When the patch writer declines (columns
-   inserted or deleted; a sheet added with parts of its own, or removed while a part staying behind
+3. **Rebuild** ([`rebuild.ts`](../src/engine/xlsx/rebuild.ts)). When the patch writer declines (a column
+   edit inside a pivot table or the range it reads; both sides adding a column of the same name to
+   one Excel table; a sheet added with parts of its own, or removed while a part staying behind
    reads it ([`patch-sheets.ts`](../src/engine/xlsx/patch-sheets.ts)); a row edit that deletes an Excel
    table's header row or every row of a table or of a pivot table's source, or that falls inside a
    pivot table's output), the workbook is rebuilt with ExcelJS on top of

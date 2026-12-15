@@ -154,7 +154,8 @@ const FIXTURES = 'tests/web/fixtures/self-check-fails';
 
 const PAIRS: Pair[] = [
   {
-    name: 'an empty column inserted before a table (the review’s case)',
+    // the files change as the engine learns to merge them; the case is the column they insert
+    name: 'the review’s inserted column (the self-check-fails files)',
     kind: 'xlsx',
     base: async () => readFileSync(`${FIXTURES}/1-starting-point.xlsx`),
     head: async () => readFileSync(`${FIXTURES}/3-draft-column-inserted.xlsx`),

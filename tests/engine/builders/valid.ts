@@ -38,11 +38,12 @@ export function newProblems(
  * A row edit's outcome: the file written, or null when it was refused
  * because the rebuild that would have written it drops an Excel table that
  * formulas use (decision 7: no file Excel repairs leaves the engine), the
- * reason being one of `allowed`.
+ * reason being one of `allowed` and each fault one of `faults`.
  */
 export async function writtenOrRefused<T>(
   write: Promise<T>,
   allowed: RegExp = /the table/,
+  faults: RegExp = /names no table of the workbook/,
 ): Promise<T | null> {
   try {
     return await write;
@@ -50,7 +51,7 @@ export async function writtenOrRefused<T>(
     if (
       error instanceof UnsafeOutputError &&
       allowed.test(error.reason ?? '') &&
-      error.faults.every((fault) => fault.includes('names no table of the workbook'))
+      error.faults.every((fault) => faults.test(fault))
     )
       return null;
     throw error;

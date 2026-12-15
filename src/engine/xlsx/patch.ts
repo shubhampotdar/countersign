@@ -4,17 +4,18 @@
  * - Every zip entry we do not need to touch is copied byte for byte (charts,
  *   drawings, pivot tables, images, macros, styles, shared strings, themes...).
  * - Sheets whose rows did not move: only the changed <c> elements are rewritten.
- * - Sheets where rows were inserted or deleted (and that use only supported
- *   features): <sheetData> is regenerated with each cell keeping its original
- *   style index, and every address stored elsewhere in that sheet (merged
+ * - Sheets where rows or columns were inserted, deleted or moved (and that
+ *   use only supported features): <sheetData> is regenerated with each cell
+ *   keeping its original style index, each column's own settings (<cols>)
+ *   move with it, and every address stored elsewhere in that sheet (merged
  *   cells, conditional formats, data validation, hyperlinks, autofilter,
  *   drawing anchors) plus chart series and defined names pointing at it are
  *   shifted the same way Excel would (shift-refs.ts).
  * - calcChain.xml is dropped and Excel is asked to recalculate on open.
  *
- * Anything we cannot patch safely (sheets added/removed/renamed, columns
- * inserted/deleted, tables, comments, array formulas, x14 extensions on a
- * restructured sheet...) returns a reason, and the caller falls back to the
+ * Anything we cannot patch safely (a row or column edit inside a table,
+ * a pivot table, an array formula or a filtered range; a sheet added with
+ * parts of its own...) returns a reason, and the caller falls back to the
  * ExcelJS rebuild, which is reported to the user.
  */
 import type JSZip from 'jszip';
@@ -24,7 +25,9 @@ import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { must } from '../common/must';
 import { XmlText, type Splice } from '../common/xml-edit';
-import { parseRange, quoteSheetName, toA1 } from './a1';
+import { MAX_COL, lettersToCol, parseRange, quoteSheetName, toA1 } from './a1';
+import { movedColumnAttributes, withColumnAttributes } from './col-attributes';
+import { columnSource, tablesOnSheet, type ColumnSource } from './table-columns';
 import { AxisMap, relativeSignature, transformFormula, type SheetTransform } from './formula';
 import {
   folderOf,
@@ -48,6 +51,7 @@ import {
   keepsPositions,
   mergedIndex,
   type MergePlan,
+  type Origin,
   type PlanSheet,
 } from './plan';
 import {
@@ -156,14 +160,6 @@ function planRefusal(plan: MergePlan, pkg: XlsxPackage, canAdd: boolean): PatchR
     return refuse('sheets were added', 'adding a sheet');
   if (!canAdd && kept.length < plan.sheets.length)
     return refuse('sheets were added', 'adding a sheet');
-  for (const planSheet of kept) {
-    // columns appended after Main's last move nothing; one inserted or deleted moves every address after it
-    if (!keepsPositions(planSheet.cols, 'main'))
-      return refuse(
-        `columns were inserted or deleted on “${planSheet.name}”`,
-        `inserting or deleting columns on “${planSheet.name}”`,
-      );
-  }
   return null;
 }
 
@@ -284,8 +280,8 @@ interface SheetPatch {
   skippedStyles: number;
   /** the workbook counts dates from 1904 */
   date1904: boolean;
-  /** how Main's rows move, on a sheet whose rows did */
-  moves?: { rows: AxisMap; shift: (formula: string) => string };
+  /** how Main's rows and columns move, on a sheet whose rows or columns did */
+  moves?: { rows: AxisMap; cols: AxisMap; shift: (formula: string) => string };
 }
 
 /** A cell to rewrite in place: its content in the result, and a new style index when one applies. */
@@ -582,6 +578,27 @@ function regenerateRows(sheet: SheetPatch): string | PatchRefusal {
   const { planSheet, result } = sheet;
   const moved = movedMainCells(sheet);
   if (!(moved instanceof Map)) return moved;
+  const { rows: rowMoves, cols } = must(
+    sheet.moves,
+    'a sheet whose rows or columns moved has its moves',
+  );
+  // Main's column of each of the result's (none for a column the draft inserted); past the
+  // columns the merge placed, Main's columns moved as the last did
+  const mainColumns = planSheet.cols.map((origin) => origin.main);
+  const lastPlaced = planSheet.cols.reduce<{ main: number; at: number }>(
+    (last, origin, i) => (origin.main === undefined ? last : { main: origin.main, at: i + 1 }),
+    { main: 0, at: 0 },
+  );
+  const mainColumnOf = (c: number): number | undefined =>
+    c <= mainColumns.length ? mainColumns[c - 1] : c - lastPlaced.at + lastPlaced.main;
+  /** Main's cells of a row where the result has them: columns deleted are left out */
+  const placed = (row: XmlRow | undefined): number[] =>
+    (row?.cells ?? []).flatMap((cell) => cols.get(cell.c) ?? []);
+  /** the style index of the cell of Main's row in the result's column `c` */
+  const styleAt = (row: XmlRow | undefined, c: number): string | undefined => {
+    const at = mainColumnOf(c);
+    return at === undefined ? undefined : styleIndexAt(row, at);
+  };
   const mainRows = new Map(sheet.rows.map((row) => [row.r, row]));
   const styledColumns = styledColumnsByRow(planSheet);
   const filledColumns = filledColumnsByRow(result);
@@ -604,8 +621,8 @@ function regenerateRows(sheet: SheetPatch): string | PatchRefusal {
     }
     const isNewRow = origin.main === undefined;
     const columns = new Set(filledColumns.get(r) ?? []);
-    for (const cell of template?.cells ?? []) columns.add(cell.c);
-    if (isNewRow && aboveFirst) for (const cell of below?.cells ?? []) columns.add(cell.c);
+    for (const c of placed(template)) columns.add(c);
+    if (isNewRow && aboveFirst) for (const c of placed(below)) columns.add(c);
     // a place whose format the merge decided, on any row (a format the draft gave an empty cell)
     for (const c of styledColumns.get(r) ?? []) columns.add(c);
     if (isNewRow) {
@@ -622,7 +639,7 @@ function regenerateRows(sheet: SheetPatch): string | PatchRefusal {
     for (const c of ordered) {
       const key = cellKey(r, c);
       const styleSource = planSheet.styleFrom[key];
-      let style = isNewRow ? undefined : styleIndexAt(template, c);
+      let style = isNewRow ? undefined : styleAt(template, c);
       // a draft cell with no style index has the default style, not the Main row's above
       let draftDefault = false;
       if (styleSource?.side === 'branch') {
@@ -656,7 +673,7 @@ function regenerateRows(sheet: SheetPatch): string | PatchRefusal {
         continue;
       }
       if (style === undefined && isNewRow && !draftDefault)
-        style = aboveFirst ? styleIndexAt(below, c) : template && styleIndexAt(template, c);
+        style = aboveFirst ? styleAt(below, c) : template && styleAt(template, c);
       const cell = result.cells[key];
       if (!cell && style === undefined) continue;
       written.push(c);
@@ -677,11 +694,10 @@ function regenerateRows(sheet: SheetPatch): string | PatchRefusal {
     );
   });
   // Main's rows past the last one the merge placed hold only formatting: they move with the rows above
-  const rows = must(sheet.moves, 'a sheet whose rows moved has its moves').rows;
   for (const row of sheet.rows) {
-    const r = rows.get(row.r);
+    const r = rowMoves.get(row.r);
     if (r === null || r <= planSheet.rows.length) continue;
-    const cellsOut = row.cells.flatMap((cell) => moved.get(cellKey(r, cell.c)) ?? []);
+    const cellsOut = placed(row).flatMap((c) => moved.get(cellKey(r, c)) ?? []);
     out.push(
       rowXml(
         rowAttributes(row.attrText, r, columnsKept ? row.cells.map((cell) => cell.c) : undefined),
@@ -694,32 +710,54 @@ function regenerateRows(sheet: SheetPatch): string | PatchRefusal {
 
 const RANGE = /^([A-Z]{1,3})(\d+)(?::([A-Z]{1,3})(\d+))?$/;
 
-/** A range's rows moved; 'cut' when the move changes its height (rows inserted or deleted inside it). */
-function movedSpan(ref: string, rows: AxisMap): string | 'cut' | null {
-  const parsed = RANGE.exec(ref);
-  if (!parsed) return null;
+/** A range's corners: top, left, bottom, right. */
+function rangeCorners(parsed: RegExpExecArray): [number, number, number, number] {
   const top = Number(parsed[2]);
-  const bottom = parsed[4] === undefined ? top : Number(parsed[4]);
-  const newTop = rows.get(top);
-  const newBottom = rows.get(bottom);
-  if (newTop === null || newBottom === null || newBottom - newTop !== bottom - top) return 'cut';
-  return parsed[3] === undefined
-    ? `${parsed[1]}${newTop}`
-    : `${parsed[1]}${newTop}:${parsed[3]}${newBottom}`;
+  const left = lettersToCol(parsed[1]);
+  return [
+    top,
+    left,
+    parsed[4] === undefined ? top : Number(parsed[4]),
+    parsed[3] === undefined ? left : lettersToCol(parsed[3]),
+  ];
 }
 
-/** A shared formula's range moved: from its first surviving row to its last. */
-function sharedSpan(ref: string, rows: AxisMap): string | null {
+/** A range written from its corners, one cell as one address. */
+const spanText = (
+  top: number,
+  left: number,
+  bottom: number,
+  right: number,
+  one: boolean,
+): string => (one ? toA1(top, left) : `${toA1(top, left)}:${toA1(bottom, right)}`);
+
+/** A range moved with its rows and columns; 'cut' when the move changes its size (lines inserted or deleted inside it). */
+function movedSpan(ref: string, rows: AxisMap, cols: AxisMap): string | 'cut' | null {
   const parsed = RANGE.exec(ref);
   if (!parsed) return null;
-  const top = Number(parsed[2]);
-  const bottom = parsed[4] === undefined ? top : Number(parsed[4]);
+  const [top, left, bottom, right] = rangeCorners(parsed);
+  const [newTop, newLeft, newBottom, newRight] = [
+    rows.get(top),
+    cols.get(left),
+    rows.get(bottom),
+    cols.get(right),
+  ];
+  if (newTop === null || newLeft === null || newBottom === null || newRight === null) return 'cut';
+  if (newBottom - newTop !== bottom - top || newRight - newLeft !== right - left) return 'cut';
+  return spanText(newTop, newLeft, newBottom, newRight, parsed[3] === undefined);
+}
+
+/** A shared formula's range moved: from its first surviving row and column to its last. */
+function sharedSpan(ref: string, rows: AxisMap, cols: AxisMap): string | null {
+  const parsed = RANGE.exec(ref);
+  if (!parsed) return null;
+  const [top, left, bottom, right] = rangeCorners(parsed);
   const newTop = rows.rangeStart(top, bottom);
   const newBottom = rows.rangeEnd(top, bottom);
-  if (newTop === null || newBottom === null) return null;
-  return parsed[3] === undefined
-    ? `${parsed[1]}${newTop}`
-    : `${parsed[1]}${newTop}:${parsed[3]}${newBottom}`;
+  const newLeft = cols.rangeStart(left, right);
+  const newRight = cols.rangeEnd(left, right);
+  if (newTop === null || newBottom === null || newLeft === null || newRight === null) return null;
+  return spanText(newTop, newLeft, newBottom, newRight, parsed[3] === undefined);
 }
 
 /**
@@ -733,8 +771,8 @@ function sharedSpan(ref: string, rows: AxisMap): string | null {
  */
 function movedMainCells(sheet: SheetPatch): Map<string, string> | PatchRefusal {
   const out = new Map<string, string>();
-  const moves = must(sheet.moves, 'a sheet whose rows moved has its moves');
-  const { rows, shift } = moves;
+  const moves = must(sheet.moves, 'a sheet whose rows or columns moved has its moves');
+  const { rows, cols, shift } = moves;
   const { mainSheet, result, planSheet } = sheet;
   // the cells to copy, and how each moves
   const kept: Array<{ cell: XmlCell; key: string; move: CellMove; after: CellModel | undefined }> =
@@ -747,10 +785,12 @@ function movedMainCells(sheet: SheetPatch): Map<string, string> | PatchRefusal {
     const r = rows.get(row.r);
     if (r === null) continue;
     for (const cell of row.cells) {
-      const key = cellKey(r, cell.c);
+      const c = cols.get(cell.c);
+      if (c === null) continue;
+      const key = cellKey(r, c);
       const before = mainSheet.cells[cellKey(row.r, cell.c)];
       const after = result.cells[key];
-      const move: CellMove = { address: toA1(r, cell.c) };
+      const move: CellMove = { address: toA1(r, c) };
       if (isEmptyCell(before) || isEmptyCell(after)) {
         if (isEmptyCell(before) && isEmptyCell(after) && !cell.formula)
           kept.push({ cell, key, move, after });
@@ -788,10 +828,10 @@ function movedMainCells(sheet: SheetPatch): Map<string, string> | PatchRefusal {
       if (text !== null) move.formulaText = shift(text);
       const at = `“${planSheet.name}”!${toA1(row.r, cell.c)}`;
       if ((info?.type === 'array' || info?.type === 'dataTable') && info.ref !== undefined) {
-        const span = movedSpan(info.ref, rows);
+        const span = movedSpan(info.ref, rows, cols);
         if (span === 'cut')
           return refuse(
-            `a row edit cuts the ${info.type === 'array' ? 'array formula' : 'data table'} at ${at}`,
+            `a row or column edit cuts the ${info.type === 'array' ? 'array formula' : 'data table'} at ${at}`,
           );
         if (span === null) return refuse(`the formula at ${at} has a range Excel does not write`);
         move.formulaAttributes = { ref: span };
@@ -802,7 +842,7 @@ function movedMainCells(sheet: SheetPatch): Map<string, string> | PatchRefusal {
           if (given === undefined) continue;
           const shifted = shift(given);
           if (shifted.includes('#REF!'))
-            return refuse(`a row edit deletes an input cell of the data table at ${at}`);
+            return refuse(`a row or column edit deletes an input cell of the data table at ${at}`);
           (move.formulaAttributes ??= {})[input] = shifted;
         }
       }
@@ -813,11 +853,11 @@ function movedMainCells(sheet: SheetPatch): Map<string, string> | PatchRefusal {
           groups.set(info.si, group);
         }
         group.members.push(kept.length);
-        const sig = relativeSignature(after.formula ?? '', r, cell.c);
+        const sig = relativeSignature(after.formula ?? '', r, c);
         if (group.sig === null) group.sig = sig;
         else if (group.sig !== sig) group.expand = true;
         if (info.ref !== undefined) {
-          const span = sharedSpan(info.ref, rows);
+          const span = sharedSpan(info.ref, rows, cols);
           if (span === null) group.expand = true;
           else move.formulaAttributes = { ref: span };
         }
@@ -827,9 +867,10 @@ function movedMainCells(sheet: SheetPatch): Map<string, string> | PatchRefusal {
   }
   // a group whose first cell is gone, or whose cells no longer follow it, is written out
   for (const row of sheet.rows) {
-    if (rows.get(row.r) !== null) continue;
+    const rowKept = rows.get(row.r) !== null;
     for (const cell of row.cells)
       if (
+        !(rowKept && cols.get(cell.c) !== null) &&
         cell.formula?.type === 'shared' &&
         cell.formula.ref !== undefined &&
         cell.formula.si !== undefined
@@ -841,7 +882,7 @@ function movedMainCells(sheet: SheetPatch): Map<string, string> | PatchRefusal {
   for (const [si, group] of groups) {
     // the group's first cell went with its row: the next one carries the formula, as Excel does
     if (group.lostRef !== undefined && !group.expand && group.members.length) {
-      const span = sharedSpan(group.lostRef, rows);
+      const span = sharedSpan(group.lostRef, rows, cols);
       const first = kept[group.members[0]];
       if (span !== null) {
         first.move.formulaElement = `<f t="shared" ref="${span}" si="${escapeXml(si)}">${escapeXml(first.after?.formula ?? '')}</f>`;
@@ -933,6 +974,37 @@ function renamedTitles(appXml: string, renames: Map<string, string>): string {
   return out;
 }
 
+/**
+ * The sheet filter's columns renumbered after a column edit: a filtered
+ * column is counted from the filter's first column (`colId`), so each
+ * follows its column, and one on a deleted column goes with it. `before` is
+ * the sheet as Main wrote it, whose filter's first column the count started
+ * from; `xml` the patched sheet, whose filter's range has moved already.
+ */
+function filterColumnsMoved(xml: string, before: string, cols: AxisMap, maxDepth: number): string {
+  const sheetFilter = (text: string) => {
+    const part = new XmlText(text, ['worksheet', 'autoFilter', 'filterColumn'], maxDepth);
+    const root = part.root();
+    const filter = root && part.childOf(root, 'autoFilter');
+    return { part, filter, ref: filter && part.attribute(filter, 'ref') };
+  };
+  const was = sheetFilter(before);
+  const now = sheetFilter(xml);
+  if (!was.ref || !now.filter || !now.ref) return xml;
+  const left = parseRange(was.ref.replaceAll('$', '')).c1;
+  const newLeft = parseRange(now.ref.replaceAll('$', '')).c1;
+  const splices: Splice[] = [];
+  for (const column of now.part.childrenOf(now.filter, 'filterColumn')) {
+    const colId = Number(now.part.attribute(column, 'colId'));
+    if (!Number.isInteger(colId) || colId < 0) continue;
+    const moved = cols.get(left + colId);
+    if (moved === null) splices.push({ from: column.start, to: column.end, text: '' });
+    else if (moved - newLeft !== colId)
+      splices.push(now.part.setAttribute(column, 'colId', String(moved - newLeft)));
+  }
+  return splices.length ? now.part.spliced(splices) : xml;
+}
+
 /** A pivot cache's worksheet sources that read a renamed sheet, given its new name. */
 function renamedPivotSources(xml: string, renames: Map<string, string>, maxDepth: number): string {
   const part = new XmlText(xml, ['*:pivotCacheDefinition', '*:worksheetSource'], maxDepth);
@@ -1018,9 +1090,24 @@ const mainNameOf = (planSheet: PlanSheet): string =>
   must(planSheet.mainName, `the sheet “${planSheet.name}” is Main's`);
 
 /**
- * The sheets whose rows move, by their names in Main's file (lower-cased).
- * Each one's rows are written again (regenerateRows), and what refers to
- * them is moved.
+ * How Main's lines of one axis move into the result, or undefined when they
+ * stay: lines added after Main's last move nothing (a drawing whose edge lies
+ * in one stays where it is, as in the draft's own file); lines deleted at the
+ * end move nothing either, but what pointed at them must shrink or go, so
+ * those keep their map.
+ */
+function axisMoves(origins: Origin[], mainCount: number, planned?: number): AxisMap | undefined {
+  const mainLines = origins.filter((origin) => origin.main !== undefined).length;
+  const counted = Math.max(mainCount, planned ?? 0);
+  if (keepsPositions(origins, 'main') && mainLines >= counted) return undefined;
+  const lastMain = origins.reduce((last, origin) => Math.max(last, origin.main ?? 0), 0);
+  return axisMapFromOrigins(origins, 'main', Math.max(counted, lastMain));
+}
+
+/**
+ * The sheets whose rows or columns move, by their names in Main's file
+ * (lower-cased). Each one's rows are written again (regenerateRows), its
+ * columns' settings moved, and what refers to them is moved.
  */
 function rowTransforms(plan: MergePlan, mainModel: WorkbookModel): Map<string, SheetTransform> {
   const transforms = new Map<string, SheetTransform>();
@@ -1029,21 +1116,13 @@ function rowTransforms(plan: MergePlan, mainModel: WorkbookModel): Map<string, S
       mainModel.sheets.find((sheet) => sheet.name === planSheet.mainName),
       `Main's model has the sheet “${planSheet.mainName}”`,
     );
-    // rows added after Main's last move nothing (a drawing whose edge lies in one stays where it
-    // is, as in the draft's own file); rows deleted at the end move nothing either, but what
-    // pointed at them must shrink or go, so those keep their transform
-    const mainRows = planSheet.rows.filter((origin) => origin.main !== undefined).length;
-    const counted = Math.max(mainSheet.rowCount, planSheet.mainLength ?? 0);
-    if (keepsPositions(planSheet.rows, 'main') && mainRows >= counted) continue;
-    const lastMainRow = planSheet.rows.reduce(
-      (last, origin) => Math.max(last, origin.main ?? 0),
-      0,
-    );
-    const mainLength = Math.max(counted, lastMainRow);
+    const rows = axisMoves(planSheet.rows, mainSheet.rowCount, planSheet.mainLength);
+    const cols = axisMoves(planSheet.cols, mainSheet.colCount);
+    if (!rows && !cols) continue;
     transforms.set(mainNameOf(planSheet).toLowerCase(), {
       newName: planSheet.name,
-      rows: axisMapFromOrigins(planSheet.rows, 'main', mainLength),
-      cols: AxisMap.identity(),
+      rows: rows ?? AxisMap.identity(),
+      cols: cols ?? AxisMap.identity(),
     });
   }
   return transforms;
@@ -1067,7 +1146,10 @@ async function shiftSheetParts(
   rows: AxisMap,
   shiftRefs: ShiftRefs,
   maxDepth: number,
-): Promise<{ touched: string[] } | { refusal: string }> {
+  cols: AxisMap = AxisMap.identity(),
+  /** the table columns the draft inserted, which Main's tables gain */
+  inserted?: ColumnSource,
+): Promise<{ touched: string[] } | { refusal: string; change?: string }> {
   const touched: string[] = [];
   for (const rel of await readRels(zip, sheetPath, maxDepth)) {
     if (rel.mode === 'External' || !rel.type) continue;
@@ -1076,15 +1158,15 @@ async function shiftSheetParts(
     if (text === undefined) continue;
     let shifted: string;
     if (TABLE.test(rel.type)) {
-      const table = shiftTable(text, sheet, rows, shiftRefs, maxDepth);
+      const table = shiftTable(text, sheet, rows, shiftRefs, maxDepth, cols, inserted);
       if ('refusal' in table) return table;
       shifted = table.xml;
     } else if (PIVOT_TABLE.test(rel.type)) {
-      const pivot = shiftPivotTable(text, sheet, rows, shiftRefs, maxDepth);
+      const pivot = shiftPivotTable(text, sheet, rows, shiftRefs, maxDepth, cols);
       if ('refusal' in pivot) return pivot;
       shifted = pivot.xml;
     } else if (COMMENTS.test(rel.type)) shifted = shiftComments(text, sheet, shiftRefs, maxDepth);
-    else if (LEGACY_DRAWING.test(rel.type)) shifted = shiftLegacyDrawing(text, rows);
+    else if (LEGACY_DRAWING.test(rel.type)) shifted = shiftLegacyDrawing(text, rows, cols);
     else continue;
     if (shifted === text) continue;
     zip.file(path, shifted);
@@ -1100,6 +1182,7 @@ async function shiftDrawings(
   drawingIds: string[],
   rows: AxisMap,
   maxDepth: number,
+  cols: AxisMap = AxisMap.identity(),
 ): Promise<string[]> {
   if (!drawingIds.length) return [];
   const touched: string[] = [];
@@ -1110,7 +1193,7 @@ async function shiftDrawings(
     const drawingPath = resolveTarget(folderOf(sheetPath), rel.target);
     const drawingXml = await zip.file(drawingPath)?.async('string');
     if (!drawingXml) continue;
-    const shifted = shiftDrawingAnchors(drawingXml, rows, maxDepth);
+    const shifted = shiftDrawingAnchors(drawingXml, rows, maxDepth, cols);
     if (shifted === drawingXml) continue;
     zip.file(drawingPath, shifted);
     touched.push(drawingPath);
@@ -1223,7 +1306,11 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     let inner: string | null;
     if (transform) {
       restructured.push(planSheet.name);
-      sheet.moves = { rows: transform.rows, shift: (text) => shiftRefs(text, mainName) };
+      sheet.moves = {
+        rows: transform.rows,
+        cols: transform.cols,
+        shift: (text) => shiftRefs(text, mainName),
+      };
       const regenerated = regenerateRows(sheet);
       if (typeof regenerated !== 'string') return regenerated;
       inner = regenerated;
@@ -1259,7 +1346,9 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         return refuse(`an extended rule on “${planSheet.name}” is stored in an unusual form`);
       splices.push(...extended);
       if (transform)
-        splices.push(...objectAnchorSplices(sheetXml, transform.rows, input.limits.depth));
+        splices.push(
+          ...objectAnchorSplices(sheetXml, transform.rows, input.limits.depth, transform.cols),
+        );
     }
     if (inner !== null) {
       const dimension = worksheet.dimensionSplice(sheet.result, transform !== undefined);
@@ -1269,7 +1358,17 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       if (isAdded) touched.push(path);
       continue;
     }
-    zip.file(path, worksheet.part.spliced(splices));
+    let patchedXml = worksheet.part.spliced(splices);
+    // each column's own settings move with it; a deleted column's go
+    if (transform && !transform.cols.isIdentity()) {
+      const columns = movedColumnAttributes(sheetXml, transform.cols);
+      for (const c of columns.keys()) if (c > MAX_COL) columns.delete(c);
+      const placed = withColumnAttributes(patchedXml, columns);
+      if (placed === null)
+        return refuse(`could not move the column settings of “${planSheet.name}”`);
+      patchedXml = filterColumnsMoved(placed, sheetXml, transform.cols, input.limits.depth);
+    }
+    zip.file(path, patchedXml);
     touched.push(path);
     if (transform) {
       touched.push(
@@ -1279,8 +1378,22 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
           worksheet.drawingIds(),
           transform.rows,
           input.limits.depth,
+          transform.cols,
         )),
       );
+      // a column the draft inserted inside a table: the draft's definition of it
+      const draftPkg = draftStyles.pkg;
+      const draftPath = planSheet.branchName
+        ? draftPkg?.sheetPaths.get(planSheet.branchName)
+        : undefined;
+      const inserted =
+        draftPkg && draftPath && !transform.cols.isIdentity()
+          ? columnSource(
+              planSheet,
+              { branch: tablesOnSheet(draftPkg.verified, draftPath, input.limits.depth) },
+              'main',
+            )
+          : undefined;
       const parts = await shiftSheetParts(
         zip,
         path,
@@ -1288,8 +1401,10 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         transform.rows,
         shiftRefs,
         input.limits.depth,
+        transform.cols,
+        inserted,
       );
-      if ('refusal' in parts) return refuse(parts.refusal);
+      if ('refusal' in parts) return refuse(parts.refusal, parts.change);
       touched.push(...parts.touched);
     }
   }
@@ -1312,7 +1427,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     for (const name of movedInMain) {
       const cacheXml = await partText(zip, path);
       const shifted = shiftPivotCache(cacheXml, name, shiftRefs, input.limits.depth);
-      if ('refusal' in shifted) return refuse(shifted.refusal);
+      if ('refusal' in shifted) return refuse(shifted.refusal, shifted.change);
       if (shifted.xml === cacheXml) continue;
       zip.file(path, shifted.xml);
       touched.push(path);

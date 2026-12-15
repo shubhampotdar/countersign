@@ -1,9 +1,9 @@
 /**
  * A merge whose written file fails the self-check for real, from three files the engine track
- * made: the draft inserts a column on a sheet whose Excel table a formula uses, and the rebuilt
- * file drops the table. The request page says so before anyone presses Merge (the preview runs
- * the self-check), with the engine's problem and its way through; a merge sent anyway is refused
- * as blocked in the same words, before anything is written. The timeline's and evidence pack's
+ * made: Main and the draft each add a column named “Note” to an Excel table a formula uses, which
+ * cannot be patched, and the rebuilt file drops the table. The request page says so before anyone
+ * presses Merge (the preview runs the self-check), with the engine's problem and its way through;
+ * a merge sent anyway is refused as blocked in the same words, before anything is written. The timeline's and evidence pack's
  * "merge refused" entries come only from a check that fails at merge time after the preview's
  * passed, which these files cannot reach: the component tests cover them with the engine's answer.
  */
@@ -26,7 +26,8 @@ const FILES = path.resolve('tests/web/fixtures/self-check-fails');
 const HARBOR_WAY = 1;
 /** what the engine says of this merge (tests/web/fixtures/engine-self-check-failed.json) */
 const PROBLEM = 'S1!C5: Table1[Amt] names no table of the workbook';
-const WAY = 'Inserting or deleting columns on “S1” cannot be merged by Countersign yet.';
+const WAY =
+  'Adding a second column named “Note” to the table “Table1” on “S1” cannot be merged by Countersign yet.';
 const marcus = asPerson('marcus');
 const elena = asPerson('elena');
 

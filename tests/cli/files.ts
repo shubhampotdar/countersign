@@ -71,13 +71,26 @@ const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
  * A one-sheet workbook (S1) with an Excel table, Table1, on columns `first`
  * and the next, whose totals cell is SUBTOTAL(109,Table1[Amt]), and a note
  * in the cell right of it two columns over. `first` "B" is the book with a
- * column inserted at A.
+ * column inserted at A; "inside", with a column inserted at B, inside the
+ * table, which Excel makes a table column of its own ("Note"); "after", with
+ * a column "Note" added to the table after Amt, at C.
  */
-export function tableWorkbook(note: string, first: 'A' | 'B' = 'A'): Promise<Buffer> {
-  const [a, b, n] = first === 'A' ? ['A', 'B', 'E'] : ['B', 'C', 'F'];
+export function tableWorkbook(
+  note: string,
+  first: 'A' | 'B' | 'inside' | 'after' = 'A',
+): Promise<Buffer> {
+  const [a, b, n] =
+    first === 'A' || first === 'after'
+      ? ['A', 'B', first === 'A' ? 'E' : 'F']
+      : first === 'B'
+        ? ['B', 'C', 'F']
+        : ['A', 'C', 'F'];
+  const inside = first === 'inside';
+  const after = first === 'after';
+  const last = after ? 'C' : b;
   const rows = [
-    `<row r="1">${inlineText(`${a}1`, 'Name')}${inlineText(`${b}1`, 'Amt')}${inlineText(`${n}1`, note)}</row>`,
-    `<row r="2">${inlineText(`${a}2`, 'a')}<c r="${b}2"><v>1</v></c></row>`,
+    `<row r="1">${inlineText(`${a}1`, 'Name')}${inside ? inlineText('B1', 'Note') : ''}${inlineText(`${b}1`, 'Amt')}${after ? inlineText('C1', 'Note') : ''}${inlineText(`${n}1`, note)}</row>`,
+    `<row r="2">${inlineText(`${a}2`, 'a')}${inside ? inlineText('B2', 'x') : ''}<c r="${b}2"><v>1</v></c>${after ? inlineText('C2', 'y') : ''}</row>`,
     `<row r="3">${inlineText(`${a}3`, 'Total')}<c r="${b}3"><f>SUBTOTAL(109,Table1[Amt])</f><v>1</v></c></row>`,
   ];
   const zip = new JSZip();
@@ -107,7 +120,7 @@ export function tableWorkbook(note: string, first: 'A' | 'B' = 'A'): Promise<Buf
   );
   zip.file(
     'xl/tables/table1.xml',
-    `${XML_HEAD}<table xmlns="${MAIN_NS}" id="1" name="Table1" displayName="Table1" ref="${a}1:${b}3" totalsRowCount="1"><autoFilter ref="${a}1:${b}2"/><tableColumns count="2"><tableColumn id="1" name="Name" totalsRowLabel="Total"/><tableColumn id="2" name="Amt" totalsRowFunction="sum"/></tableColumns><tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>`,
+    `${XML_HEAD}<table xmlns="${MAIN_NS}" id="1" name="Table1" displayName="Table1" ref="${a}1:${last}3" totalsRowCount="1"><autoFilter ref="${a}1:${last}2"/><tableColumns count="${inside || after ? 3 : 2}"><tableColumn id="1" name="Name" totalsRowLabel="Total"/>${inside ? '<tableColumn id="3" name="Note"/>' : ''}<tableColumn id="2" name="Amt" totalsRowFunction="sum"/>${after ? '<tableColumn id="3" name="Note"/>' : ''}</tableColumns><tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>`,
   );
   return zip.generateAsync({ type: 'nodebuffer' });
 }

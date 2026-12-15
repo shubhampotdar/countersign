@@ -266,7 +266,7 @@ describe('merging structural and formatting change requests at size', () => {
     expect(formula.branch?.formula).toContain("'Annual CF'!B14/B18");
   });
 
-  it('falls back to the rebuilding writer for a column change behind Main, and says so', async () => {
+  it('patches a column change behind Main (columns on the patch writer since round 11)', async () => {
     const res = engineFor('xlsx').merge(
       await build('m3', m3),
       await build('exit', bayview.exitFix(m3)),
@@ -278,8 +278,8 @@ describe('merging structural and formatting change requests at size', () => {
       main: built('exit'),
       branch: built('cols'),
     });
-    expect(out.writer).toBe('rebuild');
-    expect(out.notices[0]).toMatch(/rebuilt because columns were inserted or deleted/);
+    expect(out.writer).toBe('patch');
+    expect(out.notices.join('\n')).not.toMatch(/rebuilt/);
     expect(res.selfCheck(await parseXlsx(out.buffer)).ok).toBe(true);
   });
 });

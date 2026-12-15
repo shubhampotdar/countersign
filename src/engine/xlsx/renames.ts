@@ -30,8 +30,9 @@ export interface TableNaming {
   /**
    * What the other side removed, as this side names it (`namedIn`'s keys: a
    * table, or a table's column): a formula of the side that names one
-   * breaks. Main's removals only: a table the draft removes or narrows stays
-   * as Main's, whose table part is kept (unmodelled.ts).
+   * breaks. Main's removals, and the columns the draft deleted from a table
+   * (the patch writer narrows Main's table with them); a table the draft
+   * removes stays as Main's, whose table part is kept (unmodelled.ts).
    */
   removedFor: Record<Side, ReadonlySet<string>>;
 }
@@ -111,6 +112,7 @@ export function tableNaming(
   /** each side's table -> the merged table, for the tables list */
   const renamedTable = new Map<TableRange, { name: string; columns?: string[] }>();
   const removedByMain = new Set<string>();
+  const removedByDraft = new Set<string>();
   for (const table of base) {
     const key = lower(table.name);
     const ours = main.get(key);
@@ -122,6 +124,13 @@ export function tableNaming(
         const column = columnOf(table, theirs, i);
         if (!ours.columnIds?.includes(table.columnIds?.[i] ?? '') && column !== undefined)
           removedByMain.add(`${lower(theirs.name)}[${lower(column)}]`);
+      });
+    // a column the draft deleted from the table: its id gone from the draft's
+    if (ours && theirs && table.columnIds && theirs.columnIds)
+      (table.columns ?? []).forEach((_, i) => {
+        const column = columnOf(table, ours, i);
+        if (!theirs.columnIds?.includes(table.columnIds?.[i] ?? '') && column !== undefined)
+          removedByDraft.add(`${lower(ours.name)}[${lower(column)}]`);
       });
     const name =
       ours && ours.name !== table.name ? ours.name : (theirs?.name ?? ours?.name ?? table.name);
@@ -162,7 +171,7 @@ export function tableNaming(
   return {
     rewrite: { base: rewriter('base'), main: rewriter('main'), branch: rewriter('branch') },
     tables: { base: tablesOf('base'), main: tablesOf('main'), branch: tablesOf('branch') },
-    removedFor: { main: new Set(), branch: removedByMain },
+    removedFor: { main: removedByDraft, branch: removedByMain },
   };
 }
 

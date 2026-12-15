@@ -131,26 +131,39 @@ unit of the fifteenth digit ([`financial.test.ts`](../tests/engine/financial.tes
 HyperFormula is licensed under GPLv3 (or a commercial licence). Distributing this app, or a product
 built on it, means complying with the GPL or buying that licence.
 
-## 3. Columns are rebuilt, not patched, and so are some sheets added or removed
+## 3. Some merges are rebuilt, not patched
 
 A merge is written one of two ways. The patch writer edits Main's file in place and keeps every part
 it had no reason to touch, byte for byte. The rebuild writer writes the whole workbook again through
-ExcelJS, and loses what ExcelJS does not keep. In 1.0 the patch writer moves rows, and renames,
-reorders, removes and adds sheets. A sheet the draft added is brought into Main's file with its
+ExcelJS, and loses what ExcelJS does not keep. In 1.0 the patch writer inserts, deletes and moves
+rows and columns, and renames, reorders, removes and adds sheets. A sheet the draft added is brought into Main's file with its
 formats (as Main's style indexes), strings, row heights and column widths; one with parts of its own
 (drawings, notes, tables, links, printer settings) or extensions (sparklines, newer rules) is not. A
 sheet removed takes with it every part only it reached; one that a part staying behind still reads
 (a chart's series, a validation list, a pivot cache, a formula naming a table on it) is not. So the
-rebuild writer is used when columns are inserted or deleted, for those sheets added or removed, and
-when a row edit does what Excel itself would not (deletes a table's header row, or every row of a
-table or of a pivot table's source, or falls inside a pivot table's output).
+rebuild writer is used for those sheets added or removed; when a row edit does what Excel itself
+would not (deletes a table's header row, or every row of a table or of a pivot table's source, or
+falls inside a pivot table's output); when a column edit falls inside a pivot table or the range a
+pivot table reads; and when both sides add a column of the same name to one Excel table, which
+cannot have two.
 
-Rows inserted or deleted anywhere else are patched, and a sheet's parts move with them: Excel tables
-and their filters, notes and threaded comments and the boxes that show them, extended conditional
-formats and data validation, sparklines, the anchors of embedded objects and form controls, and the
-source range of a pivot cache fed by the sheet (marked to refresh when Excel opens the file). Rows
-added after the last row move nothing. All 19 real workbooks take a row insert and a row delete on
-the patch writer.
+Rows and columns inserted, deleted or moved anywhere else are patched, and a sheet's parts move with
+them: Excel tables and their filters and sorts, notes and threaded comments and the boxes that show them,
+extended conditional formats and data validation, sparklines, page breaks, the anchors of drawings,
+embedded objects and form controls, and the source range of a pivot cache fed by the sheet (marked
+to refresh when Excel opens the file). Each column's own settings (its width, style, hiding and
+outline level) move with it and go with a deleted column; a column the draft inserted has the
+draft's; a sheet filter's filtered columns keep their own. Lines added after the last move nothing.
+
+A column inserted or deleted inside an Excel table, or added at its edge, is patched too. The table
+gains the inserting side's own column, as Excel wrote it: its name (its header cell's text), its
+calculated formula, its totals function, and its id, numbered anew when the other side gave that
+number to a column of its own. A deleted column's definition goes, and so do the table filter's
+condition and the sort condition on it. A formula that names a deleted column breaks the way Excel
+breaks it: in the table's own calculated or totals formulas it becomes `#REF!`, and a formula the
+other side added or edited that names it is a conflict that says so, with the choice to keep it
+as `#REF!` or clear the cell.
+All 19 real workbooks take a row insert and a row delete on the patch writer.
 
 A sheet renamed by either side is renamed in place: in the workbook, the document properties, every
 formula, defined name, chart series, rule, link, table formula, form control and pivot source that
@@ -158,7 +171,7 @@ names it, with the rest of Main's file kept byte for byte. A table renamed with 
 same way, and a macro workbook keeps its macros exactly.
 
 The rebuild moves every cell, formula and defined name. What it
-cannot carry it names, one by one, before anyone merges: on a sheet whose columns moved, its Excel
+cannot carry it names, one by one, before anyone merges: on a sheet whose columns it moved, its Excel
 tables, hyperlinks, filter and sort, protected ranges, ignored error checks, watched cells, scenarios,
 data consolidation, sparklines and page breaks; in the workbook, charts, pivot tables, drawings,
 threaded comments and form controls. Notes are kept, but their boxes are drawn again beside their
@@ -166,17 +179,16 @@ cells. When what is left would be a file Excel repairs on opening (a formula sti
 rebuild dropped, a table whose header cells no longer match its columns), the merge is refused
 instead, with the way through:
 
-> Inserting or deleting columns on “Data” cannot be merged by Countersign yet. Make the change in
-> Excel on top of Main as it is now, and propose that file instead.
+> Adding a second column named “Note” to the table “Prices” on “Data” cannot be merged by
+> Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file
+> instead.
 
 What it does not keep of Main's settings and formats (views, page setup, default sizes, the default
 format) the check of the merged file names, place by place.
 
-This was checked for every kind of place a reference can live, on a column insert, a column delete
-and a rename ([`reference-places.test.ts`](../tests/engine/reference-places.test.ts)): on a rename
-each is moved; on a column edit each is moved, named, or the merge is refused; none is left
-silently. Sheets added, removed or moved are on the patch writer; columns are the next engine item
-([roadmap](roadmap.md)).
+This was checked for every kind of place a reference can live, on a row insert, a row delete, a column
+insert, a column delete and a rename ([`reference-places.test.ts`](../tests/engine/reference-places.test.ts)):
+on the patch writer each is moved; none is left silently.
 
 ## 4. What a merge compares, and what it carries whole
 
@@ -315,8 +327,9 @@ cannot do what Excel would:
 - a row edit that deletes a table's header row, or every data row of a table, when a formula names
   the table (its own totals row, say): the rebuild writer would drop the table and leave a file Excel
   repairs. Without such a formula the edit goes ahead, and the dropped table is named;
-- a column insert or delete, or a sheet added or removed, that would leave a file Excel repairs on
-  opening ([item 3](#3-columns-are-rebuilt-not-patched-and-so-are-some-sheets-added-or-removed)).
+- a column of the same name added to one table by both sides, a column edit inside a pivot table,
+  or a sheet added or removed, that would leave a file Excel repairs on
+  opening ([item 3](#3-some-merges-are-rebuilt-not-patched)).
 
 A row edit that deletes every row of a pivot table's source, or falls inside a pivot table's output,
 goes to the rebuild writer, which names what it loses.

@@ -176,7 +176,7 @@ describe('a sheet reaching its far corner', { timeout: 300_000 }, () => {
     expect(valueAt(outcome.reread, 1, 2)).toBe(10);
   });
 
-  it('merges a column the draft inserted, rebuilding the sheet', async () => {
+  it('merges a column the draft inserted, patching the sheet', async () => {
     // the corner cell starts one column in, so the inserted column moves it to the corner
     const { XFD1048576: corner, ...top } = BASE;
     const base = { ...top, XFC1048576: corner };
@@ -187,7 +187,7 @@ describe('a sheet reaching its far corner', { timeout: 300_000 }, () => {
     });
     expect(outcome.merged.ms).toBeLessThan(QUICKLY_MS);
     expect(outcome.written.ms).toBeLessThan(QUICKLY_MS);
-    expect(outcome.written.value.writer).toBe('rebuild');
+    expect(outcome.written.value.writer).toBe('patch');
     expect(outcome.checked.value.ok).toBe(true);
     expect(valueAt(outcome.reread, 1, 3)).toBe(10);
     expect(valueAt(outcome.reread, 1, 2)).toBe('New');

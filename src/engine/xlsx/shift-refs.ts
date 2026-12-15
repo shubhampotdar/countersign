@@ -36,7 +36,7 @@ import { must } from '../common/must';
 import { escapeXml, setAttribute as setAttributeText, unescapeXml } from '../common/xml';
 import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
 import { offsetFormula, type AxisMap } from './formula';
-import { lettersToCol, toA1 } from './a1';
+import { colToLetters, lettersToCol, toA1 } from './a1';
 import { WorksheetText } from './sheet-xml';
 
 /**
@@ -273,32 +273,45 @@ export function sheetRangeSplices(
     const shifted = shiftRangeList(range, on, shift);
     if (shifted && shifted !== range) splices.push(part.setAttribute(source, 'ref', shifted));
   }
-  // manual page breaks after a row: a break follows its row, and goes with it
-  for (const list of part.named('rowBreaks')) {
-    const breaks = part.childrenOf(list, 'brk');
-    let kept = breaks.length;
-    for (const brk of breaks) {
-      const id = Number(part.attribute(brk, 'id'));
-      if (!Number.isInteger(id) || id < 1) continue;
-      const moved = /\d+$/.exec(shift(`$A${id}`, name));
-      if (!moved) {
-        splices.push({ from: brk.start, to: brk.end, text: '' });
-        kept--;
-      } else if (Number(moved[0]) !== id) splices.push(part.setAttribute(brk, 'id', moved[0]));
+  // manual page breaks after a row or a column: a break follows its line, and goes with it
+  for (const [listName, lineAt] of [
+    // whole rows and whole columns, so a break moves along its own axis only
+    ['rowBreaks', (id: number) => /^\$?(\d+):/.exec(shift(`${id}:${id}`, name))?.[1]],
+    [
+      'colBreaks',
+      (id: number) => {
+        const moved = /^\$?([A-Z]{1,3}):/.exec(
+          shift(`${colToLetters(id)}:${colToLetters(id)}`, name),
+        );
+        return moved ? String(lettersToCol(moved[1])) : undefined;
+      },
+    ],
+  ] as const)
+    for (const list of part.named(listName)) {
+      const breaks = part.childrenOf(list, 'brk');
+      let kept = breaks.length;
+      for (const brk of breaks) {
+        const id = Number(part.attribute(brk, 'id'));
+        if (!Number.isInteger(id) || id < 1) continue;
+        const moved = lineAt(id);
+        if (moved === undefined) {
+          splices.push({ from: brk.start, to: brk.end, text: '' });
+          kept--;
+        } else if (Number(moved) !== id) splices.push(part.setAttribute(brk, 'id', moved));
+      }
+      if (kept !== breaks.length) {
+        // both counts in one splice of the list's tag
+        let text = part.attributeText(list);
+        for (const attribute of ['count', 'manualBreakCount'])
+          if (part.attribute(list, attribute) !== undefined)
+            text = setAttributeText(text, attribute, String(kept));
+        splices.push({
+          from: list.nameEnd,
+          to: list.openEnd - (list.empty ? 2 : 1),
+          text,
+        });
+      }
     }
-    if (kept !== breaks.length) {
-      // both counts in one splice of the list's tag
-      let text = part.attributeText(list);
-      for (const attribute of ['count', 'manualBreakCount'])
-        if (part.attribute(list, attribute) !== undefined)
-          text = setAttributeText(text, attribute, String(kept));
-      splices.push({
-        from: list.nameEnd,
-        to: list.openEnd - (list.empty ? 2 : 1),
-        text,
-      });
-    }
-  }
   // a link to a place in the workbook: a reference, moved as a formula's
   for (const element of part.named('hyperlink')) {
     if (gone.has(element) || inRemoved(element)) continue;
@@ -369,23 +382,34 @@ export function shiftDrawingAnchors(
   xml: string,
   rows: AxisMap,
   maxDepth = DEFAULT_LIMITS.depth,
+  cols?: AxisMap,
 ): string {
-  const part = new XmlText(xml, ['*:from', '*:to', '*:row', '*:rowOff'], maxDepth);
+  const part = new XmlText(
+    xml,
+    ['*:from', '*:to', '*:row', '*:rowOff', '*:col', '*:colOff'],
+    maxDepth,
+  );
   const splices: Splice[] = [];
   for (const corner of part.elements) {
     if (!part.matches(corner, '*:from') && !part.matches(corner, '*:to')) continue;
-    const row = part.childOf(corner, '*:row');
-    const text = row && part.textOf(row);
-    if (!row || !text || !DIGITS.test(text) || text.startsWith('-')) continue;
-    const at = Number(text) + 1;
-    const kept = rows.get(at);
-    // rows after the last change always survive, so the search ends
-    const moved = kept ?? must(rows.rangeStart(at, Number.MAX_SAFE_INTEGER), 'a row survives');
-    if (moved !== at) splices.push(textSplice(row, String(moved - 1)));
-    const offset = part.childOf(corner, '*:rowOff');
-    const offsetText = offset && part.textOf(offset);
-    if (kept === null && offset && offsetText && DIGITS.test(offsetText) && offsetText !== '0')
-      splices.push(textSplice(offset, '0'));
+    for (const [lineName, offsetName, lines] of [
+      ['*:row', '*:rowOff', rows],
+      ['*:col', '*:colOff', cols],
+    ] as const) {
+      if (!lines) continue;
+      const line = part.childOf(corner, lineName);
+      const text = line && part.textOf(line);
+      if (!line || !text || !DIGITS.test(text) || text.startsWith('-')) continue;
+      const at = Number(text) + 1;
+      const kept = lines.get(at);
+      // lines after the last change always survive, so the search ends
+      const moved = kept ?? must(lines.rangeStart(at, Number.MAX_SAFE_INTEGER), 'a line survives');
+      if (moved !== at) splices.push(textSplice(line, String(moved - 1)));
+      const offset = part.childOf(corner, offsetName);
+      const offsetText = offset && part.textOf(offset);
+      if (kept === null && offset && offsetText && DIGITS.test(offsetText) && offsetText !== '0')
+        splices.push(textSplice(offset, '0'));
+    }
   }
   return splices.length ? part.spliced(splices) : xml;
 }

@@ -51,8 +51,21 @@ import { columnSettings, movedColumnAttributes, withColumnAttributes } from './c
 import { cellFormatsOf } from './style-formats';
 import { StyleImporter } from './styles';
 import { transformFormula, type SheetTransform } from './formula';
-import { axisMapFromOrigins, isIdentityAxis, keepsPositions, type MergePlan } from './plan';
+import {
+  axisMapFromOrigins,
+  isIdentityAxis,
+  keepsPositions,
+  type MergePlan,
+  type PlanSheet,
+  type SourceSide,
+} from './plan';
 import { WorksheetText } from './sheet-xml';
+import {
+  columnSource,
+  tablesOnSheet,
+  type ColumnSource,
+  type TableDefinition,
+} from './table-columns';
 import {
   extensionSplices,
   objectAnchorSplices,
@@ -679,10 +692,26 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
   if (!baseParts || !mainParts || !draftParts || !resultParts)
     return { buffer: input.written, unmerged, carried, touchedParts: [] };
   const rebuilt = input.writer === 'rebuild';
+  // each side's tables on a sheet whose columns moved: a column one side inserted inside a table
+  // is in the other's, moved, as that side defined it
+  const tables = new Map<PlanSheet, Partial<Record<SourceSide, TableDefinition[]>>>();
+  for (const planSheet of input.plan?.sheets ?? []) {
+    if ((['base', 'main', 'branch'] as const).every((side) => keepsPositions(planSheet.cols, side)))
+      continue;
+    const on = (pkg: Package, parts: Map<string, string>, name: string | undefined) => {
+      const path = name === undefined ? undefined : parts.get(name);
+      return path === undefined ? [] : tablesOnSheet(pkg, path, limits.depth);
+    };
+    tables.set(planSheet, {
+      base: on(base, baseParts.sheets, planSheet.baseName),
+      main: on(main, mainParts.sheets, planSheet.mainName),
+      branch: on(draft, draftParts.sheets, planSheet.branchName),
+    });
+  }
   const moves = {
-    base: new Moves(input.plan, 'base', limits.depth),
-    main: new Moves(input.plan, 'main', limits.depth),
-    branch: new Moves(input.plan, 'branch', limits.depth),
+    base: new Moves(input.plan, 'base', limits.depth, tables),
+    main: new Moves(input.plan, 'main', limits.depth, tables),
+    branch: new Moves(input.plan, 'branch', limits.depth, tables),
   };
   const zip = result.jszip();
   let changed = false;
@@ -1458,6 +1487,8 @@ export interface Moved {
 export class Moves {
   readonly transforms = new Map<string, SheetTransform>();
   private readonly colsMoved = new Set<string>();
+  /** by the side's sheet names (lower-cased): the table columns the other sides inserted */
+  private readonly inserted = new Map<string, ColumnSource>();
   readonly shift: ShiftRefs;
 
   /**
@@ -1483,6 +1514,7 @@ export class Moves {
     plan: MergePlan | null,
     side: Side,
     private readonly maxDepth: number,
+    tables?: Map<PlanSheet, Partial<Record<SourceSide, TableDefinition[]>>>,
   ) {
     for (const sheet of plan?.sheets ?? []) {
       const name =
@@ -1499,6 +1531,9 @@ export class Moves {
         cols: axisMapFromOrigins(sheet.cols, side, length(sheet.cols)),
       });
       if (!colsKept) this.colsMoved.add(name.toLowerCase());
+      const sides = tables?.get(sheet);
+      if (!colsKept && sides)
+        this.inserted.set(name.toLowerCase(), columnSource(sheet, sides, side));
     }
     this.shift = (text, own) =>
       transformFormula(text, own, (name) => this.transforms.get(name.toLowerCase()));
@@ -1529,12 +1564,24 @@ export class Moves {
         return moved === null ? { text, exact: false } : { text: moved, exact: true };
       }
       if (!sheet || !transform) return { text, exact: true };
-      if (this.colsMoved.has(sheet.toLowerCase())) return { text, exact: false };
+      // its columns move with the sheet's, and a table gains the columns the other side inserted
       if (/^xl\/tables\//i.test(name))
-        return settled(shiftTable(text, sheet, transform.rows, this.shift, this.maxDepth));
+        return settled(
+          shiftTable(
+            text,
+            sheet,
+            transform.rows,
+            this.shift,
+            this.maxDepth,
+            transform.cols,
+            this.inserted.get(sheet.toLowerCase()),
+          ),
+        );
       if (/^xl\/pivotTables\//i.test(name))
-        return settled(shiftPivotTable(text, sheet, transform.rows, this.shift, this.maxDepth));
-      return settled(shiftDrawingAnchors(text, transform.rows, this.maxDepth));
+        return settled(
+          shiftPivotTable(text, sheet, transform.rows, this.shift, this.maxDepth, transform.cols),
+        );
+      return settled(shiftDrawingAnchors(text, transform.rows, this.maxDepth, transform.cols));
     }
     if (/^xl\/charts\/chart(Ex)?\d*\.xml$/i.test(name))
       return settled(shiftChartFormulas(text, this.shift, this.maxDepth));

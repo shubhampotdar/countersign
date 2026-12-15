@@ -1,6 +1,6 @@
 /**
- * Moving what a sheet's other parts store about its rows when the patch
- * writer inserts or deletes rows, as Excel does: Excel tables (their range,
+ * Moving what a sheet's other parts store about its rows and columns when
+ * the patch writer inserts, deletes or moves them, as Excel does: Excel tables (their range,
  * filter and sort), notes and threaded comments with the boxes that show
  * them, extended conditional formats and data validation, sparklines, the
  * anchors of embedded objects and form controls, pivot tables placed on the
@@ -10,14 +10,18 @@
  * with it; a box or object over deleted rows shrinks to the rows left. What
  * cannot be moved this way is refused, with a reason, so the merge goes to
  * the rebuild writer instead: an edit that deletes a table's header row, or
- * every row of a table or of a pivot table's source.
+ * every row of a table or of a pivot table's source; a column edit inside a
+ * table, a pivot table or the range a pivot table reads, which changes their
+ * columns.
  */
 import { must } from '../common/must';
-import { escapeXml, setAttribute as setAttributeText } from '../common/xml';
+import { escapeXml, setAttribute as setAttributeText, unescapeXml } from '../common/xml';
 import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
-import { lettersToCol } from './a1';
-import type { AxisMap } from './formula';
+import { colToLetters, lettersToCol } from './a1';
+import { AxisMap } from './formula';
 import { shiftRuleFormula, shiftTableFormulas, type ShiftRefs } from './shift-refs';
+import { withTablesBroken } from './renames';
+import type { ColumnSource } from './table-columns';
 
 const REF = '#REF!';
 
@@ -168,7 +172,12 @@ export function extensionSplices(
  * `xml`: each corner follows its row, a corner on a deleted row moves to the
  * top of the next row left.
  */
-export function objectAnchorSplices(xml: string, rows: AxisMap, maxDepth: number): Splice[] {
+export function objectAnchorSplices(
+  xml: string,
+  rows: AxisMap,
+  maxDepth: number,
+  cols: AxisMap = AxisMap.identity(),
+): Splice[] {
   const starts = ['<oleObjects', '<controls']
     .map((tag) => xml.indexOf(tag))
     .filter((offset) => offset >= 0);
@@ -185,10 +194,10 @@ export function objectAnchorSplices(xml: string, rows: AxisMap, maxDepth: number
   const prefix = '<tail>';
   const part = new XmlText(
     `${prefix}${xml.slice(start, end)}</tail>`,
-    ['tail', '*:from', '*:to', '*:row', '*:rowOff'],
+    ['tail', '*:from', '*:to', '*:row', '*:rowOff', '*:col', '*:colOff'],
     maxDepth,
   );
-  return cornerSplices(part, rows).map((splice) => ({
+  return cornerSplices(part, rows, cols).map((splice) => ({
     ...splice,
     from: splice.from - prefix.length + start,
     to: splice.to - prefix.length + start,
@@ -197,22 +206,40 @@ export function objectAnchorSplices(xml: string, rows: AxisMap, maxDepth: number
 
 const DIGITS = /^\d{1,10}$/;
 
-/** Each <from>/<to> corner's row moved: kept rows follow, deleted ones go to the next row left. */
-function cornerSplices(part: XmlText, rows: AxisMap): Splice[] {
+/**
+ * Where a corner on line `old` (1-based) goes: a kept line follows, a deleted
+ * one goes to the start of the next line left (`reset`: its offset into the
+ * line is then 0).
+ */
+export function movedCorner(old: number, lines: AxisMap): { at: number; reset: boolean } {
+  const kept = lines.get(old);
+  if (kept !== null) return { at: kept, reset: false };
+  return {
+    at: must(lines.rangeStart(old, Number.MAX_SAFE_INTEGER), 'a line survives'),
+    reset: true,
+  };
+}
+
+/** Each <from>/<to> corner's row and column moved: kept lines follow, deleted ones go to the next line left. */
+function cornerSplices(part: XmlText, rows: AxisMap, cols: AxisMap): Splice[] {
   const splices: Splice[] = [];
   for (const corner of part.elements) {
     if (!part.matches(corner, '*:from') && !part.matches(corner, '*:to')) continue;
-    const row = part.childOf(corner, '*:row');
-    const text = row && part.textOf(row);
-    if (!row || !text || !DIGITS.test(text)) continue;
-    const old = Number(text) + 1;
-    const kept = rows.get(old);
-    const moved = kept ?? must(rows.rangeStart(old, Number.MAX_SAFE_INTEGER), 'a row survives');
-    if (moved !== old) splices.push(textSplice(row, String(moved - 1)));
-    const offset = part.childOf(corner, '*:rowOff');
-    const offsetText = offset && part.textOf(offset);
-    if (kept === null && offset && offsetText && offsetText !== '0')
-      splices.push(textSplice(offset, '0'));
+    for (const [lineName, offsetName, lines] of [
+      ['*:row', '*:rowOff', rows],
+      ['*:col', '*:colOff', cols],
+    ] as const) {
+      const line = part.childOf(corner, lineName);
+      const text = line && part.textOf(line);
+      if (!line || !text || !DIGITS.test(text)) continue;
+      const old = Number(text) + 1;
+      const { at, reset } = movedCorner(old, lines);
+      if (at !== old) splices.push(textSplice(line, String(at - 1)));
+      const offset = part.childOf(corner, offsetName);
+      const offsetText = offset && part.textOf(offset);
+      if (reset && offset && offsetText && offsetText !== '0')
+        splices.push(textSplice(offset, '0'));
+    }
   }
   return splices;
 }
@@ -236,13 +263,24 @@ export function shiftTable(
   rows: AxisMap,
   shift: ShiftRefs,
   maxDepth: number,
-): { xml: string } | { refusal: string } {
+  cols: AxisMap = AxisMap.identity(),
+  /** the columns the other side inserted inside the table, by merged column */
+  inserted?: ColumnSource,
+): { xml: string } | { refusal: string; change?: string } {
   const moved = shiftTableFormulas(xml, sheet, shift, maxDepth);
   if (moved === null)
     return { refusal: `a formula of a table on “${sheet}” is stored in an unusual form` };
   const part = new XmlText(
     moved,
-    ['*:table', '*:autoFilter', '*:sortState', '*:sortCondition'],
+    [
+      '*:table',
+      '*:autoFilter',
+      '*:filterColumn',
+      '*:sortState',
+      '*:sortCondition',
+      '*:tableColumns',
+      '*:tableColumn',
+    ],
     maxDepth,
   );
   const table = part.root();
@@ -251,7 +289,16 @@ export function shiftTable(
   const ref = part.attribute(table, 'ref');
   const at = ref === undefined ? null : RANGE_ROWS.exec(ref);
   if (!ref || !at) return { xml: moved };
-  const [left, right] = [at[1].replace('$', ''), (at[3] ?? at[1]).replace('$', '')];
+  const [leftAt, rightAt] = [
+    lettersToCol(at[1].replace('$', '')),
+    lettersToCol((at[3] ?? at[1]).replace('$', '')),
+  ];
+  const definitions = tableColumnsMoved(part, table, name, sheet, leftAt, rightAt, cols, inserted);
+  if ('refusal' in definitions) return definitions;
+  const { newLeft, newRight } = definitions;
+  /** a column of the table, moved; null when it was deleted */
+  const kept = (letters: string): number | null => cols.get(lettersToCol(letters.replace('$', '')));
+  const [left, right] = [colToLetters(newLeft), colToLetters(newRight)];
   const top = Number(at[2]);
   const bottom = Number(at[4] ?? at[2]);
   const header = part.attribute(table, 'headerRowCount') === '0' ? 0 : 1;
@@ -276,11 +323,21 @@ export function shiftTable(
   }
   const first = newTop + header;
   const last = newBottom - keptTotals;
-  const splices: Splice[] = [];
+  const splices: Splice[] = [...definitions.splices];
   const set = (element: XmlElement, value: string): void => {
     if (part.attribute(element, 'ref') !== value)
       splices.push(part.setAttribute(element, 'ref', value));
   };
+  // the filter's columns, numbered from the table's first: one on a deleted column goes
+  for (const filter of part.named('*:filterColumn')) {
+    if (!filter.parent || filter.parent.parent !== table) continue;
+    const id = Number(part.attribute(filter, 'colId'));
+    if (!Number.isInteger(id)) continue;
+    const now = cols.get(leftAt + id);
+    if (now === null) splices.push({ from: filter.start, to: filter.end, text: '' });
+    else if (now - newLeft !== id)
+      splices.push(part.setAttribute(filter, 'colId', String(now - newLeft)));
+  }
   // the table's own tag in one splice: its range, and its totals row gone
   const tableRef = `${left}${newTop}:${right}${newBottom}`;
   if (tableRef !== ref || (totals && !keptTotals)) {
@@ -305,19 +362,155 @@ export function shiftTable(
       set(element, `${left}${newTop}:${right}${last}`);
       continue;
     }
+    // a sort condition on a deleted column goes; a sort over the table keeps to its columns
+    if (part.matches(element, '*:sortCondition') && kept(rangeAt[1]) === null) {
+      splices.push({ from: element.start, to: element.end, text: '' });
+      continue;
+    }
+    const c1 = lettersToCol(rangeAt[1].replace('$', ''));
+    const c2 = lettersToCol((rangeAt[3] ?? rangeAt[1]).replace('$', ''));
+    const [from1, to2] = [cols.rangeStart(c1, c2), cols.rangeEnd(c1, c2)];
+    if (from1 === null || to2 === null) {
+      splices.push({ from: element.start, to: element.end, text: '' });
+      continue;
+    }
     // a sort and its conditions: their rows moved, kept inside the data rows;
     // one over every data row stays over every data row, as rows join the table
     const r1 = Number(rangeAt[2]);
     const r2 = Number(rangeAt[4] ?? rangeAt[2]);
     if (r1 === top + header && r2 === bottom - totals) {
-      set(element, `${rangeAt[1]}${first}:${rangeAt[3] ?? rangeAt[1]}${last}`);
+      set(element, `${sorted(from1, first)}:${sorted(to2, last)}`);
       continue;
     }
     const from = Math.min(Math.max(rows.rangeStart(r1, r2) ?? first, first), last);
     const to = Math.max(Math.min(rows.rangeEnd(r1, r2) ?? last, last), from);
-    set(element, `${rangeAt[1]}${from}:${rangeAt[3] ?? rangeAt[1]}${to}`);
+    set(element, `${sorted(from1, from)}:${sorted(to2, to)}`);
   }
-  return { xml: splices.length ? part.spliced(splices) : moved };
+  if (!splices.length) return { xml: moved };
+  // a filter left with no filtered column is written empty, as Excel writes it; a sort left with no
+  // condition goes
+  return {
+    xml: part
+      .spliced(splices)
+      .replace(/<((?:\w+:)?autoFilter)\b([^>]*)>\s*<\/\1>/g, '<$1$2/>')
+      .replace(/<((?:\w+:)?sortState)\b[^>]*>\s*<\/\1>/g, ''),
+  };
+}
+
+/** A cell address from its column and row numbers. */
+const sorted = (c: number, r: number): string => `${colToLetters(c)}${r}`;
+
+/**
+ * A table's columns once its sheet's columns moved: each kept column's
+ * definition in its new place, a deleted one gone (and the table's formulas
+ * that name it broken, as Excel breaks them), and each column the other side
+ * inserted inside it, or at its edge inside that side's table, as that side
+ * defined it, numbered anew when its id is taken. Returns the new edges and
+ * the splices of the `tableColumns` element, or why it cannot.
+ */
+function tableColumnsMoved(
+  part: XmlText,
+  table: XmlElement,
+  name: string,
+  sheet: string,
+  leftAt: number,
+  rightAt: number,
+  cols: AxisMap,
+  inserted: ColumnSource | undefined,
+): { newLeft: number; newRight: number; splices: Splice[] } | { refusal: string; change?: string } {
+  const cut = {
+    refusal: `a column edit falls inside the table “${name}” on “${sheet}”`,
+    change: `inserting or deleting columns inside the table “${name}” on “${sheet}”`,
+  };
+  const [newLeft, newRight] = [cols.get(leftAt), cols.get(rightAt)];
+  const whole = newLeft !== null && newRight !== null && newRight - newLeft === rightAt - leftAt;
+  const holder = part.childOf(table, '*:tableColumns');
+  const own = holder ? part.childrenOf(holder, '*:tableColumn') : [];
+  const wanted = { id: part.attribute(table, 'id'), name };
+  const source = inserted ? (c: number) => inserted(wanted, c) : () => undefined;
+  // moved whole, with nothing the other side added at its edges: only its range moves
+  if (whole && source(newLeft - 1) === undefined && source(newRight + 1) === undefined)
+    return { newLeft, newRight, splices: [] };
+  if (!holder || own.length !== rightAt - leftAt + 1) return cut;
+  const placed = new Map<number, string>();
+  const removed = new Set<string>();
+  own.forEach((element, i) => {
+    const at = cols.get(leftAt + i);
+    if (at === null)
+      removed.add(
+        `${name.toLowerCase()}[${unescapeXml(part.attribute(element, 'name') ?? '').toLowerCase()}]`,
+      );
+    else placed.set(at, part.outer(element));
+  });
+  if (!placed.size)
+    return { refusal: `a column edit deletes every column of the table “${name}” on “${sheet}”` };
+  let lo = Math.min(...placed.keys());
+  let hi = Math.max(...placed.keys());
+  const added = new Map<number, string>();
+  for (let c = lo + 1; c < hi; c++) {
+    if (placed.has(c)) continue;
+    const column = source(c);
+    if (column === undefined) return cut;
+    added.set(c, column);
+  }
+  for (let column = source(lo - 1); column !== undefined; column = source(lo - 1))
+    added.set(--lo, column);
+  for (let column = source(hi + 1); column !== undefined; column = source(hi + 1))
+    added.set(++hi, column);
+  // the kept columns' formulas that name a deleted one break; an added column is numbered anew when
+  // its id is taken, and one whose name is taken cannot be added
+  const ids = new Set([...placed.values()].map((text) => attributeOf(text, 'id')));
+  const names = new Set(
+    [...placed.values()].map((text) => (attributeOf(text, 'name') ?? '').toLowerCase()),
+  );
+  let next = Math.max(0, ...[...ids].map((id) => Number(id) || 0));
+  const out: string[] = [];
+  for (let c = lo; c <= hi; c++) {
+    const kept = placed.get(c);
+    if (kept !== undefined) {
+      out.push(removed.size ? withFormulasBroken(kept, removed) : kept);
+      continue;
+    }
+    let column = must(added.get(c), 'every column between the edges is placed or added');
+    const columnName = unescapeXml(attributeOf(column, 'name') ?? '');
+    if (names.has(columnName.toLowerCase()))
+      return {
+        refusal: `both sides have a column named “${columnName}” in the table “${name}” on “${sheet}”`,
+        change: `adding a second column named “${columnName}” to the table “${name}” on “${sheet}”`,
+      };
+    names.add(columnName.toLowerCase());
+    const id = attributeOf(column, 'id');
+    if (id === undefined || ids.has(id)) {
+      next += 1;
+      column = column
+        .replace(/^(<[^>]*?)\sid="[^"]*"/, '$1')
+        .replace(/^<([\w:]+)/, `<$1 id="${next}"`);
+      ids.add(String(next));
+    } else {
+      ids.add(id);
+      next = Math.max(next, Number(id) || 0);
+    }
+    out.push(column);
+  }
+  const splices: Splice[] = [{ from: holder.openEnd, to: holder.closeStart, text: out.join('') }];
+  if (part.attribute(holder, 'count') !== String(out.length))
+    splices.push(part.setAttribute(holder, 'count', String(out.length)));
+  return { newLeft: lo, newRight: hi, splices };
+}
+
+/** An attribute of an element's start tag, written as XML text. */
+function attributeOf(element: string, attribute: string): string | undefined {
+  const tag = /^<[^>]*>/.exec(element)?.[0] ?? '';
+  return new RegExp(`\\s${attribute}="([^"]*)"`).exec(tag)?.[1];
+}
+
+/** A column's calculated and totals formulas with each structured reference to a removed column #REF!. */
+function withFormulasBroken(column: string, removed: ReadonlySet<string>): string {
+  return column.replace(
+    /(<((?:\w+:)?(?:calculatedColumnFormula|totalsRowFormula))\b[^>]*>)([\s\S]*?)(<\/\2>)/g,
+    (_, open: string, __: string, text: string, close: string) =>
+      open + escapeXml(withTablesBroken(unescapeXml(text), removed)) + close,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -356,30 +549,41 @@ const SHAPE = /<v:shape\b[\s\S]*?<\/v:shape>/g;
  * shape's anchor rows follow, a corner on a deleted row moving to the next
  * row left.
  */
-export function shiftLegacyDrawing(vml: string, rows: AxisMap): string {
+export function shiftLegacyDrawing(
+  vml: string,
+  rows: AxisMap,
+  cols: AxisMap = AxisMap.identity(),
+): string {
   return vml.replace(SHAPE, (shape) => {
     const note = /ObjectType\s*=\s*"Note"/.test(shape);
     const row = /<x:Row>\s*(\d+)\s*<\/x:Row>/.exec(shape);
+    const column = /<x:Column>\s*(\d+)\s*<\/x:Column>/.exec(shape);
     if (note && row && rows.get(Number(row[1]) + 1) === null) return '';
+    if (note && column && cols.get(Number(column[1]) + 1) === null) return '';
     let out = shape;
     if (row) {
       const kept = rows.get(Number(row[1]) + 1);
       if (kept !== null && kept !== Number(row[1]) + 1)
         out = out.replace(row[0], `<x:Row>${kept - 1}</x:Row>`);
     }
+    if (column) {
+      const kept = cols.get(Number(column[1]) + 1);
+      if (kept !== null && kept !== Number(column[1]) + 1)
+        out = out.replace(column[0], `<x:Column>${kept - 1}</x:Column>`);
+    }
     // LeftColumn, LeftOffset, TopRow, TopOffset, RightColumn, RightOffset, BottomRow, BottomOffset
     out = out.replace(/<x:Anchor>([^<]*)<\/x:Anchor>/, (whole, text: string) => {
       const values = text.split(',').map((value) => value.trim());
       if (values.length !== 8 || !values.every((value) => /^\d{1,10}$/.test(value))) return whole;
-      for (const [rowAt, offsetAt] of [
-        [2, 3],
-        [6, 7],
-      ]) {
-        const old = Number(values[rowAt]) + 1;
-        const kept = rows.get(old);
-        const moved = kept ?? must(rows.rangeStart(old, Number.MAX_SAFE_INTEGER), 'a row survives');
-        values[rowAt] = String(moved - 1);
-        if (kept === null) values[offsetAt] = '0';
+      for (const [lineAt, offsetAt, lines] of [
+        [0, 1, cols],
+        [2, 3, rows],
+        [4, 5, cols],
+        [6, 7, rows],
+      ] as const) {
+        const { at, reset } = movedCorner(Number(values[lineAt]) + 1, lines);
+        values[lineAt] = String(at - 1);
+        if (reset) values[offsetAt] = '0';
       }
       return `<x:Anchor>${values.join(', ')}</x:Anchor>`;
     });
@@ -389,6 +593,10 @@ export function shiftLegacyDrawing(vml: string, rows: AxisMap): string {
 
 // ---------------------------------------------------------------------------
 // Pivot tables
+
+/** How many columns a range spans past its first. */
+const widthOf = (range: RegExpExecArray): number =>
+  lettersToCol((range[3] ?? range[1]).replace('$', '')) - lettersToCol(range[1].replace('$', ''));
 
 /**
  * A pivot cache fed by the sheet with its source range moved and set to
@@ -400,7 +608,7 @@ export function shiftPivotCache(
   sheet: string,
   shift: ShiftRefs,
   maxDepth: number,
-): { xml: string } | { refusal: string } {
+): { xml: string } | { refusal: string; change?: string } {
   const part = new XmlText(xml, ['*:pivotCacheDefinition', '*:worksheetSource'], maxDepth);
   const root = part.root();
   const splices: Splice[] = [];
@@ -411,6 +619,13 @@ export function shiftPivotCache(
     const moved = shift(ref, sheet);
     if (moved.includes(REF))
       return { refusal: `a row edit deletes every row a pivot table reads on “${sheet}”` };
+    // its columns are its fields, each cached: a column edit inside them changes them
+    const [was, now] = [RANGE_ROWS.exec(ref), RANGE_ROWS.exec(moved)];
+    if (was && now && widthOf(was) !== widthOf(now))
+      return {
+        refusal: `a column edit falls inside the range a pivot table reads on “${sheet}”`,
+        change: `inserting or deleting columns inside the range a pivot table reads on “${sheet}”`,
+      };
     // a source left with its header row alone keeps one data row, as a table does
     const one = RANGE_ROWS.exec(moved);
     const kept =
@@ -434,18 +649,26 @@ export function shiftPivotTable(
   rows: AxisMap,
   shift: ShiftRefs,
   maxDepth: number,
-): { xml: string } | { refusal: string } {
+  cols: AxisMap = AxisMap.identity(),
+): { xml: string } | { refusal: string; change?: string } {
   const part = new XmlText(xml, ['*:pivotTableDefinition', '*:location'], maxDepth);
   const location = part.named('*:location')[0];
   const ref = location && part.attribute(location, 'ref');
   if (!location || !ref) return { xml };
-  const span = /^\$?[A-Z]{1,3}\$?(\d+)(?::\$?[A-Z]{1,3}\$?(\d+))?$/i.exec(ref);
+  const span = /^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/i.exec(ref);
   if (!span) return { refusal: `a pivot table on “${sheet}” is placed in an unusual form` };
-  const top = Number(span[1]);
-  const bottom = Number(span[2] ?? span[1]);
+  const top = Number(span[2]);
+  const bottom = Number(span[4] ?? span[2]);
   const [from, to] = [rows.get(top), rows.get(bottom)];
   if (from === null || to === null || to - from !== bottom - top)
     return { refusal: `a row edit falls inside a pivot table on “${sheet}”` };
+  const [leftAt, rightAt] = [lettersToCol(span[1]), lettersToCol(span[3] ?? span[1])];
+  const [left, right] = [cols.get(leftAt), cols.get(rightAt)];
+  if (left === null || right === null || right - left !== rightAt - leftAt)
+    return {
+      refusal: `a column edit falls inside a pivot table on “${sheet}”`,
+      change: `inserting or deleting columns inside a pivot table on “${sheet}”`,
+    };
   const moved = shift(ref, sheet);
   return { xml: moved === ref ? xml : part.spliced([part.setAttribute(location, 'ref', moved)]) };
 }

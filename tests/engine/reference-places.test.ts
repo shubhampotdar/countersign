@@ -8,13 +8,11 @@
  * - a column inserted and a column deleted, and the sheet renamed, by the
  *   draft of a merge whose Main changed a value on the same sheet.
  *
- * After a row edit, and after a rename (the patch writer renames a sheet in
- * place, round 11), every reference must be where the edit puts it. Column
- * edits go to the rebuild writer, which keeps only what ExcelJS
- * models: there each place is in one of two columns of the table below
- * (NOT_MOVED): moved to where the edit puts it, or dropped with the write
- * naming it in `lost` (LOSS says by which words). None is left where it was
- * without a word, and no write is one Excel would repair. The reference scan
+ * After every edit, on the patch writer (a rename since round 11, columns
+ * since after it), every reference must be where the edit puts it. The
+ * table below (LOSS) is for a write that cannot keep a place: it names it in
+ * `lost` in these words. None is left where it was without a word, and no
+ * write is one Excel would repair. The reference scan
  * reads its known places from the same list (ref-scan.ts).
  */
 import JSZip from 'jszip';
@@ -101,48 +99,6 @@ const LOSS: Record<string, string> = {
   'vml Anchor #': 'form control drawing',
 };
 
-/** What the rebuild drops on any sheet: the parts and sheet items ExcelJS does not model. */
-const REBUILD_DROPS = [
-  'worksheet hyperlink ref',
-  'worksheet hyperlink location',
-  'worksheet sortState ref',
-  'worksheet sortCondition ref',
-  'worksheet protectedRange sqref',
-  'worksheet ignoredError sqref',
-  'worksheet cellWatch r',
-  'worksheet scenarios sqref',
-  'worksheet inputCells r',
-  'worksheet dataRef ref',
-  'worksheet f #',
-  'worksheet sqref #',
-  'worksheet brk id',
-  'pivotTable location ref',
-  'pivotCache worksheetSource ref',
-  'chart f #',
-  'drawing row #',
-  'drawing col #',
-  'threadedComments threadedComment ref',
-  'ctrlProp formControlPr fmlaLink',
-  'ctrlProp formControlPr fmlaRange',
-  'ctrlProp formControlPr fmlaGroup',
-  'ctrlProp formControlPr fmlaTxbx',
-  'vml FmlaLink #',
-  'vml FmlaRange #',
-  'vml FmlaGroup #',
-  'vml FmlaTxbx #',
-  'worksheet row #',
-  'worksheet col #',
-  'vml Anchor #',
-];
-
-/** An Excel table: kept, its references moved, on a rename; dropped on a column edit. */
-const TABLE_PLACES = REFERENCE_PLACES.filter((place) => place.startsWith('table '));
-
-/** The table of guard H for the rebuild writer: per edit, the places not moved (a rename moves all). */
-const NOT_MOVED = {
-  columns: [...REBUILD_DROPS, 'worksheet autoFilter ref', ...TABLE_PLACES],
-};
-
 const ROW_INSERTED = layout('S1', [3], [], [], []);
 const ROW_DELETED = layout('S1', [], [3], [], []);
 const COLUMN_INSERTED = layout('S1', [], [], [2], []);
@@ -164,13 +120,13 @@ const EDITS: Edit[] = [
   },
   {
     name: 'a column inserted',
-    notMoved: NOT_MOVED.columns,
+    notMoved: [],
     after: COLUMN_INSERTED,
     run: (g) => draftEdit(g, COLUMN_INSERTED),
   },
   {
     name: 'a column deleted',
-    notMoved: NOT_MOVED.columns,
+    notMoved: [],
     after: COLUMN_DELETED,
     run: (g) => draftEdit(g, COLUMN_DELETED),
   },

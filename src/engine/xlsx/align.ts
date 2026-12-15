@@ -492,6 +492,58 @@ function inPlace(pairs: AlignPair[], same: (a: number, b: number) => boolean): A
   return out;
 }
 
+/** Most lines an insertion and a deletion that cancel may enclose and still be read again by position. */
+const SHIFT_WINDOW = 16;
+
+/**
+ * A line inserted and one deleted with only paired lines between them, the
+ * two moving those lines by one: no Excel edit does that, and a sheet whose
+ * lines kept their count seldom had it done in two. Read by position
+ * instead, each line changed in place, when every line is still like its
+ * place's (`threshold`) and together they explain the sheet at least as well
+ * (each exact pair counts one, a line inserted or deleted none). Without it a
+ * row whose new values happened to equal the row above's at the starting
+ * point paired with that row, and the merge moved the other side's edit of
+ * the row to the next one, or deleted a row nobody deleted (side-changed
+ * test, after round 11).
+ */
+function unshifted(
+  pairs: AlignPair[],
+  similarity: (a: number, b: number) => number,
+  threshold: number,
+): AlignPair[] {
+  const out: AlignPair[] = [];
+  for (let i = 0; i < pairs.length; i++) {
+    const first = pairs[i];
+    out.push(first);
+    if (!insertedOrDeleted(first) || insertedOrDeleted(pairs[i - 1])) continue;
+    let j = i + 1;
+    while (j < pairs.length && j - i <= SHIFT_WINDOW && !insertedOrDeleted(pairs[j])) j++;
+    const last = pairs[j];
+    if (j === i + 1 || !last || !insertedOrDeleted(last) || last.kind === first.kind) continue;
+    if (insertedOrDeleted(pairs[j + 1])) continue;
+    const between = pairs.slice(i + 1, j);
+    const a0 = first.kind === 'deleted' ? (first.a as number) : (between[0].a as number);
+    const b0 = first.kind === 'inserted' ? (first.b as number) : (between[0].b as number);
+    const length = between.length + 1;
+    let now = 0;
+    for (const pair of between)
+      now += pair.kind === 'exact' ? 1 : similarity(pair.a as number, pair.b as number);
+    let placed = 0;
+    let alike = true;
+    for (let k = 0; k < length && alike; k++) {
+      const score = similarity(a0 + k, b0 + k);
+      placed += score;
+      alike = score >= threshold;
+    }
+    if (!alike || placed < now) continue;
+    out.pop();
+    for (let k = 0; k < length; k++) out.push({ a: a0 + k, b: b0 + k, kind: 'similar' });
+    i = j;
+  }
+  return out;
+}
+
 /**
  * The cells of every row of one sheet in the paired columns, for comparing
  * rows, in flat arrays (a sheet reaches a million rows, and an object or
@@ -601,7 +653,7 @@ function alignRows(
       ? Math.max(alike, sameColumnsLine(ROW_EQUAL_GAP_THRESHOLD))
       : alike;
   };
-  return alignSequences(rowSignatures(indexA, columnA), rowSignatures(indexB, columnB), {
+  const pairs = alignSequences(rowSignatures(indexA, columnA), rowSignatures(indexB, columnB), {
     similarity,
     // each cell is looked up on both sides
     weightA: lineWeight(indexA.byRow, 2),
@@ -610,6 +662,7 @@ function alignRows(
     threshold: ROW_THRESHOLD,
     equalGapThreshold: ROW_EQUAL_GAP_THRESHOLD,
   });
+  return unshifted(pairs, similarity, ROW_THRESHOLD);
 }
 
 /** The 1-based positions paired on both sides. */

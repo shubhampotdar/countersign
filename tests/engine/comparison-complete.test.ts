@@ -33,7 +33,6 @@ import { tableBook, withColumnInserted } from './builders/table-book';
 import { model } from '../helpers';
 import { isKind } from '../../src/engine/common/file-kinds';
 
-const WEB = 'tests/web/fixtures/self-check-fails';
 const parseBook = (file: Buffer) => xlsxEngine.parse(file);
 const parseDoc = (file: Buffer) => docxEngine.parse(file);
 
@@ -64,10 +63,9 @@ async function docCompared(a: Buffer, b: Buffer) {
 
 describe('a workbook comparison lists every change and counts what it lists', () => {
   it('the review’s case: an empty column inserted before a table is one column inserted', async () => {
-    const diff = await compared(
-      readFileSync(`${WEB}/1-starting-point.xlsx`),
-      readFileSync(`${WEB}/3-draft-column-inserted.xlsx`),
-    );
+    // built here: the web track's self-check files change with what the engine cannot merge
+    const base = tableBook({ note: 'base' });
+    const diff = await compared(base, await withColumnInserted(base, 'A'));
     expect(diff.summary).toBe('1 column inserted');
     expect(diff.counts.colsInserted).toBe(1);
     expect(diff.counts.changes).toBe(1);

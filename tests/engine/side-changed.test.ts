@@ -142,52 +142,78 @@ const expected = (state: State) => ({
   k1: state.k1,
 });
 
-describe('did this side change this cell: shared and array formulas, rule formulas', () => {
-  it('generated: only the same thing changed differently is a conflict; the rest arrives', async () => {
-    await fc.assert(
-      fc.asyncProperty(changes, changes, async (mine, theirs) => {
-        const mainState = apply(BASE, mine);
-        const draftState = apply(BASE, theirs);
-        const files = [build(BASE), build(mainState), build(draftState)];
-        const [base, main, draft] = await Promise.all(files.map((file) => xlsxEngine.parse(file)));
-        const found = xlsxEngine.merge(base, main, draft, {});
-        // each conflict decided as Main, as a person deciding them would send it
-        const result = xlsxEngine.merge(
-          base,
-          main,
-          draft,
-          Object.fromEntries(
-            found.conflicts.map((conflict) => [
-              conflict.id,
-              conflict.options.some((option) => option.key === 'main')
-                ? 'main'
-                : conflict.options[0].key,
-            ]),
-          ),
-        );
-        const what = JSON.stringify({ mine, theirs });
-        // the targets both changed, to different things (a value set to what it was is no change)
-        const changesBase = (one: Change) =>
-          JSON.stringify(expected(apply(BASE, [one]))) !== JSON.stringify(expected(BASE));
-        const clash = mine.filter((one) => {
-          const other = theirs.find((two) => two.target === one.target);
-          return (
-            other &&
-            changesBase(one) &&
-            changesBase(other) &&
-            JSON.stringify(other) !== JSON.stringify(one)
-          );
-        });
-        if (!clash.length) expect(result.conflicts, what).toEqual([]);
-        else expect(result.conflicts.length, what).toBeGreaterThan(0);
-        // every conflict decided Main’s way: the draft’s changes, then those of Main’s that change something
-        const want = expected(apply(apply(BASE, theirs), mine.filter(changesBase)));
-        const written = await result.write({ base: files[0], main: files[1], branch: files[2] });
-        const again = await xlsxEngine.parse(written.buffer);
-        expect(read(again), what).toEqual(want);
-        expect(result.selfCheck(again).residue, what).toEqual([]);
-      }),
-      { numRuns: 80 },
+/** Merges Main's changes `mine` with the draft's `theirs` and holds the result to the law. */
+async function check(mine: Change[], theirs: Change[]): Promise<void> {
+  const mainState = apply(BASE, mine);
+  const draftState = apply(BASE, theirs);
+  const files = [build(BASE), build(mainState), build(draftState)];
+  const [base, main, draft] = await Promise.all(files.map((file) => xlsxEngine.parse(file)));
+  const found = xlsxEngine.merge(base, main, draft, {});
+  // each conflict decided as Main, as a person deciding them would send it
+  const result = xlsxEngine.merge(
+    base,
+    main,
+    draft,
+    Object.fromEntries(
+      found.conflicts.map((conflict) => [
+        conflict.id,
+        conflict.options.some((option) => option.key === 'main') ? 'main' : conflict.options[0].key,
+      ]),
+    ),
+  );
+  const what = JSON.stringify({ mine, theirs });
+  // the targets both changed, to different things (a value set to what it was is no change)
+  const changesBase = (one: Change) =>
+    JSON.stringify(expected(apply(BASE, [one]))) !== JSON.stringify(expected(BASE));
+  const clash = mine.filter((one) => {
+    const other = theirs.find((two) => two.target === one.target);
+    return (
+      other &&
+      changesBase(one) &&
+      changesBase(other) &&
+      JSON.stringify(other) !== JSON.stringify(one)
     );
+  });
+  if (!clash.length) expect(result.conflicts, what).toEqual([]);
+  else expect(result.conflicts.length, what).toBeGreaterThan(0);
+  // every conflict decided Main’s way: the draft’s changes, then those of Main’s that change something
+  const want = expected(apply(apply(BASE, theirs), mine.filter(changesBase)));
+  const written = await result.write({ base: files[0], main: files[1], branch: files[2] });
+  const again = await xlsxEngine.parse(written.buffer);
+  expect(read(again), what).toEqual(want);
+  expect(result.selfCheck(again).residue, what).toEqual([]);
+}
+
+describe('did this side change this cell: shared and array formulas, rule formulas', () => {
+  // cross-side edits of nearby rows the generated test found: an input lost, or a row conflict
+  it.each<[Change[], Change[]]>([
+    [
+      [
+        { target: 'A5', value: 2 },
+        { target: 'A4', value: 1 },
+      ],
+      [{ target: 'B4', times: 3 }],
+    ],
+    [
+      [{ target: 'B4', times: 3 }],
+      [
+        { target: 'A5', value: 2 },
+        { target: 'B4', times: 3 },
+      ],
+    ],
+    [
+      [{ target: 'B5', times: 3 }],
+      [
+        { target: 'A5', value: 2 },
+        { target: 'B4', times: 3 },
+      ],
+    ],
+    [[{ target: 'A3', value: 1 }], [{ target: 'array', times: 20 }]],
+  ])('fixed: Main %j, the draft %j', async (mine, theirs) => {
+    await check(mine, theirs);
+  });
+
+  it('generated: only the same thing changed differently is a conflict; the rest arrives', async () => {
+    await fc.assert(fc.asyncProperty(changes, changes, check), { numRuns: 80 });
   });
 });

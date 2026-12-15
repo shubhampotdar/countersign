@@ -182,7 +182,7 @@ See [limitations](limitations.md#how-large-a-merge-can-be).
 
 The merged file is written by patching Main's file where the merge allows it, so everything the
 engine does not compare (charts, pivot tables, images, macros, styles) is kept byte for byte. Some
-merges (columns inserted or deleted, a sheet added with drawings, notes or tables of its own, a sheet
+merges (a column inserted or deleted inside a pivot table, both sides adding a column of the same name to an Excel table, a sheet added with drawings, notes or tables of its own, a sheet
 removed that a chart or a formula elsewhere still reads) rebuild the file instead, which can lose
 parts. What the engine does not compare is also merged three ways as a
 whole: a change only the draft made to one of them (a table's definition, a filter, page setup) is
@@ -191,13 +191,13 @@ the merged file would not hold everything, the merge is not written unless `--ac
 given, and what is lost is listed either way. Before the file is kept it is read back and compared with both
 sides (the self-check); if a change from either side is missing, nothing is written. Nor is it
 when the merged file holds a fault Excel or Word would repair on opening that none of the three
-versions had; `--accept-losses` does not change that. When a column insert or delete, or a sheet
+versions had; `--accept-losses` does not change that. When a column edit Countersign cannot patch, or a sheet
 added or removed, made the merge rebuild the file, the last line says what to do instead:
 
 ```text
 Not merged: the merged file is one Excel or Word would repair on opening.
   Excel would repair the merged file on opening: Data: Data!D2: Prices[Amount] names no table of the workbook
-Inserting or deleting columns on “Data” cannot be merged by Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file instead.
+Adding a second column named “Note” to the table “Prices” on “Data” cannot be merged by Countersign yet. Make the change in Excel on top of Main as it is now, and propose that file instead.
 ```
 
 With `--json` the advice is the outcome's `wayThrough`, apart from `residue`.

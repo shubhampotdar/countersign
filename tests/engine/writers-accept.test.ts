@@ -11,7 +11,9 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
-import { applyEditsDetailed, type CellEdit } from '../../src/engine/xlsx/write';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
+import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
+import { applyEditsDetailed, writeXlsxTiered, type CellEdit } from '../../src/engine/xlsx/write';
 import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { must } from '../helpers';
 import { applyEdit, type Edit } from './builders/edits';
@@ -139,8 +141,29 @@ describe.each(FILES)('%s', (name) => {
     const model = await parseXlsx(buf);
     await fc.assert(
       fc.asyncProperty(modelEdit(model), async (edit) => {
-        const merged = xlsxEngine.merge(model, model, applyEdit(model, edit), {});
-        const out = await merged.write({ base: buf, main: buf, branch: buf });
+        const draft = applyEdit(model, edit);
+        const merged = xlsxEngine.merge(model, model, draft, {});
+        // the draft is a model only (no file holds its column edit): Main's file is not the draft's, so
+        // none is given (the writer under the merge's `write`, which takes the draft's file as optional),
+        // and what the engine does not compare is Main's
+        const result = mergeWorkbooks(model, model, draft, {});
+        // refused before writing, saying why: a sheet removed while a formula elsewhere reads its table,
+        // or a table column deleted that one names (a model-only edit leaves it named, where Excel
+        // would have broken it)
+        const out = await writtenOrRefused(
+          writeXlsxTiered(
+            result.model,
+            result.plan,
+            { base: buf, main: buf },
+            DEFAULT_LIMITS,
+            model,
+            undefined,
+            draft,
+          ),
+          /the table|repaired on opening|^$/,
+          /names no (table of the workbook|column of )/,
+        );
+        if (out === null) return;
         // a rebuild that drops a table its formulas use is refused, saying what to do instead
         const check = merged.selfCheck(await parseXlsx(out.buffer));
         if (check.wayThrough) {

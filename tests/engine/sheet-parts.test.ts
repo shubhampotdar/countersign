@@ -4,7 +4,9 @@
  * from `xl/worksheets/sheetN.xml`: a workbook keeping one elsewhere lost that
  * sheet without a word, and a merge then rebuilt the file without it. It is
  * refused now. Parts numbered in another order than the sheets are read
- * through the workbook's relationships, and a rebuild of them validates clean.
+ * through the workbook's relationships, and both writers' files of them
+ * validate clean (a column inserted: the patch writer since round 11; the
+ * rebuild, called on its own).
  */
 import { readFileSync } from 'node:fs';
 import JSZip from 'jszip';
@@ -12,6 +14,9 @@ import { describe, expect, it } from 'vitest';
 import { validatePackage } from '../../src/engine/common/validate';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
+import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
+import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
+import { writeMergedXlsx } from '../../src/engine/xlsx/rebuild';
 import { applyEdit } from './builders/edits';
 
 const CHARTS = readFileSync('tests/fixtures/real/xlsx/WithThreeCharts.xlsx');
@@ -53,7 +58,7 @@ describe('worksheet part names', () => {
     await expect(parseXlsx(file)).rejects.toThrow(/xl\/worksheets\/data\/Sales\.xml/);
   });
 
-  it('reads parts numbered in another order through the relationships, and rebuilds them clean', async () => {
+  it('reads parts numbered in another order through the relationships, and writes them clean with either writer', async () => {
     const file = await moved({
       'xl/worksheets/sheet1.xml': 'xl/worksheets/sheet3.xml',
       'xl/worksheets/sheet3.xml': 'xl/worksheets/sheet1.xml',
@@ -64,15 +69,18 @@ describe('worksheet part names', () => {
       plain.sheets.map((sheet) => [sheet.name, Object.keys(sheet.cells).length]),
     );
     const edit = applyEdit(model, { kind: 'insert', axis: 'col', sheet: 0, at: 1 });
-    const out = await xlsxEngine
-      .merge(model, model, edit, {})
-      .write({ base: file, main: file, branch: file });
-    expect(out.writer).toBe('rebuild');
-    expect(validatePackage(out.buffer, { cells: true })).toEqual([]);
-    expect((await parseXlsx(out.buffer)).sheets.map((sheet) => sheet.name)).toEqual([
-      'Sheet1',
-      'Sheet2',
-      'Sheet3',
-    ]);
+    const sources = { base: file, main: file, branch: file };
+    const out = await xlsxEngine.merge(model, model, edit, {}).write(sources);
+    expect(out.writer).toBe('patch');
+    const merged = mergeWorkbooks(model, model, edit, {});
+    const rebuilt = await writeMergedXlsx(merged.model, merged.plan, sources, DEFAULT_LIMITS);
+    for (const buffer of [out.buffer, rebuilt]) {
+      expect(validatePackage(buffer, { cells: true })).toEqual([]);
+      expect((await parseXlsx(buffer)).sheets.map((sheet) => sheet.name)).toEqual([
+        'Sheet1',
+        'Sheet2',
+        'Sheet3',
+      ]);
+    }
   });
 });
