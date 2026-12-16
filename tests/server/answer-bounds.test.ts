@@ -15,6 +15,9 @@ import {
   TEXT_SHOWN,
 } from '../../src/shared/api/bounds';
 import { clipText } from '../../src/server/bounds';
+import { evidenceKey } from '../../src/server/evidence';
+import { verifyEvidence } from '../../src/engine/evidence';
+import { checkEvidenceList, type EvidenceListPage } from '../../src/shared/api/evidence-digest';
 import { decisionsToken } from '../../src/shared/api/change-requests';
 import { makeXlsx, type Spec } from '../helpers';
 import {
@@ -62,6 +65,8 @@ interface Conflict {
   clipped?: true;
   label?: string;
   description: string;
+  allowCustom?: boolean;
+  resolution?: string;
   base?: { text: string };
   main?: { text: string };
   branch?: { text: string };
@@ -76,6 +81,17 @@ interface Preview {
   decisions: string;
   mainVersionId: number;
   draftVersionId: number;
+}
+
+/** The same entry with one value changed: a string, or the first string inside it. */
+function alter(entry: unknown): unknown {
+  if (typeof entry === 'string') return `${entry}!`;
+  if (Array.isArray(entry)) return entry.length ? [alter(entry[0]), ...entry.slice(1)] : ['!'];
+  if (entry && typeof entry === 'object') {
+    const [key, value] = Object.entries(entry)[0] ?? ['x', null];
+    return { ...entry, [key]: typeof value === 'string' ? `${value}!` : alter(value) };
+  }
+  return `${String(entry)}!`;
 }
 
 /** Every string in `value`, wherever it is. */
@@ -213,6 +229,30 @@ describe.each([
       expect(refusal.conflicts.length).toBeLessThanOrEqual(CONFLICTS_PAGE);
       clippedAll(refusal.conflicts);
 
+      // a decision no conflict offers, for every one: the refusal names a page of them, with how many
+      const wrong = await within<{ fields: unknown[]; fieldCount: number }>(
+        vera.call('POST', `/change-requests/${crId}/merge-preview`, {
+          json: { resolutions: Object.fromEntries(all.map((c) => [c.id, 'nope'])) },
+        }),
+        64 * KB,
+        400,
+      );
+      expect(wrong.fields.length).toBe(Math.min(CONFLICTS_PAGE, first.conflictCount));
+      expect(wrong.fieldCount).toBe(first.conflictCount);
+
+      // a typed decision is shown clipped, as every other text is
+      const typed = all.find((c) => c.allowCustom);
+      expect(typed, 'a conflict that takes typed text').toBeDefined();
+      if (typed) {
+        const long = `custom:${'y'.repeat(TEXT_SHOWN * 3)}`;
+        const shown = (await preview({ [typed.id]: long })).conflicts.find(
+          (c) => c.id === typed.id,
+        );
+        expect(shown?.resolution).toBeDefined();
+        expect([...(shown?.resolution ?? '')].length).toBeLessThanOrEqual(TEXT_SHOWN);
+        expect(shown?.clipped).toBe(true);
+      }
+
       // every decision counts toward the token, not only a page's
       const resolutions = Object.fromEntries(
         all.map((c) => [c.id, (c.options.find((o) => o.key === 'branch') ?? c.options[0]).key]),
@@ -253,6 +293,7 @@ describe.each([
         conflicts: Array<{ id?: string }>;
         whatChanged: Record<string, unknown>;
         cut?: Record<string, number>;
+        cutDigests?: Record<string, string>;
       }>(vera.call('GET', `/change-requests/${crId}/evidence`), MOST.evidence);
       expect(pack.conflicts.length).toBe(Math.min(ENTRIES_SHOWN, first.conflictCount));
       if (first.conflictCount > ENTRIES_SHOWN)
@@ -263,6 +304,72 @@ describe.each([
         if (Array.isArray(list)) expect(list.length).toBeLessThanOrEqual(ENTRIES_SHOWN);
       for (const text of strings(pack.whatChanged))
         expect([...text].length).toBeLessThanOrEqual(TEXT_SHOWN);
+
+      // and every entry of every list it cut, a page at a time: the pack is complete
+      expect(Object.keys(pack.cut ?? {})).toContain('conflicts');
+      // the signed pack vouches for every entry: a digest of each whole list it cut
+      expect(verifyEvidence(pack, evidenceKey(services.db).publicKey)).toMatchObject({ ok: true });
+      expect(Object.keys(pack.cutDigests ?? {}).toSorted()).toEqual(
+        Object.keys(pack.cut ?? {}).toSorted(),
+      );
+      for (const [section, total] of Object.entries(pack.cut ?? {})) {
+        const entries: unknown[] = [];
+        const pages: EvidenceListPage[] = [];
+        for (let from = 0; from < total; from += ENTRIES_SHOWN) {
+          const listed = await within<EvidenceListPage>(
+            vera.call(
+              'GET',
+              `/change-requests/${crId}/evidence/list?section=${encodeURIComponent(section)}&from=${from}`,
+            ),
+            MOST.evidence,
+          );
+          expect(listed).toMatchObject({ section, from, count: total });
+          expect(listed.entries.length).toBe(Math.min(ENTRIES_SHOWN, total - from));
+          for (const text of strings(listed.entries))
+            expect([...text].length).toBeLessThanOrEqual(TEXT_SHOWN);
+          entries.push(...listed.entries);
+          pages.push(listed);
+        }
+        expect(entries, section).toHaveLength(total);
+        // the pages loaded check against the signed digest; altering any entry or hash breaks it
+        const digest = pack.cutDigests?.[section] ?? '';
+        expect(digest).toMatch(/^[0-9a-f]{64}$/);
+        expect(await checkEvidenceList(pages, digest, total), section).toMatchObject({ ok: true });
+        for (const at of [0, pages.length - 1]) {
+          const loaded = pages[at];
+          const index = loaded.entries.findIndex((_, i) => !loaded.clipped.includes(i));
+          if (index >= 0) {
+            const altered = structuredClone(pages);
+            altered[at].entries[index] = alter(altered[at].entries[index]);
+            expect((await checkEvidenceList(altered, digest, total)).ok, `${section} entry`).toBe(
+              false,
+            );
+          }
+          const reHashed = structuredClone(pages);
+          reHashed[at].hashes[0] = '0'.repeat(64);
+          expect((await checkEvidenceList(reHashed, digest, total)).ok, `${section} hash`).toBe(
+            false,
+          );
+        }
+        // and a page left out is not the whole list
+        if (pages.length > 1)
+          expect((await checkEvidenceList(pages.slice(1), digest, total)).ok).toBe(false);
+        // the first page is the pack's own list
+        if (section === 'conflicts') {
+          expect(entries.slice(0, ENTRIES_SHOWN)).toEqual(pack.conflicts);
+          const ids = entries.map((c) => (c as { id: string }).id);
+          expect(new Set(ids).size).toBe(first.conflictCount);
+          expect(new Set(ids)).toEqual(new Set(Object.keys(resolutions)));
+        }
+      }
+      // past the end: nothing more; a list the pack does not have: not found
+      const past = await vera.call(
+        'GET',
+        `/change-requests/${crId}/evidence/list?section=conflicts&from=${first.conflictCount}`,
+      );
+      expect(past.json).toMatchObject({ count: first.conflictCount, entries: [] });
+      const none = await vera.call('GET', `/change-requests/${crId}/evidence/list?section=nope`);
+      expect(none.status).toBe(404);
 
       // a decision whole, on its own, after the merge
       const id = pack.conflicts[0].id ?? '';

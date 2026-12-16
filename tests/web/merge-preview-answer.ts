@@ -8,11 +8,12 @@ import { decisionsToken, type MergePreview } from '../../src/shared/api/change-r
 import type { FakeCall } from './fake-api';
 
 /** What the server counts from the decisions it was sent, which a fixture may give or leave to it. */
-type Counted = 'conflictsFrom' | 'conflictCount' | 'decided';
+type Counted = 'conflictsFrom' | 'conflictCount' | 'decided' | 'gone' | 'goneCount';
 
 /**
  * A preview without what the server works out from the decisions it was sent. Left out, the
- * conflicts are all there are (one page from the first), and `decided` counts those decided.
+ * conflicts are all there are (one page from the first), `decided` counts those decided, and no
+ * decision sent is for a conflict that went away (`gone`).
  */
 export type PreviewParts = Omit<MergePreview, 'decisions' | 'ready' | Counted> &
   Partial<Pick<MergePreview, Counted>>;
@@ -34,6 +35,8 @@ export function forDecisions(
   return {
     ...parts,
     conflictsFrom: parts.conflictsFrom ?? 0,
+    gone: parts.gone ?? [],
+    goneCount: parts.goneCount ?? parts.gone?.length ?? 0,
     conflictCount,
     decided,
     decisions: decisionsToken(resolutions),

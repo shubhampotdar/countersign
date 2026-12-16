@@ -183,6 +183,7 @@ const NEEDS: Record<string, Need> = {
   'GET /change-requests/:id/timeline': 'viewer',
   'GET /change-requests/:id/diff': 'viewer',
   'GET /change-requests/:id/evidence': 'viewer',
+  'GET /change-requests/:id/evidence/list': 'viewer',
   'GET /change-requests/:id/redline': 'viewer',
   'GET /change-requests/:id/conflicts/:conflictId': 'viewer',
   'POST /change-requests/:id/comments': 'reviewer',

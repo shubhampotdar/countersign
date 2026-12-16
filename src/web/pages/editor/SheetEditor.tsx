@@ -6,6 +6,7 @@ import type { SheetModel, WorkbookModel } from '../../../engine/browser';
 import type { DraftPageData } from '../../../shared/api/drafts';
 import { editWorkbookDraft } from '../../../shared/api/drafts';
 import type { VersionView } from '../../../shared/api/records';
+import { viewVersion } from '../../../shared/api/versions';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { cellKey, parseA1, plainAxis, type Selection } from '../../components/sheet-grid/addresses';
@@ -16,10 +17,15 @@ import type { SelectedBy } from '../../components/sheet-grid/GridCell';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
+import { cellPlace, sheetBothChanged } from './both-changed';
+import type { PutOnNewer } from './BothChangedChoice';
+import { KeptEditsBack } from './KeptEditsBack';
+import { useWarnBeforeLeaving } from '../../components/useWarnBeforeLeaving';
 import { useSaveAttempt } from './save-attempt';
 import { useSession } from '../../session';
 import { EditorHeader } from './EditorHeader';
 import { FormulaBar } from './FormulaBar';
+import { spreadBlock, type PastedBlock } from './pasted-block';
 import { anySince, sentWhereNow, sheetEditsSince, type SheetEditsNow } from './edits-since';
 import { keepEdits, readKeptEdits } from './kept-edits';
 import { canDiscard, canUndo, discarded, discardLabel, undoLabel, undone } from './owned-edits';
@@ -49,7 +55,7 @@ interface SheetEdits {
 function flat(typed: TypedCells): Map<string, string> {
   return new Map(
     Object.entries(typed).flatMap(([sheet, cells]) =>
-      Object.entries(cells).map(([key, input]) => [JSON.stringify([sheet, key]), input] as const),
+      Object.entries(cells).map(([key, input]) => [cellPlace(sheet, key), input] as const),
     ),
   );
 }
@@ -103,6 +109,7 @@ export function SheetEditor({
   model,
   onSavedWithMore,
   onNotMade,
+  sayKept = true,
 }: {
   draft: DraftPageData;
   /** the version shown, which the edits are made on */
@@ -115,6 +122,8 @@ export function SheetEditor({
    * let go (after a day) is answered so too, and a version the save made would then be newer
    */
   onNotMade: () => void;
+  /** a line says the kept edits are back; not where the page already says why they are here */
+  sayKept?: boolean;
 }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
@@ -173,6 +182,11 @@ export function SheetEditor({
     Object.values(typedNow).reduce((n, cells) => n + Object.keys(cells).length, 0) +
     rowEdits.length;
   const savingOn = head.headVersionId;
+  // closing the tab now would lose nothing (the edits are kept past it), but it asks first
+  useWarnBeforeLeaving(editCount > 0 || message !== '');
+  const keptCount =
+    Object.values(kept?.edits.typed ?? {}).reduce((n, cells) => n + Object.keys(cells).length, 0) +
+    (kept?.edits.rowEdits.length ?? 0);
   // the edits as they are now, for a save that finishes after more was typed
   const latest = useRef({ typed: typedNow, rowEdits, message, sheets });
   useEffect(() => {
@@ -242,8 +256,11 @@ export function SheetEditor({
     const key = cellKey(r, c);
     return sheetTyped?.[key] ?? rawInput(sheet.cells[key]);
   };
+  const [pasted, setPasted] = useState<PastedBlock | null>(null);
   const selectCell = (selection: Selection, by: SelectedBy = 'keyboard'): void => {
     keepBar();
+    // what a paste said is about the cell it was pasted at
+    setPasted(null);
     setSelected(selection);
     if (by === 'pointer') setTypingAt(selection);
     setText(inputFor(selection.r, selection.c));
@@ -252,6 +269,15 @@ export function SheetEditor({
     if (!selected) return;
     keepBar();
     if (moveDown) selectCell({ r: selected.r + 1, c: selected.c, side: 'new' });
+  };
+  const pasteBlock = (block: string[][]): void => {
+    if (!selected) return;
+    const put = spreadBlock(block, selected, sheet);
+    setPasted(put);
+    if (put.kind === 'refused') return;
+    const withBar = keepBar();
+    setTyped({ ...withBar, [sheet.name]: { ...withBar[sheet.name], ...put.cells } });
+    setText(put.cells[cellKey(selected.r, selected.c)] ?? '');
   };
   const shiftRows = (at: number, delta: 1 | -1): void => {
     const withBar = keepBar();
@@ -280,14 +306,16 @@ export function SheetEditor({
   const discard = (): void => {
     const left = byCell(discarded(pendingSent ? flat(pendingSent.typed) : null));
     setTyped(left);
-    // the bar shows what the selected cell holds now, not what was discarded
+    const rowsKept = pendingSent?.rowEdits ?? [];
+    const restored = replayRows(copySheets(model), rowsKept);
+    setRowEdits([...rowsKept]);
+    setSheets(restored);
+    // the bar shows what the selected cell holds once the rows are taken back too, never what a
+    // discarded insert had shifted there (that would read as a change, and be saved as one)
     if (selected) {
       const key = cellKey(selected.r, selected.c);
-      setText(left[sheet.name]?.[key] ?? rawInput(sheet.cells[key]));
+      setText(left[sheet.name]?.[key] ?? rawInput(restored[sheetIndex]?.cells[key]));
     }
-    const rowsKept = pendingSent?.rowEdits ?? [];
-    setRowEdits([...rowsKept]);
-    setSheets(replayRows(copySheets(model), rowsKept));
   };
   const mayDiscard = canDiscard(flat(typedNow), sentNow ? flat(sentNow) : null) || rowsSinceSent;
   // Undo on the selected cell: what was typed there since the send, or every edit there once known
@@ -352,6 +380,22 @@ export function SheetEditor({
       (error) => attempt.failed(error) || head.moved(error) || refusedTyping(error),
     );
   };
+  // before the edits go on a newer version, the cells it changed too are asked about
+  const putOn: PutOnNewer = {
+    compare: async (newer) => {
+      const view = await call(viewVersion, { params: { id: newer.id } });
+      return view.kind === 'xlsx' ? sheetBothChanged(typedNow, rowEdits, model, view.model) : [];
+    },
+    takeTheirs: (places) => {
+      const left = new Map([...flat(typedNow)].filter(([at]) => !places.includes(at)));
+      setTyped(byCell(left));
+      // the bar shows what the selected cell holds once its edit is given up
+      if (selected) {
+        const key = cellKey(selected.r, selected.c);
+        if (places.includes(cellPlace(sheet.name, key))) setText(rawInput(sheet.cells[key]));
+      }
+    },
+  };
   const editing = version.draftId
     ? `draft version ${version.number}`
     : `Main version ${version.number} (no draft versions yet)`;
@@ -401,7 +445,11 @@ export function SheetEditor({
         me={userId}
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
+        putOn={putOn}
       />
+      {sayKept && keptCount > 0 && editCount > 0 ? (
+        <KeptEditsBack what={plural(keptCount, 'change')} />
+      ) : null}
       <div className="banner info small mb">
         <Info size={15} /> Type a number, text, a date (2027-01-31), a time (9:30) or a formula
         starting with =. To keep something as text, put an apostrophe first. Formulas are
@@ -424,8 +472,15 @@ export function SheetEditor({
               if (selected) setText(inputFor(selected.r, selected.c));
             }}
             onShiftRows={shiftRows}
+            onPasteBlock={pasteBlock}
             describedBy={refusedNow ? 'cell-refused' : undefined}
           />
+          <output
+            className={pasted?.kind === 'refused' ? 'field-error small' : 'small muted'}
+            data-testid="pasted-block"
+          >
+            {pasted?.said}
+          </output>
           {mayUndo ? (
             <button type="button" className="btn sm" onClick={undoCell}>
               <Undo2 size={13} /> {undoLabel('cell', pendingSent !== null)}

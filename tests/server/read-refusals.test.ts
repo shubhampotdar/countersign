@@ -246,9 +246,14 @@ async function built() {
     '/comments/': comment.id,
     '/key-outputs/': output.id,
   };
+  // a read that is asked by name: the list every pack has
+  const QUERIES: Record<string, string> = {
+    '/change-requests/:id/evidence/list': '?section=whatChanged.items',
+  };
   const urlOf = (pattern: string): string => {
     const prefix = Object.keys(ids).find((p) => pattern.startsWith(p));
-    return prefix ? pattern.replace(':id', String(ids[prefix])) : pattern;
+    const url = prefix ? pattern.replace(':id', String(ids[prefix])) : pattern;
+    return url + (QUERIES[pattern] ?? '');
   };
   return { s, ana, cr, urlOf };
 }
@@ -272,6 +277,7 @@ describe('the reads of a change request the engine cannot work on', () => {
       '/change-requests/:id',
       '/change-requests/:id/diff',
       '/change-requests/:id/evidence',
+      '/change-requests/:id/evidence/list',
       '/change-requests/:id/threads',
       '/change-requests/:id/timeline',
       '/comments/:id/replies',

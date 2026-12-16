@@ -50,7 +50,7 @@ export class Merges {
   }
 
   insert(m: NewMerge): void {
-    this.sql.run(
+    const { id } = this.sql.run(
       `INSERT INTO merges (cr_id, base_version_id, main_version_id, draft_version_id, merged_version_id, merged_by,
          created_at, ok, decisions, self_check, writer, notices, impact, interactions, lost,
          not_recalculated, merge_checks, approvals, not_carried)
@@ -75,6 +75,15 @@ export class Merges {
       m.approvals ?? null,
       m.notCarried,
     );
+    // each decision of a merge that went through, by conflict: one is read without the rest
+    if (m.ok && m.decisions)
+      this.sql.run(
+        `INSERT OR IGNORE INTO merge_decisions (merge_id, conflict_id, decision)
+           SELECT ?, json_extract(value, '$.id'), value FROM json_each(?)
+           WHERE json_extract(value, '$.id') IS NOT NULL`,
+        id,
+        m.decisions,
+      );
   }
 
   /** The latest attempt, refused or not. */
@@ -87,6 +96,21 @@ export class Merges {
     return this.rows.get(
       'SELECT * FROM merges WHERE cr_id = ? AND ok = 1 ORDER BY id DESC LIMIT 1',
       crId,
+    );
+  }
+
+  /**
+   * One decision of the merge that went through, as the merge kept it (JSON MergeDecision),
+   * and when that merge was: read by conflict, without the rest of its decisions.
+   */
+  decision(crId: number, conflictId: string): { decision: string; createdAt: string } | undefined {
+    return this.sql.get(
+      `SELECT d.decision AS decision, m.created_at AS createdAt
+         FROM merges m JOIN merge_decisions d ON d.merge_id = m.id
+        WHERE m.id = (SELECT id FROM merges WHERE cr_id = ? AND ok = 1 ORDER BY id DESC LIMIT 1)
+          AND d.conflict_id = ?`,
+      crId,
+      conflictId,
     );
   }
 

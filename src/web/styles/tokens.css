@@ -52,6 +52,9 @@
   --space-12: 48px;
   --space-16: 64px;
 
+  /* ---- the frame: the sticky top bar, which in-page links land below ---- */
+  --topbar-height: 56px;
+
   /* ---- radii ---- */
   --radius-xs: 4px;
   --radius-sm: 6px;

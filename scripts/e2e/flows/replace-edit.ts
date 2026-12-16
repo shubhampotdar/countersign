@@ -64,9 +64,9 @@ export async function replaceEdit(ui: Ui): Promise<void> {
   assert(
     shown.join('\n') ===
       [
-        'Use the draft’s row: Rent, indexed · 1030',
-        'Use Main’s row: Rent · 1100',
-        'Keep both rows: Rent · 1100 | Rent, indexed · 1030',
+        'Use the draft’s row: Row 2: Rent, indexed · 1030',
+        'Use Main’s row: Row 2: Rent · 1100',
+        'Keep both rows: Row 2: Rent · 1100 | Row 3: Rent, indexed · 1030',
       ].join('\n'),
     `each choice shows the rows it writes (${shown.join('; ')})`,
   );

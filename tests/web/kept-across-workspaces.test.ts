@@ -22,6 +22,7 @@ const KEYS_FOR = (id: number): string[] => [
   KEPT.keyed('add-file', id),
   KEPT.keyed('place', id),
   KEPT.placedCopy(id),
+  KEPT.decisions(id),
 ];
 
 beforeEach(() => {
@@ -40,6 +41,7 @@ it('names a different key for everything about another id', () => {
     'askReviewTitle',
     'attempt',
     'comment',
+    'decisions',
     'editor',
     'keyed',
     'pause',

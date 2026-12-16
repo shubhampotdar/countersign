@@ -43,6 +43,7 @@ import { isOnlyStamp, withoutStamp, withoutStampProperties } from './stamp-noise
 import { readWorkbook } from './workbook-package';
 import { reach } from './carry';
 import { mergeTableNames } from './table-fields';
+import { withNamesKept } from './name-clashes';
 import { workbookParts } from './items-read';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { partKindName } from './parts';
@@ -940,6 +941,20 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     // the draft's, with the writer's mark to refresh on opening kept
     const wanted = kept === carriedText ? d : key(draft, { text: kept ?? '', exact: true });
     verdicts.set(name, { what, want: 'draft', canonicalWanted: wanted ?? d });
+  }
+
+  // a table or column name a clash gave back to the starting point's, whichever side's part was written
+  for (const name of [...names].toSorted()) {
+    if (!input.plan.namesKept?.length || !TABLE_PART.test(name)) continue;
+    const text = await zip.file(name)?.async('string');
+    if (text === undefined) continue;
+    const kept = withNamesKept(text.replace(/^\uFEFF/, ''), input.plan.namesKept);
+    if (kept === text.replace(/^\uFEFF/, '')) continue;
+    zip.file(name, kept);
+    if (!touchedParts.includes(name)) touchedParts.push(name);
+    // the conflict decided it, not the rule the verdict holds the part to
+    verdicts.delete(name);
+    changed = true;
   }
 
   // the notes: their text is the writer's, their formatting and authors are carried or named

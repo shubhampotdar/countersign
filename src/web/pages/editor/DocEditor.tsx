@@ -6,12 +6,17 @@ import type { DocModel } from '../../../engine/browser';
 import type { DraftPageData } from '../../../shared/api/drafts';
 import { editDocumentDraft } from '../../../shared/api/drafts';
 import type { VersionView } from '../../../shared/api/records';
+import { viewVersion } from '../../../shared/api/versions';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { DocView } from '../../components/doc-diff/DocView';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
+import { docBothChanged } from './both-changed';
+import type { PutOnNewer } from './BothChangedChoice';
+import { KeptEditsBack } from './KeptEditsBack';
+import { useWarnBeforeLeaving } from '../../components/useWarnBeforeLeaving';
 import { useSaveAttempt } from './save-attempt';
 import { useSession } from '../../session';
 import { EditorHeader } from './EditorHeader';
@@ -43,6 +48,7 @@ export function DocEditor({
   model,
   onSavedWithMore,
   onNotMade,
+  sayKept = true,
 }: {
   draft: DraftPageData;
   /** the version shown, which the edits are made on */
@@ -55,6 +61,8 @@ export function DocEditor({
    * let go (after a day) is answered so too, and a version the save made would then be newer
    */
   onNotMade: () => void;
+  /** a line says the kept edits are back; not where the page already says why they are here */
+  sayKept?: boolean;
 }): ReactElement {
   const navigate = useNavigate();
   const toast = useToast();
@@ -83,6 +91,9 @@ export function DocEditor({
     () => new Map(kept?.edits.blocks ?? []),
   );
   const [message, setMessage] = useState(() => kept?.message ?? '');
+  // closing the tab now would lose nothing (the edits are kept past it), but it asks first
+  useWarnBeforeLeaving(edits.size > 0 || message !== '');
+  const keptCount = kept?.edits.blocks.length ?? 0;
   const current = selected === null ? '' : (edits.get(selected) ?? model.blocks[selected].text);
   const setParagraph = (index: number, text: string): void =>
     setEdits((previous) => {
@@ -166,6 +177,15 @@ export function DocEditor({
         : null,
     );
   }, [draft.draft.id, version.id, savingOn, edits, message]);
+  // before the edits go on a newer version, the paragraphs it changed too are asked about
+  const putOn: PutOnNewer = {
+    compare: async (newer) => {
+      const view = await call(viewVersion, { params: { id: newer.id } });
+      return view.kind === 'docx' ? docBothChanged(edits, model, view.model) : [];
+    },
+    takeTheirs: (places) =>
+      setEdits((now) => new Map([...now].filter(([index]) => !places.includes(String(index))))),
+  };
   const save = (): Promise<boolean> => {
     const sending: DocEditsNow = {
       blocks: [...edits.entries()],
@@ -246,7 +266,11 @@ export function DocEditor({
         me={userId}
         outcome={attempt.outcome}
         onCheckAgain={attempt.checkAgain}
+        putOn={putOn}
       />
+      {sayKept && keptCount > 0 && edits.size > 0 ? (
+        <KeptEditsBack what={plural(keptCount, 'paragraph')} />
+      ) : null}
       <div className="doc-layout" style={{ height: 'calc(100vh - 200px)' }}>
         <div className="pane">
           <DocView model={model} onSelect={choose} selected={selected} edited={edits} />

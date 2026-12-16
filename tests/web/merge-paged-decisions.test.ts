@@ -76,3 +76,24 @@ describe('decisions on a paged merge', () => {
     expect(chooseOn(dropped, page, 'A1', 'branch').dropped).toEqual([]);
   });
 });
+
+describe('decisions whose conflict went away', () => {
+  it('are dropped wherever they were held, and counted once to be said', () => {
+    // Main moved: B's page is gone, so B is set aside, then the preview says B is no conflict now
+    const aside = heldDecisions(decidedOnPages(), { ...MOVED, conflicts: [A] });
+    expect(aside.setAside).toEqual({ B1: 'branch' });
+    const gone = heldDecisions(aside, { ...MOVED, conflicts: [A], gone: ['B1'] });
+    expect(gone.resolutions).toEqual({ A1: 'main' });
+    expect(gone.setAside).toEqual({});
+    expect(gone.lapsed).toBe(1);
+    // the same answer seen again counts nothing twice
+    expect(heldDecisions(gone, { ...MOVED, conflicts: [A], gone: ['B1'] })).toBe(gone);
+  });
+
+  it('a decision sent and gone in the same answer is dropped, not set aside', () => {
+    const gone = heldDecisions(decidedOnPages(), { ...MOVED, conflicts: [A], gone: ['B1'] });
+    expect(gone.resolutions).toEqual({ A1: 'main' });
+    expect(gone.setAside).toEqual({});
+    expect(gone.lapsed).toBe(1);
+  });
+});

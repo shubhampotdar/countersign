@@ -1476,9 +1476,18 @@ function rowLook(indexA: SheetIndex, indexB: SheetIndex, cols: AlignPair[]): Row
     for (const [name, row] of rowOf) if (!repeated.has(name)) out.set(row, name);
     return out;
   };
+  // what a cell is, values aside: empty, a formula of its shape, or a constant of its kind
+  const kind = (index: SheetIndex, row: number, col: number): string => {
+    const cell = index.sheet.cells[`${row + 1}:${col}`];
+    if (!cell || isEmptyCell(cell)) return '';
+    if (cell.formula) return `F${index.loose.get(cell)}`;
+    return isTextCell(cell) ? 'T' : `V${typeof cell.value}`;
+  };
   return {
     differing: (a, b) =>
       paired.flatMap(([colA, colB], k) => (at(indexA, a, colA) !== at(indexB, b, colB) ? [k] : [])),
+    retyped: (a, b) =>
+      paired.every(([colA, colB]) => kind(indexA, a, colA) === kind(indexB, b, colB)),
     names: paired.map(([colA, colB]) => ({ a: namesIn(indexA, colA), b: namesIn(indexB, colB) })),
   };
 }

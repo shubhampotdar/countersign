@@ -13,19 +13,14 @@ import { Section } from './parts';
 import { Checks, Reviews } from './Reviews';
 import { Conflicts } from './Conflicts';
 import { CutLists } from './cut';
+import { listIn, MoreEntriesProvider, useMoreEntries } from './more-entries';
 import { download } from '../../api/call';
 import { DownloadButton } from '../../components/DownloadButton';
 import { OutputImpact, WhatChanged } from './WhatChanged';
 
-/** How many entries the pack holds in the list at `path` ("whatChanged.cells"). */
+/** How many entries the pack holds in the list at `path` ("whatChanged.cells", "checks[0].findings"). */
 function shownAt(pack: EvidencePack, path: string): number {
-  const found = path
-    .split('.')
-    .reduce<unknown>(
-      (at, key) => (typeof at === 'object' && at !== null ? Reflect.get(at, key) : undefined),
-      pack,
-    );
-  return Array.isArray(found) ? found.length : 0;
+  return listIn(pack, path)?.length ?? 0;
 }
 
 /** The sections in order; the impact section is there only for workbooks with key outputs. */
@@ -79,7 +74,9 @@ function sections(pack: EvidencePack, requestId: string): { title: string; body:
 export function EvidencePage(): ReactElement {
   const { id } = useParams();
   const asked = id ? { params: { id } } : null;
-  const { data: pack, error, reload } = useApi(getEvidence, asked);
+  const { data: served, error, reload } = useApi(getEvidence, asked);
+  // with what was fetched of the lists the pack cut, read to their end on asking
+  const { shown: pack, more } = useMoreEntries(id ?? '', served);
   useCrumbs(
     pack
       ? [
@@ -116,15 +113,17 @@ export function EvidencePage(): ReactElement {
           <Printer size={13} /> Print or save as PDF
         </button>
       </div>
-      <div className="card ev" data-testid="evidence">
-        <Head pack={pack} cr={pack.changeRequest} />
-        <CutLists cut={pack.cut} shownOf={(path) => shownAt(pack, path)} />
-        {sections(pack, asked.params.id).map((section, index) => (
-          <Section key={section.title} number={index + 1} title={section.title}>
-            {section.body}
-          </Section>
-        ))}
-      </div>
+      <MoreEntriesProvider more={more}>
+        <div className="card ev" data-testid="evidence">
+          <Head pack={pack} cr={pack.changeRequest} />
+          <CutLists cut={pack.cut} shownOf={(path) => shownAt(pack, path)} />
+          {sections(pack, asked.params.id).map((section, index) => (
+            <Section key={section.title} number={index + 1} title={section.title}>
+              {section.body}
+            </Section>
+          ))}
+        </div>
+      </MoreEntriesProvider>
     </div>
   );
 }

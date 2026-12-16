@@ -3,7 +3,8 @@
  * When a newer version was saved in the meantime the server refuses (409) and saves nothing: the
  * edits stay on screen, the newer version is named by who saved it (the person themself, in this
  * window or another, or someone else), and the edits go on top of it only when the person says
- * so. Until then a save is still made on the version they were made on. What became of a save
+ * so. A place the newer version changed too is never written over quietly: both values are shown,
+ * and the person keeps theirs or takes the newer one before anything is put on it (BothChanged). Until then a save is still made on the version they were made on. What became of a save
  * whose answer was lost is said here too (save-attempt.ts), and never guessed.
  */
 import { useState, type ReactElement } from 'react';
@@ -24,6 +25,7 @@ import { takeLostFocus } from '../../components/focus-landing';
 import { Person } from '../../components/ui';
 import { KnownPeople } from '../../people';
 import type { SaveOutcome } from './save-attempt';
+import { BothChangedChoice, type PutOnNewer } from './BothChangedChoice';
 import { useNewerVersion } from '../draft/useNewerVersion';
 
 /**
@@ -188,6 +190,7 @@ export function DraftMoved({
   me,
   outcome,
   onCheckAgain,
+  putOn: put,
 }: {
   draftId: number;
   head: Pick<DraftHead, 'newer' | 'putOnNewer' | 'stopped' | 'refused' | 'people'>;
@@ -195,8 +198,12 @@ export function DraftMoved({
   me: string;
   outcome: SaveOutcome;
   onCheckAgain: () => void;
+  /** how the edits are compared with the newer version, and a place both changed given up */
+  putOn: PutOnNewer;
 }): ReactElement | null {
   const { newer, stopped } = head;
+  // asked about places both changed: while that is open, putting the edits on waits for it
+  const [asking, setAsking] = useState<number | null>(null);
   if (stopped) {
     return (
       <div
@@ -237,7 +244,8 @@ export function DraftMoved({
     <button
       type="button"
       className={`btn sm${compareFirst ? '' : ' primary'}`}
-      onClick={head.putOnNewer}
+      aria-pressed={asking === newer.id || undefined}
+      onClick={() => setAsking(newer.id)}
       data-testid="put-on-newer"
     >
       Put my edits on version {newer.number}
@@ -278,6 +286,18 @@ export function DraftMoved({
         {see}
         {putOn}
       </div>
+      {asking === newer.id ? (
+        <BothChangedChoice
+          key={newer.id}
+          newer={newer}
+          putOn={put}
+          onPut={() => {
+            setAsking(null);
+            head.putOnNewer();
+          }}
+          onCancel={() => setAsking(null)}
+        />
+      ) : null}
     </>
   );
 }

@@ -15,7 +15,7 @@ import { expectedChecks, latestChecks } from './checks';
 import { explainNotRun, staleBlocker, staleCells, staleReason, staleSummary } from './stale-cells';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact } from './key-outputs';
-import { computeMerge, mergeChecks, plannedSelfCheck } from './merge-plan';
+import { computeMerge, type MergePlan, mergeChecks, plannedSelfCheck } from './merge-plan';
 import { inTime, STILL_RUNNING } from './in-time';
 import { selfCheckRefusal } from './refusals';
 import { HttpError } from '../errors';
@@ -144,6 +144,8 @@ export async function crImpact(
   resolutions: Resolutions = {},
   /** for a read: the merge cannot be worked out, so the draft's own changes are shown */
   refused?: Refusal,
+  /** a page's merge, worked out once for all it says (of these decisions): never merged again */
+  plan?: MergePlan,
 ): Promise<Impact | null> {
   const { records } = core;
   const cr = records.cr(crId);
@@ -154,30 +156,30 @@ export async function crImpact(
     if (recorded?.impact) return backfillDrivers(core, recorded, JSON.parse(recorded.impact));
   }
   if (refused) return draftImpact(core, crId);
-  const plan = await computeMerge(core, crId, resolutions);
-  const base = { blob: modelRef(plan.base) };
-  const head = { blob: modelRef(plan.head) };
-  if (!plan.key) {
+  const merge = plan ?? (await computeMerge(core, crId, resolutions));
+  const base = { blob: modelRef(merge.base) };
+  const head = { blob: modelRef(merge.head) };
+  if (!merge.key) {
     return {
       mode: 'merge',
-      from: `Main v${plan.main.number}`,
+      from: `Main v${merge.main.number}`,
       to: 'after merging',
       rows: await outputImpact(core, file.id, base, head),
       note: null,
     };
   }
-  if (plan.unresolved.length === 0) {
+  if (merge.unresolved.length === 0) {
     // drivers point into the draft's own versions, which the Changes view shows
     const rows = await outputImpact(
       core,
       file.id,
-      { blob: modelRef(plan.main) },
-      { merge: plan.key },
+      { blob: modelRef(merge.main) },
+      { merge: merge.key },
       { before: base, after: head },
     );
     return {
       mode: 'merge',
-      from: `Main v${plan.main.number}`,
+      from: `Main v${merge.main.number}`,
       to: 'after merging',
       rows,
       note: null,
@@ -185,10 +187,10 @@ export async function crImpact(
   }
   return {
     mode: 'draft',
-    from: `Starting point (Main v${plan.base.number})`,
+    from: `Starting point (Main v${merge.base.number})`,
     to: 'this draft',
     rows: await outputImpact(core, file.id, base, head),
-    note: `Main has changed since this draft started and ${plural(plan.unresolved.length, 'conflict')} still need a decision, so these are the draft's own changes; the resolution screen shows the outputs after merging.`,
+    note: `Main has changed since this draft started and ${plural(merge.unresolved.length, 'conflict')} still need a decision, so these are the draft's own changes; the resolution screen shows the outputs after merging.`,
   };
 }
 
@@ -249,6 +251,8 @@ export async function impactRule(
   resolutions: Resolutions = {},
   /** for a read: the merge cannot be worked out, so the rule is judged on the draft's own changes */
   refused?: Refusal,
+  /** a page's merge, worked out once for all it says (of these decisions): never merged again */
+  plan?: MergePlan,
 ): Promise<ImpactRule | null> {
   const { records } = core;
   const cr = records.cr(crId);
@@ -256,7 +260,7 @@ export async function impactRule(
   const limit = workspace.impactBps;
   if (!limit || !workspace.impactApprover) return null;
   const approver = records.user(workspace.impactApprover);
-  const impact = await crImpact(core, crId, resolutions, refused);
+  const impact = await crImpact(core, crId, resolutions, refused, plan);
   if (!impact)
     return {
       bps: limit,
@@ -269,14 +273,14 @@ export async function impactRule(
   const rows = [...impact.rows];
   if (impact.mode === 'draft' && !refused) {
     // conflicts undecided: also look at the merge with Main's values kept, and take the larger move
-    const plan = await computeMerge(core, crId, resolutions);
-    if (plan.key)
+    const merge = plan ?? (await computeMerge(core, crId, resolutions));
+    if (merge.key)
       rows.push(
         ...(await outputImpact(
           core,
           cr.fileId,
-          { blob: modelRef(plan.main) },
-          { merge: plan.key },
+          { blob: modelRef(merge.main) },
+          { merge: merge.key },
         )),
       );
   }
@@ -313,10 +317,12 @@ export async function allBlockers(
   until?: number,
   /** for a read: why the merge cannot be worked out, said first; nothing that needs it is asked */
   refused?: Refusal,
+  /** a page's merge, worked out once for all it says (of these decisions): never merged again */
+  plan?: MergePlan,
 ): Promise<MergeBlockers & { rule: ImpactRule | null; checkingMergedFile: boolean }> {
   const base = mergeBlockers(core, crId);
   const isOpen = core.records.cr(crId).status === 'open';
-  const rule = isOpen ? await impactRule(core, crId, resolutions, refused) : null;
+  const rule = isOpen ? await impactRule(core, crId, resolutions, refused, plan) : null;
   const said: Said[] = base.blockers.map((text, i) => ({ text, kind: base.kinds[i] }));
   if (refused && isOpen) said.unshift({ kind: 'merge_refused', text: refused.message });
   // the file the merge would write: written, read back, checked; slow at the cell limit
@@ -325,9 +331,9 @@ export async function allBlockers(
       ? await inTime(
           // a page's ask: the merged-file work of decisions it no longer shows is dropped
           until === undefined
-            ? mergedFileBlockers(core, crId, resolutions, base.blockers)
+            ? mergedFileBlockers(core, crId, resolutions, base.blockers, plan)
             : asNewestDecisions(core, crId, resolutions, () =>
-                mergedFileBlockers(core, crId, resolutions, base.blockers),
+                mergedFileBlockers(core, crId, resolutions, base.blockers, plan),
               ),
           until,
           core.log,
@@ -369,18 +375,23 @@ export async function allBlockers(
  */
 export const ANSWER_WITHIN_MS = 10_000;
 
-/** The decisions each change request's page asked about last, and what drops older ones' work. */
+/**
+ * The decisions each person last asked about, on each change request's page, and what drops
+ * that person's older ones' work: keyed by request and person, so two people deciding at once
+ * never cancel each other's.
+ */
 const newest = new WeakMap<
   WorkflowCore,
-  Map<number, { decisions: string; superseded: AbortController }>
+  Map<string, { decisions: string; superseded: AbortController }>
 >();
 
 /**
- * Run a page's merged-file work as the newest set of decisions for its
- * change request. Asked about another set, the work for this one is dropped
- * (unless someone else, such as a merge, still waits for it), so someone
- * flipping through decisions after the answer leaves one run going, not one
- * for each. The page's own ask (no decisions) neither drops nor is dropped:
+ * Run a page's merged-file work as the newest set of decisions its person
+ * asked about for its change request. Asked by them about another set, the
+ * work for this one is dropped (unless someone else, such as a merge, still
+ * waits for it), so someone flipping through decisions after the answer
+ * leaves one run going, not one for each; someone else deciding at the same
+ * time drops nothing of theirs. The page's own ask (no decisions) neither drops nor is dropped:
  * the page and its merge box ask again side by side while the file is
  * checked, and must not undo each other. Outside a request the work just runs.
  */
@@ -398,15 +409,17 @@ function asNewestDecisions<T>(
     newest.set(core, byRequest);
   }
   const decisions = decisionsToken(resolutions);
-  let latest = byRequest.get(crId);
+  // one person's newer decisions drop their own older ones' work, never someone else's
+  const asked = `${crId}:${request.person()}`;
+  let latest = byRequest.get(asked);
   if (latest?.decisions !== decisions) {
     latest?.superseded.abort();
     latest = { decisions, superseded: new AbortController() };
-    byRequest.set(crId, latest);
+    byRequest.set(asked, latest);
   }
   const { superseded } = latest;
   const done = (): void => {
-    if (byRequest.get(crId)?.superseded === superseded) byRequest.delete(crId);
+    if (byRequest.get(asked)?.superseded === superseded) byRequest.delete(asked);
   };
   const running = asRequest(
     { ...request, signal: AbortSignal.any([request.signal, superseded.signal]) },
@@ -442,6 +455,7 @@ async function mergedFileBlockers(
   crId: number,
   resolutions: Resolutions,
   said: readonly string[],
+  plan?: MergePlan,
 ): Promise<Said[]> {
   const blockers: Said[] = [];
   const cr = core.records.cr(crId);
@@ -452,7 +466,7 @@ async function mergedFileBlockers(
       core.records.version(draft.baseVersionId),
       core.records.version(draft.headVersionId),
     );
-    const merged = await mergeChecks(core, crId, resolutions);
+    const merged = await mergeChecks(core, crId, resolutions, plan);
     // the same cells stop the checks on the merged file: said once, above, when it is
     const forStale = merged.filter(
       (c) => c.status === 'not-run' && explainNotRun(c, stale) !== c.summary,
@@ -474,7 +488,7 @@ async function mergedFileBlockers(
         });
     }
   }
-  const checked = await plannedSelfCheck(core, crId, resolutions);
+  const checked = await plannedSelfCheck(core, crId, resolutions, plan);
   if (checked && !checked.ok)
     blockers.push({
       kind: 'self_check_failed',

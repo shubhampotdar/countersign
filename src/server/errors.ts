@@ -9,6 +9,7 @@ import { ERROR_STATUS, type ErrorBody, type ErrorCode } from '../shared/api/comm
 export type ErrorExtra = Pick<
   ErrorBody,
   | 'fields'
+  | 'fieldCount'
   | 'blockers'
   | 'conflicts'
   | 'conflictCount'

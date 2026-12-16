@@ -63,6 +63,7 @@ const BASE: Omit<PreviewParts, 'conflicts'> = {
 interface Sent {
   resolutions?: Record<string, string>;
   conflictsFrom?: number;
+  held?: string[];
 }
 
 /** The server's preview: one page of `conflicts`, counting the decisions on all of them. */
@@ -119,6 +120,8 @@ describe('a merge with more conflicts than one page', () => {
     expect(screen.getByTestId('decided-count').textContent).toBe('0 of 60 decided');
     expect(held('conflicts-previous-top')).toBe(true);
     expect(held('conflicts-next-top')).toBe(false);
+    // 10 are left past this page: the button says so, not a whole page
+    expect(screen.getByTestId('conflicts-next-top').textContent).toBe('Next 10');
   });
 
   it('keeps and sends a decision from the first page on the second, and counts it', async () => {
@@ -162,6 +165,46 @@ describe('a merge with more conflicts than one page', () => {
     fireEvent.click(screen.getByTestId('complete-merge'));
     expect(screen.getByTestId('merge-held-why').textContent?.trim()).toBe(
       'Decide 50 more conflicts first (all on other pages).',
+    );
+  });
+
+  it('Main moves and takes a page of conflicts away: their decisions are dropped and said once, never set aside', async () => {
+    let moved = false;
+    const before = pagedPreview(ALL);
+    // Main moved on: only A51–A60 are conflicts now, on versions the page has not seen
+    const after = (call: FakeCall): unknown => {
+      const { resolutions = {}, held: kept = [] } = (call.body ?? {}) as Sent;
+      const now = ALL.slice(50);
+      const ids = new Set(now.map((c) => c.id));
+      const gone = [...Object.keys(resolutions), ...kept].filter((id) => !ids.has(id));
+      const answer = pagedPreview(now)(call) as Record<string, unknown>;
+      return { ...answer, mainVersionId: 51, gone, goneCount: gone.length };
+    };
+    const calls = open({
+      '/change-requests/5/merge-preview': (call: FakeCall) => (moved ? after(call) : before(call)),
+    });
+    await screen.findAllByTestId('conflict');
+    for (const card of cards()) fireEvent.click(within(card).getByTestId('choose-main'));
+    await waitFor(() =>
+      expect(screen.getByTestId('decided-count').textContent).toBe('50 of 60 decided'),
+    );
+    fireEvent.click(screen.getByTestId('conflicts-next-top'));
+    await waitFor(() => expect(cards()).toHaveLength(10));
+    moved = true;
+    fireEvent.click(within(cards()[0]).getByTestId('choose-branch'));
+    const lapsed = await screen.findByTestId('decisions-lapsed');
+    expect(lapsed.textContent).toContain('50 decisions you made no longer apply');
+    // A51, still a conflict, comes back once its page is seen: nothing is left set aside
+    await waitFor(() => expect(screen.queryByTestId('set-aside')).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId('decided-count').textContent).toBe('1 of 10 decided'),
+    );
+    // what went away is sent no more, as a decision or as one held
+    await waitFor(() =>
+      expect(previews(calls).at(-1)).toEqual({
+        resolutions: { 'cell|Inputs|A51': 'branch' },
+        conflictsFrom: 0,
+      }),
     );
   });
 
@@ -225,6 +268,8 @@ describe('a conflict cut short', () => {
     fireEvent.click(within(card).getByTestId('show-whole'));
     await waitFor(() => expect(within(card).queryByTestId('conflict-cut-short')).toBeNull());
     expect(within(card).getByText(WHOLE_TEXT)).toBeTruthy();
+    // the button pressed is gone with the notice: the focus goes to the value shown whole
+    expect(document.activeElement).toBe(within(card).getByTestId('conflict-body'));
     fireEvent.click(within(card).getByTestId('choose-main'));
     expect(within(card).getByTestId('choose-main').getAttribute('aria-pressed')).toBe('true');
     expect(box.hasAttribute('readonly')).toBe(false);
@@ -243,5 +288,26 @@ describe('a conflict cut short', () => {
     );
     await waitFor(() => expect(previews(calls).length).toBeGreaterThan(asked));
     expect(within(card).getByTestId('conflict-cut-short')).toBeTruthy();
+  });
+
+  it('asked for whole too often (429): says the server’s words, and it can be asked again', async () => {
+    open({
+      '/change-requests/5/merge-preview': pagedPreview([CUT]),
+      [WHOLE_PATH]: () =>
+        Response.json(
+          {
+            error: 'Too many conflicts asked for. Try again in 1 minute.',
+            code: 'rate_limited',
+            requestId: 'req-test-1',
+          },
+          { status: 429, headers: { 'Retry-After': '60' } },
+        ),
+    });
+    const card = await screen.findByTestId('conflict');
+    fireEvent.click(within(card).getByTestId('show-whole'));
+    await waitFor(() =>
+      expect(within(card).getByRole('alert').textContent).toContain('Try again in 1 minute'),
+    );
+    expect(within(card).getByTestId('show-whole')).toBeTruthy();
   });
 });

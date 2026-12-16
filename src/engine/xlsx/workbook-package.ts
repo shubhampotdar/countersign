@@ -13,7 +13,14 @@ export function readWorkbook(buf: Uint8Array, limits: Limits): Package {
   const counted = { writtenCells: 0 };
   const pkg = readPackage(buf, limits, workbookSizeCheck(limits, counted));
   // the workbook Excel opens, which the root relationships name: refused unless it is the one read here
-  const main = mainPartOf(pkg.text(ROOT_RELATIONSHIPS), limits.depth);
+  // from the file's own bytes: ExcelJS's copy of them holds only the entries read
+  const main = mainPartOf(
+    pkg
+      .content(ROOT_RELATIONSHIPS)
+      ?.toString('utf8')
+      .replace(/^\uFEFF/, ''),
+    limits.depth,
+  );
   if (main?.part !== WORKBOOK_PART || !pkg.has(WORKBOOK_PART))
     throw new InvalidFileError('wrong-kind', 'This file is not an Excel workbook.');
   workbookPackages.set(pkg, counted.writtenCells);

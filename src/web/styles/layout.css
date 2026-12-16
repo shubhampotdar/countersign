@@ -1,7 +1,7 @@
 /* The page frame: the top bar with its brand and breadcrumbs, and the page column. */
 
 .topbar {
-  height: 56px;
+  height: var(--topbar-height);
   background: var(--brand);
   color: var(--on-brand);
   display: flex;
@@ -12,6 +12,10 @@
   box-shadow: var(--shadow-sm);
   top: 0;
   z-index: 40;
+}
+/* a place a link on the page points at (it takes the focus) lands clear of the sticky top bar */
+[id][tabindex='-1'] {
+  scroll-margin-top: calc(var(--topbar-height) + var(--space-4));
 }
 .topbar a {
   color: var(--on-brand);

@@ -352,3 +352,86 @@ it(
     expect(dropped).toEqual([]);
   },
 );
+
+it(
+  'lets two people deciding at once each have their own preview checked',
+  { timeout: 20_000 },
+  async () => {
+    const { wf } = services;
+    vi.restoreAllMocks();
+    wf.answerWithinMs = DEADLINE_MS;
+    services.db.users.insertAccount({
+      id: 'bo',
+      name: 'Bo Owner',
+      title: '',
+      team: '',
+      initials: 'B',
+      color: '#000',
+      email: 'bo@example.com',
+      role: 'member',
+      passwordHash: await services.identity.passwords.hash('a long password'),
+    });
+    const bo = new ApiClient(server);
+    await bo.call('POST', '/auth/sign-in', {
+      json: { email: 'bo@example.com', password: 'a long password' },
+    });
+    const ws = wf.createWorkspace('Together', '', {
+      members: { ana: 'owner', vp: 'owner', bo: 'owner' },
+    });
+    const file = await wf.addFile(ws.id, 'Six.xlsx', await makeXlsx({ S: [[1, 2]] }), 'ana');
+    const crs = [];
+    for (const input of ['10', '20']) {
+      const draft = wf.startDraft(file.id, input, 'ana');
+      await wf.editDraft(draft.id, [{ kind: 'set', sheet: 'S', addr: 'A1', input }], input, 'ana');
+      const made = await wf.openChangeRequest(draft.id, input, '', ['vp'], 'ana');
+      wf.review(made.id, 'approved', '', 'vp', wf.draft(made.draftId).headVersionId);
+      crs.push(made);
+    }
+    await wf.merge(crs[0].id, {}, 'vp');
+    const cr = crs[1];
+    const [conflict] = (await wf.computeMerge(cr.id, {})).conflicts;
+
+    // each self-check takes longer than the page waits, and stops when nobody waits for it
+    const run = services.engine.run.bind(services.engine);
+    const checks: AbortSignal[] = [];
+    vi.spyOn(services.engine, 'run').mockImplementation((async (name: string, args: unknown) => {
+      if (name === 'selfCheck') {
+        const signal = currentRequest()?.signal;
+        if (signal) checks.push(signal);
+        await new Promise<void>((resolve, reject) => {
+          const done = setTimeout(resolve, SELF_CHECK_MS);
+          signal?.addEventListener('abort', () => {
+            clearTimeout(done);
+            reject(new Error('dropped'));
+          });
+        });
+      }
+      return run(name as never, args as never);
+    }) as typeof services.engine.run);
+    const preview = (who: ApiClient, value: string) =>
+      who.call('POST', `/change-requests/${cr.id}/merge-preview`, {
+        json: { resolutions: { [conflict.id]: `custom:${value}` } },
+      });
+
+    // Ana and Bo each decide differently, at the same moment
+    const [first, second] = await Promise.all([preview(ana, '11'), preview(bo, '22')]);
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(checks).toHaveLength(2);
+    // neither one's check is dropped for the other's
+    expect(checks.map((signal) => signal.aborted)).toEqual([false, false]);
+    // and each finds their own answer ready
+    for (const [who, value] of [
+      [ana, '11'],
+      [bo, '22'],
+    ] as const)
+      await vi.waitFor(
+        async () =>
+          expect((await preview(who, value)).json).toMatchObject({
+            checkingMergedFile: false,
+            blockers: [],
+          }),
+        { timeout: SELF_CHECK_MS * 2, interval: 200 },
+      );
+    expect(checks.map((signal) => signal.aborted)).toEqual([false, false]);
+  },
+);

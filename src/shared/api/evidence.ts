@@ -309,6 +309,12 @@ export const EvidencePack = z.object({
    * was cut, and from packs made before lists were bounded
    */
   cut: z.record(z.string(), z.number().int().min(0)).optional(),
+  /**
+   * beside each count in `cut`, signed with the pack: the SHA-256 of the whole list, entries
+   * unclipped (shared/api/evidence-digest.ts: each entry's canonical JSON hashed, the hashes in
+   * order hashed). The pages of `getEvidenceList` check against it (`checkEvidenceList`)
+   */
+  cutDigests: z.record(z.string(), z.string()).optional(),
   signature: EvidenceSignature,
 });
 export type EvidencePack = z.infer<typeof EvidencePack>;
@@ -324,4 +330,40 @@ export const getEvidence = endpoint({
   response: EvidencePack,
   // `generatedBy`: the one who asks
   namesCaller: true,
+});
+
+/**
+ * One of the lists an evidence pack cut (a key of its `cut`: "conflicts", "whatChanged.cells",
+ * "checks[0].findings", …), ENTRIES_SHOWN entries at a time from `from`: with the pack's first
+ * page, every entry of every list can be read, so the pack is complete. Entries are as the pack
+ * shows them, each value clipped to TEXT_SHOWN characters (`clipped: true` where the pack marks
+ * it). The same read access as the pack; a list this request's pack does not have is not found.
+ */
+export const getEvidenceList = endpoint({
+  method: 'GET',
+  path: '/change-requests/:id/evidence/list',
+  summary: 'A page of one list of a change request’s evidence pack',
+  access: 'user',
+  params: z.object({ id: IdParam }),
+  query: z.object({
+    section: z.string().min(1).max(100),
+    from: z
+      .string()
+      .regex(/^\d{1,7}$/, 'must be a whole number')
+      .transform(Number)
+      .pipe(z.number().int().min(0).max(9_999_999))
+      .default(0),
+  }),
+  response: z.object({
+    section: z.string(),
+    from: z.number().int().min(0),
+    /** how many entries the list has in all: the pack's `cut[section]` */
+    count: z.number().int().min(0),
+    /** up to ENTRIES_SHOWN of them, from `from`; none at or past `count` */
+    entries: z.array(z.unknown()),
+    /** each entry's hash, whole (`entryHash`): what the pack's `cutDigests` is made from */
+    hashes: z.array(z.string()),
+    /** the indexes, in `entries`, of entries shown clipped, whose text cannot be checked here */
+    clipped: z.array(z.number().int().min(0)),
+  }),
 });

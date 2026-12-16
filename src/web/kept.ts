@@ -6,7 +6,10 @@
  * sign-out) keeps them, for that same person only, when they sign in again.
  *
  * One store: this page's memory, always written and always read first, and a copy in this tab's
- * session storage, which survives a reload and goes when the tab closes. When the browser refuses
+ * session storage, which survives a reload and goes when the tab closes. Work that is costly to
+ * lose outlasts the tab (`LASTING`): the editor's unsaved edits and a merge's decisions, with the
+ * writes awaited for them, are copied to the browser's local storage instead, so closing the tab
+ * and coming back finds them; they go when the person saves, merges, discards or signs out. When the browser refuses
  * storage (full, turned off, throwing on any access), the app works as before inside the page, and
  * the places where people type say that a reload will lose their text (`useKeptFailing`), for as
  * long as it would: the note is the result of the last write, checked again when the tab is shown.
@@ -35,7 +38,15 @@ export const KEPT = {
   placedCopy: (fileId: number): string => `placed-copy:${fileId}`,
   /** until when the server asked this person to wait before commenting or reviewing again */
   pause: (what: 'comment' | 'review'): string => `${what}-pause-until`,
+  /** the decisions made on a change request's merge page, not yet merged */
+  decisions: (crId: number): string => `decisions:${crId}`,
 } as const;
+
+/**
+ * What outlasts the tab: the editor's edits and a save awaited for them, a merge's decisions and a
+ * merge awaited. Kept in local storage, so closing the tab loses none of it.
+ */
+const LASTING = /^(editor|attempt|decisions|keyed:merge):/;
 
 export type KeptKind = keyof typeof KEPT;
 
@@ -65,12 +76,24 @@ export function keepFor(person: string | null): void {
   owner = person;
 }
 
-const stored = (person: string, key: string): string => `${PREFIX}${person}:${key}`;
+/** The places kept that outlast the tab, by where they are stored. */
+const lastingAt = new Set<string>();
+
+function stored(person: string, key: string): string {
+  const at = `${PREFIX}${person}:${key}`;
+  if (LASTING.test(key)) lastingAt.add(at);
+  return at;
+}
+
+/** Where a copy is kept: local storage for what outlasts the tab, this tab's otherwise. */
+function storageOf(at: string): Storage {
+  return lastingAt.has(at) ? localStorage : sessionStorage;
+}
 
 /** The copy that survives a reload, or null when the browser will not give it. */
 function fromStorage(at: string): string | null {
   try {
-    return sessionStorage.getItem(at);
+    return storageOf(at).getItem(at);
   } catch {
     return null;
   }
@@ -79,8 +102,25 @@ function fromStorage(at: string): string | null {
 /** Writes one copy; false when storage refuses it. */
 function copied(at: string, text: string): boolean {
   try {
-    if (text) sessionStorage.setItem(at, text);
-    else sessionStorage.removeItem(at);
+    if (text) storageOf(at).setItem(at, text);
+    else storageOf(at).removeItem(at);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Every copy kept for a person in one storage, forgotten; false when storage refused. */
+function forgetIn(storage: () => Storage, mine: string): boolean {
+  try {
+    const area = storage();
+    const keys = Array.from({ length: area.length }, (_, i) => area.key(i));
+    for (const at of keys) {
+      if (!at?.startsWith(mine)) continue;
+      // forgotten here even if storage will not let it go
+      memory.set(at, '');
+      area.removeItem(at);
+    }
     return true;
   } catch {
     return false;
@@ -125,21 +165,13 @@ export function writeKept(key: string, text: string): void {
   toStorage(at, text);
 }
 
-/** Forgets everything kept for `person`: they signed out. */
+/** Forgets everything kept for `person`, in this tab and past it: they signed out. */
 export function forgetKept(person: string): void {
   const mine = `${PREFIX}${person}:`;
   for (const at of memory.keys()) if (at.startsWith(mine)) memory.set(at, '');
-  try {
-    const keys = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i));
-    for (const at of keys) {
-      if (!at?.startsWith(mine)) continue;
-      // forgotten here even if storage will not let it go
-      memory.set(at, '');
-      sessionStorage.removeItem(at);
-    }
-  } catch {
-    setFailing(true);
-  }
+  const tab = forgetIn(() => sessionStorage, mine);
+  const lasting = forgetIn(() => localStorage, mine);
+  if (!tab || !lasting) setFailing(true);
 }
 
 /** What is kept for `person` in this page: the copies held, with something in them. */

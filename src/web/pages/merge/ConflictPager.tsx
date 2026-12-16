@@ -59,7 +59,7 @@ export function ConflictPager({
   return (
     <nav className="row conflict-pager mb" aria-label={`Pages of conflicts (${place})`}>
       {button(
-        `Previous ${CONFLICTS_PAGE}`,
+        `Previous ${Math.min(CONFLICTS_PAGE, from) || CONFLICTS_PAGE}`,
         before,
         Math.max(0, from - CONFLICTS_PAGE),
         <ChevronLeft size={14} aria-hidden />,
@@ -67,7 +67,8 @@ export function ConflictPager({
       )}
       <span className="grow small muted">{pageWords(from, shown, total)}</span>
       {button(
-        `Next ${CONFLICTS_PAGE}`,
+        // as many as are left past this page, not always a whole page
+        `Next ${Math.min(CONFLICTS_PAGE, total - from - shown) || CONFLICTS_PAGE}`,
         after,
         from + CONFLICTS_PAGE,
         <ChevronRight size={14} aria-hidden />,

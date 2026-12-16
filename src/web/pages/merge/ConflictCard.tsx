@@ -3,7 +3,7 @@
  * conflict the preview cut short (`clipped`) says so, and nothing can be chosen or typed on it
  * until it is shown whole: a decision is never made on part of a value.
  */
-import { useId, type ReactElement } from 'react';
+import { useEffect, useId, useRef, type ReactElement } from 'react';
 import { Check, Grid3x3, Pilcrow, Scissors } from 'lucide-react';
 import type { MergeConflict } from '../../../engine/browser';
 import type { ShownConflict } from '../../../shared/api/engine';
@@ -160,6 +160,13 @@ export function ConflictCard({
   const choose = (picked: string): void => {
     if (!held) onChoose(picked);
   };
+  // shown whole: the button pressed goes with the notice, so the focus goes to the value shown
+  const body = useRef<HTMLDivElement>(null);
+  const heldBefore = useRef(held);
+  useEffect(() => {
+    if (heldBefore.current && !held) body.current?.focus();
+    heldBefore.current = held;
+  }, [held]);
   const isPara = conflict.kind.startsWith('paragraph');
   const isDangling = conflict.id.startsWith(DANGLING_REFERENCE_PREFIX);
   // pick a side by clicking it; other conflicts offer named options instead
@@ -220,7 +227,13 @@ export function ConflictCard({
           </span>
         ) : null}
       </div>
-      <div className="card-b col" style={{ gap: 12 }}>
+      <div
+        className="card-b col"
+        style={{ gap: 12 }}
+        ref={body}
+        tabIndex={-1}
+        data-testid="conflict-body"
+      >
         <div className="small">{conflict.description}</div>
         {held ? <CutShort ask={wholeAsk} onShowWhole={() => onShowWhole?.()} id={cutId} /> : null}
         {refusal ? (

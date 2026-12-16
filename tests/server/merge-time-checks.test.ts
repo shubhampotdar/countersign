@@ -377,6 +377,44 @@ it('answers the request page from one Main when Main moves while it waits', asyn
   }
 });
 
+it('judges the impact rule, the impact and the blockers of a page from the merge it worked out', async () => {
+  // Main moves right after the page worked out its merge: nothing the page says after that
+  // (the impact rule, the impact, what blocks the merge) may merge onto the new Main
+  let moving: (() => Promise<void>) | null = null;
+  let newMain = '';
+  const ontoNewMain: string[] = [];
+  const moved: Patch = async (name, v, args) => {
+    const main = (args as { main?: string } | undefined)?.main;
+    if (name === 'merge' && newMain && main === newMain) ontoNewMain.push(name);
+    if (name === 'merge' && moving) {
+      const move = moving;
+      moving = null;
+      await move();
+    }
+    return v;
+  };
+  const { wf, cr, crs } = await secondOfTwo(moved, false, true);
+  const { workspaceId, fileId } = wf.cr(cr.id);
+  // a key output and an impact rule, so the page judges both
+  await wf.addKeyOutput(fileId, { sheet: 'S', r: 0, c: 1, label: 'Rent' }, 'ana');
+  wf.updateWorkspaceSettings(workspaceId, { impactBps: 50, impactApprover: 'vp' });
+  const { server, reader } = await readerOf(wf, cr.id);
+  try {
+    moving = async () => {
+      await wf.merge(crs[2].id, {}, 'vp');
+      newMain = wf.version(wf.file(fileId).mainVersionId).blob;
+    };
+    const page = await reader.call('GET', `/change-requests/${cr.id}`);
+    expect(page.status, JSON.stringify(page.json)).toBe(200);
+    expect(moving).toBeNull();
+    expect(newMain).not.toBe('');
+    expect(ontoNewMain).toEqual([]);
+    expect(page.json).toMatchObject({ rule: { applies: true }, impact: { mode: 'merge' } });
+  } finally {
+    await server.close();
+  }
+});
+
 it('carries the engine’s total of what the merge did not carry, not the number of its entries', async () => {
   // the engine names some of what it did not carry and counts all of it (`notCarriedCount`)
   const named = ['Fill of S!B1 (Main)', 'Note on S!C2 (Main)', 'Rule on S!D1:D9 (Main)'];

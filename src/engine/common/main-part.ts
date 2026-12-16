@@ -8,7 +8,11 @@
  * while Excel opened another).
  *
  * Only the standard part is accepted, where Excel and Word themselves keep
- * it, and only when it is named once: anything else is refused with a plain
+ * it, and only when it is named once. Part names compare without case, and a
+ * percent-escaped plain character is that character (OPC), so
+ * `xl/Workbook.xml` and `xl/work%62ook.xml` are the standard part (the
+ * fifteenth review, should 5); any other name is refused, as reading every
+ * part through another main part's path is not supported (limitations.md): anything else is refused with a plain
  * reason. The engine's readers (`readWorkbook`, `readDocument`) and the
  * server's `mainPartType` all ask this one function, so they read the same
  * part.
@@ -16,7 +20,23 @@
 import { InvalidFileError } from './errors';
 import { DEFAULT_LIMITS } from './limits';
 import type { KnownKind } from './file-kinds';
-import { parseRelationships, resolveTarget } from './relationships';
+import { RELATIONSHIPS } from './namespaces';
+import { readRelationships, resolveTarget } from './relationships';
+
+/** The office document relationship's type, in either form of Open XML; nothing else is one. */
+const OFFICE_DOCUMENT_TYPES = new Set(
+  Object.values(RELATIONSHIPS).map((namespace) => `${namespace}/officeDocument`),
+);
+
+const SAVE_AGAIN = 'Save it again in Excel or Word and upload the saved copy.';
+
+/** A part name with each percent-escape of a plain (unreserved) character written as that character. */
+function unescapedPlain(name: string): string {
+  return name.replace(/%([0-9a-f]{2})/gi, (escape, hex: string) => {
+    const char = String.fromCharCode(Number.parseInt(hex, 16));
+    return /[A-Za-z0-9\-._~]/.test(char) ? char : escape;
+  });
+}
 
 /** The root relationships part. */
 export const ROOT_RELATIONSHIPS = '_rels/.rels';
@@ -41,18 +61,39 @@ export function mainPartOf(
   rootRelationships: string | undefined,
   maxDepth = DEFAULT_LIMITS.depth,
 ): MainPart | null {
-  const named = parseRelationships(rootRelationships ?? '', maxDepth).filter(
-    (rel) => (rel.type ?? '').endsWith('/officeDocument') && rel.mode !== 'External',
-  );
-  if (!named.length) return null;
+  const { relationships, unread } = readRelationships(rootRelationships ?? '', maxDepth);
+  // a relationship Office would read and the engine cannot: which part it names is unknown
+  if (unread)
+    throw new InvalidFileError(
+      'unsafe',
+      `The file’s list of its parts holds an entry that cannot be read, so which part Excel or Word would open is not certain. ${SAVE_AGAIN}`,
+    );
+  // the type exactly, in either form (the server's eleventh look: a look-alike type ending in
+  // /officeDocument was taken for it); outside the package or not, each one counts
+  const named = relationships.filter((rel) => OFFICE_DOCUMENT_TYPES.has(rel.type));
+  if (!named.length) {
+    // only a look-alike: Excel and Word find no main part (the eleventh look, minor 7)
+    if (relationships.some((rel) => (rel.type ?? '').endsWith('/officeDocument')))
+      throw new InvalidFileError(
+        'unsafe',
+        `The file names its main part with a relationship type Excel and Word do not know, so they would find no document in it. ${SAVE_AGAIN}`,
+      );
+    return null;
+  }
   if (named.length > 1)
     throw new InvalidFileError(
       'unsafe',
-      'The file names more than one main part, so which one Excel or Word would open is not certain. Save it again in Excel or Word and upload the saved copy.',
+      `The file names more than one main part, so which one Excel or Word would open is not certain. ${SAVE_AGAIN}`,
+    );
+  if (named[0].mode === 'External')
+    throw new InvalidFileError(
+      'unsafe',
+      `The file names a main part outside itself, so there is nothing in it for Excel or Word to open. ${SAVE_AGAIN}`,
     );
   const part = resolveTarget('', named[0].target ?? '');
+  const spelled = unescapedPlain(part).toLowerCase();
   for (const kind of Object.keys(MAIN_PARTS) as KnownKind[])
-    if (part === MAIN_PARTS[kind]) return { kind, part };
+    if (spelled === MAIN_PARTS[kind]) return { kind, part: MAIN_PARTS[kind] };
   throw new InvalidFileError(
     'unsafe',
     `The file keeps its main part at “${part.slice(0, 200)}”, not where Excel or Word keep it, so what is compared could differ from what opens. Save it again in Excel or Word and upload the saved copy.`,

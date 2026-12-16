@@ -96,10 +96,30 @@
   border-color: var(--brand-2);
   box-shadow: 0 0 0 1px var(--brand-2);
 }
-.replace-lines {
+/* held while a value is cut short: looks held, as a held button does, until it is shown whole */
+.replace-side[aria-disabled='true'],
+.replace-side[aria-disabled='true']:hover {
+  cursor: not-allowed;
+  background: var(--surface-sunken);
+  border-color: var(--border);
+  color: var(--muted);
+}
+.row-lines {
   margin: 0;
-  padding-left: 16px;
+  padding-left: 0;
+  list-style: none;
   overflow-wrap: anywhere;
+}
+.row-no {
+  color: var(--muted);
+}
+/* the row a choice writes the edit to */
+.row-lines [data-written] {
+  font-weight: var(--weight-bold);
+}
+.row-written {
+  font-family: var(--font-sans);
+  font-weight: normal;
 }
 @media (max-width: 800px) {
   .replace-sides {

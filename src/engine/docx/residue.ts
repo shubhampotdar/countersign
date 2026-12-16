@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import type { Element } from '@xmldom/xmldom';
 import type { Package } from '../common/archive';
 import { canonicalXml } from '../common/canonical-xml';
+import { isRelationshipsNamespace } from '../common/namespaces';
 import { withoutSavedNoise } from '../common/saved-noise';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from '../xlsx/package';
 import { isOnlyStamp, withoutStamp } from '../xlsx/stamp-noise';
@@ -125,11 +126,7 @@ function blockResidue(
         : /^(a:blip|v:imagedata|o:OLEObject|w:object|v:fill|c:chart)$/.test(name)
           ? 'pictures'
           : undefined;
-    if (kind)
-      for (const attribute of ['r:id', 'r:embed', 'r:link', 'r:pict']) {
-        const id = element.getAttribute(attribute);
-        if (id) add(kind, links.get(id) ?? id);
-      }
+    if (kind) for (const id of relationshipIds(element)) add(kind, links.get(id) ?? id);
     if (name === 'w:commentReference') {
       const id = element.getAttribute('w:id') ?? '';
       add('comments', notes.get(id) ?? '');
@@ -138,6 +135,23 @@ function blockResidue(
   const kinds = Object.keys(found);
   if (!kinds.length) return undefined;
   return Object.fromEntries(kinds.map((kind) => [kind, hash(found[kind].join('\u0000'))]));
+}
+
+/** What an element names by relationship (id, embed, link, pict), under either form's namespace, whatever the prefix. */
+function relationshipIds(element: Element): string[] {
+  const out: string[] = [];
+  const { attributes } = element;
+  for (let k = 0; k < attributes.length; k++) {
+    const attribute = attributes.item(k);
+    if (
+      attribute &&
+      /^(id|embed|link|pict)$/.test(attribute.localName ?? '') &&
+      isRelationshipsNamespace(attribute.namespaceURI) &&
+      attribute.value
+    )
+      out.push(attribute.value);
+  }
+  return out;
 }
 
 /** The document's residue, read with its model from its package and body. */
@@ -154,9 +168,8 @@ export function docResidueOf(pkg: Package, body: Element, groups: Element[][]): 
           .toString()
           .replace(WORD_NOISE, '')
           // a header's or footer's part by name alone: its content is compared as a part
-          .replace(
-            /\br:id="([^"]*)"/g,
-            (_, id: string) => `r:id="${(links.get(id) ?? id).replace(/ #\w+$/, '')}"`,
+          .replace(/\b([\w.-]+):id="([^"]*)"/g, (whole, prefix: string, id: string) =>
+            prefix === 'w' ? whole : `r:id="${(links.get(id) ?? id).replace(/ #\w+$/, '')}"`,
           ),
       )
     : '';

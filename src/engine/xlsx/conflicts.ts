@@ -524,19 +524,33 @@ export interface ReadingLanding {
   shown: string;
   /** a formula, as the other side has it in row `fromRow`: shown moved to the row it lands on */
   formula?: string;
+  /** where the other side has it (1-based) */
   fromRow: number;
+  fromColumn?: number;
+  /** whether its row is one whose record the readings disagree about (an edit elsewhere in the block lands alike) */
+  disputed?: boolean;
+  /** its place at the starting point and on the other side, for the merge to move it */
+  place?: { oldR: number; oldC: number; newR: number; newC: number };
 }
 
 /** What a landed edit shows in `row`: its formula moved there, or its value. */
 function landedText(landing: ReadingLanding, row: number): string {
   return landing.formula === undefined
     ? landing.shown
-    : '=' + displayFormula(offsetFormula(landing.formula, row - landing.fromRow, 0));
+    : '=' +
+        displayFormula(
+          offsetFormula(
+            landing.formula,
+            row - landing.fromRow,
+            landing.column - (landing.fromColumn ?? landing.column),
+          ),
+        );
 }
 
 /**
- * The side's rows, each as a conflict shows a line, with the other side's
- * edits put where one reading lands them: what that option writes there.
+ * The side's rows, each as a conflict shows a line under its own row number
+ * on that side, with the other side's edits put where one reading lands them
+ * and the rows its deletions take left out: what that option writes there.
  */
 function landedLines(
   sheet: SheetModel,
@@ -549,7 +563,7 @@ function landedLines(
       if (!isEmptyCell(cell)) values.set(cell.c, cell.text ?? formatValue(cell.value, cell.numFmt));
     for (const [column, text] of landed.get(row) ?? []) values.set(column, text);
     const parts = [...values].toSorted(([a], [b]) => a - b).slice(0, LINE_SUMMARY_VALUES);
-    return parts.map(([, text]) => text).join(' · ') || '(empty)';
+    return `Row ${row}: ${parts.map(([, text]) => text).join(' · ') || '(empty)'}`;
   });
   if (rows.length > REPLACE_SHOWN) shown.push(`… and ${rows.length - REPLACE_SHOWN} more`);
   return shown;
@@ -567,8 +581,62 @@ export interface RowReading {
   dispute: RowDispute;
   /** the disputed rows (1-based, at the starting point) the other side edited */
   edited: number[];
-  /** where each of those edits lands, follow and stay */
+  /** where each of the other side's typed cells in the block lands, follow and stay */
   landings: ReadingLanding[];
+  /** the side's rows (1-based) the block covers under either reading */
+  sideRows: number[];
+  /** the other side's rows (1-based) holding the block's rows */
+  otherRows: number[];
+  /** the disputed block's rows (1-based, at the starting point) the other side deleted */
+  deleted: number[];
+  /** the side's rows those deletions take, under each reading */
+  removed: { follow: number[]; stay: number[] };
+}
+
+const constant = (sheet: SheetModel, r: number, c: number): string | undefined => {
+  const cell = sheet.cells[`${r}:${c}`];
+  return cell && !cell.formula && !isEmptyCell(cell) ? String(cell.value) : undefined;
+};
+
+/**
+ * The two readings of a shift as a person would say them (the fifteenth
+ * review: a ledger roll reads "dropped the first entry and added one at the
+ * end, or moved these amounts up a row"): the entry dropped at one end and
+ * added at the other, and the one column whose values moved, by its header;
+ * otherwise the rows deleted and added, and the rows typed over.
+ */
+function shiftWords(
+  reading: RowReading,
+  span: number[],
+  renumbered: boolean,
+): { follow: string; stay: string } {
+  const { dispute, base, sideSheet } = reading;
+  const sideRows = reading.sideRows.length === span.length ? reading.sideRows : span;
+  const was = (rows: number[]) => `${renumbered ? 'what was ' : ''}${rowsWord(rows)}`;
+  const [deleted, added] = [dispute.deleted, dispute.added];
+  const one = deleted.length === 1 && added.length === 1;
+  const up = one && deleted[0] === span[0] && added[0] === sideRows.at(-1);
+  const down = one && added[0] === sideRows[0] && deleted[0] === span.at(-1);
+  const follow = up
+    ? `dropped the first entry (${was(deleted)}) and added one at the end (${rowsWord(added)})`
+    : down
+      ? `added an entry at the top (${rowsWord(added)}) and dropped the last (${was(deleted)})`
+      : `deleted ${was(deleted)} and added ${rowsWord(added)}`;
+  // read in place, the columns whose typed values differ (formulas read from their own rows aside)
+  const width = Math.max(base.colCount, sideSheet.colCount);
+  const columns: number[] = [];
+  for (let c = 1; c <= width; c++)
+    if (span.some((r, i) => constant(base, r, c) !== constant(sideSheet, sideRows[i], c)))
+      columns.push(c);
+  if ((up || down) && columns.length === 1) {
+    const header = base.cells[`${span[0] - 1}:${columns[0]}`];
+    const name =
+      header && !header.formula && typeof header.value === 'string' && header.value.trim()
+        ? `the ${header.value.trim()} values`
+        : `the values in column ${colToLetters(columns[0])}`;
+    return { follow, stay: `moved ${name} ${up ? 'up' : 'down'} a row` };
+  }
+  return { follow, stay: `typed new values into ${rowsWord(sideRows)}` };
 }
 
 /** "row 4", "rows 2 and 3", "rows 2–6". */
@@ -600,30 +668,32 @@ export function rowReadingConflict(reading: RowReading): MergeConflict {
   const [first, last] = dispute.span;
   const span = Array.from({ length: last - first + 1 }, (_, i) => first + i);
   const editor = otherSide(side);
-  const read = {
-    follow:
-      dispute.reading === 'shift'
-        ? `deleted ${rowsWord(dispute.deleted)} and added ${rowsWord(dispute.added)}`
-        : `moved those records`,
-    stay:
-      dispute.reading === 'shift'
-        ? `typed new values into ${rowsWord(span)}`
-        : `corrected the names in ${rowsWord(dispute.rows)}`,
-  };
+  // in the side's own row numbers (the fifteenth review): a row it deleted is named by where it
+  // was, said so where rows above it were added or deleted
+  const renumbered = reading.sideRows.length > 0 && reading.sideRows[0] !== span[0];
+  const read =
+    dispute.reading === 'shift'
+      ? shiftWords(reading, span, renumbered)
+      : { follow: 'moved those records', stay: `corrected the names in ${rowsWord(dispute.rows)}` };
   const where = (key: 'follow' | 'stay'): string => {
-    const named = reading.landings.slice(0, LANDINGS_NAMED).map((landing) => {
+    const landings = reading.landings.filter((landing) => landing.disputed !== false);
+    const named = landings.slice(0, LANDINGS_NAMED).map((landing) => {
       const row = landing[key];
       if (row === null)
         return `${landing.edit} goes with its row, which ${sideObject(side)} deleted`;
       const holding = lineSummary(sideSheet, 'row', row);
       if (key === 'stay') return `${landing.edit} stays on row ${row}, which now holds ${holding}`;
-      // a record moved past another is two rows replaced, which the merge then asks about
-      const asked =
-        dispute.reading === 'names' ? ', as rows replaced: the merge asks about those next' : '';
-      return `${landing.edit} goes to row ${row}, with its record (${holding})${asked}`;
+      return `${landing.edit} goes to row ${row}, with its record (${holding})`;
     });
-    const more = reading.landings.length - named.length;
-    return named.join('; ') + (more > 0 ? `; and ${more} more` : '');
+    // a row the other side deleted takes the side's row its reading pairs with it
+    const deletions = reading.deleted.map((row, i) => {
+      const gone = reading.removed[key][i];
+      return gone === undefined
+        ? `deletion of row ${row} takes no row of ${sideObject(side)}`
+        : `deletion of row ${row} takes row ${gone} (${lineSummary(sideSheet, 'row', gone)})`;
+    });
+    const more = landings.length - named.length;
+    return [...named, ...deletions].join('; ') + (more > 0 ? `; and ${more} more` : '');
   };
   const label = (key: 'follow' | 'stay'): string =>
     `${sideSubject(side)} ${read[key]}: ${sideOwner(editor)}’s ${where(key)}`;
@@ -638,22 +708,34 @@ export function rowReadingConflict(reading: RowReading): MergeConflict {
       if (!landed.has(row)) landed.set(row, new Map());
       landed.get(row)?.set(landing.column, landedText(landing, row));
     }
-    return landedLines(sideSheet, span, landed);
+    const removed = new Set(reading.removed[key]);
+    return landedLines(
+      sideSheet,
+      reading.sideRows.filter((row) => !removed.has(row)),
+      landed,
+    );
   };
   return {
     id: `rowreading|${reading.base.name}|${first}|${last}|${side}|${dispute.reading}`,
     kind: 'row-reading',
     sheet: reading.sheetName,
     location: `${rowsWord(span).replace(/^r/, 'R')} (at the starting point)`,
-    description: `${sideSubject(side)} either ${read.stay} or ${read.follow}; ${sideObject(editor)} edited ${rowsWord(reading.edited)}.`,
+    description: `${sideSubject(side)} either ${read[READING_CHOSEN[dispute.reading]]} or ${read[READING_OTHER[dispute.reading]]}; ${sideObject(editor)} changed ${rowsWord(reading.edited)}.`,
     base: { exists: true, text: linesText(reading.base, 'row', span) },
+    // each side's own rows for the block, by its own row numbers
     main: {
       exists: true,
-      text: linesText(side === 'main' ? sideSheet : reading.otherSheet, 'row', span),
+      text:
+        side === 'main'
+          ? linesText(sideSheet, 'row', reading.sideRows)
+          : linesText(reading.otherSheet, 'row', reading.otherRows),
     },
     branch: {
       exists: true,
-      text: linesText(side === 'branch' ? sideSheet : reading.otherSheet, 'row', span),
+      text:
+        side === 'branch'
+          ? linesText(sideSheet, 'row', reading.sideRows)
+          : linesText(reading.otherSheet, 'row', reading.otherRows),
     },
     // the reading the merge chose first; each lists the rows as it writes them
     options: [chosen, other].map((key) => ({ key, label: label(key), lines: linesOf(key) })),

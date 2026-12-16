@@ -2,6 +2,7 @@
 import { useEffect, useRef, type ReactElement } from 'react';
 import { Rows3, Trash2 } from 'lucide-react';
 import { a1, type Selection } from '../../components/sheet-grid/addresses';
+import { blockOf } from './pasted-block';
 
 export function FormulaBar({
   selected,
@@ -12,6 +13,7 @@ export function FormulaBar({
   onLeave,
   onRevert,
   onShiftRows,
+  onPasteBlock,
   describedBy,
 }: {
   selected: Selection | null;
@@ -26,6 +28,8 @@ export function FormulaBar({
   /** put back what the cell held before typing */
   onRevert: () => void;
   onShiftRows: (at: number, delta: 1 | -1) => void;
+  /** a pasted block of cells (tabs and lines), to spread across cells rather than type into one */
+  onPasteBlock: (block: string[][]) => void;
   /** the id of what the server said about this cell's input, when it refused it */
   describedBy?: string;
 }): ReactElement {
@@ -48,6 +52,12 @@ export function FormulaBar({
         aria-invalid={describedBy ? true : undefined}
         onChange={(e) => onText(e.target.value)}
         onBlur={onLeave}
+        onPaste={(e) => {
+          const block = blockOf(e.clipboardData.getData('text/plain'));
+          if (!block) return;
+          e.preventDefault();
+          onPasteBlock(block);
+        }}
         onKeyDown={(e) => {
           // Enter that ends an input method's composition (Japanese, Chinese…) picks the characters,
           // and does not enter the cell

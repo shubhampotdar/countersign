@@ -14,7 +14,7 @@ import { fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crPage from './fixtures/change-requests-5.json';
 import { ADA, INSTANCE, PRIYA } from './instances';
-import { freshTab, storedText, STORAGE_MODES } from './storage-modes';
+import { closeTab, freshTab, storedText, STORAGE_MODES } from './storage-modes';
 
 beforeEach(() => {
   freshTab();
@@ -33,7 +33,35 @@ const SAMPLE: Record<KeptKind, string> = {
   keyed: KEPT.keyed('merge', 28),
   pause: KEPT.pause('comment'),
   placedCopy: KEPT.placedCopy(7),
+  decisions: KEPT.decisions(5),
 };
+
+/** What is costly to lose outlasts the tab; the rest goes with it, as it always has. */
+const OUTLASTS_THE_TAB = new Set<KeptKind>(['editor', 'attempt', 'decisions']);
+
+describe('closing the tab and opening the app again', () => {
+  it.each(Object.entries(SAMPLE))('%s: kept past it only if costly to lose', (kind, key) => {
+    keepFor('marcus');
+    writeKept(key, 'Marcus’s');
+    closeTab();
+    keepFor('marcus');
+    const lasts = OUTLASTS_THE_TAB.has(kind as KeptKind) || key === KEPT.keyed('merge', 28);
+    expect(readKept(key)).toBe(lasts ? 'Marcus’s' : '');
+  });
+
+  it('what outlasts the tab is still only its person’s, and goes when they sign out', () => {
+    keepFor('marcus');
+    writeKept(KEPT.editor(28), 'Marcus’s edits');
+    closeTab();
+    keepFor('priya');
+    expect(readKept(KEPT.editor(28))).toBe('');
+    forgetKept('marcus');
+    closeTab();
+    keepFor('marcus');
+    expect(readKept(KEPT.editor(28))).toBe('');
+    expect(storedText()).not.toContain('Marcus’s edits');
+  });
+});
 
 /** The demo menu acts as `id`; the comment box, as drawn for them. */
 async function actAs(id: string): Promise<HTMLTextAreaElement> {

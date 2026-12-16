@@ -6,6 +6,8 @@ import { isCancelled, toApiError, type ApiError } from '../../api/client';
 import { useAskAgain } from '../../api/useAskAgain';
 import type { Resolutions } from './decisions';
 
+const NONE_SET_ASIDE: Resolutions = {};
+
 /**
  * How long typing must pause before the preview is asked for again. The server works on a
  * cancelled request to the end and allows each person a few tasks at a time (429 past that), so a
@@ -25,6 +27,11 @@ export function useMergePreview(
   resolutions: Resolutions,
   /** the first conflict of the page to show */
   conflictsFrom = 0,
+  /**
+   * decisions held but not sent (set aside until their page is seen): asked about only so the
+   * preview says which went away with their conflict (`gone`)
+   */
+  setAside: Resolutions = NONE_SET_ASIDE,
 ): MergePreviewState {
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -44,7 +51,11 @@ export function useMergePreview(
       asked.current = true;
       call(previewMerge, {
         params: { id: requestId },
-        body: { resolutions, conflictsFrom },
+        body: {
+          resolutions,
+          conflictsFrom,
+          ...(Object.keys(setAside).length ? { held: Object.keys(setAside) } : {}),
+        },
         // it works out what a merge would do and changes nothing
         onlyAsks: true,
         signal: controller.signal,
@@ -71,7 +82,7 @@ export function useMergePreview(
       clearTimeout(timer);
       controller.abort();
     };
-  }, [requestId, resolutions, conflictsFrom, again]);
+  }, [requestId, resolutions, conflictsFrom, setAside, again]);
   const askAgain = useCallback(() => setAgain((n) => n + 1), []);
   // while the server is still writing and checking the merged file, Merge is held and the
   // preview asked for again

@@ -58,3 +58,25 @@ describe('buttons', () => {
     );
   });
 });
+
+describe('row options held while a value is cut short', () => {
+  const css = read('conflicts.css');
+
+  it.each(['.replace-side'])(
+    '%s looks held, not active, and does not light up on hover',
+    (option) => {
+      const held = rule(
+        css,
+        `${option}[aria-disabled='true'],\n${option}[aria-disabled='true']:hover`,
+      );
+      expect(held).toMatch(/cursor:\s*not-allowed/);
+      expect(held).toMatch(/background:\s*var\(--surface-sunken\)/);
+      expect(held).toMatch(/border-color:\s*var\(--border\)/);
+      expect(held).toMatch(/color:\s*var\(--muted\)/);
+      // after the rules for an option as it is, and for one hovered
+      expect(css.indexOf(`${option}[aria-disabled='true'],`)).toBeGreaterThan(
+        css.indexOf(`${option} {`),
+      );
+    },
+  );
+});

@@ -11,6 +11,7 @@
 import { DOMParser, type Element } from '@xmldom/xmldom';
 import type { ConflictLog } from '../common/conflicts';
 import { plural } from '../common/text';
+import { isRelationshipsNamespace, isRelationshipType } from '../common/namespaces';
 import type { DocumentItemChanges, ItemChange } from '../items';
 import type { MergeConflict } from '../types';
 import type { Package } from '../common/archive';
@@ -46,12 +47,9 @@ export interface DocNoteItem {
   text: string;
 }
 
-const RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 export const DOCUMENT_RELS = 'word/_rels/document.xml.rels';
-const NOTE_PARTS: Record<NoteKind, string> = {
-  footnote: `${RELATIONSHIPS}/footnotes`,
-  endnote: `${RELATIONSHIPS}/endnotes`,
-};
+/** A notes part's relationship type, by its name in either form. */
+export const NOTE_PARTS: Record<NoteKind, string> = { footnote: 'footnotes', endnote: 'endnotes' };
 const DELETED = new Set(['w:del', 'w:moveFrom']);
 /** Notes Word keeps for itself: the line above the notes, and its continuation. */
 export const SPECIAL_NOTE = /^(separator|continuationSeparator|continuationNotice)$/;
@@ -164,7 +162,7 @@ export function notePartPaths(
   const out: Partial<Record<NoteKind, string>> = {};
   for (const rel of rels.values())
     for (const kind of ['footnote', 'endnote'] as const)
-      if (!rel.external && rel.type === NOTE_PARTS[kind]) out[kind] = rel.path;
+      if (!rel.external && isRelationshipType(rel.type, NOTE_PARTS[kind])) out[kind] = rel.path;
   return out;
 }
 
@@ -191,7 +189,7 @@ export function readDocItems(
             ? 'footer'
             : undefined;
       if (!kind) continue;
-      const rel = reference.getAttribute('r:id') ?? '';
+      const rel = relationshipId(reference) ?? '';
       const target = rels.get(rel);
       if (!target || target.external) continue;
       let text = texts.get(target.path);
@@ -498,7 +496,13 @@ export function mergeNotes(
   return { notes, items };
 }
 
-export const isRelationshipAttribute = (name: string, namespace: string | null): boolean =>
-  namespace === RELATIONSHIPS && name.includes(':');
-
-export { RELATIONSHIPS };
+/** An element's relationship id (`r:id`), under whatever prefix binds the relationships namespace of either form. */
+export function relationshipId(element: Element): string | undefined {
+  const { attributes } = element;
+  for (let k = 0; k < attributes.length; k++) {
+    const attribute = attributes.item(k);
+    if (attribute?.localName === 'id' && isRelationshipsNamespace(attribute.namespaceURI))
+      return attribute.value;
+  }
+  return undefined;
+}

@@ -41,6 +41,8 @@ export function decidedOn(conflict: MergeConflict): string {
 /** A page of a merge preview: its conflicts and the versions they were worked out on. */
 export type PreviewPage = Pick<MergePreview, 'mainVersionId' | 'draftVersionId'> & {
   readonly conflicts: readonly MergeConflict[];
+  /** ids of decisions sent or held that are no conflict now (Main or the draft moved) */
+  readonly gone?: readonly string[];
 };
 
 /** A conflict whose decision was dropped, by the name the page gives it. */
@@ -65,6 +67,8 @@ export interface HeldDecisions {
   readonly seenOn: Readonly<Record<string, string>>;
   /** decisions dropped because their conflict changed, until made again */
   readonly dropped: readonly DroppedDecision[];
+  /** how many decisions were dropped because their conflict went away, to say so once */
+  readonly lapsed: number;
 }
 
 export const NO_DECISIONS: HeldDecisions = {
@@ -73,6 +77,7 @@ export const NO_DECISIONS: HeldDecisions = {
   madeOn: {},
   seenOn: {},
   dropped: [],
+  lapsed: 0,
 };
 
 const versionsKey = (page: PreviewPage): string => `${page.mainVersionId}/${page.draftVersionId}`;
@@ -86,7 +91,9 @@ const without = <T>(record: Readonly<Record<string, T>>, id: string): Record<str
  * Main moves a conflict can keep its id with new values: a decision on the old ones is made
  * again, never sent against values nobody looked at). One on another page is kept while the
  * versions it was seen on stand, and set aside once they move, until its page is seen. Nothing
- * changed gives back the same object.
+ * changed gives back the same object. First of all, one whose conflict is no conflict now (`gone`:
+ * Main or the draft moved and it went away) is dropped wherever it was held, and counted to be
+ * said once; nothing is left set aside for a page that no longer exists.
  */
 export function heldDecisions(held: HeldDecisions, page: PreviewPage): HeldDecisions {
   const on = versionsKey(page);
@@ -95,7 +102,18 @@ export function heldDecisions(held: HeldDecisions, page: PreviewPage): HeldDecis
   const madeOn: Record<string, string> = { ...held.madeOn };
   const seenOn: Record<string, string> = { ...held.seenOn };
   let dropped = [...held.dropped];
+  let lapsed = held.lapsed;
   let changed = false;
+  for (const id of page.gone ?? []) {
+    if (resolutions[id] === undefined && setAside[id] === undefined) continue;
+    changed = true;
+    lapsed += 1;
+    delete resolutions[id];
+    delete setAside[id];
+    delete madeOn[id];
+    delete seenOn[id];
+    dropped = dropped.filter((d) => d.id !== id);
+  }
   const onPage = new Set<string>();
   for (const conflict of page.conflicts) {
     onPage.add(conflict.id);
@@ -124,7 +142,7 @@ export function heldDecisions(held: HeldDecisions, page: PreviewPage): HeldDecis
     setAside[id] = choice;
     delete resolutions[id];
   }
-  return changed ? { resolutions, setAside, madeOn, seenOn, dropped } : held;
+  return changed ? { resolutions, setAside, madeOn, seenOn, dropped, lapsed } : held;
 }
 
 /** The decisions held with `choice` made on a conflict of `page`. */
@@ -142,6 +160,7 @@ export function chooseOn(
     madeOn: { ...held.madeOn, [conflictId]: decidedOn(conflict) },
     seenOn: { ...held.seenOn, [conflictId]: versionsKey(page) },
     dropped: held.dropped.filter((d) => d.id !== conflictId),
+    lapsed: held.lapsed,
   };
 }
 

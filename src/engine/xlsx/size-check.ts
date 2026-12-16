@@ -37,7 +37,9 @@ import DefinedNameXform from 'exceljs/lib/xlsx/xform/book/defined-name-xform';
 import type { ScanProfile } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
 import { checkLimit, type Limits } from '../common/limits';
-import { setAttribute } from '../common/xml';
+import { escapeXml, setAttribute } from '../common/xml';
+import { PACKAGE_RELATIONSHIPS } from '../common/namespaces';
+import { readRelationships } from '../common/relationships';
 import type { XmlAttributes, XmlHandler } from '../common/xml-scan';
 import { lettersToCol, MAX_COL, MAX_ROW } from './a1';
 
@@ -116,6 +118,26 @@ const READ_PARTS: RegExp[] = [
 /** Whether a workbook reader or writer parses the part. */
 export function workbookReads(name: string): boolean {
   return READ_PARTS.some((pattern) => pattern.test(name));
+}
+
+const attribute = (name: string, value: string | undefined) =>
+  value === undefined ? '' : ` ${name}="${escapeXml(value)}"`;
+
+/** A relationships part written with no prefixes, holding what reading it by namespace found. */
+function plainRelationships(content: Buffer, depth: number): Buffer {
+  const { relationships } = readRelationships(
+    content.toString('utf8').replace(/^\uFEFF/, ''),
+    depth,
+  );
+  return Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${PACKAGE_RELATIONSHIPS}">${relationships
+      .map(
+        (rel) =>
+          `<Relationship${attribute('Id', rel.id)}${attribute('Type', rel.type)}${attribute('Target', rel.target)}${attribute('TargetMode', rel.mode)}/>`,
+      )
+      .join('')}</Relationships>`,
+    'utf8',
+  );
 }
 
 /**
@@ -543,7 +565,10 @@ export function workbookSizeCheck(limits: Limits, counted?: { writtenCells: numb
       scannedSheet = sheet;
       sheet = undefined;
     },
-    parserCopy(_name, content) {
+    parserCopy(name, content) {
+      // ExcelJS reads the root relationships by prefix; it gets them as the engine read them, by
+      // namespace (the server's eleventh look), written plainly
+      if (name === '_rels/.rels') return plainRelationships(content, limits.depth);
       const copy = scannedSheet?.clippedCopy(content);
       scannedSheet = undefined;
       return copy;

@@ -4,8 +4,11 @@
  * (versions, reviews, checks, the merge record) and identified by SHA-256 of
  * the exact file bytes, so it can be checked against the files themselves.
  */
-import { createPublicKey } from 'node:crypto';
+import { createHash, createPublicKey } from 'node:crypto';
+import { canonicalJson } from '../engine/evidence';
+import type { EvidenceListPage } from '../shared/api/evidence-digest';
 import { modelRef } from './work/model-ref';
+import { HttpError } from './errors';
 import type { OutputImpact, SelfCheckResult } from '../engine';
 import { publicKeyId, signEvidence } from '../engine/evidence';
 import { APP_NAME } from '../shared/glossary';
@@ -13,7 +16,7 @@ import type { CheckFinding } from '../shared/api/engine';
 import type { MergeTimeCheck } from '../shared/api/change-requests';
 import { ENTRIES_SHOWN } from '../shared/api/bounds';
 import type { EvidenceConflict, EvidencePack } from '../shared/api/evidence';
-import { clipDeep, clipText, shownEventData, unmarked } from './bounds';
+import { clipDeep, clipText, shownEventData } from './bounds';
 import type { Impact } from '../shared/api/records';
 import type { WorkspaceRow } from './db/tables/workspaces';
 import type { Workflow } from './workflow';
@@ -89,7 +92,39 @@ function personOf(wf: Workflow, userId: string | null | undefined): PersonRef | 
 export function decidedConflicts(wf: Workflow, crId: number): EvidenceConflict[] {
   const merge = wf.db.merges.succeeded(crId);
   if (!merge) return [];
-  return (JSON.parse(merge.decisions ?? '[]') as MergeDecision[]).map((c) => ({
+  // each person once, however many conflicts they decided
+  const people = new Map<string, PersonRef | null>();
+  const person = (userId: string | null | undefined) => {
+    if (!userId) return null;
+    if (!people.has(userId)) people.set(userId, personOf(wf, userId));
+    return people.get(userId) ?? null;
+  };
+  return (JSON.parse(merge.decisions ?? '[]') as MergeDecision[]).map((c) =>
+    decidedConflict(c, person(c.decidedBy), merge.createdAt),
+  );
+}
+
+/**
+ * One conflict a merged request's merge decided, whole, read by its id on its own: never the
+ * whole list of decisions, which runs to megabytes. Undefined when that merge decided no such one.
+ */
+export function decidedConflictOf(
+  wf: Workflow,
+  crId: number,
+  conflictId: string,
+): EvidenceConflict | undefined {
+  const kept = wf.db.merges.decision(crId, conflictId);
+  if (!kept) return undefined;
+  const c = JSON.parse(kept.decision) as MergeDecision;
+  return decidedConflict(c, personOf(wf, c.decidedBy), kept.createdAt);
+}
+
+function decidedConflict(
+  c: MergeDecision,
+  decidedBy: PersonRef | null,
+  decidedAt: string,
+): EvidenceConflict {
+  return {
     id: c.id,
     kind: c.kind,
     location: c.sheet && c.sheet !== 'Document' ? `${c.sheet} · ${c.location}` : c.location,
@@ -100,15 +135,77 @@ export function decidedConflicts(wf: Workflow, crId: number): EvidenceConflict[]
     draft: c.branch ?? null,
     // a merge goes through only when every conflict has a decision
     decision: c.choice ?? '',
-    decidedBy: personOf(wf, c.decidedBy),
-    decidedAt: merge.createdAt,
-  }));
+    decidedBy,
+    decidedAt,
+  };
+}
+
+/**
+ * One list of an evidence pack, ENTRIES_SHOWN entries from `from`, how many it has, each entry's
+ * hash and which of them are shown clipped (shared/api/evidence-digest.ts).
+ */
+export type EvidenceList = EvidenceListPage;
+
+/**
+ * A page of one list the evidence pack holds (a key of its `cut`, such as "conflicts"), worked
+ * out as the pack is, so its entries are the pack's own, clipped the same way. 404 when this
+ * request's pack has no such list.
+ */
+export async function evidenceList(
+  wf: Workflow,
+  crId: number,
+  viewer: string,
+  section: string,
+  from: number,
+): Promise<EvidenceList> {
+  const wanted: Wanted = { section, from };
+  await buildEvidence(wf, crId, viewer, wanted);
+  if (!wanted.found)
+    throw new HttpError('not_found', 'This evidence pack has no list by that name.');
+  return { section, from, ...wanted.found };
+}
+
+/** An entry of a list as the pack shows it, its text clipped, and whether any was. */
+function plain<T>(entry: T): { shown: T; clipped: boolean } {
+  let clipped = false;
+  const shown = clipDeep(entry, () => {
+    clipped = true;
+  });
+  return { shown, clipped };
+}
+
+/** The same, for an entry that says when a value of its was cut (`clipped: true`). */
+function flagged<T extends object>(entry: T): { shown: T; clipped: boolean } {
+  const { shown, clipped } = plain(entry);
+  return { shown: clipped ? { ...shown, clipped: true } : shown, clipped };
+}
+
+/**
+ * An entry's hash, as `entryHash` (shared/api/evidence-digest.ts) gives it in the browser: the
+ * SHA-256 of its canonical JSON, whole.
+ */
+function hashOf(entry: unknown): string {
+  return createHash('sha256').update(canonicalJson(entry), 'utf8').digest('hex');
+}
+
+/** A list's digest, as `listDigest` gives it: the SHA-256 of its entries' hashes, one a line. */
+function digestOf(hashes: readonly string[]): string {
+  return createHash('sha256').update(hashes.join('\n'), 'utf8').digest('hex');
+}
+
+/** Which list a page is asked of, and, once the pack is worked out, that page. */
+interface Wanted {
+  section: string;
+  from: number;
+  found?: Pick<EvidenceListPage, 'count' | 'entries' | 'hashes' | 'clipped'>;
 }
 
 export async function buildEvidence(
   wf: Workflow,
   crId: number,
   viewer: string,
+  /** a page of one list is asked for, rather than the pack */
+  wanted?: Wanted,
 ): Promise<EvidencePack> {
   const { db } = wf;
   const cr = wf.cr(crId);
@@ -119,23 +216,36 @@ export async function buildEvidence(
   // what grows with the files or the conflicts: the first entries of each list, text clipped,
   // and how many each list has when it was cut
   const cut: Record<string, number> = {};
-  const shown = <T>(where: string, list: readonly T[]): T[] => {
-    if (list.length > ENTRIES_SHOWN) cut[where] = list.length;
-    return list.slice(0, ENTRIES_SHOWN).map((entry) => clipDeep(entry, unmarked));
+  // and, signed with the pack, a digest of each whole list it cut: the pack vouches for every entry
+  const cutDigests: Record<string, string> = {};
+  const listed = <T>(
+    where: string,
+    list: readonly T[],
+    show: (entry: T) => { shown: T; clipped: boolean },
+  ): T[] => {
+    if (list.length > ENTRIES_SHOWN) {
+      cut[where] = list.length;
+      cutDigests[where] = digestOf(list.map(hashOf));
+    }
+    // the list a page is asked of: its entries from `from`, shown as the pack shows its first
+    if (wanted?.section === where) {
+      const part = list.slice(wanted.from, wanted.from + ENTRIES_SHOWN);
+      const shownPart = part.map(show);
+      wanted.found = {
+        count: list.length,
+        entries: shownPart.map((e) => e.shown),
+        hashes: part.map(hashOf),
+        clipped: shownPart.flatMap((e, i) => (e.clipped ? [i] : [])),
+      };
+    }
+    return list.slice(0, ENTRIES_SHOWN).map((entry) => show(entry).shown);
   };
+  const shown = <T>(where: string, list: readonly T[]): T[] => listed(where, list, plain);
   const shownSelfCheck = (check: SelfCheckResult | null) =>
     check && { ...check, residue: shown('merge.selfCheck.residue', check.residue) };
   // the same, for entries that say when a value of theirs was cut
-  const shownFlagged = <T extends object>(where: string, list: readonly T[]): T[] => {
-    if (list.length > ENTRIES_SHOWN) cut[where] = list.length;
-    return list.slice(0, ENTRIES_SHOWN).map((entry) => {
-      let clipped = false;
-      const out = clipDeep(entry, () => {
-        clipped = true;
-      });
-      return clipped ? { ...out, clipped: true } : out;
-    });
-  };
+  const shownFlagged = <T extends object>(where: string, list: readonly T[]): T[] =>
+    listed(where, list, flagged);
   const versionRef = (versionId: number | null | undefined): VersionRef | null => {
     if (!versionId) return null;
     const v = wf.version(versionId);
@@ -334,12 +444,12 @@ export async function buildEvidence(
             summary: c.summary,
           })),
           selfCheck: shownSelfCheck(selfCheckOf(merge.selfCheck)),
-          refusedAttempts: failedMerges.map((m) => {
+          refusedAttempts: failedMerges.map((m, i) => {
             const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');
             return {
               at: m.createdAt,
               by: person(m.mergedBy),
-              residue: shown('merge.refusedAttempts.residue', check.residue ?? []),
+              residue: shown(`merge.refusedAttempts[${i}].residue`, check.residue ?? []),
               ...(check.wayThrough ? { wayThrough: check.wayThrough } : {}),
             };
           }),
@@ -347,7 +457,7 @@ export async function buildEvidence(
       : null,
     comments: threads,
     auditTrail,
-    ...(Object.keys(cut).length ? { cut } : {}),
+    ...(Object.keys(cut).length ? { cut, cutDigests } : {}),
   };
   // signed with the instance's key, so the pack can be checked offline (D17)
   return signEvidence(pack, db.instanceKeys.get('evidence-ed25519'));

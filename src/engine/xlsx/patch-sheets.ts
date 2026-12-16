@@ -10,6 +10,7 @@
  */
 import type JSZip from 'jszip';
 import { escapeXml, unescapeXml } from '../common/xml';
+import { formOfNamespace, relationshipPrefixes, relationshipType } from '../common/namespaces';
 import { must } from '../common/must';
 import { setAttribute } from '../common/xml';
 import { XmlText, type Splice, type XmlElement } from '../common/xml-edit';
@@ -256,12 +257,8 @@ export async function removeSheetParts(
   return { touched: [relsPath, CONTENT_TYPES, ...gone] };
 }
 
-const WORKSHEET_TYPE =
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet';
 const WORKSHEET_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
-const RELATIONSHIPS_NAMESPACE =
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const SHARED_STRINGS_TYPE = /\/sharedStrings$/;
 
 /** The splice that replaces an element's start tag. */
@@ -402,7 +399,11 @@ export async function addSheetPart(
   xml: string,
   maxDepth: number,
 ): Promise<{ element: string; path: string; touched: string[] } | { refusal: string }> {
-  const prefix = new RegExp(`xmlns:(\\w+)="${RELATIONSHIPS_NAMESPACE}"`).exec(workbookXml)?.[1];
+  // the prefix bound to either form's relationships namespace (the fifteenth review, must 2)
+  const [prefix] = relationshipPrefixes(/<(\w+:)?workbook\b[^>]*>/.exec(workbookXml)?.[0] ?? '');
+  const form = formOfNamespace(
+    /<(?:\w+:)?workbook\b[^>]*\bxmlns(?::\w+)?="([^"]*)"/.exec(workbookXml)?.[1],
+  );
   const own = /<(\w+:)?workbook\b/.exec(workbookXml)?.[1] ?? '';
   if (!prefix) return { refusal: 'the workbook part names its sheets in an unusual form' };
   let n = 1;
@@ -422,7 +423,7 @@ export async function addSheetPart(
     relsPath,
     rels.replace(
       /<\/Relationships>\s*$/,
-      `<Relationship Id="${id}" Type="${WORKSHEET_TYPE}" Target="${target}"/></Relationships>`,
+      `<Relationship Id="${id}" Type="${relationshipType(form, 'worksheet')}" Target="${target}"/></Relationships>`,
     ),
   );
   const types = (await zip.file(CONTENT_TYPES)?.async('string')) ?? '';

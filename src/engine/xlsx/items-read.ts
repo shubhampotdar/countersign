@@ -6,6 +6,7 @@
  * a range into one per cell. A sheet's rules come after its cells, so only
  * the part of the sheet after </sheetData> is scanned.
  */
+import { isRelationshipType } from '../common/namespaces';
 import { createHash } from 'node:crypto';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
@@ -48,10 +49,11 @@ const relId = (attributes: Record<string, string>): string | undefined =>
 /** Where the workbook, its sheets and its styles are; undefined when the package has no workbook. */
 export function workbookParts(pkg: Package, limits: Limits): WorkbookParts | undefined {
   const root = parseRelationships(pkg.text('_rels/.rels') ?? '', limits.depth).find((rel) =>
-    rel.type?.endsWith('/officeDocument'),
+    isRelationshipType(rel.type, 'officeDocument'),
   );
   if (!root) return undefined;
-  const workbook = resolveTarget('', root.target);
+  // each part as the package names it, whatever case the relationships spell it in
+  const workbook = pkg.nameOf(resolveTarget('', root.target));
   const xml = pkg.text(workbook);
   if (!xml) return undefined;
   const rels = relationships(pkg, workbook, limits);
@@ -61,13 +63,13 @@ export function workbookParts(pkg: Package, limits: Limits): WorkbookParts | und
     const attributes = text.attributes(sheet);
     const rel = rels.find((candidate) => candidate.id === relId(attributes));
     if (rel && attributes.name !== undefined)
-      sheets.set(attributes.name, resolveTarget(folderOf(workbook), rel.target));
+      sheets.set(attributes.name, pkg.nameOf(resolveTarget(folderOf(workbook), rel.target)));
   }
   const styles = rels.find((rel) => rel.type?.endsWith('/styles'));
   return {
     workbook,
     sheets,
-    styles: styles ? resolveTarget(folderOf(workbook), styles.target) : undefined,
+    styles: styles ? pkg.nameOf(resolveTarget(folderOf(workbook), styles.target)) : undefined,
   };
 }
 

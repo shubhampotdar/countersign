@@ -15,6 +15,7 @@
  * Whatever else the rebuild drops is named (parts.ts), and the package
  * validator (common/validate.ts) holds the result in the tests.
  */
+import { isRelationshipType } from '../common/namespaces';
 import JSZip from 'jszip';
 import type { Package } from '../common/archive';
 import { must } from '../common/must';
@@ -35,9 +36,9 @@ const RELATIONSHIP_ID = /\sr:(?:id|embed|link|pict|href)="([^"]*)"/g;
 /** Main's workbook part. */
 function workbookOf(main: Package): string | undefined {
   const office = relsIn(main.text('_rels/.rels')).find((rel) =>
-    rel.type.endsWith('/officeDocument'),
+    isRelationshipType(rel.type, 'officeDocument'),
   );
-  return office ? resolveTarget('', office.target) : undefined;
+  return office ? main.nameOf(resolveTarget('', office.target)) : undefined;
 }
 
 /** A part and every part its relationships reach inside the package. */

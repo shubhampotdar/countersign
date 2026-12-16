@@ -11,12 +11,11 @@ import type JSZip from 'jszip';
 import type { Element } from '@xmldom/xmldom';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
+import { isRelationshipsNamespace, PACKAGE_RELATIONSHIPS } from '../common/namespaces';
 import { escapeXml } from '../common/xml';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from '../xlsx/package';
 import { childElements } from './word-xml';
 
-const RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const PACKAGE_RELATIONSHIPS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const CONTENT_TYPES = '[Content_Types].xml';
 
 interface Rel {
@@ -222,7 +221,8 @@ export class PartCarrier {
       const { attributes } = next;
       for (let k = 0; k < attributes.length; k++) {
         const attribute = attributes.item(k);
-        if (!attribute || attribute.namespaceURI !== RELATIONSHIPS) continue;
+        // either form's namespace: a Strict document's ids are carried too (the fifteenth review, must 2)
+        if (!attribute || !isRelationshipsNamespace(attribute.namespaceURI)) continue;
         const carried = this.carry(from, fromPart, attribute.value, toPart);
         if (carried !== undefined && carried !== attribute.value)
           next.setAttribute(attribute.name, carried);

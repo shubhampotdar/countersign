@@ -38,6 +38,11 @@ export class Ui {
     readonly page: Page,
     readonly base = BASE,
   ) {
+    // a page holding unsaved edits or merge decisions asks before it is left (unit tests check
+    // that); a flow that moves on means to, and what was held is kept past the page anyway
+    page.on('dialog', (dialog) => {
+      if (dialog.type() === 'beforeunload') void dialog.accept();
+    });
     page.on('request', (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) this.open.clear();
       this.open.add(request);

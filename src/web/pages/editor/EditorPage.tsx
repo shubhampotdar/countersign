@@ -60,12 +60,14 @@ export function EditorPage(): ReactElement {
       </div>
     );
   }
+  // a save that went through while more was typed says itself why edits are here
+  const savedNow = savedAs !== null && savedAs.id === view.version.id;
   // a failed reload must never take the editor, and the edits in it, off the screen; the
   // draft's people name whoever saved a newer version
   return (
     <KnownPeople users={draft.users}>
       <ReloadFailed error={error ?? viewError} onRetry={error ? reload : reloadView} />
-      {savedAs && savedAs.id === view.version.id ? (
+      {savedAs && savedNow ? (
         <output className="banner ok mb" data-testid="save-done-since">
           Your save went through as version {savedAs.number}. What you typed since it was sent is
           here and is not saved yet: save it when you are ready.
@@ -80,6 +82,7 @@ export function EditorPage(): ReactElement {
           model={view.model}
           onSavedWithMore={savedWithMore}
           onNotMade={reload}
+          sayKept={!savedNow}
         />
       ) : (
         <DocEditor
@@ -89,6 +92,7 @@ export function EditorPage(): ReactElement {
           model={view.model}
           onSavedWithMore={savedWithMore}
           onNotMade={reload}
+          sayKept={!savedNow}
         />
       )}
     </KnownPeople>

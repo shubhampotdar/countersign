@@ -50,6 +50,10 @@ const DELIBERATE: Array<[RegExp, string]> = [
     /^SELECT \* FROM audit_events WHERE at [<>]=? \? ORDER BY id DESC LIMIT \?$/,
     'the audit log by date, newest first: an administrator’s search, read from the newest row',
   ],
+  [
+    /^INSERT OR IGNORE INTO merge_decisions \(merge_id, conflict_id, decision\) SELECT \?, json_extract\(value, '\$\.id'\), value FROM json_each\(\?\) WHERE /,
+    'the decisions of the merge being written, read from the list it was given: no stored table is scanned',
+  ],
   // one page in id order, newest or oldest first: read from the end of the table, and no further
   [/^SELECT \* FROM \w+ ORDER BY id (DESC |ASC )?LIMIT \?$/, 'a page in id order'],
 ];

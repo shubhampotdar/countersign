@@ -1,11 +1,13 @@
 /**
  * What the record leaves out to stay a size anyone can open: long lists show their first
  * ENTRIES_SHOWN entries (`cut` names each with how many it has) and long values are cut short
- * (`clipped`). Both are said where they happen, so nothing cut passes for the whole.
+ * (`clipped`). Both are said where they happen, so nothing cut passes for the whole, and a cut
+ * list can be read to its end (more-entries.tsx).
  */
 import type { ReactElement } from 'react';
 import { Scissors } from 'lucide-react';
 import type { EvidencePack } from '../../../shared/api/evidence';
+import { CheckedLine, MoreButton } from './more-entries';
 
 /** The record's lists by where `cut` names them, in the words of the sections that show them. */
 const LIST_NAMES: Readonly<Record<string, string>> = {
@@ -27,8 +29,9 @@ function listName(path: string): string {
   return LIST_NAMES[path] ?? path;
 }
 
-/** "the first 200 of 1,234" */
+/** "the first 200 of 1,234"; once every entry is fetched and shown, "all 1,234, shown here" */
 function firstOf(shown: number, all: number): string {
+  if (shown >= all) return `all ${all.toLocaleString('en')}, shown here`;
   return `the first ${shown.toLocaleString('en')} of ${all.toLocaleString('en')}`;
 }
 
@@ -68,10 +71,17 @@ export function CutNote({
   shown: number;
 }): ReactElement | null {
   const all = cut?.[path];
-  if (all === undefined || all <= shown) return null;
+  if (all === undefined) return null;
+  // read to its end: what checking it against the signed record found, in place of the count
+  if (all <= shown) {
+    return <CheckedLine path={path} all={all} name={listName(path)} />;
+  }
   return (
-    <p className="ev-p small muted" data-testid={`evidence-cut-${path}`}>
-      This record lists {firstOf(shown, all)} {listName(path)}.
+    <p className="ev-p small muted row">
+      <span data-testid={`evidence-cut-${path}`}>
+        This record lists {firstOf(shown, all)} {listName(path)}.
+      </span>
+      <MoreButton path={path} shown={shown} all={all} />
     </p>
   );
 }

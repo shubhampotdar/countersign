@@ -39,12 +39,20 @@ export interface RowDispute {
   deleted: number[];
   /** shift: the side's rows it added (1-based, on that side) */
   added: number[];
+  /** names: each moved record's row at the starting point and the row whose place it took (1-based) */
+  moves?: Array<[number, number]>;
 }
 
 /** What the readings need to know of the two sheets' rows. */
 export interface RowLook {
   /** the paired columns (their positions) where old row `a` and new row `b` (0-based) differ */
   differing(a: number, b: number): number[];
+  /**
+   * Whether new row `b` could be old row `a` with new values typed over it
+   * (0-based): the same cells filled, each formula of the same shape, each
+   * constant of the same kind, only the constants' values changed.
+   */
+  retyped(a: number, b: number): boolean;
   /** per paired column of names: each row's name (0-based row -> name), only names no other row holds */
   names: Array<{ a: Map<number, number>; b: Map<number, number> }>;
 }
@@ -56,30 +64,51 @@ export function rowDisputes(pairs: AlignPair[], look: RowLook): RowDispute[] {
 
 /**
  * Stretches where the side deleted as many rows as it added, with rows paired
- * between them: read row by row in place instead, about as cheap.
+ * between them: read row by row in place instead, about as cheap. A stretch
+ * starts at any row deleted or added, whatever the rows deleted or added
+ * around it (a title row inserted above a block whose inputs moved up a row,
+ * the fifteenth review's g02 B), and ends where as many rows were added as
+ * deleted since; the first such stretch from a row that reads two ways is
+ * taken, and the next tried from past it.
  */
 function shiftDisputes(pairs: AlignPair[], look: RowLook): RowDispute[] {
   const out: RowDispute[] = [];
-  let offset = 0;
-  let start = -1;
-  let startOffset = 0;
+  const events: number[] = [];
+  // balance[t + 1]: rows deleted less rows added up to pair t; a stretch from s ends at the
+  // first t >= s where it comes back to balance[s], found for every s in one pass from the end
+  // (a scan from each start was quadratic where half a million rows were added)
+  const balance = [0];
   for (let t = 0; t < pairs.length; t++) {
     const { a, b } = pairs[t];
-    const before = offset;
-    if (a !== null && b === null) offset++;
-    if (a === null && b !== null) offset--;
-    if (start < 0 && offset !== before) {
-      start = t;
-      startOffset = before;
-    }
-    if (start >= 0 && offset === startOffset) {
-      const dispute = shiftDispute(pairs, start, t, look);
-      if (dispute) out.push(dispute);
-      start = -1;
-    }
+    if ((a === null) !== (b === null)) events.push(t);
+    balance.push(
+      balance[t] + (a !== null && b === null ? 1 : 0) - (a === null && b !== null ? 1 : 0),
+    );
+  }
+  const endFrom: number[] = Array.from({ length: pairs.length }, () => -1);
+  const nextAt = new Map<number, number>();
+  for (let t = pairs.length - 1; t >= 0; t--) {
+    nextAt.set(balance[t + 1], t);
+    endFrom[t] = nextAt.get(balance[t]) ?? -1;
+  }
+  // from each row deleted or added; past MAX_STARTS of them, from where the last stretch ended only
+  const every = events.length <= MAX_STARTS;
+  let done = -1;
+  for (const start of events) {
+    if (start <= done) continue;
+    const end = endFrom[start];
+    if (end < 0) continue;
+    const dispute = shiftDispute(pairs, start, end, look);
+    if (dispute) {
+      out.push(dispute);
+      done = end;
+    } else if (!every) done = end;
   }
   return out;
 }
+
+/** Rows deleted or added past which a stretch is tried only from where the last one ended. */
+const MAX_STARTS = 64;
 
 function shiftDispute(
   pairs: AlignPair[],
@@ -97,11 +126,11 @@ function shiftDispute(
   );
   const inPlaceChanges = oldRows.map((a, i) => look.differing(a, newRows[i]));
   const inPlace = editsOf(inPlaceChanges);
+  // how close the readings are decides, not how many columns changed (the fifteenth review);
+  // read in place, each row must be its old row with values typed over (a header is not a title)
   if (inPlace > chosen * SHIFT_MARGIN + SHIFT_SLACK) return null;
-  const changedColumns = new Set(inPlaceChanges.flat());
-  // read in place, only one column may change (new values typed down it): where more do, whole
-  // records moved (an id and its amount), and deleting one and adding another is the reading
-  if (changedColumns.size > 1) return null;
+  if (!oldRows.every((a, i) => look.retyped(a, newRows[i]))) return null;
+  if (recordsMovedWhole(stretch, newRows, inPlaceChanges, look)) return null;
   // read in place, a row holding another row's name is a record moved (a sort), not values typed over
   if (namesMoveInPlace(oldRows, newRows, look)) return null;
   const partner = new Map<number, number | null>();
@@ -119,6 +148,30 @@ function shiftDispute(
     deleted: stretch.flatMap((pair) => (pair.a !== null && pair.b === null ? [pair.a + 1] : [])),
     added: stretch.flatMap((pair) => (pair.a === null && pair.b !== null ? [pair.b + 1] : [])),
   };
+}
+
+/**
+ * Whether read in place the stretch has two or more columns typed over, on
+ * rows the chosen pairing also pairs, that it leaves untouched on every row it
+ * pairs (a value typed on a row only one reading adds is not moved): an id and its
+ * amount both moved by a row is records moved whole (the in-place reading
+ * needs two pastes that happen to agree), so the chosen reading is clearly
+ * the better one. One column moved (inputs pasted up a row) reads both ways.
+ */
+function recordsMovedWhole(
+  stretch: AlignPair[],
+  newRows: number[],
+  inPlaceChanges: number[][],
+  look: RowLook,
+): boolean {
+  const paired = new Set(stretch.flatMap(({ a, b }) => (a !== null && b !== null ? [b] : [])));
+  const typed = new Set(
+    inPlaceChanges.flatMap((changed, i) => (paired.has(newRows[i]) ? changed : [])),
+  );
+  if (typed.size < 2) return false;
+  return stretch.every(
+    ({ a, b }) => a === null || b === null || look.differing(a, b).every((c) => !typed.has(c)),
+  );
 }
 
 /**
@@ -155,86 +208,108 @@ function namesMoveInPlace(oldRows: number[], newRows: number[], look: RowLook): 
   return false;
 }
 
+/** Most rows one moving round of names may take (a rotation longer than this is read as typed). */
+const MAX_ROUND = 12;
+
 /**
- * Two rows paired in place whose names swapped (each now holds the name the
- * other held, and no other row holds either): read as the records moved with
- * their names instead.
+ * Rows paired in place whose names moved round among them (two swapped, or
+ * three or more rotated: each row now holds a name another of them held, and
+ * no other row holds any of them): read as the records moved with their
+ * names instead.
  */
 function nameDisputes(pairs: AlignPair[], look: RowLook): RowDispute[] {
   const out: RowDispute[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<number>();
   const partnerOf = new Map<number, number>();
   for (const { a, b } of pairs) if (a !== null && b !== null) partnerOf.set(a, b);
   for (const names of look.names) {
     if (names.a.size < MIN_NAMES || names.b.size < MIN_NAMES) continue;
     const rowOfName = new Map<number, number>();
     for (const [row, name] of names.a) rowOfName.set(name, row);
-    for (const [a, b] of partnerOf) {
-      const [nameA, nameB] = [names.a.get(a), names.b.get(b)];
-      if (nameA === undefined || nameB === undefined || nameA === nameB) continue;
-      const other = rowOfName.get(nameB);
-      if (other === undefined || other === a) continue;
-      const otherB = partnerOf.get(other);
-      // a swap: the other row now holds this row's name
-      if (otherB === undefined || names.b.get(otherB) !== nameA) continue;
-      const [first, last] = a < other ? [a, other] : [other, a];
-      const key = `${first}:${last}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+    // the old row whose name the side's row paired with `row` now holds
+    const nameFrom = (row: number): number | undefined => {
+      const b = partnerOf.get(row);
+      const name = b === undefined ? undefined : names.b.get(b);
+      return name === undefined ? undefined : rowOfName.get(name);
+    };
+    for (const start of partnerOf.keys()) {
+      if (seen.has(start)) continue;
+      const from = nameFrom(start);
+      if (from === undefined || from === start) continue;
+      // follow the names round until they come back to the first row
+      const round = [start];
+      let at = from;
+      while (at !== start && round.length <= MAX_ROUND) {
+        if (round.includes(at)) break;
+        round.push(at);
+        const next = nameFrom(at);
+        if (next === undefined) break;
+        at = next;
+      }
+      if (at !== start || round.length > MAX_ROUND) continue;
+      for (const row of round) seen.add(row);
+      // each record now stands on the row of the one whose name it took: its name's new row
+      const moves = round.map((row, i): [number, number] => [
+        round[(i + 1) % round.length] + 1,
+        row + 1,
+      ]);
+      const rows = round.map((row) => row + 1).toSorted((x, y) => x - y);
+      const [first, last] = [rows[0], rows[rows.length - 1]];
       out.push({
         reading: 'names',
-        rows: [first + 1, last + 1],
-        other: movedWithNames(pairs, first, last),
-        span: [first + 1, last + 1],
-        deleted: [first + 1, last + 1],
+        rows,
+        other: round.length === 2 ? movedWithNames(pairs, first - 1, last - 1) : pairs,
+        span: [first, last],
+        deleted: rows,
         added: [],
+        moves,
       });
     }
   }
-  return out;
+  return out.toSorted((x, y) => x.span[0] - y.span[0]);
 }
 
 /**
- * The pairing that follows the two records' names, keeping one of them
- * (`keep`, 0-based: the record the other side edited) paired with the row its
- * name moved to. Pairings keep their order, so the other record, and any
- * rows between the two, are deleted where they were and added where they now
- * stand, as a sort's rows are.
+ * The pairing with one old row (`keepA`, 0-based) paired with the new row
+ * its record moved to (`keepB`): a record moved with its name. Pairings keep
+ * their order, so every pair that would cross it is broken, its old row
+ * deleted where it was and its new row added where it now stands, as a
+ * sort's rows are.
  */
+export function pairedWith(pairs: AlignPair[], keepA: number, keepB: number): AlignPair[] {
+  const before: AlignPair[] = [];
+  const after: AlignPair[] = [];
+  for (const pair of pairs) {
+    const { a, b } = pair;
+    if (a === keepA || b === keepB) {
+      // the kept record's old pairing, and whatever held its new row: one side of each stays
+      if (a !== null && a !== keepA)
+        (a < keepA ? before : after).push({ a, b: null, kind: 'deleted' });
+      if (b !== null && b !== keepB)
+        (b < keepB ? before : after).push({ a: null, b, kind: 'inserted' });
+      continue;
+    }
+    const low = (a === null || a < keepA) && (b === null || b < keepB);
+    const high = (a === null || a > keepA) && (b === null || b > keepB);
+    if (low) before.push(pair);
+    else if (high) after.push(pair);
+    else {
+      // a pair that crosses the kept one: deleted on one side of it, added on the other
+      if (a !== null) (a < keepA ? before : after).push({ a, b: null, kind: 'deleted' });
+      if (b !== null) (b < keepB ? before : after).push({ a: null, b, kind: 'inserted' });
+    }
+  }
+  return [...before, { a: keepA, b: keepB, kind: 'similar' }, ...after];
+}
+
+/** The pairing that follows two swapped records' names, keeping one (`keep`, 0-based) with its record's new row. */
 export function movedWithNames(
   pairs: AlignPair[],
   first: number,
   last: number,
   keep: number = first,
 ): AlignPair[] {
-  const at = (row: number) => pairs.findIndex((pair) => pair.a === row);
-  const [from, to] = [at(first), at(last)];
-  const [bFirst, bLast] = [pairs[from].b, pairs[to].b];
-  if (bFirst === null || bLast === null) return pairs;
-  const between = pairs.slice(from + 1, to);
-  const deleted = between.flatMap((pair): AlignPair[] =>
-    pair.a === null ? [] : [{ a: pair.a, b: null, kind: 'deleted' }],
-  );
-  const added = between.flatMap((pair): AlignPair[] =>
-    pair.b === null ? [] : [{ a: null, b: pair.b, kind: 'inserted' }],
-  );
-  const region: AlignPair[] =
-    keep === last
-      ? // the later record stands where the earlier's name was: kept there; the rest go and come back below
-        [
-          { a: first, b: null, kind: 'deleted' },
-          ...deleted,
-          { a: last, b: bFirst, kind: 'similar' },
-          ...added,
-          { a: null, b: bLast, kind: 'inserted' },
-        ]
-      : // the earlier record stands where the later's name was: the rest come in above it and go below
-        [
-          { a: null, b: bFirst, kind: 'inserted' },
-          ...added,
-          { a: first, b: bLast, kind: 'similar' },
-          ...deleted,
-          { a: last, b: null, kind: 'deleted' },
-        ];
-  return [...pairs.slice(0, from), ...region, ...pairs.slice(to + 1)];
+  const partner = (row: number) => pairs.find((pair) => pair.a === row)?.b ?? null;
+  const target = partner(keep === first ? last : first);
+  return target === null ? pairs : pairedWith(pairs, keep, target);
 }

@@ -251,5 +251,58 @@ describe('the evidence page', () => {
     fireEvent.click(within(table).getByTestId('evidence-show-whole'));
     await waitFor(() => expect(within(table).getByText(whole)).toBeTruthy());
     expect(within(table).queryByTestId('evidence-cut-short')).toBeNull();
+    // the button pressed is gone: the focus goes to the row shown whole, not to the page
+    expect(document.activeElement?.closest('tr')?.textContent).toContain(whole);
+  });
+
+  it('a list it cut can be read to its end, a page at a time, and says how much is shown', async () => {
+    const decidedBy = { id: 'priya', name: 'Priya Shah', title: 'Analyst' };
+    const decided = (n: number): Record<string, unknown> => ({
+      id: `cell|Inputs|B${n}`,
+      kind: 'cell',
+      location: `B${n}`,
+      label: null,
+      problem: `Both changed B${n}.`,
+      startingPoint: '1',
+      main: '2',
+      draft: '3',
+      decision: 'main',
+      decidedBy,
+      decidedAt: evidence.generatedAt,
+    });
+    const api = fakeApi({
+      '/instance': DEMO_INSTANCE,
+      '/me': PRIYA,
+      '/bootstrap': bootstrap,
+      '/change-requests/20/evidence': {
+        ...evidence,
+        conflicts: [decided(1)],
+        cut: { conflicts: 3 },
+      },
+      '/change-requests/20/evidence/list?section=conflicts&from=1': {
+        section: 'conflicts',
+        from: 1,
+        count: 3,
+        entries: [decided(2), decided(3)],
+        hashes: ['a'.repeat(64), 'b'.repeat(64)],
+        clipped: [],
+      },
+    });
+    render(
+      <MemoryRouter initialEntries={['/cr/20/evidence']}>
+        <App />
+      </MemoryRouter>,
+    );
+    const table = await screen.findByTestId('evidence-conflicts');
+    expect(within(table).getAllByRole('row')).toHaveLength(2);
+    fireEvent.click(screen.getByTestId('evidence-more-conflicts'));
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(4));
+    expect(table.textContent).toContain('Both changed B3.');
+    // all of it is shown now: nothing more to ask for, and the head says so
+    expect(screen.queryByTestId('evidence-more-conflicts')).toBeNull();
+    expect(screen.getByTestId('evidence-cut').textContent).toContain(
+      'conflicts decided: all 3, shown here',
+    );
+    expect(api.calls.filter((c) => c.path.includes('/evidence/list'))).toHaveLength(1);
   });
 });

@@ -278,7 +278,7 @@ paragraphs edited or moved). It can pair rows wrongly when a table is sorted, or
 rows change at once; the diff then lists more or different changes than were made. A changed cell is
 not hidden by a wrong pairing, because every cell of the new sheet is either compared with a cell of
 the old one or reported as inserted. Rows and columns moved within a sheet are shown as deleted and inserted.
-Where a change reads two ways about equally (inputs pasted one row up, two names swapped) and the other side edited one of the rows involved, a merge asks which was meant rather than choosing ([how the diff works](how-the-diff-works.md)); a near tie it does not see is still chosen silently.
+Where a change reads two ways about equally (inputs pasted one row up, two names swapped) and the other side edited one of the rows involved, a merge asks which was meant rather than choosing ([how the diff works](how-the-diff-works.md)); a near tie it does not see is still chosen silently. When one side's rows can be read two ways equally and the other side edited one of them, the merge asks, even where a person would see the answer at a glance (an entry dropped from a ledger and one added, against its amounts moved up a row). A row a side moved whole, every cell the same, is read as moved, and the other side's edits go with it.
 A row with no label whose every cell one side changed (an input and the formula beside it, say) is
 also taken for a row deleted and another inserted. In a merge where the other side edited that row,
 this is a conflict worded as a deletion ("This draft deleted this row, but Main edited it"):
@@ -390,7 +390,7 @@ Strict Open XML workbook, right-to-left sheets and text, characters beyond the B
 Plane, numbered lists, fields, footnotes, tracked insertions and deletions, pictures and embedded
 files. Each must be read the same twice, and must come through a stamp, one typed cell or edited
 paragraph, a merge with itself and (documents) a redline with only that change in the diff, every part
-the writer had no reason to touch identical, and the merge self-check passing.
+the writer had no reason to touch identical, and the merge self-check passing. Each is also converted to Strict Open XML (every namespace and relationship type in its Strict form) and must pass the same tests; parts the engine adds to a Strict file (notes, comments, a stamp, a sheet) are written in Strict form, and relationship ids are carried under either form's namespace and any prefix ([`document-items.test.ts`](../tests/engine/document-items.test.ts), [`workbook-items.test.ts`](../tests/engine/workbook-items.test.ts) run both forms).
 
 [`real-writers.test.ts`](../tests/engine/real-writers.test.ts) builds files with the writers
 installed alongside the app, and packages built by hand to the shapes Excel and Word are documented to
@@ -420,8 +420,7 @@ followed to a later version. The files and operations are in
 
 On the machine they were measured on (an Apple M3 Pro with 18 GB), all 86 cases are within the bar
 (16 December 2026), one of them only just. The slowest, the largest merge the size limits allow,
-written by the rebuild writer, read back and checked, takes 28 to 30 s, so a machine about 7%
-slower would take longer than the bar on it. The bar is a test of the engine, not a limit in the
+written by the rebuild writer, read back and checked, takes 28 to 30 s (29.3 s in the latest run), so a machine a few percent slower would take longer than the bar on it. The bar is a test of the engine, not a limit in the
 product: a page says the merged file is being checked after 10 seconds and the work goes on, and
 the server stops a task only after 120 seconds, about four times this machine's time for that case
 ([the closest case](../benchmarks/engine/RESULTS.md#the-bar-every-operation-with-v8s-heap-capped-at-1280-mb)). Memory growth varies by up to 200 MB from run to run of
@@ -565,7 +564,7 @@ the macro project it keeps byte for byte ([`macros.test.ts`](../tests/engine/mac
 workbook whose sheets are kept under part names other than `xl/worksheets/sheetN.xml` is refused:
 ExcelJS does not read them, and they would be left out; saving the file again in Excel names the
 parts the usual way. Parts numbered in another order than the sheets are read through the workbook's
-relationships.
+relationships. The main part must be where Excel and Word keep it, `xl/workbook.xml` or `word/document.xml`: spelled in another case (`xl/Workbook.xml`) or with a plain character percent-escaped it is the same part and is read, and written back under its own spelling; under any other name (`word/document2.xml`, `a/xl/workbook.xml`) the file is refused in plain words, as the engine reads the parts around it at fixed places ([`main-part.test.ts`](../tests/engine/main-part.test.ts)).
 
 The engine has one reader of an uploaded file
 ([`archive.ts`](../src/engine/common/archive.ts)). It reads the archive's directory once, inflates

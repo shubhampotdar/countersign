@@ -11,6 +11,8 @@ import type { Interactions, MergeTimeCheck, WriterPlan } from '../../shared/api/
 import type { MergeStats } from '../../shared/api/engine';
 import type { VersionRow } from '../db/tables/versions';
 import { HttpError } from '../errors';
+import { clipText } from '../bounds';
+import { CONFLICTS_PAGE } from '../../shared/api/bounds';
 import type { MergeKey } from '../work/tasks/context';
 import type { WorkflowCore } from './core';
 import { outputSpecs } from './key-outputs';
@@ -76,17 +78,21 @@ export async function computeMerge(
  * others are decided is left to the engine's refusal.
  */
 function refuseUnoffered(conflicts: readonly MergeConflict[], resolutions: Resolutions): void {
-  const fields = conflicts
-    .filter((c) => resolutions[c.id] !== undefined && !offered(c, resolutions[c.id]))
-    .map((c) => ({
-      path: `resolutions.${c.id}`,
-      message: `must be one of ${c.options.map((o) => o.key).join(', ')}${c.allowCustom ? ', or custom:<text>' : ''}`,
-    }));
-  if (fields.length)
+  const wrong = conflicts.filter(
+    (c) => resolutions[c.id] !== undefined && !offered(c, resolutions[c.id]),
+  );
+  if (wrong.length)
     throw new HttpError(
       'invalid_request',
       'A conflict was given a decision it does not offer. Choose one of its options.',
-      { fields },
+      // a page of them, as every refusal that names conflicts, and how many there are
+      {
+        fields: wrong.slice(0, CONFLICTS_PAGE).map((c) => ({
+          path: clipText(`resolutions.${c.id}`),
+          message: `must be one of ${c.options.map((o) => o.key).join(', ')}${c.allowCustom ? ', or custom:<text>' : ''}`,
+        })),
+        fieldCount: wrong.length,
+      },
     );
 }
 
@@ -107,8 +113,10 @@ export async function mergeChecks(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
+  /** the merge already worked out for these decisions, if it is */
+  planned?: MergePlan,
 ): Promise<MergeTimeCheck[]> {
-  const plan = await computeMerge(core, crId, resolutions);
+  const plan = planned ?? (await computeMerge(core, crId, resolutions));
   if (!plan.key || plan.unresolved.length) return [];
   const { outcomes, crashed } = await core.results.of('mergeChecks', plan.key);
   for (const crash of crashed)
@@ -124,8 +132,10 @@ export async function plannedSelfCheck(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
+  /** the merge already worked out for these decisions, if it is */
+  planned?: MergePlan,
 ): Promise<SelfCheckResult | null> {
-  const plan = await computeMerge(core, crId, resolutions);
+  const plan = planned ?? (await computeMerge(core, crId, resolutions));
   if (!plan.key || plan.unresolved.length) return null;
   return core.results.of('selfCheck', plan.key);
 }

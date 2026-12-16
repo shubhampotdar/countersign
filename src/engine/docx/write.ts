@@ -9,6 +9,14 @@ import { InvalidEditError } from '../common/errors';
 import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { must } from '../common/must';
 import { plural } from '../common/text';
+import {
+  formOfNamespace,
+  formOfPackage,
+  relationshipPrefixes,
+  relationshipType,
+  RELATIONSHIPS,
+  WORD_MAIN,
+} from '../common/namespaces';
 import { DOMParser } from '@xmldom/xmldom';
 import type JSZip from 'jszip';
 import type { Package } from '../common/archive';
@@ -22,8 +30,8 @@ import {
   noteReferences,
   notePartPaths,
   notesById,
+  NOTE_PARTS,
   partRoot,
-  RELATIONSHIPS,
   SPECIAL_NOTE,
   type NoteChoice,
   type NoteKind,
@@ -371,17 +379,10 @@ class NoteNumbers {
 
 const NOTE_ROOT: Record<NoteKind, string> = { footnote: 'w:footnotes', endnote: 'w:endnotes' };
 const NOTE_ELEMENT: Record<NoteKind, string> = { footnote: 'w:footnote', endnote: 'w:endnote' };
-const NOTE_TYPES: Record<NoteKind, [string, string]> = {
-  footnote: [
-    `${RELATIONSHIPS}/footnotes`,
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml',
-  ],
-  endnote: [
-    `${RELATIONSHIPS}/endnotes`,
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml',
-  ],
+const NOTE_CONTENT: Record<NoteKind, string> = {
+  footnote: 'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml',
+  endnote: 'application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml',
 };
-const WORD_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
 /** Main's notes parts, holding Word's separators and the notes the written references point at. */
 function writeNoteParts(
@@ -392,6 +393,8 @@ function writeNoteParts(
   limits: Limits,
 ): void {
   const main = versionOf('main');
+  // a notes part Main lacks is written in Main's form (the fifteenth review, must 2)
+  const form = formOfPackage(main);
   const mainPaths = notePartPaths(documentRelationships(main, limits));
   const sources = new Map<string, { path?: string; root?: Element; notes: Map<string, Element> }>();
   const sourceOf = (side: DocOrigin['side'], kind: NoteKind) => {
@@ -413,7 +416,7 @@ function writeNoteParts(
     const root =
       (mainPaths[kind] ? partRoot(main, path) : undefined) ??
       new DOMParser().parseFromString(
-        `<${NOTE_ROOT[kind]} xmlns:w="${WORD_NAMESPACE}" xmlns:r="${RELATIONSHIPS}"/>`,
+        `<${NOTE_ROOT[kind]} xmlns:w="${WORD_MAIN[form]}" xmlns:r="${RELATIONSHIPS[form]}"/>`,
         'text/xml',
       ).documentElement;
     if (!root) continue;
@@ -441,9 +444,9 @@ function writeNoteParts(
     }
     zip.file(path, serialize(doc));
     if (!mainPaths[kind]) {
-      const [type, content] = NOTE_TYPES[kind];
+      const type = relationshipType(form, NOTE_PARTS[kind]);
       carrier.addRelationship(DOCUMENT_PART, type, relativeTarget('word', path), false);
-      carrier.addContentType(undefined, path, path, content);
+      carrier.addContentType(undefined, path, path, NOTE_CONTENT[kind]);
     }
   }
 }
@@ -462,6 +465,14 @@ function withHeadersFooters(
   versionOf: (side: DocOrigin['side']) => Package,
 ): string {
   const sections = new Set(plan.map((item) => item.section));
+  // the prefix the document binds the relationships namespace to, of either form; where it binds
+  // none, each reference declares the one of the document's form itself
+  const root = /<(?:\w+:)?document\b[^>]*>/.exec(xml)?.[0] ?? '';
+  const bound = [...relationshipPrefixes(root)][0];
+  const relationshipId = (id: string): string =>
+    bound === undefined
+      ? `xmlns:r="${RELATIONSHIPS[formOfNamespace(/\bxmlns:w="([^"]*)"/.exec(root)?.[1])]}" r:id="${escapeAttribute(id)}"`
+      : `${bound}:id="${escapeAttribute(id)}"`;
   let n = 0;
   return xml.replace(SECTION, (properties) => {
     n++;
@@ -475,9 +486,7 @@ function withHeadersFooters(
             : carrier.carry(versionOf(item.side), DOCUMENT_PART, item.rel, DOCUMENT_PART);
         if (id === undefined) return [];
         const element = item.kind === 'header' ? 'w:headerReference' : 'w:footerReference';
-        return [
-          `<${element} w:type="${escapeAttribute(item.type)}" r:id="${escapeAttribute(id)}"/>`,
-        ];
+        return [`<${element} w:type="${escapeAttribute(item.type)}" ${relationshipId(id)}/>`];
       })
       .join('');
     const open = /^<w:sectPr\b[^>]*?(\/?)>/.exec(properties);

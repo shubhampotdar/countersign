@@ -47,7 +47,19 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   and `decided` in the answer). `GET /api/change-requests/{id}/conflicts/{conflictId}` gives one
   conflict whole: as Main and the draft stand while the request is open (`state: "open"`), or as
   the merge decided it (`state: "merged"`). The evidence pack shows the first 200 entries of each
-  list, and `cut` gives how many each cut list has.
+  list, and `cut` gives how many each cut list has. The rest of a list is read 200 entries at a
+  time: `GET /api/change-requests/{id}/evidence/list?section={key of cut}&from=200` answers
+  `{ section, from, count, entries, hashes, clipped }`, the entries clipped as the pack's are, so
+  every entry can be read. The signed pack vouches for all of them: beside each count in `cut`,
+  `cutDigests` gives a SHA-256 of the whole list. An entry's hash is the SHA-256 (lowercase hex) of
+  its canonical JSON (RFC 8785, as the signature uses), whole, never clipped; a list's digest is the
+  SHA-256 of its entries' hashes in order, joined by a newline. Each page gives its entries' hashes
+  (`hashes`) and which entries are shown clipped (`clipped`, indexes in the page), so the pages of a
+  list can be checked against the digest: every entry not clipped against its hash, and all the
+  hashes against the digest (`checkEvidenceList` in `src/shared/api/evidence-digest.ts`).
+- A merge preview may be sent `held`, the ids of decisions a page holds but does not send. It
+  answers `gone` (with `goneCount`): the ids among those and the decisions sent that are no
+  conflict of this merge any more, because Main or the draft moved. They refuse nothing.
 - No route under `/api` answers `HEAD`. On a path a route has, it gets 405 with no body and an
   `Allow` header naming the methods that path takes; on any other path, 404 `not_found`. Nothing is
   done either way (a `HEAD` answered as a `GET` could record an export nobody received).
@@ -243,6 +255,7 @@ The limits are per person or per address, so one script cannot slow everyone els
 - Uploads: 120 in 15 minutes.
 - Comparing two files without storing them: 60 in 15 minutes.
 - Comments, replies included: 60 in 10 minutes.
+- Single conflicts (`GET /api/change-requests/{id}/conflicts/{conflictId}`): 120 a minute.
 - Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON`.
 
 Past any of them the answer is 429 with `Retry-After`; wait that many seconds and try again. When
@@ -457,8 +470,11 @@ until one arrives whose `decisions` names the new set.
 A preview shows 50 conflicts at a time, from `conflictsFrom` (0 by default): send every decision
 each time, and page through the conflicts with `conflictsFrom`. `conflictCount` is how many there
 are, `decided` how many of them the decisions sent decide, and `unresolved` how many do not. A
-long value in a conflict is clipped (`clipped: true`); fetch the conflict whole with
-`GET /api/change-requests/1/conflicts/{conflictId}`. The merge's event on the timeline gives how
+long value in a conflict is clipped (`clipped: true`), a typed decision (`resolution`) included; fetch
+the conflict whole with `GET /api/change-requests/1/conflicts/{conflictId}`. A decision a conflict
+does not offer is refused with 400: `fields` names the first 50 such decisions and `fieldCount`
+how many there are. Each person's preview is checked as their own: a newer preview from someone
+else never stops yours. The merge's event on the timeline gives how
 many conflicts were decided each way (`conflictsResolved`, `choices`) and a SHA-256 of the
 decisions (`decisionsDigest`); the decisions themselves are in the evidence pack.
 

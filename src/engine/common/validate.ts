@@ -26,6 +26,7 @@ import { Package, readPackage } from './archive';
 import { DEFAULT_LIMITS } from './limits';
 import { EXCEL_ERRORS } from './excel-errors';
 import { formulaProblem } from './formula-shape';
+import { isRelationshipsNamespace, isRelationshipType, relationshipPrefixes } from './namespaces';
 import { storedPrefix } from '../xlsx/excel-functions';
 import { misstoredFunctions } from '../xlsx/stored-form';
 
@@ -41,11 +42,6 @@ export interface PackageProblem {
   where: string;
   message: string;
 }
-
-const RELATIONSHIPS = [
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
-  'http://purl.oclc.org/ooxml/officeDocument/relationships',
-];
 
 function text(pkg: Package, name: string): string {
   const bytes = pkg.content(name);
@@ -129,7 +125,7 @@ function packageProblems(pkg: Package): PackageProblem[] {
     if (!/\.(xml|vml)$/i.test(name)) continue;
     const xml = text(pkg, name);
     const prefixes = [...xml.matchAll(/xmlns:([\w.-]+)="([^"]*)"/g)]
-      .filter((match) => RELATIONSHIPS.includes(match[2]))
+      .filter((match) => isRelationshipsNamespace(match[2]))
       .map((match) => match[1]);
     if (!prefixes.length) continue;
     const ids = new Set(relationships(pkg, name).map((rel) => rel.id));
@@ -770,7 +766,11 @@ function wordProblems(pkg: Package, documentPart: string): PackageProblem[] {
         message: `the list numbered ${match[1]} uses the list format ${format}, which is not defined`,
       });
   }
-  for (const match of xml.matchAll(/<w:(header|footer)Reference\b[^>]*\br:id="([^"]*)"/g)) {
+  // the relationship id under whatever prefix the document binds to either form's namespace
+  const ids = [...relationshipPrefixes(/<[^?!][^>]*>/.exec(xml)?.[0] ?? '')].join('|') || 'r';
+  for (const match of xml.matchAll(
+    new RegExp(`<w:(header|footer)Reference\\b[^>]*\\b(?:${ids}):id="([^"]*)"`, 'g'),
+  )) {
     const rel = rels.find((candidate) => candidate.id === match[2]);
     if (rel && !rel.type.endsWith(`/${match[1]}`))
       problems.push({
@@ -823,8 +823,10 @@ export function validatePackage(
 ): PackageProblem[] {
   const pkg = source instanceof Package ? source : readPackage(source, DEFAULT_LIMITS);
   const problems = packageProblems(pkg);
-  const office = relationships(pkg, '').find((rel) => rel.type.endsWith('/officeDocument'));
-  const main = office && resolve('', office.target);
+  const office = relationships(pkg, '').find((rel) =>
+    isRelationshipType(rel.type, 'officeDocument'),
+  );
+  const main = office && pkg.nameOf(resolve('', office.target));
   if (main && /^word\/[^/]+\.xml$/.test(main)) return [...problems, ...wordProblems(pkg, main)];
   const workbook = main;
   if (!workbook || !/\/workbook\.xml$|^xl\//.test(workbook)) return problems;

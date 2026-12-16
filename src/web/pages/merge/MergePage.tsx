@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Info } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, History, Info } from 'lucide-react';
 import {
   decisionsToken,
   getChangeRequest,
@@ -61,6 +61,8 @@ import { decideWords } from './typed-value';
 import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
 import { AttemptNotice } from '../../components/AttemptNotice';
 import { KEPT } from '../../kept';
+import { useWarnBeforeLeaving } from '../../components/useWarnBeforeLeaving';
+import { decisionCount, keepDecisions, readKeptDecisions } from './kept-decisions';
 import { takeLostFocus } from '../../components/focus-landing';
 
 const DECISION_PATH = 'resolutions.';
@@ -135,6 +137,13 @@ function movedWords(reason: ConflictReason | null): string {
   return 'meanwhile';
 }
 
+/** What changed so that a conflict went away: "Main changed". */
+function changedWords(reason: ConflictReason | null): string {
+  if (reason === 'head_moved') return 'the draft changed';
+  if (reason === 'main_moved') return `${T.main} changed`;
+  return `${T.main} or the draft changed`;
+}
+
 export function MergePage(): ReactElement {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -143,12 +152,24 @@ export function MergePage(): ReactElement {
   // a merge whose answer was lost keeps its key until the server says what became of it: found
   // done (here, or on coming back after a reload), the request's page shows it merged
   const attempt = useKeyedAttempt(KEPT.keyed('merge', Number(id)), readAbout, () => {
+    keepDecisions(Number(id), NO_DECISIONS);
     toast('ok', `Merged into ${T.main}`);
     navigate(`/cr/${id}`);
   });
   const { data: page, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
-  /** the decisions made on every page, each checked against its conflict as a page showed it */
-  const [held, setHeld] = useState(NO_DECISIONS);
+  /**
+   * the decisions made on every page, each checked against its conflict as a page showed it; kept
+   * past the tab, so closing it and coming back finds them (said once they are back)
+   */
+  const [held, setHeld] = useState(() => readKeptDecisions(Number(id)));
+  const [keptBack] = useState(() => decisionCount(held));
+  const open = page?.cr.status === 'open';
+  useEffect(() => {
+    // a request no longer open has nothing to merge: what was kept for it goes
+    if (page) keepDecisions(Number(id), open ? held : NO_DECISIONS);
+  }, [id, page, open, held]);
+  // closing the tab now loses nothing, but it asks first while decisions wait to be merged
+  useWarnBeforeLeaving(open && decisionCount(held) > 0);
   /** the first conflict of the page asked for */
   const [from, setFrom] = useState(0);
   /** after turning the page, focus lands on its heading once it is in */
@@ -181,7 +202,7 @@ export function MergePage(): ReactElement {
     preview,
     error: previewError,
     askAgain: retry,
-  } = useMergePreview(id, held.resolutions, from);
+  } = useMergePreview(id, held.resolutions, from, held.setAside);
   // each preview as it comes, worked out as it is drawn (not after): the decisions held are checked
   // against its page (kept, set aside or dropped), and a page past the last conflicts (Main moved
   // and took some away) turns back to the last
@@ -264,6 +285,7 @@ export function MergePage(): ReactElement {
   const undecidedHere = conflicts.filter((c) => !isDecided(standing[c.id])).length;
   const turningTo = preview.conflictsFrom === from ? null : from;
   const setAside = Object.keys(decisions.setAside).length;
+  const { lapsed } = decisions;
   // more conflicts than one page shows, or a page past the first
   const paged = total > conflicts.length || preview.conflictsFrom > 0;
   // conflicts are what this page is for; anything else that blocks the merge is shown beside the button
@@ -359,6 +381,8 @@ export function MergePage(): ReactElement {
           timeLimitMs: LONG_TIME_LIMIT_MS,
         });
         attempt.end();
+        keepDecisions(Number(id), NO_DECISIONS);
+        setHeld(NO_DECISIONS);
         toast('ok', `Merged into ${T.main} as version ${version.number}`);
         navigate(`/cr/${id}`);
       },
@@ -450,6 +474,20 @@ export function MergePage(): ReactElement {
   else if (waiting) heldWhy = 'Merge waits while the merged file is checked for these decisions.';
   else if (undecided > 0)
     heldWhy = `Decide ${plural(undecided, 'more conflict')} first${whereWords(undecidedHere, undecided)}.`;
+  // right after a decision the preview shown is the one from before it: Merge waits for the one
+  // worked out for the decisions held now, and for its word that the merge would go through. The
+  // page's status says the same, so nothing reads as mergeable while Merge is held
+  const canMerge =
+    preview.ready &&
+    preview.decisions === token &&
+    allDecided &&
+    blockers.length === 0 &&
+    !previewError &&
+    !refused &&
+    !stale &&
+    !refusedHere.holds &&
+    // a decision refused as it stands would be refused again, until it is changed
+    Object.keys(refusedDecisions).length === 0;
   return (
     <div className="page" style={{ maxWidth: 1100 }} ref={pageRef}>
       <ReloadFailed error={error} onRetry={reload} />
@@ -469,7 +507,7 @@ export function MergePage(): ReactElement {
         <div>
           {T.main} changed after this draft started. Everything that does not clash has been
           combined automatically
-          {combinedText(preview.stats, isDoc)}. {decideWords(conflicts)}
+          {combinedText(preview.stats, isDoc)}.{total > 0 ? ` ${decideWords(conflicts)}` : ''}
         </div>
       </div>
       {preview.impact ? (
@@ -497,8 +535,17 @@ export function MergePage(): ReactElement {
         </div>
       ) : null}
       {total === 0 ? (
-        <div className="banner ok mb">
-          <CheckCircle2 size={16} /> No conflicts: this can be merged directly.
+        <div
+          className={`banner ${canMerge ? 'ok' : waiting ? 'info' : 'warn'} mb`}
+          data-testid="no-conflicts"
+        >
+          {canMerge ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+          <span>
+            {canMerge
+              ? 'No conflicts: this can be merged directly.'
+              : // why is said once, beside Merge (the footer), from the same state as here
+                'No conflicts to decide, but Merge is held: why is beside the Merge button.'}
+          </span>
         </div>
       ) : null}
       {total > 0 ? (
@@ -515,6 +562,26 @@ export function MergePage(): ReactElement {
           onTurn={turnTo}
           place="top"
         />
+      ) : null}
+      {keptBack > 0 && decisionCount(decisions) > 0 ? (
+        <output className="banner info mb" data-testid="decisions-restored">
+          <History size={16} />
+          <span>
+            Your {plural(keptBack, 'decision')} from before {keptBack === 1 ? 'is' : 'are'} back,
+            not merged yet. Each is checked against the conflicts as they stand now.
+          </span>
+        </output>
+      ) : null}
+      {lapsed > 0 ? (
+        <output className="banner info mb" data-testid="decisions-lapsed">
+          <Info size={16} />
+          <span>
+            {plural(lapsed, 'decision')} you made no longer {lapsed === 1 ? 'applies' : 'apply'}{' '}
+            because {changedWords(moved?.reason ?? null)}:{' '}
+            {lapsed === 1 ? 'its conflict is' : 'their conflicts are'} gone, so{' '}
+            {lapsed === 1 ? 'it was' : 'they were'} dropped.
+          </span>
+        </output>
       ) : null}
       {setAside > 0 ? (
         <div className="banner warn mb" data-testid="set-aside">
@@ -622,20 +689,7 @@ export function MergePage(): ReactElement {
         // a preview that failed to update may not reflect the latest decisions
         waiting={waiting}
         heldWhy={heldWhy}
-        canMerge={
-          // right after a decision the preview shown is the one from before it: Merge waits for the
-          // one worked out for the decisions held now, and for its word that the merge would go through
-          preview.ready &&
-          preview.decisions === token &&
-          allDecided &&
-          blockers.length === 0 &&
-          !previewError &&
-          !refused &&
-          !stale &&
-          !refusedHere.holds &&
-          // a decision refused as it stands would be refused again, until it is changed
-          Object.keys(refusedDecisions).length === 0
-        }
+        canMerge={canMerge}
         busy={busy}
         stillWorking={stillWorking}
         onMerge={() => void merge()}

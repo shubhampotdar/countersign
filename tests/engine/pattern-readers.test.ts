@@ -15,6 +15,7 @@ import { attributesOf, setAttribute, unescapeXml } from '../../src/engine/common
 import { PATTERN_READERS, XmlText, type XmlElement } from '../../src/engine/common/xml-edit';
 import { stampPackage, readStamp } from '../../src/engine/stamp';
 import { axisMapFromOrigins, type Origin } from '../../src/engine/xlsx/plan';
+import { PACKAGE_RELATIONSHIPS } from '../../src/engine/common/namespaces';
 import { parseRelationships } from '../../src/engine/xlsx/package';
 import { shiftDrawingAnchors } from '../../src/engine/xlsx/shift-refs';
 import { WorksheetText } from '../../src/engine/xlsx/sheet-xml';
@@ -401,7 +402,8 @@ describe('the readers built on XmlText agree with xmldom', () => {
     );
   });
 
-  it('reads relationships as xmldom does, whatever comments or prefixes are around them', () => {
+  // by namespace, as Office reads them (the server's eleventh look): x: is bound elsewhere, so its entries are not relationships
+  it('reads relationships as xmldom does by namespace, whatever comments or prefixes are around them', () => {
     const relationship = fc
       .tuple(
         fc.constantFrom('Relationship', 'x:Relationship', 'Relationships2'),
@@ -417,14 +419,22 @@ describe('the readers built on XmlText agree with xmldom', () => {
       );
     fc.assert(
       fc.property(
-        documentOf('Relationships', fc.array(fc.oneof(relationship, decoy), { maxLength: 6 })),
+        documentOf('Relationships', fc.array(fc.oneof(relationship, decoy), { maxLength: 6 })).map(
+          ({ xml }) => ({
+            xml: xml.replace('<Relationships ', `<Relationships xmlns="${PACKAGE_RELATIONSHIPS}" `),
+          }),
+        ),
         ({ xml }) => {
-          const expected = childElements(elementsIn(parse(xml))[0], 'Relationship').map((e) => ({
-            id: e.getAttribute('Id') ?? undefined,
-            type: e.getAttribute('Type') ?? undefined,
-            target: e.getAttribute('Target') ?? undefined,
-            mode: e.getAttribute('TargetMode') ?? undefined,
-          }));
+          const expected = elementsIn(elementsIn(parse(xml))[0])
+            .filter(
+              (e) => e.namespaceURI === PACKAGE_RELATIONSHIPS && e.localName === 'Relationship',
+            )
+            .map((e) => ({
+              id: e.getAttribute('Id') ?? undefined,
+              type: e.getAttribute('Type') ?? undefined,
+              target: e.getAttribute('Target') ?? undefined,
+              mode: e.getAttribute('TargetMode') ?? undefined,
+            }));
           expect(parseRelationships(xml)).toEqual(expected);
         },
       ),

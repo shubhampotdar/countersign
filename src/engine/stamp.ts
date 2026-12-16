@@ -15,6 +15,13 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type JSZip from 'jszip';
 import { readPackage, type Package, type ScanProfile } from './common/archive';
+import {
+  CUSTOM_PROPERTIES,
+  formOfPackage,
+  PROPERTY_TYPES,
+  relationshipType,
+  type Form,
+} from './common/namespaces';
 import { canonicalJson } from './common/canonical-json';
 import { InvalidFileError } from './common/errors';
 import { limitsOf, type Limits, type ReadOptions } from './common/limits';
@@ -52,8 +59,6 @@ export interface StampReading {
   verified: boolean;
 }
 
-const PROPERTIES_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties';
-const VTYPES_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes';
 /** The format id every user-defined custom property carries (fixed by the OOXML standard). */
 const USER_DEFINED_FMTID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
 /** Our properties are named CountersignVersionId, CountersignFile..., so we can find and replace them. */
@@ -67,8 +72,9 @@ const PACKAGE_RELS_PART = '_rels/.rels';
 
 const customOverride = (name: string): string =>
   `<Override PartName="/${escapeXml(name)}" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>`;
-const customRelationship = (name: string): string =>
-  `<Relationship Id="rIdCountersignStamp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="${escapeXml(name)}"/>`;
+/** The relationship to the custom properties, in the package's own form (the fifteenth review, must 2). */
+const customRelationship = (name: string, form: Form): string =>
+  `<Relationship Id="rIdCountersignStamp" Type="${relationshipType(form, 'custom-properties')}" Target="${escapeXml(name)}"/>`;
 
 /**
  * Whether a part name or relationship target names the custom properties
@@ -85,7 +91,8 @@ const STAMP_READS: ScanProfile = {
   reads: (name) => isCustomPart(name) || name === CONTENT_TYPES_PART || name === PACKAGE_RELS_PART,
 };
 
-const EMPTY_PROPERTIES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="${PROPERTIES_NS}" xmlns:vt="${VTYPES_NS}"></Properties>`;
+const emptyProperties = (form: Form): string =>
+  `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="${CUSTOM_PROPERTIES[form]}" xmlns:vt="${PROPERTY_TYPES[form]}"></Properties>`;
 
 /** The property holding the HMAC of the others. */
 const SIGNATURE_PROPERTY = 'Signature';
@@ -194,7 +201,12 @@ function rootOf(part: XmlText, name: string, unreadable: () => Error): XmlElemen
 }
 
 /** The custom properties with any earlier Countersign stamp replaced by this one. */
-function stampedProperties(xml: string, properties: Map<string, string>, limits: Limits): string {
+function stampedProperties(
+  xml: string,
+  properties: Map<string, string>,
+  limits: Limits,
+  form: Form,
+): string {
   const part = new XmlText(xml, ['Properties', 'property'], limits.depth);
   const root = rootOf(part, 'Properties', unreadableProperties);
   const splices: Splice[] = [];
@@ -213,7 +225,11 @@ function stampedProperties(xml: string, properties: Map<string, string>, limits:
     })
     .join('');
   if (part.attribute(root, 'xmlns:vt') === undefined)
-    splices.push({ from: root.nameEnd, to: root.nameEnd, text: ` xmlns:vt="${VTYPES_NS}"` });
+    splices.push({
+      from: root.nameEnd,
+      to: root.nameEnd,
+      text: ` xmlns:vt="${PROPERTY_TYPES[form]}"`,
+    });
   splices.push(part.appendTo(root, written));
   return part.spliced(splices);
 }
@@ -253,14 +269,15 @@ export async function stampPackage(
   return oneAtATime(async () => {
     const limits = limitsOf(options);
     const pkg = readPackage(buf, limits, STAMP_READS);
-    const existing = readCustomPart(pkg, limits)?.xml ?? EMPTY_PROPERTIES;
+    const form = formOfPackage(pkg);
+    const existing = readCustomPart(pkg, limits)?.xml ?? emptyProperties(form);
     const zip = pkg.jszip();
     const properties = stampProperties(stamp);
     if (options.secret !== undefined)
       properties.set(SIGNATURE_PROPERTY, stampMac(properties, options.secret));
     // stamped under its own name: a second part differing only in case is a duplicate
     const partName = customPartName(pkg);
-    zip.file(partName, stampedProperties(existing, properties, limits));
+    zip.file(partName, stampedProperties(existing, properties, limits, form));
     const contentTypes = await requiredPart(zip, CONTENT_TYPES_PART);
     zip.file(
       CONTENT_TYPES_PART,
@@ -281,7 +298,7 @@ export async function stampPackage(
         'Relationships',
         'Relationship',
         (relationship) => isCustomPart(relationship.Target),
-        customRelationship(partName),
+        customRelationship(partName, form),
         limits,
       ),
     );

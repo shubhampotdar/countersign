@@ -7,17 +7,9 @@
 import type { ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import type { MergeConflict } from '../../../engine/browser';
+import { firstRowOf, linesOf, RowLines, writtenAt } from './RowLines';
 
 type Option = MergeConflict['options'][number];
-
-function linesOf(text: string | undefined): string[] {
-  return text ? text.split('\n') : [];
-}
-
-/** Lines with a key each: the same line may appear twice, and lines never reorder, so its place is its identity. */
-function keyed(lines: readonly string[]): { line: string; key: string }[] {
-  return lines.map((line, place) => ({ line, key: `${place}:${line}` }));
-}
 
 function hasLines(option: Option): option is Option & { lines: string[] } {
   return option.lines !== undefined;
@@ -49,11 +41,16 @@ export function ReplaceSides({
   const replaced = linesOf(conflict.base?.text);
   const shown = conflict.options.filter(hasLines);
   const unshown = conflict.options.filter((option) => !hasLines(option));
+  const firstRow = firstRowOf(conflict);
+  // only rows that read two ways move an edit: there, the row each choice writes it to is marked
+  const moves = conflict.kind === 'row-reading';
+  const sides = [linesOf(conflict.main?.text), linesOf(conflict.branch?.text)];
   return (
     <div className="col replace">
       {replaced.length ? (
         <div className="small muted">
-          In place of: <span className="mono">{replaced.join(' · ')}</span>
+          In place of:
+          <RowLines lines={replaced} firstRow={firstRow} testId="replaced-rows" />
         </div>
       ) : null}
       <div className="replace-sides">
@@ -75,11 +72,11 @@ export function ReplaceSides({
                 {option.label}
               </span>
               {option.lines.length ? (
-                <ul className="replace-lines mono small">
-                  {keyed(option.lines).map(({ line, key }) => (
-                    <li key={key}>{line}</li>
-                  ))}
-                </ul>
+                <RowLines
+                  lines={option.lines}
+                  firstRow={firstRow}
+                  written={moves ? writtenAt(option.lines, sides) : undefined}
+                />
               ) : (
                 <span className="small muted">Nothing: this side only deleted them.</span>
               )}

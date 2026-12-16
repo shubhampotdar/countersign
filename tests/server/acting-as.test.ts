@@ -349,6 +349,8 @@ const NAMES_THEM_AS_SUCH: Record<string, string> = {
 const NOT_ANSWERED_HERE: Record<string, string> = {
   // the request here has no conflicts; one conflict whole names no one (answer-bounds.test.ts)
   'GET /change-requests/:id/conflicts/:conflictId': 'a conflict, of a request that has none here',
+  // asked by a list's name; its entries are the pack's own lists, without `generatedBy`
+  'GET /change-requests/:id/evidence/list': 'a list of the evidence pack, asked for by name',
 };
 
 interface Asker {

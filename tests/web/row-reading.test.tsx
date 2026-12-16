@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * One side's rows read two ways about equally (inputs pasted a row up, or a row deleted and one
- * added) and the other side edited one of them ('row-reading'). It is decided by choosing where the
+ * added) and the other side changed one of them ('row-reading'). It is decided by choosing where the
  * edit lands, never by typing: each option says where, and lists the side's rows it lands among.
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
@@ -11,7 +11,11 @@ import { ConflictCard } from '../../src/web/pages/merge/ConflictCard';
 import { choicesText, resolutionText } from '../../src/web/components/timeline/resolutions';
 import { conflictTitle } from '../../src/web/pages/merge/conflict-kinds';
 import { decideWords, takesTypedValue } from '../../src/web/pages/merge/typed-value';
+import type { EvidenceConflict } from '../../src/shared/api/evidence';
+import { Conflicts } from '../../src/web/pages/evidence/Conflicts';
 
+const BASE_ROWS = ['4 · 8', '7 · 14', '2 · 4', '9 · 18', '5 · 10'];
+const DRAFT_ROWS = ['4 · 8', '7 · 14', '2 · =A4*3', '9 · 18', '5 · 10'];
 const MAIN_ROWS = ['7 · 14', '2 · 4', '9 · 18', '5 · 10', '1 · 2'];
 // each option lists the rows as it writes them, the draft's formula on the row it lands on
 const FOLLOW_ROWS = ['7 · 14', '2 · =A3*3', '9 · 18', '5 · 10', '1 · 2'];
@@ -24,9 +28,9 @@ const READING: MergeConflict = {
   location: 'Rows 2–6 (at the starting point)',
   description:
     'Main either typed new values into rows 2–6 or deleted row 2 and added row 6; this draft edited row 4.',
-  base: { exists: true, text: 'Item · Qty\n1 · 2\n2 · 4\n3 · 6' },
+  base: { exists: true, text: BASE_ROWS.join('\n') },
   main: { exists: true, text: MAIN_ROWS.join('\n') },
-  branch: { exists: true, text: 'Item · Qty\n1 · 2\n2 · 4\n3 · 7' },
+  branch: { exists: true, text: DRAFT_ROWS.join('\n') },
   options: [
     {
       key: 'follow',
@@ -62,7 +66,7 @@ function card(choice?: string): string[] {
 describe('rows that read two ways, one of them edited on the other side', () => {
   it('has a heading of its own', () => {
     expect(conflictTitle({ kind: 'row-reading' })).toBe(
-      'One side’s rows read two ways; the other side edited one of them',
+      'One side’s rows read two ways; the other side changed one of them',
     );
   });
 
@@ -80,11 +84,31 @@ describe('rows that read two ways, one of them edited on the other side', () => 
         within(button)
           .getAllByRole('listitem')
           .map((li) => li.textContent),
-      ).toEqual(option.lines);
+      ).toEqual(
+        (option.lines ?? []).map((line, i) => expect.stringContaining(`Row ${i + 2}: ${line}`)),
+      );
     }
     expect(screen.queryByTestId('custom-input')).toBeNull();
     fireEvent.click(screen.getByTestId('option-stay'));
     expect(chosen).toEqual(['stay']);
+  });
+
+  it('shows rows as rows: one a line, each with its row number, the ones replaced too', () => {
+    card();
+    expect(rowsOf(screen.getByTestId('replaced-rows'))).toEqual([
+      'Row 2: 4 · 8',
+      'Row 3: 7 · 14',
+      'Row 4: 2 · 4',
+      'Row 5: 9 · 18',
+      'Row 6: 5 · 10',
+    ]);
+    expect(rowsOf(screen.getByTestId('option-follow'))[0]).toBe('Row 2: 7 · 14');
+  });
+
+  it('marks the row each choice writes the edit to', () => {
+    card();
+    expect(written('follow')).toEqual(['Row 3: 2 · =A3*3 (the edit goes here)']);
+    expect(written('stay')).toEqual(['Row 4: 9 · =A4*3 (the edit goes here)']);
   });
 
   it('its decision reads in words in the activity and the evidence, never as its key', () => {
@@ -93,5 +117,81 @@ describe('rows that read two ways, one of them edited on the other side', () => 
     expect(choicesText({ follow: 2, stay: 1 })).toBe(
       '2 moved the edit with its record, 1 kept the edit on its row',
     );
+  });
+});
+
+/** The lines an element shows, one a list item. */
+function rowsOf(element: HTMLElement): (string | null)[] {
+  return within(element)
+    .getAllByRole('listitem')
+    .map((li) => li.textContent);
+}
+
+/** The lines an option marks as where it writes the edit. */
+function written(key: string): (string | null)[] {
+  return [...screen.getByTestId(`option-${key}`).querySelectorAll('[data-written]')].map(
+    (li) => li.textContent,
+  );
+}
+
+/** The lines a table cell shows. */
+function lines(cell: Element): (string | null)[] {
+  return [...cell.querySelectorAll('li')].map((li) => li.textContent);
+}
+
+describe('in the evidence record', () => {
+  it('each side’s rows are rows, numbered, never run together', () => {
+    const decided: EvidenceConflict = {
+      id: READING.id,
+      kind: 'row-reading',
+      location: READING.location,
+      label: null,
+      problem: READING.description,
+      startingPoint: BASE_ROWS.join('\n'),
+      main: MAIN_ROWS.join('\n'),
+      draft: DRAFT_ROWS.join('\n'),
+      decision: 'follow',
+      decidedBy: { id: 'priya', name: 'Priya', title: 'Analyst' },
+      decidedAt: '2026-12-16T10:00:00.000Z',
+    };
+    render(<Conflicts conflicts={[decided]} status="merged" cut={undefined} requestId="5" />);
+    const row = screen.getByTestId('evidence-conflicts').querySelector('tbody tr');
+    if (!row) throw new Error('no row');
+    const cells = row.querySelectorAll('td');
+    expect(lines(cells[3])).toEqual(MAIN_ROWS.map((line, i) => `Row ${i + 2}: ${line}`));
+    expect(lines(cells[2])[0]).toBe('Row 2: 4 · 8');
+    expect(cells[5].textContent).toContain('moved the edit with its record');
+  });
+});
+
+/** Rows as the engine numbers them, from `first`. */
+function numbered(rows: readonly string[], first: number): string[] {
+  return rows.map((row, i) => `Row ${first + i}: ${row}`);
+}
+
+describe('when the engine numbers each option’s lines itself (“Row N: ”, the side’s own rows)', () => {
+  const NUMBERED: MergeConflict = {
+    ...READING,
+    options: READING.options?.map((option) => ({
+      ...option,
+      lines: numbered(option.lines ?? [], option.key === 'follow' ? 2 : 3),
+    })),
+  };
+
+  it('shows its numbers once, as it gives them, and still marks the row the edit goes to', () => {
+    render(
+      <ConflictCard
+        conflict={NUMBERED}
+        number={1}
+        choice={undefined}
+        customText=""
+        onChoose={() => undefined}
+        onCustom={() => undefined}
+      />,
+    );
+    expect(rowsOf(screen.getByTestId('option-follow'))[0]).toBe('Row 2: 7 · 14');
+    expect(rowsOf(screen.getByTestId('option-stay'))[0]).toBe('Row 3: 7 · 14');
+    expect(written('follow')).toEqual(['Row 3: 2 · =A3*3 (the edit goes here)']);
+    expect(written('stay')).toEqual(['Row 5: 9 · =A4*3 (the edit goes here)']);
   });
 });

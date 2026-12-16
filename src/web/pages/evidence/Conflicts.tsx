@@ -2,7 +2,7 @@
  * Each conflict the merge decided, with its decision. A conflict whose values were cut short says
  * so, and is fetched whole on asking (`GET /change-requests/:id/conflicts/:conflictId`).
  */
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { getConflict } from '../../../shared/api/change-requests';
 import type { EvidenceConflict, EvidencePack } from '../../../shared/api/evidence';
 import { call } from '../../api/call';
@@ -12,6 +12,20 @@ import { TableScroll } from '../../components/TableScroll';
 import { resolutionText } from '../../components/timeline/resolutions';
 import { evidenceConflictTitle } from '../merge/conflict-kinds';
 import { CutMark, CutNote } from './cut';
+import { firstRowOf, linesOf, RowLines } from '../merge/RowLines';
+
+/** One side's value: rows (or paragraphs) as lines, numbered where the conflict says where. */
+function Side({
+  value,
+  conflict,
+}: {
+  value: string | null;
+  conflict: EvidenceConflict;
+}): ReactElement | null {
+  if (value === null) return null;
+  if (!value.includes('\n')) return <>{value}</>;
+  return <RowLines lines={linesOf(value)} firstRow={firstRowOf(conflict)} />;
+}
 import type { ChangeRequestFacts } from './parts';
 
 /** One decided conflict as a row; cut short, with the way to see it whole. */
@@ -27,6 +41,11 @@ function ConflictRow({
   const [failed, setFailed] = useState<string | null>(null);
   const conflict = whole ?? shown;
   const { id } = shown;
+  // shown whole: the button pressed is gone, so the focus goes to the place shown whole
+  const place = useRef<HTMLTableCellElement>(null);
+  useEffect(() => {
+    if (whole) place.current?.focus();
+  }, [whole]);
   const showWhole = (conflictId: string): void => {
     setAsking(true);
     setFailed(null);
@@ -40,7 +59,7 @@ function ConflictRow({
   };
   return (
     <tr>
-      <td>
+      <td ref={place} tabIndex={whole ? -1 : undefined}>
         {/* an item's location is its key, which is for the engine; its label names it */}
         {conflict.kind === 'item' ? (conflict.label ?? '') : conflict.location}
         {conflict.label && conflict.kind !== 'item' ? (
@@ -69,9 +88,15 @@ function ConflictRow({
         <b>{evidenceConflictTitle(conflict)}</b>
         <div>{conflict.problem}</div>
       </td>
-      <td>{conflict.startingPoint}</td>
-      <td>{conflict.main}</td>
-      <td>{conflict.draft}</td>
+      <td>
+        <Side value={conflict.startingPoint} conflict={conflict} />
+      </td>
+      <td>
+        <Side value={conflict.main} conflict={conflict} />
+      </td>
+      <td>
+        <Side value={conflict.draft} conflict={conflict} />
+      </td>
       <td>
         <b>{resolutionText(conflict.decision)}</b>
         <div className="tiny muted">by {conflict.decidedBy?.name}</div>

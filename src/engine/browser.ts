@@ -31,6 +31,8 @@ export type { CellModel, CellValue, Pos, SheetModel, WorkbookModel } from './xls
 export type { CellEdit } from './xlsx/write';
 export type { Interaction } from './xlsx/deps';
 export type { OutputImpact, OutputReading } from './xlsx/outputs';
+// RFC 8785 JSON, for the evidence digests the web checks (it imports nothing)
+export { canonicalJson } from './common/canonical-json';
 export { TRACE_SKIPPED, traceNotice } from './xlsx/formula';
 export {
   driversOf,

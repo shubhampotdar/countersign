@@ -50,12 +50,21 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
             : written;
         }),
       selfCheck: (written) =>
-        selfCheckXlsx(base, main, branch, written, result.conflicts, {
-          baseToMain: result.diffMain,
-          baseToDraft: result.diffBranch,
-          contexts: result.contexts,
-          plan: result.plan,
-        }),
+        // where a decided reading of rows rewrote the versions, they are what the merge read
+        selfCheckXlsx(
+          base,
+          result.inputs?.main ?? main,
+          result.inputs?.branch ?? branch,
+          written,
+          result.conflicts,
+          {
+            baseToMain: result.diffMain,
+            baseToDraft: result.diffBranch,
+            contexts: result.contexts,
+            plan: result.plan,
+            rowsDeleted: result.rowsDeleted,
+          },
+        ),
       interactions: () => findInteractions(result.model, result.changedBy),
       // the interactions are found from the areas formulas read, which no budget stops
       interactionsSkipped: undefined,

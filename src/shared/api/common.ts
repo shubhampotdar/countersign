@@ -223,8 +223,13 @@ export const ErrorBody = z.object({
   reason: ConflictReason.optional(),
   /** also in the X-Request-Id header and the server log */
   requestId: z.string(),
-  /** a request that did not match its schema: what was wrong with each field */
+  /**
+   * a request that did not match its schema: what was wrong with each field. Decisions a merge
+   * preview or merge does not offer name the first CONFLICTS_PAGE of them, and `fieldCount` says how
+   * many were wrong in all
+   */
   fields: z.array(FieldIssue).optional(),
+  fieldCount: z.number().int().min(0).optional(),
   /** a refused merge: the rules not yet met */
   blockers: z.array(z.string()).optional(),
   /**

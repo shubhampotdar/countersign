@@ -105,6 +105,9 @@ function shell(element: ReactElement, at = '/'): ReactElement {
 }
 
 /** An editor's save, as the editors make it, with their save button's rule. */
+/** A newer version that changed nothing the edits touch: they go on it at once. */
+const NOTHING_BOTH_CHANGED = { compare: async () => [], takeTheirs: () => undefined };
+
 function Editing(): ReactElement {
   const head = useDraftHead(DRAFT_PAGE, DRAFT_PAGE.head.id);
   const { run } = useAction();
@@ -126,6 +129,7 @@ function Editing(): ReactElement {
         me="priya"
         outcome={{ state: 'none' }}
         onCheckAgain={() => undefined}
+        putOn={NOTHING_BOTH_CHANGED}
       />
     </>
   );

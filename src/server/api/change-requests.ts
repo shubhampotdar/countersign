@@ -8,7 +8,7 @@ import * as api from '../../shared/api/change-requests';
 import { modelRef } from '../work/model-ref';
 import * as evidenceApi from '../../shared/api/evidence';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
-import { buildEvidence } from '../evidence';
+import { buildEvidence, evidenceList } from '../evidence';
 import { RateLimit } from '../auth/rate-limit';
 import type { AuditEntry } from '../auth/audit';
 import { HttpError } from '../errors';
@@ -27,7 +27,7 @@ import { FileReply, OK, RawJson, type Route, route } from './route';
 import { selfCheckOf, storedNotCarried } from '../not-carried';
 import { CONFLICTS_PAGE } from '../../shared/api/bounds';
 import { clipDeep, clipText, shownConflict, unmarked } from '../bounds';
-import { decidedConflicts } from '../evidence';
+import { decidedConflictOf } from '../evidence';
 import {
   commentView,
   draftVersionsOf,
@@ -119,6 +119,11 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     api.REVIEWS_PER_PERSON.minutes * 60_000,
     'Too many reviews',
   );
+  const conflictReads = new RateLimit(
+    api.CONFLICT_READS_PER_PERSON.max,
+    api.CONFLICT_READS_PER_PERSON.minutes * 60_000,
+    'Too many conflicts asked for',
+  );
   const { db } = wf;
   /** the merged file's work, if it is in by the page's deadline; null while it is still running */
   const inTime = async <T>(work: Promise<T>, until: number): Promise<T | null> => {
@@ -196,10 +201,13 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
               );
         const plan = planned?.ok ? planned.value : null;
         const refused = planned && !planned.ok ? planned.refusal : undefined;
+        // everything below that needs the merge has this one: never a merge of its own, onto a
+        // Main that may have moved since
+        const onPlan = plan ?? undefined;
         const ruleNow = isOpen
           ? valueOr(
               await attempt(log, 'Judging the impact rule', MERGE_NOT_CHECKED, () =>
-                wf.impactRule(cr.id, {}, refused),
+                wf.impactRule(cr.id, {}, refused, onPlan),
               ),
               null,
             )
@@ -207,7 +215,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const reviewers = reviewerRows(wf, cr, ruleNow);
         const impact = valueOr(
           await attempt(log, 'Working out the impact', MERGE_NOT_CHECKED, () =>
-            wf.crImpact(cr.id, {}, refused),
+            wf.crImpact(cr.id, {}, refused, onPlan),
           ),
           null,
         );
@@ -237,7 +245,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           log,
           'Finding what blocks the merge',
           MERGE_NOT_CHECKED,
-          () => wf.allBlockers(cr.id, {}, until, refused),
+          () => wf.allBlockers(cr.id, {}, until, refused, onPlan),
         );
         // the merge cannot be offered: said first among what blocks it, and beside the action
         const mergeRefusal = isOpen ? (refused ?? (blocking.ok ? null : blocking.refusal)) : null;
@@ -427,6 +435,14 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     ),
 
     route(
+      evidenceApi.getEvidenceList,
+      inWorkspace('read', changeRequestAt()),
+      // the rest of a list the pack cut: worked out as the pack is, a page at a time
+      async ({ params, query, actor }) =>
+        evidenceList(wf, params.id, actor(), query.section, query.from),
+    ),
+
+    route(
       api.addComment,
       inWorkspace('comment', changeRequestAt()),
       async ({ params, body, actor, onCommit, committed }) => {
@@ -496,6 +512,11 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           until,
         );
         const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen), until)) ?? [];
+        // decisions sent or held for a conflict this merge no longer has
+        const present = new Set(plan.conflicts.map((c) => c.id));
+        const gone = [...new Set([...Object.keys(chosen), ...body.held])].filter(
+          (id) => !present.has(id),
+        );
         // from the check the blockers waited for; null when it has not finished (the blockers say why)
         const notCarried = await wf.plannedNotCarried(crId, chosen);
         const carried = notCarried ?? { notCarried: null };
@@ -514,6 +535,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           conflictCount: plan.conflicts.length,
           decided: plan.conflicts.length - plan.unresolved.length,
           unresolved: plan.unresolved.length,
+          gone,
+          goneCount: gone.length,
           stats: plan.stats,
           impact,
           writer:
@@ -539,10 +562,13 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     route(
       api.getConflict,
       inWorkspace('read', changeRequestAt()),
-      async ({ params }) => {
+      async ({ params, actor }) => {
+        // after the access check, so someone who cannot read the request is told only that
+        conflictReads.take(actor());
         const cr = wf.cr(params.id);
         if (cr.status === 'merged') {
-          const decision = decidedConflicts(wf, cr.id).find((d) => d.id === params.conflictId);
+          // the one decision, by its id: never the whole list the merge kept
+          const decision = decidedConflictOf(wf, cr.id, params.conflictId);
           if (!decision) throw noSuchConflict();
           return { state: 'merged' as const, decision };
         }

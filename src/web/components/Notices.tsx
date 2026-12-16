@@ -21,6 +21,8 @@ export function Notices({
     <div
       className={`banner warn ${className}`}
       id={id}
+      // a link elsewhere on the page brings the focus here
+      tabIndex={id ? -1 : undefined}
       role="note"
       aria-label="Read this first"
       data-testid="notices"

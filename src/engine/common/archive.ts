@@ -268,6 +268,21 @@ function dateOf(modified: number): Date {
  */
 export class Package {
   private readonly byName = new Map<string, Part>();
+  /** each part by its lower-cased name: part names compare without case (OPC) */
+  private readonly byLower = new Map<string, Part>();
+
+  /**
+   * The part's name as the package spells it, for a name spelled in any case
+   * (a relationship's target may differ in case from the part: OPC compares
+   * names without case); the name itself when there is no such part.
+   */
+  nameOf(name: string): string {
+    return this.spelled(name);
+  }
+
+  private spelled(name: string): string {
+    return this.byName.has(name) ? name : (this.byLower.get(name.toLowerCase())?.name ?? name);
+  }
 
   constructor(
     private readonly bytes: Buffer,
@@ -280,16 +295,23 @@ export class Package {
     private readonly parserCopies: ReadonlyMap<string, Buffer> = new Map(),
     /** the uploaded archive, whose compressed bytes `entries` point into */
     private readonly uploaded?: Uint8Array,
+    /** the name each part read under the standard spelling has in the upload */
+    private readonly originals: ReadonlyMap<string, string> = new Map(),
   ) {
-    for (const part of parts) this.byName.set(part.name, part);
-    for (const entry of entries) this.uploadedEntries.set(entry.name, entry);
+    for (const part of parts) {
+      this.byName.set(part.name, part);
+      this.byLower.set(part.name.toLowerCase(), part);
+    }
+    const standard = new Map([...originals].map(([name, original]) => [original, name]));
+    for (const entry of entries)
+      this.uploadedEntries.set(standard.get(entry.name) ?? entry.name, entry);
   }
 
   private readonly uploadedEntries = new Map<string, ZipEntry>();
 
   /** Whether a parser may be given the part: it is not XML, or the scan read it. */
   parsable(name: string): boolean {
-    return !XML_PART.test(name) || this.scanned.has(name);
+    return !XML_PART.test(name) || this.scanned.has(this.spelled(name));
   }
 
   get names(): string[] {
@@ -297,12 +319,12 @@ export class Package {
   }
 
   has(name: string): boolean {
-    return this.byName.has(name);
+    return this.byName.has(this.spelled(name));
   }
 
   /** A part's content, or undefined when there is no such part. */
   content(name: string): Buffer | undefined {
-    const part = this.byName.get(name);
+    const part = this.byName.get(this.spelled(name));
     return part && this.bytes.subarray(part.dataAt, part.dataAt + part.size);
   }
 
@@ -315,7 +337,7 @@ export class Package {
       throw new Error(
         `Engine invariant broken: a part the scan did not read was given to a parser`,
       );
-    const content = this.parserCopies.get(name) ?? this.content(name);
+    const content = this.parserCopies.get(this.spelled(name)) ?? this.content(name);
     if (!content) return undefined;
     const bom = content[0] === 0xef && content[1] === 0xbb && content[2] === 0xbf ? 3 : 0;
     return content.toString('utf8', bom);
@@ -380,9 +402,14 @@ export class Package {
       if (file.dir) continue;
       const entry = this.uploadedEntries.get(name);
       const part = this.byName.get(name);
+      // a part read under the standard spelling is written under its own
+      const own = this.originals.get(name);
+      const spelling =
+        own === undefined ? {} : { name: own, encodedName: Buffer.from(own, 'utf8') };
       if (this.uploaded && entry && part && made?.get(name) === file) {
         parts.push({
           ...part,
+          ...spelling,
           method: entry.method,
           compressedSize: entry.dataEnd - entry.dataStart,
         });
@@ -401,6 +428,7 @@ export class Package {
         dataAt: 0,
         method: DEFLATED,
         compressedSize: deflated.length,
+        ...spelling,
       });
       data.push(deflated);
     }
@@ -430,10 +458,22 @@ export function readPackage(bytes: Uint8Array, limits: Limits, profile?: ScanPro
     total += entry.size;
   }
   checkLimit(limits, 'uncompressedBytes', total);
-  for (const entry of entries) profile?.part?.(entry.name, entry.size);
-  const parts: Part[] = entries.map((entry) => ({
-    name: entry.name,
-    encodedName: Buffer.from(entry.name, 'utf8'),
+  // the main part and its relationships spelled in another case are read under the standard
+  // spelling, which every reader (ExcelJS's too) looks for, and written back under their own
+  const originals = new Map<string, string>();
+  const nameOf = (entry: ZipEntry): string => {
+    const standard = STANDARD_SPELLINGS.find(
+      (name) => name === entry.name.toLowerCase() && name !== entry.name,
+    );
+    if (standard === undefined) return entry.name;
+    originals.set(standard, entry.name);
+    return standard;
+  };
+  const names = entries.map(nameOf);
+  entries.forEach((entry, i) => profile?.part?.(names[i], entry.size));
+  const parts: Part[] = entries.map((entry, i) => ({
+    name: names[i],
+    encodedName: Buffer.from(names[i], 'utf8'),
     crc32: entry.crc32,
     size: entry.size,
     modified: entry.modified,
@@ -462,8 +502,21 @@ export function readPackage(bytes: Uint8Array, limits: Limits, profile?: ScanPro
     if (copy) parserCopies.set(part.name, copy);
   });
   writeDirectory(out, parts, directoryAt);
-  return new Package(out, parts, entries, scanned, parserCopies, bytes);
+  return new Package(out, parts, entries, scanned, parserCopies, bytes, originals);
 }
+
+/**
+ * The parts the readers find at a fixed place (the main part, where
+ * main-part.ts accepts it, and its relationships): one spelled in another
+ * case is the same part (OPC) and is read under this spelling (the fifteenth
+ * review, should 5).
+ */
+const STANDARD_SPELLINGS = [
+  'xl/workbook.xml',
+  'xl/_rels/workbook.xml.rels',
+  'word/document.xml',
+  'word/_rels/document.xml.rels',
+];
 
 /** Read an Office file (see `readPackage`) and return its entries. */
 export function checkArchive(bytes: Uint8Array, limits: Limits, profile?: ScanProfile): ZipEntry[] {

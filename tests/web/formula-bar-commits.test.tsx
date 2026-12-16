@@ -187,6 +187,20 @@ describe('the formula bar keeps what was typed when the person moves on', () => 
     expect(kept?.edits.typed.Inputs).toEqual({ '4:2': '2' });
   });
 
+  it('Discard after Insert row: the bar shows the cell as it was, and nothing is left to save', async () => {
+    await openEditor();
+    fireEvent.click(drawnCell(1, 1));
+    fireEvent.click(screen.getByTestId('insert-row'));
+    // the inserted row pushed 1100 down to A2; A2 is selected while that holds
+    fireEvent.click(drawnCell(2, 1));
+    expect(bar().value).toBe('1100');
+    fireEvent.click(screen.getByRole('button', { name: /Discard/ }));
+    // with the row taken back, A2 is empty again: the bar must not keep what the shift put there
+    expect(bar().value).toBe('');
+    expect(saveButton().textContent).not.toMatch(/\d+ change/);
+    expect(readKeptEdits(DRAFT_ID, 'xlsx')).toBeNull();
+  });
+
   it('Discard takes back what is only in the bar too', async () => {
     await openEditor();
     typeOnly(1, 1, '8888');
@@ -211,5 +225,39 @@ describe('the formula bar keeps what was typed when the person moves on', () => 
     expect(screen.getByTestId('formula-bar-addr').textContent).toBe('B2');
     fireEvent.keyDown(bar(), { key: 'Enter' });
     expect(screen.getByTestId('formula-bar-addr').textContent).toBe('B3');
+  });
+});
+
+/** Pastes text into the bar, as the clipboard gives it. */
+function paste(text: string): void {
+  fireEvent.paste(bar(), { clipboardData: { getData: () => text } });
+}
+
+describe('a block pasted into the bar (copied from a spreadsheet: tabs and lines)', () => {
+  it('is spread across the cells from the selected one, as Excel spreads it, and says so', async () => {
+    const calls = await openEditor();
+    fireEvent.click(drawnCell(2, 2));
+    paste('1\t2\n3\t4\n');
+    expect(bar().value).toBe('1');
+    expect(screen.getByTestId('pasted-block').textContent).toBe('Pasted 4 cells into B2:C3.');
+    fireEvent.click(saveButton());
+    await until(() => sentEdits(calls).length > 0);
+    expect(sentEdits(calls).toSorted()).toEqual([
+      ['B2', '1'],
+      ['B3', '3'],
+      ['C2', '2'],
+      ['C3', '4'],
+    ]);
+  });
+
+  it('past the sheet’s edge is refused, with why, and nothing is typed', async () => {
+    await openEditor();
+    fireEvent.click(drawnCell(2, 4));
+    paste('1\t2');
+    expect(bar().value).toBe('');
+    expect(screen.getByTestId('pasted-block').textContent).toBe(
+      'Not pasted: 2 columns from D2 go past the sheet’s last column, D. Pick a cell further left.',
+    );
+    expect(saveButton().disabled).toBe(true);
   });
 });

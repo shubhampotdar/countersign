@@ -82,6 +82,9 @@ describe('acting on the version shown', () => {
 });
 
 /** An editor's save, reduced to what a refused save needs. */
+/** A newer version that changed nothing the edits touch: they go on it at once. */
+const NOTHING_BOTH_CHANGED = { compare: async () => [], takeTheirs: () => undefined };
+
 function Editing(): React.ReactElement {
   const head = useDraftHead(DRAFT_PAGE, DRAFT_PAGE.head.id);
   const { run } = useAction();
@@ -107,6 +110,7 @@ function Editing(): React.ReactElement {
         me="priya"
         outcome={{ state: 'none' }}
         onCheckAgain={() => undefined}
+        putOn={NOTHING_BOTH_CHANGED}
       />
     </>
   );
@@ -215,6 +219,8 @@ describe('refused as out of date (409)', () => {
         name: `Put my edits on version ${newer.number}`,
       }),
     );
+    // compared first: with nothing both changed, the edits go on it and the notice goes
+    await waitFor(() => expect(screen.queryByTestId('draft-moved')).toBeNull());
     fireEvent.click(screen.getByText('Save'));
     await waitFor(() => expect(saves).toBe(3));
     const sentHeads = api.calls

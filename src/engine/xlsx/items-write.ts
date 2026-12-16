@@ -13,6 +13,15 @@
  */
 import type JSZip from 'jszip';
 import type { Limits } from '../common/limits';
+import {
+  formOfRelationships,
+  isRelationshipType,
+  PACKAGE_RELATIONSHIPS,
+  relationshipType,
+  RELATIONSHIPS,
+  SHEET_MAIN,
+  type Form,
+} from '../common/namespaces';
 import { TextCount } from '../common/text-count';
 import { escapeXml } from '../common/xml';
 import { XmlText, type Splice } from '../common/xml-edit';
@@ -30,9 +39,6 @@ import {
   type WorkbookModel,
 } from './types';
 
-const RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const COMMENTS_TYPE = `${RELATIONSHIPS}/comments`;
-const VML_TYPE = `${RELATIONSHIPS}/vmlDrawing`;
 const COMMENTS_CONTENT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 const VML_CONTENT = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
 
@@ -466,7 +472,7 @@ class Rels {
     const xml =
       this.xml && this.xml.includes('</Relationships>')
         ? this.xml.replace(/<\/Relationships>\s*$/, `${rel}</Relationships>`)
-        : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rel}</Relationships>`;
+        : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="${PACKAGE_RELATIONSHIPS}">${rel}</Relationships>`;
     this.zip.file(relsPathFor(this.part), xml);
     this.xml = xml;
     return id;
@@ -531,8 +537,10 @@ class Notes {
   async write(notes: Record<string, string>, authors: Record<string, string> = {}): Promise<void> {
     const rels = new Rels(this.zip, this.sheetPath, this.limits);
     const existing = await rels.load();
-    let commentsPath = existing.find((rel) => rel.type === COMMENTS_TYPE)?.path;
-    let vmlPath = existing.find((rel) => rel.type === VML_TYPE)?.path;
+    // a Strict workbook's parts are written in its own form (the fifteenth review, must 2)
+    const form = formOfRelationships(await partText(this.zip, '_rels/.rels'));
+    let commentsPath = existing.find((rel) => isRelationshipType(rel.type, 'comments'))?.path;
+    let vmlPath = existing.find((rel) => isRelationshipType(rel.type, 'vmlDrawing'))?.path;
     const keys = Object.keys(notes).toSorted((a, b) => {
       const x = splitCellKey(a);
       const y = splitCellKey(b);
@@ -541,16 +549,16 @@ class Notes {
     if (!commentsPath) {
       if (!keys.length) return;
       commentsPath = freeName(this.zip, 'xl/comments', '.xml');
-      await rels.add(COMMENTS_TYPE, commentsPath);
+      await rels.add(relationshipType(form, 'comments'), commentsPath);
       await addContentType(this.zip, commentsPath, COMMENTS_CONTENT);
     }
     if (!vmlPath) {
       vmlPath = freeName(this.zip, 'xl/drawings/vmlDrawing', '.vml');
-      const id = await rels.add(VML_TYPE, vmlPath);
+      const id = await rels.add(relationshipType(form, 'vmlDrawing'), vmlPath);
       await addContentType(this.zip, vmlPath, VML_CONTENT, 'vml');
-      await this.addLegacyDrawing(id);
+      await this.addLegacyDrawing(id, form);
     }
-    await this.writeComments(commentsPath, notes, keys, authors);
+    await this.writeComments(commentsPath, notes, keys, authors, form);
     await this.writeShapes(vmlPath, keys);
   }
 
@@ -559,10 +567,11 @@ class Notes {
     notes: Record<string, string>,
     keys: string[],
     authors: Record<string, string>,
+    form: Form,
   ) {
     const xml =
       (await partText(this.zip, path)) ??
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author></author></authors><commentList></commentList></comments>';
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<comments xmlns="${SHEET_MAIN[form]}"><authors><author></author></authors><commentList></commentList></comments>`;
     const part = new XmlText(
       xml,
       ['*:comments', '*:authors', '*:author', '*:commentList', '*:comment', '*:t'],
@@ -655,13 +664,13 @@ class Notes {
     this.zip.file(path, vml);
   }
 
-  private async addLegacyDrawing(id: string): Promise<void> {
+  private async addLegacyDrawing(id: string, form: Form): Promise<void> {
     const xml = (await partText(this.zip, this.sheetPath)) ?? '';
     const tail = sheetTail(xml, this.limits);
     if (!tail) return;
     const prefix = prefixOf(xml, 'worksheet');
     const at = tail.before(AFTER_LEGACY_DRAWING);
-    const element = `<${prefix}legacyDrawing xmlns:r="${RELATIONSHIPS}" r:id="${id}"/>`;
+    const element = `<${prefix}legacyDrawing xmlns:r="${RELATIONSHIPS[form]}" r:id="${id}"/>`;
     this.zip.file(this.sheetPath, tail.write([{ from: at, to: at, text: element }]));
   }
 }

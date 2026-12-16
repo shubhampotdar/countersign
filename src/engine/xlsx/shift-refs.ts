@@ -268,7 +268,11 @@ export function sheetRangeSplices(
   for (const source of part.named('dataRef')) {
     const on = part.attribute(source, 'sheet');
     const range = part.attribute(source, 'ref');
-    if (on === undefined || range === undefined || part.attribute(source, 'r:id') !== undefined)
+    if (
+      on === undefined ||
+      range === undefined ||
+      Object.keys(part.attributes(source)).some((attribute) => attribute.endsWith(':id'))
+    )
       continue;
     const shifted = shiftRangeList(range, on, shift);
     if (shifted && shifted !== range) splices.push(part.setAttribute(source, 'ref', shifted));

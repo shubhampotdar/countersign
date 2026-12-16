@@ -56,7 +56,7 @@ const CELL: MergeConflict = {
   allowCustom: true,
 };
 
-function previewOf(conflicts: MergeConflict[]): MergePreview {
+function previewOf(conflicts: MergeConflict[], blockers: string[] = []): MergePreview {
   return forDecisions(
     {
       mainVersionId: 50,
@@ -70,7 +70,7 @@ function previewOf(conflicts: MergeConflict[]): MergePreview {
       impact: null,
       writer: null,
       interactions: null,
-      blockers: [],
+      blockers,
       approvals: 1,
       required: 1,
       rule: null,
@@ -80,13 +80,13 @@ function previewOf(conflicts: MergeConflict[]): MergePreview {
   );
 }
 
-async function openingWords(conflicts: MergeConflict[]): Promise<string> {
+async function openingWords(conflicts: MergeConflict[], blockers: string[] = []): Promise<string> {
   fakeApi({
     '/instance': INSTANCE,
     '/me': PRIYA,
     '/bootstrap': bootstrap,
     '/change-requests/5': { ...crFixture, access: OWNER },
-    '/change-requests/5/merge-preview': previewOf(conflicts),
+    '/change-requests/5/merge-preview': previewOf(conflicts, blockers),
   });
   render(
     <MemoryRouter initialEntries={['/cr/5/merge']}>
@@ -116,5 +116,31 @@ describe('the merge page’s opening words', () => {
     expect(words).toContain(
       'choose which version to keep; where a box is shown, you can type the final value instead.',
     );
+  });
+});
+
+const SELF_CHECK =
+  'The merged file failed its self-check: 2 problems. Merge is not possible as things stand.';
+
+describe('with no conflicts', () => {
+  it('ask nobody to choose, and say it can be merged directly only when it can', async () => {
+    const words = await openingWords([]);
+    expect(words).not.toContain('For each item below');
+    const status = screen.getByTestId('no-conflicts');
+    expect(status.textContent).toContain('No conflicts: this can be merged directly.');
+    expect(status.className).toContain('ok');
+  });
+
+  it('while something holds Merge, say no conflicts and that it is held, never "merged directly"', async () => {
+    const words = await openingWords([], [SELF_CHECK]);
+    expect(words).not.toContain('For each item below');
+    const status = screen.getByTestId('no-conflicts');
+    expect(status.textContent).not.toContain('merged directly');
+    expect(status.textContent).toContain('No conflicts to decide');
+    // why it is held is said once, beside Merge: the banner points there rather than say it twice
+    expect(status.textContent).toContain('Merge is held: why is beside the Merge button.');
+    expect(status.textContent).not.toContain(SELF_CHECK);
+    expect(screen.getAllByText(SELF_CHECK, { exact: false })).toHaveLength(1);
+    expect(status.className).not.toContain('ok');
   });
 });

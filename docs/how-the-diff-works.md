@@ -301,12 +301,20 @@ values typed down one column, or the top row deleted and one added at the end; t
 names corrected in place, or the two records moved past each other. Where the other reading takes
 about as few edits as the one chosen (at most 1.25 times as many, plus one: a row deleted or added is
 one edit, and so is each run of cells changed down one column, so a pasted block is one) and the
-other side edited a row whose record differs between them, the merge does not choose: the conflict
-names both readings (_the draft either typed new values into rows 2–6 or deleted row 2 and added row
-6; Main edited row 4_) and offers each: _follow_ (the edit goes with its record) or _stay_ (it stays on its row), each saying where the edit lands, in which row, beside what. Where records moved with their names, the one the other side edited keeps its row. A stretch read in place only when one column changes in it
-(where an id and its amount both would, whole records moved), and never where a row would take
-another row's name (a sort). Where the other side edited nothing in the disputed rows, the merge
-chooses as before.
+other side changed a row whose record differs between them (a cell typed, the row deleted, a row
+inserted beside it), the merge does not choose: the conflict names both readings, as a person would
+say them (_Main either dropped the first entry (row 2) and added one at the end (row 7) or moved the
+Amount values up a row; this draft changed row 4_), in each side's own row numbers, and offers each:
+_follow_ (the edit goes with its record) or _stay_ (it stays on its row), each listing the rows it
+writes, which are exactly the rows written. Each disputed block is asked on its own. A stretch starts
+at any row deleted or added, whatever was inserted above it, and is read in place only where each row
+keeps its shape (the same cells filled, the same formulas, only typed values changed: a header is
+never read as retyped into a title), and never where a row would take another row's name. How many
+columns changed does not matter; how close the readings are does. Two columns moved up a row together (an invoice number and its amount) is records moved whole, the other reading needing two pastes that happen to agree, so nothing is asked. Where the two are equally good
+(inputs moved up a row against an entry dropped and one added) the merge asks, even where a person
+would see the answer at a glance. A row a side moved whole (every cell the same as one row it
+deleted, and no other) was moved: the other side's edits of it go with it, and nothing is asked (a
+sort). Where the other side changed nothing in the disputed rows, the merge chooses as before.
 
 **Records added past the end.** The lines both sides add below (or right of) the data form one run:
 Main's first, then the draft's, one line where both wrote the same line alike. A range a side

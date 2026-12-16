@@ -49,6 +49,10 @@ export function shownConflict(conflict: MergeConflict): ShownConflict {
     location: clipDeep(conflict.location, cut),
     description: clipDeep(conflict.description, cut),
     ...(conflict.label === undefined ? {} : { label: clipDeep(conflict.label, cut) }),
+    // a typed decision (`custom:<text>`) is as long as what was typed
+    ...(conflict.resolution === undefined
+      ? {}
+      : { resolution: clipDeep(conflict.resolution, cut) }),
     ...(conflict.base ? { base: side(conflict.base) } : {}),
     ...(conflict.main ? { main: side(conflict.main) } : {}),
     ...(conflict.branch ? { branch: side(conflict.branch) } : {}),

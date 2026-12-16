@@ -46,6 +46,10 @@
   line-height: 1.55;
   margin: 6px 0;
 }
+/* a list's check against the signed record: a line of its own, as a paragraph is */
+.ev-checked {
+  display: block;
+}
 .ev-table {
   width: 100%;
   border-collapse: collapse;

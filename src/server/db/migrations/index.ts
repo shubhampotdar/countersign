@@ -17,6 +17,7 @@ import { answersNameTheirWorkspace } from './014-answers-name-their-workspace';
 import { theLockCountsBeats } from './015-the-lock-counts-beats';
 import { whatAMergeDidNotCarry } from './016-what-a-merge-did-not-carry';
 import { aDarkerTeal } from './017-a-darker-teal';
+import { decisionsByConflict } from './018-decisions-by-conflict';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -36,4 +37,5 @@ export const MIGRATIONS: readonly Migration[] = [
   theLockCountsBeats,
   whatAMergeDidNotCarry,
   aDarkerTeal,
+  decisionsByConflict,
 ];

@@ -7,6 +7,7 @@ import { useState, type ReactElement } from 'react';
 import { AlertTriangle, CheckCircle2, GitMerge } from 'lucide-react';
 import { BusyButton } from '../../components/BusyButton';
 import { plural } from '../../format';
+import { InPageLink } from '../../components/InPageLink';
 
 /** Where the lists the footer points at are on the merge page. */
 export const NOTICES_ID = 'merge-notices';
@@ -55,13 +56,16 @@ export function MergeFooter({
           {noticeCount > 0 ? (
             <div data-testid="footer-notices">
               {plural(noticeCount, 'thing')} to know before merging:{' '}
-              <a href={`#${NOTICES_ID}`}>see {noticeCount === 1 ? 'it' : 'them'} at the top</a>.
+              <InPageLink to={NOTICES_ID}>
+                see {noticeCount === 1 ? 'it' : 'them'} at the top
+              </InPageLink>
+              .
             </div>
           ) : null}
           {notCarriedCount ? (
             <div data-testid="footer-not-carried">
               {plural(notCarriedCount, 'thing')} would not be carried:{' '}
-              <a href={`#${NOT_CARRIED_ID}`}>see the list</a>.
+              <InPageLink to={NOT_CARRIED_ID}>see the list</InPageLink>.
             </div>
           ) : null}
         </div>

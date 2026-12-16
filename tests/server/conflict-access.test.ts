@@ -7,6 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Results } from '../../src/server/workflow/results';
+import { CONFLICT_READS_PER_PERSON } from '../../src/shared/api/change-requests';
 import { makeXlsx } from '../helpers';
 import {
   ApiClient,
@@ -85,7 +86,7 @@ beforeAll(async () => {
   );
   request.merged = toMerge;
   server = await startTestServer(s);
-  for (const id of ['vp', 'bob', 'carl']) {
+  for (const id of ['ana', 'vp', 'bob', 'carl']) {
     people[id] = new ApiClient(server);
     const signedIn = await people[id].call('POST', '/auth/sign-in', {
       json: { email: `${id}@example.com`, password: 'a long password' },
@@ -166,5 +167,64 @@ describe('someone in workspace A', () => {
     } finally {
       run.mockRestore();
     }
+  });
+});
+
+describe('one decided conflict of a merged request', () => {
+  it('is read on its own: the stored list of every decision is not parsed', async () => {
+    const stored = s.db.merges.succeeded(request.merged)?.decisions ?? '';
+    expect(stored.length).toBeGreaterThan(0);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      const reply = await people.vp.call('GET', conflictUrl(request.merged, conflictIds.merged[0]));
+      expect(reply.status).toBe(200);
+      expect(reply.json).toMatchObject({
+        state: 'merged',
+        decision: { id: conflictIds.merged[0] },
+      });
+      expect(parse.mock.calls.filter(([text]) => text === stored)).toEqual([]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('is asked for at most so often by one person, then refused with when to try again', async () => {
+    const url = conflictUrl(request.merged, conflictIds.merged[0]);
+    for (let i = 0; i < CONFLICT_READS_PER_PERSON.max; i++)
+      expect((await people.ana.call('GET', url)).status, `read ${i + 1}`).toBe(200);
+    const refused = await people.ana.call('GET', url);
+    expect(refused.status).toBe(429);
+    expect(refused.json).toMatchObject({ code: 'rate_limited' });
+    expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(Number(refused.headers.get('retry-after'))).toBeLessThanOrEqual(
+      CONFLICT_READS_PER_PERSON.minutes * 60,
+    );
+    // someone else is not held up by it
+    expect((await people.vp.call('GET', url)).status).toBe(200);
+  });
+});
+
+describe('decisions for conflicts that are no longer there', () => {
+  it('are named as gone, held or sent, and refuse nothing', async () => {
+    // the request's one conflict, still there; held decisions are kept by id, whatever their value
+    const [real] = conflictIds.open;
+    const preview = await people.vp.call('POST', `/change-requests/${request.open}/merge-preview`, {
+      json: {
+        // one sent decision whose conflict went away when Main moved, one still there
+        resolutions: { [real]: 'main', 'cell|S|9|9': 'main' },
+        // decisions the page holds for other pages: one gone, one still there
+        held: ['cell|S|8|8', real],
+      },
+    });
+    expect(preview.status, JSON.stringify(preview.json)).toBe(200);
+    expect(preview.json).toMatchObject({ goneCount: 2, decided: 1 });
+    expect(new Set((preview.json as { gone: string[] }).gone)).toEqual(
+      new Set(['cell|S|9|9', 'cell|S|8|8']),
+    );
+    // nothing gone: none named
+    const none = await people.vp.call('POST', `/change-requests/${request.open}/merge-preview`, {
+      json: { resolutions: {}, held: [real] },
+    });
+    expect(none.json).toMatchObject({ gone: [], goneCount: 0 });
   });
 });

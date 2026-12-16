@@ -32,11 +32,11 @@ import {
   type Span,
 } from './conflicts';
 import { parseRange, toA1 } from './a1';
-import { movedWithNames, type RowDispute } from './readings';
+import { pairedWith, type RowDispute } from './readings';
 import { spanRanges } from './spans';
 import { mergeAxis } from './merge-axis';
 import { mergeCells, type ChangedCells } from './merge-cells';
-import { runReads } from './formula';
+import { offsetFormula, runReads } from './formula';
 import {
   axisMapFromOrigins,
   sequentialOrigins,
@@ -49,9 +49,12 @@ import {
 import { calibrationsFor, changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
 import { tableNaming, type AddedRename } from './renames';
+import { nameClashes } from './name-clashes';
+import { movedRows } from './moved-rows';
 import { notRecalculatedNotice, recalcModel } from './recalc';
 import {
   cellKey,
+  type CellModel,
   cellsOnLine,
   getCell,
   isEmptyCell,
@@ -82,6 +85,13 @@ export interface MergeResult {
   diffBranch: WorkbookDiff;
   /** the alignments behind those diffs, for the self-check to reuse */
   contexts?: { main: DiffContext; branch: DiffContext };
+  /**
+   * The versions as the merge read them, where a decided reading of rows
+   * rewrote them (readingsDecided): the self-check holds the merged file to these.
+   */
+  inputs?: { main: WorkbookModel; branch: WorkbookModel };
+  /** rows (`baseSheet|row`, lower-cased) a decided reading deleted as its option said: the self-check takes them as decided */
+  rowsDeleted?: string[];
   /**
    * Plain sentences about work the merge did not do, when there are any:
    * RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED (recalc.ts) when the
@@ -151,55 +161,365 @@ function sideOf(
 }
 
 /**
+ * Rows a side moved whole (moved-rows.ts), which the other side edited: each
+ * edit goes with its row. The versions are rewritten as for a decided
+ * reading (`readingsDecided`): the edited cell laid over the side's moved
+ * row and taken back out of the other side's, so the merge reads the move
+ * and the edit as one side's, and asks nothing. Without it the edit met a
+ * deletion, and the merge asked (or, where the rows also read two ways,
+ * asked which reading, though neither kept the edit with its row).
+ */
+function movesCarried(
+  base: WorkbookModel,
+  sides: { main: SideDiff; branch: SideDiff },
+): { main: SideDiff; branch: SideDiff } {
+  const rewrites = { main: new Rewrites(), branch: new Rewrites() };
+  for (const side of ['main', 'branch'] as const) {
+    const own = sides[side];
+    const otherName = side === 'main' ? 'branch' : 'main';
+    const other = sides[otherName];
+    for (const [baseIndex, alignment] of own.context.alignments) {
+      const [ownIndex, otherIndex] = [sideIndex(own, baseIndex), sideIndex(other, baseIndex)];
+      if (ownIndex === null || otherIndex === null) continue;
+      const baseSheet = base.sheets[baseIndex];
+      const moved = movedRows(
+        baseSheet,
+        own.workbook.sheets[ownIndex],
+        alignment.rows,
+        alignment.cols,
+      );
+      if (!moved.size) continue;
+      const columns = partnersOf(alignment.cols);
+      const otherSheet = other.workbook.sheets[otherIndex];
+      for (const change of sheetDiffFor(other, baseSheet.name)?.changes ?? []) {
+        if (change.type === 'recalc' || change.type === 'format') continue;
+        const row = moved.get(change.oldR);
+        const column = columns.get(change.oldC);
+        if (row === undefined || column === null || column === undefined) continue;
+        const place = {
+          oldR: change.oldR,
+          oldC: change.oldC,
+          newR: change.newR,
+          newC: change.newC,
+        };
+        rewrites[otherName].revert(otherIndex, place, baseSheet);
+        rewrites[side].lay(ownIndex, row, column, place, otherSheet);
+      }
+    }
+  }
+  const out = { ...sides };
+  for (const side of ['main', 'branch'] as const) {
+    const workbook = rewrites[side].applied(sides[side].workbook);
+    if (workbook !== sides[side].workbook)
+      out[side] = sideOf(base, workbook, withChosen(sides[side], new Map(), workbook));
+  }
+  return out;
+}
+
+/**
  * Each side's rows that read two ways about equally (readings.ts) where the
- * other side edited a disputed row: a conflict naming both readings. A side
- * whose other reading was chosen is compared again with that pairing.
+ * other side changed a disputed row (a cell typed, the row deleted, a row
+ * inserted beside it): a conflict naming both readings, one per disputed
+ * block, decided by its own id (the fifteenth review, must 1).
+ *
+ * Whichever is decided, the option writes what it lists (the fifteenth
+ * review, the guard): the side's rows, with the other side's typed cells
+ * laid over them where that reading lands each, and nothing more is asked.
+ * That is done by rewriting the two versions the merge then reads, before
+ * anything else: each such cell is put into the side's row it lands on, and
+ * taken back out of the other side's (where it would otherwise land by the
+ * chosen pairing, and be asked about again). A row the other side deleted or
+ * inserted goes by the reading's pairing, which the side is compared with
+ * again where the other reading was decided. The self-check reads the same
+ * rewritten versions (`inputs`), so it holds the merge to what the options
+ * said; the writers read the versions as they came.
  */
 function readingsDecided(
   base: WorkbookModel,
   sides: { main: SideDiff; branch: SideDiff },
   log: ConflictLog,
-): { main: SideDiff; branch: SideDiff } {
-  const out = { ...sides };
+): { main: SideDiff; branch: SideDiff; deleted: Map<number, Set<number>> } {
+  const rewrites = { main: new Rewrites(), branch: new Rewrites() };
+  /** per base sheet, the rows the other side deleted inside a decided block: the option said what each takes */
+  const deleted = new Map<number, Set<number>>();
+  const given = { main: new Map<number, Segment[]>(), branch: new Map<number, Segment[]>() };
   for (const side of ['main', 'branch'] as const) {
     const own = sides[side];
-    const other = sides[side === 'main' ? 'branch' : 'main'];
-    const given = new Map<number, AlignPair[]>();
+    const otherName = side === 'main' ? 'branch' : 'main';
+    const other = sides[otherName];
     for (const [baseIndex, alignment] of own.context.alignments) {
       const otherIndex = sideIndex(other, baseIndex);
       const ownIndex = sideIndex(own, baseIndex);
       if (!alignment.disputes || otherIndex === null || ownIndex === null) continue;
       const baseSheet = base.sheets[baseIndex];
-      const edited = editedLines(other, baseSheet.name, 'row');
+      const otherAlignment = other.context.alignments.get(baseIndex);
+      const touched = touchedRows(other, baseSheet.name, otherAlignment);
       for (const dispute of alignment.disputes) {
-        const hit = dispute.rows.filter((row) => edited.has(row));
+        const hit = dispute.rows.filter((row) => touched.all.has(row));
         if (!hit.length) continue;
+        const [first, last] = dispute.span;
+        const spanRows = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+        const rows = readingRows(alignment.rows, dispute);
+        const landings = landingsOf(other, baseSheet.name, spanRows, alignment.cols, rows, hit);
+        const gone = spanRows.filter((row) => touched.deleted.has(row));
+        if (gone.length)
+          deleted.set(baseIndex, union(deleted.get(baseIndex) ?? new Set(), new Set(gone)));
+        const ownSheet = own.workbook.sheets[ownIndex];
         const mainIndex = side === 'main' ? ownIndex : otherIndex;
         const conflict = rowReadingConflict({
           sheetName: sides.main.workbook.sheets[mainIndex].name,
           base: baseSheet,
           side,
-          sideSheet: own.workbook.sheets[ownIndex],
+          sideSheet: ownSheet,
           otherSheet: other.workbook.sheets[otherIndex],
           dispute,
           edited: hit,
-          landings: landingsOf(other, baseSheet.name, hit, alignment, dispute),
+          landings,
+          sideRows: sideRowsOf(alignment.rows, dispute),
+          otherRows: otherRowsOf(otherAlignment?.rows ?? [], spanRows),
+          removed: {
+            follow: gone.flatMap((row) => rows.follow.get(row) ?? []),
+            stay: gone.flatMap((row) => rows.stay.get(row) ?? []),
+          },
+          deleted: gone,
         });
-        const decided = log.decide(conflict, READING_CHOSEN[dispute.reading]);
-        // one reading per sheet: the first disputed stretch decided the other way is the one compared again
-        if (decided !== READING_OTHER[dispute.reading] || given.has(baseIndex)) continue;
-        if (dispute.reading === 'shift') given.set(baseIndex, dispute.other);
-        else {
-          // the records moved: the one the other side edited stays paired with its new row
-          const [first, last] = dispute.rows;
-          const keep = hit.includes(last) ? last : first;
-          given.set(baseIndex, movedWithNames(alignment.rows, first - 1, last - 1, keep - 1));
+        const key = log.decide(conflict, READING_CHOSEN[dispute.reading]) as 'follow' | 'stay';
+        // the other side's typed cells: into the side's row they land on, out of the other side's
+        for (const landing of landings) {
+          if (!landing.place) continue;
+          const row = landing[key];
+          rewrites[otherName].revert(otherIndex, landing.place, baseSheet);
+          if (row !== null)
+            rewrites[side].lay(
+              ownIndex,
+              row,
+              landing.column,
+              landing.place,
+              other.workbook.sheets[otherIndex],
+            );
+        }
+        // a row the other side deleted or inserted goes by the reading decided
+        const structural = spanRows.some(
+          (row) => touched.deleted.has(row) || touched.beside.has(row),
+        );
+        if (structural && key === READING_OTHER[dispute.reading]) {
+          // names moved round: the record the other side deleted (else one it changed) keeps the
+          // row its name moved to, so its deletion takes that row
+          const keep = gone.find((row) => dispute.rows.includes(row)) ?? hit[0];
+          const target = rows.follow.get(keep);
+          const alternative =
+            dispute.reading === 'shift'
+              ? dispute.other
+              : target === null || target === undefined
+                ? alignment.rows
+                : pairedWith(alignment.rows, keep - 1, target - 1);
+          const segments = given[side].get(baseIndex) ?? [];
+          segments.push(segmentOf(alignment.rows, alternative));
+          given[side].set(baseIndex, segments);
         }
       }
     }
-    if (given.size) out[side] = sideOf(base, own.workbook, given);
+  }
+  const out = { ...sides, deleted };
+  for (const side of ['main', 'branch'] as const) {
+    const workbook = rewrites[side].applied(sides[side].workbook);
+    const pairings = new Map<number, AlignPair[]>();
+    for (const [baseIndex, segments] of given[side]) {
+      const alignment = must(
+        sides[side].context.alignments.get(baseIndex),
+        'a disputed sheet is aligned',
+      );
+      pairings.set(baseIndex, spliced(alignment.rows, segments));
+    }
+    if (workbook !== sides[side].workbook || pairings.size)
+      out[side] = sideOf(base, workbook, withChosen(sides[side], pairings, workbook));
   }
   return out;
+}
+
+/**
+ * The row pairing each sheet of a rewritten side is compared with: the one
+ * decided where a reading was, and the one chosen before elsewhere (the
+ * rewrite changed only cells the readings landed, which must not move rows).
+ */
+function withChosen(
+  side: SideDiff,
+  decided: ReadonlyMap<number, AlignPair[]>,
+  workbook: WorkbookModel,
+): Map<number, AlignPair[]> {
+  const out = new Map(decided);
+  if (workbook === side.workbook) return out;
+  for (const [baseIndex, alignment] of side.context.alignments)
+    if (!out.has(baseIndex)) out.set(baseIndex, alignment.rows);
+  return out;
+}
+
+/** A stretch of the chosen pairing (indices `from`–`to`) and what replaces it under another reading. */
+interface Segment {
+  from: number;
+  to: number;
+  pairs: AlignPair[];
+}
+
+const samePair = (x: AlignPair | undefined, y: AlignPair | undefined) =>
+  !!x && !!y && x.a === y.a && x.b === y.b;
+
+/** Where another reading's whole pairing differs from the chosen one: one stretch. */
+function segmentOf(chosen: AlignPair[], other: AlignPair[]): Segment {
+  let from = 0;
+  while (from < chosen.length && samePair(chosen[from], other[from])) from++;
+  let tail = 0;
+  while (
+    tail < chosen.length - from &&
+    tail < other.length - from &&
+    samePair(chosen[chosen.length - 1 - tail], other[other.length - 1 - tail])
+  )
+    tail++;
+  return { from, to: chosen.length - 1 - tail, pairs: other.slice(from, other.length - tail) };
+}
+
+/** The chosen pairing with each decided block's stretch replaced; a block overlapping an earlier one keeps the chosen. */
+function spliced(chosen: AlignPair[], segments: Segment[]): AlignPair[] {
+  const out: AlignPair[] = [];
+  let at = 0;
+  for (const segment of segments.toSorted((x, y) => x.from - y.from)) {
+    if (segment.from < at) continue;
+    out.push(...chosen.slice(at, segment.from), ...segment.pairs);
+    at = segment.to + 1;
+  }
+  out.push(...chosen.slice(at));
+  return out;
+}
+
+/** The other side's rows (1-based) holding the given rows of the starting point, with any it added between them. */
+function otherRowsOf(pairs: AlignPair[], rows: number[]): number[] {
+  const held = rows.flatMap((row) => partnersOf(pairs).get(row) ?? []);
+  if (!held.length) return [];
+  const [low, high] = [Math.min(...held), Math.max(...held)];
+  return Array.from({ length: high - low + 1 }, (_, i) => low + i);
+}
+
+/** The side's rows (1-based) a dispute's block covers under either reading, first to last. */
+function sideRowsOf(chosen: AlignPair[], dispute: RowDispute): number[] {
+  const [first, last] = dispute.span;
+  const rows: number[] = [...dispute.added];
+  for (const pairs of [chosen, dispute.other])
+    for (const pair of pairs)
+      if (pair.a !== null && pair.b !== null && pair.a + 1 >= first && pair.a + 1 <= last)
+        rows.push(pair.b + 1);
+  if (!rows.length) return [];
+  const [low, high] = [Math.min(...rows), Math.max(...rows)];
+  return Array.from({ length: high - low + 1 }, (_, i) => low + i);
+}
+
+/**
+ * The starting point's rows (1-based) the other side changed: a cell typed
+ * in it (`edited`), the row deleted, or a row inserted next to it (`beside`).
+ */
+function touchedRows(
+  other: SideDiff,
+  baseName: string,
+  alignment: SheetAlignment | undefined,
+): { all: Set<number>; deleted: Set<number>; beside: Set<number> } {
+  const edited = editedLines(other, baseName, 'row');
+  const deleted = new Set<number>();
+  const beside = new Set<number>();
+  const pairs = alignment?.rows ?? [];
+  for (let i = 0; i < pairs.length; i++) {
+    const { a, b } = pairs[i];
+    if (a !== null && b === null) deleted.add(a + 1);
+    if (a !== null || b === null) continue;
+    // an inserted row: the old rows on either side of it
+    for (const step of [-1, 1]) {
+      let j = i + step;
+      while (j >= 0 && j < pairs.length && pairs[j].a === null) j += step;
+      const near = pairs[j]?.a;
+      if (near !== undefined && near !== null) beside.add(near + 1);
+    }
+  }
+  return { all: union(edited, deleted, beside), deleted, beside };
+}
+
+/** A cell's place at the starting point and on the other side, 1-based. */
+interface Place {
+  oldR: number;
+  oldC: number;
+  newR: number;
+  newC: number;
+}
+
+/** A cell's content (formula, value, rich text, display text) moved to another place, its formula with it. */
+function movedContent(
+  cell: CellModel | undefined,
+  r: number,
+  c: number,
+): Pick<CellModel, 'formula' | 'value' | 'runs' | 'text' | 'array' | 'spill'> | undefined {
+  if (!cell || isEmptyCell(cell)) return undefined;
+  const { formula, value, runs, text, array, spill } = cell;
+  return {
+    ...(formula === undefined ? {} : { formula: offsetFormula(formula, r - cell.r, c - cell.c) }),
+    value,
+    ...(runs ? { runs } : {}),
+    ...(text === undefined ? {} : { text }),
+    ...(array ? { array } : {}),
+    ...(spill ? { spill } : {}),
+  };
+}
+
+/** Cells to put into a version's sheets before the merge reads it: content only, each cell's format kept. */
+class Rewrites {
+  private readonly sheets = new Map<
+    number,
+    Map<string, { r: number; c: number; from?: CellModel }>
+  >();
+
+  private set(sheet: number, r: number, c: number, from: CellModel | undefined): void {
+    if (!this.sheets.has(sheet)) this.sheets.set(sheet, new Map());
+    this.sheets.get(sheet)?.set(`${r}:${c}`, { r, c, from });
+  }
+
+  /** The other side's typed cell put back as the starting point had it. */
+  revert(sheet: number, place: Place, baseSheet: SheetModel): void {
+    this.set(sheet, place.newR, place.newC, getCell(baseSheet, place.oldR, place.oldC));
+  }
+
+  /** The other side's typed cell laid over the side's row it lands on. */
+  lay(sheet: number, row: number, column: number, place: Place, otherSheet: SheetModel): void {
+    this.set(sheet, row, column, getCell(otherSheet, place.newR, place.newC));
+  }
+
+  /** The workbook with these cells written, itself when there are none. */
+  applied(workbook: WorkbookModel): WorkbookModel {
+    if (!this.sheets.size) return workbook;
+    const sheets = workbook.sheets.map((sheet, index) => {
+      const cells = this.sheets.get(index);
+      if (!cells) return sheet;
+      const out: Record<string, CellModel> = { ...sheet.cells };
+      let { rowCount, colCount } = sheet;
+      for (const [key, { r, c, from }] of cells) {
+        const was = out[key];
+        const content = movedContent(from, r, c);
+        const format = was
+          ? { numFmt: was.numFmt, styleKey: was.styleKey }
+          : { numFmt: from?.numFmt, styleKey: from?.styleKey };
+        if (!content && !format.styleKey) delete out[key];
+        else {
+          out[key] = {
+            r,
+            c,
+            value: null,
+            ...content,
+            ...(format.numFmt === undefined ? {} : { numFmt: format.numFmt }),
+            ...(format.styleKey === undefined ? {} : { styleKey: format.styleKey }),
+          };
+          rowCount = Math.max(rowCount, r);
+          colCount = Math.max(colCount, c);
+        }
+      }
+      return { ...sheet, cells: out, rowCount, colCount };
+    });
+    return { ...workbook, sheets };
+  }
 }
 
 /** Each old line (1-based) to its new line, or null where it was deleted. */
@@ -210,8 +530,23 @@ function partnersOf(pairs: AlignPair[]): Map<number, number | null> {
   return out;
 }
 
+/** Each starting point's row (1-based) to the side's row its record goes to ('follow') or that stays in its place ('stay'). */
+interface ReadingRows {
+  follow: Map<number, number | null>;
+  stay: Map<number, number | null>;
+}
+
+function readingRows(chosen: AlignPair[], dispute: RowDispute): ReadingRows {
+  const [inChosen, inOther] = [partnersOf(chosen), partnersOf(dispute.other)];
+  if (dispute.reading === 'shift') return { follow: inChosen, stay: inOther };
+  // swapped names (or names moved round): each record now stands where its name went
+  const moved = new Map(inChosen);
+  for (const [from, to] of dispute.moves ?? []) moved.set(from, inChosen.get(to) ?? null);
+  return { follow: moved, stay: inChosen };
+}
+
 /**
- * Where each of the other side's edits in the disputed rows lands under each
+ * Where each of the other side's typed cells in the block lands under each
  * reading: the cell at the starting point and what the other side put in it,
  * and the row (1-based, on the side read two ways) it goes to with its record
  * ('follow') or stays on ('stay').
@@ -220,26 +555,19 @@ function landingsOf(
   other: SideDiff,
   baseName: string,
   rows: number[],
-  alignment: SheetAlignment,
-  dispute: RowDispute,
+  cols: AlignPair[],
+  { follow, stay }: ReadingRows,
+  hit: number[],
 ): ReadingLanding[] {
-  const chosen = alignment.rows;
-  const columns = partnersOf(alignment.cols);
-  const [inChosen, inOther] = [partnersOf(chosen), partnersOf(dispute.other)];
-  // swapped names: each record now stands on the row the other's name was paired with
-  const [first, last] = dispute.rows;
-  const moved = new Map([
-    [first, inChosen.get(last) ?? null],
-    [last, inChosen.get(first) ?? null],
-  ]);
-  const [follow, stay] = dispute.reading === 'shift' ? [inChosen, inOther] : [moved, inChosen];
+  const columns = partnersOf(cols);
   const sheetDiff = sheetDiffFor(other, baseName);
   const sheet =
     sheetDiff?.newIndex === undefined ? null : other.workbook.sheets[sheetDiff.newIndex];
   const wanted = new Set(rows);
+  const disputed = new Set(hit);
   const out: ReadingLanding[] = [];
   for (const change of sheetDiff?.changes ?? []) {
-    if (change.type === 'recalc' || !wanted.has(change.oldR)) continue;
+    if (change.type === 'recalc' || change.type === 'format' || !wanted.has(change.oldR)) continue;
     const cell = sheet ? getCell(sheet, change.newR, change.newC) : undefined;
     const shown = describeCell(cell);
     out.push({
@@ -250,6 +578,9 @@ function landingsOf(
       shown: shown.formula ?? shown.text,
       ...(cell?.formula ? { formula: cell.formula } : {}),
       fromRow: change.newR,
+      fromColumn: change.newC,
+      disputed: disputed.has(change.oldR),
+      place: { oldR: change.oldR, oldC: change.oldC, newR: change.newR, newC: change.newC },
     });
   }
   return out;
@@ -479,6 +810,12 @@ function noteLines(
     if (r !== undefined && c !== undefined) out.add(axis === 'row' ? r : c);
   }
   return out;
+}
+
+/** A set without the members of another, itself when there are none to take out. */
+function without(set: Set<number>, gone: ReadonlySet<number> | undefined): Set<number> {
+  if (!gone?.size) return set;
+  return new Set([...set].filter((member) => !gone.has(member)));
 }
 
 const union = (...sets: Array<Set<number>>): Set<number> =>
@@ -736,18 +1073,26 @@ function headersRenamed(
 
 export function mergeWorkbooks(
   base: WorkbookModel,
-  main: WorkbookModel,
-  branch: WorkbookModel,
+  mainIn: WorkbookModel,
+  branchIn: WorkbookModel,
   resolutions: Resolutions = {},
   opts: MergeOptions = {},
 ): MergeResult {
   const log = new ConflictLog(resolutions);
-  // a side's rows read two ways, the other side editing a disputed one: which was meant is asked
-  const { main: mainSide, branch: branchSide } = readingsDecided(
+  // two names the sides gave that Excel needs apart: which stands is asked, the other undone
+  const clashes = nameClashes(base, mainIn, branchIn, log);
+  // a side's rows read two ways, the other side changing a disputed one: which was meant is asked,
+  // and the versions are rewritten so the merge writes what the decided option lists
+  const {
+    main: mainSide,
+    branch: branchSide,
+    deleted: deletedInReadings,
+  } = readingsDecided(
     base,
-    { main: sideOf(base, main), branch: sideOf(base, branch) },
+    movesCarried(base, { main: sideOf(base, clashes.main), branch: sideOf(base, clashes.branch) }),
     log,
   );
+  const [main, branch] = [mainSide.workbook, branchSide.workbook];
   const [mainContext, branchContext] = [mainSide.context, branchSide.context];
   const pending = new SheetPlanner(base, mainSide, branchSide, log).plan();
 
@@ -794,15 +1139,22 @@ export function mergeWorkbooks(
         axis: 'row',
         mainPairs: mainAlignment.rows,
         branchPairs: branchAlignment.rows,
-        editedByMain: union(
-          editedLines(mainSide, baseSheet.name, 'row'),
-          noteLines(mainSide, baseSheet, mainSheet, 'row'),
-          filledLines(mainSheet, mainAlignment, 'row'),
+        // a row deleted inside a decided reading's block goes as that option said, unasked
+        editedByMain: without(
+          union(
+            editedLines(mainSide, baseSheet.name, 'row'),
+            noteLines(mainSide, baseSheet, mainSheet, 'row'),
+            filledLines(mainSheet, mainAlignment, 'row'),
+          ),
+          deletedInReadings.get(baseIndex),
         ),
-        editedByBranch: union(
-          editedLines(branchSide, baseSheet.name, 'row'),
-          noteLines(branchSide, baseSheet, branchSheet, 'row'),
-          filledLines(branchSheet, branchAlignment, 'row'),
+        editedByBranch: without(
+          union(
+            editedLines(branchSide, baseSheet.name, 'row'),
+            noteLines(branchSide, baseSheet, branchSheet, 'row'),
+            filledLines(branchSheet, branchAlignment, 'row'),
+          ),
+          deletedInReadings.get(baseIndex),
         ),
         spansOfMain: spansOf(mainSide, baseSheet, mainSheet, 'row'),
         spansOfBranch: spansOf(branchSide, baseSheet, branchSheet, 'row'),
@@ -901,6 +1253,7 @@ export function mergeWorkbooks(
   const plan: MergePlan = {
     sheets: planSheets,
     ...(formats.default ? { formats: { default: formats.default } } : {}),
+    ...(clashes.kept.length ? { namesKept: clashes.kept } : {}),
   };
   // names, notes, rules, visibility and the sheet order; may reorder model and plan together
   const carriedBefore = runReads.carried;
@@ -938,5 +1291,13 @@ export function mergeWorkbooks(
     diffBranch: branchSide.diff,
     contexts: { main: mainContext, branch: branchContext },
     changedBy,
+    ...(main !== mainIn || branch !== branchIn ? { inputs: { main, branch } } : {}),
+    ...(deletedInReadings.size
+      ? {
+          rowsDeleted: [...deletedInReadings].flatMap(([baseIndex, rows]) =>
+            [...rows].map((row) => `${base.sheets[baseIndex].name.toLowerCase()}|${row}`),
+          ),
+        }
+      : {}),
   };
 }

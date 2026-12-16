@@ -999,12 +999,15 @@ export function selfCheckXlsx(
     /** the merge's alignments of base with Main and with the draft */
     contexts?: { main: DiffContext; branch: DiffContext };
     plan?: MergePlan;
+    /** rows (`baseSheet|row`, lower-cased) deleted as a decided option said, unasked */
+    rowsDeleted?: string[];
   } = {},
 ): SelfCheckResult {
   const residue: string[] = [];
   const notes: string[] = [];
   const notCarried: string[] = [];
   const decisions = decisionsOf(conflicts);
+  for (const row of known.rowsDeleted ?? []) decisions.rowsDeleted.add(row);
   const seeded: Array<[WorkbookModel, WorkbookModel, WorkbookDiff]> = [];
   if (known.baseToMain) seeded.push([base, main, known.baseToMain]);
   if (known.baseToDraft) seeded.push([base, draft, known.baseToDraft]);

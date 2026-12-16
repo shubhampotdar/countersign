@@ -88,12 +88,19 @@ describe('Main closes Carol while the draft moves records', () => {
     expect(check?.ok).toBe(true);
   });
 
-  // a reversal is read as records deleted and added (no record kept its order): the merge asks
-  // about the one Main edited, and never closes another
-  it('the draft sorts descending: the merge asks about Carol', async () => {
-    const { conflicts, records } = await merged(SIX, closing(SIX, 'Carol'), SIX.toReversed());
-    expect(conflicts).toBe(1);
-    expect(records).toEqual([]);
+  // a reversal is read as records deleted and added (no record kept its order); each added
+  // record is a deleted one exactly, so the records moved and Carol's edit goes with hers (the
+  // fifteenth review, g03 O3: it asked before), and no other is closed
+  it('the draft sorts descending: Carol is closed, no other record, nothing asked', async () => {
+    const { conflicts, records, check } = await merged(
+      SIX,
+      closing(SIX, 'Carol'),
+      SIX.toReversed(),
+    );
+    expect(conflicts).toBe(0);
+    expect(records.map(([name]) => name)).toEqual(SIX.toReversed().map((rec) => rec.name));
+    expect(closedIn(records)).toEqual(['Carol']);
+    expect(check?.ok).toBe(true);
   });
 
   it('the comparison of a delete and an insert two rows apart names a record deleted and one added', async () => {
@@ -134,7 +141,9 @@ function applied(start: Rec[], ops: Op[]): Rec[] {
   let fresh = 0;
   for (const one of ops) {
     if (one.kind === 'insert' && fresh < NEW_NAMES.length)
-      out.splice(one.at % (out.length + 1), 0, R(NEW_NAMES[fresh], 1000 + 37 * fresh++));
+      // amounts no base record holds (base amounts are hundreds): a new record with Jack's amount in
+      // Jack's row would be Jack renamed, which the merge reads as a relabel (record-identity r04)
+      out.splice(one.at % (out.length + 1), 0, R(NEW_NAMES[fresh], 1001 + 37 * fresh++));
     else if (one.kind === 'delete' && out.length > 2) out.splice(one.at % out.length, 1);
     else if (one.kind === 'swap') {
       const [i, j] = [one.at % out.length, one.with % out.length];

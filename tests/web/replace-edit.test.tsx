@@ -32,10 +32,11 @@ function card(conflict: MergeConflict, choice?: string): string[] {
   return chosen;
 }
 
+/** The lines an option shows, each without the row number it is shown with. */
 function linesIn(button: HTMLElement): (string | null)[] {
   return within(button)
     .queryAllByRole('listitem')
-    .map((li) => li.textContent);
+    .map((li) => li.textContent?.replace(/^Row \d+: /, '') ?? null);
 }
 
 describe('a row replaced on one side, edited on the other', () => {

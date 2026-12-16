@@ -8,6 +8,7 @@
  * the workbook keeps Main's own content type (an .xlsm, a template): Excel
  * opens the file by it.
  */
+import { isRelationshipType } from '../common/namespaces';
 import JSZip from 'jszip';
 import { contentTypeOf } from '../common/content-types';
 import type { Package } from '../common/archive';
@@ -31,8 +32,8 @@ export { contentTypeOf };
 /** Main's workbook part. */
 function workbookOf(main: Package): string | undefined {
   const root = parseRelationships(main.text('_rels/.rels') ?? '');
-  const office = root.find((rel) => rel.type.endsWith('/officeDocument'));
-  return office ? resolveTarget('', office.target) : undefined;
+  const office = root.find((rel) => isRelationshipType(rel.type, 'officeDocument'));
+  return office ? main.nameOf(resolveTarget('', office.target)) : undefined;
 }
 
 /** Main's workbook part and its VBA project relationship, if it has one. */

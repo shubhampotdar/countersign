@@ -373,6 +373,11 @@ const Decided = z.strictObject({ resolutions: Resolutions.default({}) });
  */
 export const PreviewBody = Decided.extend({
   conflictsFrom: z.number().int().min(0).max(1_000_000).default(0),
+  /**
+   * ids of decisions the page holds but does not send (set aside until their page is seen):
+   * never decided or checked, only matched against this preview's conflicts (`gone`)
+   */
+  held: z.array(z.string().max(200)).max(1_000_000).default([]),
 });
 
 /**
@@ -443,6 +448,13 @@ export const MergePreview = z.object({
   decided: z.number().int().min(0),
   /** how many conflicts in all are still undecided */
   unresolved: z.number().int().min(0),
+  /**
+   * the ids among the decisions sent (`resolutions`) and `held` that are no conflict of this
+   * merge: Main or the draft moved and the conflict went away. Drop them, and say so. Never
+   * longer than what was sent; `goneCount` is how many
+   */
+  gone: z.array(z.string()),
+  goneCount: z.number().int().min(0),
   /**
    * what the engine combined without asking: cells or paragraphs from each
    * side, rows or paragraphs inserted and deleted. Null when Main has not
@@ -570,6 +582,12 @@ export const COMMENTS_PER_PERSON = { max: 60, minutes: 10 };
 
 /** Reviews one person may give in a while, for the same reason: each is on the timeline and notifies. */
 export const REVIEWS_PER_PERSON = { max: 30, minutes: 10 };
+
+/**
+ * Single conflicts one person may ask for in a while (`getConflict`): each may work out a merge,
+ * or read a decision a merge kept. Past it, 429 with Retry-After.
+ */
+export const CONFLICT_READS_PER_PERSON = { max: 120, minutes: 1 };
 
 export const addComment = endpoint({
   method: 'POST',

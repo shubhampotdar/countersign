@@ -6,6 +6,7 @@
  * columns they belong to.
  */
 import { AxisMap, type AppendedRun } from './formula';
+import type { NameKept } from './name-clashes';
 
 export type Side = 'main' | 'branch';
 export type SourceSide = Side | 'base';
@@ -60,6 +61,8 @@ export interface MergePlan {
   conflicted?: true;
   /** the workbook's formats beyond each cell's (cell-format.ts): the default format the draft changed */
   formats?: { default?: 'branch' };
+  /** table and column names set back to the starting point's, as a name clash decided (name-clashes.ts) */
+  namesKept?: NameKept[];
 }
 
 /** The name of the sheet on `side` that a planned sheet comes from, if that side has one. */
