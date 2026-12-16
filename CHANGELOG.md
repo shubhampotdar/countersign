@@ -160,6 +160,8 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
+- When one side's rows can be read two ways about equally (inputs pasted a row up, or a record renamed) and the other side edited one of the rows in question, the merge asks which reading to follow, and each choice shows the rows it writes.
+- A merge request with many conflicts shows them a page at a time, long values are shortened with the whole value a click away, and every page stays small however large the merge.
 - Manual page breaks between columns move with column inserts and deletes, as row breaks do.
 - A chart, sparkline or pivot table left reading cells the other side deleted is named in the merge's notices.
 - Uploading a file whose contents are another kind than its extension says (a template, an add-in, a macro document) is refused with both kinds named.
@@ -301,6 +303,12 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- Renumbering a numbered list (No. 1, 2, 3…) could move the other side's edits to another record without a word.
+- A file could point Excel at a second workbook hidden inside it while the comparison showed the ordinary one. Files whose main part is not the standard one are now refused.
+- A table renamed on one side and one of its columns renamed on the other was refused.
+- A text value typed in the sheet editor without Enter was lost on a reload, or while another save waited.
+- On a large screen a long list of what a merge would not carry could cover the merge page.
+- Three links in the person menu were white on white.
 - A merge could put Main's edit on another record when records were keyed by a number and a text column repeated, and correcting a record's name along with another cell became a replaced row. Rows now pair by a column whose values are unique.
 - A column or row edit inside a pivot table's source wrote its refresh setting as stray text in the file.
 - Table renames reached cell formulas but not the draft's named ranges, validations and conditional formats.
