@@ -4,6 +4,7 @@
  * “You can't change part of an array”).
  */
 import { toA1 } from './a1';
+import { cellList } from './types';
 import type { Span } from './conflicts';
 import type { SheetModel } from './types';
 
@@ -12,7 +13,7 @@ export function spanRanges(sheet: SheetModel): Array<{ kind: Span['kind']; ref: 
   const out: Array<{ kind: Span['kind']; ref: string }> = [];
   // a data table is the cells holding one TABLE formula: its extent is theirs
   const tables = new Map<string, { r1: number; c1: number; r2: number; c2: number }>();
-  for (const cell of Object.values(sheet.cells)) {
+  for (const cell of cellList(sheet)) {
     if (cell.spill) out.push({ kind: 'array formula', ref: cell.spill });
     if (!cell.formula?.startsWith('TABLE(')) continue;
     const box = tables.get(cell.formula);

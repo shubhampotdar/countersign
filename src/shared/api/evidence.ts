@@ -319,6 +319,9 @@ export const EvidencePack = z.object({
 });
 export type EvidencePack = z.infer<typeof EvidencePack>;
 
+/** How many evidence packs one person may ask for in a while; past it, 429 with Retry-After. */
+export const EVIDENCE_PACKS_PER_PERSON = { max: 60, minutes: 1 };
+
 /** With `?download=1` the same pack is sent as a file to save, named for the change request. */
 export const getEvidence = endpoint({
   method: 'GET',
@@ -332,12 +335,16 @@ export const getEvidence = endpoint({
   namesCaller: true,
 });
 
+/** How many pages of the lists evidence packs cut one person may ask for in a while. */
+export const EVIDENCE_PAGES_PER_PERSON = { max: 300, minutes: 1 };
+
 /**
  * One of the lists an evidence pack cut (a key of its `cut`: "conflicts", "whatChanged.cells",
  * "checks[0].findings", …), ENTRIES_SHOWN entries at a time from `from`: with the pack's first
  * page, every entry of every list can be read, so the pack is complete. Entries are as the pack
  * shows them, each value clipped to TEXT_SHOWN characters (`clipped: true` where the pack marks
  * it). The same read access as the pack; a list this request's pack does not have is not found.
+ * Each person may ask for EVIDENCE_PAGES_PER_PERSON pages; past it, 429 with Retry-After.
  */
 export const getEvidenceList = endpoint({
   method: 'GET',

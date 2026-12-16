@@ -4,6 +4,7 @@
  * words next to its inputs.
  */
 import type { z } from 'zod';
+import { FIELD_PATH_SHOWN, FIELDS_SHOWN } from './bounds';
 import type { FieldIssue } from './common';
 
 const TYPE_WORDS: Record<string, string> = {
@@ -96,27 +97,48 @@ function describe(issue: z.core.$ZodIssue): string {
   }
 }
 
-/** One entry per issue, with the dotted path of the field (`reviewers.0`); one per field a request does not take. */
-export function fieldIssues(error: z.ZodError): FieldIssue[] {
-  return error.issues.flatMap((issue) => {
-    const at = issue.path.map(String);
-    if (issue.code === 'unrecognized_keys')
-      return issue.keys.map((key) => ({
-        path: [...at, key].join('.'),
-        message: 'is not a field of this request',
-      }));
-    return [{ path: at.join('.'), message: describe(issue) }];
-  });
+/** A field's path as a refusal shows it: a key nobody declared may be megabytes long. */
+function shownPath(path: string): string {
+  if (path.length <= FIELD_PATH_SHOWN) return path;
+  const points = Array.from(path.slice(0, FIELD_PATH_SHOWN * 2 + 1));
+  if (points.length <= FIELD_PATH_SHOWN) return path;
+  return `${points.slice(0, FIELD_PATH_SHOWN - 1).join('')}…`;
 }
 
-/** One sentence for a person: the first problem, naming its field. */
-export function issueSummary(fields: FieldIssue[]): string {
+/**
+ * One entry per issue, with the dotted path of the field (`reviewers.0`, clipped to
+ * FIELD_PATH_SHOWN characters); one per field a request does not take. The first `most`
+ * of them (FIELDS_SHOWN): `issueCount` says how many there are in all.
+ */
+export function fieldIssues(error: z.ZodError, most = FIELDS_SHOWN): FieldIssue[] {
+  const fields: FieldIssue[] = [];
+  for (const issue of error.issues) {
+    const at = issue.path.map(String);
+    if (issue.code === 'unrecognized_keys') {
+      for (const key of issue.keys.slice(0, most - fields.length))
+        fields.push({
+          path: shownPath([...at, key].join('.')),
+          message: 'is not a field of this request',
+        });
+    } else fields.push({ path: shownPath(at.join('.')), message: describe(issue) });
+    if (fields.length >= most) break;
+  }
+  return fields;
+}
+
+/** How many entries `fieldIssues` would make of every issue. */
+export function issueCount(error: z.ZodError): number {
+  let total = 0;
+  for (const issue of error.issues)
+    total += issue.code === 'unrecognized_keys' ? issue.keys.length : 1;
+  return total;
+}
+
+/** One sentence for a person: the first problem, naming its field, and how many more there are. */
+export function issueSummary(fields: FieldIssue[], total = fields.length): string {
   const [first] = fields;
   if (!first) return 'The request is not valid.';
   const field = first.path ? `${first.path} ` : 'The request ';
-  const more =
-    fields.length > 1
-      ? ` (and ${fields.length - 1} more problem${fields.length > 2 ? 's' : ''})`
-      : '';
+  const more = total > 1 ? ` (and ${total - 1} more problem${total > 2 ? 's' : ''})` : '';
   return `${field}${first.message}${more}.`;
 }

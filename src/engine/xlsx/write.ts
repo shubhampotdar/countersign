@@ -17,6 +17,7 @@ import {
   type ReadOptions,
 } from '../common/limits';
 import { must } from '../common/must';
+import { formOfPackage } from '../common/namespaces';
 import type { WriteOutcome } from '../types';
 import { MAX_ROW, quoteSheetName, toA1 } from './a1';
 import {
@@ -434,6 +435,7 @@ export async function writeXlsxTiered(
     reason: patched.reason,
     notices: [
       `The file was rebuilt because ${patched.reason}. ${lostNotice} ${REBUILD_WARNING}`,
+      ...strictNotice(read.main, readWorkbook(buffer, limits), source),
       ...items.notices,
       ...whole.notices,
       ...checked(read, buffer, limits, patched.change, patched.reason),
@@ -614,6 +616,21 @@ export async function applyEditsDetailed(
       ...rebuilt(reason ?? out.reason, [...lost, ...(out.lost ?? [])]),
     };
   });
+}
+
+/**
+ * A Strict Open XML file the rebuild wrote in Transitional form, the only one
+ * it writes (the sixteenth review, minor 2): said, not silent.
+ */
+function strictNotice(
+  main: { text(name: string): string | undefined },
+  written: { text(name: string): string | undefined },
+  source: string,
+): string[] {
+  if (formOfPackage(main) !== 'strict' || formOfPackage(written) === 'strict') return [];
+  return [
+    `${source.charAt(0).toUpperCase()}${source.slice(1)} is in Strict Open XML; the rebuilt file is in Transitional Open XML, the form the rebuild writes. Excel opens both. To keep the Strict form, save the file as Strict Open XML in Excel.`,
+  ];
 }
 
 /** The rebuild fields of an outcome made of several writes: the first reason, everything lost. */

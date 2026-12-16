@@ -21,6 +21,7 @@
  * package checks (`cells: false`) on what they write.
  */
 import { attributesOf } from './xml';
+import { isInternalTarget } from './relationships';
 import { contentTypeOf } from './content-types';
 import { Package, readPackage } from './archive';
 import { DEFAULT_LIMITS } from './limits';
@@ -85,7 +86,7 @@ function relationships(pkg: Package, part: string): Rel[] {
       id: a.Id ?? '',
       type: a.Type ?? '',
       target: a.Target ?? '',
-      external: a.TargetMode === 'External',
+      external: !isInternalTarget(a.TargetMode),
     };
   });
 }
@@ -116,7 +117,7 @@ function packageProblems(pkg: Package): PackageProblem[] {
       const a = attributesOf(tag);
       if (ids.has(a.Id ?? '')) problem(rels, `the relationship id “${a.Id}” is used twice`);
       ids.add(a.Id ?? '');
-      if (a.TargetMode === 'External') continue;
+      if (!isInternalTarget(a.TargetMode)) continue;
       const target = resolve(folderOf(source), (a.Target ?? '').replace(/#.*$/, ''));
       if (!pkg.has(target)) problem(rels, `“${a.Id}” points at “${target}”, which is not there`);
     }

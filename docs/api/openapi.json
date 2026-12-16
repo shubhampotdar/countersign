@@ -1174,6 +1174,21 @@
         "type": "array",
         "items": { "$ref": "#/components/schemas/Shapeb921d34827" }
       },
+      "Shapea79470a553": {
+        "default": [],
+        "maxItems": 10000,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "index": { "type": "integer", "minimum": 0, "maximum": 999999 },
+            "text": { "default": "", "type": "string", "maxLength": 100000 },
+            "op": { "type": "string", "enum": ["replace", "insertAfter", "delete"] }
+          },
+          "required": ["index"],
+          "additionalProperties": false
+        }
+      },
       "Shapeafabf1f116": {
         "type": "object",
         "properties": {
@@ -1506,6 +1521,41 @@
         ],
         "additionalProperties": false
       },
+      "Shapec863d0ff68": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string", "const": "set" },
+              "sheet": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "addr": { "type": "string", "maxLength": 10 },
+              "input": { "type": "string", "maxLength": 32767 }
+            },
+            "required": ["kind", "sheet", "addr", "input"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string", "const": "insertRow" },
+              "sheet": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "row": { "type": "integer", "minimum": 1, "maximum": 1048576 }
+            },
+            "required": ["kind", "sheet", "row"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string", "const": "deleteRow" },
+              "sheet": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "row": { "type": "integer", "minimum": 1, "maximum": 1048576 }
+            },
+            "required": ["kind", "sheet", "row"],
+            "additionalProperties": false
+          }
+        ]
+      },
       "Shapec93b8661be": {
         "type": "object",
         "properties": {
@@ -1592,6 +1642,12 @@
       "Shapef09530f257": {
         "type": "array",
         "items": { "$ref": "#/components/schemas/Shape7da910d33c" }
+      },
+      "Shapef3eb8e89ce": {
+        "default": [],
+        "maxItems": 10000,
+        "type": "array",
+        "items": { "$ref": "#/components/schemas/Shapec863d0ff68" }
       },
       "Shapef58c759853": {
         "type": "object",
@@ -4399,7 +4455,7 @@
                   },
                   "held": {
                     "default": [],
-                    "maxItems": 1000000,
+                    "maxItems": 100000,
                     "type": "array",
                     "items": { "type": "string", "maxLength": 200 }
                   }
@@ -5487,21 +5543,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "blocks": {
-                    "default": [],
-                    "maxItems": 10000,
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "index": { "type": "integer", "minimum": 0, "maximum": 999999 },
-                        "text": { "default": "", "type": "string", "maxLength": 100000 },
-                        "op": { "type": "string", "enum": ["replace", "insertAfter", "delete"] }
-                      },
-                      "required": ["index"],
-                      "additionalProperties": false
-                    }
-                  },
+                  "blocks": { "$ref": "#/components/schemas/Shapea79470a553" },
                   "message": { "default": "", "type": "string", "maxLength": 500 },
                   "headVersionId": {
                     "type": "integer",
@@ -5561,46 +5603,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "edits": {
-                    "default": [],
-                    "maxItems": 10000,
-                    "type": "array",
-                    "items": {
-                      "oneOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": { "type": "string", "const": "set" },
-                            "sheet": { "type": "string", "minLength": 1, "maxLength": 200 },
-                            "addr": { "type": "string", "maxLength": 10 },
-                            "input": { "type": "string", "maxLength": 32767 }
-                          },
-                          "required": ["kind", "sheet", "addr", "input"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": { "type": "string", "const": "insertRow" },
-                            "sheet": { "type": "string", "minLength": 1, "maxLength": 200 },
-                            "row": { "type": "integer", "minimum": 1, "maximum": 1048576 }
-                          },
-                          "required": ["kind", "sheet", "row"],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": { "type": "string", "const": "deleteRow" },
-                            "sheet": { "type": "string", "minLength": 1, "maxLength": 200 },
-                            "row": { "type": "integer", "minimum": 1, "maximum": 1048576 }
-                          },
-                          "required": ["kind", "sheet", "row"],
-                          "additionalProperties": false
-                        }
-                      ]
-                    }
-                  },
+                  "edits": { "$ref": "#/components/schemas/Shapef3eb8e89ce" },
                   "message": { "default": "", "type": "string", "maxLength": 500 },
                   "headVersionId": {
                     "type": "integer",
@@ -5620,6 +5623,189 @@
             "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Shape279620dad0" } }
+            }
+          },
+          "default": {
+            "description": "Refused, with the reason in plain words and a code",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            }
+          }
+        }
+      }
+    },
+    "/drafts/{id}/rebase": {
+      "post": {
+        "operationId": "rebaseDraft",
+        "summary": "Put edits made on one version of a draft on its newest, as its next version",
+        "security": [{ "session": [] }, { "token": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "A key for this change, new for each (a UUID will do). A success is kept for 24 hours: asking again with the same key gets that answer again, with `Idempotent-Replay: true`, and the change is made once. While the first request is still running, 409 `in_progress`; the same key on another request, 422 `key_reused`. A refusal changes nothing and is not kept, so the same key runs the request again. Kept apart for each person.",
+            "schema": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[!-~]+$" }
+          },
+          { "$ref": "#/components/parameters/Countersign-Acting-As" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "editedOn": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999999999
+                  },
+                  "onto": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+                  "edits": { "$ref": "#/components/schemas/Shapef3eb8e89ce" },
+                  "blocks": { "$ref": "#/components/schemas/Shapea79470a553" },
+                  "resolutions": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": { "type": "string", "maxLength": 200 },
+                    "additionalProperties": { "type": "string", "maxLength": 32767 }
+                  },
+                  "message": { "default": "", "type": "string", "maxLength": 500 }
+                },
+                "required": ["editedOn", "onto"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Shape279620dad0" } }
+            }
+          },
+          "default": {
+            "description": "Refused, with the reason in plain words and a code",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            }
+          }
+        }
+      }
+    },
+    "/drafts/{id}/rebase-preview": {
+      "post": {
+        "operationId": "previewRebase",
+        "summary": "What putting edits made on one version of a draft on its newest would do, without saving",
+        "security": [{ "session": [] }, { "token": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          { "$ref": "#/components/parameters/Countersign-Acting-As" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "editedOn": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999999999
+                  },
+                  "onto": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+                  "edits": { "$ref": "#/components/schemas/Shapef3eb8e89ce" },
+                  "blocks": { "$ref": "#/components/schemas/Shapea79470a553" },
+                  "resolutions": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": { "type": "string", "maxLength": 200 },
+                    "additionalProperties": { "type": "string", "maxLength": 32767 }
+                  },
+                  "conflictsFrom": {
+                    "default": 0,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000000
+                  }
+                },
+                "required": ["editedOn", "onto"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "editedOn": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 999999999999999
+                    },
+                    "onto": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 999999999999999
+                    },
+                    "decisions": { "type": "string" },
+                    "clean": { "type": "boolean" },
+                    "conflicts": { "type": "array", "items": {} },
+                    "conflictsFrom": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "conflictCount": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "decided": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                    "unresolved": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                    "gone": { "type": "array", "items": { "type": "string" } },
+                    "goneCount": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                    "notices": { "type": "array", "items": { "type": "string" } }
+                  },
+                  "required": [
+                    "editedOn",
+                    "onto",
+                    "decisions",
+                    "clean",
+                    "conflicts",
+                    "conflictsFrom",
+                    "conflictCount",
+                    "decided",
+                    "unresolved",
+                    "gone",
+                    "goneCount",
+                    "notices"
+                  ],
+                  "additionalProperties": false
+                }
+              }
             }
           },
           "default": {

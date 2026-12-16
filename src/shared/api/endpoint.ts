@@ -37,6 +37,12 @@ export interface EndpointSpec {
   files?: readonly string[];
   /** the JSON of a successful call, or 'file' for a download */
   response: z.ZodType | 'file';
+  /**
+   * fields of the body that map keys to values (a merge's `resolutions`), each with the most keys
+   * it may have: counted before the body is parsed, so a map past it is refused as one problem
+   * however many of its values are wrong, and the schema (and the OpenAPI document) stays a map
+   */
+  entriesAtMost?: Readonly<Record<string, number>>;
   /** it stores a version or merges: an `Idempotency-Key` header makes asking again safe (common.ts) */
   idempotent?: true;
   /**

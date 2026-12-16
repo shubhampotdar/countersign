@@ -12,6 +12,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { decisionsToken } from '../../src/shared/api/change-requests';
 import { keepFor } from '../../src/web/kept';
 import type { WorkbookModel } from '../../src/engine/browser';
 import { App } from '../../src/web/App';
@@ -112,6 +113,25 @@ function openEditor(kind: 'docx' | 'xlsx', server: Server): Opened {
     [`/versions/${NEWER.id}/view`]: kind === 'docx' ? { ...DOC_VIEW, version: NEWER } : SHEET_VIEW,
     [save]: server.save ?? (() => (server.saveAnswers ? OLD : dropped())),
     [OUTCOME]: () => (server.outcome ?? dropped)(),
+    // the edits put on a newer version: the server's merge, with nothing clashing here
+    [`/drafts/${DRAFT_ID}/rebase-preview`]: (call: FakeCall) => {
+      const body = call.body as { editedOn: number; onto: number };
+      return {
+        editedOn: body.editedOn,
+        onto: body.onto,
+        decisions: decisionsToken({}),
+        clean: true,
+        conflicts: [],
+        conflictsFrom: 0,
+        conflictCount: 0,
+        decided: 0,
+        unresolved: 0,
+        gone: [],
+        goneCount: 0,
+        notices: [],
+      };
+    },
+    [`/drafts/${DRAFT_ID}/rebase`]: { ...NEWER, id: NEWER.id + 1, number: NEWER.number + 1 },
   });
   const { unmount } = render(
     <MemoryRouter initialEntries={[`/d/${DRAFT_ID}/edit`]}>
@@ -314,7 +334,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       ['docx', 'save-doc-edits'],
       ['xlsx', 'save-edits'],
     ] as const)(
-      'in a %s: said once, in the editor’s words, and Save is held until the edits are put on it',
+      'in a %s: said once, in the editor’s words, and Save is held: the edits go on it by its own merge and save',
       async (kind, testId) => {
         let moved = false;
         openEditor(kind, {
@@ -333,8 +353,10 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
         expect(said()).not.toContain('make the change again');
         expect(unavailable(screen.getByTestId(testId))).toBe(true);
         fireEvent.click(screen.getByTestId('put-on-newer'));
-        await until(() => !unavailable(screen.getByTestId(testId)));
-        expect(unavailable(screen.getByTestId(testId))).toBe(false);
+        await until(() => screen.queryByTestId('put-on-newer-save') !== null);
+        // a plain save would be refused again: the merge's own button saves them on it
+        expect(unavailable(screen.getByTestId(testId))).toBe(true);
+        expect(unavailable(screen.getByTestId('put-on-newer-save'))).toBe(false);
       },
     );
   });
@@ -347,7 +369,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
    */
   // a reload keeps the edits only where storage works (kept-storage-modes.test.tsx)
   it.runIf(mode === 'working')(
-    'the document editor, refused for a newer version and then loaded again: the edits, the newer version offered, Save held until they are put on it',
+    'the document editor, refused for a newer version and then loaded again: the edits, the newer version offered, put on it by its merge',
     async () => {
       let moved = false;
       const MOVED = 'Another version was added to this draft since you started.';
@@ -373,13 +395,15 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       const save = screen.getByTestId('save-doc-edits') as HTMLButtonElement;
       expect(unavailable(save)).toBe(true);
       fireEvent.click(screen.getByTestId('put-on-newer'));
-      await until(() => !unavailable(save));
-      fireEvent.click(save);
-      await until(() => saves(again.calls).length === 1);
-      expect(saves(again.calls)[0].body).toMatchObject({
-        headVersionId: NEWER.id,
+      await until(() => screen.queryByTestId('put-on-newer-save') !== null);
+      fireEvent.click(screen.getByTestId('put-on-newer-save'));
+      await until(() => again.calls.some((c) => c.path.endsWith('/rebase')));
+      expect(again.calls.find((c) => c.path.endsWith('/rebase'))?.body).toMatchObject({
+        editedOn: OLD.id,
+        onto: NEWER.id,
         blocks: [{ index: 0, text: 'The rent is 120.' }],
       });
+      expect(saves(again.calls)).toHaveLength(0);
     },
   );
 

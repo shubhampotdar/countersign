@@ -3,9 +3,12 @@
  * row number: the engine's own ("Row 3: …", in that side's rows) where it gives one, else counted
  * from where the conflict says its rows start. A line a choice writes that is on
  * neither side as it stands (the other side's edit, moved to where this choice puts it) is marked,
- * so the row the decision writes is said, not left to be worked out.
+ * so the row the decision writes is said, not left to be worked out. Inside a choice's button the
+ * lines are spans shown as lines (a button holds words only, never a list), and every space sits
+ * outside the inner spans, so the name a screen reader reads is "Row 2: 7 · 14 Row 3: …", never
+ * "Row 2:7 · 14".
  */
-import type { ReactElement } from 'react';
+import { Fragment, type ReactElement } from 'react';
 
 /** The first row a row conflict's lines stand at ("Rows 2–6 (at the starting point)"); else null. */
 export function firstRowOf(conflict: { kind: string; location: string }): number | null {
@@ -53,14 +56,19 @@ export function RowLines({
   firstRow,
   written = NONE,
   testId,
+  inButton = false,
 }: {
   lines: readonly string[];
   firstRow: number | null;
   written?: ReadonlySet<number>;
   testId?: string;
+  /** inside a choice's button: lines of spans, since a button holds no list */
+  inButton?: boolean;
 }): ReactElement {
+  const List = inButton ? 'span' : 'ul';
+  const Line = inButton ? 'span' : 'li';
   return (
-    <ul className="row-lines mono small" data-testid={testId}>
+    <List className="row-lines mono small" data-testid={testId}>
       {lines.map((line, place) => {
         // the engine's own number, where it gives one, is the row in that side; else counted
         const { row: given, text } = readLine(line);
@@ -68,13 +76,22 @@ export function RowLines({
         return (
           // lines never reorder and the same line may appear twice: its place is its identity
           // oxlint-disable-next-line react/no-array-index-key
-          <li key={place} data-written={written.has(place) || undefined}>
-            {row === null ? null : <span className="row-no">Row {row}: </span>}
-            {text}
-            {written.has(place) ? <span className="row-written"> (the edit goes here)</span> : null}
-          </li>
+          <Fragment key={place}>
+            {/* in a button's name, a space before each line (unseen beside a line shown as a
+                block), so the name never runs one line into the label or the next */}
+            {inButton ? ' ' : null}
+            <Line className="row-line" data-written={written.has(place) || undefined}>
+              {row === null ? null : <span className="row-no">Row {row}:</span>}
+              {row === null ? null : ' '}
+              {text}
+              {written.has(place) ? ' ' : null}
+              {written.has(place) ? (
+                <span className="row-written">(the edit goes here)</span>
+              ) : null}
+            </Line>
+          </Fragment>
         );
       })}
-    </ul>
+    </List>
   );
 }

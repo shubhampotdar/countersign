@@ -80,7 +80,11 @@ export async function addDraftVersion(
  * The draft, refused unless it is active and, when the request names the
  * version it started from, that is still the newest.
  */
-function startingHead(core: WorkflowCore, draftId: number, headVersionId?: number): DraftRow {
+export function startingHead(
+  core: WorkflowCore,
+  draftId: number,
+  headVersionId?: number,
+): DraftRow {
   const draft = core.records.draft(draftId);
   if (draft.status !== 'active')
     throw new HttpError('conflict', 'This draft has already been merged or closed.', {

@@ -7,6 +7,7 @@
  * the part of the sheet after </sheetData> is scanned.
  */
 import { isRelationshipType } from '../common/namespaces';
+import { isInternalTarget } from '../common/relationships';
 import { createHash } from 'node:crypto';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
@@ -434,7 +435,7 @@ function readNotes(
   text: TextCount,
 ): { notes: Record<string, string>; authors: Record<string, string> } {
   const rel = relationships(pkg, sheetPart, limits).find(
-    (candidate) => candidate.type?.endsWith('/comments') && candidate.mode !== 'External',
+    (candidate) => candidate.type?.endsWith('/comments') && isInternalTarget(candidate.mode),
   );
   const xml = rel ? pkg.text(resolveTarget(folderOf(sheetPart), rel.target)) : undefined;
   const notes: Record<string, string> = {};

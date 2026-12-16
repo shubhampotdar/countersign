@@ -110,6 +110,10 @@
   list-style: none;
   overflow-wrap: anywhere;
 }
+/* a line of rows inside a choice's button, a span there (a button holds no list) */
+.row-line {
+  display: block;
+}
 .row-no {
   color: var(--muted);
 }

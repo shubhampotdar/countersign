@@ -149,13 +149,22 @@ function formattedKeys(sheet: SheetModel | undefined): Iterable<string> {
  * The last row or column a sheet has a cell or a format on: a format on an
  * empty cell past the last value still has a place in the merged file.
  */
-export function formattedExtent(sheet: SheetModel, axis: 'row' | 'col'): number {
-  let last = axis === 'row' ? sheet.rowCount : sheet.colCount;
-  for (const key of formattedKeys(sheet)) {
-    const { r, c } = splitCellKey(key);
-    last = Math.max(last, axis === 'row' ? r : c);
-  }
-  return last;
+export function formattedExtent(sheet: SheetModel): { row: number; col: number } {
+  let row = sheet.rowCount;
+  let col = sheet.colCount;
+  // both axes in one pass, and no set of the places: a place in both lists counts once either way
+  // (three passes at the merge budget instead of six, bar case merge-budget-rebuild)
+  const reach = (keys: Iterable<string>): void => {
+    for (const key of keys) {
+      const { r, c } = splitCellKey(key);
+      if (r > row) row = r;
+      if (c > col) col = c;
+    }
+  };
+  reach(Object.keys(sheet.cells));
+  const formats = formatsOf(sheet);
+  if (formats) reach(Object.keys(formats.cells));
+  return { row, col };
 }
 
 export interface FormatSides<T> {

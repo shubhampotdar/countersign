@@ -14,6 +14,16 @@ export interface Relationship {
   mode?: string;
 }
 
+/**
+ * Whether a relationship's target is a part inside the package: its TargetMode
+ * absent or exactly `Internal`. Anything else (`External`, `external`,
+ * a value Office does not know) is outside the file and never read as a part
+ * (the server's twelfth look: a lower-case `external` was read as inside).
+ */
+export function isInternalTarget(mode: string | undefined): boolean {
+  return mode === undefined || mode === 'Internal';
+}
+
 /** The part a relationship target points at, from the folder of the part that has the relationship. */
 export function resolveTarget(baseDir: string, target: string): string {
   if (target.startsWith('/')) return target.slice(1);

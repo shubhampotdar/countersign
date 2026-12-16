@@ -8,6 +8,7 @@
  * Excel wrote it; this module finds it.
  */
 import type { Package } from '../common/archive';
+import { isInternalTarget } from '../common/relationships';
 import { attributesOf, escapeXml, setAttribute, unescapeXml } from '../common/xml';
 import { parseRange } from './a1';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
@@ -78,7 +79,7 @@ export function tablesOnSheet(
   if (!relsXml) return [];
   const out: TableDefinition[] = [];
   for (const rel of parseRelationships(relsXml, maxDepth)) {
-    if (rel.mode === 'External' || !rel.type?.endsWith('/table')) continue;
+    if (!isInternalTarget(rel.mode) || !rel.type?.endsWith('/table')) continue;
     const xml = pkg.text(resolveTarget(folderOf(sheetPath), rel.target));
     const table = xml === undefined ? null : tableDefinition(xml);
     if (table) out.push(table);

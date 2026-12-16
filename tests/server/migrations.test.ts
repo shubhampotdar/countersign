@@ -76,6 +76,9 @@ function seeded(): Connection {
   return sql;
 }
 
+/** a merge decision as a merge keeps it */
+const one = (conflict: string, choice: string): string => JSON.stringify({ id: conflict, choice });
+
 describe('migrations', () => {
   it('gives a new database every migration, and a second start applies none', () => {
     const file = databaseFile();
@@ -278,6 +281,44 @@ describe('migrations', () => {
       shouty: '#0D9488',
       chosen: '#0d9489',
     });
+    sql.close();
+  });
+
+  it('copies each decision of a merge by conflict, passing over lists it cannot read', () => {
+    const sql = new Connection(databaseFile());
+    const before = MIGRATIONS.findIndex((m) => m.name === 'decisions by conflict');
+    expect(before).toBeGreaterThan(0);
+    migrate(sql, MIGRATIONS.slice(0, before));
+    // merges as an older database may hold them, without the rows they point at
+    sql.exec('PRAGMA foreign_keys = OFF');
+    const columns = sql.all<{ name: string; notnull: number; type: string }>(
+      "SELECT name, \"notnull\", type FROM pragma_table_info('merges') WHERE name != 'id'",
+    );
+    const merge = (id: number, ok: number, decisions: string): void => {
+      const values: Record<string, string | number> = { id, ok, decisions };
+      const named = columns.filter((c) => c.notnull || c.name in values);
+      sql.run(
+        `INSERT INTO merges (id, ${named.map((c) => c.name).join(', ')}) VALUES (?, ${named.map(() => '?').join(', ')})`,
+        id,
+        ...named.map((c) => (c.name in values ? values[c.name] : c.type === 'INTEGER' ? 1 : '')),
+      );
+    };
+    merge(1, 1, `[${one('a', 'main')},${one('b', 'branch')},${one('a', 'base')}]`);
+    merge(2, 1, 'not json');
+    merge(3, 1, '{"id":"x"}');
+    merge(4, 1, `[1,"text",null,[${one('n', 'main')}],{"choice":"main"},${one('c', 'keep')}]`);
+    merge(5, 0, `[${one('r', 'main')}]`);
+    merge(6, 0, 'not json');
+    sql.exec('PRAGMA foreign_keys = ON');
+    migrate(sql, MIGRATIONS);
+    const rows = sql.all<{ merge: number; conflict: string; decision: string }>(
+      'SELECT merge_id AS merge, conflict_id AS conflict, decision FROM merge_decisions ORDER BY merge_id, conflict_id',
+    );
+    expect(rows).toEqual([
+      { merge: 1, conflict: 'a', decision: one('a', 'main') },
+      { merge: 1, conflict: 'b', decision: one('b', 'branch') },
+      { merge: 4, conflict: 'c', decision: one('c', 'keep') },
+    ]);
     sql.close();
   });
 

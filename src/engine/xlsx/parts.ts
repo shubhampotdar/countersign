@@ -8,6 +8,7 @@
  */
 
 import type { Package } from '../common/archive';
+import { isInternalTarget } from '../common/relationships';
 import type { Limits } from '../common/limits';
 import { XmlText } from '../common/xml-edit';
 import { reach } from './carry';
@@ -165,7 +166,7 @@ function shapesOf(pkg: Package, sheetPath: string, limits: Limits): string[] {
   const rels = parseRelationships(pkg.text(relsPathFor(sheetPath)) ?? '', limits.depth);
   const out: string[] = [];
   for (const rel of rels) {
-    if (rel.mode === 'External' || !DRAWING_RELATIONSHIP.test(rel.type ?? '')) continue;
+    if (!isInternalTarget(rel.mode) || !DRAWING_RELATIONSHIP.test(rel.type ?? '')) continue;
     const xml = pkg.text(resolveTarget(folderOf(sheetPath), rel.target));
     if (!xml) continue;
     const drawing = new XmlText(xml, DRAWING_NAMES, limits.depth);
@@ -245,7 +246,7 @@ export function inventory(
   for (const name of names) {
     if (!name.endsWith('.rels')) continue;
     for (const rel of parseRelationships(pkg.text(name) ?? '', limits.depth))
-      if (rel.mode === 'External' && !rel.type.endsWith('/hyperlink')) {
+      if (!isInternalTarget(rel.mode) && !rel.type.endsWith('/hyperlink')) {
         const key = `${LINK_KEY}${rel.type.replace(/^.*\//, '')}`;
         counts[key] = (counts[key] ?? 0) + 1;
       }

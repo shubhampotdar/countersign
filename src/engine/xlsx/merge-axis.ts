@@ -52,7 +52,33 @@ export interface AxisMergeInput {
   /** each side's array formulas and data tables, as the starting point's lines they cover */
   spansOfMain?: Span[];
   spansOfBranch?: Span[];
+  /**
+   * Lines a side added that the merge leaves out (1-based, on that side): the
+   * copy of a record the side moved, where the record was deleted on the other
+   * side or stands where the other side put it (moves.ts).
+   */
+  dropped?: Partial<Record<Side, ReadonlySet<number>>>;
+  /**
+   * Lines of the starting point a side deleted that the merge keeps, as the
+   * other side has them: where that side's move of the record was undone
+   * (moves.ts). The line comes from the other side alone.
+   */
+  kept?: Partial<Record<Side, ReadonlySet<number>>>;
+  /**
+   * Lines a side added that are its moved copy of a record (side line ->
+   * the record's line of the starting point). Where the record's own line is
+   * in the merge after all (a decision kept it where it was), the copy is left
+   * out, so no record appears twice, and the record's own line takes its content
+   * from the copy; the result names the lines left out.
+   */
+  copies?: Partial<Record<Side, ReadonlyMap<number, number>>>;
 }
+
+/** A side's position of a line, undefined where it has none (deleted, or kept without it: `KEPT_WITHOUT`). */
+const sourced = (position: number): number | undefined => (position > 0 ? position : undefined);
+
+/** A line a side deleted and the merge keeps from the other side: present, with no line of this side's. */
+const KEPT_WITHOUT = -1;
 
 /** A line whose deletion would cut an array formula or a data table, and whose it is. */
 type Cuts = Map<number, { span: Span; owner: Side }>;
@@ -79,6 +105,66 @@ export interface AxisMergeResult {
   deleted: number;
   /** what the merge did with lines both sides added past the end, when it moved one side's */
   notices?: string[];
+  /** moved copies left out because the record's own line is in the merge (`copies`) */
+  copiesLeftOut?: Array<{ side: Side; line: number }>;
+  /** lines of the starting point kept because a decision left out their moved copy (`copies`) */
+  recordsRestored?: number[];
+}
+
+/** Leaves out each moved copy whose record's own line is in the merge (`AxisMergeInput.copies`). */
+function oneCopy(
+  origins: Origin[],
+  copies: AxisMergeInput['copies'],
+  layouts: Record<Side, SideLayout>,
+): { origins: Origin[]; leftOut: Array<{ side: Side; line: number }>; restored: number[] } {
+  const leftOut: Array<{ side: Side; line: number }> = [];
+  const restored: number[] = [];
+  if (!copies?.main?.size && !copies?.branch?.size) return { origins, leftOut, restored };
+  const present = new Map(
+    origins.flatMap((origin) =>
+      origin.base === undefined ? [] : [[origin.base, origin] as const],
+    ),
+  );
+  const kept = origins.filter((origin) => {
+    if (origin.base !== undefined) return true;
+    for (const side of ['main', 'branch'] as const) {
+      const line = origin[side];
+      const record = line === undefined ? undefined : copies[side]?.get(line);
+      if (line === undefined || record === undefined || !present.has(record)) continue;
+      // a line both added holds the other side's too: keep it unless that is a copy left out as well
+      const other = side === 'main' ? origin.branch : origin.main;
+      if (other !== undefined) continue;
+      leftOut.push({ side, line });
+      // the record stands where its own line is, with the copy's content: the side's edits of it, and
+      // the other side's carried onto it (merge.ts movesCarried)
+      const own = present.get(record);
+      if (own && own[side] === undefined) own[side] = line;
+      return false;
+    }
+    return true;
+  });
+  // a record whose copy a decision left out (a block of rows taken from the other side), and whose
+  // own line went with the move: its own line stays, as the other side has it, with the copy's content
+  const copied = new Set<number>();
+  for (const origin of kept)
+    for (const side of ['main', 'branch'] as const) {
+      const line = origin[side];
+      const record =
+        line === undefined || origin.base !== undefined ? undefined : copies[side]?.get(line);
+      if (record !== undefined) copied.add(record);
+    }
+  for (const side of ['main', 'branch'] as const)
+    for (const [line, record] of copies[side] ?? []) {
+      const otherSide: Side = side === 'main' ? 'branch' : 'main';
+      const there = layouts[otherSide].positionOf[record] ?? 0;
+      if (present.has(record) || copied.has(record) || there <= 0) continue;
+      const origin: Origin = { base: record, [otherSide]: there, [side]: line };
+      const at = kept.findIndex((one) => one.base !== undefined && one.base > record);
+      kept.splice(at < 0 ? kept.length : at, 0, origin);
+      present.set(record, origin);
+      restored.push(record);
+    }
+  return { origins: kept, leftOut, restored };
 }
 
 /** One side's lines seen from the starting point. */
@@ -89,7 +175,12 @@ interface SideLayout {
   insertedBefore: Map<number, number[]>;
 }
 
-function sideLayout(pairs: AlignPair[], baseLength: number): SideLayout {
+function sideLayout(
+  pairs: AlignPair[],
+  baseLength: number,
+  dropped?: ReadonlySet<number>,
+  kept?: ReadonlySet<number>,
+): SideLayout {
   const positionOf = Array.from({ length: baseLength + 2 }, () => 0);
   const insertedBefore = new Map<number, number[]>();
   let nextBase = baseLength + 1;
@@ -98,7 +189,8 @@ function sideLayout(pairs: AlignPair[], baseLength: number): SideLayout {
     if (pair.a !== null) {
       nextBase = pair.a + 1;
       if (pair.b !== null) positionOf[pair.a + 1] = pair.b + 1;
-    } else {
+      else if (kept?.has(pair.a + 1)) positionOf[pair.a + 1] = KEPT_WITHOUT;
+    } else if (!dropped?.has(pair.b + 1)) {
       // collected backwards and reversed once below: adding at the front would copy the list each time
       const list = insertedBefore.get(nextBase);
       if (list) list.push(pair.b + 1);
@@ -383,8 +475,13 @@ function replaceEdits(
 /** The lines of the merged sheet along one axis, with where each came from. */
 export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeResult {
   const baseLength = input.axis === 'row' ? input.base.rowCount : input.base.colCount;
-  const main = sideLayout(input.mainPairs, baseLength);
-  const branch = sideLayout(input.branchPairs, baseLength);
+  const main = sideLayout(input.mainPairs, baseLength, input.dropped?.main, input.kept?.main);
+  const branch = sideLayout(
+    input.branchPairs,
+    baseLength,
+    input.dropped?.branch,
+    input.kept?.branch,
+  );
   const cuts = cutLines(input, main, branch);
   const origins: Origin[] = [];
   const notices: string[] = [];
@@ -417,7 +514,10 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
         to,
         replacedBy,
         newLines: span.flatMap((at) => layoutOf(replacedBy).insertedBefore.get(at) ?? []),
-        editedLines: span.slice(0, -1).map((line) => layoutOf(editedBy).positionOf[line]),
+        editedLines: span
+          .slice(0, -1)
+          .map((line) => layoutOf(editedBy).positionOf[line])
+          .filter((line) => line > 0),
       });
       const choice = log.decide(conflict, replacedBy);
       if (choice === replacedBy) {
@@ -428,7 +528,7 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
             main.insertedBefore.get(gap) ?? [],
             branch.insertedBefore.get(gap) ?? [],
           );
-          origins.push(...here);
+          for (const item of here) origins.push(item);
           inserted += here.length;
           deleted++;
         }
@@ -437,21 +537,21 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
           main.insertedBefore.get(to) ?? [],
           branch.insertedBefore.get(to) ?? [],
         );
-        origins.push(...here);
+        for (const item of here) origins.push(item);
         inserted += here.length;
       } else {
         // the edited rows, with what the editing side inserted around them
         const editedRows: Origin[] = [];
         for (gap = from; gap < to; gap++) {
-          editedRows.push(...onlyOf(editedBy, gap));
-          editedRows.push({ base: gap, [editedBy]: layoutOf(editedBy).positionOf[gap] });
+          for (const item of onlyOf(editedBy, gap)) editedRows.push(item);
+          editedRows.push({ base: gap, [editedBy]: sourced(layoutOf(editedBy).positionOf[gap]) });
         }
-        editedRows.push(...onlyOf(editedBy, to));
+        for (const item of onlyOf(editedBy, to)) editedRows.push(item);
         // and for both, the replacing side's rows: Main's version first
         const newRows = choice === 'both' ? span.flatMap((at) => onlyOf(replacedBy, at)) : [];
         const here =
           replacedBy === 'main' ? [...newRows, ...editedRows] : [...editedRows, ...newRows];
-        origins.push(...here);
+        for (const item of here) origins.push(item);
         inserted += here.filter((origin) => origin.base === undefined).length;
       }
       gap = to;
@@ -462,7 +562,7 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
       const kept = winner === 'main' ? main : branch;
       for (; gap < region.end; gap++) {
         const here = insertedAt(gap, winner);
-        origins.push(...here);
+        for (const item of here) origins.push(item);
         inserted += here.length;
         if (!kept.positionOf[gap]) {
           deleted++;
@@ -470,12 +570,12 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
         }
         origins.push({
           base: gap,
-          main: main.positionOf[gap] || undefined,
-          branch: branch.positionOf[gap] || undefined,
+          main: sourced(main.positionOf[gap]),
+          branch: sourced(branch.positionOf[gap]),
         });
       }
       const here = insertedAt(gap, winner);
-      origins.push(...here);
+      for (const item of here) origins.push(item);
       inserted += here.length;
     } else {
       // lines both sides deleted from here on, and the gaps around them
@@ -489,7 +589,7 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
         gap > baseLength
           ? appendedLines(input, mainLines, branchLines, origins.length + 1, notices)
           : insertedLines(input, mainLines, branchLines);
-      origins.push(...here);
+      for (const item of here) origins.push(item);
       inserted += here.length;
     }
     start = gap;
@@ -500,11 +600,15 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
       deleted++;
       continue;
     }
-    origins.push({
-      base: gap,
-      main: mainPosition || undefined,
-      branch: branchPosition || undefined,
-    });
+    origins.push({ base: gap, main: sourced(mainPosition), branch: sourced(branchPosition) });
   }
-  return notices.length ? { origins, inserted, deleted, notices } : { origins, inserted, deleted };
+  const single = oneCopy(origins, input.copies, { main, branch });
+  return {
+    origins: single.origins,
+    inserted: inserted - single.leftOut.length,
+    deleted: deleted - single.restored.length,
+    ...(notices.length ? { notices } : {}),
+    ...(single.leftOut.length ? { copiesLeftOut: single.leftOut } : {}),
+    ...(single.restored.length ? { recordsRestored: single.restored } : {}),
+  };
 }

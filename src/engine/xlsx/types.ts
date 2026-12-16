@@ -158,7 +158,7 @@ function addTo(map: Map<number, CellModel[]>, at: number, cell: CellModel): void
 
 export function linesOf(sheet: SheetModel): SheetLines {
   const lines: SheetLines = { rows: new Map(), cols: new Map() };
-  for (const cell of Object.values(sheet.cells)) {
+  for (const cell of cellList(sheet)) {
     addTo(lines.rows, cell.r, cell);
     addTo(lines.cols, cell.c, cell);
   }
@@ -276,4 +276,72 @@ export function isEmptyCell(cell: Pick<CellModel, 'formula' | 'value'> | undefin
   if (!cell) return true;
   if (cell.formula) return false;
   return cell.value === null || cell.value === '';
+}
+
+/**
+ * The cell lists made during a read-only pass (`listingCells`), by cell
+ * record, and each record with its list in the order made: undefined outside
+ * one.
+ */
+interface CellListing {
+  byCells: WeakMap<SheetModel['cells'], CellModel[]>;
+  made: Array<[SheetModel['cells'], CellModel[]]>;
+}
+
+let cellLists: CellListing | undefined;
+
+/**
+ * A sheet's cells as a list, to be read and not changed. Within
+ * `listingCells` each sheet's list is made once: a workbook at the merge
+ * budget holds 300,000 cells, and listing them again for each of the passes
+ * recalculation makes over each version cost seconds in one merge (bar case
+ * merge-budget-rebuild).
+ */
+export function cellList(sheet: Pick<SheetModel, 'cells'>): CellModel[] {
+  if (!cellLists) return Object.values(sheet.cells);
+  let list = cellLists.byCells.get(sheet.cells);
+  if (!list) {
+    list = Object.values(sheet.cells);
+    cellLists.byCells.set(sheet.cells, list);
+    cellLists.made.push([sheet.cells, list]);
+  }
+  return list;
+}
+
+/** Thrown when a cell record listed in a `listingCells` pass was written during it. */
+export class ListedCellsWritten extends Error {
+  constructor() {
+    super('Engine invariant broken: a cell was written during a pass that lists each sheet once');
+    this.name = 'ListedCellsWritten';
+  }
+}
+
+/** Whether a cell record still holds exactly the cells, in the order, of the list made of it. */
+function stillListed(cells: SheetModel['cells'], list: readonly CellModel[]): boolean {
+  let i = 0;
+  for (const key in cells) if (cells[key] !== list[i++]) return false;
+  return i === list.length;
+}
+
+/**
+ * Runs `pass` with each sheet's cell list made once (`cellList`). Only a pass
+ * that writes no cell into a record it reads (it makes new records and new
+ * sheets) and that runs to its end without waiting may run so. Every list is
+ * checked against its record at the end: a cell written, added or removed in
+ * one during the pass refuses the pass's result (`ListedCellsWritten`), so
+ * no listing outlives a write.
+ */
+export function listingCells<T>(pass: () => T): T {
+  if (cellLists) return pass();
+  const scope: CellListing = { byCells: new WeakMap(), made: [] };
+  cellLists = scope;
+  let result: T;
+  try {
+    result = pass();
+  } finally {
+    cellLists = undefined;
+  }
+  for (const [cells, list] of scope.made)
+    if (!stillListed(cells, list)) throw new ListedCellsWritten();
+  return result;
 }

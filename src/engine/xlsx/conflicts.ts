@@ -104,6 +104,38 @@ export function sheetRenameConflict(
   };
 }
 
+/**
+ * Two different sheets would take one name (sheet names do not depend on
+ * case): Main's sheet and the draft's, each named so by its side, a rename or
+ * an added sheet (the sixteenth review, should 3 and minor 3). Each option
+ * keeps both sheets' data and says what each is called. Decisions: 'main' or
+ * 'branch'.
+ */
+export function sheetNameClashConflict(clash: {
+  name: string;
+  /** what each side's sheet is, e.g. "Main renamed “T” to “q2”" */
+  main: string;
+  branch: string;
+  /** each option's names, e.g. "“q2” is Main’s sheet (was “T”); the draft’s keeps “S”" */
+  mainKeeps: string;
+  branchKeeps: string;
+}): MergeConflict {
+  return {
+    id: `nameclash|${clash.name.toLowerCase()}`,
+    kind: 'sheet-rename',
+    sheet: clash.name,
+    location: 'Sheet name',
+    description: `Two different sheets would be called “${clash.name}” (sheet names do not depend on case). One keeps the name and the other its own; neither sheet’s content is lost.`,
+    main: { exists: true, text: clash.main },
+    branch: { exists: true, text: clash.branch },
+    options: [
+      { key: 'main', label: clash.mainKeeps },
+      { key: 'branch', label: clash.branchKeeps },
+    ],
+    allowCustom: false,
+  };
+}
+
 /** Both sides added a sheet with the same name and different contents. Decisions: 'main' or 'branch'. */
 export function sheetAddAddConflict(sheetName: string): MergeConflict {
   return {
@@ -739,6 +771,95 @@ export function rowReadingConflict(reading: RowReading): MergeConflict {
     },
     // the reading the merge chose first; each lists the rows as it writes them
     options: [chosen, other].map((key) => ({ key, label: label(key), lines: linesOf(key) })),
+    allowCustom: false,
+  };
+}
+
+/**
+ * A record one side deleted and the other moved and edited (the sixteenth
+ * review, must 1): deleted, or kept where the mover put it, with its edits.
+ * Keyed as a row deleted and edited is, by its row at the starting point.
+ */
+export function rowMovedDeletedConflict(move: {
+  sheetName: string;
+  base: SheetModel;
+  baseRow: number;
+  deletedBy: Side;
+  mover: SheetModel;
+  moverRow: number;
+  label?: string;
+}): MergeConflict {
+  const { deletedBy, baseRow, moverRow } = move;
+  const mover = otherSide(deletedBy);
+  const named = move.label ? ` (“${move.label}”)` : '';
+  const moved: ConflictVersion = { exists: true, text: lineSummary(move.mover, 'row', moverRow) };
+  const gone: ConflictVersion = { exists: false, text: 'Row deleted' };
+  return {
+    id: `row|${move.base.name}|${baseRow}`,
+    kind: 'row-delete-edit',
+    sheet: move.sheetName,
+    location: `Row ${baseRow} (at the starting point)`,
+    ...(move.label ? { label: move.label } : {}),
+    description: `${sideSubject(deletedBy)} deleted this row${named}, but ${sideObject(mover)} moved it to row ${moverRow} and edited it.`,
+    base: { exists: true, text: lineSummary(move.base, 'row', baseRow) },
+    main: mover === 'main' ? moved : gone,
+    branch: mover === 'branch' ? moved : gone,
+    options: [
+      { key: 'delete', label: 'Delete the row' },
+      {
+        key: 'keep',
+        label: `Keep the row with ${sideOwner(mover)}’s edits, at ${sideOwner(mover)}’s row ${moverRow}`,
+      },
+    ],
+    allowCustom: false,
+  };
+}
+
+/** A side's order of rows, a line each. */
+function orderLines(side: { sheet: SheetModel; rows: number[] }): string[] {
+  return side.rows.map((row) => lineSummary(side.sheet, 'row', row));
+}
+
+/** A side's order of rows, each by its label (its first value), in the order the side has them. */
+function orderShown(side: { sheet: SheetModel; rows: number[] }): ConflictVersion {
+  const labels = side.rows.map((row) =>
+    cellsOnLine(side.sheet, 'row', row).find((cell) => !isEmptyCell(cell)),
+  );
+  const named = labels.map((cell) =>
+    cell ? (cell.text ?? formatValue(cell.value, cell.numFmt)) : '(empty)',
+  );
+  const most = LINE_SUMMARY_VALUES * 2;
+  return {
+    exists: true,
+    text: `Rows ${side.rows[0]}–${side.rows.at(-1)}: ${named.slice(0, most).join(', ')}${named.length > most ? ', …' : ''}`,
+  };
+}
+
+/**
+ * Both sides put the rows of one sheet in different orders (two sorts, or
+ * one record moved to two places): one side's order, never a record twice
+ * (the sixteenth review, must 1). Each option lists the rows in the order it
+ * writes them.
+ */
+export function rowOrderConflict(order: {
+  sheetName: string;
+  base: SheetModel;
+  main: { sheet: SheetModel; rows: number[] };
+  branch: { sheet: SheetModel; rows: number[] };
+}): MergeConflict {
+  return {
+    id: `item|rows|${order.base.name}`,
+    kind: 'item',
+    sheet: order.sheetName,
+    location: 'The order of the rows',
+    description: `Main and this draft both moved rows of this sheet, into different orders. The merge keeps one order, so no row appears twice.`,
+    base: { exists: true, text: 'The rows in their starting order' },
+    main: orderShown(order.main),
+    branch: orderShown(order.branch),
+    options: [
+      { key: 'main', label: 'Keep Main’s order', lines: orderLines(order.main) },
+      { key: 'branch', label: 'Keep the draft’s order', lines: orderLines(order.branch) },
+    ],
     allowCustom: false,
   };
 }

@@ -27,10 +27,14 @@ import {
   rowReadingConflict,
   type ReadingLanding,
   sheetAddAddConflict,
+  sheetNameClashConflict,
   sheetDeleteEditConflict,
   sheetRenameConflict,
   type Span,
+  cellConflict,
+  type CellVersion,
 } from './conflicts';
+import { colLabel, joinLabels, rowLabel } from './labels';
 import { parseRange, toA1 } from './a1';
 import { pairedWith, type RowDispute } from './readings';
 import { spanRanges } from './spans';
@@ -50,7 +54,8 @@ import { calibrationsFor, changedFromMain } from './changed';
 import { mergeItems } from './items-merge';
 import { tableNaming, type AddedRename } from './renames';
 import { nameClashes } from './name-clashes';
-import { movedRows } from './moved-rows';
+import { decideMoves, laidColumns, sideMoves, type MovePlan, type Moves } from './moves';
+import { cellText } from './moved-rows';
 import { notRecalculatedNotice, recalcModel } from './recalc';
 import {
   cellKey,
@@ -63,6 +68,7 @@ import {
   type TableRange,
   type Workbook,
   type WorkbookModel,
+  listingCells,
 } from './types';
 import type { AxisMap } from './formula';
 import { bothFormattedNotices, formattedExtent, mergeFormats } from './cell-format';
@@ -92,6 +98,10 @@ export interface MergeResult {
   inputs?: { main: WorkbookModel; branch: WorkbookModel };
   /** rows (`baseSheet|row`, lower-cased) a decided reading deleted as its option said: the self-check takes them as decided */
   rowsDeleted?: string[];
+  /** rows a side added that moves left out (`side|baseSheet|row`, side row): a record's copy where the record was deleted, or stands elsewhere (moves.ts) */
+  rowsDropped?: string[];
+  /** rows of the starting point (`baseSheet|row`) a side deleted to move them that the merge kept, its move undone */
+  rowsKept?: string[];
   /**
    * Plain sentences about work the merge did not do, when there are any:
    * RECALC_SKIPPED, RECALC_TOO_MUCH_TEXT or RECALC_FAILED (recalc.ts) when the
@@ -156,8 +166,11 @@ function sideOf(
   workbook: WorkbookModel,
   givenRows?: ReadonlyMap<number, AlignPair[]>,
 ): SideDiff {
-  const context = buildDiffContext(base, workbook, givenRows);
-  return { workbook, context, diff: diffWorkbooks(base, workbook, context) };
+  // aligning and comparing change no cell: each sheet's cells listed once (types.ts cellList)
+  return listingCells(() => {
+    const context = buildDiffContext(base, workbook, givenRows);
+    return { workbook, context, diff: diffWorkbooks(base, workbook, context) };
+  });
 }
 
 /**
@@ -172,6 +185,8 @@ function sideOf(
 function movesCarried(
   base: WorkbookModel,
   sides: { main: SideDiff; branch: SideDiff },
+  carried: ReadonlyMap<number, Record<'main' | 'branch', Moves>>,
+  log: ConflictLog,
 ): { main: SideDiff; branch: SideDiff } {
   const rewrites = { main: new Rewrites(), branch: new Rewrites() };
   for (const side of ['main', 'branch'] as const) {
@@ -182,18 +197,16 @@ function movesCarried(
       const [ownIndex, otherIndex] = [sideIndex(own, baseIndex), sideIndex(other, baseIndex)];
       if (ownIndex === null || otherIndex === null) continue;
       const baseSheet = base.sheets[baseIndex];
-      const moved = movedRows(
-        baseSheet,
-        own.workbook.sheets[ownIndex],
-        alignment.rows,
-        alignment.cols,
-      );
-      if (!moved.size) continue;
+      const moved = carried.get(baseIndex)?.[side];
+      if (!moved?.size) continue;
       const columns = partnersOf(alignment.cols);
       const otherSheet = other.workbook.sheets[otherIndex];
-      for (const change of sheetDiffFor(other, baseSheet.name)?.changes ?? []) {
-        if (change.type === 'recalc' || change.type === 'format') continue;
-        const row = moved.get(change.oldR);
+      const ownSheet = own.workbook.sheets[ownIndex];
+      const changes = (sheetDiffFor(other, baseSheet.name)?.changes ?? []).filter(
+        (change) => change.type !== 'recalc' && change.type !== 'format',
+      );
+      for (const change of changes) {
+        const row = moved.get(change.oldR)?.row;
         const column = columns.get(change.oldC);
         if (row === undefined || column === null || column === undefined) continue;
         const place = {
@@ -202,8 +215,39 @@ function movesCarried(
           newR: change.newR,
           newC: change.newC,
         };
+        // the other side's change leaves its copy of the record either way: the record is the mover's
         rewrites[otherName].revert(otherIndex, place, baseSheet);
-        rewrites[side].lay(ownIndex, row, column, place, otherSheet);
+        const was = cellText(getCell(baseSheet, change.oldR, change.oldC));
+        const mine = getCell(ownSheet, row, column);
+        const theirs = getCell(otherSheet, change.newR, change.newC);
+        const ownText = cellText(mine);
+        if (ownText === was) {
+          rewrites[side].lay(ownIndex, row, column, place, otherSheet);
+          continue;
+        }
+        // the mover changed this cell too: the same change agrees; a different one is asked
+        if (ownText === cellText(theirs)) continue;
+        const versions = {
+          [side]: { cell: mine, r: row, c: column },
+          [otherName]: { cell: theirs, r: change.newR, c: change.newC },
+        } as Record<'main' | 'branch', CellVersion>;
+        const choice = movedCellChoice(
+          log,
+          baseSheet,
+          sides.main.workbook.sheets[side === 'main' ? ownIndex : otherIndex].name,
+          place,
+          versions,
+          side,
+        );
+        if (choice === otherName) rewrites[side].lay(ownIndex, row, column, place, otherSheet);
+        else if (choice === 'base')
+          rewrites[side].lay(
+            ownIndex,
+            row,
+            column,
+            { ...place, newR: change.oldR, newC: change.oldC },
+            baseSheet,
+          );
       }
     }
   }
@@ -214,6 +258,139 @@ function movesCarried(
       out[side] = sideOf(base, workbook, withChosen(sides[side], new Map(), workbook));
   }
   return out;
+}
+
+/**
+ * A cell of a moved record both sides changed to different things: asked
+ * where the record stands (`at`, a side), with no typed value (the record has
+ * no one place for it). Returns 'main', 'branch' or 'base'.
+ */
+function movedCellChoice(
+  log: ConflictLog,
+  baseSheet: SheetModel,
+  sheetName: string,
+  place: { oldR: number; oldC: number },
+  versions: Record<'main' | 'branch', CellVersion>,
+  at: 'main' | 'branch',
+): string {
+  const conflict: MergeConflict = {
+    ...cellConflict({
+      sheetName,
+      r: versions[at].r,
+      c: versions[at].c,
+      baseSheetName: baseSheet.name,
+      label: joinLabels(
+        rowLabel(baseSheet, place.oldR, place.oldC),
+        colLabel(baseSheet, place.oldC, place.oldR),
+      ),
+      base: { cell: getCell(baseSheet, place.oldR, place.oldC), r: place.oldR, c: place.oldC },
+      main: versions.main,
+      branch: versions.branch,
+    }),
+    allowCustom: false,
+  };
+  return log.decide(conflict, 'main');
+}
+
+/**
+ * Records moved, as record identity (moves.ts, the sixteenth review, must 1):
+ * per sheet, which moved copies the rows' merge leaves out, which deleted rows
+ * it keeps, and a side's edits of a record laid on the other side's copy of it.
+ * Returns the sides (rewritten where a record's edits were laid), each sheet's
+ * plan, and the moves left for `movesCarried`.
+ */
+function movesDecided(
+  base: WorkbookModel,
+  sides: { main: SideDiff; branch: SideDiff },
+  log: ConflictLog,
+): {
+  sides: { main: SideDiff; branch: SideDiff };
+  plans: Map<number, MovePlan>;
+  carried: Map<number, Record<'main' | 'branch', Moves>>;
+} {
+  const plans = new Map<number, MovePlan>();
+  const carried = new Map<number, Record<'main' | 'branch', Moves>>();
+  const rewrites = { main: new Rewrites(), branch: new Rewrites() };
+  for (const [baseIndex, mainAlignment] of sides.main.context.alignments) {
+    const branchAlignment = sides.branch.context.alignments.get(baseIndex);
+    const [mainIndex, branchIndex] = [
+      sideIndex(sides.main, baseIndex),
+      sideIndex(sides.branch, baseIndex),
+    ];
+    if (!branchAlignment || mainIndex === null || branchIndex === null) continue;
+    const baseSheet = base.sheets[baseIndex];
+    const sheets = {
+      main: sides.main.workbook.sheets[mainIndex],
+      branch: sides.branch.workbook.sheets[branchIndex],
+    };
+    const rows = { main: mainAlignment.rows, branch: branchAlignment.rows };
+    const cols = { main: mainAlignment.cols, branch: branchAlignment.cols };
+    const moves = {
+      main: sideMoves(baseSheet, sheets.main, rows.main, cols.main),
+      branch: sideMoves(baseSheet, sheets.branch, rows.branch, cols.branch),
+    };
+    if (!moves.main.size && !moves.branch.size) continue;
+    const plan = decideMoves({
+      sheetName: sheets.main.name,
+      base: baseSheet,
+      sheets,
+      rows,
+      moves,
+      log,
+    });
+    plans.set(baseIndex, plan);
+    const indexOf = { main: mainIndex, branch: branchIndex };
+    for (const lay of plan.lays)
+      for (const { baseCol, fromCol, ontoCol, clash } of laidColumns(
+        lay,
+        baseSheet,
+        sheets,
+        cols,
+      )) {
+        const place = { oldR: lay.baseRow, oldC: baseCol, newR: lay.fromRow, newC: fromCol };
+        const choice = clash
+          ? movedCellChoice(
+              log,
+              baseSheet,
+              sheets.main.name,
+              place,
+              {
+                [lay.onto]: {
+                  cell: getCell(sheets[lay.onto], lay.ontoRow, ontoCol),
+                  r: lay.ontoRow,
+                  c: ontoCol,
+                },
+                [lay.from]: {
+                  cell: getCell(sheets[lay.from], lay.fromRow, fromCol),
+                  r: lay.fromRow,
+                  c: fromCol,
+                },
+              } as Record<'main' | 'branch', CellVersion>,
+              lay.onto,
+            )
+          : lay.from;
+        if (choice === lay.from)
+          rewrites[lay.onto].lay(indexOf[lay.onto], lay.ontoRow, ontoCol, place, sheets[lay.from]);
+        else if (choice === 'base')
+          rewrites[lay.onto].lay(
+            indexOf[lay.onto],
+            lay.ontoRow,
+            ontoCol,
+            { ...place, newR: lay.baseRow, newC: baseCol },
+            baseSheet,
+          );
+      }
+    const left = (side: 'main' | 'branch'): Moves =>
+      new Map([...moves[side]].filter(([row]) => !plan.undone[side].has(row)));
+    carried.set(baseIndex, { main: left('main'), branch: left('branch') });
+  }
+  const out = { ...sides };
+  for (const side of ['main', 'branch'] as const) {
+    const workbook = rewrites[side].applied(sides[side].workbook);
+    if (workbook !== sides[side].workbook)
+      out[side] = sideOf(base, workbook, withChosen(sides[side], new Map(), workbook));
+  }
+  return { sides: out, plans, carried };
 }
 
 /**
@@ -384,32 +561,64 @@ function spliced(chosen: AlignPair[], segments: Segment[]): AlignPair[] {
   let at = 0;
   for (const segment of segments.toSorted((x, y) => x.from - y.from)) {
     if (segment.from < at) continue;
-    out.push(...chosen.slice(at, segment.from), ...segment.pairs);
+    // one at a time: a spread of a whole sheet's rows overflows the stack
+    for (let i = at; i < segment.from; i++) out.push(chosen[i]);
+    for (const pair of segment.pairs) out.push(pair);
     at = segment.to + 1;
   }
-  out.push(...chosen.slice(at));
+  for (let i = at; i < chosen.length; i++) out.push(chosen[i]);
   return out;
 }
 
 /** The other side's rows (1-based) holding the given rows of the starting point, with any it added between them. */
 function otherRowsOf(pairs: AlignPair[], rows: number[]): number[] {
-  const held = rows.flatMap((row) => partnersOf(pairs).get(row) ?? []);
-  if (!held.length) return [];
-  const [low, high] = [Math.min(...held), Math.max(...held)];
-  return Array.from({ length: high - low + 1 }, (_, i) => low + i);
+  const position = positionsOf(pairs);
+  const range = new Range();
+  for (const row of rows) range.add(position[row] ?? 0);
+  return range.rows();
 }
 
 /** The side's rows (1-based) a dispute's block covers under either reading, first to last. */
 function sideRowsOf(chosen: AlignPair[], dispute: RowDispute): number[] {
   const [first, last] = dispute.span;
-  const rows: number[] = [...dispute.added];
-  for (const pairs of [chosen, dispute.other])
-    for (const pair of pairs)
-      if (pair.a !== null && pair.b !== null && pair.a + 1 >= first && pair.a + 1 <= last)
-        rows.push(pair.b + 1);
-  if (!rows.length) return [];
-  const [low, high] = [Math.min(...rows), Math.max(...rows)];
-  return Array.from({ length: high - low + 1 }, (_, i) => low + i);
+  const range = new Range();
+  for (const row of dispute.added) range.add(row);
+  for (const position of [positionsOf(chosen), positionsOf(dispute.other)])
+    for (let row = first; row <= last; row++) range.add(position[row] ?? 0);
+  return range.rows();
+}
+
+/**
+ * Each row of the starting point (1-based) to its partner's row in `pairs`, 0
+ * where it has none. Kept per pairing: a sheet's disputes each read the whole
+ * pairing, and building it for each, or each row, grew with the square of the
+ * rows (the sixteenth review, must 2).
+ */
+const pairingPositions = new WeakMap<readonly AlignPair[], Int32Array>();
+function positionsOf(pairs: readonly AlignPair[]): Int32Array {
+  const known = pairingPositions.get(pairs);
+  if (known) return known;
+  let most = 0;
+  for (const pair of pairs) if (pair.a !== null && pair.a + 1 > most) most = pair.a + 1;
+  const out = new Int32Array(most + 1);
+  for (const pair of pairs) if (pair.a !== null && pair.b !== null) out[pair.a + 1] = pair.b + 1;
+  pairingPositions.set(pairs, out);
+  return out;
+}
+
+/** The first and last of some rows (1-based; 0 is none), as every row between: no spread over a long list. */
+class Range {
+  private low = Infinity;
+  private high = -Infinity;
+  add(row: number): void {
+    if (row <= 0) return;
+    if (row < this.low) this.low = row;
+    if (row > this.high) this.high = row;
+  }
+  rows(): number[] {
+    if (this.high < this.low) return [];
+    return Array.from({ length: this.high - this.low + 1 }, (_, i) => this.low + i);
+  }
 }
 
 /**
@@ -626,10 +835,80 @@ class SheetPlanner {
       const name = this.main.workbook.sheets[pair.b].name;
       this.pending.push({ name, kind: 'main', mainIndex: pair.b, order: pair.b });
     }
+    this.namesClashing();
     for (const pair of this.branch.context.match.pairs)
       if (pair.a === null) this.planBranchAddition(pair.b);
     this.pending.sort((x, y) => x.order - y.order);
     return this.pending;
+  }
+
+  /** Who gave a planned sheet its name, and the name it has otherwise (for a sheet of the starting point). */
+  private namedBy(planned: PendingSheet): { by: Side; other?: string; was?: string } | undefined {
+    if (planned.kind === 'main') return { by: 'main' };
+    if (planned.kind === 'branch') return { by: 'branch' };
+    if (planned.kind !== 'three-way' || planned.baseIndex === undefined) return undefined;
+    const was = this.base.sheets[planned.baseIndex].name;
+    const mainName = this.main.workbook.sheets[must(planned.mainIndex, 'three-way')].name;
+    const branchName = this.branch.workbook.sheets[must(planned.branchIndex, 'three-way')].name;
+    if (planned.name === mainName && mainName !== was)
+      return { by: 'main', other: branchName, was };
+    if (planned.name === branchName && branchName !== was)
+      return { by: 'branch', other: mainName, was };
+    return undefined;
+  }
+
+  /** A name free in the plan: the name itself, or "Name (2)", "Name (3)"… */
+  private freeName(name: string): string {
+    const taken = new Set(this.pending.map((planned) => planned.name.toLowerCase()));
+    for (let n = 2; ; n++) if (!taken.has(`${name} (${n})`.toLowerCase())) return `${name} (${n})`;
+  }
+
+  /**
+   * Two planned sheets of one name, one named so by Main and one by the draft
+   * (renamed, or added by Main): asked which keeps it. The other keeps the
+   * name its other side gives it, or "Name (2)" for an added sheet.
+   */
+  private namesClashing(): void {
+    const byName = new Map<string, PendingSheet[]>();
+    for (const planned of this.pending) {
+      const key = planned.name.toLowerCase();
+      const group = byName.get(key);
+      if (group) group.push(planned);
+      else byName.set(key, [planned]);
+    }
+    for (const group of byName.values()) {
+      if (group.length !== 2) continue;
+      const named = group.map((planned) => ({ planned, how: this.namedBy(planned) }));
+      const mainSheet = named.find((one) => one.how?.by === 'main');
+      const draftSheet = named.find((one) => one.how?.by === 'branch');
+      if (!mainSheet?.how || !draftSheet?.how) continue;
+      this.askName(mainSheet.planned, mainSheet.how, draftSheet.planned, draftSheet.how);
+    }
+  }
+
+  private askName(
+    mainSheet: PendingSheet,
+    mainHow: { other?: string; was?: string },
+    draftSheet: PendingSheet,
+    draftHow: { other?: string; was?: string },
+  ): void {
+    const name = mainSheet.name;
+    const otherName = (planned: PendingSheet, how: { other?: string }) =>
+      how.other ?? this.freeName(planned.name);
+    const [mainElse, draftElse] = [otherName(mainSheet, mainHow), otherName(draftSheet, draftHow)];
+    const what = (side: string, planned: PendingSheet, how: { was?: string }) =>
+      how.was === undefined
+        ? `${side} added the sheet “${planned.name}”`
+        : `${side} renamed “${how.was}” to “${planned.name}”`;
+    const conflict = sheetNameClashConflict({
+      name,
+      main: what('Main', mainSheet, mainHow),
+      branch: what('This draft', draftSheet, draftHow),
+      mainKeeps: `“${mainSheet.name}” is Main’s sheet; the draft’s is “${draftElse}”`,
+      branchKeeps: `“${draftSheet.name}” is the draft’s sheet; Main’s is “${mainElse}”`,
+    });
+    if (this.log.decide(conflict, 'main') === 'branch') mainSheet.name = mainElse;
+    else draftSheet.name = draftElse;
   }
 
   /** A sheet of the starting point: kept, deleted, renamed, or a conflict about one of those. */
@@ -689,6 +968,19 @@ class SheetPlanner {
       (planned) => planned.name.toLowerCase() === sheet.name.toLowerCase(),
     );
     if (clash) {
+      // a sheet of the starting point Main renamed to this name: two sheets, one name
+      const how = this.namedBy(clash);
+      if (clash.kind === 'three-way' && how?.by === 'main') {
+        const added: PendingSheet = {
+          name: sheet.name,
+          kind: 'branch',
+          branchIndex,
+          order: clash.order + BETWEEN,
+        };
+        this.askName(clash, how, added, {});
+        this.pending.push(added);
+        return;
+      }
       if (clash.kind === 'main') {
         const mainIndex = must(clash.mainIndex, 'a sheet planned from Main has its index');
         // the same sheet added on both sides
@@ -788,8 +1080,11 @@ function noteLines(
   const transform = side.context.transforms.get(baseSheet.name.toLowerCase());
   if (!transform) return out;
   const positions = Object.keys(baseNotes).map((key) => key.split(':').map(Number));
-  const extent = (index: number, count: number): number =>
-    Math.max(count, ...positions.map((at) => at[index]));
+  const extent = (index: number, count: number): number => {
+    let most = count;
+    for (const at of positions) if (at[index] > most) most = at[index];
+    return most;
+  };
   const rowsBack = linesBack(transform.rows, extent(0, baseSheet.rowCount));
   const colsBack = linesBack(transform.cols, extent(1, baseSheet.colCount));
   const seen = new Set<string>();
@@ -872,6 +1167,7 @@ function withFormattedTail(
   origins: Origin[],
   axis: 'row' | 'col',
   sheets: Record<'base' | Side, SheetModel>,
+  extents: Record<'base' | Side, { row: number; col: number }>,
 ): Origin[] {
   const sides = ['base', 'main', 'branch'] as const;
   const shift = { base: 0, main: 0, branch: 0 };
@@ -885,9 +1181,7 @@ function withFormattedTail(
     });
     shift[side] = last ? last.to - count : count ? origins.length - count : 0;
   }
-  const more = Math.max(
-    ...sides.map((side) => formattedExtent(sheets[side], axis) + shift[side] - origins.length),
-  );
+  const more = Math.max(...sides.map((side) => extents[side][axis] + shift[side] - origins.length));
   if (more <= 0) return origins;
   const tail = Array.from({ length: more }, (_, k): Origin => {
     const at = origins.length + k + 1;
@@ -1071,6 +1365,37 @@ function headersRenamed(
   return notices;
 }
 
+/** Each side's moved copies: its line -> the record's line of the starting point. */
+function copiesOf(
+  moves: Record<'main' | 'branch', Moves> | undefined,
+): Record<'main' | 'branch', Map<number, number>> {
+  const of = (side: 'main' | 'branch') =>
+    new Map([...(moves?.[side] ?? [])].map(([record, move]) => [move.row, record] as const));
+  return { main: of('main'), branch: of('branch') };
+}
+
+/** The rows moves left out and kept, keyed for the self-check (`side|baseSheet|row`, `baseSheet|row`). */
+function movedRowsOf(
+  base: WorkbookModel,
+  plans: ReadonlyMap<number, MovePlan>,
+  leftOut: readonly string[],
+  restored: readonly string[],
+): { rowsDropped?: string[]; rowsKept?: string[] } {
+  const rowsDropped: string[] = [...leftOut];
+  const rowsKept: string[] = [...restored];
+  for (const [baseIndex, plan] of plans) {
+    const sheet = base.sheets[baseIndex].name.toLowerCase();
+    for (const side of ['main', 'branch'] as const) {
+      for (const row of plan.dropped[side]) rowsDropped.push(`${side}|${sheet}|${row}`);
+      for (const row of plan.kept[side]) rowsKept.push(`${sheet}|${row}`);
+    }
+  }
+  return {
+    ...(rowsDropped.length ? { rowsDropped } : {}),
+    ...(rowsKept.length ? { rowsKept } : {}),
+  };
+}
+
 export function mergeWorkbooks(
   base: WorkbookModel,
   mainIn: WorkbookModel,
@@ -1083,15 +1408,21 @@ export function mergeWorkbooks(
   const clashes = nameClashes(base, mainIn, branchIn, log);
   // a side's rows read two ways, the other side changing a disputed one: which was meant is asked,
   // and the versions are rewritten so the merge writes what the decided option lists
+  // records moved: deleted on one side and moved on the other, or moved by both, are one record
+  const moved = movesDecided(
+    base,
+    // one listing of the starting point's cells for both sides
+    listingCells(() => ({
+      main: sideOf(base, clashes.main),
+      branch: sideOf(base, clashes.branch),
+    })),
+    log,
+  );
   const {
     main: mainSide,
     branch: branchSide,
     deleted: deletedInReadings,
-  } = readingsDecided(
-    base,
-    movesCarried(base, { main: sideOf(base, clashes.main), branch: sideOf(base, clashes.branch) }),
-    log,
-  );
+  } = readingsDecided(base, movesCarried(base, moved.sides, moved.carried, log), log);
   const [main, branch] = [mainSide.workbook, branchSide.workbook];
   const [mainContext, branchContext] = [mainSide.context, branchSide.context];
   const pending = new SheetPlanner(base, mainSide, branchSide, log).plan();
@@ -1101,6 +1432,8 @@ export function mergeWorkbooks(
   const changedBy: ChangedCells = { main: [], branch: [] };
   /** what the axis merges did with lines both sides added past the end */
   const axisNotices: string[] = [];
+  const copiesLeftOut: string[] = [];
+  const recordsRestored: string[] = [];
 
   for (const sheet of pending) {
     if (sheet.kind !== 'three-way') {
@@ -1158,10 +1491,18 @@ export function mergeWorkbooks(
         ),
         spansOfMain: spansOf(mainSide, baseSheet, mainSheet, 'row'),
         spansOfBranch: spansOf(branchSide, baseSheet, branchSheet, 'row'),
+        ...(moved.plans.has(baseIndex)
+          ? { dropped: moved.plans.get(baseIndex)?.dropped, kept: moved.plans.get(baseIndex)?.kept }
+          : {}),
+        ...(moved.carried.has(baseIndex) ? { copies: copiesOf(moved.carried.get(baseIndex)) } : {}),
       },
       log,
     );
     axisNotices.push(...(rows.notices ?? []));
+    for (const { side, line } of rows.copiesLeftOut ?? [])
+      copiesLeftOut.push(`${side}|${baseSheet.name.toLowerCase()}|${line}`);
+    for (const line of rows.recordsRestored ?? [])
+      recordsRestored.push(`${baseSheet.name.toLowerCase()}|${line}`);
     stats.rowsInserted += rows.inserted;
     stats.rowsDeleted += rows.deleted;
     const cols = mergeAxis(
@@ -1190,6 +1531,11 @@ export function mergeWorkbooks(
       log,
     );
     axisNotices.push(...(cols.notices ?? []));
+    const extents = {
+      base: formattedExtent(baseSheet),
+      main: formattedExtent(mainSheet),
+      branch: formattedExtent(branchSheet),
+    };
     planSheets.push({
       name: sheet.name,
       kind: 'three-way',
@@ -1200,11 +1546,13 @@ export function mergeWorkbooks(
         withAcross(rows.origins, cols.origins, 'row', { main: mainSheet, branch: branchSheet }),
         'row',
         { base: baseSheet, main: mainSheet, branch: branchSheet },
+        extents,
       ),
       cols: withFormattedTail(
         withAcross(cols.origins, rows.origins, 'col', { main: mainSheet, branch: branchSheet }),
         'col',
         { base: baseSheet, main: mainSheet, branch: branchSheet },
+        extents,
       ),
       styleFrom: {},
     });
@@ -1271,7 +1619,10 @@ export function mergeWorkbooks(
   if (opts.recalc !== false)
     ({ model, notice, stale } = recalcModel(model, {
       changed: changedFromMain(model, plan, main),
-      calibration: calibrationsFor(plan, { base, main, branch }),
+      // each side's stored values against its own inputs as it came in: a side rewritten here (an
+      // edit laid on a moved record, merge.ts movesCarried) holds new inputs beside the values Excel
+      // stored for the old ones (the sixteenth review, minor 1)
+      calibration: calibrationsFor(plan, { base, main: clashes.main, branch: clashes.branch }),
     }));
   const staleNotice = stale ? notRecalculatedNotice(stale) : undefined;
   const notices = [
@@ -1292,6 +1643,7 @@ export function mergeWorkbooks(
     contexts: { main: mainContext, branch: branchContext },
     changedBy,
     ...(main !== mainIn || branch !== branchIn ? { inputs: { main, branch } } : {}),
+    ...movedRowsOf(base, moved.plans, copiesLeftOut, recordsRestored),
     ...(deletedInReadings.size
       ? {
           rowsDeleted: [...deletedInReadings].flatMap(([baseIndex, rows]) =>

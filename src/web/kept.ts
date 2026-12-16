@@ -165,13 +165,123 @@ export function writeKept(key: string, text: string): void {
   toStorage(at, text);
 }
 
-/** Forgets everything kept for `person`, in this tab and past it: they signed out. */
-export function forgetKept(person: string): void {
+/** Forgets everything kept for `person` in this page, this tab and past it. */
+function forgetHere(person: string): void {
   const mine = `${PREFIX}${person}:`;
   for (const at of memory.keys()) if (at.startsWith(mine)) memory.set(at, '');
   const tab = forgetIn(() => sessionStorage, mine);
   const lasting = forgetIn(() => localStorage, mine);
   if (!tab || !lasting) setFailing(true);
+}
+
+/**
+ * Set (and at once removed) in local storage when a person signs out: the browser tells their
+ * other tabs, which forget what they hold for them too. Without it, a tab shown again after the
+ * sign-out wrote its copies back (`checkKept`), and they stayed on a shared browser.
+ */
+const SIGNED_OUT = 'kept-signed-out';
+
+/** Forgets everything kept for `person`, in this tab, past it, and in their other tabs: they signed out. */
+export function forgetKept(person: string): void {
+  forgetHere(person);
+  try {
+    localStorage.setItem(SIGNED_OUT, `${person} ${Date.now()}`);
+    localStorage.removeItem(SIGNED_OUT);
+  } catch {
+    // storage refused: the other tabs hear of it when they next ask the server who is signed in
+  }
+}
+
+const signedOutElsewhere = new Set<(person: string) => void>();
+
+/** Tells `listener` when a person signs out in another tab; the returned function stops telling it. */
+export function onSignedOutElsewhere(listener: (person: string) => void): () => void {
+  signedOutElsewhere.add(listener);
+  return () => signedOutElsewhere.delete(listener);
+}
+
+const writtenElsewhere = new Map<string, Set<() => void>>();
+
+/**
+ * Tells `listener` when another tab of the same person writes something different under `key`
+ * (the editor's edits for a draft open in two tabs): each tab keeps only its own, and the last to
+ * write is what a reload finds, so the page says so rather than lose one tab's edits quietly.
+ */
+export function onKeptElsewhere(key: string, listener: () => void): () => void {
+  const listening = writtenElsewhere.get(key) ?? new Set();
+  listening.add(listener);
+  writtenElsewhere.set(key, listening);
+  return () => listening.delete(listener);
+}
+
+/** Another tab changed local storage: a sign-out there, or the same work written there too. */
+function onStorage(event: StorageEvent): void {
+  if (event.key === SIGNED_OUT && event.newValue) {
+    const [person] = event.newValue.split(' ');
+    forgetHere(person);
+    // nothing more is kept for them from this tab, whatever its page still shows
+    if (owner === person) owner = null;
+    for (const listener of signedOutElsewhere) listener(person);
+    return;
+  }
+  if (owner === null || event.newValue === null || !event.key) return;
+  const mine = `${PREFIX}${owner}:`;
+  if (!event.key.startsWith(mine)) return;
+  const held = memory.get(event.key);
+  if (!held || held === event.newValue) return;
+  for (const listener of writtenElsewhere.get(event.key.slice(mine.length)) ?? []) listener();
+}
+
+if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
+
+/** What signing out would lose, counted by kind: unsaved edits, merge decisions, text not yet sent. */
+export interface KeptWork {
+  /** drafts with unsaved edits in the editor */
+  readonly drafts: number;
+  /** change requests whose merge decisions are not yet merged */
+  readonly merges: number;
+  /** comments, replies, review notes and requests for review typed and not yet sent */
+  readonly texts: number;
+}
+
+/** The kind of work a key holds; null for what is only bookkeeping (a pause, an awaited answer). */
+function workOf(key: string): keyof KeptWork | null {
+  if (key.startsWith('editor:')) return 'drafts';
+  if (key.startsWith('decisions:')) return 'merges';
+  return /^(comment|reply|review|ask-review|placed-copy):/.test(key) ? 'texts' : null;
+}
+
+/** Every place kept for a person in one storage with something in it; none when storage refuses. */
+function storedFor(storage: () => Storage, mine: string): string[] {
+  try {
+    const area = storage();
+    return Array.from({ length: area.length }, (_, i) => area.key(i)).filter(
+      (at): at is string => at !== null && at.startsWith(mine) && Boolean(area.getItem(at)),
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The work kept for `person` that signing out would forget: in this page, this tab, and what their
+ * other tabs keep past the tab. Asked before signing out, so it is said what would be lost.
+ */
+export function keptWork(person: string): KeptWork {
+  const mine = `${PREFIX}${person}:`;
+  const places = new Set([
+    ...heldFor(person).map(([at]) => at),
+    ...storedFor(() => sessionStorage, mine),
+    ...storedFor(() => localStorage, mine),
+  ]);
+  // forgotten in this page, though storage would not let it go
+  for (const at of places) if (memory.get(at) === '') places.delete(at);
+  const work = { drafts: 0, merges: 0, texts: 0 };
+  for (const at of places) {
+    const kind = workOf(at.slice(mine.length));
+    if (kind) work[kind] += 1;
+  }
+  return work;
 }
 
 /** What is kept for `person` in this page: the copies held, with something in them. */

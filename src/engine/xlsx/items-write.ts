@@ -12,6 +12,7 @@
  * them, and a change to one that did not arrive is named in a notice.
  */
 import type JSZip from 'jszip';
+import { isInternalTarget } from '../common/relationships';
 import type { Limits } from '../common/limits';
 import {
   formOfRelationships,
@@ -458,7 +459,7 @@ class Rels {
   async load(): Promise<Array<{ id: string; type?: string; target: string; path: string }>> {
     this.xml = await partText(this.zip, relsPathFor(this.part));
     return (this.xml ? parseRelationships(this.xml, this.limits.depth) : [])
-      .filter((rel) => rel.mode !== 'External')
+      .filter((rel) => isInternalTarget(rel.mode))
       .map((rel) => ({ ...rel, path: resolveTarget(folderOf(this.part), rel.target) }));
   }
 

@@ -62,6 +62,9 @@ describe('words beside controls keep a readable width', () => {
   it('on a phone, the words of a row or list row keep a width (file rows, search results)', () => {
     const css = read('tablet.css');
     const phone = css.slice(css.indexOf('@media (max-width: 640px)'));
-    expect(phone).toMatch(/\.row > \.grow,\s*\.list-item > \.grow \{[^}]*flex-basis:\s*\d+rem/);
+    // a banner's words too (phone-wrap-styles.test.ts)
+    expect(phone).toMatch(
+      /\.row > \.grow,\s*\.list-item > \.grow,[^{]*\{[^}]*flex-basis:\s*\d+rem/,
+    );
   });
 });

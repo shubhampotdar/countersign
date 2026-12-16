@@ -342,7 +342,7 @@ function numbersAsExcelText(): void {
       if (text instanceof CellError) return text;
       const flat = flatten.call(this, text);
       if (!Array.isArray(flat)) return flat;
-      out.push(...(flat as unknown[]));
+      for (const item of flat as unknown[]) out.push(item);
     }
     return out;
   };

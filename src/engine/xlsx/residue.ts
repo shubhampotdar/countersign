@@ -22,6 +22,7 @@
  * or by the place it is in.
  */
 import { createHash } from 'node:crypto';
+import { isInternalTarget } from '../common/relationships';
 import type { Package } from '../common/archive';
 import { canonicalXml } from '../common/canonical-xml';
 import type { Limits } from '../common/limits';
@@ -409,7 +410,7 @@ export function residueOf(
   const notesSheet = new Map<string, string>();
   for (const [sheet, path] of parts.sheets)
     for (const rel of parseRelationships(pkg.text(relsPathFor(path)) ?? '', limits.depth))
-      if (rel.mode !== 'External' && (rel.type ?? '').endsWith('/comments'))
+      if (isInternalTarget(rel.mode) && (rel.type ?? '').endsWith('/comments'))
         notesSheet.set(resolveTarget(folderOf(path), rel.target), sheet);
   for (const name of pkg.names) {
     if (name.endsWith('/') || sheetPaths.has(name) || name === parts.workbook) continue;

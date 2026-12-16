@@ -298,6 +298,53 @@ describe.each([
     expect(error?.message).toMatch(/more than one main part/);
   });
 
+  // the server's twelfth look: Type is an xsd:anyURI, whose whitespace collapses, so Office may read
+  // a type written with spaces around it as the office document's; written so, it is refused, alone
+  // or beside the real one, whichever way Office reads it
+  it.each([
+    ['a space before', ` ${OFFICE}`],
+    ['a space after', `${OFFICE} `],
+    ['a tab', `${OFFICE}\t`],
+    ['an escaped tab', `&#9;${OFFICE}`],
+    ['a newline', `\n${OFFICE}`],
+    ['an escaped newline', `${OFFICE}&#10;`],
+    ['the Strict type, spaces after', `${STRICT_OFFICE}  `],
+  ])('a second office document relationship with %s: refused', async (_, type) => {
+    const text = relsOf(rel('', OFFICE, main, 'rId1'), rel('', type, decoy.name));
+    const error = await refusal(read, withRoot(parts, text, [decoy]));
+    expect(error?.code).toBe('unsafe');
+    expect(error?.message).toMatch(/written with spaces/);
+  });
+
+  it('the only office document relationship, its type written with spaces: refused', async () => {
+    const error = await refusal(
+      read,
+      withRoot(parts, relsOf(rel('', ` ${OFFICE}\n`, main, 'rId1'))),
+    );
+    expect(error?.code).toBe('unsafe');
+    expect(error?.message).toMatch(/written with spaces/);
+  });
+
+  // the twelfth look, minor: only Internal, or no TargetMode, is inside the package
+  it.each(['external', 'EXTERNAL', ' External', 'Outside'])(
+    'a main part whose TargetMode is %j: refused as outside the file',
+    async (mode) => {
+      const text = relsOf(
+        `<Relationship Id="rId1" Type="${OFFICE}" Target="${main}" TargetMode="${mode}"/>`,
+      );
+      const error = await refusal(read, withRoot(parts, text));
+      expect(error?.code).toBe('unsafe');
+      expect(error?.message).toMatch(/outside itself/);
+    },
+  );
+
+  it('a main part whose TargetMode is Internal is read', async () => {
+    const text = relsOf(
+      `<Relationship Id="rId1" Type="${OFFICE}" Target="${main}" TargetMode="Internal"/>`,
+    );
+    expect(await refusal(read, withRoot(parts, text))).toBeUndefined();
+  });
+
   it('a relationship inside a comment is no relationship', async () => {
     const text = relsOf(`<!--${rel('', OFFICE, decoy.name)}-->`, rel('', OFFICE, main, 'rId1'));
     const file = withRoot(parts, text, [decoy]);

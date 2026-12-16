@@ -18,6 +18,8 @@ export interface DocParagraph {
   notes?: string[];
   /** a link to this address after the text */
   link?: string;
+  /** the link's TargetMode as written (External when not given) */
+  linkMode?: string;
   /** a picture after the text, of these bytes */
   picture?: string;
 }
@@ -107,7 +109,7 @@ export function docWithItems(book: DocBook): Buffer {
       if (paragraph.link !== undefined) {
         const id = `rIdL${rels.length + 1}`;
         rels.push(
-          `<Relationship Id="${id}" Type="${R}/hyperlink" Target="${escape(paragraph.link)}" TargetMode="External"/>`,
+          `<Relationship Id="${id}" Type="${R}/hyperlink" Target="${escape(paragraph.link)}" TargetMode="${paragraph.linkMode ?? 'External'}"/>`,
         );
         xml += `<w:hyperlink r:id="${id}">${run('link')}</w:hyperlink>`;
       }

@@ -36,10 +36,11 @@ export function tablePartsNamed(element: Element, name: 'w:tr' | 'w:tc'): Elemen
   const out: Element[] = [];
   for (const child of childElements(element)) {
     if (child.nodeName === name) out.push(child);
-    else if (child.nodeName === 'w:customXml') out.push(...tablePartsNamed(child, name));
+    else if (child.nodeName === 'w:customXml')
+      for (const item of tablePartsNamed(child, name)) out.push(item);
     else if (child.nodeName === 'w:sdt') {
       const content = childNamed(child, 'w:sdtContent');
-      if (content) out.push(...tablePartsNamed(content, name));
+      if (content) for (const item of tablePartsNamed(content, name)) out.push(item);
     }
   }
   return out;
@@ -163,7 +164,7 @@ export function contentBeyondText(paragraph: Element): {
     }
     if (element.nodeName !== 'w:r') {
       // a wrapper (an insertion, a link, a smart tag): what is inside
-      pending.push(...childElements(element).toReversed());
+      for (const item of childElements(element).toReversed()) pending.push(item);
       continue;
     }
     const properties = childElements(element).find((child) => child.nodeName === 'w:rPr');

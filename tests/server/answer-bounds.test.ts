@@ -351,6 +351,25 @@ describe.each([
             false,
           );
         }
+        // an entry shown clipped is checked as shown: altered, or every entry replaced and marked
+        // clipped, the pages are not the signed list's
+        const clippedAt = pages.findIndex((p) => p.clipped.length > 0);
+        if (clippedAt >= 0) {
+          const altered = structuredClone(pages);
+          const index = altered[clippedAt].clipped[0];
+          altered[clippedAt].entries[index] = alter(altered[clippedAt].entries[index]);
+          expect((await checkEvidenceList(altered, digest, total)).ok, `${section} clip`).toBe(
+            false,
+          );
+        }
+        const forged = pages.map((p) => ({
+          ...p,
+          entries: p.entries.map(() => ({ forged: true })),
+          clipped: p.entries.map((_, i) => i),
+        }));
+        expect((await checkEvidenceList(forged, digest, total)).ok, `${section} forged`).toBe(
+          false,
+        );
         // and a page left out is not the whole list
         if (pages.length > 1)
           expect((await checkEvidenceList(pages.slice(1), digest, total)).ok).toBe(false);

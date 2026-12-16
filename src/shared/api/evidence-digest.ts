@@ -8,13 +8,17 @@
  *
  * - An entry's hash is the SHA-256, in lowercase hex, of its canonical JSON
  *   (RFC 8785, as the pack's signature uses) as stored: whole, never clipped.
- * - A list's digest is the SHA-256, in lowercase hex, of its entries' hashes in
+ * - An entry's line is its hash; for an entry shown clipped, its hash, a space,
+ *   and the hash of the entry as shown (clipped, with `clipped: true` where the
+ *   list marks it).
+ * - A list's digest is the SHA-256, in lowercase hex, of its entries' lines in
  *   order, joined by "\n".
  *
- * An entry shown clipped (its index in the page's `clipped`) cannot be checked
- * against its hash, as its whole text is not in the page; every other entry
- * can, and the digest checks that the hashes are the list's, all of them, in
- * order. Works the same in the browser and in Node (Web Crypto).
+ * So every entry is checked as the page shows it: one not clipped against its
+ * hash, one clipped (its index in the page's `clipped`) through its line, as
+ * the digest vouches for what is shown of it as well as for the whole. The
+ * whole text of a clipped entry is not in the page; its hash is, vouched for
+ * the same way. Works the same in the browser and in Node (Web Crypto).
  */
 import { canonicalJson } from '../../engine/browser';
 
@@ -41,16 +45,21 @@ export function entryHash(entry: unknown): Promise<string> {
   return sha256Hex(canonicalJson(entry));
 }
 
-/** A list's digest, from its entries' hashes in order. */
-export function listDigest(hashes: readonly string[]): Promise<string> {
-  return sha256Hex(hashes.join('\n'));
+/** An entry's line: its hash, and, for an entry shown clipped, the hash of it as shown. */
+export async function entryLine(hash: string, shown?: unknown): Promise<string> {
+  return shown === undefined ? hash : `${hash} ${await entryHash(shown)}`;
+}
+
+/** A list's digest, from its entries' lines in order. */
+export function listDigest(lines: readonly string[]): Promise<string> {
+  return sha256Hex(lines.join('\n'));
 }
 
 /** What checking the pages of a list found. */
 export interface ListCheck {
-  /** every entry is there, in order, each one not clipped matches its hash, and the hashes the digest */
+  /** every entry is there, in order, each one not clipped matches its hash, and the lines the digest */
   ok: boolean;
-  /** entries shown clipped, whose text could not be checked (their hashes still count) */
+  /** entries shown clipped: checked as shown, but their whole text is not here to check */
   unchecked: number;
 }
 
@@ -64,18 +73,24 @@ export async function checkEvidenceList(
   count: number,
 ): Promise<ListCheck> {
   const ordered = pages.toSorted((a, b) => a.from - b.from);
-  const hashes: string[] = [];
+  const lines: string[] = [];
   let unchecked = 0;
   let ok = true;
   for (const page of ordered) {
-    if (page.from !== hashes.length || page.entries.length !== page.hashes.length) ok = false;
+    if (page.from !== lines.length || page.entries.length !== page.hashes.length) ok = false;
+    const clipped = new Set(page.clipped);
     for (const [i, entry] of page.entries.entries()) {
-      if (page.clipped.includes(i)) unchecked++;
-      else if ((await entryHash(entry)) !== page.hashes[i]) ok = false;
+      const hash = page.hashes[i] ?? '';
+      if (clipped.has(i)) {
+        unchecked++;
+        lines.push(await entryLine(hash, entry));
+      } else {
+        if ((await entryHash(entry)) !== hash) ok = false;
+        lines.push(hash);
+      }
     }
-    hashes.push(...page.hashes);
   }
-  if (hashes.length !== count) ok = false;
-  if ((await listDigest(hashes)) !== digest) ok = false;
+  if (lines.length !== count) ok = false;
+  if ((await listDigest(lines)) !== digest) ok = false;
   return { ok, unchecked };
 }

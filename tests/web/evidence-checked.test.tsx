@@ -8,7 +8,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { entryHash, listDigest } from '../../src/shared/api/evidence-digest';
+import { entryHash, entryLine, listDigest } from '../../src/shared/api/evidence-digest';
 import { App } from '../../src/web/App';
 import { fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
@@ -42,6 +42,10 @@ async function openWith(
   clipped: number[] = [],
 ): Promise<void> {
   const hashes = await Promise.all(all.map((entry) => entryHash(entry)));
+  // the signed digest vouches for a clipped entry as shown too (evidence-digest.ts)
+  const lines = await Promise.all(
+    hashes.map((hash, i) => (clipped.includes(i) ? entryLine(hash, all[i]) : hash)),
+  );
   const page = (from: number): Record<string, unknown> => ({
     section: 'conflicts',
     from,
@@ -58,7 +62,7 @@ async function openWith(
       ...evidence,
       conflicts: served.slice(0, 1),
       cut: { conflicts: all.length },
-      cutDigests: { conflicts: await listDigest(hashes) },
+      cutDigests: { conflicts: await listDigest(lines) },
     },
     [`${LIST}&from=0`]: page(0),
     [`${LIST}&from=1`]: page(1),
@@ -86,14 +90,24 @@ describe('a cut list read to its end', () => {
     );
   });
 
-  it('says how many entries cut short could not be checked', async () => {
+  it('never says "all … match" while any entry could not be checked: says how many could not', async () => {
     await openWith([decided(1), decided(2), decided(3)], undefined, [2]);
     fireEvent.click(screen.getByTestId('evidence-more-conflicts'));
     await waitFor(() =>
       expect(checkSays()).toBe(
-        'Checked: all 3 conflicts decided match the signed record of this pack, except 1 cut short (“…”), whose whole text is not here to check.',
+        'Checked 2 of 3 conflicts decided: they match the signed record of this pack. 1 could not be checked: it is cut short (“…”) here, so its whole text is not here to check.',
       ),
     );
+    expect(checkSays()).not.toContain('all');
+  });
+
+  it('an altered entry the answer marks as cut short is not taken on trust: an alert', async () => {
+    const all = [decided(1), decided(2), decided(3)];
+    // signed with entry 3 as shown; served altered, and marked clipped so its hash is not asked
+    await openWith(all, [all[0], all[1], { ...all[2], decision: 'draft' }], [2]);
+    fireEvent.click(screen.getByTestId('evidence-more-conflicts'));
+    await waitFor(() => expect(checkSays()).toContain('do not match the signed record'));
+    expect(checkSays()).not.toContain('Checked');
   });
 
   it('says so, as an alert, when an entry fetched is not as the pack signed it', async () => {

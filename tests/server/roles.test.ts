@@ -176,6 +176,8 @@ const NEEDS: Record<string, Need> = {
   'GET /drafts/:id/versions': 'viewer',
   'POST /drafts/:id/edits': 'own',
   'POST /drafts/:id/doc-edits': 'own',
+  'POST /drafts/:id/rebase-preview': 'own',
+  'POST /drafts/:id/rebase': 'own',
   'POST /drafts/:id/change-request': 'own',
   'POST /drafts/:id/close': 'own',
 

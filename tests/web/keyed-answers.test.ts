@@ -89,6 +89,8 @@ it('covers every keyed write the contract has', () => {
     'editDocumentDraft',
     'editWorkbookDraft',
     'merge',
+    // the editor's edits put on a newer version, saved as the editor's saves are (save-attempt.ts)
+    'rebaseDraft',
     'uploadDraftVersion',
   ]);
 });

@@ -2,8 +2,8 @@
  * "The version I started from", for every form that sends one (an upload, an editor's save, a
  * review). It is the version newest on screen when the person's input began, and it never moves by
  * itself: a page that reloads underneath does not carry old input onto a newer version. It moves
- * only when the person says so (`moveTo`), or when their input is sent or dropped (`end`), after
- * which the next input begins from whatever is newest then.
+ * only when their input is sent or dropped (`end`), after which the next input begins from
+ * whatever is newest then. (An editor's edits go on a newer version by a merge, rebaseDraft.)
  */
 import { useState } from 'react';
 
@@ -14,8 +14,6 @@ export interface ExpectedVersion {
   pinned: boolean;
   /** the person's input begins: it is against the version newest on screen now */
   begin: () => void;
-  /** the person chose to put their input on `version` instead */
-  moveTo: (version: number) => void;
   /** the input was sent or dropped: the next begins afresh */
   end: () => void;
 }
@@ -30,7 +28,6 @@ export function useExpectedVersion(newest: number, beganAtOpen = false): Expecte
     id: pinnedTo ?? newest,
     pinned: pinnedTo !== null,
     begin: () => setPinnedTo((was) => was ?? newest),
-    moveTo: setPinnedTo,
     end: () => setPinnedTo(null),
   };
 }

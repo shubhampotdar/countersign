@@ -444,6 +444,18 @@ const ROWS: Record<string, Row> = {
       }),
     reads: [...SIGNED_IN, headMoves((w) => w.loose)],
   },
+  // edits made on the version the draft started from, put on its newest: a merge, then the write
+  'POST /drafts/:id/rebase': {
+    send: (w) =>
+      w.ana.call('POST', `/drafts/${w.loose}/rebase`, {
+        json: {
+          editedOn: w.s.wf.draft(w.loose).baseVersionId,
+          onto: w.s.wf.draft(w.loose).headVersionId,
+          edits: [{ kind: 'set', sheet: 'S', addr: 'E1', input: '1' }],
+        },
+      }),
+    reads: [...SIGNED_IN, headMoves((w) => w.loose)],
+  },
   'POST /drafts/:id/doc-edits': {
     send: (w) =>
       w.ana.call('POST', `/drafts/${w.docDraft}/doc-edits`, {

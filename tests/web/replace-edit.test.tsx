@@ -5,7 +5,7 @@
  * shows exactly the lines it writes (its `lines`), whatever its key, so "Keep both rows" shows
  * both, in the order they will stand.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { ConflictCard } from '../../src/web/pages/merge/ConflictCard';
@@ -34,9 +34,10 @@ function card(conflict: MergeConflict, choice?: string): string[] {
 
 /** The lines an option shows, each without the row number it is shown with. */
 function linesIn(button: HTMLElement): (string | null)[] {
-  return within(button)
-    .queryAllByRole('listitem')
-    .map((li) => li.textContent?.replace(/^Row \d+: /, '') ?? null);
+  // a line of rows is a list item, or inside a button a span (a button holds no list)
+  return [...button.querySelectorAll('.row-line')].map(
+    (line) => line.textContent?.replace(/^Row \d+: /, '') ?? null,
+  );
 }
 
 describe('a row replaced on one side, edited on the other', () => {

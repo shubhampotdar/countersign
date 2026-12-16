@@ -168,13 +168,22 @@ export function CheckedLine({
       </div>
     );
   }
-  const except =
-    unchecked > 0
-      ? `, except ${unchecked.toLocaleString('en')} cut short (“…”), whose whole text is not here to check`
-      : '';
+  // "all … match" only when every entry was checked: one cut short here cannot be, whatever the
+  // answer says of it, so how many could not is said plainly instead
+  if (unchecked === 0) {
+    return (
+      <output className="ev-p ev-checked small muted" data-testid={testId}>
+        Checked: all {all.toLocaleString('en')} {name} match the signed record of this pack.
+      </output>
+    );
+  }
+  const one = unchecked === 1;
   return (
     <output className="ev-p ev-checked small muted" data-testid={testId}>
-      Checked: all {all.toLocaleString('en')} {name} match the signed record of this pack{except}.
+      Checked {(all - unchecked).toLocaleString('en')} of {all.toLocaleString('en')} {name}: they
+      match the signed record of this pack. {unchecked.toLocaleString('en')} could not be checked:{' '}
+      {one ? 'it is' : 'they are'} cut short (“…”) here, so {one ? 'its' : 'their'} whole text is
+      not here to check.
     </output>
   );
 }

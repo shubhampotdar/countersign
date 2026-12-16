@@ -68,6 +68,8 @@ import {
   withSheets,
   type Workbook,
   type WorkbookModel,
+  cellList,
+  listingCells,
 } from './types';
 import { dateToSerial, formatValue, isError } from './values';
 import { asExcelText, excelDigits, installExcelRounding } from './excel-rounding';
@@ -152,7 +154,7 @@ const STRING_LITERAL = /"((?:[^"]|"")*)"/g;
 export function localeDateText(model: WorkbookModel): Pos[] {
   const found: Pos[] = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       const holds = cell.formula
         ? cell.formula.includes('"') &&
           [...cell.formula.matchAll(STRING_LITERAL)].some((match) =>
@@ -180,7 +182,7 @@ const ISO_DATE = /^ *\d{4}-\d{1,2}-\d{1,2} *$/;
 export function unsureNumberText(model: WorkbookModel): Pos[] {
   const texts = new Map<string, Pos[]>();
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       const text = cell.value;
       if (cell.formula || typeof text !== 'string' || !/\p{Nd}/u.test(text) || ISO_DATE.test(text))
         continue;
@@ -207,7 +209,7 @@ export function unsureNumberText(model: WorkbookModel): Pos[] {
         (typeof theirs === 'number'
           ? excel !== null && Math.abs(theirs - excel) <= 1e-12 * Math.max(1, Math.abs(excel))
           : excel === null);
-      if (!alike) found.push(...(texts.get(text) ?? []));
+      if (!alike) for (const item of texts.get(text) ?? []) found.push(item);
     }
     return found;
   } finally {
@@ -479,7 +481,8 @@ function readableByHyperFormula(model: WorkbookModel): WorkbookModel {
     return model;
   const sheets = model.sheets.map((sheet) => {
     let cells: SheetModel['cells'] | undefined;
-    for (const [key, cell] of Object.entries(sheet.cells)) {
+    for (const key in sheet.cells) {
+      const cell = sheet.cells[key];
       if (!cell.formula) continue;
       const formula = withReadableNames(withTablesWritten(cell.formula, tables, cell), aliases);
       if (formula === cell.formula) continue;
@@ -791,7 +794,7 @@ function rowEnds(sheet: SheetModel): { ends: Map<number, number>; height: number
   const ends = new Map<number, number>();
   let height = 0;
   let width = 0;
-  for (const cell of Object.values(sheet.cells)) {
+  for (const cell of cellList(sheet)) {
     if (cell.c > (ends.get(cell.r) ?? 0)) ends.set(cell.r, cell.c);
     if (cell.r > height) height = cell.r;
     if (cell.c > width) width = cell.c;
@@ -816,7 +819,7 @@ export function sheetGrid(
   const grid = Array.from({ length: height }, (): RawCellContent[] => empty);
   for (const [r, end] of ends)
     grid[r - 1] = Array.from({ length: end }, (): RawCellContent => null);
-  for (const cell of Object.values(sheet.cells))
+  for (const cell of cellList(sheet))
     grid[cell.r - 1][cell.c - 1] = toHyperFormula(cell, quoted, date1904, extent);
   return grid;
 }
@@ -1122,7 +1125,7 @@ function countFormulas(
   let parsed = 0;
   const extent = extentOf(model);
   for (const [i, sheet] of model.sheets.entries()) {
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (!cell.formula) continue;
       if (++parsed % PARSE_CACHE_FORMULAS === 0) parser.cache.cache.clear();
       const address: Address = { sheet: ids[i], row: cell.r - 1, col: cell.c - 1 };
@@ -1295,7 +1298,7 @@ function textHeld(model: WorkbookModel): number {
   if (chars === undefined) {
     chars = 0;
     for (const sheet of model.sheets)
-      for (const cell of Object.values(sheet.cells))
+      for (const cell of cellList(sheet))
         if (!cell.formula && typeof cell.value === 'string') chars += cell.value.length;
     heldTexts.set(model, chars);
   }
@@ -1405,7 +1408,7 @@ export function untraceablePositions(
 ): Pos[] {
   const out: Pos[] = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (!cell.formula) continue;
       const reading = cell.array ? null : reader.read(sheet.name, cell.formula, cell);
       if (!reading || !reading.simple) out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
@@ -1566,7 +1569,7 @@ export function notRecalculatedNotice(
 export function staleCells(model: WorkbookModel): Pos[] {
   const out: Pos[] = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells))
+    for (const cell of cellList(sheet))
       if (cell.stale) out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
   return out;
 }
@@ -1610,7 +1613,7 @@ export function markNotRecalculated(model: WorkbookModel, refs: string[]): Workb
       if (!keys) return sheet;
       // the cells the sheet's array formulas fill, which hold Excel's values but no formula
       const filled = new Set<string>();
-      for (const cell of Object.values(sheet.cells)) {
+      for (const cell of cellList(sheet)) {
         if (!cell.formula || !cell.spill) continue;
         const range = parseRange(cell.spill);
         for (let r = range.r1; r <= range.r2; r++)
@@ -1721,7 +1724,7 @@ function asStored(computed: unknown): CellValue {
  */
 function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefined {
   const original = calibration.model;
-  if (!original.sheets.some((sheet) => Object.values(sheet.cells).some((cell) => cell.formula)))
+  if (!original.sheets.some((sheet) => cellList(sheet).some((cell) => cell.formula)))
     return undefined;
   const starts: Pos[] = [];
   for (const pos of changed) {
@@ -1738,14 +1741,14 @@ function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefin
     // that of a formula whose reads are unknown
     const volatile: Pos[] = [];
     for (const sheet of original.sheets)
-      for (const cell of Object.values(sheet.cells))
+      for (const cell of cellList(sheet))
         if (cell.formula && isVolatile(reader.read(sheet.name, cell.formula, cell)))
           volatile.push({ sheet: sheet.name, r: cell.r, c: cell.c });
     const tainted = volatile.length ? reach(original, volatile, graph, reader) : new Set<string>();
     const verdicts: Verdicts = { reproduced: new Set(), failed: new Set() };
     for (const sheet of original.sheets) {
       const id = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
-      for (const cell of Object.values(sheet.cells)) {
+      for (const cell of cellList(sheet)) {
         if (!cell.formula || cell.array || cell.value === null || cell.value === undefined)
           continue;
         const key = positionKey(sheet.name, cell.r, cell.c);
@@ -1866,7 +1869,7 @@ function refused(model: Workbook, notice: string, given: Pos[] | undefined): Rec
   const out: Workbook = withSheets(model, []);
   for (const sheet of model.sheets) {
     const marked = new Set<string>();
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (!cell.formula || !fed.has(positionKey(sheet.name, cell.r, cell.c))) continue;
       marked.add(cellKey(cell.r, cell.c));
       if (!cell.spill) continue;
@@ -1899,6 +1902,11 @@ function refused(model: Workbook, notice: string, given: Pos[] | undefined): Rec
  * notice says so, and what the changes reach is marked (`refused`).
  */
 export function recalcModel(model: Workbook, options: RecalcOptions = {}): RecalcResult {
+  // every version is read, and the result made of new records: each sheet's cells listed once
+  return listingCells(() => recalcModelOnce(model, options));
+}
+
+function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult {
   const given = options.changed;
   const calibrations = options.calibration ? [options.calibration].flat() : [];
   // each version calibrated against is evaluated once, and the model once more
@@ -1961,7 +1969,7 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
     // a formula the engine could not be given exactly
     const { unclear } = givenToEngine(model);
     for (const sheet of model.sheets)
-      for (const cell of Object.values(sheet.cells)) {
+      for (const cell of cellList(sheet)) {
         if (!cell.formula || !isFed(sheet.name, cell)) continue;
         if (unclear.has(positionKey(sheet.name, cell.r, cell.c))) {
           blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
@@ -1994,7 +2002,7 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
     if (dateText.length) {
       const readers = reach(model, dateText, graph, reader);
       for (const sheet of model.sheets)
-        for (const cell of Object.values(sheet.cells))
+        for (const cell of cellList(sheet))
           if (
             cell.formula &&
             readers.has(positionKey(sheet.name, cell.r, cell.c)) &&
@@ -2009,7 +2017,8 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
     const out: Workbook = withSheets(model, []);
     for (const sheet of model.sheets) {
       const cells = { ...sheet.cells };
-      for (const [key, cell] of Object.entries(sheet.cells)) {
+      for (const key in sheet.cells) {
+        const cell = sheet.cells[key];
         if (blocked.has(positionKey(sheet.name, cell.r, cell.c))) {
           // Excel's value is kept; marked, so it never looks current (a cell an array fills among them)
           cells[key] = { ...cell, stale: true };

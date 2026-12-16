@@ -7,6 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Results } from '../../src/server/workflow/results';
+import { GONE_SHOWN } from '../../src/shared/api/bounds';
 import { CONFLICT_READS_PER_PERSON } from '../../src/shared/api/change-requests';
 import { makeXlsx } from '../helpers';
 import {
@@ -226,5 +227,17 @@ describe('decisions for conflicts that are no longer there', () => {
       json: { resolutions: {}, held: [real] },
     });
     expect(none.json).toMatchObject({ gone: [], goneCount: 0 });
+  });
+
+  it('are named up to GONE_SHOWN of them, with how many there are', async () => {
+    const held = Array.from({ length: GONE_SHOWN + 500 }, (_, i) => `gone-${i}-${'z'.repeat(150)}`);
+    const preview = await people.vp.call('POST', `/change-requests/${request.open}/merge-preview`, {
+      json: { resolutions: {}, held },
+    });
+    expect(preview.status, JSON.stringify(preview.json).slice(0, 300)).toBe(200);
+    const { gone, goneCount } = preview.json as { gone: string[]; goneCount: number };
+    expect(goneCount).toBe(held.length);
+    expect(gone).toEqual(held.slice(0, GONE_SHOWN));
+    expect(preview.bytes.length).toBeLessThan(GONE_SHOWN * 200 + 64 * 1024);
   });
 });

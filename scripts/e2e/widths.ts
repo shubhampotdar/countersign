@@ -194,6 +194,35 @@ export async function checkWidths(page: Page, state?: string): Promise<void> {
   pagesMeasured += 1;
 }
 
+/** Banners already measured, by their test id (or their first words, when they have none). */
+const bannersMeasured = new Set<string>();
+
+/**
+ * Measures the page again, once for each banner the run has not yet seen on screen: a banner comes
+ * and goes with what happens on a page (a draft moved, a save refused), so measuring a page only
+ * when it is first opened never met it. The "draft moved" banner was 3 px wide at 375 px. A banner
+ * behind an open dialog is measured later, once the dialog has closed: the dialog covers the page
+ * by design, and would be measured as a bar covering it.
+ */
+export async function checkBanners(page: Page): Promise<void> {
+  const shown = await page.evaluate(() =>
+    document.querySelector('dialog[open]')
+      ? []
+      : [...document.querySelectorAll('.banner')]
+          .filter((banner) => banner.getClientRects().length > 0)
+          .map(
+            (banner) =>
+              banner.getAttribute('data-testid') ??
+              `“${(banner.textContent ?? '').trim().slice(0, 40)}”`,
+          ),
+  );
+  for (const name of shown) {
+    if (bannersMeasured.has(name)) continue;
+    bannersMeasured.add(name);
+    await checkWidths(page, `with the banner ${name}`);
+  }
+}
+
 /** Said once at the end of the run: how many pages were measured, and that none was too wide; throws naming every one that was. */
 export function widthsChecked(): void {
   if (tooWide.length)

@@ -29,7 +29,7 @@ import {
   type Params,
   type Query,
 } from '../../shared/api/endpoint';
-import { fieldIssues, issueSummary } from '../../shared/api/issues';
+import { fieldIssues, issueCount, issueSummary } from '../../shared/api/issues';
 import { audit, type AuditEntry } from '../auth/audit';
 import type { Client } from '../auth/core';
 import { checkSameOrigin } from '../auth/cross-site';
@@ -204,7 +204,30 @@ function parse<S extends z.ZodType>(
   const parsed = schema.safeParse(value);
   if (parsed.success) return parsed.data;
   const fields = fieldIssues(parsed.error);
-  throw new HttpError('invalid_request', issueSummary(fields), { fields });
+  const fieldCount = issueCount(parsed.error);
+  throw new HttpError('invalid_request', issueSummary(fields, fieldCount), { fields, fieldCount });
+}
+
+/**
+ * The body, refused before it is parsed when a map in it has more keys than the endpoint allows
+ * (`entriesAtMost`): one problem, with how many it has, never one for each of its values.
+ */
+function withinEntries(endpoint: EndpointSpec, body: unknown): unknown {
+  if (!endpoint.entriesAtMost || !isRecord(body)) return body;
+  for (const [field, most] of Object.entries(endpoint.entriesAtMost)) {
+    const value = body[field];
+    if (!isRecord(value)) continue;
+    const count = Object.keys(value).length;
+    if (count <= most) continue;
+    const fields = [
+      {
+        path: field,
+        message: `must have at most ${most.toLocaleString('en-US')} entries (it has ${count.toLocaleString('en-US')})`,
+      },
+    ];
+    throw new HttpError('invalid_request', issueSummary(fields), { fields, fieldCount: 1 });
+  }
+  return body;
 }
 
 /** The JSON or multipart body; express.json leaves `req.body` undefined when there is none. */
@@ -431,7 +454,7 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
     const context: RouteContext<EndpointSpec> = {
       params,
       query: parse(endpoint.query, req.query),
-      body: parse(endpoint.body, bodyOf(req)),
+      body: parse(endpoint.body, withinEntries(endpoint, bodyOf(req))),
       files: uploadsOf(req),
       auth,
       actor,

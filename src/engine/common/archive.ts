@@ -84,10 +84,18 @@ function isCanonicalName(name: string): boolean {
   return name.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 }
 
+/** A part name with its escaped ASCII characters (`%41`) read as the characters they stand for. */
+function unescapedName(name: string): string {
+  return name.replace(/%([0-7][0-9A-Fa-f])/g, (_, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  );
+}
+
 /** The parts among the entries: folder markers (a name ending in `/`, no content) are dropped. */
 function partsOf(entries: ZipEntry[]): ZipEntry[] {
   const parts: ZipEntry[] = [];
   const seen = new Set<string>();
+  const seenPlain = new Set<string>();
   for (const entry of entries) {
     const folder = entry.name.endsWith('/');
     if (!isCanonicalName(folder ? entry.name.slice(0, -1) : entry.name)) throw unsafeName();
@@ -95,14 +103,20 @@ function partsOf(entries: ZipEntry[]): ZipEntry[] {
       if (entry.size !== 0) throw unsafeName();
       continue;
     }
-    // part names are case-insensitive in Office files
-    const key = entry.name.toLowerCase();
+    // part names are case-insensitive in Office files, and a character may be written escaped
+    // (`%6F` for `o`): `w%6Frd/document.xml` is `word/document.xml` to a reader that unescapes it
+    // (the sixteenth review, should 4)
+    const plain = entry.name.toLowerCase();
+    const key = unescapedName(entry.name).toLowerCase();
     if (seen.has(key))
       throw new InvalidFileError(
         'unsafe',
-        'The file contains two parts with the same name, so programs could read different ones.',
+        seenPlain.has(plain)
+          ? 'The file contains two parts with the same name, so programs could read different ones.'
+          : 'The file contains two parts whose names are the same once escaped characters (such as “%6F” for “o”) are read, so programs could read different ones.',
       );
     seen.add(key);
+    seenPlain.add(plain);
     parts.push(entry);
   }
   return parts;

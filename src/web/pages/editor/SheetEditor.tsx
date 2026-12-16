@@ -4,9 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { Info, Save, Undo2 } from 'lucide-react';
 import type { SheetModel, WorkbookModel } from '../../../engine/browser';
 import type { DraftPageData } from '../../../shared/api/drafts';
-import { editWorkbookDraft } from '../../../shared/api/drafts';
+import { editWorkbookDraft, rebaseDraft } from '../../../shared/api/drafts';
 import type { VersionView } from '../../../shared/api/records';
-import { viewVersion } from '../../../shared/api/versions';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { cellKey, parseA1, plainAxis, type Selection } from '../../components/sheet-grid/addresses';
@@ -17,8 +16,7 @@ import type { SelectedBy } from '../../components/sheet-grid/GridCell';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
-import { cellPlace, sheetBothChanged } from './both-changed';
-import type { PutOnNewer } from './BothChangedChoice';
+import type { Onto, PutOnNewer } from './PutOnNewerChoice';
 import { KeptEditsBack } from './KeptEditsBack';
 import { useWarnBeforeLeaving } from '../../components/useWarnBeforeLeaving';
 import { useSaveAttempt } from './save-attempt';
@@ -49,6 +47,11 @@ const EXTRA_COLS = 2;
 interface SheetEdits {
   typed: TypedCells;
   rowEdits: RowEdit[];
+}
+
+/** A typed cell's place: its sheet and cell, as one key. */
+function cellPlace(sheet: string, key: string): string {
+  return JSON.stringify([sheet, key]);
 }
 
 /** Every typed cell as one place, keyed by sheet and cell, for the rule both editors share. */
@@ -272,7 +275,13 @@ export function SheetEditor({
   };
   const pasteBlock = (block: string[][]): void => {
     if (!selected) return;
-    const put = spreadBlock(block, selected, sheet);
+    // the bound the grid offers for typing: the used range and the empty rows and columns past it
+    const put = spreadBlock(
+      block,
+      selected,
+      { rows: rows.length, cols: cols.length },
+      sheet.merges,
+    );
     setPasted(put);
     if (put.kind === 'refused') return;
     const withBar = keepBar();
@@ -348,7 +357,8 @@ export function SheetEditor({
     setText(input);
     return true;
   };
-  const save = (): Promise<boolean> => {
+  /** sends the edits: on the version they were made on, or put on a newer one (`onto`) */
+  const save = (onto?: Onto): Promise<boolean> => {
     const edits = keepBar();
     const before = Object.fromEntries(
       Object.entries(edits).map(([name, cells]) => {
@@ -360,41 +370,46 @@ export function SheetEditor({
       }),
     );
     const sending: SheetEditsNow = { typed: edits, rowEdits, message, before };
-    const key = attempt.begin(head.headVersionId, sending);
+    const key = attempt.begin(onto?.newer.id ?? head.headVersionId, sending);
+    const options = { params: { id: draft.draft.id }, onStillWorking, idempotencyKey: key };
     return run(
       async () => {
-        const made = await call(editWorkbookDraft, {
-          params: { id: draft.draft.id },
-          onStillWorking,
-          idempotencyKey: key,
-          body: {
-            edits: cellEdits(edits, rowEdits),
-            message,
-            // what was edited: if another version arrived since, the server refuses (409)
-            headVersionId: head.headVersionId,
-          },
-        });
+        const made = onto
+          ? // a merge, the server's: the version they were made on is its base (PutOnNewerChoice)
+            await call(rebaseDraft, {
+              ...options,
+              body: {
+                editedOn: version.id,
+                onto: onto.newer.id,
+                edits: cellEdits(edits, rowEdits),
+                resolutions: onto.resolutions,
+                message,
+              },
+            })
+          : await call(editWorkbookDraft, {
+              ...options,
+              body: {
+                edits: cellEdits(edits, rowEdits),
+                message,
+                // what was edited: if another version arrived since, the server refuses (409)
+                headVersionId: head.headVersionId,
+              },
+            });
         attempt.end();
         saved(sending, made);
       },
-      (error) => attempt.failed(error) || head.moved(error) || refusedTyping(error),
+      (error) =>
+        attempt.failed(error) ||
+        (onto?.refused(error) ?? false) ||
+        head.moved(error) ||
+        refusedTyping(error),
     );
   };
-  // before the edits go on a newer version, the cells it changed too are asked about
+  // the edits go on a newer version by a merge, its clashes decided first, and are saved there
   const putOn: PutOnNewer = {
-    compare: async (newer) => {
-      const view = await call(viewVersion, { params: { id: newer.id } });
-      return view.kind === 'xlsx' ? sheetBothChanged(typedNow, rowEdits, model, view.model) : [];
-    },
-    takeTheirs: (places) => {
-      const left = new Map([...flat(typedNow)].filter(([at]) => !places.includes(at)));
-      setTyped(byCell(left));
-      // the bar shows what the selected cell holds once its edit is given up
-      if (selected) {
-        const key = cellKey(selected.r, selected.c);
-        if (places.includes(cellPlace(sheet.name, key))) setText(rawInput(sheet.cells[key]));
-      }
-    },
+    editedOn: version,
+    edits: () => ({ edits: cellEdits(typedNow, rowEdits), blocks: [] }),
+    save: (onto) => save(onto),
   };
   const editing = version.draftId
     ? `draft version ${version.number}`

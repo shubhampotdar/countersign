@@ -22,7 +22,7 @@
 import { colToLetters, lettersToCol, MAX_COL, MAX_ROW } from './a1';
 import { FormulaReader } from './reads';
 import { functionCalls } from './stored-form';
-import { positionKey, type SheetModel, type WorkbookModel } from './types';
+import { positionKey, type SheetModel, type WorkbookModel, cellList } from './types';
 
 /** A range written out, on another sheet too: cells, whole columns or whole rows. */
 const WRITTEN = new RegExp(
@@ -148,7 +148,7 @@ function holdersOf(model: WorkbookModel): Holders | undefined {
   const holders: Holders = { subtotal: new Map(), aggregate: new Map() };
   let any = false;
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (!cell.formula || !/SUBTOTAL|AGGREGATE/i.test(cell.formula)) continue;
       const names = new Set(functionCalls(cell.formula).map((call) => call.name));
       for (const kind of ['subtotal', 'aggregate'] as const)
@@ -182,7 +182,8 @@ export function skippingNestedSubtotals(model: WorkbookModel): {
   let reader: FormulaReader | undefined;
   const sheets = model.sheets.map((sheet): SheetModel => {
     let cells: SheetModel['cells'] | undefined;
-    for (const [key, cell] of Object.entries(sheet.cells)) {
+    for (const key in sheet.cells) {
+      const cell = sheet.cells[key];
       if (!cell.formula || !/SUBTOTAL|AGGREGATE/i.test(cell.formula)) continue;
       const self = { r: cell.r, c: cell.c };
       /** what a range holds that the call would skip, or must not: the cells, and whether one makes it unclear */

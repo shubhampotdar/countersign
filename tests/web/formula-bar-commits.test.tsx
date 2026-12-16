@@ -33,7 +33,8 @@ const BOOK: WorkbookModel = {
       colCount: 4,
       cells: { '1:1': { r: 1, c: 1, value: 1100, text: '1100' } },
     },
-    { name: 'Other', rowCount: 4, colCount: 4, cells: {} },
+    // A1:C1 merged: only A1 holds a value, as in Excel
+    { name: 'Other', rowCount: 4, colCount: 4, cells: {}, merges: ['A1:C1'] },
   ],
 };
 
@@ -250,14 +251,33 @@ describe('a block pasted into the bar (copied from a spreadsheet: tabs and lines
     ]);
   });
 
-  it('past the sheet’s edge is refused, with why, and nothing is typed', async () => {
+  it('past the last column the grid offers is refused, with why, and nothing is typed', async () => {
     await openEditor();
     fireEvent.click(drawnCell(2, 4));
-    paste('1\t2');
+    paste('1\t2\t3\t4');
     expect(bar().value).toBe('');
     expect(screen.getByTestId('pasted-block').textContent).toBe(
-      'Not pasted: 2 columns from D2 go past the sheet’s last column, D. Pick a cell further left.',
+      'Not pasted: 4 columns from D2 go past the last column shown, F. Pick a cell further left.',
     );
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it('into the empty columns the grid offers past the used range, as typing there is', async () => {
+    await openEditor();
+    fireEvent.click(drawnCell(6, 3));
+    paste('1\t2\t3');
+    expect(screen.getByTestId('pasted-block').textContent).toBe('Pasted 3 cells into C6:E6.');
+  });
+
+  it('over merged cells is refused, naming every cell inside them, and nothing is typed', async () => {
+    await openEditor();
+    fireEvent.click(screen.getByRole('button', { name: /Other/ }));
+    fireEvent.click(drawnCell(1, 1));
+    paste('1\t2\t3');
+    expect(screen.getByTestId('pasted-block').textContent).toBe(
+      'Not pasted: B1 and C1 are inside merged cells (A1:C1), where only the first cell holds a value. Pick a cell clear of them.',
+    );
+    expect(bar().value).toBe('');
     expect(saveButton().disabled).toBe(true);
   });
 });

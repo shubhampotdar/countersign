@@ -155,7 +155,13 @@ function appendedRun(origins: Origin[], side: SourceSide): AppendedRun | undefin
   });
   if (!start) return undefined;
   if (!lines.size) return { start, end, first: Infinity, last: Infinity, mine, theirs };
-  return { start, end, first: Math.min(...lines), last: Math.max(...lines), mine, theirs };
+  // in a loop: a spread of a long block's lines overflows the stack
+  let [first, last] = [Infinity, -Infinity];
+  for (const line of lines) {
+    if (line < first) first = line;
+    if (line > last) last = line;
+  }
+  return { start, end, first, last, mine, theirs };
 }
 
 /** Position on `side` -> 1-based position in the merged axis; 0 where the result does not have it. */

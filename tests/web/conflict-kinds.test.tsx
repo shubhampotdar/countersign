@@ -4,7 +4,7 @@
  * shows the lines it writes, never typed), and both sides changed one item (a name, a note, a
  * footer) differently.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { ConflictCard } from '../../src/web/pages/merge/ConflictCard';
@@ -67,11 +67,11 @@ describe('a replace conflict', () => {
   it('shows each side’s lines as a block to pick, and nothing to type', () => {
     const chosen = card(ROWS);
     const draft = screen.getByRole('button', { name: /Use the draft’s rows/ });
-    expect(
-      within(draft)
-        .getAllByRole('listitem')
-        .map((li) => li.textContent),
-    ).toEqual(['Row 4: Unit 101 · 1,300', 'Row 5: Unit 103 · 900']);
+    // inside the button, lines are spans shown as lines (a button holds no list)
+    expect([...draft.querySelectorAll('.row-line')].map((line) => line.textContent)).toEqual([
+      'Row 4: Unit 101 · 1,300',
+      'Row 5: Unit 103 · 900',
+    ]);
     expect(screen.getByRole('button', { name: /Keep Main’s rows/ }).textContent).toContain(
       'Unit 101A',
     );

@@ -35,7 +35,7 @@ async function optionsShown(ui: Ui): Promise<string[]> {
   return ui.page.$$eval('.replace-side', (buttons) =>
     buttons.map((button) => {
       const label = button.querySelector('.bold')?.textContent?.trim() ?? '';
-      const lines = [...button.querySelectorAll('li')].map((li) => li.textContent ?? '');
+      const lines = [...button.querySelectorAll('.row-line')].map((line) => line.textContent ?? '');
       return `${label}: ${lines.join(' | ')}`;
     }),
   );

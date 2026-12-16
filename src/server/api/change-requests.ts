@@ -25,7 +25,7 @@ import {
 } from '../workflow/read-refusals';
 import { FileReply, OK, RawJson, type Route, route } from './route';
 import { selfCheckOf, storedNotCarried } from '../not-carried';
-import { CONFLICTS_PAGE } from '../../shared/api/bounds';
+import { CONFLICTS_PAGE, GONE_SHOWN } from '../../shared/api/bounds';
 import { clipDeep, clipText, shownConflict, unmarked } from '../bounds';
 import { decidedConflictOf } from '../evidence';
 import {
@@ -123,6 +123,16 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     api.CONFLICT_READS_PER_PERSON.max,
     api.CONFLICT_READS_PER_PERSON.minutes * 60_000,
     'Too many conflicts asked for',
+  );
+  const evidencePages = new RateLimit(
+    evidenceApi.EVIDENCE_PAGES_PER_PERSON.max,
+    evidenceApi.EVIDENCE_PAGES_PER_PERSON.minutes * 60_000,
+    'Too many pages of evidence asked for',
+  );
+  const evidencePacks = new RateLimit(
+    evidenceApi.EVIDENCE_PACKS_PER_PERSON.max,
+    evidenceApi.EVIDENCE_PACKS_PER_PERSON.minutes * 60_000,
+    'Too many evidence packs asked for',
   );
   const { db } = wf;
   /** the merged file's work, if it is in by the page's deadline; null while it is still running */
@@ -424,6 +434,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       evidenceApi.getEvidence,
       inWorkspace('read', changeRequestAt()),
       async ({ params, query, actor, attachment }) => {
+        evidencePacks.take(actor());
         const evidence = await buildEvidence(wf, params.id, actor());
         if (query.download) {
           const { number, title } = evidence.changeRequest;
@@ -438,8 +449,10 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       evidenceApi.getEvidenceList,
       inWorkspace('read', changeRequestAt()),
       // the rest of a list the pack cut: worked out as the pack is, a page at a time
-      async ({ params, query, actor }) =>
-        evidenceList(wf, params.id, actor(), query.section, query.from),
+      async ({ params, query, actor }) => {
+        evidencePages.take(actor());
+        return evidenceList(wf, params.id, actor(), query.section, query.from);
+      },
     ),
 
     route(
@@ -503,22 +516,25 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const chosen = body.resolutions;
         const plan = await wf.computeMerge(crId, chosen);
         const isWorkbook = wf.file(wf.cr(crId).fileId).kind === 'xlsx';
-        const impact = await wf.crImpact(crId, chosen);
-        const interactions = isWorkbook ? await wf.interactions(crId, chosen) : null;
+        // everything below is of this one merge: never worked out again, onto a Main that moved since
+        const impact = await wf.crImpact(crId, chosen, undefined, plan);
+        const interactions = isWorkbook ? await wf.interactionsOf(crId, plan) : null;
         // last: the merged file, waited for only until the deadline
         const { blockers, approvals, required, rule, checkingMergedFile } = await wf.allBlockers(
           crId,
           chosen,
           until,
+          undefined,
+          plan,
         );
-        const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen), until)) ?? [];
+        const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen, plan), until)) ?? [];
         // decisions sent or held for a conflict this merge no longer has
         const present = new Set(plan.conflicts.map((c) => c.id));
         const gone = [...new Set([...Object.keys(chosen), ...body.held])].filter(
           (id) => !present.has(id),
         );
         // from the check the blockers waited for; null when it has not finished (the blockers say why)
-        const notCarried = await wf.plannedNotCarried(crId, chosen);
+        const notCarried = wf.knownNotCarried(plan);
         const carried = notCarried ?? { notCarried: null };
         return {
           mainVersionId: plan.main.id,
@@ -535,14 +551,11 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           conflictCount: plan.conflicts.length,
           decided: plan.conflicts.length - plan.unresolved.length,
           unresolved: plan.unresolved.length,
-          gone,
+          gone: gone.slice(0, GONE_SHOWN),
           goneCount: gone.length,
           stats: plan.stats,
           impact,
-          writer:
-            plan.unresolved.length === 0
-              ? await inTime(wf.plannedWriter(crId, chosen), until)
-              : null,
+          writer: plan.unresolved.length === 0 ? await inTime(wf.writerOf(plan), until) : null,
           // the engine names at most a dozen pairs; their labels are a cell's text, clipped
           interactions: interactions && clipDeep(interactions, unmarked),
           blockers: blockers.map(clipText),

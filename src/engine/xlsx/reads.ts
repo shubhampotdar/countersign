@@ -29,6 +29,7 @@ import {
   type Pos,
   type TableRange,
   type WorkbookModel,
+  cellList,
 } from './types';
 
 /** Cells a formula reads, on one sheet (lower-cased). */
@@ -362,10 +363,11 @@ export class FormulaReader {
   private readonly tables = new Map<string, TableRange>();
   private readonly sheetOrder: string[];
   private readonly sheetsKnown: Set<string>;
-  private readonly spills = new Map<string, Area>();
+  /** Each array formula's spill range by `positionKey`, found when a formula first reads one (`A1#`). */
+  private spillsFound?: Map<string, Area>;
   private readonly nameReadings = new Map<string, Reading | null>();
 
-  constructor(model: WorkbookModel) {
+  constructor(private readonly model: WorkbookModel) {
     for (const name of model.names ?? []) {
       if (name.name.startsWith('_xlnm.')) continue;
       const key = name.name.toLowerCase();
@@ -376,13 +378,24 @@ export class FormulaReader {
     for (const table of model.tables ?? []) this.tables.set(table.name.toLowerCase(), table);
     this.sheetOrder = model.sheets.map((sheet) => sheet.name.toLowerCase());
     this.sheetsKnown = new Set(this.sheetOrder);
-    for (const sheet of model.sheets)
-      for (const cell of Object.values(sheet.cells)) {
+  }
+
+  /**
+   * The spill ranges, found on first use: a reader is made for every formula
+   * pass, and walking every cell of a workbook at the merge budget for them
+   * each time cost half a second in one merge (bar case merge-budget-rebuild),
+   * where few formulas read a spill.
+   */
+  private get spills(): Map<string, Area> {
+    if (this.spillsFound) return this.spillsFound;
+    const found = new Map<string, Area>();
+    for (const sheet of this.model.sheets)
+      for (const cell of cellList(sheet)) {
         if (!cell.spill) continue;
         const text = cell.spill.replace(/\$/g, '');
         const ref = parseRefAt(text, 0);
         if (ref && ref.end === text.length)
-          this.spills.set(positionKey(sheet.name, cell.r, cell.c), {
+          found.set(positionKey(sheet.name, cell.r, cell.c), {
             sheet: sheet.name.toLowerCase(),
             r1: ref.r1,
             c1: ref.c1,
@@ -390,6 +403,8 @@ export class FormulaReader {
             c2: ref.c2,
           });
       }
+    this.spillsFound = found;
+    return found;
   }
 
   /** What the formula in `sheet` (at `at`, for a table's own row) reads, or null when that cannot be told. */
@@ -444,7 +459,7 @@ export class FormulaReader {
     /** the single cell the last token was, for a spill (A1#) */
     let lastCell: { sheet: string; r: number; c: number } | undefined;
     const add = (reading: Reading): void => {
-      areas.push(...reading.areas);
+      for (const item of reading.areas) areas.push(item);
       for (const name of reading.functions) functions.add(name);
       for (const name of reading.names) names.add(name);
       if (reading.byPosition) byPosition = true;
@@ -858,7 +873,7 @@ export function reach(
   const byCell = new Map<string, Pos[]>();
   let byArea: Array<{ pos: Pos; key: string; areas: Area[] }> = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (!cell.formula) continue;
       const pos = { sheet: sheet.name, r: cell.r, c: cell.c };
       const reading = reader.read(sheet.name, cell.formula, cell);
@@ -893,7 +908,7 @@ export function reach(
     if (graph) feed(graph.dependents([pos]));
     else feed([key]);
   };
-  queue.push(...fed);
+  for (const item of fed) queue.push(item);
   for (const pos of always) spreadThrough(pos);
   if (graph) feed(graph.dependents(starts));
   for (;;) {

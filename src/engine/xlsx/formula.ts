@@ -10,7 +10,7 @@
  */
 import { forward } from '../common/must';
 import { colToLetters, lettersToCol, MAX_COL, MAX_ROW, quoteSheetName } from './a1';
-import { isEmptyCell, type SheetModel, type WorkbookModel } from './types';
+import { isEmptyCell, type SheetModel, type WorkbookModel, cellList } from './types';
 
 export interface RefToken {
   start: number;
@@ -803,7 +803,7 @@ export function usedExtent(sheet: SheetModel): SheetExtent {
   let extent = extents.get(sheet);
   if (!extent) {
     extent = { rowCount: 0, colCount: 0 };
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (cell.r > extent.rowCount) extent.rowCount = cell.r;
       if (cell.c > extent.colCount) extent.colCount = cell.c;
     }
@@ -1037,7 +1037,7 @@ export function formulaWork(model: WorkbookModel): FormulaWork {
   const sheets = sheetsByName(model);
   const tally = new WorkTally();
   for (const sheet of model.sheets) {
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (!cell.formula) continue;
       for (const rect of referenceRects(cell.formula, sheet.name)) {
         const sheetKey = rect.sheet.toLowerCase();

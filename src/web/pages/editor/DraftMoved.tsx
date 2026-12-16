@@ -3,8 +3,9 @@
  * When a newer version was saved in the meantime the server refuses (409) and saves nothing: the
  * edits stay on screen, the newer version is named by who saved it (the person themself, in this
  * window or another, or someone else), and the edits go on top of it only when the person says
- * so. A place the newer version changed too is never written over quietly: both values are shown,
- * and the person keeps theirs or takes the newer one before anything is put on it (BothChanged). Until then a save is still made on the version they were made on. What became of a save
+ * so: as a three-way merge, the server's, with every clash shown and decided before the edits are
+ * put on it and saved (PutOnNewerChoice). Until then a save is still made on the version they were
+ * made on, and refused for the newer one. What became of a save
  * whose answer was lost is said here too (save-attempt.ts), and never guessed.
  */
 import { useState, type ReactElement } from 'react';
@@ -25,7 +26,7 @@ import { takeLostFocus } from '../../components/focus-landing';
 import { Person } from '../../components/ui';
 import { KnownPeople } from '../../people';
 import type { SaveOutcome } from './save-attempt';
-import { BothChangedChoice, type PutOnNewer } from './BothChangedChoice';
+import { PutOnNewerChoice, type PutOnNewer } from './PutOnNewerChoice';
 import { useNewerVersion } from '../draft/useNewerVersion';
 
 /**
@@ -61,8 +62,6 @@ export interface DraftHead {
   people: UsersById;
   /** for useAction's `handled`: takes a 409 by learning the draft's newest version */
   moved: (error: ApiError) => boolean;
-  /** the person chose to put their edits on the newer version */
-  putOnNewer: () => void;
   /** why nothing more can be saved here, in the server's words; null while saving can go on */
   stopped: string | null;
 }
@@ -71,7 +70,7 @@ export interface DraftHead {
 export function useDraftHead(draft: DraftPageData, savingOn: number): DraftHead {
   const expected = useExpectedVersion(savingOn, true);
   const learnt = useNewerVersion(draft.draft.id);
-  const { learn, clear } = learnt;
+  const { learn } = learnt;
   // a newer version the draft already shows (the page loaded again, or the edits were kept from
   // before it) is offered the same way as one a refused save named. Newer only: once the edits are
   // put on a version the page has not loaded, the page's own head is the older one (ids only grow)
@@ -88,11 +87,6 @@ export function useDraftHead(draft: DraftPageData, savingOn: number): DraftHead 
       if (way === 'newer') return learn(error);
       if (way === 'stop') setStopped(error.message);
       return way !== null;
-    },
-    putOnNewer: () => {
-      if (!newer) return;
-      expected.moveTo(newer.id);
-      clear();
     },
   };
 }
@@ -193,16 +187,16 @@ export function DraftMoved({
   putOn: put,
 }: {
   draftId: number;
-  head: Pick<DraftHead, 'newer' | 'putOnNewer' | 'stopped' | 'refused' | 'people'>;
+  head: Pick<DraftHead, 'newer' | 'stopped' | 'refused' | 'people'>;
   /** who is editing: a newer version of their own is said to be theirs */
   me: string;
   outcome: SaveOutcome;
   onCheckAgain: () => void;
-  /** how the edits are compared with the newer version, and a place both changed given up */
+  /** how the edits are put on the newer version and saved there */
   putOn: PutOnNewer;
 }): ReactElement | null {
   const { newer, stopped } = head;
-  // asked about places both changed: while that is open, putting the edits on waits for it
+  // the edits being put on the newer version: its clashes shown, to decide before saving
   const [asking, setAsking] = useState<number | null>(null);
   if (stopped) {
     return (
@@ -287,14 +281,11 @@ export function DraftMoved({
         {putOn}
       </div>
       {asking === newer.id ? (
-        <BothChangedChoice
+        <PutOnNewerChoice
           key={newer.id}
+          draftId={draftId}
           newer={newer}
           putOn={put}
-          onPut={() => {
-            setAsking(null);
-            head.putOnNewer();
-          }}
           onCancel={() => setAsking(null)}
         />
       ) : null}

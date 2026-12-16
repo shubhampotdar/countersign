@@ -8,6 +8,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ErrorBody } from '../../src/shared/api/common';
+import { FIELDS_SHOWN } from '../../src/shared/api/bounds';
+import { DECISIONS_MOST } from '../../src/shared/api/change-requests';
 import { ColumnNumber, RowNumber } from '../../src/shared/api/engine';
 import type { ChangeRequestRecord, DraftRecord, FileRecord } from '../../src/shared/api/records';
 import {
@@ -176,6 +178,63 @@ describe('the words of a refusal', () => {
       json: { ...shown.reviewers(services, bookCr.id), reviewers: [''] },
     });
     expect(refusal(empty).fields).toEqual([{ path: 'reviewers.0', message: 'must not be empty' }]);
+  });
+});
+
+const preview = (json: unknown): Promise<Reply> =>
+  client.call('POST', `/change-requests/${bookCr.id}/merge-preview`, { json });
+/** a refusal that stays small: the first FIELDS_SHOWN problems, each clipped, and the count */
+function small(reply: Reply, count: number): ErrorBody {
+  expect(reply.bytes.length).toBeLessThan(32 * 1024);
+  const body = refusal(reply);
+  expect(body.fields).toHaveLength(Math.min(FIELDS_SHOWN, count));
+  expect(body.fieldCount).toBe(count);
+  expect(body.error.length).toBeLessThan(1000);
+  for (const field of body.fields ?? []) expect(field.path.length).toBeLessThanOrEqual(200);
+  return body;
+}
+
+describe('a refusal of much that is wrong', () => {
+  it('refuses more held decisions than a merge preview takes, all at once', async () => {
+    const body = small(await preview({ held: Array.from({ length: 1_000_000 }, () => 1) }), 1);
+    expect(body.fields).toEqual([
+      {
+        path: 'held',
+        message: `must have at most ${DECISIONS_MOST.toLocaleString('en-US')} items`,
+      },
+    ]);
+  });
+
+  it('names the first of many wrong values, with how many there are', async () => {
+    small(await preview({ held: Array.from({ length: DECISIONS_MOST }, () => 1) }), DECISIONS_MOST);
+    const wrong = Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`c${i}`, i]));
+    small(await preview({ resolutions: wrong }), 20_000);
+  });
+
+  it('refuses more decisions than a merge has conflicts to decide, all at once, before reading them', async () => {
+    const many = Object.fromEntries(
+      Array.from({ length: DECISIONS_MOST + 1 }, (_, i) => [`c${i}`, i]),
+    );
+    const most = DECISIONS_MOST.toLocaleString('en-US');
+    const sent = (DECISIONS_MOST + 1).toLocaleString('en-US');
+    const words = [
+      { path: 'resolutions', message: `must have at most ${most} entries (it has ${sent})` },
+    ];
+    expect(small(await preview({ resolutions: many }), 1).fields).toEqual(words);
+    const merge = await client.call('POST', `/change-requests/${bookCr.id}/merge`, {
+      json: { resolutions: many, mainVersionId: 1, draftVersionId: 1 },
+    });
+    expect(small(merge, 1).fields).toEqual(words);
+  });
+
+  it('names the first of many keys it does not take, with how many there are', async () => {
+    const keys = Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`extra${i}`, 1]));
+    small(await preview(keys), 20_000);
+  });
+
+  it('clips a key it does not take', async () => {
+    const body = small(await preview({ ['k'.repeat(4_000_000)]: 1 }), 1);
+    expect(body.fields?.[0]?.path).toMatch(/^k+…$/);
   });
 });
 

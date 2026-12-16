@@ -4,7 +4,7 @@
  * added) and the other side changed one of them ('row-reading'). It is decided by choosing where the
  * edit lands, never by typing: each option says where, and lists the side's rows it lands among.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { ConflictCard } from '../../src/web/pages/merge/ConflictCard';
@@ -80,11 +80,7 @@ describe('rows that read two ways, one of them edited on the other side', () => 
     for (const option of READING.options) {
       const button = screen.getByTestId(`option-${option.key}`);
       expect(button.textContent).toContain(option.label);
-      expect(
-        within(button)
-          .getAllByRole('listitem')
-          .map((li) => li.textContent),
-      ).toEqual(
+      expect(rowsOf(button)).toEqual(
         (option.lines ?? []).map((line, i) => expect.stringContaining(`Row ${i + 2}: ${line}`)),
       );
     }
@@ -120,11 +116,9 @@ describe('rows that read two ways, one of them edited on the other side', () => 
   });
 });
 
-/** The lines an element shows, one a list item. */
+/** The lines an element shows: list items, or inside a choice's button spans shown as lines. */
 function rowsOf(element: HTMLElement): (string | null)[] {
-  return within(element)
-    .getAllByRole('listitem')
-    .map((li) => li.textContent);
+  return [...element.querySelectorAll('.row-line')].map((line) => line.textContent);
 }
 
 /** The lines an option marks as where it writes the edit. */
@@ -193,5 +187,87 @@ describe('when the engine numbers each option’s lines itself (“Row N: ”, t
     expect(rowsOf(screen.getByTestId('option-stay'))[0]).toBe('Row 3: 7 · 14');
     expect(written('follow')).toEqual(['Row 3: 2 · =A3*3 (the edit goes here)']);
     expect(written('stay')).toEqual(['Row 5: 9 · =A4*3 (the edit goes here)']);
+  });
+});
+
+describe('read out by a screen reader', () => {
+  it('each option’s rows are in its name, each with its number and a space, the edit’s row said', () => {
+    card();
+    const said =
+      'Row 2: 7 · 14 Row 3: 2 · =A3*3 (the edit goes here) Row 4: 9 · 18 Row 5: 5 · 10 Row 6: 1 · 2';
+    // the name a screen reader reads for the button, as the accessibility tree computes it
+    const option = screen.getByRole('button', { name: (name) => name.includes(said) });
+    expect(option.getAttribute('data-testid')).toBe('option-follow');
+  });
+
+  it('an option is a button of words only: no list inside it (a button holds phrasing content)', () => {
+    card();
+    const option = screen.getByTestId('option-follow');
+    expect(option.querySelector('ul, ol, li, div, p')).toBeNull();
+  });
+});
+
+/** The conflict for rows `first`–`first + 4`, its draft editing the third of them. */
+function block(first: number): MergeConflict {
+  return {
+    ...READING,
+    id: `rowreading|Sheet1|${first}|${first + 4}|main|shift`,
+    location: `Rows ${first}–${first + 4} (at the starting point)`,
+  };
+}
+
+describe('three blocks of rows read two ways on one sheet', () => {
+  const BLOCKS = [block(2), block(12), block(22)];
+
+  it('each card numbers its own rows from where its block starts, and marks its own edit’s row', () => {
+    render(
+      <>
+        {BLOCKS.map((conflict, i) => (
+          <ConflictCard
+            key={conflict.id}
+            conflict={conflict}
+            number={i + 1}
+            choice={undefined}
+            customText=""
+            onChoose={() => undefined}
+            onCustom={() => undefined}
+          />
+        ))}
+      </>,
+    );
+    const follows = screen.getAllByTestId('option-follow');
+    expect(follows.map((option) => rowsOf(option)[0])).toEqual([
+      'Row 2: 7 · 14',
+      'Row 12: 7 · 14',
+      'Row 22: 7 · 14',
+    ]);
+    expect(
+      follows.map((option) => option.querySelector('[data-written]')?.textContent ?? null),
+    ).toEqual([
+      'Row 3: 2 · =A3*3 (the edit goes here)',
+      'Row 13: 2 · =A3*3 (the edit goes here)',
+      'Row 23: 2 · =A3*3 (the edit goes here)',
+    ]);
+  });
+
+  it('a choice in one card decides that block only', () => {
+    const chosen: string[] = [];
+    render(
+      <>
+        {BLOCKS.map((conflict, i) => (
+          <ConflictCard
+            key={conflict.id}
+            conflict={conflict}
+            number={i + 1}
+            choice={undefined}
+            customText=""
+            onChoose={(key) => chosen.push(`${conflict.id}=${key}`)}
+            onCustom={() => undefined}
+          />
+        ))}
+      </>,
+    );
+    fireEvent.click(screen.getAllByTestId('option-stay')[1]);
+    expect(chosen).toEqual([`${BLOCKS[1].id}=stay`]);
   });
 });

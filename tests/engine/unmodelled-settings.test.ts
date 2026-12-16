@@ -120,10 +120,10 @@ const linkSpec = (b2: number): ItemBook => ({
   ],
 });
 
-const link = (url: string): Change => [
+const link = (url: string, mode = 'External'): Change => [
   'xl/worksheets/_rels/sheet1.xml.rels',
   () =>
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${PR}"><Relationship Id="rH" Type="${R}/hyperlink" Target="${url}" TargetMode="External"/></Relationships>`,
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${PR}"><Relationship Id="rH" Type="${R}/hyperlink" Target="${url}" TargetMode="${mode}"/></Relationships>`,
 ];
 
 const calc = (attributes: string): Change => [
@@ -151,6 +151,24 @@ describe('a hyperlink’s target', () => {
         ?.slice(1)
         .join(''),
     ).toBe('https://new.example/terms-v2');
+  });
+
+  // the server's twelfth look: only Internal, or no TargetMode, is a part inside the package
+  it('written TargetMode="external", changed in the draft only, it is the draft’s web address, unchanged', async () => {
+    const { lost, part } = await merged(
+      book(linkSpec(3), link('https://old.example/terms', 'external')),
+      book(linkSpec(99), link('https://old.example/terms', 'external')),
+      book(linkSpec(3), link('https://new.example/terms-v2', 'external')),
+    );
+    expect(lost).toEqual([]);
+    const sheet = await part(SHEET);
+    const rels = await part('xl/worksheets/_rels/sheet1.xml.rels');
+    const id = /<hyperlink ref="A1" r:id="([^"]+)"/.exec(sheet)?.[1];
+    expect(rels).toMatch(
+      new RegExp(
+        `<Relationship Id="${id}"[^>]*Target="https://new.example/terms-v2" TargetMode="external"/>`,
+      ),
+    );
   });
 
   it('changed on both sides, differently, it is named', async () => {

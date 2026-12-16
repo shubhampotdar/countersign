@@ -4,6 +4,7 @@
  * visual style, column widths and merged ranges.
  */
 import ExcelJS from 'exceljs';
+import { isInternalTarget } from '../common/relationships';
 import { Package, XML_PART } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
 import { DEFAULT_LIMITS, limitsOf, type Limits, type ReadOptions } from '../common/limits';
@@ -63,7 +64,7 @@ function givenToExcelJs(purpose: LoadPurpose): (name: string) => boolean {
 function refuseUnreadSheetParts(pkg: Package): void {
   const rels = parseRelationships(pkg.text(relsPathFor(WORKBOOK_PART)) ?? '');
   const elsewhere = rels
-    .filter((rel) => (rel.type ?? '').endsWith('/worksheet') && rel.mode !== 'External')
+    .filter((rel) => (rel.type ?? '').endsWith('/worksheet') && isInternalTarget(rel.mode))
     .map((rel) => resolveTarget(folderOf(WORKBOOK_PART), rel.target ?? ''))
     .filter((part) => !/^xl\/worksheets\/sheet\d+\.xml$/.test(part));
   if (elsewhere.length)

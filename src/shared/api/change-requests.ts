@@ -362,6 +362,12 @@ export const ChangeRequestDiff = z.discriminatedUnion('kind', [
 ]);
 export type ChangeRequestDiff = z.infer<typeof ChangeRequestDiff>;
 
+/**
+ * the most decisions one request may carry, sent (`resolutions`) or held (`held`): more than
+ * the conflicts of any merge a request body can name
+ */
+export const DECISIONS_MOST = 100_000;
+
 /** Conflict id to decision: one of the conflict's option keys (main, branch, base, keep, delete, both), or `custom:<typed input>`. */
 export const Resolutions = z.record(z.string().max(200), z.string().max(32_767));
 
@@ -377,7 +383,7 @@ export const PreviewBody = Decided.extend({
    * ids of decisions the page holds but does not send (set aside until their page is seen):
    * never decided or checked, only matched against this preview's conflicts (`gone`)
    */
-  held: z.array(z.string().max(200)).max(1_000_000).default([]),
+  held: z.array(z.string().max(200)).max(DECISIONS_MOST).default([]),
 });
 
 /**
@@ -450,8 +456,9 @@ export const MergePreview = z.object({
   unresolved: z.number().int().min(0),
   /**
    * the ids among the decisions sent (`resolutions`) and `held` that are no conflict of this
-   * merge: Main or the draft moved and the conflict went away. Drop them, and say so. Never
-   * longer than what was sent; `goneCount` is how many
+   * merge: Main or the draft moved and the conflict went away. Drop them, and say so. The first
+   * GONE_SHOWN of them, sent ones first, in the order sent; `goneCount` is how many in all (the
+   * next preview names more, once these are dropped)
    */
   gone: z.array(z.string()),
   goneCount: z.number().int().min(0),
@@ -652,6 +659,7 @@ export const previewMerge = endpoint({
   access: 'user',
   params: CrParams,
   body: PreviewBody,
+  entriesAtMost: { resolutions: DECISIONS_MOST },
   response: MergePreview,
 });
 
@@ -689,6 +697,7 @@ export const merge = endpoint({
   access: 'user',
   params: CrParams,
   body: MergeBody,
+  entriesAtMost: { resolutions: DECISIONS_MOST },
   response: VersionView,
   idempotent: true,
 });

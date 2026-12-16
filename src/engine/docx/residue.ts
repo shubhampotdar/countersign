@@ -16,6 +16,7 @@
  *    properties, theme, fonts, pictures).
  */
 import { createHash } from 'node:crypto';
+import { isInternalTarget } from '../common/relationships';
 import type { Element } from '@xmldom/xmldom';
 import type { Package } from '../common/archive';
 import { canonicalXml } from '../common/canonical-xml';
@@ -65,7 +66,7 @@ function targets(pkg: Package): Map<string, string> {
   const out = new Map<string, string>();
   const rels = textOf(pkg, relsPathFor(DOCUMENT));
   for (const rel of rels ? parseRelationships(rels) : []) {
-    if (rel.mode === 'External') {
+    if (!isInternalTarget(rel.mode)) {
       out.set(rel.id, `external ${rel.target}`);
       continue;
     }

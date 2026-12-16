@@ -9,6 +9,7 @@
  * met a deletion before.
  */
 import type { AlignPair } from '../common/align';
+import { cellList } from './types';
 import { relativeSignature } from './formula';
 import type { CellModel, SheetModel } from './types';
 import { valueToString } from './values';
@@ -23,7 +24,7 @@ function partners(pairs: readonly AlignPair[]): Map<number, number> {
 /** Each row's cells, by 1-based row. */
 function byRow(sheet: SheetModel): Map<number, CellModel[]> {
   const out = new Map<number, CellModel[]>();
-  for (const cell of Object.values(sheet.cells)) {
+  for (const cell of cellList(sheet)) {
     const list = out.get(cell.r);
     if (list) list.push(cell);
     else out.set(cell.r, [cell]);
@@ -92,5 +93,104 @@ export function movedRows(
     const to = come.get(text);
     if (from.length === 1 && to?.length === 1) out.set(from[0], to[0]);
   }
+  return out;
+}
+
+/** A cell's content as `rowKey` reads it, formulas from their own row; undefined when empty. */
+export function cellText(cell: CellModel | undefined): string | undefined {
+  if (!cell) return undefined;
+  if (cell.formula) return `F${relativeSignature(cell.formula, cell.r, cell.c)}`;
+  return cell.value === null || cell.value === undefined || cell.value === ''
+    ? undefined
+    : `V${valueToString(cell.value)}`;
+}
+
+/** Most deleted-by-added row comparisons tried for records moved and edited (a larger sort is read exactly only). */
+const MOST_COMPARED = 200_000;
+
+/** Each row's cells by column (`column` maps it), as `cellText` reads them. */
+function rowCells(
+  cells: readonly CellModel[] | undefined,
+  column: (c: number) => number | undefined,
+): Map<number, string> | undefined {
+  const out = new Map<number, string>();
+  for (const cell of cells ?? []) {
+    const text = cellText(cell);
+    if (text === undefined) continue;
+    const at = column(cell.c);
+    if (at === undefined) return undefined;
+    out.set(at, text);
+  }
+  return out.size ? out : undefined;
+}
+
+/** The better of a held best match and a new one: a tie is no match (row null). */
+function best(
+  score: number,
+  held: { score: number; row: number | null } | undefined,
+  row: number,
+): { score: number; row: number | null } {
+  if (!held || score > held.score) return { score, row };
+  return score === held.score ? { score, row: null } : held;
+}
+
+/** How many columns two rows hold the same, and how many columns either fills. */
+function likeness(a: Map<number, string>, b: Map<number, string>): { same: number; all: number } {
+  let same = 0;
+  let both = 0;
+  for (const [column, text] of a) {
+    if (!b.has(column)) continue;
+    both++;
+    if (b.get(column) === text) same++;
+  }
+  return { same, all: a.size + b.size - both };
+}
+
+/**
+ * The rows of `base` the side deleted and added elsewhere with an edit (the
+ * sixteenth review, must 1): beside the exact moves (`exact`), each deleted
+ * row to the added row that holds most of its cells the same (at least two,
+ * and at most a quarter of them changed, one at least allowed: a record whose
+ * name and amount both changed is another record), when each is
+ * the other's only best match. A record sorted and retyped is one record.
+ */
+export function editedMovedRows(
+  base: SheetModel,
+  side: SheetModel,
+  rows: readonly AlignPair[],
+  cols: readonly AlignPair[],
+  exact: ReadonlyMap<number, number>,
+): Map<number, number> {
+  const taken = new Set(exact.values());
+  const deleted: number[] = [];
+  const added: number[] = [];
+  for (const pair of rows) {
+    if (pair.a !== null && pair.b === null && !exact.has(pair.a + 1)) deleted.push(pair.a + 1);
+    if (pair.a === null && pair.b !== null && !taken.has(pair.b + 1)) added.push(pair.b + 1);
+  }
+  const out = new Map<number, number>();
+  if (!deleted.length || !added.length || deleted.length * added.length > MOST_COMPARED) return out;
+  const columns = partners(cols);
+  const [baseRows, sideRows] = [byRow(base), byRow(side)];
+  const gone = deleted.flatMap((row) => {
+    const cells = rowCells(baseRows.get(row), (c) => columns.get(c));
+    return cells ? [{ row, cells }] : [];
+  });
+  const come = added.flatMap((row) => {
+    const cells = rowCells(sideRows.get(row), (c) => c);
+    return cells ? [{ row, cells }] : [];
+  });
+  // each deleted row's best added row, and each added row's best deleted row: a tie is no match
+  const bestOfGone = new Map<number, { score: number; row: number | null }>();
+  const bestOfCome = new Map<number, { score: number; row: number | null }>();
+  for (const a of gone)
+    for (const b of come) {
+      const { same, all } = likeness(a.cells, b.cells);
+      if (same < 2 || all - same > Math.max(1, Math.floor(all / 4))) continue;
+      bestOfGone.set(a.row, best(same, bestOfGone.get(a.row), b.row));
+      bestOfCome.set(b.row, best(same, bestOfCome.get(b.row), a.row));
+    }
+  for (const [row, { row: to }] of bestOfGone)
+    if (to !== null && bestOfCome.get(to)?.row === row) out.set(row, to);
   return out;
 }

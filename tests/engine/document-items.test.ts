@@ -172,6 +172,27 @@ describe.each(FORMS)('in %s form', (form) => {
       );
     });
 
+    // the server's twelfth look: only Internal, or no TargetMode, is a part inside the package
+    it('carries a link whose TargetMode is written in lower case as a web address, unchanged', async () => {
+      const draft = {
+        ...BASE,
+        paragraphs: [
+          ...BASE.paragraphs,
+          { text: 'See', link: 'https://example.com/a', linkMode: 'external' },
+        ],
+      };
+      const { out, written, residue } = await merge(form, BASE, BASE, draft);
+      expect(residue).toEqual([]);
+      expect(written.blocks.at(-1)?.text).toBe('Seelink');
+      const zip = await JSZip.loadAsync(out.buffer);
+      const document = await must(zip.file('word/document.xml'), 'document').async('string');
+      const rels = await must(zip.file('word/_rels/document.xml.rels'), 'rels').async('string');
+      const link = must(/<w:hyperlink r:id="([^"]+)"/.exec(document), 'the link')[1];
+      expect(rels).toMatch(
+        new RegExp(`Id="${link}"[^>]*Target="https://example.com/a" TargetMode="external"`),
+      );
+    });
+
     it('carries links both sides added under the same id, each to its own address', async () => {
       // the builder numbers links alike on both sides: Main's and the draft's link share an id
       const main = {

@@ -34,6 +34,7 @@
  * request that Excel recalculate on opening kept.
  */
 import { createHash } from 'node:crypto';
+import { isInternalTarget } from '../common/relationships';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
 import { attributesOf, setAttribute } from '../common/xml';
@@ -52,7 +53,7 @@ import { colToLetters } from './a1';
 import { movedRowSettings, rowSettings, withRowSettings } from './row-attributes';
 import { columnSettings, movedColumnAttributes, withColumnAttributes } from './col-attributes';
 import { cellFormatsOf } from './style-formats';
-import { StyleImporter } from './styles';
+import { namedStylesChange, StyleImporter } from './styles';
 import { transformFormula, type SheetTransform } from './formula';
 import {
   axisMapFromOrigins,
@@ -517,12 +518,45 @@ function topLevel(
     }
     if (depth === 1) {
       if (selfClosing) blocks.push(blockOf(xml, local, match.index, match.index + whole.length));
-      else current = { local, start: match.index };
+      else {
+        current = { local, start: match.index };
+        // its content changes no depth: the scan goes on at its end
+        const end = closingOf(xml, name, tag.lastIndex);
+        if (end >= 0) tag.lastIndex = end;
+      }
     }
     if (!selfClosing) depth++;
   }
   if (close < 0) return null;
   return { blocks, rootOpen, rootEnd, close };
+}
+
+const isXmlSpace = (code: number): boolean =>
+  code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+
+/**
+ * Where the element `name` opened just before `from` closes, when nothing
+ * between can hide or open an element of that name (a comment, CDATA, a
+ * processing instruction, another `name`): its content is then balanced, so
+ * `topLevel` need not read it tag by tag. -1 when it must. A worksheet's
+ * `sheetData` at the merge budget is a million and a half tags, read so for
+ * each version written (bar case merge-budget-rebuild).
+ */
+function closingOf(xml: string, name: string, from: number): number {
+  const close = `</${name}`;
+  const at = xml.indexOf(close, from);
+  if (at < 0) return -1;
+  const after = xml.charCodeAt(at + close.length);
+  if (after !== 0x3e && !isXmlSpace(after)) return -1;
+  // what lies between, read without a copy
+  const inner = xml.slice(from, at);
+  if (inner.includes('<!--') || inner.includes('<![CDATA[') || inner.includes('<?')) return -1;
+  const open = `<${name}`;
+  for (let found = inner.indexOf(open); found >= 0; found = inner.indexOf(open, found + 1)) {
+    const next = inner.charCodeAt(found + open.length);
+    if (next === 0x3e || next === 0x2f || isXmlSpace(next) || Number.isNaN(next)) return -1;
+  }
+  return at;
 }
 
 function blockOf(xml: string, local: string, start: number, end: number): Block {
@@ -602,7 +636,7 @@ export function linksOf(pkg: Package, part: string): Map<string, string> {
   for (const rel of parseRelationships(text))
     out.set(
       rel.id,
-      `${rel.type}|${rel.mode === 'External' ? `external ${rel.target}` : resolveTarget(folderOf(part), rel.target)}`,
+      `${rel.type}|${!isInternalTarget(rel.mode) ? `external ${rel.target}` : resolveTarget(folderOf(part), rel.target)}`,
     );
   return out;
 }
@@ -625,7 +659,7 @@ function relinked(
     const rel = [...draftRels.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)]
       .map((match) => match[0])
       .find((tag) => attributesOf(tag).Id === id);
-    if (!rel || attributesOf(rel).TargetMode !== 'External') {
+    if (!rel || isInternalTarget(attributesOf(rel).TargetMode)) {
       failed = true;
       return whole;
     }
@@ -669,10 +703,10 @@ export function relsKey(pkg: Package, part: string, only?: 'external' | 'interna
   const text = textOf(pkg, relsPathFor(part));
   if (!text) return '';
   return parseRelationships(text)
-    .filter((rel) => !only || (rel.mode === 'External') === (only === 'external'))
+    .filter((rel) => !only || !isInternalTarget(rel.mode) === (only === 'external'))
     .map(
       (rel) =>
-        `${rel.id} ${rel.type} ${rel.mode ?? ''} ${rel.mode === 'External' ? rel.target : resolveTarget(folderOf(part), rel.target)}`,
+        `${rel.id} ${rel.type} ${rel.mode ?? ''} ${!isInternalTarget(rel.mode) ? rel.target : resolveTarget(folderOf(part), rel.target)}`,
     )
     .toSorted()
     .join('\n');
@@ -1061,6 +1095,22 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     }
     return index === '0' ? '0' : importer?.importXf(index);
   };
+  // named cell styles both sides added (Main "Input", the draft "Calculation"): one list holding
+  // both, by name, not one side's list (the sixteenth review, should 1). Any other change to them
+  // on both sides is still the draft's change lost.
+  const namedAdded = ((): string[] | null => {
+    const [b, m, d] = [
+      textOf(base, STYLES_PART),
+      textOf(main, STYLES_PART),
+      textOf(draft, STYLES_PART),
+    ];
+    if (b === undefined || m === undefined || d === undefined) return null;
+    const [byMain, byDraft] = [
+      namedStylesChange(b, m, limits.depth),
+      namedStylesChange(b, d, limits.depth),
+    ];
+    return byMain.change === 'added' && byDraft.change === 'added' ? byDraft.added : null;
+  })();
   for (const pair of pairs) {
     const [basePath, mainPath, draftPath, resultPath] = pair.paths;
     // each side's part as it reads in the merged file's positions
@@ -1095,6 +1145,13 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         canonicalBlock(d.blocks.get(key), d.links),
       ];
       const what = `the ${blockName(key)} ${pair.what}`;
+      // brought in by name below, as the cells' styles are
+      if (
+        namedAdded &&
+        basePath === STYLES_PART &&
+        (key === 'cellStyles' || key === 'cellStyleXfs')
+      )
+        continue;
       if (cd === cb || cd === cm) {
         // Main's as the writer moved it: when the engine cannot move it exactly, it is not compared
         if (m.exact(key))
@@ -1391,7 +1448,7 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         rels
           .replace(/<(?:\w+:)?Relationship\b[^>]*\/>/g, (tag) => {
             const rel = attributesOf(tag);
-            return rel.TargetMode === 'External' &&
+            return !isInternalTarget(rel.TargetMode) &&
               (rel.Type ?? '').endsWith('/hyperlink') &&
               !used(rel.Id ?? '')
               ? ''
@@ -1409,6 +1466,11 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
     }
   }
 
+  // the named cell styles the draft added, beside Main's
+  if (namedAdded?.length && !rebuilt) {
+    await draftStyle('0');
+    for (const xfId of namedAdded) importer?.importNamed(xfId);
+  }
   // the draft's styles the rows and columns brought in
   if (importer?.changed) {
     zip.file(STYLES_PART, importer.xml());

@@ -11,6 +11,7 @@ import { XmlText } from '../common/xml-edit';
 import { parseRelationships, resolveTarget, type Relationship } from '../common/relationships';
 import { mainPartOf, ROOT_RELATIONSHIPS } from '../common/main-part';
 import { workbookSizeCheck } from './size-check';
+import { must } from '../common/must';
 
 export { parseRelationships, resolveTarget, type Relationship } from '../common/relationships';
 
@@ -68,6 +69,15 @@ export async function openPackage(
   const pkg =
     source instanceof Package ? source : readPackage(source, limits, workbookSizeCheck(limits));
   const zip = pkg.jszip();
+  // part names do not depend on case: root relationships stored as `_RELS/.rels` are written back
+  // under the standard name, which every part of the writer reads (the sixteenth review, minor 4)
+  const stored = Object.keys(zip.files).find(
+    (name) => name !== ROOT_RELATIONSHIPS && name.toLowerCase() === ROOT_RELATIONSHIPS,
+  );
+  if (stored && !zip.file(ROOT_RELATIONSHIPS)) {
+    zip.file(ROOT_RELATIONSHIPS, await must(zip.file(stored), 'a listed part').async('uint8array'));
+    zip.remove(stored);
+  }
   const contentTypes = await zip.file('[Content_Types].xml')?.async('string');
   if (!contentTypes) return null;
   // the workbook Excel opens, as every reader finds it (common/main-part.ts): refused elsewhere

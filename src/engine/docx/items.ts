@@ -9,6 +9,7 @@
  * paragraphs are aligned, and its place among the paragraph's notes.
  */
 import { DOMParser, type Element } from '@xmldom/xmldom';
+import { isInternalTarget } from '../common/relationships';
 import type { ConflictLog } from '../common/conflicts';
 import { plural } from '../common/text';
 import { isRelationshipsNamespace, isRelationshipType } from '../common/namespaces';
@@ -88,11 +89,10 @@ export function documentRelationships(
   for (const rel of parseRelationships(text, limits.depth))
     out.set(rel.id, {
       type: rel.type,
-      external: rel.mode === 'External',
-      path:
-        rel.mode === 'External'
-          ? rel.target
-          : resolveTarget(folderOf('word/document.xml'), rel.target),
+      external: !isInternalTarget(rel.mode),
+      path: !isInternalTarget(rel.mode)
+        ? rel.target
+        : resolveTarget(folderOf('word/document.xml'), rel.target),
     });
   return out;
 }

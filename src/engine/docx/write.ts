@@ -4,6 +4,7 @@
  * formatting, numbering and styles survive. Only paragraphs whose wording was
  * typed during conflict resolution get new runs (copying the first run's format).
  */
+import { uniqueBookmarkIds, withoutBookmarks } from './bookmarks';
 import type { Document, Element, Node } from '@xmldom/xmldom';
 import { InvalidEditError } from '../common/errors';
 import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
@@ -172,6 +173,7 @@ export async function writeMergedDocx(
     for (const [i, origin] of origins.entries()) {
       if (origin.side !== side) continue;
       const elements = placed(version.doc, origin, groups);
+      withoutBookmarks(elements, items?.bookmarksDropped?.get(i));
       for (const element of elements)
         carrier.carryElement(version.verified, DOCUMENT_PART, element, DOCUMENT_PART);
       notes.renumber(i, side, elements);
@@ -204,6 +206,7 @@ export async function writeMergedDocx(
           content.pushBytes([part.head, must(declarations.get(part.side), 'its scope'), part.rest]);
       else {
         const elements = placed(out.doc, origin, mainGroups);
+        withoutBookmarks(elements, items?.bookmarksDropped?.get(i));
         const cells = draftCells.get(i);
         if (cells) withDraftCells(out.doc, elements[elements.length - 1], cells, draftScope);
         notes.renumber(i, 'main', elements);
@@ -239,6 +242,10 @@ export async function writeMergedDocx(
     notices.push(...pages.notices);
   }
   carrier.flush();
+  // each bookmark an id of its own: blocks from both sides may each have used one
+  const numbered = uniqueBookmarkIds(document.toString('utf8'));
+  if (numbered.length !== document.length || numbered !== document.toString('utf8'))
+    document = Buffer.from(numbered);
   zip.file(DOCUMENT_PART, document);
   // what the engine does not model, merged part by part
   const parts = await mergeDocxParts({

@@ -19,6 +19,7 @@
  * ExcelJS rebuild, which is reported to the user.
  */
 import type JSZip from 'jszip';
+import { isInternalTarget } from '../common/relationships';
 import { sameRuns } from './rich-text';
 import { sheetCodeName } from './code-names';
 import type { Package } from '../common/archive';
@@ -1152,7 +1153,7 @@ async function shiftSheetParts(
 ): Promise<{ touched: string[] } | { refusal: string; change?: string }> {
   const touched: string[] = [];
   for (const rel of await readRels(zip, sheetPath, maxDepth)) {
-    if (rel.mode === 'External' || !rel.type) continue;
+    if (!isInternalTarget(rel.mode) || !rel.type) continue;
     const path = resolveTarget(folderOf(sheetPath), rel.target);
     const text = await zip.file(path)?.async('string');
     if (text === undefined) continue;
@@ -1268,7 +1269,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     if ('refusal' in added) return refuse(added.refusal);
     addedElements.set(planSheet.name, added.element);
     addedPaths.set(planSheet.name, added.path);
-    touched.push(...added.touched);
+    for (const item of added.touched) touched.push(item);
   }
 
   for (const planSheet of [...plan.sheets, ...addedSheets]) {
@@ -1339,12 +1340,12 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     if (transforms.size) {
       const shifted = sheetRangeSplices(worksheet, mainName, shiftRefs);
       if (!shifted) return refuse(`a formula on “${planSheet.name}” is stored in an unusual form`);
-      splices.push(...shifted);
+      for (const item of shifted) splices.push(item);
       // extended conditional formats and data validation, sparklines; embedded objects and controls
       const extended = extensionSplices(sheetXml, mainName, shiftRefs, input.limits.depth);
       if (!extended)
         return refuse(`an extended rule on “${planSheet.name}” is stored in an unusual form`);
-      splices.push(...extended);
+      for (const item of extended) splices.push(item);
       if (transform)
         splices.push(
           ...objectAnchorSplices(sheetXml, transform.rows, input.limits.depth, transform.cols),
@@ -1408,7 +1409,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         inserted,
       );
       if ('refusal' in parts) return refuse(parts.refusal, parts.change);
-      touched.push(...parts.touched);
+      for (const item of parts.touched) touched.push(item);
     }
   }
 
@@ -1469,7 +1470,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       if (moved.has(mainNameOf(planSheet).toLowerCase())) continue;
       const path = sheetPathOf(planSheet);
       for (const rel of await readRels(zip, path, input.limits.depth)) {
-        if (rel.mode === 'External' || !TABLE.test(rel.type ?? '')) continue;
+        if (!isInternalTarget(rel.mode) || !TABLE.test(rel.type ?? '')) continue;
         const target = resolveTarget(folderOf(path), rel.target);
         const text = await zip.file(target)?.async('string');
         if (text === undefined) continue;
@@ -1491,7 +1492,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     for (const planSheet of plan.sheets) {
       const path = sheetPathOf(planSheet);
       for (const rel of await readRels(zip, path, input.limits.depth)) {
-        if (rel.mode === 'External' || !CONTROL.test(rel.type ?? '')) continue;
+        if (!isInternalTarget(rel.mode) || !CONTROL.test(rel.type ?? '')) continue;
         const target = resolveTarget(folderOf(path), rel.target);
         const text = await zip.file(target)?.async('string');
         if (text === undefined) continue;
@@ -1528,7 +1529,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     }));
   const taken = await removeSheetParts(zip, pkg.workbookPath, removed, input.limits.depth);
   if ('refusal' in taken) return refuse(taken.refusal, 'deleting a sheet another part refers to');
-  touched.push(...taken.touched);
+  for (const item of taken.touched) touched.push(item);
   const ordered = sheetsInOrder(workbookXml, slots, input.limits.depth);
   if (ordered !== null) workbookXml = ordered;
   const reordered = ordered !== null;
@@ -1545,7 +1546,7 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
   }
   if (touched.length || renames.size || reordered) {
     workbookXml = requestFullCalculation(workbookXml, input.limits.depth);
-    touched.push(...(await dropCalcChain(pkg, input.limits.depth)));
+    for (const item of await dropCalcChain(pkg, input.limits.depth)) touched.push(item);
   }
   if (workbookXml !== originalWorkbookXml) {
     zip.file(pkg.workbookPath, workbookXml);

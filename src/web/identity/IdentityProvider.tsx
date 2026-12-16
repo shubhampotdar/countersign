@@ -21,7 +21,7 @@ import {
 import { getMe, signOut as signOutEndpoint, type Me } from '../../shared/api/identity';
 import { getInstance, type InstanceInfo } from '../../shared/api/instance';
 import { call } from '../api/call';
-import { forgetKept, keepFor } from '../kept';
+import { forgetKept, keepFor, onSignedOutElsewhere } from '../kept';
 import {
   type ApiError,
   announceSignedIn,
@@ -168,6 +168,20 @@ export function IdentityProvider({ children }: { children: ReactNode }): ReactEl
           was.status === 'signed-in' && !was.sessionEnded ? { ...was, sessionEnded: true } : was,
         ),
       ),
+    [],
+  );
+
+  // the person signed out in another tab: this tab has forgotten what it kept for them (kept.ts),
+  // and shows sign-in rather than their page, which may hold work no one else should see
+  useEffect(
+    () =>
+      onSignedOutElsewhere((person) => {
+        setState((was) => {
+          if (was.status !== 'signed-in' || was.me.id !== person) return was;
+          showPerson(null);
+          return { status: 'signed-out', instance: was.instance, after: { by: 'sign-out' } };
+        });
+      }),
     [],
   );
 

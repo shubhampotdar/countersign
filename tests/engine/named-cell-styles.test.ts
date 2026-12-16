@@ -122,3 +122,70 @@ describe('a named cell style the draft gave a cell', () => {
     expect(written.notCarried).toEqual([]);
   });
 });
+
+// --- both sides add named cell styles (the sixteenth review, should 1) --------------------------
+
+const FINPUT = '<font><sz val="11"/><color rgb="FF3F3F76"/><name val="Calibri"/></font>';
+const FLINPUT =
+  '<fill><patternFill patternType="solid"><fgColor rgb="FFFFCC99"/></patternFill></fill>';
+const FCALC = '<font><b/><sz val="11"/><color rgb="FFFA7D00"/><name val="Calibri"/></font>';
+const FLCALC =
+  '<fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/></patternFill></fill>';
+const STYLE_XF1 = '<xf numFmtId="0" fontId="1" fillId="2" borderId="0"/>';
+const XF1 = '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="1"/>';
+
+/** Base's styles with one built-in style added, as Excel adds it when a cell is given it. */
+const withStyle = (font: string, fill: string, style: string, normal = NORMAL) =>
+  stylesXml({
+    fonts: [F0, font],
+    fills: [...FL, fill],
+    styleXfs: [XF0, STYLE_XF1],
+    xfs: [XF0, XF1],
+    styles: [normal, style],
+  });
+
+async function mergedWithLost(main: Buffer, draft: Buffer) {
+  const base = await book(BASE);
+  const [b, m, d] = await Promise.all([base, main, draft].map(async (f) => xlsxEngine.parse(f)));
+  const result = xlsxEngine.merge(b, m, d, {});
+  expect(result.conflicts).toEqual([]);
+  const written = await result.write({ base, main, branch: draft });
+  const check = result.selfCheck(await xlsxEngine.parse(written.buffer));
+  return { buffer: written.buffer, lost: written.lost ?? [], check };
+}
+
+describe('named cell styles both sides added (the sixteenth review, should 1)', () => {
+  it('Main gives B2 "Input", the draft gives B3 "Calculation": both styles, nothing lost', async () => {
+    const main = await book(
+      withStyle(FINPUT, FLINPUT, '<cellStyle name="Input" xfId="1" builtinId="20"/>'),
+      { B2: 1 },
+    );
+    const draft = await book(
+      withStyle(FCALC, FLCALC, '<cellStyle name="Calculation" xfId="1" builtinId="22"/>'),
+      { B3: 1 },
+    );
+    const out = await mergedWithLost(main, draft);
+    expect(out.lost).toEqual([]);
+    expect(out.check.ok).toBe(true);
+    expect(await namedStyleOf(out.buffer, 'B2')).toBe('Input');
+    expect(await namedStyleOf(out.buffer, 'B3')).toBe('Calculation');
+  });
+
+  it('the draft changes Normal while Main adds "Input": the draft’s change is still named as lost', async () => {
+    const main = await book(
+      withStyle(FINPUT, FLINPUT, '<cellStyle name="Input" xfId="1" builtinId="20"/>'),
+      { B2: 1 },
+    );
+    const draft = await book(
+      stylesXml({
+        fonts: [F0, FB],
+        fills: FL,
+        styleXfs: ['<xf numFmtId="0" fontId="1" fillId="0" borderId="0"/>'],
+        xfs: [XF0],
+        styles: [NORMAL],
+      }),
+    );
+    const out = await mergedWithLost(main, draft);
+    expect(out.lost.some((line) => line.includes('named cell styles'))).toBe(true);
+  });
+});

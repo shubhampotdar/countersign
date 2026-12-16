@@ -29,6 +29,7 @@ import {
 import { onlyMoved, scanRefs, transformFormula, type SheetTransform } from './formula';
 import { spilledCells } from './align';
 import { rowLabel } from './labels';
+import { movedRows } from './moved-rows';
 import {
   cellKey,
   getCell,
@@ -38,6 +39,8 @@ import {
   type SheetLines,
   type SheetModel,
   type WorkbookModel,
+  cellList,
+  listingCells,
 } from './types';
 import { formatValue, sameConstant } from './values';
 import { checkItems } from './items-check';
@@ -145,6 +148,8 @@ interface Decisions {
   /** `baseSheet|row`, sheet lower-cased */
   rowsDeleted: Set<string>;
   rowsKept: Set<string>;
+  /** `side|baseSheet|row`: rows a side added that the merge left out, a moved record's copy (moves.ts) */
+  rowsDropped: Set<string>;
   colsDeleted: Set<string>;
   colsKept: Set<string>;
   /** base sheet names, lower-cased */
@@ -182,6 +187,7 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     cells: new Set(),
     rowsDeleted: new Set(),
     rowsKept: new Set(),
+    rowsDropped: new Set(),
     colsDeleted: new Set(),
     colsKept: new Set(),
     sheetsDeleted: new Set(),
@@ -321,7 +327,7 @@ function changedPositions(
 ): ChangedPosition[] {
   const positions: ChangedPosition[] = [];
   if (sheetDiff.status === 'added')
-    for (const cell of Object.values(sideSheet.cells)) positions.push({ r: cell.r, c: cell.c });
+    for (const cell of cellList(sideSheet)) positions.push({ r: cell.r, c: cell.c });
   for (const change of sheetDiff.changes) {
     if (change.type !== 'input' && change.type !== 'formula') continue;
     positions.push({ r: change.newR, c: change.newC, baseRow: change.oldR, baseCol: change.oldC });
@@ -707,7 +713,7 @@ class SideCheck {
           this.baseToMerged.transforms.get(name)?.newName === mergedSheet.name,
       );
       if (kept) return;
-      for (const cell of Object.values(mergedSheet.cells))
+      for (const cell of cellList(mergedSheet))
         this.explain(mergedSheet.name, cell.r, cell.c, `new sheet content ${show(cell)}`);
       return;
     }
@@ -733,7 +739,10 @@ class SideCheck {
         `Formatting at ${mergedSheet.name}!${toA1(change.newR, change.newC)} differs from ${otherName} although neither side changed it.`,
       );
     }
+    const moved = this.movedByDecision(sheetDiff, mergedSheet);
     for (const entry of sheetDiff.rows) {
+      if (entry.status === 'inserted' && entry.new && moved.to.has(entry.new)) continue;
+      if (entry.status === 'deleted' && entry.old && moved.from.has(entry.old)) continue;
       if (entry.status === 'inserted' && entry.new) {
         for (const cell of this.linesOf(mergedSheet).rows.get(entry.new) ?? []) {
           this.explain(
@@ -803,7 +812,7 @@ class SideCheck {
     if (!cell || cell.formula) return undefined;
     let spilled = this.spills.get(sheet);
     if (!spilled) {
-      spilled = spilledCells(Object.values(sheet.cells));
+      spilled = spilledCells(cellList(sheet));
       this.spills.set(sheet, spilled);
     }
     return spilled.get(cell);
@@ -913,6 +922,8 @@ class SideCheck {
     loser: SideKey,
   ): boolean {
     const sheet = (sheetDiff.oldName ?? '').toLowerCase();
+    // a moved record's copy the merge left out (moves.ts)
+    if (axis === 'row' && this.decisions.rowsDropped.has(`${loser}|${sheet}|${line}`)) return true;
     const regions = this.decisions.replaced.filter(
       (region) => region.axis === axis && region.sheet === sheet && region.loser === loser,
     );
@@ -952,6 +963,39 @@ class SideCheck {
   }
 
   /** A row of the other side that is not in the merged file must have been deleted by the side or a decision. */
+  /**
+   * On a sheet where the merge decided records' moves (rows it left out or
+   * kept, moves.ts), the other side's rows the merged file holds whole at
+   * another row: moved, not gone and new. Elsewhere a row moved is still
+   * checked as gone and new, so an order undone unasked is caught.
+   */
+  private movedByDecision(
+    sheetDiff: SheetDiff,
+    mergedSheet: SheetModel,
+  ): { from: Set<number>; to: Set<number> } {
+    const none = { from: new Set<number>(), to: new Set<number>() };
+    const baseName = this.baseToOther.sheets
+      .find((candidate) => candidate.newName === sheetDiff.oldName)
+      ?.oldName?.toLowerCase();
+    if (!baseName) return none;
+    const decided =
+      [...this.decisions.rowsDropped].some((key) => key.split('|')[1] === baseName) ||
+      [...this.decisions.rowsKept].some((key) => key.split('|')[0] === baseName);
+    if (!decided) return none;
+    const otherIndex = this.input.other.sheets.findIndex(
+      (sheet) => sheet.name === sheetDiff.oldName,
+    );
+    const alignment = this.otherToMergedContext.alignments.get(otherIndex);
+    if (!alignment) return none;
+    const moves = movedRows(
+      this.input.other.sheets[otherIndex],
+      mergedSheet,
+      alignment.rows,
+      alignment.cols,
+    );
+    return { from: new Set(moves.keys()), to: new Set(moves.values()) };
+  }
+
   private checkRowGone(sheetDiff: SheetDiff, otherRow: number): void {
     const { sideName, otherName } = this.input;
     const otherSheet = must(
@@ -987,7 +1031,12 @@ class SideCheck {
  * directions. `known` takes the merge's own diffs from base to each side,
  * which are then not built again.
  */
-export function selfCheckXlsx(
+/** The self-check: it reads every version and changes none, so each sheet's cells are listed once. */
+export function selfCheckXlsx(...args: Parameters<typeof selfCheckOnce>): SelfCheckResult {
+  return listingCells(() => selfCheckOnce(...args));
+}
+
+function selfCheckOnce(
   base: WorkbookModel,
   main: WorkbookModel,
   draft: WorkbookModel,
@@ -1001,6 +1050,10 @@ export function selfCheckXlsx(
     plan?: MergePlan;
     /** rows (`baseSheet|row`, lower-cased) deleted as a decided option said, unasked */
     rowsDeleted?: string[];
+    /** rows a side added that moves left out (`side|baseSheet|row`) */
+    rowsDropped?: string[];
+    /** rows of the starting point a side deleted that moves kept (`baseSheet|row`) */
+    rowsKept?: string[];
   } = {},
 ): SelfCheckResult {
   const residue: string[] = [];
@@ -1008,6 +1061,8 @@ export function selfCheckXlsx(
   const notCarried: string[] = [];
   const decisions = decisionsOf(conflicts);
   for (const row of known.rowsDeleted ?? []) decisions.rowsDeleted.add(row);
+  for (const row of known.rowsDropped ?? []) decisions.rowsDropped.add(row);
+  for (const row of known.rowsKept ?? []) decisions.rowsKept.add(row);
   const seeded: Array<[WorkbookModel, WorkbookModel, WorkbookDiff]> = [];
   if (known.baseToMain) seeded.push([base, main, known.baseToMain]);
   if (known.baseToDraft) seeded.push([base, draft, known.baseToDraft]);

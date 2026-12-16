@@ -4,17 +4,15 @@ import { useNavigate } from 'react-router-dom';
 import { Save, Undo2 } from 'lucide-react';
 import type { DocModel } from '../../../engine/browser';
 import type { DraftPageData } from '../../../shared/api/drafts';
-import { editDocumentDraft } from '../../../shared/api/drafts';
+import { editDocumentDraft, rebaseDraft } from '../../../shared/api/drafts';
 import type { VersionView } from '../../../shared/api/records';
-import { viewVersion } from '../../../shared/api/versions';
 import { call } from '../../api/call';
 import { useAction } from '../../api/hooks';
 import { DocView } from '../../components/doc-diff/DocView';
 import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
-import { docBothChanged } from './both-changed';
-import type { PutOnNewer } from './BothChangedChoice';
+import type { Onto, PutOnNewer } from './PutOnNewerChoice';
 import { KeptEditsBack } from './KeptEditsBack';
 import { useWarnBeforeLeaving } from '../../components/useWarnBeforeLeaving';
 import { useSaveAttempt } from './save-attempt';
@@ -177,40 +175,53 @@ export function DocEditor({
         : null,
     );
   }, [draft.draft.id, version.id, savingOn, edits, message]);
-  // before the edits go on a newer version, the paragraphs it changed too are asked about
-  const putOn: PutOnNewer = {
-    compare: async (newer) => {
-      const view = await call(viewVersion, { params: { id: newer.id } });
-      return view.kind === 'docx' ? docBothChanged(edits, model, view.model) : [];
-    },
-    takeTheirs: (places) =>
-      setEdits((now) => new Map([...now].filter(([index]) => !places.includes(String(index))))),
-  };
-  const save = (): Promise<boolean> => {
+  /** sends the edits: on the version they were made on, or put on a newer one (`onto`) */
+  const save = (onto?: Onto): Promise<boolean> => {
     const sending: DocEditsNow = {
       blocks: [...edits.entries()],
       message,
       before: [...edits.keys()].map((index) => [index, model.blocks[index]?.text ?? '']),
     };
-    const key = attempt.begin(head.headVersionId, sending);
+    const key = attempt.begin(onto?.newer.id ?? head.headVersionId, sending);
+    const options = { params: { id: draft.draft.id }, onStillWorking, idempotencyKey: key };
+    const blocks = [...edits.entries()].map(([index, text]) => ({ index, text }));
     return run(
       async () => {
-        const made = await call(editDocumentDraft, {
-          params: { id: draft.draft.id },
-          onStillWorking,
-          idempotencyKey: key,
-          body: {
-            blocks: [...edits.entries()].map(([index, text]) => ({ index, text })),
-            message,
-            // what was edited: if another version arrived since, the server refuses (409)
-            headVersionId: head.headVersionId,
-          },
-        });
+        const made = onto
+          ? // a merge, the server's: the version they were made on is its base (PutOnNewerChoice)
+            await call(rebaseDraft, {
+              ...options,
+              body: {
+                editedOn: version.id,
+                onto: onto.newer.id,
+                blocks,
+                resolutions: onto.resolutions,
+                message,
+              },
+            })
+          : await call(editDocumentDraft, {
+              ...options,
+              body: {
+                blocks,
+                message,
+                // what was edited: if another version arrived since, the server refuses (409)
+                headVersionId: head.headVersionId,
+              },
+            });
         attempt.end();
         saved(sending, made);
       },
-      (error) => attempt.failed(error) || head.moved(error),
+      (error) => attempt.failed(error) || (onto?.refused(error) ?? false) || head.moved(error),
     );
+  };
+  // the edits go on a newer version by a merge, its clashes decided first, and are saved there
+  const putOn: PutOnNewer = {
+    editedOn: version,
+    edits: () => ({
+      edits: [],
+      blocks: [...edits.entries()].map(([index, text]) => ({ index, text })),
+    }),
+    save: (onto) => save(onto),
   };
   const backToSave = (e: KeyboardEvent<HTMLDivElement>): void => {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.key.toLowerCase() !== 's') return;

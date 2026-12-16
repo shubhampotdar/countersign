@@ -100,10 +100,23 @@
   .list-item {
     flex-wrap: wrap;
   }
+  /* a banner's buttons go under its words, as a list row's do: never beside them in a sliver */
+  .banner {
+    flex-wrap: wrap;
+  }
   /* words beside controls keep a width (.grow alone has none), so the controls wrap instead */
   .row > .grow,
-  .list-item > .grow {
+  .list-item > .grow,
+  .banner > .grow {
     flex-basis: 10rem;
+  }
+  /* the formula bar's input takes a line of its own, its buttons the next: beside three buttons
+     it was left a few characters wide */
+  .formula-bar {
+    flex-wrap: wrap;
+  }
+  .formula-bar .input {
+    flex-basis: 100%;
   }
   .btn {
     white-space: normal;

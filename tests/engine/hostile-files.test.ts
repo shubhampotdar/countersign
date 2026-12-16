@@ -119,6 +119,28 @@ describe('names that leave the archive or repeat', () => {
     await expectInvalid(() => parseXlsx(twins), 'unsafe');
   });
 
+  // the sixteenth review, should 4: a percent-escaped twin, which one reader opens and another not
+  it.each([
+    ['word/document.xml', 'w%6Frd/document.xml'],
+    ['xl/workbook.xml', 'xl/w%6Frkbook.xml'],
+    ['xl/workbook.xml', 'XL/W%4Frkbook.xml'],
+  ])(
+    'refuses %j beside %j, the same part once its escapes are read, in plain words',
+    async (one, two) => {
+      const twins = buildZip([part(one), part(two)]);
+      const error = await expectInvalid(() => parseXlsx(twins), 'unsafe');
+      expect(error.message).toBe(
+        'The file contains two parts whose names are the same once escaped characters (such as “%6F” for “o”) are read, so programs could read different ones.',
+      );
+    },
+  );
+
+  it('takes an escaped name that is no other part’s', async () => {
+    const one = buildZip([part('xl/workbook.xml'), part('xl/w%6Frkbook2.xml')]);
+    const error = await parseXlsx(one).catch((caught: unknown) => caught);
+    expect(String(error)).not.toMatch(/same once escaped/);
+  });
+
   it('refuses a part whose local header names another part than its directory', async () => {
     const forked = buildZip([{ ...part('xl/workbook.xml'), localName: 'xl/other.xml' }]);
     await expectInvalid(() => parseXlsx(forked), 'unsafe');

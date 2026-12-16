@@ -30,6 +30,7 @@ import {
   type CellModel,
   type SheetModel,
   type WorkbookModel,
+  cellList,
 } from './types';
 import { valueToString } from './values';
 
@@ -195,6 +196,49 @@ function isLoneConstant(cell: CellModel): boolean {
   return !cell.formula && !isEmptyCell(cell);
 }
 
+/** A sheet's cells in reading order, with what `indexSheet` reads of each: what depends on the sheet alone. */
+interface SheetSignatures {
+  cells: CellModel[];
+  computed: Set<CellModel>;
+  strong: string[];
+  loose: string[];
+}
+
+/**
+ * Each sheet's signatures, worked out once (without renames to read through):
+ * the merge aligns the starting point with each side, so its sheets were
+ * indexed twice, a second of signatures at the merge budget (bar case
+ * merge-budget-rebuild).
+ */
+const signaturesKept = new WeakMap<SheetModel, SheetSignatures>();
+
+function signaturesOf(sheet: SheetModel, alias?: SheetAlias): SheetSignatures {
+  const known = alias ? undefined : signaturesKept.get(sheet);
+  if (known) return known;
+  // in reading order, so the first text cell of a row or column is its label
+  const cells = Object.values(sheet.cells);
+  cells.sort((x, y) => x.r - y.r || x.c - y.c);
+  const spilled = spilledCells(cells);
+  const made: SheetSignatures = { cells, computed: new Set(), strong: [], loose: [] };
+  for (const cell of cells) {
+    const from = spilled.get(cell);
+    // a cell an array formula spills into holds its output: it is that formula's, where it is in it
+    made.strong.push(
+      from
+        ? `A${cell.r - from.r},${cell.c - from.c}${strongSignature(from, sheet.name, alias)}`
+        : strongSignature(cell, sheet.name, alias),
+    );
+    made.loose.push(
+      from
+        ? `A${cell.r - from.r},${cell.c - from.c}${pairingSignature(from)}`
+        : pairingSignature(cell),
+    );
+    if (from && from !== cell) made.computed.add(cell);
+  }
+  if (!alias) signaturesKept.set(sheet, made);
+  return made;
+}
+
 function indexSheet(sheet: SheetModel, ids: Interner, alias?: SheetAlias): SheetIndex {
   const index: SheetIndex = {
     sheet,
@@ -209,22 +253,11 @@ function indexSheet(sheet: SheetModel, ids: Interner, alias?: SheetAlias): Sheet
     loneConstantInCol: new Map(),
     computed: new Set(),
   };
-  // in reading order, so the first text cell of a row or column is its label
-  const cells = Object.values(sheet.cells);
-  cells.sort((x, y) => x.r - y.r || x.c - y.c);
-  const spilled = spilledCells(cells);
-  for (const cell of cells) {
-    const from = spilled.get(cell);
-    // a cell an array formula spills into holds its output: it is that formula's, where it is in it
-    const strong = from
-      ? `A${cell.r - from.r},${cell.c - from.c}${strongSignature(from, sheet.name, alias)}`
-      : strongSignature(cell, sheet.name, alias);
-    const loose = from
-      ? `A${cell.r - from.r},${cell.c - from.c}${pairingSignature(from)}`
-      : pairingSignature(cell);
-    if (from && from !== cell) index.computed.add(cell);
-    index.strong.set(cell, ids.id(strong));
-    index.loose.set(cell, ids.id(loose));
+  const { cells, computed, strong, loose } = signaturesOf(sheet, alias);
+  for (const cell of computed) index.computed.add(cell);
+  for (const [i, cell] of cells.entries()) {
+    index.strong.set(cell, ids.id(strong[i]));
+    index.loose.set(cell, ids.id(loose[i]));
     pushTo(index.byRow, cell.r, cell);
     pushTo(index.byCol, cell.c, cell);
     const text = isTextCell(cell) ? String(cell.value).trim() : '';
@@ -1592,7 +1625,7 @@ function emptiedAtEnd(
       tail.every((pair) => stayed(pair.a as number, lastB + ((pair.a as number) - lastA)))
       ? keptInPlace()
       : pairs;
-  for (const cell of Object.values(sheetA.cells))
+  for (const cell of cellList(sheetA))
     if (tailLines.has(along(cell)) && !isEmptyCell(cell) && !deleted.has(acrossOf(cell)))
       return pairs;
   return keptInPlace();
@@ -1683,8 +1716,8 @@ export function axisMapFrom(pairs: AlignPair[], oldLength: number, newLength: nu
 /** How alike two sheets are, from 0 to 1: shared cells by formula shape or value. */
 export function sheetSimilarity(sheetA: SheetModel, sheetB: SheetModel): number {
   return bagSimilarity(
-    Object.values(sheetA.cells).map((cell) => looseSignature(cell)),
-    Object.values(sheetB.cells).map((cell) => looseSignature(cell)),
+    cellList(sheetA).map((cell) => looseSignature(cell)),
+    cellList(sheetB).map((cell) => looseSignature(cell)),
   );
 }
 
@@ -1696,7 +1729,7 @@ export function sheetSimilarity(sheetA: SheetModel, sheetB: SheetModel): number 
  * their cells, not their formulas parsed again for each pair.
  */
 function sheetBag(sheet: SheetModel, ids: Map<string, number>): Int32Array {
-  const cells = Object.values(sheet.cells);
+  const cells = cellList(sheet);
   const bag = new Int32Array(cells.length);
   cells.forEach((cell, k) => {
     const signature = looseSignature(cell);

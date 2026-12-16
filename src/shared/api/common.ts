@@ -224,8 +224,9 @@ export const ErrorBody = z.object({
   /** also in the X-Request-Id header and the server log */
   requestId: z.string(),
   /**
-   * a request that did not match its schema: what was wrong with each field. Decisions a merge
-   * preview or merge does not offer name the first CONFLICTS_PAGE of them, and `fieldCount` says how
+   * a request that did not match its schema: what was wrong with each field, the first
+   * FIELDS_SHOWN of them, each path clipped to FIELD_PATH_SHOWN characters. Decisions a merge
+   * preview or merge does not offer name the first CONFLICTS_PAGE of them. `fieldCount` says how
    * many were wrong in all
    */
   fields: z.array(FieldIssue).optional(),

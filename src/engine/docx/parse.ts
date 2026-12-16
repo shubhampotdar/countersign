@@ -3,6 +3,7 @@
  * paragraph style and simple run formatting. We never diff XML or runs (Word
  * re-splits runs on every save); we diff the visible text.
  */
+import { bookmarkNames } from './bookmarks';
 import { createHash } from 'node:crypto';
 import type JSZip from 'jszip';
 import { faultsOf } from '../common/written-faults';
@@ -54,6 +55,8 @@ export interface DocBlock {
   look?: string;
   /** the text of the text boxes a paragraph holds, which `text` leaves out; absent when none */
   boxText?: string;
+  /** the names of the bookmarks the block holds, as written; absent when none (bookmarks.ts) */
+  bookmarks?: string[];
 }
 
 export interface DocModel {
@@ -633,7 +636,12 @@ export function modelFromBody(
   const tally: Tally = { chars: 0 };
   const groups = bodyGroups(body);
   const model: DocModel = {
-    blocks: groups.map((group, i) => blockFromGroup(group, i, text, tally)),
+    blocks: groups.map((group, i) => {
+      const block = blockFromGroup(group, i, text, tally);
+      const names = bookmarkNames(group);
+      if (names.length) block.bookmarks = names;
+      return block;
+    }),
   };
   if (pkg) {
     const items = readDocItems(pkg, body, groups, limits, text, itemText);

@@ -250,7 +250,7 @@ paragraph, header or note taken from the draft are carried with the parts they p
 Comments are merged comment by comment but not shown in a diff: one the draft added, reworded or
 deleted arrives with its replies, done marks and authors; one both sides reworded keeps Main's words
 and is named. A bookmark the draft added, renamed or removed in a paragraph it did not otherwise
-change is named, Main's kept (Word's own `_GoBack`, where the cursor was, is no change). A style or list a side's
+change is named, Main's kept (Word's own `_GoBack`, where the cursor was, is no change). A bookmark name Main and the draft each placed anew, in different paragraphs (Word ignores its case), is asked: one side's bookmark stays and the other's markers go, so a cross-reference resolves to the paragraph chosen; every bookmark written gets an id of its own ([`docx-bookmarks.test.ts`](../tests/engine/docx-bookmarks.test.ts)). A style or list a side's
 removal leaves still used is kept defined: when the other side's new paragraph uses it, that is
 said; when the side's own document still uses it, its removal is named, as a change the merged
 document cannot hold.
@@ -278,7 +278,7 @@ paragraphs edited or moved). It can pair rows wrongly when a table is sorted, or
 rows change at once; the diff then lists more or different changes than were made. A changed cell is
 not hidden by a wrong pairing, because every cell of the new sheet is either compared with a cell of
 the old one or reported as inserted. Rows and columns moved within a sheet are shown as deleted and inserted.
-Where a change reads two ways about equally (inputs pasted one row up, two names swapped) and the other side edited one of the rows involved, a merge asks which was meant rather than choosing ([how the diff works](how-the-diff-works.md)); a near tie it does not see is still chosen silently. When one side's rows can be read two ways equally and the other side edited one of them, the merge asks, even where a person would see the answer at a glance (an entry dropped from a ledger and one added, against its amounts moved up a row). A row a side moved whole, every cell the same, is read as moved, and the other side's edits go with it.
+Where a change reads two ways about equally (inputs pasted one row up, two names swapped) and the other side edited one of the rows involved, a merge asks which was meant rather than choosing ([how the diff works](how-the-diff-works.md)); a near tie it does not see is still chosen silently. When one side's rows can be read two ways equally and the other side edited one of them, the merge asks, even where a person would see the answer at a glance (an entry dropped from a ledger and one added, against its amounts moved up a row). A row a side moved whole, every cell the same (or holding most of one deleted row's cells), is read as that record moved: the other side's edits go with it, a deletion on the other side sticks, and a record moved by both appears once (two different orders are asked) ([`record-moves.test.ts`](../tests/engine/record-moves.test.ts), which checks this for random sorts, moves, deletions and edits on both sides). One case is refused by the self-check rather than written: both sides reorder rows, and a block of rows the merge asks about is decided against a side that moved and edited a record in it; the record is kept with its edit, which the check cannot yet tell from an unexplained change (about one generated case in 1,500).
 A row with no label whose every cell one side changed (an input and the formula beside it, say) is
 also taken for a row deleted and another inserted. In a merge where the other side edited that row,
 this is a conflict worded as a deletion ("This draft deleted this row, but Main edited it"):
@@ -390,7 +390,7 @@ Strict Open XML workbook, right-to-left sheets and text, characters beyond the B
 Plane, numbered lists, fields, footnotes, tracked insertions and deletions, pictures and embedded
 files. Each must be read the same twice, and must come through a stamp, one typed cell or edited
 paragraph, a merge with itself and (documents) a redline with only that change in the diff, every part
-the writer had no reason to touch identical, and the merge self-check passing. Each is also converted to Strict Open XML (every namespace and relationship type in its Strict form) and must pass the same tests; parts the engine adds to a Strict file (notes, comments, a stamp, a sheet) are written in Strict form, and relationship ids are carried under either form's namespace and any prefix ([`document-items.test.ts`](../tests/engine/document-items.test.ts), [`workbook-items.test.ts`](../tests/engine/workbook-items.test.ts) run both forms).
+the writer had no reason to touch identical, and the merge self-check passing. Each is also converted to Strict Open XML (every namespace and relationship type in its Strict form) and must pass the same tests; parts the engine adds to a Strict file it patches (notes, comments, a stamp, a sheet) are written in Strict form, and relationship ids are carried under either form's namespace and any prefix ([`document-items.test.ts`](../tests/engine/document-items.test.ts), [`workbook-items.test.ts`](../tests/engine/workbook-items.test.ts) run both forms). A Strict workbook the merge has to rebuild (the rebuild writer, see above) comes out in Transitional Open XML, the only form that writer writes; the merge's notice says so, and Excel opens both forms ([`strict-rebuild.test.ts`](../tests/engine/strict-rebuild.test.ts)).
 
 [`real-writers.test.ts`](../tests/engine/real-writers.test.ts) builds files with the writers
 installed alongside the app, and packages built by hand to the shapes Excel and Word are documented to
@@ -418,9 +418,9 @@ followed to a later version. The files and operations are in
 [`benchmarks/engine/`](../benchmarks/engine/), run by `npm run bench:bar`, with their numbers in
 [`RESULTS.md`](../benchmarks/engine/RESULTS.md).
 
-On the machine they were measured on (an Apple M3 Pro with 18 GB), all 86 cases are within the bar
-(16 December 2026), one of them only just. The slowest, the largest merge the size limits allow,
-written by the rebuild writer, read back and checked, takes 28 to 30 s (29.3 s in the latest run), so a machine a few percent slower would take longer than the bar on it. The bar is a test of the engine, not a limit in the
+On the machine they were measured on (an Apple M3 Pro with 18 GB), all 88 cases are within the bar
+(16 December 2026, two runs). The slowest, the largest merge the size limits allow,
+written by the rebuild writer, read back and checked, takes about 24.5 s (24.4 s and 24.5 s), so a machine about a fifth slower would reach the bar on it. The bar is a test of the engine, not a limit in the
 product: a page says the merged file is being checked after 10 seconds and the work goes on, and
 the server stops a task only after 120 seconds, about four times this machine's time for that case
 ([the closest case](../benchmarks/engine/RESULTS.md#the-bar-every-operation-with-v8s-heap-capped-at-1280-mb)). Memory growth varies by up to 200 MB from run to run of

@@ -5,6 +5,7 @@
  * (Table1[Amount]); Excel keeps the three in step when a header is typed over.
  */
 import type { Package } from '../common/archive';
+import { isInternalTarget } from '../common/relationships';
 import type { Limits } from '../common/limits';
 import { attributesOf, unescapeXml } from '../common/xml';
 import { parseRange } from './a1';
@@ -39,7 +40,7 @@ export function tablesOf(pkg: Package, limits: Limits): Map<string, TableHeaders
     const rels = parseRelationships(relsXml, limits.depth);
     const tables: TableHeaders[] = [];
     for (const rel of rels) {
-      if (!rel.type?.endsWith('/table') || rel.mode === 'External') continue;
+      if (!rel.type?.endsWith('/table') || !isInternalTarget(rel.mode)) continue;
       const xml = pkg.text(resolveTarget(folderOf(path), rel.target));
       const tag = xml && /<(?:\w+:)?table\b[^>]*>/.exec(xml)?.[0];
       if (!xml || !tag) continue;

@@ -63,6 +63,8 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
             contexts: result.contexts,
             plan: result.plan,
             rowsDeleted: result.rowsDeleted,
+            rowsDropped: result.rowsDropped,
+            rowsKept: result.rowsKept,
           },
         ),
       interactions: () => findInteractions(result.model, result.changedBy),

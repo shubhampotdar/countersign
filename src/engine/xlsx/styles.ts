@@ -259,6 +259,11 @@ export class StyleImporter {
     return out;
   }
 
+  /** Main's xfId for the draft's named cell style `xfId`, brought in by name when Main has none of that name. */
+  importNamed(xfId: string): string {
+    return this.namedStyle(xfId);
+  }
+
   /** Index in Main's cellXfs equivalent to the draft's style index `s` (undefined if the draft has no such style). */
   importXf(s: string | undefined): string | undefined {
     const key = s ?? '0';
@@ -365,6 +370,48 @@ export class StyleImporter {
     }
     return part.spliced(splices);
   }
+}
+
+/**
+ * A styles part's named cell styles, by name (lower case): each one's xfId,
+ * and its definition (the style's attributes but its xfId, and its xf).
+ */
+function namedStyles(
+  xml: string,
+  maxDepth: number,
+): Map<string, { xfId: string; definition: string }> {
+  const sections = readSections(new StylesText(xml, maxDepth));
+  const out = new Map<string, { xfId: string; definition: string }>();
+  for (const item of sections.cellStyles.items) {
+    const attributes = parseItem(item, 'cellStyle')?.attributes;
+    const name = attributes?.name?.toLowerCase();
+    if (!attributes || name === undefined || attributes.xfId === undefined || out.has(name))
+      continue;
+    const { xfId, ...rest } = attributes;
+    const xf = sections.cellStyleXfs.items[Number(xfId)] ?? '';
+    out.set(name, {
+      xfId,
+      definition: `${JSON.stringify(Object.entries(rest).toSorted())}\n${xf}`,
+    });
+  }
+  return out;
+}
+
+/**
+ * How one side changed the named cell styles from the starting point's:
+ * 'same', 'added' (only new names, each of the starting point's as it was)
+ * or 'changed'; with the names added, by their xfId on the side.
+ */
+export function namedStylesChange(
+  baseXml: string,
+  sideXml: string,
+  maxDepth: number,
+): { change: 'same' | 'added' | 'changed'; added: string[] } {
+  const [base, side] = [namedStyles(baseXml, maxDepth), namedStyles(sideXml, maxDepth)];
+  for (const [name, style] of base)
+    if (side.get(name)?.definition !== style.definition) return { change: 'changed', added: [] };
+  const added = [...side].flatMap(([name, style]) => (base.has(name) ? [] : [style.xfId]));
+  return { change: added.length ? 'added' : 'same', added };
 }
 
 function readSections(styles: StylesText): Sections {

@@ -273,7 +273,7 @@ which the writers follow.
 
 **Sheets.** A sheet added on one side is added. A sheet removed on one side is removed, unless the
 other side edited it, which is a conflict (_delete the sheet_ or _keep it with the edits_). Both sides
-renaming the same sheet differently is a conflict.
+renaming the same sheet differently is a conflict. Two different sheets that would take one name (sheet names do not depend on case: Main renames T to "q2" while the draft renames S to "Q2", or adds a sheet "Q2") is a conflict too: one keeps the name, the other its own name (or "Q2 (2)" for an added sheet), and neither sheet's content is lost.
 
 **Renames carried.** Excel renames every reference in a workbook when a sheet, a table or a table
 column is renamed, so each side writes its own names; the merge does the same for the other side.
@@ -312,9 +312,22 @@ keeps its shape (the same cells filled, the same formulas, only typed values cha
 never read as retyped into a title), and never where a row would take another row's name. How many
 columns changed does not matter; how close the readings are does. Two columns moved up a row together (an invoice number and its amount) is records moved whole, the other reading needing two pastes that happen to agree, so nothing is asked. Where the two are equally good
 (inputs moved up a row against an entry dropped and one added) the merge asks, even where a person
-would see the answer at a glance. A row a side moved whole (every cell the same as one row it
-deleted, and no other) was moved: the other side's edits of it go with it, and nothing is asked (a
-sort). Where the other side changed nothing in the disputed rows, the merge chooses as before.
+would see the answer at a glance. Where the other side changed nothing in the disputed rows, the merge chooses as before.
+
+**Records moved.** A row a side moved (every cell the same as one row it deleted, and no other; or,
+failing that, the one deleted row it holds most cells of, at least two, with at most a quarter
+changed) is that record moved, and each record appears once in the merge
+([`moves.ts`](../src/engine/xlsx/moves.ts)). The other side's edits of it go with it, and nothing is
+asked (a sort); where both changed the same cell of it, the same change agrees and a different one is
+a cell conflict at the record's place. A record one side deleted and the other moved is deleted, or a
+conflict (_delete the row_ or _keep it_) where the mover also edited it. Where both sides moved rows
+and the records both hold end in the same order, that is one order: Main's arrangement of it, with
+the draft's edits laid on Main's rows. Where they end in different orders and some record moved on
+both sides, the merge asks whose order (_Keep Main's order_ or _Keep the draft's order_), each option
+listing the rows where the orders differ; the other side's moves are undone and its edits laid on
+the winner's rows. Different records moved by each side are combined. Whatever a block of rows taken
+from one side by a decision holds, a record's moved copy is left out where its own line stays, and
+its own line stays where a decision left its copy out; the self-check is told which rows these are.
 
 **Records added past the end.** The lines both sides add below (or right of) the data form one run:
 Main's first, then the draft's, one line where both wrote the same line alike. A range a side

@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { ElementHandle, HTTPRequest, Page } from 'puppeteer-core';
 import { BASE, SHOTS, sleep } from './harness';
 import { checkContrast } from './contrast';
-import { checkWidths } from './widths';
+import { checkBanners, checkWidths } from './widths';
 
 // pauses that let the page settle: a CSS transition before a screenshot, a re-render after
 // switching person
@@ -69,6 +69,7 @@ export class Ui {
   async go(appPath: string): Promise<void> {
     await this.page.goto(`${this.base}${appPath}`, { waitUntil: 'networkidle0' });
     await checkWidths(this.page);
+    await checkBanners(this.page);
     await checkContrast(this.page);
   }
 
@@ -77,6 +78,7 @@ export class Ui {
     await this.page.waitForFunction((wanted) => location.pathname === wanted, {}, appPath);
     await this.settled().catch(() => undefined);
     await checkWidths(this.page);
+    await checkBanners(this.page);
     await checkContrast(this.page);
   }
 
@@ -158,6 +160,8 @@ export class Ui {
       { timeout },
       text,
     );
+    // what a flow waits for is often a banner: measured the first time it is seen (widths.ts)
+    await checkBanners(this.page);
   }
 
   /** Clicks the first element matching `selector` whose text includes `text`. */

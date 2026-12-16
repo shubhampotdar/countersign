@@ -29,6 +29,8 @@
  * statistics Word counts in the application properties.
  */
 import { createHash } from 'node:crypto';
+import { attributesOf } from '../common/xml';
+import { isInternalTarget } from '../common/relationships';
 import type { Package } from '../common/archive';
 import { canonicalXml } from '../common/canonical-xml';
 import { withoutSavedNoise } from '../common/saved-noise';
@@ -247,7 +249,7 @@ function outsideTargets(pkg: Package): Map<string, { type: string; target: strin
   const out = new Map<string, { type: string; target: string }>();
   const text = UTF8.decode(pkg.content(DOCUMENT_RELS) ?? new Uint8Array());
   for (const match of text.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)) {
-    if (!/TargetMode="External"/.test(match[0])) continue;
+    if (isInternalTarget(attributesOf(match[0]).TargetMode)) continue;
     const id = /\sId="([^"]*)"/.exec(match[0])?.[1];
     const type = /\sType="([^"]*)"/.exec(match[0])?.[1] ?? '';
     const target = /\sTarget="([^"]*)"/.exec(match[0])?.[1] ?? '';

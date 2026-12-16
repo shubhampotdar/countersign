@@ -27,6 +27,7 @@ import * as comparisons from './comparisons';
 import * as copies from './copies';
 import type { WorkflowCore } from './core';
 import * as drafts from './drafts';
+import * as rebasing from './rebase';
 import * as files from './files';
 import * as history from './history';
 import * as keyOutputs from './key-outputs';
@@ -97,6 +98,8 @@ export class Workflow {
   readonly addDraftVersion = this.op(drafts.addDraftVersion);
   readonly editDraft = this.op(drafts.editDraft);
   readonly editDocDraft = this.op(drafts.editDocDraft);
+  readonly previewRebase = this.op(rebasing.previewRebase);
+  readonly rebaseDraft = this.op(rebasing.rebaseDraft);
   readonly closeDraft = this.op(drafts.closeDraft);
 
   // comparing versions

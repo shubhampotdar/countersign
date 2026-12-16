@@ -309,12 +309,20 @@ describe('every route', () => {
 
   it('edits a document, sends its redline, and closes and reopens its change request', async () => {
     const docDraft = await ok<DraftRecord>('POST', `/files/${lease.id}/drafts`, { json: {} });
-    await ok('POST', `/drafts/${docDraft.id}/doc-edits`, {
+    const edited = await ok<{ id: number }>('POST', `/drafts/${docDraft.id}/doc-edits`, {
       json: {
         blocks: [{ index: 1, text: 'A new second paragraph.' }],
         headVersionId: docDraft.headVersionId,
       },
     });
+    // edits made on the version before, put on the newest
+    const later = {
+      editedOn: docDraft.headVersionId,
+      onto: edited.id,
+      blocks: [{ index: 3, text: 'A later fourth paragraph.' }],
+    };
+    await ok('POST', `/drafts/${docDraft.id}/rebase-preview`, { json: later });
+    await ok('POST', `/drafts/${docDraft.id}/rebase`, { json: later });
     const docCr = await ok<ChangeRequestRecord>('POST', `/drafts/${docDraft.id}/change-request`, {
       json: { title: 'Tenant wording' },
     });

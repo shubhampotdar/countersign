@@ -117,6 +117,20 @@ function CutShort({
   );
 }
 
+/** What the three sides of a conflict are called where it is shown. */
+export interface SideNames {
+  readonly base: string;
+  readonly main: string;
+  readonly branch: string;
+}
+
+/** A change request's merge: the starting point, Main as it is now, and the draft. */
+export const MERGE_SIDES: SideNames = {
+  base: 'Starting point',
+  main: `${T.main} (now)`,
+  branch: 'This draft',
+};
+
 /** Fetching a conflict whole: under way, or what went wrong. */
 export interface WholeAsk {
   busy: boolean;
@@ -135,7 +149,10 @@ export function ConflictCard({
   onCustom,
   refusal,
   decideAgain = false,
+  sideNames = MERGE_SIDES,
 }: {
+  /** what its sides are called: a merge's by default; putting edits on a newer version names its own */
+  sideNames?: SideNames;
   /** as the preview shows it, perhaps cut short */
   conflict: ShownConflict;
   /** the same conflict whole, once fetched */
@@ -175,9 +192,9 @@ export function ConflictCard({
     conflict.kind === 'paragraph' ||
     conflict.kind === 'sheet-rename';
   const sides: Side[] = [
-    { key: 'base', who: 'Starting point', version: conflict.base },
-    { key: 'main', who: `${T.main} (now)`, version: conflict.main },
-    { key: 'branch', who: 'This draft', version: conflict.branch },
+    { key: 'base', who: sideNames.base, version: conflict.base },
+    { key: 'main', who: sideNames.main, version: conflict.main },
+    { key: 'branch', who: sideNames.branch, version: conflict.branch },
   ];
   const isCustom = choice?.startsWith(CUSTOM_CHOICE_PREFIX) ?? false;
   // a typed value decides only while it holds something
@@ -254,7 +271,7 @@ export function ConflictCard({
             base={textOf(conflict.base)}
             main={textOf(conflict.main)}
             branch={textOf(conflict.branch)}
-            mainLabel={T.main}
+            mainLabel={sideNames === MERGE_SIDES ? T.main : sideNames.main}
           >
             <div className="mt">{optionButtons}</div>
           </ItemConflictRow>

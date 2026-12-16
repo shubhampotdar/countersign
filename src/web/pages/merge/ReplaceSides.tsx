@@ -73,6 +73,7 @@ export function ReplaceSides({
               </span>
               {option.lines.length ? (
                 <RowLines
+                  inButton
                   lines={option.lines}
                   firstRow={firstRow}
                   written={moves ? writtenAt(option.lines, sides) : undefined}

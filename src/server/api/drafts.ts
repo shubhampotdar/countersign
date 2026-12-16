@@ -107,6 +107,28 @@ export function draftRoutes(wf: Workflow): Route[] {
       },
     ),
 
+    // edits made on one version, put on the newest: a three-way merge, saved only by the next route
+    route(
+      api.previewRebase,
+      inWorkspace('contribute', draftAt()),
+      async ({ params, body }) => {
+        const { conflictsFrom, ...rebase } = body;
+        return wf.previewRebase(params.id, rebase, conflictsFrom);
+      },
+      { writes: 'nothing' },
+    ),
+
+    route(
+      api.rebaseDraft,
+      inWorkspace('contribute', draftAt()),
+      async ({ params, body, actor, onCommit, committed }) => {
+        onCommit(versionView);
+        const { message, ...rebase } = body;
+        await wf.rebaseDraft(params.id, rebase, message, actor());
+        return committed();
+      },
+    ),
+
     route(api.closeDraft, inWorkspace('contribute', draftAt()), ({ params, actor }) => {
       wf.closeDraft(params.id, actor());
       return OK;

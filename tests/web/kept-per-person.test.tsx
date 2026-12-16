@@ -131,6 +131,8 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       fireEvent.change(box, { target: { value: 'Half a thought from Ada' } });
       fireEvent.click(screen.getByRole('button', { name: /Ada Lovelace/ }));
       fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      // asked first, since the comment would be lost (sign-out-unsaved.test.tsx); Ada signs out anyway
+      fireEvent.click(await screen.findByTestId('sign-out-anyway'));
       await screen.findByRole('heading', { name: 'Sign in' });
       unmount();
       // Priya, signed in on the same tab

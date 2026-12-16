@@ -33,7 +33,8 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
 - Bodies are JSON (`content-type: application/json`), except uploads, which are
   `multipart/form-data` with the file in a part named `file`.
 - A body refuses any field it does not declare, with a 400 that names the field. A misspelt field is
-  never silently ignored.
+  never silently ignored. A 400 `invalid_request` names the first 50 problems in `fields`, each
+  field's path clipped to 200 characters, and `fieldCount` says how many there are in all.
 - Ids are numbers, except people's ids, which are short strings. Times are ISO 8601 in UTC.
 - Lists that grow with use are paged. They take `?limit=` (1 to 200, 50 by default) and `?cursor=`,
   and answer `{ items, nextCursor, users }`. Pass `nextCursor` back for the next page; it is `null`
@@ -52,14 +53,22 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   `{ section, from, count, entries, hashes, clipped }`, the entries clipped as the pack's are, so
   every entry can be read. The signed pack vouches for all of them: beside each count in `cut`,
   `cutDigests` gives a SHA-256 of the whole list. An entry's hash is the SHA-256 (lowercase hex) of
-  its canonical JSON (RFC 8785, as the signature uses), whole, never clipped; a list's digest is the
-  SHA-256 of its entries' hashes in order, joined by a newline. Each page gives its entries' hashes
-  (`hashes`) and which entries are shown clipped (`clipped`, indexes in the page), so the pages of a
-  list can be checked against the digest: every entry not clipped against its hash, and all the
-  hashes against the digest (`checkEvidenceList` in `src/shared/api/evidence-digest.ts`).
-- A merge preview may be sent `held`, the ids of decisions a page holds but does not send. It
-  answers `gone` (with `goneCount`): the ids among those and the decisions sent that are no
-  conflict of this merge any more, because Main or the draft moved. They refuse nothing.
+  its canonical JSON (RFC 8785, as the signature uses), whole, never clipped. An entry's line is its
+  hash; for an entry shown clipped, its hash, a space, and the hash of the entry as shown (clipped,
+  with `clipped: true` where the list marks it). A list's digest is the SHA-256 of its entries'
+  lines in order, joined by a newline. Each page gives its entries' hashes (`hashes`) and which
+  entries are shown clipped (`clipped`, indexes in the page), so the pages of a list can be checked
+  against the digest: every entry not clipped against its hash, every entry clipped as shown through
+  its line, and all the lines against the digest (`checkEvidenceList` in
+  `src/shared/api/evidence-digest.ts`). The whole text of a clipped entry is not in the page; its
+  hash is.
+- A merge, a merge preview and a rebase take at most 100,000 decisions in `resolutions`: past
+  that, one problem says how many were sent, before any is read.
+- A merge preview may be sent `held`, up to 100,000 ids of decisions a page holds but does not
+  send. It answers `gone`: the ids among those and the decisions sent that are no conflict of this
+  merge any more, because Main or the draft moved. They refuse nothing. `gone` names the first
+  1,000 of them, sent ones first, and `goneCount` how many there are; once a client drops those,
+  the next preview names the rest.
 - No route under `/api` answers `HEAD`. On a path a route has, it gets 405 with no body and an
   `Allow` header naming the methods that path takes; on any other path, 404 `not_found`. Nothing is
   done either way (a `HEAD` answered as a `GET` could record an export nobody received).
@@ -256,6 +265,8 @@ The limits are per person or per address, so one script cannot slow everyone els
 - Comparing two files without storing them: 60 in 15 minutes.
 - Comments, replies included: 60 in 10 minutes.
 - Single conflicts (`GET /api/change-requests/{id}/conflicts/{conflictId}`): 120 a minute.
+- Evidence packs (`GET /api/change-requests/{id}/evidence`): 60 a minute.
+- Pages of an evidence pack's lists (`GET /api/change-requests/{id}/evidence/list`): 300 a minute.
 - Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON`.
 
 Past any of them the answer is 429 with `Retry-After`; wait that many seconds and try again. When
@@ -384,6 +395,18 @@ curl -s -H "$AUTH" -H 'content-type: application/json' \
 The same request sent again is refused, because the draft has moved on to version 2. This is the
 `head_moved` answer shown under [errors](#errors), and it stops two scripts from overwriting each
 other.
+
+Edits made on a version that is no longer the newest can be put on the newest, as a three-way
+merge: `POST /api/drafts/1/rebase-preview` with `editedOn` (the version they were made on),
+`onto` (the newest), the `edits` (or `blocks` for a document) and any `resolutions`. The
+version they were made on is the base, the newest is one side (option key `main`, "Use version
+N’s") and the edits the other (`branch`, "Keep yours"), so rows and paragraphs pair as a merge
+pairs them, never by address. It saves nothing, and answers as a merge preview does: a page of
+conflicts from `conflictsFrom`, `conflictCount`, `decided`, `unresolved`, `clean`, and `gone`.
+`POST /api/drafts/1/rebase` with the same body (and a `message`) writes the merged file, checks it
+as a merge's file is checked, and saves it as the draft's next version. It is refused with 409
+`head_moved` when `onto` is no longer the newest, `unresolved_conflicts` while a conflict is
+undecided, and `self_check_failed` when the file fails its check; nothing is saved.
 
 Open a change request, then read what it changes and what its checks found:
 

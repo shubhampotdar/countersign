@@ -21,12 +21,17 @@ import { InvalidFileError } from './errors';
 import { DEFAULT_LIMITS } from './limits';
 import type { KnownKind } from './file-kinds';
 import { RELATIONSHIPS } from './namespaces';
-import { readRelationships, resolveTarget } from './relationships';
+import { readRelationships, resolveTarget, isInternalTarget } from './relationships';
 
 /** The office document relationship's type, in either form of Open XML; nothing else is one. */
 const OFFICE_DOCUMENT_TYPES = new Set(
   Object.values(RELATIONSHIPS).map((namespace) => `${namespace}/officeDocument`),
 );
+
+/** A value as XML Schema collapses an xsd:anyURI: runs of tab, newline, return and space made one space, and trimmed. */
+function collapsed(value: string | undefined): string {
+  return (value ?? '').replace(/[\t\n\r ]+/g, ' ').trim();
+}
 
 const SAVE_AGAIN = 'Save it again in Excel or Word and upload the saved copy.';
 
@@ -70,6 +75,18 @@ export function mainPartOf(
     );
   // the type exactly, in either form (the server's eleventh look: a look-alike type ending in
   // /officeDocument was taken for it); outside the package or not, each one counts
+  // the server's twelfth look: Type is an xsd:anyURI, whose whitespace collapses, so Office may take a
+  // type written with spaces around it for the office document's, or may not: refused either way
+  if (
+    relationships.some(
+      (rel) =>
+        !OFFICE_DOCUMENT_TYPES.has(rel.type) && OFFICE_DOCUMENT_TYPES.has(collapsed(rel.type)),
+    )
+  )
+    throw new InvalidFileError(
+      'unsafe',
+      `The file names a main part with its relationship type written with spaces around it, so which part Excel or Word would open is not certain. ${SAVE_AGAIN}`,
+    );
   const named = relationships.filter((rel) => OFFICE_DOCUMENT_TYPES.has(rel.type));
   if (!named.length) {
     // only a look-alike: Excel and Word find no main part (the eleventh look, minor 7)
@@ -85,7 +102,8 @@ export function mainPartOf(
       'unsafe',
       `The file names more than one main part, so which one Excel or Word would open is not certain. ${SAVE_AGAIN}`,
     );
-  if (named[0].mode === 'External')
+  // only Internal, or none, is inside the package (the twelfth look: `external` was read as inside)
+  if (!isInternalTarget(named[0].mode))
     throw new InvalidFileError(
       'unsafe',
       `The file names a main part outside itself, so there is nothing in it for Excel or Word to open. ${SAVE_AGAIN}`,

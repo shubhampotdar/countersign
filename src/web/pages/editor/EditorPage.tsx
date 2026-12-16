@@ -15,7 +15,9 @@ import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
 import { KnownPeople } from '../../people';
 import { DocEditor } from './DocEditor';
+import { EditedInAnotherTab } from './EditedInAnotherTab';
 import { EditingRefused } from './EditingRefused';
+import { KeptForClosedDraft } from './closed-draft-edits';
 import { readKeptEdits } from './kept-edits';
 import { SheetEditor } from './SheetEditor';
 
@@ -57,6 +59,12 @@ export function EditorPage(): ReactElement {
     return (
       <div className="page">
         <ErrorState error="This draft is no longer active." />
+        {/* edits kept for it can no longer be saved here: said, never left out of reach */}
+        <KeptForClosedDraft
+          draftId={draft.draft.id}
+          draftName={draft.draft.name}
+          kind={draft.file.kind}
+        />
       </div>
     );
   }
@@ -67,6 +75,7 @@ export function EditorPage(): ReactElement {
   return (
     <KnownPeople users={draft.users}>
       <ReloadFailed error={error ?? viewError} onRetry={error ? reload : reloadView} />
+      <EditedInAnotherTab draftId={draft.draft.id} />
       {savedAs && savedNow ? (
         <output className="banner ok mb" data-testid="save-done-since">
           Your save went through as version {savedAs.number}. What you typed since it was sent is

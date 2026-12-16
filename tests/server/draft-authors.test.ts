@@ -120,6 +120,22 @@ const AUTHOR_ONLY: Record<string, () => Promise<{ url: string; json?: unknown; f
       url: `/drafts/${draftId}/doc-edits`,
       json: { blocks: [{ index: 0, text: 'Mine now' }], headVersionId: head() },
     }),
+    'POST /drafts/:id/rebase-preview': async () => ({
+      url: `/drafts/${draftId}/rebase-preview`,
+      json: {
+        editedOn: head(),
+        onto: head(),
+        edits: [{ kind: 'set', sheet: 'S', addr: 'B1', input: '9' }],
+      },
+    }),
+    'POST /drafts/:id/rebase': async () => ({
+      url: `/drafts/${draftId}/rebase`,
+      json: {
+        editedOn: head(),
+        onto: head(),
+        edits: [{ kind: 'set', sheet: 'S', addr: 'B1', input: '9' }],
+      },
+    }),
     'POST /drafts/:id/close': async () => ({ url: `/drafts/${draftId}/close` }),
     'POST /drafts/:id/change-request': async () => ({
       url: `/drafts/${draftId}/change-request`,

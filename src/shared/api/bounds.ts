@@ -18,5 +18,14 @@ export const CONFLICTS_PAGE = 50;
 /** the entries of any one list in an evidence pack; `cut` gives how many there are */
 export const ENTRIES_SHOWN = 200;
 
+/** the ids of decisions for conflicts no longer there a merge preview names (`gone`); `goneCount` gives how many */
+export const GONE_SHOWN = 1000;
+
+/** the problems a refused request names in `fields`; `fieldCount` gives how many there are */
+export const FIELDS_SHOWN = 50;
+
+/** the characters of a field's path a refusal shows (a key nobody declared may be any length) */
+export const FIELD_PATH_SHOWN = 200;
+
 /** the entries of any one list in an activity event (a refused merge's residue, a writer's notices) */
 export const EVENT_ENTRIES_SHOWN = 20;

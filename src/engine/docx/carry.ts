@@ -8,6 +8,7 @@
  * with the same bytes is not copied again.
  */
 import type JSZip from 'jszip';
+import { isInternalTarget } from '../common/relationships';
 import type { Element } from '@xmldom/xmldom';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
@@ -23,6 +24,8 @@ interface Rel {
   type?: string;
   target: string;
   external: boolean;
+  /** the TargetMode as written, kept when the relationship is carried */
+  mode?: string;
 }
 
 /** The target of a relationship from a part in `folder` to the part at `path`, as Word writes it. */
@@ -77,7 +80,8 @@ export class PartCarrier {
       id: rel.id,
       type: rel.type,
       target: rel.target,
-      external: rel.mode === 'External',
+      external: !isInternalTarget(rel.mode),
+      mode: rel.mode,
     }));
   }
 
@@ -96,6 +100,7 @@ export class PartCarrier {
     type: string | undefined,
     target: string,
     external: boolean,
+    mode?: string,
   ): string {
     const list = this.mainRels(part);
     const found = list.find(
@@ -105,7 +110,7 @@ export class PartCarrier {
     let n = list.length + 1;
     while (list.some((rel) => rel.id === `rIdCs${n}`)) n++;
     const id = `rIdCs${n}`;
-    list.push({ id, type, target, external });
+    list.push({ id, type, target, external, mode });
     this.changedRels.add(part);
     return id;
   }
@@ -207,7 +212,7 @@ export class PartCarrier {
     if (from === this.main && fromPart === toPart) return id;
     const rel = this.relsOf(from, fromPart).find((candidate) => candidate.id === id);
     if (!rel) return undefined;
-    if (rel.external) return this.addRelationship(toPart, rel.type, rel.target, true);
+    if (rel.external) return this.addRelationship(toPart, rel.type, rel.target, true, rel.mode);
     const placed = this.place(from, resolveTarget(folderOf(fromPart), rel.target));
     if (!placed) return undefined;
     return this.addRelationship(toPart, rel.type, relativeTarget(folderOf(toPart), placed), false);
@@ -238,7 +243,7 @@ export class PartCarrier {
       const body = list
         .map(
           (rel) =>
-            `<Relationship Id="${escapeXml(rel.id)}"${rel.type ? ` Type="${escapeXml(rel.type)}"` : ''} Target="${escapeXml(rel.target)}"${rel.external ? ' TargetMode="External"' : ''}/>`,
+            `<Relationship Id="${escapeXml(rel.id)}"${rel.type ? ` Type="${escapeXml(rel.type)}"` : ''} Target="${escapeXml(rel.target)}"${rel.external ? ` TargetMode="${escapeXml(rel.mode ?? 'External')}"` : ''}/>`,
         )
         .join('');
       this.zip.file(

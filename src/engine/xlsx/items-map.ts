@@ -185,7 +185,7 @@ function movedRule(
     text = text.replace(formula, moved);
     return [{ from: element.openEnd, to: element.closeStart, text: escapeXml(moved) }];
   });
-  splices.push(...thresholds);
+  for (const threshold of thresholds) splices.push(threshold);
   if (!splices.length) return { ...item, ref };
   const xml = part.spliced(splices);
   return { ...item, ref, xml, text, sig: ruleSig(xml, item.dxfs) };

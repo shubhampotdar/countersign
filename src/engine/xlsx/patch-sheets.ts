@@ -9,6 +9,7 @@
  * the write goes to the rebuild, which says what it drops.
  */
 import type JSZip from 'jszip';
+import { isInternalTarget } from '../common/relationships';
 import { escapeXml, unescapeXml } from '../common/xml';
 import { formOfNamespace, relationshipPrefixes, relationshipType } from '../common/namespaces';
 import { must } from '../common/must';
@@ -160,7 +161,7 @@ async function reachable(zip: JSZip, maxDepth: number): Promise<Set<string>> {
     if (xml === undefined) continue;
     seen.add(relsPath);
     for (const rel of parseRelationships(xml, maxDepth)) {
-      if (rel.mode === 'External' || !rel.target) continue;
+      if (!isInternalTarget(rel.mode) || !rel.target) continue;
       const target = resolveTarget(dir, rel.target);
       if (seen.has(target)) continue;
       seen.add(target);

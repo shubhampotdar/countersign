@@ -11,6 +11,7 @@
  * alignments and every word diff draw on one budget (docx/diff.ts DocWork),
  * and `notices` says what was simplified past it.
  */
+import { bookmarkClashes } from './bookmarks';
 import type { AlignPair } from '../common/align';
 import { ConflictLog, typedText } from '../common/conflicts';
 import type { ConflictVersion, MergeConflict, Resolutions } from '../types';
@@ -57,6 +58,8 @@ export interface DocItemPlan {
   headersFootersChanged: boolean;
   /** for each merged block, the notes its references a reader sees point at, in order */
   notes: NoteChoice[][];
+  /** for each merged block (by index), the bookmark names (lower case) the writer leaves out of it (bookmarks.ts) */
+  bookmarksDropped?: Map<number, Set<string>>;
 }
 
 /** How many notes each block of a version holds. */
@@ -213,7 +216,7 @@ function placed(pairs: AlignPair[], base: DocModel, side: DocModel): AlignPair[]
     let k = j;
     while (k < pairs.length && pairs[k].kind === 'inserted') k++;
     if (j === i || k === j) {
-      out.push(...pairs.slice(i, Math.max(k, i + 1)));
+      for (const item of pairs.slice(i, Math.max(k, i + 1))) out.push(item);
       i = Math.max(k, i + 1);
       continue;
     }
@@ -237,15 +240,17 @@ function placed(pairs: AlignPair[], base: DocModel, side: DocModel): AlignPair[]
       if (best < 0) waiting.push(pair);
       else {
         const atBest = after.get(best);
-        if (atBest) atBest.push(...waiting, pair);
-        else after.set(best, [...waiting, pair]);
+        if (atBest) {
+          for (const one of waiting) atBest.push(one);
+          atBest.push(pair);
+        } else after.set(best, [...waiting, pair]);
         waiting = [];
         from = best;
       }
     }
     const rest = waiting;
     deleted.forEach((pair, d) => out.push(pair, ...(after.get(d) ?? [])));
-    out.push(...rest);
+    for (const item of rest) out.push(item);
     i = k;
   }
   return out;
@@ -754,6 +759,8 @@ export function mergeDocs(
     { main: mainLayout, branch: branchLayout },
     log,
   );
+  // a bookmark name both sides hold, in different paragraphs: one side's stays
+  const bookmarksDropped = bookmarkClashes(origins, { base, main, branch }, log);
   const model: DocModel = { blocks: origins.map(blockAt) };
   if (items.headersFooters.length)
     model.headersFooters = items.headersFooters.map(({ side: _, ...item }) => item);
@@ -767,6 +774,7 @@ export function mergeDocs(
         items.headersFooters.some((item) => item.side !== 'main') ||
         items.headersFooters.length !== (main.headersFooters?.length ?? 0),
       notes: items.notes.notes,
+      ...(bookmarksDropped.size ? { bookmarksDropped } : {}),
     },
     conflicts: log.conflicts,
     unresolved: log.unresolved(),

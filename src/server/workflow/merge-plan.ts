@@ -77,7 +77,10 @@ export async function computeMerge(
  * which field: this names each. A decision for a conflict found only once
  * others are decided is left to the engine's refusal.
  */
-function refuseUnoffered(conflicts: readonly MergeConflict[], resolutions: Resolutions): void {
+export function refuseUnoffered(
+  conflicts: readonly MergeConflict[],
+  resolutions: Resolutions,
+): void {
   const wrong = conflicts.filter(
     (c) => resolutions[c.id] !== undefined && !offered(c, resolutions[c.id]),
   );

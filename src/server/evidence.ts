@@ -149,7 +149,9 @@ export type EvidenceList = EvidenceListPage;
 /**
  * A page of one list the evidence pack holds (a key of its `cut`, such as "conflicts"), worked
  * out as the pack is, so its entries are the pack's own, clipped the same way. 404 when this
- * request's pack has no such list.
+ * request's pack has no such list. A page of work, however long the list: only that list is
+ * worked out, only its own entries hashed, nothing signed, and a merge's decisions are read a
+ * page at a time.
  */
 export async function evidenceList(
   wf: Workflow,
@@ -159,10 +161,70 @@ export async function evidenceList(
   from: number,
 ): Promise<EvidenceList> {
   const wanted: Wanted = { section, from };
-  await buildEvidence(wf, crId, viewer, wanted);
+  await assemble(wf, crId, viewer, wanted);
   if (!wanted.found)
     throw new HttpError('not_found', 'This evidence pack has no list by that name.');
   return { section, from, ...wanted.found };
+}
+
+/** A page of the conflicts a merged request's merge decided, read as such: never the whole list. */
+function decidedConflictsPage(
+  wf: Workflow,
+  crId: number,
+  from: number,
+): NonNullable<Wanted['found']> {
+  const { total, part } = decidedConflictsPart(wf, crId, from);
+  const shownPart = part.map(flagged);
+  return {
+    count: total,
+    entries: shownPart.map((e) => e.shown),
+    hashes: part.map(hashOf),
+    clipped: shownPart.flatMap((e, i) => (e.clipped ? [i] : [])),
+  };
+}
+
+/** ENTRIES_SHOWN of those conflicts from `from`, whole, how many there are, and the merge's id. */
+function decidedConflictsPart(
+  wf: Workflow,
+  crId: number,
+  from: number,
+): { total: number; part: EvidenceConflict[]; mergeId: number } {
+  const { total, decisions, createdAt, mergeId } = wf.db.merges.decisionsPage(
+    crId,
+    from,
+    ENTRIES_SHOWN,
+  );
+  const people = new Map<string, PersonRef | null>();
+  const person = (userId: string | null | undefined) => {
+    if (!userId) return null;
+    if (!people.has(userId)) people.set(userId, personOf(wf, userId));
+    return people.get(userId) ?? null;
+  };
+  const part = decisions.map((text) => {
+    const c = JSON.parse(text) as MergeDecision;
+    return decidedConflict(c, person(c.decidedBy), createdAt);
+  });
+  return { total, part, mergeId };
+}
+
+/**
+ * The digests of the lists packs cut, by what each list is of (`sourceOf`): a stored merge, the
+ * two versions a comparison is of, a finished check. These never change, so a pack read again
+ * hashes none of its long lists again. Kept for each database, the newest DIGESTS_KEPT.
+ */
+const digestsKept = new WeakMap<object, Map<string, string>>();
+const DIGESTS_KEPT = 1000;
+
+function cachedDigest(db: object, key: string | null, work: () => string): string {
+  if (key === null) return work();
+  let kept = digestsKept.get(db);
+  if (!kept) digestsKept.set(db, (kept = new Map()));
+  const known = kept.get(key);
+  if (known !== undefined) return known;
+  const digest = work();
+  kept.set(key, digest);
+  if (kept.size > DIGESTS_KEPT) kept.delete(kept.keys().next().value ?? key);
+  return digest;
 }
 
 /** An entry of a list as the pack shows it, its text clipped, and whether any was. */
@@ -188,9 +250,18 @@ function hashOf(entry: unknown): string {
   return createHash('sha256').update(canonicalJson(entry), 'utf8').digest('hex');
 }
 
-/** A list's digest, as `listDigest` gives it: the SHA-256 of its entries' hashes, one a line. */
-function digestOf(hashes: readonly string[]): string {
-  return createHash('sha256').update(hashes.join('\n'), 'utf8').digest('hex');
+/**
+ * An entry's line, as `entryLine` gives it: its hash, and, when it is shown clipped, the hash of
+ * it as shown, so what a page shows of it is vouched for too.
+ */
+function lineOf<T>(entry: T, show: (entry: T) => { shown: T; clipped: boolean }): string {
+  const { shown, clipped } = show(entry);
+  return clipped ? `${hashOf(entry)} ${hashOf(shown)}` : hashOf(entry);
+}
+
+/** A list's digest, as `listDigest` gives it: the SHA-256 of its entries' lines. */
+function digestOf(lines: readonly string[]): string {
+  return createHash('sha256').update(lines.join('\n'), 'utf8').digest('hex');
 }
 
 /** Which list a page is asked of, and, once the pack is worked out, that page. */
@@ -204,10 +275,26 @@ export async function buildEvidence(
   wf: Workflow,
   crId: number,
   viewer: string,
+): Promise<EvidencePack> {
+  // signed with the instance's key, so the pack can be checked offline (D17)
+  return signEvidence(await assemble(wf, crId, viewer), wf.db.instanceKeys.get('evidence-ed25519'));
+}
+
+/** The pack, unsigned; or, when `wanted`, only what a page of that one list needs. */
+async function assemble(
+  wf: Workflow,
+  crId: number,
+  viewer: string,
   /** a page of one list is asked for, rather than the pack */
   wanted?: Wanted,
-): Promise<EvidencePack> {
+): Promise<Omit<EvidencePack, 'signature'>> {
   const { db } = wf;
+  // whether a part of the pack is worked out: all of it, or what holds the list a page is of
+  const needs = (where: string): boolean =>
+    !wanted ||
+    wanted.section === where ||
+    wanted.section.startsWith(`${where}.`) ||
+    wanted.section.startsWith(`${where}[`);
   const cr = wf.cr(crId);
   const file = wf.file(cr.fileId);
   const workspace = wf.workspace(cr.workspaceId);
@@ -225,7 +312,11 @@ export async function buildEvidence(
   ): T[] => {
     if (list.length > ENTRIES_SHOWN) {
       cut[where] = list.length;
-      cutDigests[where] = digestOf(list.map(hashOf));
+      // a page is of one list, and carries no digest: the other lists are never hashed for it
+      if (!wanted)
+        cutDigests[where] = cachedDigest(db, sourceOf(where), () =>
+          digestOf(list.map((entry) => lineOf(entry, show))),
+        );
     }
     // the list a page is asked of: its entries from `from`, shown as the pack shows its first
     if (wanted?.section === where) {
@@ -239,6 +330,23 @@ export async function buildEvidence(
       };
     }
     return list.slice(0, ENTRIES_SHOWN).map((entry) => show(entry).shown);
+  };
+  /**
+   * What a list is of, when that never changes, so its digest is kept (`cachedDigest`): null
+   * for one that may (a comparison the engine could not make, a check still running).
+   */
+  const sourceOf = (where: string): string | null => {
+    const at = `${crId}|${where}|`;
+    if (where.startsWith('whatChanged.'))
+      return compared.ok ? `${at}${modelRef(base)}|${modelRef(head)}|${head.id}` : null;
+    const check = /^checks\[(\d+)\]\./.exec(where);
+    if (check) {
+      const run = runs[Number(check[1])];
+      return run?.completedAt ? `${at}run${run.id}|${run.completedAt}` : null;
+    }
+    const refusedAt = /^merge\.refusedAttempts\[(\d+)\]\./.exec(where);
+    if (refusedAt) return `${at}merge${failedMerges[Number(refusedAt[1])]?.id}`;
+    return merge ? `${at}merge${merge.id}` : null;
   };
   const shown = <T>(where: string, list: readonly T[]): T[] => listed(where, list, plain);
   const shownSelfCheck = (check: SelfCheckResult | null) =>
@@ -266,13 +374,15 @@ export async function buildEvidence(
 
   // what changed: starting point -> final draft version
   // a read never fails because an act would be refused: what the engine cannot do is said
-  const compared = await attempt(wf.log, 'Comparing for the evidence', CHANGES_NOT_CHECKED, () =>
-    wf.results.of('evidenceChanges', {
-      kind: file.kind,
-      base: modelRef(base),
-      head: modelRef(head),
-    }),
-  );
+  const compared = needs('whatChanged')
+    ? await attempt(wf.log, 'Comparing for the evidence', CHANGES_NOT_CHECKED, () =>
+        wf.results.of('evidenceChanges', {
+          kind: file.kind,
+          base: modelRef(base),
+          head: modelRef(head),
+        }),
+      )
+    : { ok: true as const, value: { summary: '', items: [], notices: [], notRecalculated: [] } };
   // what was reviewed is no more than this pack says: a comparison not made says why
   const changes = compared.ok
     ? compared.value
@@ -283,21 +393,24 @@ export async function buildEvidence(
         notRecalculated: [],
       };
 
+  // the merge, the impact and the rule hold no list: a page never works them out
   const planned =
-    cr.status === 'merged'
+    cr.status === 'merged' || wanted
       ? null
       : await attempt(wf.log, 'Working out the merge', MERGE_NOT_CHECKED, () =>
           wf.computeMerge(crId),
         );
   const refused = planned && !planned.ok ? planned.refusal : undefined;
-  const impact = valueOr(
-    await attempt(wf.log, 'Working out the impact', MERGE_NOT_CHECKED, () =>
-      wf.crImpact(crId, {}, refused),
-    ),
-    null,
-  );
+  const impact = wanted
+    ? null
+    : valueOr(
+        await attempt(wf.log, 'Working out the impact', MERGE_NOT_CHECKED, () =>
+          wf.crImpact(crId, {}, refused),
+        ),
+        null,
+      );
   const rule =
-    cr.status === 'open'
+    cr.status === 'open' && !wanted
       ? valueOr(
           await attempt(wf.log, 'Judging the impact rule', MERGE_NOT_CHECKED, () =>
             wf.impactRule(crId, {}, refused),
@@ -328,12 +441,15 @@ export async function buildEvidence(
     countedAtMerge: verdicts.get(r.id)?.counts ?? null,
     notCountedReason: verdicts.get(r.id)?.reason ?? null,
   }));
-  const checks = db.checkRuns.ofChangeRequest(crId).map((c, i) => ({
+  const runs = db.checkRuns.ofChangeRequest(crId);
+  const checks = runs.map((c, i) => ({
     check: c.name,
     key: c.checkKey,
     result: c.status,
     summary: c.summary,
-    findings: shown<CheckFinding>(`checks[${i}].findings`, c.details ? JSON.parse(c.details) : []),
+    findings: needs(`checks[${i}].findings`)
+      ? shown<CheckFinding>(`checks[${i}].findings`, c.details ? JSON.parse(c.details) : [])
+      : [],
     ranOn: versionRef(c.versionId),
     runner: c.runner,
     startedAt: c.startedAt,
@@ -422,45 +538,64 @@ export async function buildEvidence(
     versions,
     reviews,
     checks,
-    conflicts: shownFlagged('conflicts', decidedConflicts(wf, crId)),
-    merge: merge
-      ? {
-          at: merge.createdAt,
-          by: person(merge.mergedBy),
-          // a merge recorded without its writer is not assumed to have been rebuilt
-          writer: WRITER_DESCRIPTIONS[merge.writer ?? ''] ?? 'not recorded',
-          notices: shown('merge.notices', JSON.parse(merge.notices ?? '[]')),
-          lost: shown('merge.lost', JSON.parse(merge.lost ?? '[]')),
-          notRecalculated: shown(
-            'merge.notRecalculated',
-            JSON.parse(merge.notRecalculated ?? '[]'),
-          ),
-          // absent from a merge recorded before it was kept: not known, never none
-          ...storedNotCarried(merge.notCarried),
-          checksAtMerge: (JSON.parse(merge.mergeChecks ?? '[]') as MergeTimeCheck[]).map((c) => ({
-            check: c.name,
-            key: c.key,
-            result: c.status,
-            summary: c.summary,
-          })),
-          selfCheck: shownSelfCheck(selfCheckOf(merge.selfCheck)),
-          refusedAttempts: failedMerges.map((m, i) => {
-            const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');
-            return {
-              at: m.createdAt,
-              by: person(m.mergedBy),
-              residue: shown(`merge.refusedAttempts[${i}].residue`, check.residue ?? []),
-              ...(check.wayThrough ? { wayThrough: check.wayThrough } : {}),
-            };
-          }),
-        }
-      : null,
+    conflicts: needs('conflicts') ? conflictsShown() : [],
+    merge:
+      merge && needs('merge')
+        ? {
+            at: merge.createdAt,
+            by: person(merge.mergedBy),
+            // a merge recorded without its writer is not assumed to have been rebuilt
+            writer: WRITER_DESCRIPTIONS[merge.writer ?? ''] ?? 'not recorded',
+            notices: shown('merge.notices', JSON.parse(merge.notices ?? '[]')),
+            lost: shown('merge.lost', JSON.parse(merge.lost ?? '[]')),
+            notRecalculated: shown(
+              'merge.notRecalculated',
+              JSON.parse(merge.notRecalculated ?? '[]'),
+            ),
+            // absent from a merge recorded before it was kept: not known, never none
+            ...storedNotCarried(merge.notCarried),
+            checksAtMerge: (JSON.parse(merge.mergeChecks ?? '[]') as MergeTimeCheck[]).map((c) => ({
+              check: c.name,
+              key: c.key,
+              result: c.status,
+              summary: c.summary,
+            })),
+            selfCheck: shownSelfCheck(selfCheckOf(merge.selfCheck)),
+            refusedAttempts: failedMerges.map((m, i) => {
+              const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');
+              return {
+                at: m.createdAt,
+                by: person(m.mergedBy),
+                residue: shown(`merge.refusedAttempts[${i}].residue`, check.residue ?? []),
+                ...(check.wayThrough ? { wayThrough: check.wayThrough } : {}),
+              };
+            }),
+          }
+        : null,
     comments: threads,
     auditTrail,
     ...(Object.keys(cut).length ? { cut, cutDigests } : {}),
   };
-  // signed with the instance's key, so the pack can be checked offline (D17)
-  return signEvidence(pack, db.instanceKeys.get('evidence-ed25519'));
+  return pack;
+
+  /**
+   * The decided conflicts the pack shows, its first page read as such, and the digest of them
+   * all, kept; for a page of them, that page alone. Never the whole list once its digest is kept.
+   */
+  function conflictsShown(): EvidenceConflict[] {
+    if (wanted?.section === 'conflicts') {
+      wanted.found = decidedConflictsPage(wf, crId, wanted.from);
+      return [];
+    }
+    const { total, part } = decidedConflictsPart(wf, crId, 0);
+    if (total > ENTRIES_SHOWN) {
+      cut.conflicts = total;
+      cutDigests.conflicts = cachedDigest(db, sourceOf('conflicts'), () =>
+        digestOf(decidedConflicts(wf, crId).map((entry) => lineOf(entry, flagged))),
+      );
+    }
+    return part.map((entry) => flagged(entry).shown);
+  }
 }
 
 /** The public half of the key that signs this instance's evidence packs. */

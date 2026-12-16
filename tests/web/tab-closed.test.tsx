@@ -157,6 +157,25 @@ describe('the editor, with unsaved edits', () => {
     expect(screen.getByTestId('edits-restored').textContent).toContain('1 change');
     expect(screen.getByTestId('save-edits').textContent).toContain('1 change');
   });
+
+  it('the same draft edited in another tab: this tab says so, rather than one tab’s edits being lost', async () => {
+    openEditor();
+    await until(() => screen.queryByTestId('formula-input') !== null);
+    fireEvent.click(drawnCell(1, 1));
+    fireEvent.change(screen.getByTestId('formula-input'), { target: { value: '4242' } });
+    fireEvent.keyDown(screen.getByTestId('formula-input'), { key: 'Enter' });
+    expect(screen.queryByTestId('edited-elsewhere')).toBeNull();
+    // the other tab writes its own edits for this draft, as the browser tells this tab
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: `kept:${PRIYA.id}:${KEPT.editor(DRAFT_ID)}`,
+          newValue: '{"other":"tab"}',
+        }),
+      );
+    });
+    expect(screen.getByTestId('edited-elsewhere').textContent).toContain('another tab');
+  });
 });
 
 describe('the merge page, with decisions not yet merged', () => {

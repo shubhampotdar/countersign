@@ -151,7 +151,8 @@ export function expandingThreeD(model: WorkbookModel): {
   let changed = false;
   const sheets = model.sheets.map((sheet): SheetModel => {
     let cells: SheetModel['cells'] | undefined;
-    for (const [key, cell] of Object.entries(sheet.cells)) {
+    for (const key in sheet.cells) {
+      const cell = sheet.cells[key];
       if (!cell.formula || !cell.formula.includes('!') || !cell.formula.includes(':')) continue;
       const formula = expandedThreeD(cell.formula, order);
       if (formula === cell.formula) continue;

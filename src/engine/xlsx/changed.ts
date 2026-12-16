@@ -20,7 +20,15 @@ import { AxisMap, onlyMoved, transformFormula, type SheetTransform } from './for
 import { untraceablePositions, type Calibration } from './recalc';
 import { FormulaReader, readsAs, type Reading } from './reads';
 import { axisMapFromOrigins, mergedIndex, type MergePlan, type Origin } from './plan';
-import { cellKey, type CellValue, type Pos, type SheetModel, type WorkbookModel } from './types';
+import {
+  cellKey,
+  type CellValue,
+  type Pos,
+  type SheetModel,
+  type WorkbookModel,
+  cellList,
+  listingCells,
+} from './types';
 
 function sameValue(a: CellValue, b: CellValue): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -82,6 +90,11 @@ function mainTransforms(
  * line.
  */
 export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: WorkbookModel): Pos[] {
+  // it reads the merged model and Main's and changes neither: each sheet's cells listed once
+  return listingCells(() => changedFromMainOnce(model, plan, main));
+}
+
+function changedFromMainOnce(model: WorkbookModel, plan: MergePlan, main: WorkbookModel): Pos[] {
   const transforms = mainTransforms(plan, main);
   const lookup = (name: string): SheetTransform | undefined => transforms.get(name.toLowerCase());
   const dropped = droppedSheet(plan, main);
@@ -93,10 +106,10 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
     const mainSheet = main.sheets.find((candidate) => candidate.name === planSheet.mainName);
     const at = (r: number, c: number): Pos => ({ sheet: sheet.name, r, c });
     if (!mainSheet) {
-      for (const cell of Object.values(sheet.cells)) changed.push(at(cell.r, cell.c));
+      for (const cell of cellList(sheet)) changed.push(at(cell.r, cell.c));
       continue;
     }
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       const r = planSheet.rows[cell.r - 1]?.main;
       const c = planSheet.cols[cell.c - 1]?.main;
       const was = r === undefined || c === undefined ? undefined : mainSheet.cells[cellKey(r, c)];
@@ -107,10 +120,12 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
       )
         changed.push(at(cell.r, cell.c));
     }
-    changed.push(...emptied(sheet, mainSheet, planSheet.rows, planSheet.cols));
+    for (const item of emptied(sheet, mainSheet, planSheet.rows, planSheet.cols))
+      changed.push(item);
   }
   const moves = movedSheets(plan, main);
-  changed.push(...structurallyFed(model, plan, main, mainReader, transforms, moves));
+  for (const item of structurallyFed(model, plan, main, mainReader, transforms, moves))
+    changed.push(item);
   changed.push(
     ...namesFed(model, main, lookup, (name) =>
       readsResized(
@@ -122,9 +137,10 @@ export function changedFromMain(model: WorkbookModel, plan: MergePlan, main: Wor
   );
   // a structure change is a change: what the dependency graph cannot see
   // through (a 3-D reference, INDIRECT, a name) may read a moved line
-  if (moves.size || restructured(plan, main)) changed.push(...untraceablePositions(model));
+  if (moves.size || restructured(plan, main))
+    for (const item of untraceablePositions(model)) changed.push(item);
   // a sheet added, removed, renamed or moved changes what counts sheets (SHEET, SHEETS)
-  if (restructured(plan, main)) changed.push(...positionalPositions(model));
+  if (restructured(plan, main)) for (const item of positionalPositions(model)) changed.push(item);
   return changed;
 
   /** Whether Main's formula, its references moved as the plan moves them, is the one written. */
@@ -272,7 +288,7 @@ function emptied(sheet: SheetModel, mainSheet: SheetModel, rows: Origin[], cols:
   const rowAt = mergedIndex(rows, 'main');
   const colAt = mergedIndex(cols, 'main');
   const out: Pos[] = [];
-  for (const cell of Object.values(mainSheet.cells)) {
+  for (const cell of cellList(mainSheet)) {
     const r = rowAt[cell.r] ?? 0;
     const c = colAt[cell.c] ?? 0;
     if (r && c && !sheet.cells[cellKey(r, c)]) out.push({ sheet: sheet.name, r, c });
@@ -335,7 +351,7 @@ function structurallyFed(
     const mainSheet = main.sheets.find((candidate) => candidate.name === planSheet.mainName);
     if (!sheet || !mainSheet) continue;
     const own = shifted.has(sheet.name);
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (!cell.formula) continue;
       const r = planSheet.rows[cell.r - 1]?.main;
       const c = planSheet.cols[cell.c - 1]?.main;
@@ -368,7 +384,7 @@ function positionalPositions(model: WorkbookModel): Pos[] {
   const reader = new FormulaReader(model);
   const out: Pos[] = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells))
+    for (const cell of cellList(sheet))
       if (cell.formula && positional(reader.read(sheet.name, cell.formula, cell)))
         out.push({ sheet: sheet.name, r: cell.r, c: cell.c });
   return out;
@@ -411,7 +427,7 @@ function namesFed(
   const reader = new FormulaReader(model);
   const out: Pos[] = [];
   for (const sheet of model.sheets)
-    for (const cell of Object.values(sheet.cells)) {
+    for (const cell of cellList(sheet)) {
       if (!cell.formula) continue;
       // a formula using a name defined otherwise, directly or through another name
       const reading = reader.read(sheet.name, cell.formula, cell);

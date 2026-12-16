@@ -16,6 +16,7 @@
  * validator (common/validate.ts) holds the result in the tests.
  */
 import { isRelationshipType } from '../common/namespaces';
+import { isInternalTarget } from '../common/relationships';
 import JSZip from 'jszip';
 import type { Package } from '../common/archive';
 import { must } from '../common/must';
@@ -48,7 +49,7 @@ export function reach(main: Package, part: string, into: Set<string>): void {
   const rels = main.content(relsPathFor(part))?.toString('utf8');
   if (!rels) return;
   for (const rel of parseRelationships(rels))
-    if (rel.mode !== 'External') reach(main, resolveTarget(folderOf(part), rel.target), into);
+    if (isInternalTarget(rel.mode)) reach(main, resolveTarget(folderOf(part), rel.target), into);
 }
 
 /** The written package, as it is being put right. */
@@ -99,7 +100,7 @@ class Written {
     let kept = rels;
     for (const tag of rels.match(/<Relationship\b[^>]*>/g) ?? []) {
       const a = attributesOf(tag);
-      if (a.TargetMode === 'External' || !a.Type?.endsWith('/theme')) continue;
+      if (!isInternalTarget(a.TargetMode) || !a.Type?.endsWith('/theme')) continue;
       if (!this.zip.file(resolveTarget(folderOf(WRITTEN_WORKBOOK), a.Target ?? '')))
         kept = kept.replace(tag, '');
     }
@@ -116,7 +117,7 @@ class Written {
 /** Main's connections and custom XML. */
 async function keepWorkbookParts(out: Written, main: Package, workbook: string): Promise<void> {
   const related = relsIn(main.text(relsPathFor(workbook))).filter(
-    (rel) => CARRIED.test(rel.type) && rel.mode !== 'External',
+    (rel) => CARRIED.test(rel.type) && isInternalTarget(rel.mode),
   );
   const orphans = main.names.filter((name) => CUSTOM_XML.test(name) && !name.includes('/_rels/'));
   if (!related.length && !orphans.length) return;
@@ -170,9 +171,9 @@ async function keepPartRelationships(out: Written, main: Package): Promise<void>
     if (![...used].every((id) => rels.some((rel) => rel.id === id))) continue;
     const lines: string[] = [];
     for (const rel of rels) {
-      if (rel.mode === 'External') {
+      if (!isInternalTarget(rel.mode)) {
         lines.push(
-          `<Relationship Id="${escapeXml(rel.id)}" Type="${escapeXml(rel.type)}" Target="${escapeXml(rel.target)}" TargetMode="External"/>`,
+          `<Relationship Id="${escapeXml(rel.id)}" Type="${escapeXml(rel.type)}" Target="${escapeXml(rel.target)}" TargetMode="${escapeXml(rel.mode ?? 'External')}"/>`,
         );
         continue;
       }
@@ -221,7 +222,7 @@ async function tablesBySheet(
     const sheet = resolveTarget(folderOf(workbook), rel.target);
     const tables = new Map<string, string>();
     for (const tableRel of relsIn(await read(relsPathFor(sheet))))
-      if (tableRel.type.endsWith('/table') && tableRel.mode !== 'External') {
+      if (tableRel.type.endsWith('/table') && isInternalTarget(tableRel.mode)) {
         const part = resolveTarget(folderOf(sheet), tableRel.target);
         const xml = (await read(part)) ?? '';
         const name = attributesOf(/<(?:\w+:)?table\b[^>]*>/.exec(xml)?.[0] ?? '').displayName;

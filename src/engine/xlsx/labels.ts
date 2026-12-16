@@ -11,7 +11,7 @@
  * `orderedLinesOf` (types.ts), the sheet must not change after that, as
  * models read from a file never do.
  */
-import { getCell, type CellModel, type SheetModel } from './types';
+import { getCell, type CellModel, type SheetModel, cellList } from './types';
 
 /** A text constant: what labels, titles and notes are made of. */
 export function isTextCell(cell: CellModel | undefined): boolean {
@@ -49,7 +49,7 @@ function labelIndex(sheet: SheetModel): LabelIndex {
   if (index) return index;
   index = { rowLabels: new Map(), headers: new Map() };
   const headerCells = new Map<number, Array<{ r: number; text: string }>>();
-  for (const cell of Object.values(sheet.cells)) {
+  for (const cell of cellList(sheet)) {
     const label = rowLabelText(cell);
     const first = index.rowLabels.get(cell.r);
     if (label !== undefined && (!first || cell.c < first.c))

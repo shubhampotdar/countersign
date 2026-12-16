@@ -5,6 +5,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { decisionsToken } from '../../src/shared/api/change-requests';
 import { editDocumentDraft } from '../../src/shared/api/drafts';
 import { call } from '../../src/web/api/call';
 import { KnownPeople } from '../../src/web/people';
@@ -83,7 +84,12 @@ describe('acting on the version shown', () => {
 
 /** An editor's save, reduced to what a refused save needs. */
 /** A newer version that changed nothing the edits touch: they go on it at once. */
-const NOTHING_BOTH_CHANGED = { compare: async () => [], takeTheirs: () => undefined };
+/** Putting the edits on a newer version is not what these tests are about: never saved. */
+const NOT_PUT_ON = {
+  editedOn: DRAFT_PAGE.head,
+  edits: () => ({ edits: [], blocks: [] }),
+  save: () => Promise.resolve(false),
+};
 
 function Editing(): React.ReactElement {
   const head = useDraftHead(DRAFT_PAGE, DRAFT_PAGE.head.id);
@@ -110,7 +116,7 @@ function Editing(): React.ReactElement {
         me="priya"
         outcome={{ state: 'none' }}
         onCheckAgain={() => undefined}
-        putOn={NOTHING_BOTH_CHANGED}
+        putOn={NOT_PUT_ON}
       />
     </>
   );
@@ -184,7 +190,7 @@ describe('refused as out of date (409)', () => {
     expect(onDone).toHaveBeenCalled();
   });
 
-  it('an edit refused for a newer version goes on top of it only when the person says so', async () => {
+  it('an edit refused for a newer version goes on top of it only when the person says so, by a merge', async () => {
     const id = DRAFT_PAGE.draft.id;
     const newer = {
       ...DRAFT_PAGE.head,
@@ -194,10 +200,24 @@ describe('refused as out of date (409)', () => {
     let saves = 0;
     const api = fakeApi({
       [`/drafts/${id}`]: { ...DRAFT_PAGE, head: newer },
-      [`/drafts/${id}/doc-edits`]: () =>
-        ++saves === 3
-          ? newer
-          : failing(409, 'The draft moved.', { code: 'conflict', reason: 'head_moved' })(),
+      [`/drafts/${id}/doc-edits`]: () => {
+        saves += 1;
+        return failing(409, 'The draft moved.', { code: 'conflict', reason: 'head_moved' })();
+      },
+      [`/drafts/${id}/rebase-preview`]: {
+        editedOn: DRAFT_PAGE.head.id,
+        onto: newer.id,
+        decisions: decisionsToken({}),
+        clean: true,
+        conflicts: [],
+        conflictsFrom: 0,
+        conflictCount: 0,
+        decided: 0,
+        unresolved: 0,
+        gone: [],
+        goneCount: 0,
+        notices: [],
+      },
     });
     render(
       <ToastProvider>
@@ -219,14 +239,18 @@ describe('refused as out of date (409)', () => {
         name: `Put my edits on version ${newer.number}`,
       }),
     );
-    // compared first: with nothing both changed, the edits go on it and the notice goes
-    await waitFor(() => expect(screen.queryByTestId('draft-moved')).toBeNull());
-    fireEvent.click(screen.getByText('Save'));
-    await waitFor(() => expect(saves).toBe(3));
+    // merged first, by the server, from the version the edits were made on: what clashes is shown
+    await screen.findByTestId('put-on-newer-choice');
+    const asked = api.calls.find((c) => c.path.endsWith('/rebase-preview'))?.body as {
+      editedOn: number;
+      onto: number;
+    };
+    expect([asked.editedOn, asked.onto]).toEqual([DRAFT_PAGE.head.id, newer.id]);
+    // a plain save is still against the version the edits were made on, never quietly moved
     const sentHeads = api.calls
       .filter((c) => c.path.endsWith('/doc-edits'))
       .map((c) => (c.body as { headVersionId: number }).headVersionId);
-    expect(sentHeads).toEqual([DRAFT_PAGE.head.id, DRAFT_PAGE.head.id, newer.id]);
+    expect(sentHeads).toEqual([DRAFT_PAGE.head.id, DRAFT_PAGE.head.id]);
   });
 
   it('an edit to a draft that closed meanwhile shows the server’s reason, not a newer version', async () => {

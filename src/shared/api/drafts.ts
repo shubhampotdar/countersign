@@ -6,7 +6,15 @@ import { z } from 'zod';
 import { Id, IdParam, NextCursor, Ok, PageQuery, UserId } from './common';
 import { endpoint } from './endpoint';
 import { WorkspaceAccess } from './members';
-import { CellAddress, DiffCounts, ParagraphIndex, RowNumber, SheetName } from './engine';
+import {
+  CellAddress,
+  DiffCounts,
+  ParagraphIndex,
+  RowNumber,
+  SheetName,
+  ShownConflict,
+} from './engine';
+import { DECISIONS_MOST, Resolutions } from './change-requests';
 import {
   ChangeRequestRecord,
   DraftRecord,
@@ -147,6 +155,77 @@ export const editDocumentDraft = endpoint({
     message: Message,
     headVersionId: Id,
   }),
+  response: VersionView,
+  idempotent: true,
+});
+
+/**
+ * Edits made on one version of a draft (`editedOn`), put on its newest (`onto`, "version N"):
+ * a three-way merge with `editedOn` as the base, version N on one side (option key `main`,
+ * "Use version N’s") and the edits on the other (`branch`, "Keep yours"), so rows and
+ * paragraphs pair as a change request's merge pairs them. `edits` for a workbook, `blocks` for
+ * a document, as `/edits` and `/doc-edits` take them. `resolutions` decides its conflicts, as a
+ * merge preview's do.
+ */
+const RebaseBody = z.strictObject({
+  editedOn: Id,
+  onto: Id,
+  edits: z.array(CellEdit).max(MAX_EDITS).default([]),
+  blocks: z.array(ParagraphEdit).max(MAX_EDITS).default([]),
+  resolutions: Resolutions.default({}),
+});
+
+export const RebasePreviewBody = RebaseBody.extend({
+  conflictsFrom: z.number().int().min(0).max(1_000_000).default(0),
+});
+
+export const RebasePreview = z.object({
+  editedOn: Id,
+  onto: Id,
+  /** the decisions this was worked out for, as `decisionsToken` names them */
+  decisions: z.string(),
+  /** every conflict decided: the save would go through as things stand (unless its file fails its check) */
+  clean: z.boolean(),
+  /** a page of the conflicts, CONFLICTS_PAGE from `conflictsFrom`, each clipped as a merge preview's */
+  conflicts: z.array(ShownConflict),
+  conflictsFrom: z.number().int().min(0),
+  conflictCount: z.number().int().min(0),
+  decided: z.number().int().min(0),
+  unresolved: z.number().int().min(0),
+  /** ids among `resolutions` that are no conflict here, the first GONE_SHOWN; `goneCount` how many */
+  gone: z.array(z.string()),
+  goneCount: z.number().int().min(0),
+  /** what the merge could not do exactly, clipped */
+  notices: z.array(z.string()),
+});
+export type RebasePreview = z.infer<typeof RebasePreview>;
+
+export const previewRebase = endpoint({
+  method: 'POST',
+  path: '/drafts/:id/rebase-preview',
+  summary:
+    'What putting edits made on one version of a draft on its newest would do, without saving',
+  access: 'user',
+  params: DraftParams,
+  body: RebasePreviewBody,
+  entriesAtMost: { resolutions: DECISIONS_MOST },
+  response: RebasePreview,
+});
+
+/**
+ * The same merge, written, checked as a merge's file is, and saved as the draft's next version.
+ * 409 `head_moved` when `onto` is no longer the newest, `unresolved_conflicts` while a conflict
+ * is undecided, `self_check_failed` when the file it would write fails its check: nothing is
+ * saved. When `editedOn` is `onto`, a plain save of the edits.
+ */
+export const rebaseDraft = endpoint({
+  method: 'POST',
+  path: '/drafts/:id/rebase',
+  summary: 'Put edits made on one version of a draft on its newest, as its next version',
+  access: 'user',
+  params: DraftParams,
+  body: RebaseBody.extend({ message: Message }),
+  entriesAtMost: { resolutions: DECISIONS_MOST },
   response: VersionView,
   idempotent: true,
 });

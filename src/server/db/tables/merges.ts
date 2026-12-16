@@ -114,6 +114,45 @@ export class Merges {
     );
   }
 
+  /**
+   * A page of the decisions the merge that went through kept (each JSON MergeDecision), in the
+   * order it kept them, how many it kept, and when that merge was: read as a page in SQL, never
+   * by parsing the whole list. None when no merge went through.
+   */
+  decisionsPage(
+    crId: number,
+    from: number,
+    count: number,
+  ): { total: number; decisions: string[]; createdAt: string; mergeId: number } {
+    const merge = this.sql.get<{ id: number; total: number; createdAt: string }>(
+      `SELECT id, created_at AS createdAt,
+          CASE WHEN json_valid(decisions) AND json_type(decisions) = 'array'
+            THEN json_array_length(decisions) ELSE 0 END AS total
+         FROM merges WHERE cr_id = ? AND ok = 1 ORDER BY id DESC LIMIT 1`,
+      crId,
+    );
+    if (!merge?.total)
+      return {
+        total: 0,
+        decisions: [],
+        createdAt: merge?.createdAt ?? '',
+        mergeId: merge?.id ?? 0,
+      };
+    const rows = this.sql.all<{ decision: string }>(
+      `SELECT d.value AS decision FROM merges m, json_each(m.decisions) d
+        WHERE m.id = ? ORDER BY d.key LIMIT ? OFFSET ?`,
+      merge.id,
+      count,
+      from,
+    );
+    return {
+      total: merge.total,
+      decisions: rows.map((r) => r.decision),
+      createdAt: merge.createdAt,
+      mergeId: merge.id,
+    };
+  }
+
   /** Attempts the self-check refused, oldest first. */
   refused(crId: number): MergeRow[] {
     return this.rows.all('SELECT * FROM merges WHERE cr_id = ? AND ok = 0 ORDER BY id', crId);

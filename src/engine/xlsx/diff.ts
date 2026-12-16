@@ -51,7 +51,14 @@ import { CHANGE_TYPE_ORDER, classify, snapshot, volatileIn, type CellChange } fr
 import { AxisMap, type SheetTransform } from './formula';
 import { cellLabel, colLabel, rowLabel } from './labels';
 import { groupRuns, type ChangeRun } from './runs';
-import { getCell, lineHolds, type CellModel, type SheetModel, type WorkbookModel } from './types';
+import {
+  getCell,
+  lineHolds,
+  type CellModel,
+  type SheetModel,
+  type WorkbookModel,
+  cellList,
+} from './types';
 import { sameComputed } from './values';
 
 export interface AxisEntry {
@@ -618,12 +625,12 @@ function diffSheet(
     });
   };
   // every paired position holding a cell on either side, each once: the old cells, then new cells where no old one is
-  for (const cell of Object.values(sheetA.cells)) {
+  for (const cell of cellList(sheetA)) {
     const newR = rows.toNew[cell.r] ?? 0;
     const newC = cols.toNew[cell.c] ?? 0;
     if (newR && newC) compare(cell.r, cell.c, newR, newC);
   }
-  for (const cell of Object.values(sheetB.cells)) {
+  for (const cell of cellList(sheetB)) {
     const oldR = rows.toOld[cell.r] ?? 0;
     const oldC = cols.toOld[cell.c] ?? 0;
     if (oldR && oldC && !getCell(sheetA, oldR, oldC)) compare(oldR, oldC, cell.r, cell.c);

@@ -9,6 +9,7 @@
  * opens the file by it.
  */
 import { isRelationshipType } from '../common/namespaces';
+import { isInternalTarget } from '../common/relationships';
 import JSZip from 'jszip';
 import { contentTypeOf } from '../common/content-types';
 import type { Package } from '../common/archive';
@@ -41,7 +42,7 @@ function macrosOf(main: Package): { workbook: string; project: Relationship } | 
   const workbook = workbookOf(main);
   if (!workbook) return undefined;
   const project = parseRelationships(main.text(relsPathFor(workbook)) ?? '').find(
-    (rel) => VBA_PROJECT.test(rel.type) && rel.mode !== 'External',
+    (rel) => VBA_PROJECT.test(rel.type) && isInternalTarget(rel.mode),
   );
   return project ? { workbook, project } : undefined;
 }
@@ -90,7 +91,7 @@ export async function keepMacros(written: Buffer, main: Package): Promise<Buffer
   const projectRels = main.text(relsPathFor(project));
   if (projectRels) {
     for (const rel of parseRelationships(projectRels))
-      if (rel.mode !== 'External') parts.push(resolveTarget(folderOf(project), rel.target));
+      if (isInternalTarget(rel.mode)) parts.push(resolveTarget(folderOf(project), rel.target));
     zip.file(relsPathFor(project), projectRels);
   }
   for (const part of parts) {
