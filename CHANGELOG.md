@@ -160,6 +160,8 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
+- "Put my edits on version N" merges the edits onto the newer version as the merge pairs rows and paragraphs, and asks about anything both people changed.
+- Signing out asks first when anything is unsaved. Unsaved work for a closed draft can be copied, downloaded or discarded.
 - When both sides give the same name to different things, the merge asks which one keeps it.
 - The evidence page reads every list to its end, a page at a time, and checks it against the signed record.
 - Edits and decisions not yet saved come back after the tab is closed, and leaving the page asks first.
@@ -306,6 +308,13 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- A sort or a moved row could bring back a row the other side deleted, and two different sorts could duplicate records.
+- A large sheet with rows dropped at the top and added at the bottom could crash the merge, and scattered row changes took minutes.
+- Two built-in cell styles could block a merge; two bookmarks or two sheets given one name were written without a question.
+- A file with a disguised second copy of its main part, or a relationship marked external in another spelling, was accepted.
+- "Put my edits on version N" could put edits on the wrong row or paragraph when the other person had inserted one above.
+- A malformed request could make the server answer with tens of megabytes; each page of an evidence list re-signed the whole pack.
+- The "draft moved" banner and the formula bar could not be read on a phone.
 - Where a sheet had two blocks of rows that read two ways, the answer to the second was ignored.
 - Files in the Strict form of Excel and Word could lose links to their headers, footers and other parts.
 - "Put my edits on version N" could overwrite a cell someone else had changed. Now it asks.
