@@ -160,6 +160,11 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
+- The merge page shows the merged file as a comparison with Main or the draft before anything is merged, marking what each decision wrote and what is still undecided.
+- Word tables are shown as tables, each change in its own cell, and changed paragraphs keep their bold, italic and underline.
+- Word paragraphs that moved are followed: an edit goes with the paragraph, a deletion on the other side sticks, and two different moves are asked. A paragraph rewritten on one side and edited on the other shows both wordings.
+- After every merge, a second check finds each record by its own key in the merged file and refuses the merge if an edit landed on the wrong record or a record went missing.
+- When both sides add a sheet with the same name, both can be kept.
 - "Put my edits on version N" merges the edits onto the newer version as the merge pairs rows and paragraphs, and asks about anything both people changed.
 - Signing out asks first when anything is unsaved. Unsaved work for a closed draft can be copied, downloaded or discarded.
 - When both sides give the same name to different things, the merge asks which one keeps it.
@@ -308,6 +313,16 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- A total over a block of rows could leave out a row inserted next to its first or last row, or one moved by a sort.
+- Deciding a conflict between two rewrites of one Word paragraph made the merge fail its own check, so it could not be merged.
+- A Word paragraph moved on one side brought back the same paragraph deleted on the other.
+- A formula pointing at a moved record became #REF!, and two sides making the same move were refused.
+- Some formulas (approximate lookups on unsorted data, totals over hidden rows and others) could be written with a value Excel would not give, unmarked. They now keep Excel's value, marked not recalculated.
+- Renaming yourself made earlier evidence packs fail their check.
+- Saves through "Put my edits on version N" were not counted against the save limit, and each preview kept a copy of the file.
+- Text typed while edits were being put on a newer version could land on the wrong row.
+- Signing out could lose a comment typed in another tab.
+- The evidence pack ran off the page when printed on A4.
 - A sort or a moved row could bring back a row the other side deleted, and two different sorts could duplicate records.
 - A large sheet with rows dropped at the top and added at the bottom could crash the merge, and scattered row changes took minutes.
 - Two built-in cell styles could block a merge; two bookmarks or two sheets given one name were written without a question.
