@@ -15,6 +15,8 @@ import type { WorkbookModel } from '../../src/engine/browser';
 import { decisionsToken } from '../../src/shared/api/change-requests';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { App } from '../../src/web/App';
+import { VersionView } from '../../src/shared/api/records';
+import { rebaseSides } from '../../src/web/pages/editor/PutOnNewerChoice';
 import { asRebaseShown, rebaseWords } from '../../src/web/pages/editor/rebase-words';
 import { keepFor, KEPT, readKept } from '../../src/web/kept';
 import { ToastProvider } from '../../src/web/toast';
@@ -238,11 +240,11 @@ describe('putting edits on a newer version: a merge, the server’s', () => {
     const card = within(choice).getByTestId('conflict');
     expect(card.textContent).toContain('A2');
     expect(within(card).getByTestId('choose-base').textContent).toContain(
-      `Version ${OLD.number} (you started from)`,
+      `Draft version ${OLD.number} (you started from)`,
     );
     expect(within(card).getByTestId('choose-base').textContent).toContain('1100');
     expect(within(card).getByTestId('choose-main').textContent).toContain(
-      `Version ${NEWER.number} (now)`,
+      `Draft version ${NEWER.number} (now)`,
     );
     expect(within(card).getByTestId('choose-main').textContent).toContain('2000');
     expect(within(card).getByTestId('choose-branch').textContent).toContain('Your edits');
@@ -292,40 +294,57 @@ describe('putting edits on a newer version: a merge, the server’s', () => {
     expect(sent(calls, '/edits')).toHaveLength(1);
   });
 
-  it('typed more while it saved: the editor opens on the merged version, with what was typed since', async () => {
+  it('while it saves, typing is held: nothing typed then could land on the wrong row', async () => {
     const { held, answer } = heldAnswer();
-    // the merged file: version N's inserted row above, Priya's 4242 on the row it belongs to
-    const mergedBook: WorkbookModel = {
-      sheets: [
-        {
-          name: 'Inputs',
-          rowCount: 11,
-          colCount: 4,
-          cells: {
-            '1:1': { r: 1, c: 1, value: 'Inserted by Elena', text: 'Inserted by Elena' },
-            '2:1': { r: 2, c: 1, value: 4242, text: '4242' },
-          },
-        },
-      ],
-    };
-    const { calls } = openEditor('xlsx', () => held, {
-      [`/versions/${MERGED.id}/view`]: { kind: 'xlsx', version: MERGED, model: mergedBook },
-    });
+    const { calls } = openEditor('xlsx', () => held);
     await editCellsAndSave();
     await askToPutOn();
     fireEvent.click(screen.getByTestId('choose-branch'));
     await until(() => !unavailable(screen.getByTestId('put-on-newer-save')));
     fireEvent.click(screen.getByTestId('put-on-newer-save'));
     await until(() => sent(calls, '/rebase').length === 1);
+    // version N's rows are not the ones on screen: a cell typed now has no address to carry it to
     fireEvent.click(drawnCell(3, 1));
-    fireEvent.change(screen.getByTestId('formula-input'), { target: { value: '7' } });
-    fireEvent.keyDown(screen.getByTestId('formula-input'), { key: 'Enter' });
+    const input = screen.getByTestId('formula-input');
+    expect(input.hasAttribute('readonly')).toBe(true);
+    expect((screen.getByTestId('insert-row') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('typing-held').textContent).toContain(
+      `Typing is paused while your edits are put on draft version ${NEWER.number}`,
+    );
     answer(MERGED);
-    await until(() => screen.queryByTestId('save-done-since') !== null);
-    // the merged version's own values, never the old version's model with the edits laid on it
-    expect(drawnCell(1, 1).textContent).toContain('Inserted by Elena');
-    expect(drawnCell(2, 1).textContent).toContain('4242');
-    expect(screen.getByTestId('save-edits').textContent).toContain('1 change');
+    await until(() => screen.queryByText('Saved as a new draft version') !== null);
+    expect(readKept(KEPT.editor(DRAFT_ID))).toBe('');
+  });
+
+  it('a save put on version N that is refused: typing opens again', async () => {
+    openEditor('xlsx', () =>
+      failing(409, 'A conflict is not decided yet.', {
+        code: 'conflict',
+        reason: 'unresolved_conflicts',
+      })(),
+    );
+    await editCellsAndSave();
+    await askToPutOn();
+    fireEvent.click(screen.getByTestId('choose-branch'));
+    await until(() => !unavailable(screen.getByTestId('put-on-newer-save')));
+    fireEvent.click(screen.getByTestId('put-on-newer-save'));
+    await until(() => screen.queryByTestId('put-on-newer-refused') !== null);
+    expect(screen.queryByTestId('typing-held')).toBeNull();
+    fireEvent.click(drawnCell(3, 1));
+    expect(screen.getByTestId('formula-input').hasAttribute('readonly')).toBe(false);
+  });
+
+  it('in a document, the paragraph being edited is held the same way while it saves', async () => {
+    const { held } = heldAnswer();
+    const { calls } = openEditor('docx', () => held);
+    await editParagraphAndSave();
+    await askToPutOn();
+    fireEvent.click(screen.getByTestId('choose-branch'));
+    await until(() => !unavailable(screen.getByTestId('put-on-newer-save')));
+    fireEvent.click(screen.getByTestId('put-on-newer-save'));
+    await until(() => sent(calls, '/rebase').length === 1);
+    expect(screen.getByTestId('para-editor').hasAttribute('readonly')).toBe(true);
+    expect(screen.getByTestId('typing-held')).toBeTruthy();
   });
 
   it('refused as not every clash decided: the server’s words, and its clashes asked again', async () => {
@@ -367,15 +386,93 @@ describe('putting edits on a newer version: a merge, the server’s', () => {
   });
 });
 
+/** what the whole clashes were asked for with */
+const wholeAsks = (calls: FakeCall[]): { conflictId: string; editedOn: number; onto: number }[] =>
+  calls
+    .filter((c) => c.path.endsWith('/rebase-conflict'))
+    .map((c) => c.body as { conflictId: string; editedOn: number; onto: number });
+
+describe('a clash cut short in the preview', () => {
+  const LONG = `${'4242 '.repeat(4000)}end`;
+  const CLIPPED = {
+    ...CELL_CLASH,
+    branch: { exists: true, text: '4242 4242 …' },
+    clipped: true as const,
+  };
+  const clippedPreview = (call: FakeCall): object => ({
+    ...previewFor(CELL_CLASH, call.body as Body),
+    conflicts: [CLIPPED],
+  });
+  it('cannot be decided as shown; fetched whole by the same rebase, then decided and saved', async () => {
+    const { calls } = openEditor('xlsx', () => MERGED, {
+      [`/drafts/${DRAFT_ID}/rebase-preview`]: clippedPreview,
+      [`/drafts/${DRAFT_ID}/rebase-conflict`]: () => ({
+        editedOn: OLD.id,
+        onto: NEWER.id,
+        conflict: {
+          ...CELL_CLASH,
+          branch: { exists: true, text: LONG },
+          description: 'Main and the draft both changed this cell.',
+        },
+      }),
+    });
+    await editCellsAndSave();
+    await askToPutOn();
+    expect(screen.getByTestId('conflict-cut-short')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('choose-branch'));
+    expect(sent(calls, '/rebase-preview').at(-1)?.resolutions).toEqual({});
+    fireEvent.click(screen.getByTestId('show-whole'));
+    await until(() => screen.queryByTestId('conflict-cut-short') === null);
+    expect(wholeAsks(calls)).toEqual([
+      expect.objectContaining({ conflictId: CELL_CLASH.id, editedOn: OLD.id, onto: NEWER.id }),
+    ]);
+    const card = screen.getByTestId('conflict');
+    expect(card.textContent).toContain('end');
+    // the engine's words said for a rebase, as in the preview
+    expect(card.textContent).toContain(`Draft version ${NEWER.number} and your edits both changed`);
+    fireEvent.click(screen.getByTestId('choose-branch'));
+    await until(() => !unavailable(screen.getByTestId('put-on-newer-save')));
+    fireEvent.click(screen.getByTestId('put-on-newer-save'));
+    await until(() => sent(calls, '/rebase').length === 1);
+    expect(sent(calls, '/rebase')[0].resolutions).toEqual({ [CELL_CLASH.id]: 'branch' });
+  });
+
+  it('a clash the server no longer has: said, and the clashes compared again', async () => {
+    const { calls } = openEditor('xlsx', () => MERGED, {
+      [`/drafts/${DRAFT_ID}/rebase-preview`]: clippedPreview,
+      [`/drafts/${DRAFT_ID}/rebase-conflict`]: failing(404, 'Not found.', { code: 'not_found' }),
+    });
+    await editCellsAndSave();
+    await askToPutOn();
+    const asks = sent(calls, '/rebase-preview').length;
+    fireEvent.click(screen.getByTestId('show-whole'));
+    await until(() => sent(calls, '/rebase-preview').length > asks);
+    await until(() => screen.queryByText(/This clash changed since it was shown/) !== null);
+    expect(screen.getByTestId('conflict-cut-short')).toBeTruthy();
+  });
+});
+
+describe('the versions on the card say whose they are', () => {
+  it('edits made on Main’s version the draft started from, put on the draft’s first version', () => {
+    // a draft's versions are numbered apart from Main's: "Version 4" beside "Version 1" misled
+    const started = VersionView.parse({ ...OLD, draftId: null, number: 4 });
+    const draftFirst = VersionView.parse({ ...NEWER, draftId: DRAFT_ID, number: 1 });
+    expect(rebaseSides(started, draftFirst)).toMatchObject({
+      base: 'Main version 4 (you started from)',
+      main: 'Draft version 1 (now)',
+    });
+  });
+});
+
 describe('the engine’s words, said for a rebase', () => {
-  it('"Main" is version N and "the draft" is your edits, in descriptions and the other options', () => {
-    expect(rebaseWords('Main deleted row 2; this draft edited it.', 7)).toBe(
-      'Version 7 deleted row 2; your edits edited it.',
+  it('"Main" is the version they go on, named whose it is, and "the draft" is your edits, in descriptions and the other options', () => {
+    expect(rebaseWords('Main deleted row 2; this draft edited it.', 'draft version 7')).toBe(
+      'Draft version 7 deleted row 2; your edits edited it.',
     );
-    expect(rebaseWords('Keep both rows: Main’s, then the draft’s', 7)).toBe(
-      'Keep both rows: version 7’s, then yours',
+    expect(rebaseWords('Keep both rows: Main’s, then the draft’s', 'draft version 7')).toBe(
+      'Keep both rows: draft version 7’s, then yours',
     );
-    expect(rebaseWords('Use the draft’s row', 7)).toBe('Use your row');
+    expect(rebaseWords('Use the draft’s row', 'draft version 7')).toBe('Use your row');
   });
 
   it('a conflict shown: its description and its other options reworded; the server’s two labels kept', () => {
@@ -384,16 +481,16 @@ describe('the engine’s words, said for a rebase', () => {
         ...CELL_CLASH,
         description: 'Main and the draft both changed this cell.',
         options: [
-          { key: 'main', label: 'Use version 7’s' },
+          { key: 'main', label: 'Use draft version 7’s' },
           { key: 'both', label: 'Keep both: Main’s row, then the draft’s' },
         ],
       },
-      7,
+      'draft version 7',
     );
-    expect(shown.description).toBe('Version 7 and your edits both changed this cell.');
+    expect(shown.description).toBe('Draft version 7 and your edits both changed this cell.');
     expect(shown.options.map((o) => o.label)).toEqual([
-      'Use version 7’s',
-      'Keep both: version 7’s row, then yours',
+      'Use draft version 7’s',
+      'Keep both: draft version 7’s row, then yours',
     ]);
   });
 });

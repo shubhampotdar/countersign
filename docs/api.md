@@ -62,7 +62,7 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   its line, and all the lines against the digest (`checkEvidenceList` in
   `src/shared/api/evidence-digest.ts`). The whole text of a clipped entry is not in the page; its
   hash is.
-- A merge, a merge preview and a rebase take at most 100,000 decisions in `resolutions`: past
+- A merge, a merge preview, a merged-file diff and a rebase take at most 100,000 decisions in `resolutions`: past
   that, one problem says how many were sent, before any is read.
 - A merge preview may be sent `held`, up to 100,000 ids of decisions a page holds but does not
   send. It answers `gone`: the ids among those and the decisions sent that are no conflict of this
@@ -259,13 +259,18 @@ Without the header, a request behaves as it always did.
 
 ### Limits
 
-The limits are per person or per address, so one script cannot slow everyone else down.
+The limits are per person or per address, so one script cannot slow everyone else down. In the
+demo, whose visitors share its sample people, each is kept for the visitor's address.
 
 - Uploads: 120 in 15 minutes.
 - Comparing two files without storing them: 60 in 15 minutes.
+- Versions saved (workbook or document edits, uploads to a draft, rebases): 30 a minute.
+- Rebase previews and rebase conflicts read whole (`POST /api/drafts/{id}/rebase-preview`,
+  `/rebase-conflict`): 120 a minute.
 - Comments, replies included: 60 in 10 minutes.
 - Single conflicts (`GET /api/change-requests/{id}/conflicts/{conflictId}`): 120 a minute.
 - Evidence packs (`GET /api/change-requests/{id}/evidence`): 60 a minute.
+- Merged-file diffs (`POST /api/change-requests/{id}/merged-diff`): 60 a minute.
 - Pages of an evidence pack's lists (`GET /api/change-requests/{id}/evidence/list`): 300 a minute.
 - Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON`.
 
@@ -399,14 +404,25 @@ other.
 Edits made on a version that is no longer the newest can be put on the newest, as a three-way
 merge: `POST /api/drafts/1/rebase-preview` with `editedOn` (the version they were made on),
 `onto` (the newest), the `edits` (or `blocks` for a document) and any `resolutions`. The
-version they were made on is the base, the newest is one side (option key `main`, "Use version
-N’s") and the edits the other (`branch`, "Keep yours"), so rows and paragraphs pair as a merge
+version they were made on is the base, the newest is one side (option key `main`, "Use draft
+version N’s") and the edits the other (`branch`, "Keep yours"), so rows and paragraphs pair as a merge
 pairs them, never by address. It saves nothing, and answers as a merge preview does: a page of
 conflicts from `conflictsFrom`, `conflictCount`, `decided`, `unresolved`, `clean`, and `gone`.
 `POST /api/drafts/1/rebase` with the same body (and a `message`) writes the merged file, checks it
 as a merge's file is checked, and saves it as the draft's next version. It is refused with 409
 `head_moved` when `onto` is no longer the newest, `unresolved_conflicts` while a conflict is
-undecided, and `self_check_failed` when the file fails its check; nothing is saved.
+undecided, and `self_check_failed` when the file fails its check; nothing is saved. A preview
+stores nothing. A conflict the preview shows clipped is read whole with `POST
+/api/drafts/1/rebase-conflict`: the same body as the preview, and its `conflictId` (404 when the
+rebase has no such conflict).
+
+Before a merge, the merged file can be seen as a diff: `POST /api/change-requests/1/merged-diff`
+with the `resolutions` (undecided conflicts are Main's for now, and `unresolved` counts them),
+`against` (`main`, the default: what the merge would change on Main; or `draft`: what Main
+brings to the draft) and, for a workbook, `sheet`. It needs the right to merge and saves nothing.
+A workbook comes one sheet at a time (the first with changes unless `sheet` names another;
+`sheets` lists them all, and a name not among them is 404), in the shape of the Changes view
+holding that one sheet; a document comes whole. `decided` says where each decision wrote in the merged file, and `undecided` where each conflict not decided yet is (showing Main's for now): cells on the sheet shown, or a paragraph's index. A single cell's conflict is placed by its address, so a decision that keeps Main's is listed too. Any other is placed by one more merge, for at most 20 conflicts: a decision where it changes Main's for now, an undecided conflict where a decision other than Main's would write. Every conflict of the view in neither list, past the 20, a decision keeping Main's, or found nowhere, is named in `unplaced` (the first 1,000; `unplacedCount` gives how many), so a page can say how many it does not mark. `decisions` names the decisions the answer was worked out with, as the preview's does.
 
 Open a change request, then read what it changes and what its checks found:
 

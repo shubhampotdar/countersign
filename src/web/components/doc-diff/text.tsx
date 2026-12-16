@@ -1,11 +1,16 @@
 /**
  * How a paragraph is drawn: its heading or paragraph element, its formatted
- * runs, its word changes in place, and the clickable wrapper the diff and the
- * read-only view put around it.
+ * runs, its word changes in place (formatted as their words are), a table as
+ * rows and cells, and the clickable wrapper the diff and the read-only view put
+ * around it.
  */
 import { type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import type { DocBlock, Segment } from '../../../engine/browser';
 import { heldModifier } from '../../keyboard';
+import { piecesOf, withRuns, type Side } from './pieces';
+import { ChangedTable, PieceText, rowsOf, WholeTable } from './table';
+
+export type { Side } from './pieces';
 
 export function BlockShell({
   block,
@@ -18,37 +23,56 @@ export function BlockShell({
   if (block.level === 0) return <h1 className="doc-title">{children}</h1>;
   if (block.level !== undefined) return <h2 className="doc-h">{children}</h2>;
   if (block.align === 'center') return <p className="centered">{children}</p>;
+  // a table is drawn as one (table.tsx), which a <p> may not hold; one the reader gave no rows for is its text
   if (block.kind === 'table') {
-    return (
+    return rowsOf(block) ? (
+      <div className="doc-table-wrap">{children}</div>
+    ) : (
       <p style={{ whiteSpace: 'pre-wrap', fontFamily: 'var(--mono)', fontSize: 12 }}>{children}</p>
     );
   }
   return <p>{children}</p>;
 }
 
-export type Side = 'both' | 'before' | 'after';
-
-function SegmentText({ segment, show }: { segment: Segment; show: Side }): ReactElement | null {
-  if (segment.op === 'eq') return <>{segment.text}</>;
-  if (segment.op === 'ins')
-    return show === 'before' ? null : <ins className="w">{segment.text}</ins>;
-  return show === 'after' ? null : <del className="w">{segment.text}</del>;
-}
-
-/** Word changes in place: inserted words underlined, deleted ones struck through (or one side only). */
-export function Segs({ segs, show = 'both' }: { segs: Segment[]; show?: Side }): ReactElement {
+/**
+ * Word changes in place: inserted words underlined, deleted ones struck through (or one side
+ * only). Given the paragraph before and after, each word keeps its bold, italic and underline, and
+ * a table is drawn as rows and cells with each change in its cell.
+ */
+export function Segs({
+  segs,
+  show = 'both',
+  before,
+  after,
+}: {
+  segs: Segment[];
+  show?: Side;
+  before?: DocBlock;
+  after?: DocBlock;
+}): ReactElement {
+  const rowsBefore = rowsOf(before);
+  const rowsAfter = rowsOf(after);
+  if (rowsBefore && rowsAfter)
+    return <ChangedTable segments={segs} before={rowsBefore} after={rowsAfter} side={show} />;
+  const pieces = withRuns(piecesOf(segs), before?.runs, after?.runs, show).filter(
+    (piece) =>
+      !(show === 'before' && piece.op === 'ins') && !(show === 'after' && piece.op === 'del'),
+  );
   return (
     <>
-      {segs.map((segment, position) => (
-        // oxlint-disable-next-line react/no-array-index-key -- word segments have no identity and never reorder
-        <SegmentText key={position} segment={segment} show={show} />
+      {pieces.map((piece, position) => (
+        // oxlint-disable-next-line react/no-array-index-key -- word pieces have no identity and never reorder
+        <PieceText key={position} piece={piece} />
       ))}
     </>
   );
 }
 
-/** A paragraph's text with its bold, italic and underlined runs. */
-export function RunsText({ block }: { block: DocBlock }): ReactElement {
+/** A paragraph's text with its bold, italic and underlined runs; a table as rows and cells. */
+export function RunsText({ block, as }: { block: DocBlock; as?: 'ins' }): ReactElement {
+  const rows = rowsOf(block);
+  if (rows) return <WholeTable rows={rows} as={as} />;
+  if (as === 'ins') return <ins className="w">{block.text}</ins>;
   if (!block.runs?.length) return <>{block.text}</>;
   return (
     <>

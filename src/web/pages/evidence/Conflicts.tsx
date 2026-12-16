@@ -2,7 +2,7 @@
  * Each conflict the merge decided, with its decision. A conflict whose values were cut short says
  * so, and is fetched whole on asking (`GET /change-requests/:id/conflicts/:conflictId`).
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { getConflict } from '../../../shared/api/change-requests';
 import type { EvidenceConflict, EvidencePack } from '../../../shared/api/evidence';
 import { call } from '../../api/call';
@@ -41,9 +41,11 @@ function ConflictRow({
   const [failed, setFailed] = useState<string | null>(null);
   const conflict = whole ?? shown;
   const { id } = shown;
-  // shown whole: the button pressed is gone, so the focus goes to the place shown whole
+  // shown whole: the button pressed is gone, so the focus goes to the place shown whole. In the
+  // same commit that removes the button (a layout effect, not a passive one run after paint), so
+  // the focus never falls to the page in between
   const place = useRef<HTMLTableCellElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (whole) place.current?.focus();
   }, [whole]);
   const showWhole = (conflictId: string): void => {
@@ -59,7 +61,8 @@ function ConflictRow({
   };
   return (
     <tr>
-      <td ref={place} tabIndex={whole ? -1 : undefined}>
+      {/* data-label: on paper a row prints as a block of two lines, each value under its name */}
+      <td ref={place} tabIndex={whole ? -1 : undefined} data-label="Where">
         {/* an item's location is its key, which is for the engine; its label names it */}
         {conflict.kind === 'item' ? (conflict.label ?? '') : conflict.location}
         {conflict.label && conflict.kind !== 'item' ? (
@@ -84,20 +87,20 @@ function ConflictRow({
           </div>
         ) : null}
       </td>
-      <td>
+      <td data-label="Problem">
         <b>{evidenceConflictTitle(conflict)}</b>
         <div>{conflict.problem}</div>
       </td>
-      <td>
+      <td data-label="Starting point">
         <Side value={conflict.startingPoint} conflict={conflict} />
       </td>
-      <td>
+      <td data-label="Main">
         <Side value={conflict.main} conflict={conflict} />
       </td>
-      <td>
+      <td data-label="Draft">
         <Side value={conflict.draft} conflict={conflict} />
       </td>
-      <td>
+      <td data-label="Decision">
         <b>{resolutionText(conflict.decision)}</b>
         <div className="tiny muted">by {conflict.decidedBy?.name}</div>
       </td>
@@ -126,7 +129,7 @@ export function Conflicts({
   return (
     <>
       <TableScroll label="Conflicts decided">
-        <table className="ev-table" data-testid="evidence-conflicts">
+        <table className="ev-table ev-conflicts" data-testid="evidence-conflicts">
           <thead>
             <tr>
               <th>Where</th>

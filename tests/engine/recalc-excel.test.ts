@@ -26,28 +26,28 @@ const FILES = readdirSync(DIR).filter((name) => isKind(name, 'xlsx'));
 
 /**
  * Inputs on which the engine still computes otherwise than Excel, and does
- * not know it: all in POI's formula test workbook, which collects such edge
- * cases on purpose. Written in docs/limitations.md.
+ * not know it. None is left: the ones POI's formula test workbook collects on
+ * purpose (AND and OR of no logical value, PRODUCT of no number, REPLACE and
+ * SUBSTITUTE given fractions or an empty text, SUMPRODUCT of text, an error
+ * as COUNTIF's criterion, an approximate HLOOKUP over a row not in order, and
+ * DAY, MONTH and YEAR of day 0) are marked now (unsure-inputs.ts), and are
+ * held there by name below.
  */
-const EDGE_INPUTS: Record<string, string> = {
-  // AND and OR given no logical value at all: Excel #VALUE!, the engine FALSE
+const EDGE_INPUTS: Record<string, string> = {};
+
+/** The cells of those inputs, each now marked not recalculated: never Excel's value missed unmarked. */
+const MARKED_EDGES: Record<string, string> = {
   'FormulaEvalTestData_Copy.xlsx EverythingTests!F136': 'AND of empty text',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!P136': 'AND of a range of text',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!I1020': 'OR of a range of text',
-  // PRODUCT of no number: Excel 0, the engine 1
   'FormulaEvalTestData_Copy.xlsx EverythingTests!K1084': 'PRODUCT of text',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!L1084': 'PRODUCT of empty cells',
-  // a position given as a fraction: Excel cuts it to a whole number
   'FormulaEvalTestData_Copy.xlsx EverythingTests!D1136': 'REPLACE at 2.3 for 3.9',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!F1312': 'SUBSTITUTE instance 1.9',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!P1312': 'SUBSTITUTE of empty text',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!J1328': 'SUMPRODUCT of text',
-  // an error as COUNTIF's criterion: Excel counts the cells holding it, the engine gives the error
   'FormulaEvalTestData_Copy.xlsx EverythingTests!E296': 'COUNTIF(range, 1/0)',
-  // an approximate HLOOKUP over a row not in order: Excel's binary search and the engine's stop
-  // at different cells (it was #NAME? before TRUE was read as the logical value)
   'FormulaEvalTestData_Copy.xlsx EverythingTests!G716': 'HLOOKUP(…, TRUE) over unsorted data',
-  // day 0 of the 1900 system, which Excel shows as 0 January 1900
   'FormulaEvalTestData_Copy.xlsx EverythingTests!F340': 'DAY(0)',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!F940': 'MONTH(0)',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!F1496': 'YEAR(0)',
@@ -74,6 +74,7 @@ function lastDigit(a: CellValue, b: CellValue): boolean {
 
 describe('the calculator against the values Excel stored', () => {
   const found = new Set<string>();
+  const marked = new Set<string>();
 
   it.each(FILES)('%s: every formula is Excel’s value, marked, or a named class', async (name) => {
     const model = await parseXlsx(readFileSync(join(DIR, name)));
@@ -82,7 +83,11 @@ describe('the calculator against the values Excel stored', () => {
     const wrong: string[] = [];
     for (const [i, sheet] of result.model.sheets.entries())
       for (const [key, cell] of Object.entries(sheet.cells)) {
-        if (!cell.formula || cell.stale) continue;
+        if (!cell.formula) continue;
+        if (cell.stale) {
+          marked.add(`${name} ${sheet.name}!${column(cell.c)}${cell.r}`);
+          continue;
+        }
         const stored = model.sheets[i].cells[key].value;
         if (same(cell.value, stored) || lastDigit(cell.value, stored)) continue;
         const at = `${name} ${sheet.name}!${column(cell.c)}${cell.r}`;
@@ -97,5 +102,9 @@ describe('the calculator against the values Excel stored', () => {
 
   it('meets every listed edge input, so the list holds no fixed one', () => {
     expect([...found].toSorted()).toEqual(Object.keys(EDGE_INPUTS).toSorted());
+  });
+
+  it('marks each edge input once listed as unseen (diff plan E4)', () => {
+    expect(Object.keys(MARKED_EDGES).filter((at) => !marked.has(at))).toEqual([]);
   });
 });

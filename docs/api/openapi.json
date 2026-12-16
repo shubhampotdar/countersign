@@ -585,6 +585,26 @@
         ],
         "additionalProperties": false
       },
+      "Shape5ff4885609": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "status": {
+              "type": "string",
+              "enum": ["added", "removed", "renamed", "modified", "unchanged"]
+            },
+            "changes": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": ["name", "status", "changes"],
+          "additionalProperties": false
+        }
+      },
       "Shape6195c9203f": {
         "anyOf": [
           {
@@ -680,6 +700,24 @@
         },
         "required": ["status", "at"],
         "additionalProperties": false
+      },
+      "Shape6f855b8a28": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "conflictId": { "type": "string" },
+            "sheet": { "type": "string" },
+            "cells": { "type": "array", "items": { "type": "string" } },
+            "block": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": ["conflictId"],
+          "additionalProperties": false
+        }
       },
       "Shape70d282c32a": {
         "type": "object",
@@ -4670,6 +4708,247 @@
         }
       }
     },
+    "/change-requests/{id}/merged-diff": {
+      "post": {
+        "operationId": "getMergedDiff",
+        "summary": "The merged file, with these conflict decisions, as a diff from Main or the draft",
+        "security": [{ "session": [] }, { "token": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          { "$ref": "#/components/parameters/Countersign-Acting-As" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "resolutions": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": { "type": "string", "maxLength": 200 },
+                    "additionalProperties": { "type": "string", "maxLength": 32767 }
+                  },
+                  "against": { "default": "main", "type": "string", "enum": ["main", "draft"] },
+                  "sheet": { "type": "string", "maxLength": 200 }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "type": "string", "const": "xlsx" },
+                        "diff": { "$ref": "#/components/schemas/Shape7330d9c320" },
+                        "before": {},
+                        "after": {},
+                        "mainVersionId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 999999999999999
+                        },
+                        "draftVersionId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 999999999999999
+                        },
+                        "against": { "type": "string", "enum": ["main", "draft"] },
+                        "decisions": { "type": "string" },
+                        "unresolved": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "sheets": { "$ref": "#/components/schemas/Shape5ff4885609" },
+                        "sheet": { "type": ["string", "null"] },
+                        "decided": { "$ref": "#/components/schemas/Shape6f855b8a28" },
+                        "undecided": { "$ref": "#/components/schemas/Shape6f855b8a28" },
+                        "unplaced": { "type": "array", "items": { "type": "string" } },
+                        "unplacedCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "outputs": { "$ref": "#/components/schemas/Shapefd065133ec" },
+                        "notRecalculated": { "type": "array", "items": { "type": "string" } }
+                      },
+                      "required": [
+                        "kind",
+                        "diff",
+                        "before",
+                        "after",
+                        "mainVersionId",
+                        "draftVersionId",
+                        "against",
+                        "decisions",
+                        "unresolved",
+                        "sheets",
+                        "sheet",
+                        "decided",
+                        "undecided",
+                        "unplaced",
+                        "unplacedCount",
+                        "outputs",
+                        "notRecalculated"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "type": "string", "const": "docx" },
+                        "diff": { "$ref": "#/components/schemas/Shapef77bd02d83" },
+                        "before": {},
+                        "after": {},
+                        "mainVersionId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 999999999999999
+                        },
+                        "draftVersionId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 999999999999999
+                        },
+                        "against": { "type": "string", "enum": ["main", "draft"] },
+                        "decisions": { "type": "string" },
+                        "unresolved": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "sheets": { "$ref": "#/components/schemas/Shape5ff4885609" },
+                        "sheet": { "type": ["string", "null"] },
+                        "decided": { "$ref": "#/components/schemas/Shape6f855b8a28" },
+                        "undecided": { "$ref": "#/components/schemas/Shape6f855b8a28" },
+                        "unplaced": { "type": "array", "items": { "type": "string" } },
+                        "unplacedCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "outputs": { "$ref": "#/components/schemas/Shapefd065133ec" },
+                        "notRecalculated": { "type": "array", "items": { "type": "string" } }
+                      },
+                      "required": [
+                        "kind",
+                        "diff",
+                        "before",
+                        "after",
+                        "mainVersionId",
+                        "draftVersionId",
+                        "against",
+                        "decisions",
+                        "unresolved",
+                        "sheets",
+                        "sheet",
+                        "decided",
+                        "undecided",
+                        "unplaced",
+                        "unplacedCount",
+                        "outputs",
+                        "notRecalculated"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "type": "string", "const": "refused" },
+                        "fileKind": { "type": "string", "enum": ["xlsx", "docx"] },
+                        "refusal": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["too_large", "timed_out", "unreadable", "not_checked"]
+                            },
+                            "message": { "type": "string" }
+                          },
+                          "required": ["kind", "message"],
+                          "additionalProperties": false
+                        },
+                        "mainVersionId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 999999999999999
+                        },
+                        "draftVersionId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 999999999999999
+                        },
+                        "against": { "type": "string", "enum": ["main", "draft"] },
+                        "decisions": { "type": "string" },
+                        "unresolved": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "sheets": { "$ref": "#/components/schemas/Shape5ff4885609" },
+                        "sheet": { "type": ["string", "null"] },
+                        "decided": { "$ref": "#/components/schemas/Shape6f855b8a28" },
+                        "undecided": { "$ref": "#/components/schemas/Shape6f855b8a28" },
+                        "unplaced": { "type": "array", "items": { "type": "string" } },
+                        "unplacedCount": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "outputs": { "$ref": "#/components/schemas/Shapefd065133ec" },
+                        "notRecalculated": { "type": "array", "items": { "type": "string" } }
+                      },
+                      "required": [
+                        "kind",
+                        "fileKind",
+                        "refusal",
+                        "mainVersionId",
+                        "draftVersionId",
+                        "against",
+                        "decisions",
+                        "unresolved",
+                        "sheets",
+                        "sheet",
+                        "decided",
+                        "undecided",
+                        "unplaced",
+                        "unplacedCount",
+                        "outputs",
+                        "notRecalculated"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused, with the reason in plain words and a code",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            }
+          }
+        }
+      }
+    },
     "/change-requests/{id}/redline": {
       "get": {
         "operationId": "downloadRedline",
@@ -5691,6 +5970,86 @@
             "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/Shape279620dad0" } }
+            }
+          },
+          "default": {
+            "description": "Refused, with the reason in plain words and a code",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            }
+          }
+        }
+      }
+    },
+    "/drafts/{id}/rebase-conflict": {
+      "post": {
+        "operationId": "getRebaseConflict",
+        "summary": "One conflict of putting edits on the newest version of a draft, whole",
+        "security": [{ "session": [] }, { "token": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          { "$ref": "#/components/parameters/Countersign-Acting-As" }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "editedOn": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 999999999999999
+                  },
+                  "onto": { "type": "integer", "exclusiveMinimum": 0, "maximum": 999999999999999 },
+                  "edits": { "$ref": "#/components/schemas/Shapef3eb8e89ce" },
+                  "blocks": { "$ref": "#/components/schemas/Shapea79470a553" },
+                  "resolutions": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": { "type": "string", "maxLength": 200 },
+                    "additionalProperties": { "type": "string", "maxLength": 32767 }
+                  },
+                  "conflictId": { "type": "string", "maxLength": 200 }
+                },
+                "required": ["editedOn", "onto", "conflictId"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "editedOn": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 999999999999999
+                    },
+                    "onto": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 999999999999999
+                    },
+                    "conflict": {}
+                  },
+                  "required": ["editedOn", "onto", "conflict"],
+                  "additionalProperties": false
+                }
+              }
             }
           },
           "default": {

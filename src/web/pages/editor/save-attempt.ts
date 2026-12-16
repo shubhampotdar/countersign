@@ -32,6 +32,8 @@ export interface SaveAttempt {
    * edits, which Discard cannot take back meanwhile
    */
   sending: unknown;
+  /** the version the pending save was made on (null when none is pending) */
+  pendingOn: number | null;
   /**
    * the key for a save made on `savingOn` sending `sent`: the pending one's (and what it first
    * sent), or a new one, kept at once with what it sends
@@ -60,6 +62,7 @@ export function useSaveAttempt(
   return {
     outcome: attempt.outcome,
     sending: attempt.pending?.sent ?? null,
+    pendingOn: attempt.pending?.savingOn ?? null,
     begin: (savingOn, sent) =>
       attempt.begin({ savingOn, sent }, (pending) => pending.savingOn === savingOn),
     end: attempt.end,

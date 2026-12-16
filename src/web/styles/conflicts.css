@@ -155,3 +155,24 @@
 .merge-held-why:empty {
   padding: 0;
 }
+
+/* a paragraph deleted on one side and put back in new words: what replaced it (ReplacedParagraph) */
+.cf-opt .t ins.block {
+  display: block;
+  margin-top: var(--space-1);
+  padding: 2px var(--space-2);
+  background: var(--ins);
+  color: var(--ins-text);
+  text-decoration: none;
+  border-left: 2px solid var(--ins-line);
+}
+.option-lines {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.option-lines dd {
+  margin: 2px 0 0 var(--space-3);
+  font-family: var(--font-doc);
+  overflow-wrap: anywhere;
+}

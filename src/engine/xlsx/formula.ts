@@ -272,7 +272,7 @@ function cellText(r: number, c: number, absR: boolean, absC: boolean): string {
   return `${absC ? '$' : ''}${colToLetters(c)}${absR ? '$' : ''}${r}`;
 }
 
-function refText(ref: Omit<RefToken, 'start' | 'end'>, sheetName?: string): string {
+export function refText(ref: Omit<RefToken, 'start' | 'end'>, sheetName?: string): string {
   const prefix = sheetName !== undefined ? `${quoteSheetName(sheetName)}!` : '';
   switch (ref.kind) {
     case 'cell':
@@ -335,9 +335,11 @@ export interface AppendedRun {
 export const runReads: {
   carried: number;
   before: number;
+  /** references to one cell of a record moved elsewhere, now pointing where the record went */
+  followed: number;
   /** the merged cell of the formula being moved: its own line is no record it ends before */
   own?: { r: number; c: number };
-} = { carried: 0, before: 0 };
+} = { carried: 0, before: 0, followed: 0 };
 
 /**
  * Maps positions along one axis (rows or columns) from an old layout to a new one.
@@ -349,7 +351,29 @@ export class AxisMap {
     private readonly map: number[],
     private readonly tailShift: number,
     private readonly run?: AppendedRun,
+    /**
+     * Deleted positions that are a record moved elsewhere, to where the record is: a reference
+     * to one cell of the record follows it there (must 1, should 2); a range's ends do not
+     */
+    private readonly records?: ReadonlyMap<number, number>,
   ) {}
+
+  /** The map with `records` added: each deleted position given, where its record went. */
+  withRecords(records: ReadonlyMap<number, number>): AxisMap {
+    const kept = new Map(this.records);
+    for (const [from, to] of records) if (this.get(from) === null) kept.set(from, to);
+    return kept.size ? new AxisMap(this.map, this.tailShift, this.run, kept) : this;
+  }
+
+  /** Where one cell's position goes: as `get`, or, deleted, where its record was moved. */
+  record(old: number): number | null {
+    return this.get(old) ?? this.records?.get(old) ?? null;
+  }
+
+  /** Past this position every position shifts by the same amount (range-records.ts). */
+  get extent(): number {
+    return this.map.length;
+  }
 
   static identity(): AxisMap {
     return new AxisMap([], 0);
@@ -428,18 +452,20 @@ export interface SheetTransform {
   cols: AxisMap;
 }
 
-type TransformLookup = (sheetName: string) => SheetTransform | undefined;
+export type TransformLookup = (sheetName: string) => SheetTransform | undefined;
 
-function lookupAnyCase(lookup: TransformLookup, name: string): SheetTransform | undefined {
+export function lookupAnyCase(lookup: TransformLookup, name: string): SheetTransform | undefined {
   return lookup(name) ?? lookup(name.toLowerCase()) ?? lookup(name.toUpperCase());
 }
 
 /** A reference moved by a transform; null when what it pointed at was deleted. */
-function transformRef(ref: RefToken, transform: SheetTransform): RefToken | null {
+export function transformRef(ref: RefToken, transform: SheetTransform): RefToken | null {
   if (ref.kind === 'cell') {
-    const r = transform.rows.get(ref.r1);
-    const c = transform.cols.get(ref.c1);
+    const r = transform.rows.record(ref.r1);
+    const c = transform.cols.record(ref.c1);
     if (r === null || c === null) return null;
+    if (transform.rows.get(ref.r1) === null || transform.cols.get(ref.c1) === null)
+      runReads.followed++;
     return { ...ref, r1: r, r2: r, c1: c, c2: c };
   }
   const moved = { ...ref };

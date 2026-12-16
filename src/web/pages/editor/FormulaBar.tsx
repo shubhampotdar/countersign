@@ -15,6 +15,7 @@ export function FormulaBar({
   onShiftRows,
   onPasteBlock,
   describedBy,
+  held = false,
 }: {
   selected: Selection | null;
   /** the cell being typed into: a new one takes the focus to the input */
@@ -32,6 +33,8 @@ export function FormulaBar({
   onPasteBlock: (block: string[][]) => void;
   /** the id of what the server said about this cell's input, when it refused it */
   describedBy?: string;
+  /** typing waits (TypingHeld): the cell can be selected and read, not changed */
+  held?: boolean;
 }): ReactElement {
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -46,6 +49,7 @@ export function FormulaBar({
         ref={inputRef}
         className="input"
         disabled={!selected}
+        readOnly={held}
         value={text}
         aria-label="Cell value or formula"
         aria-describedby={describedBy}
@@ -73,7 +77,7 @@ export function FormulaBar({
       <button
         type="button"
         className="btn sm"
-        disabled={!selected}
+        disabled={!selected || held}
         onClick={() => onCommit(false)}
         data-testid="apply-cell"
       >
@@ -83,7 +87,7 @@ export function FormulaBar({
       <button
         type="button"
         className="btn sm"
-        disabled={!selected}
+        disabled={!selected || held}
         onClick={() => {
           if (selected) onShiftRows(selected.r, 1);
         }}
@@ -95,7 +99,7 @@ export function FormulaBar({
       <button
         type="button"
         className="btn sm"
-        disabled={!selected}
+        disabled={!selected || held}
         onClick={() => {
           if (selected) onShiftRows(selected.r, -1);
         }}

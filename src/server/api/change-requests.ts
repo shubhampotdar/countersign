@@ -6,6 +6,8 @@
 import type { VersionRow } from '../db/tables/versions';
 import * as api from '../../shared/api/change-requests';
 import { modelRef } from '../work/model-ref';
+import type { ModelRef } from '../work/tasks/context';
+import type { MergeConflict } from '../../engine';
 import * as evidenceApi from '../../shared/api/evidence';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import { buildEvidence, evidenceList } from '../evidence';
@@ -25,7 +27,7 @@ import {
 } from '../workflow/read-refusals';
 import { FileReply, OK, RawJson, type Route, route } from './route';
 import { selfCheckOf, storedNotCarried } from '../not-carried';
-import { CONFLICTS_PAGE, GONE_SHOWN } from '../../shared/api/bounds';
+import { CONFLICTS_PAGE, GONE_SHOWN, UNPLACED_SHOWN } from '../../shared/api/bounds';
 import { clipDeep, clipText, shownConflict, unmarked } from '../bounds';
 import { decidedConflictOf } from '../evidence';
 import {
@@ -46,6 +48,14 @@ import {
   mapPage,
   pageOf,
 } from './pages';
+
+/** A conflict, as the merged-file diff looks for it. */
+const conflictAt = (c: MergeConflict) => ({
+  id: c.id,
+  kind: c.kind,
+  sheet: c.sheet,
+  location: c.location,
+});
 
 /** Long titles are cut so the evidence file name stays usable. */
 const EVIDENCE_NAME_LENGTH = 120;
@@ -119,21 +129,9 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     api.REVIEWS_PER_PERSON.minutes * 60_000,
     'Too many reviews',
   );
-  const conflictReads = new RateLimit(
-    api.CONFLICT_READS_PER_PERSON.max,
-    api.CONFLICT_READS_PER_PERSON.minutes * 60_000,
-    'Too many conflicts asked for',
-  );
-  const evidencePages = new RateLimit(
-    evidenceApi.EVIDENCE_PAGES_PER_PERSON.max,
-    evidenceApi.EVIDENCE_PAGES_PER_PERSON.minutes * 60_000,
-    'Too many pages of evidence asked for',
-  );
-  const evidencePacks = new RateLimit(
-    evidenceApi.EVIDENCE_PACKS_PER_PERSON.max,
-    evidenceApi.EVIDENCE_PACKS_PER_PERSON.minutes * 60_000,
-    'Too many evidence packs asked for',
-  );
+  // what one person may read in a while (single conflicts, evidence packs and their pages,
+  // merged-file diffs) is limited where the other limits are, for each visitor in the demo
+  // (api/index.ts, after the access check)
   const { db } = wf;
   /** the merged file's work, if it is in by the page's deadline; null while it is still running */
   const inTime = async <T>(work: Promise<T>, until: number): Promise<T | null> => {
@@ -434,7 +432,6 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       evidenceApi.getEvidence,
       inWorkspace('read', changeRequestAt()),
       async ({ params, query, actor, attachment }) => {
-        evidencePacks.take(actor());
         const evidence = await buildEvidence(wf, params.id, actor());
         if (query.download) {
           const { number, title } = evidence.changeRequest;
@@ -450,7 +447,6 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       inWorkspace('read', changeRequestAt()),
       // the rest of a list the pack cut: worked out as the pack is, a page at a time
       async ({ params, query, actor }) => {
-        evidencePages.take(actor());
         return evidenceList(wf, params.id, actor(), query.section, query.from);
       },
     ),
@@ -571,13 +567,104 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       { writes: 'nothing' },
     ),
 
+    // the merged file as a diff, before merging: a workbook a sheet at a time
+    route(
+      api.getMergedDiff,
+      inWorkspace('merge', changeRequestAt()),
+      async ({ params, body }) => {
+        const crId = params.id;
+        const chosen = body.resolutions;
+        // refuses a decision a conflict does not offer, as the preview does
+        const plan = await wf.computeMerge(crId, chosen);
+        const file = wf.file(wf.cr(crId).fileId);
+        const side = body.against === 'main' ? plan.main : plan.head;
+        // Main not moved: merging is a copy of the draft
+        const after: ModelRef = plan.key ? { merge: plan.key } : { blob: modelRef(plan.head) };
+        const extra = {
+          mainVersionId: plan.main.id,
+          draftVersionId: plan.head.id,
+          against: body.against,
+          decisions: api.decisionsToken(chosen),
+          unresolved: plan.unresolved.length,
+        };
+        const decided = plan.conflicts.filter((c) => c.resolution !== undefined).map(conflictAt);
+        // an undecided conflict is shown where a decision other than Main's would write
+        const undecided = plan.unresolved.map((c) => ({
+          ...conflictAt(c),
+          tryWith: c.options.find((o) => o.key !== 'main')?.key ?? null,
+        }));
+        const worked = await attempt(log, 'Comparing the merged file', CHANGES_NOT_CHECKED, () =>
+          wf.engine.run('mergedDiff', {
+            kind: file.kind,
+            against: modelRef(side),
+            after,
+            ...(body.sheet === undefined ? {} : { sheet: body.sheet }),
+            decided,
+            undecided,
+          }),
+        );
+        if (!worked.ok)
+          return {
+            kind: 'refused' as const,
+            fileKind: file.kind,
+            refusal: worked.refusal,
+            ...extra,
+            sheets: [],
+            sheet: null,
+            decided: [],
+            undecided: [],
+            unplaced: [],
+            unplacedCount: 0,
+            outputs: null,
+            notRecalculated: [],
+          };
+        const parts = worked.value;
+        if (parts.noSuchSheet)
+          throw new HttpError('not_found', 'This comparison has no sheet of that name.');
+        const shown = {
+          ...extra,
+          diff: new RawJson(parts.diff),
+          before: new RawJson(parts.before),
+          after: new RawJson(parts.after),
+          sheets: parts.sheets,
+          sheet: parts.sheet,
+          decided: parts.decided,
+          undecided: parts.undecided,
+          unplaced: parts.unplaced.slice(0, UNPLACED_SHOWN),
+          unplacedCount: parts.unplaced.length,
+          notRecalculated: parts.notRecalculated,
+        };
+        if (file.kind === 'docx') return { kind: 'docx' as const, ...shown, outputs: null };
+        // the key outputs on the sheet shown; the diff shows without them
+        const placed = await attempt(log, 'Placing the key outputs', CHANGES_NOT_CHECKED, () =>
+          Promise.all([
+            wf.outputPositions(file.id, { blob: modelRef(side) }),
+            wf.outputPositions(file.id, after),
+          ]),
+        );
+        const [inBefore, inAfter] = placed.ok ? placed.value : [[], []];
+        const outputs = inAfter
+          .map((o, i) => ({
+            id: o.id,
+            label: o.label,
+            after: o.pos,
+            before: inBefore[i]?.pos ?? null,
+          }))
+          .filter(
+            (o) =>
+              (o.after !== null && o.after.sheet === parts.sheet) ||
+              (o.before !== null && o.before.sheet === parts.beforeSheet),
+          );
+        return { kind: 'xlsx' as const, ...shown, outputs };
+      },
+      { writes: 'nothing' },
+    ),
+
     // one conflict whole, where answers clip it: as Main and the draft stand, or as the merge kept it
     route(
       api.getConflict,
       inWorkspace('read', changeRequestAt()),
-      async ({ params, actor }) => {
-        // after the access check, so someone who cannot read the request is told only that
-        conflictReads.take(actor());
+      async ({ params }) => {
         const cr = wf.cr(params.id);
         if (cr.status === 'merged') {
           // the one decision, by its id: never the whole list the merge kept

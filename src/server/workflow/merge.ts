@@ -73,6 +73,12 @@ export interface MergeDecision {
   branch?: string;
   choice?: string;
   decidedBy: string;
+  /**
+   * who decided, as they were named when they decided: evidence says what was true then, and a
+   * rename later changes none of it (absent from decisions kept before it was frozen, migration 19)
+   */
+  decidedByName?: string;
+  decidedByTitle?: string;
 }
 
 /** How many changes a diff contains: each changed cell, row, column, paragraph or other item once. */
@@ -200,6 +206,7 @@ export async function merge(
       note: null,
     };
   }
+  const decider = core.records.user(actor);
   const decisions: MergeDecision[] = plan.conflicts.map((c) => ({
     id: c.id,
     kind: c.kind,
@@ -212,6 +219,8 @@ export async function merge(
     branch: c.branch?.text,
     choice: c.resolution,
     decidedBy: actor,
+    decidedByName: decider.name,
+    decidedByTitle: decider.title,
   }));
   const recordMerge = (versionId: number | null, found: Interactions | null): void => {
     db.merges.insert({

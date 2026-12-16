@@ -148,6 +148,11 @@ describe.each(ROLES)('as the %s', (role) => {
         json: { resolutions: {} },
       }),
     );
+    agrees(
+      onRequest,
+      'merge',
+      await me.call('POST', `/change-requests/${crId}/merged-diff`, { json: {} }),
+    );
     agrees(onRequest, 'contribute', await me.call('POST', `/change-requests/${crId}/close`));
     // what an owner sets: the file's default reviewers, and the workspace's settings
     agrees(

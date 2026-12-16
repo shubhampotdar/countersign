@@ -26,6 +26,7 @@ import { AskReviewModal } from './AskReviewModal';
 import { ChangesCard, ClosedRequestBanner } from './ChangesCard';
 import { UploadCard } from './UploadCard';
 import { VersionsCard } from './VersionsCard';
+import { KeptForClosedDraft } from '../editor/closed-draft-edits';
 import { VersionDownload } from '../../components/DownloadButton';
 import { KnownPeople } from '../../people';
 
@@ -151,6 +152,10 @@ export function DraftPage(): ReactElement {
               {draft.status}: nothing more can be added to it.
             </div>
           </div>
+        )}
+        {/* edits this browser keeps for it can no longer be saved: said where the draft is looked for */}
+        {active ? null : (
+          <KeptForClosedDraft draftId={draft.id} draftName={draft.name} kind={file.kind} />
         )}
         {data.cr && data.cr.status !== 'open' ? <ClosedRequestBanner cr={data.cr} /> : null}
         {/* what the newest version's file says of itself (values that may be out of date) */}

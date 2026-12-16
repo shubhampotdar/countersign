@@ -22,7 +22,7 @@ export function Reviews({ pack }: { pack: EvidencePack }): ReactElement {
   return (
     <>
       <TableScroll label="Reviews">
-        <table className="ev-table" data-testid="evidence-reviews">
+        <table className="ev-table ev-reviews" data-testid="evidence-reviews">
           <thead>
             <tr>
               <th>Reviewer</th>
@@ -88,7 +88,7 @@ export function Reviews({ pack }: { pack: EvidencePack }): ReactElement {
 export function Checks({ checks }: { checks: EvidencePack['checks'] }): ReactElement {
   return (
     <TableScroll label="Checks">
-      <table className="ev-table">
+      <table className="ev-table ev-checks">
         <thead>
           <tr>
             <th>Check</th>

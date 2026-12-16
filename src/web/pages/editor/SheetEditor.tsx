@@ -17,6 +17,7 @@ import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
 import type { Onto, PutOnNewer } from './PutOnNewerChoice';
+import { puttingOn, TypingHeld } from './TypingHeld';
 import { KeptEditsBack } from './KeptEditsBack';
 import { useWarnBeforeLeaving } from '../../components/useWarnBeforeLeaving';
 import { useSaveAttempt } from './save-attempt';
@@ -236,6 +237,8 @@ export function SheetEditor({
   // a save whose answer was lost is asked about, here or after a reload, never guessed
   const attempt = useSaveAttempt(draft.draft.id, saved);
   const notMade = attempt.outcome.state === 'not-made';
+  // put on a newer version and saving: typing waits until it is done (TypingHeld)
+  const heldFor = puttingOn(attempt.pendingOn, head.headVersionId, head.newer);
   useEffect(() => {
     if (notMade) onNotMade();
   }, [notMade, onNotMade]);
@@ -274,7 +277,7 @@ export function SheetEditor({
     if (moveDown) selectCell({ r: selected.r + 1, c: selected.c, side: 'new' });
   };
   const pasteBlock = (block: string[][]): void => {
-    if (!selected) return;
+    if (!selected || heldFor !== null) return;
     // the bound the grid offers for typing: the used range and the empty rows and columns past it
     const put = spreadBlock(
       block,
@@ -289,6 +292,7 @@ export function SheetEditor({
     setText(put.cells[cellKey(selected.r, selected.c)] ?? '');
   };
   const shiftRows = (at: number, delta: 1 | -1): void => {
+    if (heldFor !== null) return;
     const withBar = keepBar();
     // the selected cell now holds what the shift put there: the bar shows that, not what it held
     if (selected) {
@@ -465,6 +469,7 @@ export function SheetEditor({
       {sayKept && keptCount > 0 && editCount > 0 ? (
         <KeptEditsBack what={plural(keptCount, 'change')} />
       ) : null}
+      {heldFor === null ? null : <TypingHeld onto={heldFor} />}
       <div className="banner info small mb">
         <Info size={15} /> Type a number, text, a date (2027-01-31), a time (9:30) or a formula
         starting with =. To keep something as text, put an apostrophe first. Formulas are
@@ -489,6 +494,7 @@ export function SheetEditor({
             onShiftRows={shiftRows}
             onPasteBlock={pasteBlock}
             describedBy={refusedNow ? 'cell-refused' : undefined}
+            held={heldFor !== null}
           />
           <output
             className={pasted?.kind === 'refused' ? 'field-error small' : 'small muted'}
@@ -496,7 +502,7 @@ export function SheetEditor({
           >
             {pasted?.said}
           </output>
-          {mayUndo ? (
+          {mayUndo && heldFor === null ? (
             <button type="button" className="btn sm" onClick={undoCell}>
               <Undo2 size={13} /> {undoLabel('cell', pendingSent !== null)}
             </button>

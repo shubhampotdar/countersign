@@ -50,11 +50,26 @@ export async function marksOf(
   ctx: WorkContext,
   args: { kind: FileKind; blob: string; parents: string[]; written: string[] },
 ): Promise<string[]> {
-  const out = new Set(args.written);
-  if (args.kind !== 'xlsx') return [...out];
-  const inherited = args.parents.map((ref) => ({ ref, marks: readModelRef(ref).notRecalculated }));
+  if (args.kind !== 'xlsx') return [...new Set(args.written)];
+  return marksOfModel(
+    ctx,
+    () => ctx.models.model('xlsx', args.blob).then(asWorkbook),
+    args.parents,
+    args.written,
+  );
+}
+
+/** The marks of a workbook not stored (`child`), worked out as `marksOf` works them out. */
+export async function marksOfModel(
+  ctx: WorkContext,
+  childOf: () => Promise<WorkbookModel>,
+  parents: string[],
+  written: string[],
+): Promise<string[]> {
+  const out = new Set(written);
+  const inherited = parents.map((ref) => ({ ref, marks: readModelRef(ref).notRecalculated }));
   if (!inherited.some((p) => p.marks.length)) return [...out];
-  const child = asWorkbook(await ctx.models.model('xlsx', args.blob));
+  const child = await childOf();
   if (!asksToRecalculate(child)) return [...out];
   for (const { ref, marks } of inherited) {
     if (!marks.length) continue;

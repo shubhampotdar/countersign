@@ -100,6 +100,7 @@ export class Workflow {
   readonly editDocDraft = this.op(drafts.editDocDraft);
   readonly previewRebase = this.op(rebasing.previewRebase);
   readonly rebaseDraft = this.op(rebasing.rebaseDraft);
+  readonly rebaseConflict = this.op(rebasing.rebaseConflict);
   readonly closeDraft = this.op(drafts.closeDraft);
 
   // comparing versions

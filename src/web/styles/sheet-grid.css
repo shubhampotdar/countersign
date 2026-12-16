@@ -388,6 +388,16 @@ table.sheet td:focus-visible {
 }
 
 /* a formula the engine could not recalculate: its stored value may be out of date */
+/* a cell a conflict decision wrote, in the merged file preview: outlined over its change colour */
+table.sheet td.decided {
+  outline: 2px dashed var(--brand-2);
+  outline-offset: -2px;
+}
+/* a cell of a conflict not decided yet, showing Main's for now */
+table.sheet td.undecided {
+  outline: 2px dotted var(--warn-text);
+  outline-offset: -2px;
+}
 table.sheet td.stale {
   outline: 1px dashed var(--stale-line);
   outline-offset: -3px;

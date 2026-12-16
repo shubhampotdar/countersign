@@ -78,6 +78,9 @@ function seeded(): Connection {
 
 /** a merge decision as a merge keeps it */
 const one = (conflict: string, choice: string): string => JSON.stringify({ id: conflict, choice });
+/** a decision kept before deciders' names were */
+const by = (id: string, decidedBy: string): string =>
+  JSON.stringify({ id, choice: 'main', decidedBy });
 
 describe('migrations', () => {
   it('gives a new database every migration, and a second start applies none', () => {
@@ -318,6 +321,66 @@ describe('migrations', () => {
       { merge: 1, conflict: 'a', decision: one('a', 'main') },
       { merge: 1, conflict: 'b', decision: one('b', 'branch') },
       { merge: 4, conflict: 'c', decision: one('c', 'keep') },
+    ]);
+    sql.close();
+  });
+
+  it('keeps with each decision kept before it the name and title its decider had', () => {
+    const sql = new Connection(databaseFile());
+    const before = MIGRATIONS.findIndex((m) => m.name === 'deciders as they were');
+    expect(before).toBeGreaterThan(0);
+    migrate(sql, MIGRATIONS.slice(0, before));
+    sql.exec('PRAGMA foreign_keys = OFF');
+    sql.run(
+      "INSERT INTO users (id, name, title, team, initials, color) VALUES ('vera', 'Vera', 'VP', '', 'V', '#000')",
+    );
+    const columns = sql.all<{ name: string; notnull: number; type: string }>(
+      "SELECT name, \"notnull\", type FROM pragma_table_info('merges') WHERE name != 'id'",
+    );
+    const merge = (id: number, decisions: string): void => {
+      const values: Record<string, string | number> = { id, ok: 1, decisions };
+      const named = columns.filter((c) => c.notnull || c.name in values);
+      sql.run(
+        `INSERT INTO merges (id, ${named.map((c) => c.name).join(', ')}) VALUES (?, ${named.map(() => '?').join(', ')})`,
+        id,
+        ...named.map((c) => (c.name in values ? values[c.name] : c.type === 'INTEGER' ? 1 : '')),
+      );
+    };
+    const frozen = JSON.stringify({
+      id: 'f',
+      decidedBy: 'vera',
+      decidedByName: 'V. then',
+      decidedByTitle: 'then',
+    });
+    merge(1, `[${by('a', 'vera')},"text",3,null,${by('b', 'gone')},${frozen}]`);
+    merge(2, 'not json');
+    sql.run(
+      "INSERT INTO merge_decisions (merge_id, conflict_id, decision) VALUES (1, 'a', ?), (1, 'b', ?), (1, 'f', ?)",
+      by('a', 'vera'),
+      by('b', 'gone'),
+      frozen,
+    );
+    sql.exec('PRAGMA foreign_keys = ON');
+    migrate(sql, MIGRATIONS);
+    const named = { ...JSON.parse(by('a', 'vera')), decidedByName: 'Vera', decidedByTitle: 'VP' };
+    const list = sql.all<{ decisions: string }>('SELECT decisions FROM merges ORDER BY id');
+    // in order, the others as they were
+    expect(JSON.parse(list[0].decisions)).toEqual([
+      named,
+      'text',
+      3,
+      null,
+      JSON.parse(by('b', 'gone')),
+      JSON.parse(frozen),
+    ]);
+    expect(list[1].decisions).toBe('not json');
+    const rows = sql.all<{ decision: string }>(
+      'SELECT decision FROM merge_decisions ORDER BY conflict_id',
+    );
+    expect(rows.map((r) => JSON.parse(r.decision))).toEqual([
+      named,
+      JSON.parse(by('b', 'gone')),
+      JSON.parse(frozen),
     ]);
     sql.close();
   });

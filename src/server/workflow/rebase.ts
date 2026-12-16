@@ -40,6 +40,8 @@ interface Worked {
   /** the edits written on `editedOn`, stored: the draft's side of the merge */
   yours: { blob: string; size: number; writer: WriteMode; notices: string[] };
   yoursRef: string;
+  /** what `yours` carries not recalculated: what its parent could not, and what the edits wrote */
+  marks: string[];
   /** the merge; null when the edits were made on the newest version itself */
   key: MergeKey | null;
   conflicts: MergeConflict[];
@@ -82,7 +84,7 @@ async function workOut(core: WorkflowCore, draftId: number, rebase: Rebase): Pro
     writer: written.writer,
     notices: written.notices,
   };
-  const worked = { draft, file, editedOn, onto, yours, yoursRef };
+  const worked = { draft, file, editedOn, onto, yours, yoursRef, marks };
   if (editedOn.id === onto.id)
     return { ...worked, key: null, conflicts: [], unresolved: [], notices: written.notices };
   const key: MergeKey = {
@@ -132,7 +134,7 @@ function asRebase(conflict: MergeConflict, n: number): MergeConflict {
     ...conflict,
     options: conflict.options.map((option) =>
       option.key === 'main'
-        ? { ...option, label: `Use version ${n}’s` }
+        ? { ...option, label: `Use draft version ${n}’s` }
         : option.key === 'branch'
           ? { ...option, label: 'Keep yours' }
           : option,
@@ -140,14 +142,43 @@ function asRebase(conflict: MergeConflict, n: number): MergeConflict {
   };
 }
 
-/** What putting the edits on the newest version would do: nothing is saved. */
+/**
+ * What putting the edits on the newest version would do, worked out in memory: nothing is
+ * saved, and no file is stored (the edits are written and merged in the worker, kept there by
+ * what they are of).
+ */
+async function dryRun(core: WorkflowCore, draftId: number, rebase: Rebase) {
+  const draft = startingHead(core, draftId, rebase.onto);
+  const file = core.records.file(draft.fileId);
+  const editedOn = versionOf(core, draft, rebase.editedOn);
+  const onto = core.records.version(draft.headVersionId);
+  const worked = await core.engine.run('rebaseMerge', {
+    kind: file.kind,
+    editedOn: modelRef(editedOn),
+    onto: modelRef(onto),
+    edits: file.kind === 'xlsx' ? workbookEdits(rebase) : [],
+    blocks: file.kind === 'docx' ? documentEdits(rebase) : [],
+    resolutions: rebase.resolutions,
+  });
+  // decisions are checked against the conflicts as found without any, naming each wrong one
+  if (worked.offered) refuseUnoffered(worked.offered, rebase.resolutions);
+  return {
+    editedOn,
+    onto,
+    conflicts: worked.conflicts,
+    unresolved: worked.conflicts.filter((c) => c.resolution === undefined),
+    notices: worked.notices,
+  };
+}
+
+/** What putting the edits on the newest version would do: nothing is saved or stored. */
 export async function previewRebase(
   core: WorkflowCore,
   draftId: number,
   rebase: Rebase,
   conflictsFrom = 0,
 ): Promise<RebasePreview> {
-  const worked = await workOut(core, draftId, rebase);
+  const worked = await dryRun(core, draftId, rebase);
   const present = new Set(worked.conflicts.map((c) => c.id));
   const gone = Object.keys(rebase.resolutions).filter((id) => !present.has(id));
   return {
@@ -165,6 +196,27 @@ export async function previewRebase(
     gone: gone.slice(0, GONE_SHOWN),
     goneCount: gone.length,
     notices: worked.notices.slice(0, EVENT_ENTRIES_SHOWN).map(clipText),
+  };
+}
+
+/** One conflict of a rebase, whole, labelled as the preview labels it; 404 when there is none. */
+export async function rebaseConflict(
+  core: WorkflowCore,
+  draftId: number,
+  rebase: Rebase,
+  conflictId: string,
+): Promise<{ editedOn: number; onto: number; conflict: MergeConflict }> {
+  const worked = await dryRun(core, draftId, rebase);
+  const conflict = worked.conflicts.find((c) => c.id === conflictId);
+  if (!conflict)
+    throw new HttpError(
+      'not_found',
+      'This rebase has no conflict by that id. The draft may have moved on: ask for the preview again.',
+    );
+  return {
+    editedOn: worked.editedOn.id,
+    onto: worked.onto.id,
+    conflict: asRebase(conflict, worked.onto.number),
   };
 }
 
@@ -192,7 +244,8 @@ export async function rebaseDraft(
       'editor',
       onto.id,
       {
-        write: { writer: yours.writer, notices: yours.notices },
+        // what the edits could not recalculate stays marked, as a save of the same edits keeps it
+        write: { writer: yours.writer, notices: yours.notices, notRecalculated: worked.marks },
       },
     );
   if (worked.unresolved.length)

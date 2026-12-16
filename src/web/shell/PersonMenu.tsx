@@ -10,7 +10,7 @@ import type { Me } from '../../shared/api/identity';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useIdentity } from '../identity/IdentityProvider';
 import { keptWorkWords, noWork } from '../identity/kept-work-words';
-import { keptWork } from '../kept';
+import { keptWorkEverywhere } from '../kept-tabs';
 import { PersonButton } from './PersonButton';
 import { useShowShortcuts } from './Shortcuts';
 import { useMenu } from './useMenu';
@@ -70,9 +70,11 @@ export function PersonMenu({ me }: { me: Me }): ReactElement {
             className="menu-item"
             onClick={() => {
               close();
-              const work = keptWork(me.id);
-              if (noWork(work)) signOutNow();
-              else setLosing(keptWorkWords(work));
+              // the person's other tabs are asked too: what they hold goes with the sign-out
+              void keptWorkEverywhere(me.id).then((work) => {
+                if (noWork(work)) signOutNow();
+                else setLosing(keptWorkWords(work));
+              });
             }}
             data-testid="sign-out"
           >

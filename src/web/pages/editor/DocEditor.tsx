@@ -13,6 +13,7 @@ import { plural } from '../../format';
 import { useToast } from '../../toast';
 import { DraftMoved, useDraftHead } from './DraftMoved';
 import type { Onto, PutOnNewer } from './PutOnNewerChoice';
+import { puttingOn, TypingHeld } from './TypingHeld';
 import { KeptEditsBack } from './KeptEditsBack';
 import { useWarnBeforeLeaving } from '../../components/useWarnBeforeLeaving';
 import { useSaveAttempt } from './save-attempt';
@@ -150,6 +151,8 @@ export function DocEditor({
   // a save whose answer was lost is asked about, here or after a reload, never guessed
   const attempt = useSaveAttempt(draft.draft.id, saved);
   const notMade = attempt.outcome.state === 'not-made';
+  // put on a newer version and saving: typing waits until it is done (TypingHeld)
+  const heldFor = puttingOn(attempt.pendingOn, head.headVersionId, head.newer);
   useEffect(() => {
     if (notMade) onNotMade();
   }, [notMade, onNotMade]);
@@ -282,6 +285,7 @@ export function DocEditor({
       {sayKept && keptCount > 0 && edits.size > 0 ? (
         <KeptEditsBack what={plural(keptCount, 'paragraph')} />
       ) : null}
+      {heldFor === null ? null : <TypingHeld onto={heldFor} />}
       <div className="doc-layout" style={{ height: 'calc(100vh - 200px)' }}>
         <div className="pane">
           <DocView model={model} onSelect={choose} selected={selected} edited={edits} />
@@ -300,6 +304,7 @@ export function DocEditor({
                   className="textarea"
                   style={{ minHeight: 260, fontFamily: 'Georgia, serif', fontSize: 14 }}
                   value={current}
+                  readOnly={heldFor !== null}
                   aria-label={`Paragraph ${selected + 1}`}
                   onChange={(e) => setParagraph(selected, e.target.value)}
                   data-testid="para-editor"
@@ -308,7 +313,7 @@ export function DocEditor({
                 <p className="tiny muted" id="back-to-save" data-testid="back-to-save">
                   Ctrl+S (⌘S on a Mac) goes back to Save.
                 </p>
-                {canUndo(edits, sentBlocks, selected) ? (
+                {heldFor === null && canUndo(edits, sentBlocks, selected) ? (
                   <button type="button" className="btn sm" onClick={() => undoParagraph(selected)}>
                     <Undo2 size={13} /> {undoLabel('paragraph', sentBlocks !== null)}
                   </button>

@@ -56,6 +56,7 @@ import {
 } from './decisions';
 import { MergeFooter, NOT_CARRIED_ID, NOTICES_ID } from './MergeFooter';
 import { MergeLosses } from '../../components/MergeLosses';
+import { MergedFilePreview } from './MergedFilePreview';
 import { useMergePreview } from './useMergePreview';
 import { decideWords } from './typed-value';
 import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
@@ -658,6 +659,8 @@ export function MergePage(): ReactElement {
           <ErrorState error={previewError} onRetry={retry} />
         </div>
       ) : null}
+      {/* what Main becomes with these decisions; asking needs the right to merge, as merging does */}
+      {refused ? null : <MergedFilePreview crId={Number(id)} resolutions={standing} />}
       {preview.notCarried?.length ? (
         <div className="card mb" id={NOT_CARRIED_ID} tabIndex={-1}>
           <div className="card-b">

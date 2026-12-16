@@ -100,6 +100,21 @@ export async function editCell(
   });
 }
 
+/** A new version of a workbook draft with a row inserted above `row` on sheet `sheet`, in the app. */
+export async function insertRowAbove(
+  call: Caller,
+  draftId: number,
+  sheet: string,
+  row: number,
+): Promise<void> {
+  const headVersionId = await headOf(call, draftId);
+  await sendJson(call, `/drafts/${draftId}/edits`, {
+    edits: [{ kind: 'insertRow', sheet, row }],
+    message: `A row inserted above row ${row}`,
+    headVersionId,
+  });
+}
+
 export async function openRequest(
   call: Caller,
   draftId: number,

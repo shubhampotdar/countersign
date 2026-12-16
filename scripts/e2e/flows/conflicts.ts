@@ -24,6 +24,67 @@ const DECIDED_RATE = '6.15%';
 // a recalculated IRR outside this band means the merged model did not recalculate sensibly
 const PLAUSIBLE_IRR = { min: 0.05, max: 0.3 };
 
+/** The interest rate, Assumptions!B13, which the typed decision writes. */
+const RATE_CELL = { sheet: 'Assumptions', r: 13, c: 2 };
+
+/**
+ * Presses a button scrolled to the middle of the screen: scrolled only into view, it sits at the
+ * foot, under the merge page's footer kept in view there, which takes the press instead.
+ */
+async function pressMidScreen(ui: Ui, testId: string): Promise<void> {
+  await ui.page.$eval(`[data-testid="${testId}"]`, (button) =>
+    button.scrollIntoView({ block: 'center' }),
+  );
+  await ui.click(testId);
+}
+
+/**
+ * "The merged file" before merging (R1): the decided rate is in the merged sheet, outlined as the
+ * person's decision. Closed again after, so the merge below is reached by Tab as before.
+ */
+async function decidedInMergedFile(ui: Ui): Promise<void> {
+  const { page } = ui;
+  await pressMidScreen(ui, 'merged-preview-open');
+  // drawn, refused or failed: whichever it is, its own words say why when it is not drawn
+  const ended = await page
+    .waitForFunction(
+      () =>
+        document
+          .querySelector('[data-testid="merged-preview"]')
+          ?.querySelector(
+            '[data-testid="diff-grid"], [data-testid="merged-preview-refused"], [role="alert"]',
+          ) != null,
+    )
+    .then(
+      () => true,
+      () => false,
+    );
+  const drawn = await page.$('[data-testid="merged-preview"] [data-testid="diff-grid"]');
+  const said = await page.$eval('[data-testid="merged-preview"]', (el) => el.textContent ?? '');
+  assert(ended && drawn !== null, `the merged file is drawn as a diff: “${said.slice(0, 400)}”`);
+  // another sheet may be shown first: the one with the rate is asked for by its tab
+  const onTab = await page.evaluate((sheet) => {
+    const tab = [...document.querySelectorAll('[data-testid="merged-preview-sheets"] button')].find(
+      (button) => button.textContent?.startsWith(`${sheet} (`),
+    );
+    if (tab instanceof HTMLElement && tab.getAttribute('aria-current') !== 'true') tab.click();
+    return tab !== undefined;
+  }, RATE_CELL.sheet);
+  const cell = `[data-testid="merged-preview"] td[data-k="new:${RATE_CELL.r}:${RATE_CELL.c}"]`;
+  await page.waitForFunction(
+    (selector) => document.querySelector(selector)?.classList.contains('decided') ?? false,
+    {},
+    cell,
+  );
+  const shown = await page.$eval(cell, (td) => td.textContent ?? '');
+  assert(
+    shown.includes(DECIDED_RATE) && shown.includes('(your decision)'),
+    `the merged file shows the decided rate on ${RATE_CELL.sheet}${onTab ? ' (its tab)' : ''}, marked as your decision: “${shown}”`,
+  );
+  await ui.shot('16b-merged-file-preview', true);
+  await pressMidScreen(ui, 'merged-preview-open');
+}
+
 /** Presses Tab until focus is on the element `selector` finds, as someone without a mouse would. */
 async function tabTo(ui: Ui, selector: string): Promise<void> {
   const MOST_TABS = 80;
@@ -63,6 +124,7 @@ export async function conflicts(ui: Ui): Promise<void> {
   await page.keyboard.type(DECIDED_RATE);
   await ui.waitText('2 of 2 decided');
   await ui.waitText('Outputs after merging with these decisions');
+  await decidedInMergedFile(ui);
   const undecided = await post<MergePreviewJson>('/change-requests/4/merge-preview', {}, 'priya');
   const decisions = Object.fromEntries(
     undecided.conflicts.map((conflict) => [
@@ -117,6 +179,8 @@ export async function conflicts(ui: Ui): Promise<void> {
   await page.waitForSelector('[data-testid="evidence"]');
   await page.waitForSelector('[data-testid="evidence-conflicts"]');
   await ui.shot('18-evidence-pack', true);
+  // opened by a press, never by going to it: measured here at a phone’s width and the others, and in print
+  await ui.measure('the evidence pack');
   const evidence = await json<EvidenceJson>('/change-requests/4/evidence');
   const mergedBytes = await rawVersion(mergedMainId);
   assert(

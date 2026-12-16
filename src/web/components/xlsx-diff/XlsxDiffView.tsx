@@ -16,6 +16,7 @@ import { ItemSections } from '../item-changes/ItemSections';
 import { NotRecalculated } from './NotRecalculated';
 import { workbookItemSections, type ItemChange } from '../item-changes/item-kinds';
 import { Grid } from '../sheet-grid/Grid';
+import type { DecisionMark } from '../sheet-grid/GridCell';
 import { CellInspector } from './CellInspector';
 import { ChangeGroup } from './ChangeList';
 import { Notices } from '../Notices';
@@ -39,6 +40,13 @@ interface Props {
   initialFocus?: Place | null;
   /** key outputs in both versions, so the cell details can say which outputs an edited cell feeds */
   outputs?: KeyOutputPlacement[] | null;
+  /** cells (by cell key, on the sheet shown) of a conflict, decided or not: the merged file's preview */
+  decisionMarks?: ReadonlyMap<string, DecisionMark>;
+  /**
+   * whether the cell details trace what moved a cell and what it feeds; not where the models hold
+   * one sheet of the workbook (the merged file's preview), where a trace would stop at its edge
+   */
+  traced?: boolean;
 }
 
 function inRange(range: CellRange, selection: Selection): boolean {
@@ -61,6 +69,8 @@ export function XlsxDiffView({
   onThreadsChanged,
   initialFocus,
   outputs,
+  decisionMarks,
+  traced = true,
 }: Props): ReactElement {
   const sheets = diff.sheets;
   const items = useMemo(() => changeItems(diff), [diff]);
@@ -115,9 +125,9 @@ export function XlsxDiffView({
   // where a recalculated cell's move came from, and which key outputs an edited cell feeds
   const edits = useMemo(() => editsOf(before, after, diff), [before, after, diff]);
   const trace = useMemo(() => {
-    if (!selected || !sheet) return null;
+    if (!traced || !selected || !sheet) return null;
     return traceCell({ selected, sheet, change: selectedChange, edits, before, after, outputs });
-  }, [selected, sheet, selectedChange, edits, before, after, outputs]);
+  }, [traced, selected, sheet, selectedChange, edits, before, after, outputs]);
 
   if (!sheet) {
     return (
@@ -221,6 +231,7 @@ export function XlsxDiffView({
             selected={selected}
             onSelect={nav.selectCell}
             marks={marks}
+            decisionMarks={decisionMarks}
             hideRecalc={!showRecalc}
             scrollTarget={nav.scrollTarget}
             testId="diff-grid"

@@ -46,6 +46,15 @@
   background: var(--brand-tint);
   border-left-color: var(--brand-2);
 }
+/* a paragraph a conflict decision wrote, in the merged file preview; dotted where not decided yet */
+.blk.decided {
+  outline: 2px dashed var(--brand-2);
+  outline-offset: -2px;
+}
+.blk.undecided {
+  outline: 2px dotted var(--warn-text);
+  outline-offset: -2px;
+}
 .blk p {
   margin: 0 0 10px;
   text-align: justify;
@@ -62,6 +71,30 @@
   font-size: var(--text-lg);
   margin: 14px 0 6px;
   font-family: inherit;
+}
+/* a Word table as rows and cells (doc-diff/table.tsx); wide ones scroll inside the page, not past it */
+.blk .doc-table-wrap {
+  overflow-x: auto;
+  margin: 0 0 10px;
+}
+.doc-table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+.doc-table + .doc-table {
+  margin-top: 8px;
+}
+.doc-table caption {
+  caption-side: top;
+  text-align: left;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  padding-bottom: 2px;
+}
+.doc-table td {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  vertical-align: top;
 }
 .blk .centered {
   text-align: center;

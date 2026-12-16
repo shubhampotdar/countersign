@@ -91,3 +91,13 @@ export function storageWorksAgain(): void {
   if (lasting) lasting.refusesWrites = false;
   else lasting = made();
 }
+
+/** Another tab of the browser writes `text` under `at` in the storage every tab shares. */
+export function writtenByAnotherTab(at: string, text: string): void {
+  lasting?.items.set(at, text);
+}
+
+/** What the storage every tab shares holds under `at`, as a reload of any tab reads it. */
+export function sharedText(at: string): string | null {
+  return lasting?.items.get(at) ?? null;
+}

@@ -236,7 +236,7 @@ describe('refused as out of date (409)', () => {
     await waitFor(() => expect(saves).toBe(2));
     fireEvent.click(
       within(screen.getByTestId('draft-moved')).getByRole('button', {
-        name: `Put my edits on version ${newer.number}`,
+        name: `Put my edits on draft version ${newer.number}`,
       }),
     );
     // merged first, by the server, from the version the edits were made on: what clashes is shown

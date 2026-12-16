@@ -98,6 +98,7 @@ export function Grid({
   after,
   changes,
   marks,
+  decisionMarks,
   edited,
   highlight,
   runRange,
@@ -110,8 +111,8 @@ export function Grid({
     [cols, after, before],
   );
   const layers = useMemo<CellLayers>(
-    () => ({ before, after, changes, marks, edited, highlight, runRange }),
-    [before, after, changes, marks, edited, highlight, runRange],
+    () => ({ before, after, changes, marks, decisionMarks, edited, highlight, runRange }),
+    [before, after, changes, marks, decisionMarks, edited, highlight, runRange],
   );
   // where the keyboard last was; kept within this sheet, since a narrower one may follow
   const [lastFocus, setCursor] = useState<GridPosition | null>(null);

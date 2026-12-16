@@ -43,7 +43,8 @@ import { patchKeepsItems, writeItems } from './items-write';
 import { modelOf, readWorkbook } from './parse';
 import { inventory, listText, lostParts } from './parts';
 import { patchXlsx, requestFullCalculation } from './patch';
-import { mergeUnmodelled, remember, unmergedOf } from './unmodelled';
+import { mergeUnmodelled, remember, textOf, unmergedOf } from './unmodelled';
+import { workbookParts } from './items-read';
 import {
   axisMapFromOrigins,
   sequentialOrigins,
@@ -226,6 +227,16 @@ async function unmodelled(
     touched: out.touchedParts,
     ...(out.calculationChanged ? { calculationChanged: out.calculationChanged } : {}),
   };
+}
+
+/** The rows each sheet of a package hides, by the sheet's name lower-cased. */
+function hiddenRowsOf(pkg: Package, limits: Limits): Map<string, Set<number>> {
+  const out = new Map<string, Set<number>>();
+  for (const [name, path] of workbookParts(pkg, limits)?.sheets ?? []) {
+    const rows = hiddenRows(textOf(pkg, path) ?? '');
+    if (rows.size) out.set(name.toLowerCase(), rows);
+  }
+  return out;
 }
 
 /** The rows a sheet part hides. */
@@ -577,6 +588,7 @@ export async function applyEditsDetailed(
     // only what the typed cells feed is recalculated: Excel's values stand for the rest
     const recalculated = recalcModel(model, {
       changed: typed,
+      hiddenRows: hiddenRowsOf(pkg, limits),
       calibration: {
         model: before,
         origin(sheet, r, c, formula) {

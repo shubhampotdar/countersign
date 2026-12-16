@@ -37,6 +37,7 @@ import { tablet } from './e2e/flows/tablet';
 import { returnedCopies } from './e2e/flows/returned-copies';
 import { reviewRules } from './e2e/flows/review-rules';
 import { signIn } from './e2e/api';
+import { putOnNewer } from './e2e/flows/put-on-newer';
 import { replaceEdit } from './e2e/flows/replace-edit';
 import { structuralMerge } from './e2e/flows/structural-merge';
 import {
@@ -68,6 +69,7 @@ const FLOWS = [
   realFiles,
   itemsAndConflicts,
   replaceEdit,
+  putOnNewer,
   collaboration,
   stalePages,
   lostSave,

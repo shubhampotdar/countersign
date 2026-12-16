@@ -26,6 +26,7 @@ import { takeLostFocus } from '../../components/focus-landing';
 import { Person } from '../../components/ui';
 import { KnownPeople } from '../../people';
 import type { SaveOutcome } from './save-attempt';
+import { versionNameInText } from '../../version-names';
 import { PutOnNewerChoice, type PutOnNewer } from './PutOnNewerChoice';
 import { useNewerVersion } from '../draft/useNewerVersion';
 
@@ -231,7 +232,7 @@ export function DraftMoved({
       rel="noreferrer"
       data-testid="see-newer"
     >
-      <ExternalLink size={13} /> {compareFirst ? 'Compare' : 'See'} version {newer.number}
+      <ExternalLink size={13} /> {compareFirst ? 'Compare' : 'See'} {versionNameInText(newer)}
     </a>
   );
   const putOn = (
@@ -242,7 +243,7 @@ export function DraftMoved({
       onClick={() => setAsking(newer.id)}
       data-testid="put-on-newer"
     >
-      Put my edits on version {newer.number}
+      Put my edits on {versionNameInText(newer)}
     </button>
   );
   return (

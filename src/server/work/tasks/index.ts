@@ -39,6 +39,8 @@ export const TASKS = {
   selfCheck: merging.selfCheck,
   mergeChecks: merging.mergeChecks,
   interactions: merging.interactions,
+  mergedDiff: merging.mergedDiff,
+  rebaseMerge: merging.rebaseMerge,
   outputPositions: outputs.positions,
   outputImpact: outputs.impact,
   outline: files.outline,

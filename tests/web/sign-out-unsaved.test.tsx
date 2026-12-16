@@ -24,7 +24,7 @@ import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crPage from './fixtures/change-requests-5.json';
 import { ADA, INSTANCE } from './instances';
-import { freshTab, storedText } from './storage-modes';
+import { freshTab, sharedText, storedText, writtenByAnotherTab } from './storage-modes';
 
 const EDITS = '{"cells":{"Inputs":{"2:2":"999"}}}';
 
@@ -104,6 +104,50 @@ describe('signing out with unsaved work', () => {
   });
 });
 
+/**
+ * Another tab of this browser, as the app's tabs answer on their channel: it holds `places` (each
+ * kept key, without the person's prefix, with its text) for Ada, in its own session storage.
+ */
+function anotherTabHolding(places: [string, string][]): () => void {
+  const channel = new BroadcastChannel('kept-work');
+  channel.addEventListener(
+    'message',
+    (event: MessageEvent<{ kind: string; id: string; person: string }>) => {
+      if (event.data.kind !== 'ask' || event.data.person !== ADA.id) return;
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a BroadcastChannel takes no target origin
+      channel.postMessage({ kind: 'held', id: event.data.id, places });
+    },
+  );
+  return () => channel.close();
+}
+
+describe('work kept in the person’s other tabs', () => {
+  it('a comment typed in another tab is counted, and said to be there', async () => {
+    const close = anotherTabHolding([[KEPT.comment(5, null), 'Typed in the other tab']]);
+    openApp();
+    await pressSignOut();
+    const dialog = await screen.findByRole('dialog');
+    close();
+    expect(dialog.textContent).toContain('1 comment or note typed and not yet sent');
+    expect(dialog.textContent).toContain('in another tab');
+  });
+
+  it('counted once with this tab’s own: the same edits kept past the tab are one piece of work', async () => {
+    adaHasEdits();
+    const close = anotherTabHolding([
+      [KEPT.editor(28), EDITS],
+      [KEPT.review(5), 'A note'],
+    ]);
+    openApp();
+    await pressSignOut();
+    const dialog = await screen.findByRole('dialog');
+    close();
+    expect(dialog.textContent).toContain('unsaved edits to 1 draft');
+    expect(dialog.textContent).toContain('1 comment or note typed and not yet sent');
+    expect(dialog.textContent).toContain('1 of them in another tab');
+  });
+});
+
 describe('what would be lost, in words', () => {
   it('counts each kind, kept in this page or past the tab', () => {
     keepFor(ADA.id);
@@ -144,7 +188,39 @@ describe('a sign-out in another tab', () => {
   });
 });
 
+/** The other tab wrote its edits for the draft past the tab, as the browser shares them. */
+function otherTabWrites(text: string): void {
+  writtenByAnotherTab(`kept:${ADA.id}:${KEPT.editor(28)}`, text);
+  fromAnotherTab(`kept:${ADA.id}:${KEPT.editor(28)}`, text);
+}
+
 describe('the same draft edited in two tabs', () => {
+  it('the tab that writes over the other’s edits is told too, not only the other', () => {
+    keepFor(ADA.id);
+    expect(readKept(KEPT.editor(28))).toBe('');
+    let told = 0;
+    const stop = onKeptElsewhere(KEPT.editor(28), () => {
+      told += 1;
+    });
+    // the other tab typed first; this one had nothing of its own yet, so nothing is lost here
+    otherTabWrites('{"cells":{"Inputs":{"11:2":"111"}}}');
+    expect(told).toBe(0);
+    // this tab types now: a reload of either finds this tab's, the other's are past reach
+    writeKept(KEPT.editor(28), '{"cells":{"Inputs":{"12:2":"222"}}}');
+    stop();
+    expect(told).toBe(1);
+  });
+
+  it('showing a tab again does not write its edits back over the other tab’s', () => {
+    adaHasEdits();
+    otherTabWrites('{"cells":{"Inputs":{"3:2":"5"}}}');
+    checkKept();
+    // what a reload finds is the last edits typed, as the banner says, not the last tab shown
+    expect(sharedText(`kept:${ADA.id}:${KEPT.editor(28)}`)).toBe(
+      '{"cells":{"Inputs":{"3:2":"5"}}}',
+    );
+  });
+
   it('this tab is told when the other writes different edits for it', () => {
     adaHasEdits();
     let told = 0;

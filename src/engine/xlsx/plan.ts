@@ -20,6 +20,11 @@ export interface Origin {
   appended?: true;
   /** on such a line, where on the other axis each side has content, in the result (merge.ts) */
   across?: Partial<Record<Side, number[]>>;
+  /**
+   * Other lines of a version that are this line's record, moved (merge.ts `withMovedRecords`):
+   * a reference to a cell on one of them points here, where it would otherwise be #REF!
+   */
+  records?: Partial<Record<SourceSide, number[]>>;
 }
 
 export interface StyleSource {
@@ -131,9 +136,21 @@ export function axisMapFromOrigins(
     map[position] = i + 1;
     if (!last || position > last.from) last = { from: position, to: i + 1 };
   });
-  if (last) return new AxisMap(map, last.to - sourceLength, appendedRun(origins, side));
+  if (last)
+    return new AxisMap(map, last.to - sourceLength, appendedRun(origins, side)).withRecords(
+      recordsOf(origins, side),
+    );
   // an empty sheet on this side: the result's lines are the other side's typing, and move nothing
   return new AxisMap(map, sourceLength ? origins.length - sourceLength : 0);
+}
+
+/** Each line of `side` that is a moved record's, to the result's line holding the record (1-based). */
+export function recordsOf(origins: readonly Origin[], side: SourceSide): Map<number, number> {
+  const out = new Map<number, number>();
+  origins.forEach((origin, i) => {
+    for (const line of origin.records?.[side] ?? []) out.set(line, i + 1);
+  });
+  return out;
 }
 
 /** The lines added past the starting point's end, as `side` sees them; undefined when there are none. */

@@ -136,8 +136,13 @@ export function sheetNameClashConflict(clash: {
   };
 }
 
-/** Both sides added a sheet with the same name and different contents. Decisions: 'main' or 'branch'. */
-export function sheetAddAddConflict(sheetName: string): MergeConflict {
+/**
+ * Both sides added a sheet with the same name and different contents.
+ * Decisions: 'main' or 'branch' (one sheet kept), or 'both': the draft's
+ * kept as `otherName` ("Name (2)"), its formulas pointing at it there (the
+ * seventeenth review, c02: one side's formulas showed #REF!).
+ */
+export function sheetAddAddConflict(sheetName: string, otherName?: string): MergeConflict {
   return {
     id: `addadd|${sheetName}`,
     kind: 'sheet-add-add',
@@ -149,6 +154,14 @@ export function sheetAddAddConflict(sheetName: string): MergeConflict {
     options: [
       { key: 'main', label: 'Keep Main’s sheet' },
       { key: 'branch', label: 'Keep the draft’s sheet' },
+      ...(otherName === undefined
+        ? []
+        : [
+            {
+              key: 'both',
+              label: `Keep both: Main’s as “${sheetName}”, the draft’s as “${otherName}”`,
+            },
+          ]),
     ],
     allowCustom: false,
   };

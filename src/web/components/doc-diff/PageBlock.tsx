@@ -2,6 +2,7 @@
 import type { ReactElement } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, MessageSquareText } from 'lucide-react';
 import type { BlockDiff, DocBlock, DocDiff, DocModel } from '../../../engine/browser';
+import { DECISION_MARK_WORDS, type DecisionMark } from '../sheet-grid/GridCell';
 import { blockClass, blockTestId, sectionName, sideClass } from './items';
 import { BlockShell, ClickableBlock, RunsText, Segs, type Side } from './text';
 
@@ -53,14 +54,18 @@ function BlockContent({
           <ArrowUpFromLine size={11} /> Moved from {sectionName(diff.blocks[moveFrom])}
           {edited ? ', and edited' : ''}
         </span>{' '}
-        {edited ? <Segs segs={block.segments} show={side} /> : after?.text}
+        {edited ? (
+          <Segs segs={block.segments} show={side} before={before} after={after} />
+        ) : after ? (
+          <RunsText block={after} />
+        ) : null}
       </>
     );
   }
   if (block.status === 'inserted')
-    return showsAfter ? <ins className="w">{after?.text}</ins> : null;
-  if (block.status === 'deleted') return showsBefore ? <>{before?.text}</> : null;
-  return <Segs segs={block.segments} show={side} />;
+    return showsAfter && after ? <RunsText block={after} as="ins" /> : null;
+  if (block.status === 'deleted') return showsBefore && before ? <RunsText block={before} /> : null;
+  return <Segs segs={block.segments} show={side} before={before} after={after} />;
 }
 
 /** One paragraph of the diff on the page, as a redline or as two columns. */
@@ -73,6 +78,7 @@ export function PageBlock({
   mode,
   selected,
   threadCount,
+  decision,
   onSelect,
 }: {
   diff: DocDiff;
@@ -83,12 +89,17 @@ export function PageBlock({
   mode: 'inline' | 'sbs';
   selected: boolean;
   threadCount: number;
+  /** a conflict's place, decided or not (the merged file's preview) */
+  decision?: DecisionMark;
   onSelect: (index: number) => void;
 }): ReactElement {
   const blockBefore = block.oldIndex === null ? undefined : before.blocks[block.oldIndex];
   const blockAfter = block.newIndex === null ? undefined : after.blocks[block.newIndex];
   const shell = blockAfter ?? blockBefore;
-  const selectedClass = selected ? 'sel' : '';
+  const selectedClass = `${selected ? 'sel' : ''}${decision ? ` ${decision}` : ''}`;
+  const decidedWords = decision ? (
+    <span className="sr-only">{DECISION_MARK_WORDS[decision]}</span>
+  ) : null;
   const content = (side: Side): ReactElement => (
     <BlockContent diff={diff} block={block} before={blockBefore} after={blockAfter} side={side} />
   );
@@ -109,6 +120,7 @@ export function PageBlock({
           style={block.status === 'deleted' ? { visibility: 'hidden' } : undefined}
         >
           <BlockShell block={blockAfter ?? shell}>{content('after')}</BlockShell>
+          {decidedWords}
           <ThreadMark count={threadCount} />
         </ClickableBlock>
       </div>
@@ -124,6 +136,7 @@ export function PageBlock({
       data-testid={blockTestId(block)}
     >
       <BlockShell block={shell}>{content('both')}</BlockShell>
+      {decidedWords}
       <ThreadMark count={threadCount} />
     </ClickableBlock>
   );

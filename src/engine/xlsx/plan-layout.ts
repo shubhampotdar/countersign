@@ -19,7 +19,7 @@ import type { AlignPair } from '../common/align';
 import { axisMapFrom, type SheetAlignment, type SheetPair } from './align';
 import type { DiffContext } from './diff';
 import { AxisMap, type SheetTransform } from './formula';
-import { sourceSheetName, type MergePlan, type Origin, type SourceSide } from './plan';
+import { recordsOf, sourceSheetName, type MergePlan, type Origin, type SourceSide } from './plan';
 import type { WorkbookModel } from './types';
 
 /**
@@ -96,7 +96,10 @@ export function planLayout(
     if (!rowMoves || !colMoves) return undefined;
     transforms.set(sheet.name.toLowerCase(), {
       newName: mergedSheet.name,
-      rows: axisMapFrom(rowMoves, sheet.rowCount, planned.rows.length),
+      // a cell of a record moved, on a line of the side the merge left out, is where the record is
+      rows: axisMapFrom(rowMoves, sheet.rowCount, planned.rows.length).withRecords(
+        recordsOf(planned.rows, side),
+      ),
       cols: axisMapFrom(colMoves, sheet.colCount, planned.cols.length),
     });
   }

@@ -40,6 +40,8 @@ async function openWith(
   all: Record<string, unknown>[],
   served: Record<string, unknown>[] = all,
   clipped: number[] = [],
+  /** the pack's own first entry, as the page displays it; the served one unless altered */
+  packFirst: Record<string, unknown> = served[0],
 ): Promise<void> {
   const hashes = await Promise.all(all.map((entry) => entryHash(entry)));
   // the signed digest vouches for a clipped entry as shown too (evidence-digest.ts)
@@ -60,7 +62,7 @@ async function openWith(
     '/bootstrap': bootstrap,
     '/change-requests/20/evidence': {
       ...evidence,
-      conflicts: served.slice(0, 1),
+      conflicts: [packFirst],
       cut: { conflicts: all.length },
       cutDigests: { conflicts: await listDigest(lines) },
     },
@@ -108,6 +110,15 @@ describe('a cut list read to its end', () => {
     fireEvent.click(screen.getByTestId('evidence-more-conflicts'));
     await waitFor(() => expect(checkSays()).toContain('do not match the signed record'));
     expect(checkSays()).not.toContain('Checked');
+  });
+
+  it('an entry altered in the pack itself, served right on the list: an alert, never "match"', async () => {
+    const all = [decided(1), decided(2), decided(3)];
+    // the page shows the pack's first entry: it is what is checked, not a fresh copy of it
+    await openWith(all, all, [], { ...all[0], decision: 'draft' });
+    fireEvent.click(screen.getByTestId('evidence-more-conflicts'));
+    await waitFor(() => expect(checkSays()).toContain('do not match the signed record'));
+    expect(checkSays()).not.toContain('match the signed record of this pack.');
   });
 
   it('says so, as an alert, when an entry fetched is not as the pack signed it', async () => {

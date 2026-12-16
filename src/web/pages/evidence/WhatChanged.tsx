@@ -131,7 +131,7 @@ export function WhatChanged({
       <CutNote cut={cut} path="whatChanged.structural" shown={structural.length} />
       {cells.length > 0 ? (
         <TableScroll label="Cells changed">
-          <table className="ev-table" data-testid="evidence-cells">
+          <table className="ev-table ev-cells" data-testid="evidence-cells">
             <thead>
               <tr>
                 <th>Cell</th>

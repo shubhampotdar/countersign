@@ -248,8 +248,19 @@ describe('the evidence page', () => {
     );
     const table = screen.getByTestId('evidence-conflicts');
     expect(within(table).getByTestId('evidence-cut-short').textContent).toContain('cut short');
+    // where the focus is the moment the whole value is on the page, before anything else runs: it
+    // used to fall to the page until an effect after paint moved it (this test failed now and then)
+    let focusWhenShown: Element | null = null;
+    const watch = new MutationObserver(() => {
+      if (focusWhenShown === null && table.textContent?.includes(whole)) {
+        focusWhenShown = document.activeElement;
+      }
+    });
+    watch.observe(table, { childList: true, subtree: true, characterData: true });
     fireEvent.click(within(table).getByTestId('evidence-show-whole'));
     await waitFor(() => expect(within(table).getByText(whole)).toBeTruthy());
+    watch.disconnect();
+    expect((focusWhenShown as Element | null)?.closest('tr')?.textContent).toContain(whole);
     expect(within(table).queryByTestId('evidence-cut-short')).toBeNull();
     // the button pressed is gone: the focus goes to the row shown whole, not to the page
     expect(document.activeElement?.closest('tr')?.textContent).toContain(whole);

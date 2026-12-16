@@ -18,6 +18,7 @@ import type { ConflictVersion, MergeConflict, Resolutions } from '../types';
 import { alignBlocks, DocWork, normText, sectionLabels, wordSegments } from './diff';
 import type { DocBlock, DocModel } from './parse';
 import { mergeHeadersFooters, mergeNotes, type DocPartItem, type NoteChoice } from './items';
+import { movesAlike, paragraphMoves, type ParagraphMove } from './moves';
 
 export interface DocOrigin {
   side: 'main' | 'branch' | 'base';
@@ -473,12 +474,19 @@ function editEditConflict(
  * brought new paragraphs of their own. Both versions cannot be kept.
  */
 function replacedRegion(
+  base: DocModel,
   main: DocModel,
   branch: DocModel,
   mainLayout: SideLayout,
   branchLayout: SideLayout,
   start: number,
-): { end: number; mainInserted: number[]; branchInserted: number[] } | null {
+): {
+  end: number;
+  mainInserted: number[];
+  branchInserted: number[];
+  /** a side's new paragraphs in the region that are no version of the replaced ones: inserts of their own */
+  extras: Set<string>;
+} | null {
   const baseLength = mainLayout.indexOf.length;
   let end = start;
   while (end < baseLength && (mainLayout.indexOf[end] < 0 || branchLayout.indexOf[end] < 0)) end++;
@@ -496,12 +504,214 @@ function replacedRegion(
     inside(mainLayout, branchLayout) ||
     inside(branchLayout, mainLayout);
   if (!touched) return null;
-  const mainInserted = gaps.flatMap((at) => mainLayout.insertedBefore.get(at) ?? []);
-  const branchInserted = gaps.flatMap((at) => branchLayout.insertedBefore.get(at) ?? []);
+  const allMain = gaps.flatMap((at) => mainLayout.insertedBefore.get(at) ?? []);
+  const allBranch = gaps.flatMap((at) => branchLayout.insertedBefore.get(at) ?? []);
+  const extras = extrasOf(
+    base,
+    { main, branch },
+    { main: allMain, branch: allBranch },
+    {
+      main: gaps.slice(0, -1).filter((index) => mainLayout.indexOf[index] < 0).length,
+      branch: gaps.slice(0, -1).filter((index) => branchLayout.indexOf[index] < 0).length,
+    },
+    start,
+    end,
+  );
+  const mainInserted = allMain.filter((index) => !extras.has(`main|${index}`));
+  const branchInserted = allBranch.filter((index) => !extras.has(`branch|${index}`));
   const twins = twinsOf(main, branch, mainInserted, branchInserted);
   const branchOwn = branchInserted.filter((index) => !twins.has(index)).length;
   const mainOwn = mainInserted.length - (branchInserted.length - branchOwn);
-  return mainOwn > 0 && branchOwn > 0 ? { end, mainInserted, branchInserted } : null;
+  return mainOwn > 0 && branchOwn > 0 ? { end, mainInserted, branchInserted, extras } : null;
+}
+
+/**
+ * A side's new paragraphs in a region both sides replaced, beyond as many as
+ * the paragraphs it deleted there, that are like neither a replaced
+ * paragraph nor any of the other side's new ones (word overlap under
+ * PLACE_OVERLAP), where the rest are like one: paragraphs added beside the
+ * rewrite, which go in whichever version is chosen, never dropped with it.
+ */
+function extrasOf(
+  base: DocModel,
+  versions: Record<Side, DocModel>,
+  inserted: Record<Side, number[]>,
+  deleted: Record<Side, number>,
+  start: number,
+  end: number,
+): Set<string> {
+  const extras = new Set<string>();
+  const replaced = base.blocks.slice(start, end).map(wordsOf);
+  for (const side of ['main', 'branch'] as const) {
+    const spare = inserted[side].length - Math.max(1, deleted[side]);
+    if (spare <= 0) continue;
+    const others = inserted[otherSide(side)].map((index) =>
+      wordsOf(versions[otherSide(side)].blocks[index]),
+    );
+    const likeness = inserted[side].map((index) => {
+      const words = wordsOf(versions[side].blocks[index]);
+      return Math.max(0, ...[...replaced, ...others].map((one) => overlap(words, one)));
+    });
+    const unlike = inserted[side].filter((_, k) => likeness[k] < PLACE_OVERLAP);
+    // only where something else is the rewrite: all unlike says nothing about which is which
+    if (unlike.length === inserted[side].length || !unlike.length) continue;
+    for (const index of unlike.slice(0, spare)) extras.add(`${side}|${index}`);
+  }
+  return extras;
+}
+
+/** What the paragraphs each side moved change in the merge (moves.ts, the seventeenth review, must 2). */
+interface MovesApplied {
+  /** a side's inserted paragraph (`side|index`) the merge leaves out: a move undone */
+  skip: Set<string>;
+  /** a side's inserted paragraph written as another version of it: the move carries an edit */
+  instead: Map<string, DocOrigin>;
+  /** paragraphs of the starting point a side moved away while the other edited them: gone from there, no question */
+  movedAway: Set<number>;
+}
+
+const SIDE_NAME: Record<Side, string> = { main: 'Main', branch: 'this draft' };
+const otherSide = (side: Side): Side => (side === 'main' ? 'branch' : 'main');
+
+/**
+ * Each paragraph a side moved, where the other side deleted, edited or moved
+ * it: a deletion sticks (a move unedited goes; one edited is asked), an edit
+ * goes with the move to its new place, two moves to different places are
+ * asked as a move.
+ */
+function applyMoves(
+  base: DocModel,
+  versions: Record<Side, DocModel>,
+  layouts: Record<Side, SideLayout>,
+  sections: (string | undefined)[],
+  log: ConflictLog,
+  work: DocWork,
+): MovesApplied {
+  const applied: MovesApplied = { skip: new Set(), instead: new Map(), movedAway: new Set() };
+  const moves: Record<Side, ParagraphMove[]> = {
+    main: paragraphMoves(base, versions.main, layouts.main),
+    branch: paragraphMoves(base, versions.branch, layouts.branch),
+  };
+  const key = (side: Side, index: number) => `${side}|${index}`;
+  for (const side of ['main', 'branch'] as const)
+    for (const move of moves[side]) {
+      const other = otherSide(side);
+      const baseBlock = base.blocks[move.base];
+      const moved = versions[side].blocks[move.index];
+      const section = sections[move.base] ? `${sections[move.base]}` : `Paragraph ${move.base + 1}`;
+      const theirs = moves[other].find((one) => one.base === move.base);
+      if (theirs) {
+        // both moved it: asked once, from Main's side, unless to one place as one paragraph
+        if (side === 'branch') continue;
+        const there = versions.branch.blocks[theirs.index];
+        if (theirs.gap === move.gap && signature(there) === signature(moved)) continue;
+        const conflict: MergeConflict = {
+          id: `paramove|${move.base}`,
+          kind: 'paragraph',
+          sheet: 'Document',
+          location: `Paragraph ${move.base + 1} (at the starting point)`,
+          label: section,
+          description:
+            'Both Main and this draft moved this paragraph, to different places. Where should it go?',
+          base: { exists: true, text: normText(baseBlock.text) },
+          main: { exists: true, text: normText(moved.text) },
+          branch: { exists: true, text: normText(there.text) },
+          options: [
+            { key: 'main', label: 'Where Main moved it' },
+            { key: 'branch', label: 'Where the draft moved it' },
+          ],
+          allowCustom: false,
+        };
+        const winner: Side = log.decide(conflict, 'main') === 'branch' ? 'branch' : 'main';
+        const [won, lost] = winner === 'main' ? [move, theirs] : [theirs, move];
+        applied.skip.add(key(otherSide(winner), lost.index));
+        // the loser's edit, where the winner moved it unedited, goes with it
+        if (!won.edited && lost.edited)
+          applied.instead.set(key(winner, won.index), {
+            side: otherSide(winner),
+            index: lost.index,
+          });
+        continue;
+      }
+      const otherIndex = layouts[other].indexOf[move.base];
+      if (otherIndex < 0) {
+        // the other side deleted it: the deletion sticks, unless the move also reworded it
+        if (!move.edited) {
+          applied.skip.add(key(side, move.index));
+          continue;
+        }
+        const conflict = deleteEditConflict(
+          move.base,
+          section,
+          baseBlock,
+          side === 'main' ? moved : undefined,
+          side === 'branch' ? moved : undefined,
+          other,
+          work,
+        );
+        conflict.description = `${other === 'main' ? 'Main' : 'This draft'} deleted this paragraph, but ${SIDE_NAME[side]} moved it and edited it.`;
+        if (log.decide(conflict, 'delete') !== 'keep') applied.skip.add(key(side, move.index));
+        continue;
+      }
+      const kept = versions[other].blocks[otherIndex];
+      if (same(kept, baseBlock)) continue;
+      // the other side edited it: it goes from where it was, with that edit, to where it was moved
+      applied.movedAway.add(move.base);
+      if (!move.edited) {
+        applied.instead.set(key(side, move.index), { side: other, index: otherIndex });
+        continue;
+      }
+      if (same(kept, moved)) continue;
+      const [mainBlock, branchBlock] = side === 'main' ? [moved, kept] : [kept, moved];
+      const conflict = editEditConflict(
+        move.base,
+        otherIndex,
+        section,
+        baseBlock,
+        mainBlock,
+        branchBlock,
+        work,
+      );
+      conflict.id = `paramoved|${move.base}`;
+      conflict.description = `${side === 'main' ? 'Main' : 'This draft'} moved this paragraph and edited it, and ${SIDE_NAME[other]} edited it too, differently.`;
+      const choice = log.decide(conflict, 'main');
+      const typed = typedText(choice);
+      const indexOf = {
+        main: side === 'main' ? move.index : otherIndex,
+        branch: side === 'branch' ? move.index : otherIndex,
+      };
+      applied.instead.set(
+        key(side, move.index),
+        typed !== undefined
+          ? { side, index: move.index, customText: typed }
+          : choice === 'base'
+            ? { side: 'base', index: move.base }
+            : choice === 'branch'
+              ? { side: 'branch', index: indexOf.branch }
+              : { side: 'main', index: indexOf.main },
+      );
+    }
+  return applied;
+}
+
+/**
+ * A paragraph one side rewrote whole where it stood (deleted, and one new
+ * paragraph in its place), which the other side edited: the rewrite is that
+ * side's version of the paragraph, so the two are asked as two wordings of
+ * it, never as a deletion with the new paragraph kept besides (the
+ * seventeenth review's look at the web, must 2). Undefined when it is not.
+ */
+function rewriteAt(
+  gap: number,
+  layout: SideLayout,
+  skip: (index: number) => boolean,
+): number | undefined {
+  const baseLength = layout.indexOf.length;
+  if (layout.insertedBefore.get(gap)?.length) return undefined;
+  // the paragraph alone was deleted on this side
+  if (gap + 1 < baseLength && layout.indexOf[gap + 1] < 0) return undefined;
+  const after = (layout.insertedBefore.get(gap + 1) ?? []).filter((index) => !skip(index));
+  return after.length === 1 ? after[0] : undefined;
 }
 
 export function mergeDocs(
@@ -513,12 +723,34 @@ export function mergeDocs(
   const log = new ConflictLog(resolutions);
   const work = new DocWork();
   const baseLength = base.blocks.length;
-  const mainLayout = sideLayout(placed(alignBlocks(base, main, work), base, main), baseLength);
-  const branchLayout = sideLayout(
+  const mainAligned = sideLayout(placed(alignBlocks(base, main, work), base, main), baseLength);
+  const branchAligned = sideLayout(
     placed(alignBlocks(base, branch, work), base, branch),
     baseLength,
   );
+  // a swap of two paragraphs, read as the paragraph the other side moved
+  const { main: mainLayout, branch: branchLayout } = movesAlike(
+    base,
+    { main, branch },
+    { main: mainAligned, branch: branchAligned },
+  );
   const sections = sectionLabels(base);
+  const moves = applyMoves(
+    base,
+    { main, branch },
+    { main: mainLayout, branch: branchLayout },
+    sections,
+    log,
+    work,
+  );
+  /** paragraphs taken as one side's rewrite of a paragraph the other side edited: written there, not again */
+  const rewrites = new Set<string>();
+  /** A side's inserted paragraph into the merged document, as the moves and rewrites say. */
+  const insertion = (side: Side, index: number): DocOrigin | undefined => {
+    const key = `${side}|${index}`;
+    if (moves.skip.has(key) || rewrites.has(key)) return undefined;
+    return moves.instead.get(key) ?? { side, index };
+  };
   // a paragraph's notes are part of it: an edit to them is an edit of the paragraph
   const notes = {
     base: notesByBlock(base),
@@ -534,7 +766,7 @@ export function mergeDocs(
   const origins: DocOrigin[] = [];
 
   for (let start = 0; start <= baseLength; start++) {
-    const region = replacedRegion(main, branch, mainLayout, branchLayout, start);
+    const region = replacedRegion(base, main, branch, mainLayout, branchLayout, start);
     let gap = start;
     if (region) {
       // both replaced the same paragraphs, differently: one side's version of them, never both
@@ -550,11 +782,25 @@ export function mergeDocs(
       );
       const winner: Side = log.decide(conflict, 'main') === 'branch' ? 'branch' : 'main';
       const layout = winner === 'main' ? mainLayout : branchLayout;
+      const loser = otherSide(winner);
+      const loserLayout = loser === 'main' ? mainLayout : branchLayout;
+      const take = (side: Side, index: number) => {
+        const origin = insertion(side, index);
+        if (!origin) return;
+        origins.push(origin);
+        stats.inserted++;
+      };
       for (let at = start; at <= region.end; at++) {
-        for (const index of layout.insertedBefore.get(at) ?? []) {
-          origins.push({ side: winner, index });
-          stats.inserted++;
-        }
+        // the other side's paragraphs added beside the rewrite stay, where they stood: those
+        // before its own rewrite here go before the winner's, the rest after (Track A, gap 2)
+        const losers = loserLayout.insertedBefore.get(at) ?? [];
+        const firstOwn = losers.findIndex((index) => !region.extras.has(`${loser}|${index}`));
+        const [before, after] =
+          firstOwn < 0 ? [losers, []] : [losers.slice(0, firstOwn), losers.slice(firstOwn)];
+        const extra = (index: number) => region.extras.has(`${loser}|${index}`);
+        for (const index of before) if (extra(index)) take(loser, index);
+        for (const index of layout.insertedBefore.get(at) ?? []) take(winner, index);
+        for (const index of after) if (extra(index)) take(loser, index);
         if (at === region.end) break;
         if (layout.indexOf[at] < 0) stats.deleted++;
         else origins.push({ side: winner, index: layout.indexOf[at] });
@@ -572,12 +818,16 @@ export function mergeDocs(
       // first, the draft's after; one inserted by both appears once
       const twins = twinsOf(main, branch, mainInserted, branchInserted);
       for (const mainIndex of mainInserted) {
-        origins.push({ side: 'main', index: mainIndex });
+        const origin = insertion('main', mainIndex);
+        if (!origin) continue;
+        origins.push(origin);
         stats.inserted++;
       }
       for (const branchIndex of branchInserted) {
         if (twins.has(branchIndex)) continue;
-        origins.push({ side: 'branch', index: branchIndex });
+        const origin = insertion('branch', branchIndex);
+        if (!origin) continue;
+        origins.push(origin);
         stats.inserted++;
       }
     }
@@ -597,8 +847,43 @@ export function mergeDocs(
       const keeper: Side = deletedBy === 'main' ? 'branch' : 'main';
       const keptNotes = notesChanged(keeper, keeper === 'main' ? mainIndex : branchIndex, gap);
       const reworded = signature(kept) !== signature(baseBlock);
-      if (!reworded && !keptNotes) {
+      if ((!reworded && !keptNotes) || moves.movedAway.has(gap)) {
         stats.deleted++;
+        continue;
+      }
+      // the deleting side rewrote it in place: two wordings of the paragraph, asked as such
+      const layoutOf = deletedBy === 'main' ? mainLayout : branchLayout;
+      const rewrite = reworded
+        ? rewriteAt(gap, layoutOf, (index) => !insertion(deletedBy, index))
+        : undefined;
+      if (rewrite !== undefined) {
+        const keeperIndex = keeper === 'main' ? mainIndex : branchIndex;
+        const rewritten = (deletedBy === 'main' ? main : branch).blocks[rewrite];
+        const [mainVersion, branchVersion] =
+          deletedBy === 'main' ? [rewritten, kept] : [kept, rewritten];
+        const conflict = editEditConflict(
+          gap,
+          deletedBy === 'main' ? rewrite : keeperIndex,
+          section,
+          baseBlock,
+          mainVersion as DocBlock,
+          branchVersion as DocBlock,
+          work,
+        );
+        conflict.id = `pararewrite|${gap}|${deletedBy}`;
+        conflict.description = `${deletedBy === 'main' ? 'Main' : 'This draft'} rewrote this paragraph, and ${SIDE_NAME[keeper]} edited it.`;
+        rewrites.add(`${deletedBy}|${rewrite}`);
+        const choice = log.decide(conflict, 'main');
+        const typed = typedText(choice);
+        const indexOf = {
+          main: deletedBy === 'main' ? rewrite : keeperIndex,
+          branch: deletedBy === 'branch' ? rewrite : keeperIndex,
+        };
+        if (typed !== undefined)
+          origins.push({ side: 'main', index: indexOf.main, customText: typed });
+        else if (choice === 'base') origins.push({ side: 'base', index: gap });
+        else if (choice === 'branch') origins.push({ side: 'branch', index: indexOf.branch });
+        else origins.push({ side: 'main', index: indexOf.main });
         continue;
       }
       const conflict = deleteEditConflict(

@@ -99,13 +99,22 @@ function fromStorage(at: string): string | null {
   }
 }
 
+/**
+ * Places whose last write storage refused: only these are written again when storage works. A
+ * place written fine is never written again unasked, so showing a tab does not put its copy back
+ * over what another tab of the person wrote since.
+ */
+const unwritten = new Set<string>();
+
 /** Writes one copy; false when storage refuses it. */
 function copied(at: string, text: string): boolean {
   try {
     if (text) storageOf(at).setItem(at, text);
     else storageOf(at).removeItem(at);
+    unwritten.delete(at);
     return true;
   } catch {
+    unwritten.add(at);
     return false;
   }
 }
@@ -130,7 +139,7 @@ function forgetIn(storage: () => Storage, mine: string): boolean {
 /** Every copy this page holds, written to storage again: true when storage took them all. */
 function copiedAll(): boolean {
   let all = true;
-  for (const [at, text] of memory) all = copied(at, text) && all;
+  for (const at of unwritten) all = copied(at, memory.get(at) ?? '') && all;
   return all;
 }
 
@@ -161,8 +170,20 @@ export function readKept(key: string): string {
 export function writeKept(key: string, text: string): void {
   if (owner === null) return;
   const at = stored(owner, key);
+  if (text !== '' && wroteSince(at)) tellWrittenElsewhere(key);
   memory.set(at, text);
   toStorage(at, text);
+}
+
+/**
+ * Whether another tab wrote this place, shared by the person's tabs, since this page last read or
+ * wrote it: this page's write now puts its own over that tab's, which a reload of either finds no
+ * more. The tab writing is told, as the other is (`onStorage`).
+ */
+function wroteSince(at: string): boolean {
+  if (!lastingAt.has(at)) return false;
+  const theirs = fromStorage(at);
+  return Boolean(theirs) && theirs !== (memory.get(at) ?? '');
 }
 
 /** Forgets everything kept for `person` in this page, this tab and past it. */
@@ -229,7 +250,11 @@ function onStorage(event: StorageEvent): void {
   if (!event.key.startsWith(mine)) return;
   const held = memory.get(event.key);
   if (!held || held === event.newValue) return;
-  for (const listener of writtenElsewhere.get(event.key.slice(mine.length)) ?? []) listener();
+  tellWrittenElsewhere(event.key.slice(mine.length));
+}
+
+function tellWrittenElsewhere(key: string): void {
+  for (const listener of writtenElsewhere.get(key) ?? []) listener();
 }
 
 if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
@@ -242,10 +267,12 @@ export interface KeptWork {
   readonly merges: number;
   /** comments, replies, review notes and requests for review typed and not yet sent */
   readonly texts: number;
+  /** of all these, how many only the person's other tabs of this browser hold (kept-tabs.ts) */
+  readonly elsewhere?: number;
 }
 
 /** The kind of work a key holds; null for what is only bookkeeping (a pause, an awaited answer). */
-function workOf(key: string): keyof KeptWork | null {
+export function workOf(key: string): 'drafts' | 'merges' | 'texts' | null {
   if (key.startsWith('editor:')) return 'drafts';
   if (key.startsWith('decisions:')) return 'merges';
   return /^(comment|reply|review|ask-review|placed-copy):/.test(key) ? 'texts' : null;
@@ -282,6 +309,24 @@ export function keptWork(person: string): KeptWork {
     if (kind) work[kind] += 1;
   }
   return work;
+}
+
+/**
+ * What this tab keeps for `person`, as other tabs are told it (kept-tabs.ts): each place, its key
+ * past the person's prefix, with its text. This page's copies, this tab's session storage, and
+ * local storage, which every tab shares (so the asker counts a place there once, by its text).
+ */
+export function keptHereFor(person: string): [string, string][] {
+  const mine = `${PREFIX}${person}:`;
+  const places = new Set([
+    ...heldFor(person).map(([at]) => at),
+    ...storedFor(() => sessionStorage, mine),
+    ...storedFor(() => localStorage, mine),
+  ]);
+  return [...places].flatMap((at): [string, string][] => {
+    const text = memory.get(at) ?? fromStorage(at) ?? '';
+    return text === '' ? [] : [[at.slice(mine.length), text]];
+  });
 }
 
 /** What is kept for `person` in this page: the copies held, with something in them. */

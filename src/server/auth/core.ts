@@ -3,6 +3,12 @@ import type { Db } from '../db';
 import { HttpError } from '../errors';
 import type { Passwords } from './passwords';
 import { RateLimit } from './rate-limit';
+import { REBASE_PREVIEWS_PER_PERSON } from '../../shared/api/drafts';
+import {
+  CONFLICT_READS_PER_PERSON,
+  MERGED_DIFFS_PER_PERSON,
+} from '../../shared/api/change-requests';
+import { EVIDENCE_PACKS_PER_PERSON, EVIDENCE_PAGES_PER_PERSON } from '../../shared/api/evidence';
 
 const MINUTE = 60_000;
 
@@ -52,6 +58,33 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
     compare: make(60, 15, 'Too many comparisons'),
     // each saves a version, which costs engine work: per person
     edits: make(30, 1, 'Too many versions saved'),
+    // each works out edits and a merge, stored nowhere: per person
+    rebasePreviews: make(
+      REBASE_PREVIEWS_PER_PERSON.max,
+      REBASE_PREVIEWS_PER_PERSON.minutes,
+      'Too many previews',
+    ),
+    // reads that cost engine work or a page of hashing: per person, after the access check
+    conflictReads: make(
+      CONFLICT_READS_PER_PERSON.max,
+      CONFLICT_READS_PER_PERSON.minutes,
+      'Too many conflicts asked for',
+    ),
+    evidencePacks: make(
+      EVIDENCE_PACKS_PER_PERSON.max,
+      EVIDENCE_PACKS_PER_PERSON.minutes,
+      'Too many evidence packs asked for',
+    ),
+    evidencePages: make(
+      EVIDENCE_PAGES_PER_PERSON.max,
+      EVIDENCE_PAGES_PER_PERSON.minutes,
+      'Too many pages of evidence asked for',
+    ),
+    mergedDiffs: make(
+      MERGED_DIFFS_PER_PERSON.max,
+      MERGED_DIFFS_PER_PERSON.minutes,
+      'Too many merged-file comparisons asked for',
+    ),
     // each writes a workspace and an audit row: per person
     createWorkspace: make(20, 60, 'Too many workspaces created'),
   };
@@ -71,6 +104,11 @@ export type LimitName =
   | 'uploads'
   | 'compare'
   | 'edits'
+  | 'rebasePreviews'
+  | 'conflictReads'
+  | 'evidencePacks'
+  | 'evidencePages'
+  | 'mergedDiffs'
   | 'createWorkspace';
 
 export interface IdentityCore {

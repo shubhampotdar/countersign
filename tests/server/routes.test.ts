@@ -242,6 +242,7 @@ describe('every route', () => {
       mainVersionId: number;
       draftVersionId: number;
     };
+    await ok('POST', `/change-requests/${cr.id}/merged-diff`, { json: { against: 'draft' } });
     merged = await ok('POST', `/change-requests/${cr.id}/merge`, {
       json: { mainVersionId: preview.mainVersionId, draftVersionId: preview.draftVersionId },
       user: 'vp',
@@ -322,6 +323,11 @@ describe('every route', () => {
       blocks: [{ index: 3, text: 'A later fourth paragraph.' }],
     };
     await ok('POST', `/drafts/${docDraft.id}/rebase-preview`, { json: later });
+    // no conflict here to read whole: reached, and refused as such
+    const none = await call('POST', `/drafts/${docDraft.id}/rebase-conflict`, {
+      json: { ...later, conflictId: 'paragraph|3' },
+    });
+    expect(none.status).toBe(404);
     await ok('POST', `/drafts/${docDraft.id}/rebase`, { json: later });
     const docCr = await ok<ChangeRequestRecord>('POST', `/drafts/${docDraft.id}/change-request`, {
       json: { title: 'Tenant wording' },

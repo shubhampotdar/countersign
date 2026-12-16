@@ -17,9 +17,11 @@ import {
   canonicalFormula,
   onlyMoved,
   runReads,
+  sameFormula,
   transformFormula,
   type SheetTransform,
 } from './formula';
+import { recordRanges } from './range-records';
 import { colLabel, joinLabels, rowLabel } from './labels';
 import { spilledCells } from './align';
 import {
@@ -362,7 +364,11 @@ class CellMerger {
   }
 
   /** Formulas whose ranges met the lines added past the end: carried through them, or ending before them. */
-  private readonly runFormulas = { carried: [] as string[], before: [] as string[] };
+  private readonly runFormulas = {
+    carried: [] as string[],
+    before: [] as string[],
+    followed: [] as string[],
+  };
 
   sheets(): SheetModel[] {
     const sheets = this.planSheets.map((planSheet) => this.mergeSheet(planSheet));
@@ -380,7 +386,11 @@ class CellMerger {
       this.notices?.push(
         `${blockedNames.length === 1 ? 'A formula whose results fill' : `${blockedNames.length} formulas whose results fill`} the cells beside ${blockedNames.length === 1 ? 'it has' : 'them have'} a value typed in ${blockedNames.length === 1 ? 'its' : 'their'} way, so Excel shows #SPILL! there; ${blockedNames.length === 1 ? 'it is' : 'they are'} not recalculated: ${blockedNames.join(', ')}.`,
       );
-    const { carried, before } = this.runFormulas;
+    const { carried, before, followed } = this.runFormulas;
+    if (followed.length)
+      this.notices?.push(
+        `${followed.length === 1 ? 'A formula' : `${followed.length} formulas`} pointing at a record that was moved ${followed.length === 1 ? 'points' : 'point'} at it where it went, with any edit to ${followed.length === 1 ? 'the formula' : 'them'}: ${named(followed)}.`,
+      );
     if (carried.length)
       this.notices?.push(
         `${carried.length === 1 ? 'A formula' : `${carried.length} formulas`} reading through a record added past the end of the data now ${carried.length === 1 ? 'reads' : 'read'} through the last record both sides added: ${named(carried)}.`,
@@ -624,15 +634,16 @@ class CellMerger {
    */
   private noteRun(at: CellTarget, side: SourceSide, source: SideCell, merged: CellModel): void {
     if (!source.cell?.formula || !merged.formula) return;
-    const { carried, before } = runReads;
+    const { carried, before, followed } = runReads;
     runReads.own = { r: at.r, c: at.c };
     try {
       this.into(source.cell.formula, side, source.sheet.name);
     } finally {
       runReads.own = undefined;
     }
-    if (runReads.carried === carried && runReads.before === before) return;
     const name = `${quoteSheetName(at.planSheet.name)}!${toA1(at.r, at.c)} (=${merged.formula})`;
+    if (runReads.followed > followed) this.runFormulas.followed.push(name);
+    if (runReads.carried === carried && runReads.before === before) return;
     this.runFormulas[runReads.carried > carried ? 'carried' : 'before'].push(name);
   }
 
@@ -649,6 +660,32 @@ class CellMerger {
     if (was === undefined || is === undefined || !this.fromBase) return false;
     const transforms = this.fromBase[side];
     return onlyMoved(was, base.sheet.name, (name) => transforms.get(name.toLowerCase()), is);
+  }
+
+  /**
+   * The formula in the merged file when all three versions hold it in one
+   * shape and each side moved its ranges only by its own rows (deleting,
+   * inserting, moving, sorting): each range covering every record any
+   * version's covers (range-records.ts). Undefined otherwise.
+   */
+  private recordRanges(base: SideCell, main: SideCell, branch: SideCell): string | undefined {
+    const [was, mine, theirs] = [base.cell?.formula, main.cell?.formula, branch.cell?.formula];
+    if (!this.fromBase || was === undefined || mine === undefined || theirs === undefined)
+      return undefined;
+    if (!was.includes(':')) return undefined;
+    const fromBase = this.fromBase;
+    const from = (side: Side) => (name: string) => fromBase[side].get(name.toLowerCase());
+    return recordRanges({
+      base: { formula: was, sheet: base.sheet.name },
+      main: { formula: mine, sheet: main.sheet.name },
+      branch: { formula: theirs, sheet: branch.sheet.name },
+      fromBase: { main: from('main'), branch: from('branch') },
+      toMerged: {
+        base: this.sides.base.lookup,
+        main: this.sides.main.lookup,
+        branch: this.sides.branch.lookup,
+      },
+    });
   }
 
   /** All three sides have the cell: take the side that changed it, or ask. */
@@ -677,13 +714,31 @@ class CellMerger {
     }
     const mainSame = sameContent(mainContent, baseContent);
     const branchSame = sameContent(branchContent, baseContent);
-    const mainUnchanged = mainSame || this.movedOnly(base, 'main', main);
-    const branchUnchanged = branchSame || this.movedOnly(base, 'branch', branch);
+    // a formula whose ranges each side changed only by its own rows: its ranges cover every record
+    const records = this.recordRanges(base, main, branch);
+    // a formula a side left as the starting point typed it, though its rows moved under it (a sort,
+    // which Excel does not move references for): that side did not touch it (should 2)
+    const asTyped = (source: SideCell): boolean =>
+      !!source.cell?.formula && !!base.cell?.formula && source.cell.formula === base.cell.formula;
+    const mainUnchanged =
+      mainSame || records !== undefined || asTyped(main) || this.movedOnly(base, 'main', main);
+    const branchUnchanged =
+      branchSame ||
+      records !== undefined ||
+      asTyped(branch) ||
+      this.movedOnly(base, 'branch', branch);
     const position: Pos = { sheet: at.planSheet.name, r: at.r, c: at.c };
     let take: Side = 'main';
     if (mainUnchanged && branchUnchanged)
-      // the copy that is the starting point's where the result has it; a break a side made is that side's
-      take = brokenOnlyIn(branch, main) ? 'branch' : mainSame || !branchSame ? 'main' : 'branch';
+      // the copy that is the starting point's where the result has it; a break a side made is that
+      // side's; a formula left as typed where the side's rows moved under it reads as that side's file
+      take = brokenOnlyIn(branch, main)
+        ? 'branch'
+        : !branchSame && asTyped(branch) && records === undefined
+          ? 'branch'
+          : mainSame || !branchSame
+            ? 'main'
+            : 'branch';
     else if (mainUnchanged) {
       take = 'branch';
       this.counts.fromBranch++;
@@ -706,13 +761,15 @@ class CellMerger {
       formatSignature(main.cell) === baseFormat && formatSignature(branch.cell) !== baseFormat;
     const styleSide: Side = branchChangedFormat ? 'branch' : 'main';
     const source = take === 'main' ? main : branch;
+    const materialised = this.materialise(source.cell, take, source.sheet.name, at.r, at.c);
+    // the record-covering formula, where it differs from the one taken: as written otherwise, so
+    // what is known of a formula nothing moved (a "not recalculated" mark) still finds it
+    if (materialised?.formula && records !== undefined) {
+      const covering = this.sides.main.names(records);
+      if (!sameFormula(covering, materialised.formula)) materialised.formula = covering;
+    }
     const merged = this.checkNames(
-      this.checkDangling(
-        this.materialise(source.cell, take, source.sheet.name, at.r, at.c),
-        source,
-        take,
-        at.planSheet,
-      ),
+      this.checkDangling(materialised, source, take, at.planSheet),
       source,
       take,
       at.planSheet,

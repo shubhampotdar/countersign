@@ -21,6 +21,20 @@ export function keptWorkWords(work: KeptWork): string {
       ? `${work.texts} ${plural(work.texts, 'comment or note', 'comments or notes')} typed and not yet sent`
       : null,
   ].filter((part): part is string => part !== null);
-  if (parts.length < 2) return parts.join('');
-  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  const said =
+    parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  return `${said}${whereElse(work)}`;
+}
+
+/** Where the work only other tabs hold is: " (1 of them in another tab of this browser)". */
+function whereElse(work: KeptWork): string {
+  const elsewhere = work.elsewhere ?? 0;
+  if (elsewhere === 0) return '';
+  const all = work.drafts + work.merges + work.texts;
+  if (elsewhere === all) {
+    return all === 1 ? ' (in another tab of this browser)' : ' (all in other tabs of this browser)';
+  }
+  return elsewhere === 1
+    ? ' (1 of them in another tab of this browser)'
+    : ` (${elsewhere} of them in other tabs of this browser)`;
 }

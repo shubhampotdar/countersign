@@ -86,6 +86,19 @@ function personOf(wf: Workflow, userId: string | null | undefined): PersonRef | 
 }
 
 /**
+ * Who decided a conflict, as they were named when they decided (kept with the decision); live
+ * only for a decision kept before names were (none since migration 19 copied them in).
+ */
+function deciderOf(
+  c: MergeDecision,
+  person: (userId: string | null | undefined) => PersonRef | null,
+): PersonRef | null {
+  if (c.decidedBy && c.decidedByName !== undefined)
+    return { id: c.decidedBy, name: c.decidedByName, title: c.decidedByTitle ?? '' };
+  return person(c.decidedBy);
+}
+
+/**
  * The conflicts a merged request's merge decided, whole, as the merge kept them: the pack shows
  * the first ENTRIES_SHOWN of them, clipped; `GET /change-requests/:id/conflicts/:conflictId` one.
  */
@@ -100,7 +113,7 @@ export function decidedConflicts(wf: Workflow, crId: number): EvidenceConflict[]
     return people.get(userId) ?? null;
   };
   return (JSON.parse(merge.decisions ?? '[]') as MergeDecision[]).map((c) =>
-    decidedConflict(c, person(c.decidedBy), merge.createdAt),
+    decidedConflict(c, deciderOf(c, person), merge.createdAt),
   );
 }
 
@@ -116,7 +129,11 @@ export function decidedConflictOf(
   const kept = wf.db.merges.decision(crId, conflictId);
   if (!kept) return undefined;
   const c = JSON.parse(kept.decision) as MergeDecision;
-  return decidedConflict(c, personOf(wf, c.decidedBy), kept.createdAt);
+  return decidedConflict(
+    c,
+    deciderOf(c, (id) => personOf(wf, id)),
+    kept.createdAt,
+  );
 }
 
 function decidedConflict(
@@ -202,7 +219,7 @@ function decidedConflictsPart(
   };
   const part = decisions.map((text) => {
     const c = JSON.parse(text) as MergeDecision;
-    return decidedConflict(c, person(c.decidedBy), createdAt);
+    return decidedConflict(c, deciderOf(c, person), createdAt);
   });
   return { total, part, mergeId };
 }

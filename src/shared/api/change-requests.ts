@@ -664,6 +664,110 @@ export const previewMerge = endpoint({
 });
 
 /**
+ * What the merged-file diff is asked about: the decisions, as the preview takes them (undecided
+ * conflicts are Main's for now); which side to compare the merged file with, Main ('main', the
+ * default: what the merge would change on Main) or the draft ('draft': what Main brings to the
+ * draft); and, for a workbook, which sheet (by its name in the comparison; the default is the
+ * first sheet with changes).
+ */
+export const MergedDiffBody = Decided.extend({
+  against: z.enum(['main', 'draft']).default('main'),
+  sheet: z.string().max(200).optional(),
+});
+
+/** One sheet of the merged-file comparison: its name, as the merged file has it unless removed. */
+export const MergedDiffSheet = z.object({
+  name: z.string(),
+  status: z.enum(['added', 'removed', 'renamed', 'modified', 'unchanged']),
+  /** the entries the comparison lists for this sheet */
+  changes: z.number().int(),
+});
+
+/**
+ * Where one decision wrote in the merged file: the cells (A1, on `sheet`) of a workbook, or the
+ * paragraph or table (its index among the merged document's blocks). A single cell's decision
+ * to keep Main's is listed too. Only the sheet shown carries its conflicts.
+ */
+export const DecidedPlace = z.object({
+  conflictId: z.string(),
+  sheet: z.string().optional(),
+  cells: z.array(z.string()).optional(),
+  block: z.number().int().optional(),
+});
+
+const MergedDiffExtra = {
+  mainVersionId: Id,
+  draftVersionId: Id,
+  against: z.enum(['main', 'draft']),
+  /** `decisionsToken` of the decisions this answer was worked out with: drop an answer that is not the page's */
+  decisions: z.string(),
+  /** conflicts not decided, shown as Main's for now */
+  unresolved: z.number().int(),
+  /** every sheet of the comparison; empty for a document */
+  sheets: z.array(MergedDiffSheet),
+  /** the sheet shown, which `before`, `after` and `diff` hold alone; null for a document */
+  sheet: z.string().nullable(),
+  /** where the decisions wrote, on the sheet shown */
+  decided: z.array(DecidedPlace),
+  /**
+   * where the conflicts not decided yet are, on the sheet shown: they show Main's for now, and
+   * are placed where a decision other than Main's would write
+   */
+  undecided: z.array(DecidedPlace),
+  /**
+   * conflicts of the view shown, decided or not, marked in neither list: past the conflicts
+   * looked for (20 besides single cells), a decision that keeps Main's other than a single
+   * cell's, or one found nowhere. The first UNPLACED_SHOWN; `unplacedCount` gives how many
+   */
+  unplaced: z.array(z.string()),
+  unplacedCount: z.number().int(),
+  /** key outputs on the sheet shown, in the compared side and in the merged file; null for a document */
+  outputs: z.array(KeyOutputPlacement).nullable(),
+  /** cells of the sheet shown the merged file holds not recalculated, as 'Sheet 1'!B4 */
+  notRecalculated: z.array(z.string()),
+};
+
+/**
+ * The merged file as a diff before merging, with these decisions, compared with Main or with the
+ * draft. A workbook comes one sheet at a time, in the shape of a whole workbook holding that one
+ * sheet (`before`, `after`, and `diff` with that sheet's entry; its counts and item lists are
+ * the whole comparison's); a document comes whole. `refused` says why the merged file could
+ * not be worked out or compared, in place of it.
+ */
+export const MergedDiff = z.discriminatedUnion('kind', [
+  XlsxComparison.extend(MergedDiffExtra),
+  DocxComparison.extend(MergedDiffExtra),
+  z.object({
+    kind: z.literal('refused'),
+    fileKind: FileKind,
+    refusal: Refusal,
+    ...MergedDiffExtra,
+  }),
+]);
+export type MergedDiff = z.infer<typeof MergedDiff>;
+
+/**
+ * Merged-file diffs one person may ask for in a while (`getMergedDiff`): each may work out a
+ * merge and compare it. Past it, 429 with Retry-After.
+ */
+export const MERGED_DIFFS_PER_PERSON = { max: 60, minutes: 1 };
+
+/**
+ * 404 for a sheet the comparison does not have; 400 for a decision a conflict does not offer.
+ * Writes nothing.
+ */
+export const getMergedDiff = endpoint({
+  method: 'POST',
+  path: '/change-requests/:id/merged-diff',
+  summary: 'The merged file, with these conflict decisions, as a diff from Main or the draft',
+  access: 'user',
+  params: CrParams,
+  body: MergedDiffBody,
+  entriesAtMost: { resolutions: DECISIONS_MOST },
+  response: MergedDiff,
+});
+
+/**
  * One conflict whole, where answers show it clipped: while the request is open, as Main and
  * the draft stand now (`state` open, with the versions it was worked out on); once merged, the
  * decision the merge kept (`state` merged). 404 when the request has no conflict with that id

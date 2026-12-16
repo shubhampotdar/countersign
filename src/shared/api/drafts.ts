@@ -9,6 +9,7 @@ import { WorkspaceAccess } from './members';
 import {
   CellAddress,
   DiffCounts,
+  MergeConflict,
   ParagraphIndex,
   RowNumber,
   SheetName,
@@ -162,7 +163,7 @@ export const editDocumentDraft = endpoint({
 /**
  * Edits made on one version of a draft (`editedOn`), put on its newest (`onto`, "version N"):
  * a three-way merge with `editedOn` as the base, version N on one side (option key `main`,
- * "Use version N’s") and the edits on the other (`branch`, "Keep yours"), so rows and
+ * "Use draft version N’s") and the edits on the other (`branch`, "Keep yours"), so rows and
  * paragraphs pair as a change request's merge pairs them. `edits` for a workbook, `blocks` for
  * a document, as `/edits` and `/doc-edits` take them. `resolutions` decides its conflicts, as a
  * merge preview's do.
@@ -200,6 +201,12 @@ export const RebasePreview = z.object({
 });
 export type RebasePreview = z.infer<typeof RebasePreview>;
 
+/**
+ * Rebase previews one person may ask for in a while: each works out edits and a merge, and
+ * stores nothing. Past it, 429 with Retry-After. A rebase that saves counts as a version saved.
+ */
+export const REBASE_PREVIEWS_PER_PERSON = { max: 120, minutes: 1 };
+
 export const previewRebase = endpoint({
   method: 'POST',
   path: '/drafts/:id/rebase-preview',
@@ -228,6 +235,22 @@ export const rebaseDraft = endpoint({
   entriesAtMost: { resolutions: DECISIONS_MOST },
   response: VersionView,
   idempotent: true,
+});
+
+/**
+ * One conflict of a rebase whole, where the preview shows it clipped: the rebase is sent as for
+ * the preview, with the conflict's id. 404 when it has no conflict with that id (the draft may
+ * have moved since: ask for the preview again). Counts as a rebase preview; saves nothing.
+ */
+export const getRebaseConflict = endpoint({
+  method: 'POST',
+  path: '/drafts/:id/rebase-conflict',
+  summary: 'One conflict of putting edits on the newest version of a draft, whole',
+  access: 'user',
+  params: DraftParams,
+  body: RebaseBody.extend({ conflictId: z.string().max(200) }),
+  entriesAtMost: { resolutions: DECISIONS_MOST },
+  response: z.object({ editedOn: Id, onto: Id, conflict: MergeConflict }),
 });
 
 export const closeDraft = endpoint({

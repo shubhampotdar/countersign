@@ -21,6 +21,9 @@ export const ENTRIES_SHOWN = 200;
 /** the ids of decisions for conflicts no longer there a merge preview names (`gone`); `goneCount` gives how many */
 export const GONE_SHOWN = 1000;
 
+/** the ids of conflicts a merged-file diff does not mark (`unplaced`); `unplacedCount` gives how many */
+export const UNPLACED_SHOWN = 1000;
+
 /** the problems a refused request names in `fields`; `fieldCount` gives how many there are */
 export const FIELDS_SHOWN = 50;
 

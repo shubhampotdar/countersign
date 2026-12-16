@@ -76,6 +76,7 @@ import { asExcelText, excelDigits, installExcelRounding } from './excel-rounding
 import { GRAPH_COMPLETE } from './graph-trust';
 import { displayFormula } from './stored-form';
 import { skippingNestedSubtotals } from './nested-subtotals';
+import { argumentsOf, literalEnd, UNSURE_FUNCTIONS, unsureOnInputs } from './unsure-inputs';
 import { expandingThreeD } from './three-d';
 
 /**
@@ -275,27 +276,6 @@ const AGGREGATES = new Set([
 const ONE_VALUE = /^\s*(?:\d+(?:\.\d+)?|(?:(?:'(?:[^']|'')+'|[\w.]+)!)?\$?[A-Z]{1,3}\$?\d+)\s*$/i;
 const WORD = /[A-Za-z_\\][\w.]*/y;
 
-/** The arguments' texts of the call opened at `open`, and the index of its closing bracket. */
-function argumentsOf(formula: string, open: number): { texts: string[]; close: number } {
-  const texts: string[] = [];
-  let depth = 0;
-  let from = open + 1;
-  for (let i = open + 1; i < formula.length; i++) {
-    const ch = formula[i];
-    if (ch === '"' || ch === "'") i = literalEnd(formula, i);
-    else if (ch === '(' || ch === '{') depth++;
-    else if ((ch === ')' || ch === '}') && depth > 0) depth--;
-    else if (ch === ')') {
-      texts.push(formula.slice(from, i));
-      return { texts, close: i };
-    } else if (ch === ',' && depth === 0) {
-      texts.push(formula.slice(from, i));
-      from = i + 1;
-    }
-  }
-  return { texts, close: formula.length };
-}
-
 /** A range written out (on another sheet too), which INDEX(…,0,n) can be read through. */
 const WRITTEN_RANGE =
   /^\s*((?:'(?:[^']|'')+'|[\w.]+)!)?(\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+)\s*$/i;
@@ -319,19 +299,6 @@ function wholeLine(texts: string[]): string | undefined {
   if (row === '0')
     return c1 + n - 1 > c2 ? '#REF!' : `${prefix}${toA1(r1, c1 + n - 1)}:${toA1(r2, c1 + n - 1)}`;
   return r1 + n - 1 > r2 ? '#REF!' : `${prefix}${toA1(r1 + n - 1, c1)}:${toA1(r1 + n - 1, c2)}`;
-}
-
-/** The index of the quote closing the string or quoted sheet name opened at `start` ("" or '' inside it). */
-function literalEnd(formula: string, start: number): number {
-  const quote = formula[start];
-  let i = start + 1;
-  while (i < formula.length) {
-    if (formula[i] === quote) {
-      if (formula[i + 1] !== quote) return i;
-      i += 2;
-    } else i++;
-  }
-  return formula.length;
 }
 
 // ---------------------------------------------------------------------------
@@ -1469,6 +1436,43 @@ function blankByPosition(model: Workbook, reading: Reading | null): boolean {
 }
 
 /**
+ * Whether a formula reads, on the inputs as they are now, one of the
+ * functions the engine computes otherwise than Excel on such inputs
+ * (unsure-inputs.ts): an approximate lookup over a line not in order, AND or
+ * PRODUCT of nothing, day 0 and the rest. One of them reached only through a
+ * defined name is taken as unsure.
+ */
+function unsureInputs(
+  formula: string,
+  sheetName: string,
+  reading: Reading | null,
+  sheets: ReadonlyMap<string, SheetModel>,
+  hidden: (sheet: string) => ReadonlySet<number>,
+  computed: unknown,
+): boolean {
+  const calls = reading?.functions;
+  if (!calls || ![...calls].some((name) => UNSURE_FUNCTIONS.has(name))) return false;
+  // COUNTIF and COUNTIFS are never an error in Excel: a criterion calculated to one is counted
+  if ((calls.has('COUNTIF') || calls.has('COUNTIFS')) && computed instanceof DetailedCellError)
+    return true;
+  const readsHidden = reading.areas.some((area) => {
+    const rows = hidden(area.sheet);
+    if (!rows.size) return false;
+    for (const r of rows) if (r >= area.r1 && r <= area.r2) return true;
+    return false;
+  });
+  if (unsureOnInputs(formula, sheetName, sheets, readsHidden)) return true;
+  const written = formula.toUpperCase();
+  return [...calls].some(
+    (name) =>
+      UNSURE_FUNCTIONS.has(name) &&
+      name !== 'SUBTOTAL' &&
+      name !== 'AGGREGATE' &&
+      !new RegExp(`(?<![\\w.])(?:_XLFN\\.)?${name}\\(`).test(written),
+  );
+}
+
+/**
  * Whether the engine could not compute a formula: an array formula (it would
  * evaluate it as one value), a function whose results are known to differ
  * from Excel's, or an error Excel did not store for it. `calibrated`: the
@@ -1683,6 +1687,12 @@ export interface RecalcOptions {
    * files): in each that holds the formula, its stored value reproduced.
    */
   calibration?: Calibration | Calibration[];
+  /**
+   * The rows each sheet hides (by the sheet's name, lower-cased), where the
+   * model was read without its residue: SUBTOTAL 101 to 111 over one is
+   * marked (unsure-inputs.ts). Absent, they are read from the residue.
+   */
+  hiddenRows?: ReadonlyMap<string, ReadonlySet<number>>;
 }
 
 /** The version a recalculated model was made from, and where its cells were in it. */
@@ -1968,6 +1978,23 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
     const blockedFrom: Pos[] = [];
     // a formula the engine could not be given exactly
     const { unclear } = givenToEngine(model);
+    const sheetsByName = new Map(model.sheets.map((one) => [one.name.toLowerCase(), one]));
+    // the rows each sheet hides, from the row settings read with the model (residue.ts)
+    const hiddenBySheet = new Map<string, Set<number>>();
+    const hiddenIn = (sheet: string): ReadonlySet<number> => {
+      const told = options.hiddenRows?.get(sheet);
+      if (told) return told;
+      let rows = hiddenBySheet.get(sheet);
+      if (!rows) {
+        rows = new Set<number>();
+        const name = model.sheets.find((one) => one.name.toLowerCase() === sheet)?.name;
+        const settings = name === undefined ? undefined : model.residue?.sheets[name]?.rows;
+        for (const [r, text] of Object.entries(settings ?? {}))
+          if (/(?:^| )hidden=(?:1|true)(?: |$)/.test(text)) rows.add(Number(r));
+        hiddenBySheet.set(sheet, rows);
+      }
+      return rows;
+    };
     for (const sheet of model.sheets)
       for (const cell of cellList(sheet)) {
         if (!cell.formula || !isFed(sheet.name, cell)) continue;
@@ -1985,7 +2012,15 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
           verdict !== 'failed' &&
           !model.precisionAsDisplayed &&
           !cannotCompute(valueOf(sheet, cell), cell, reading, verdict === 'reproduced') &&
-          !blankByPosition(model, reading)
+          !blankByPosition(model, reading) &&
+          !unsureInputs(
+            cell.formula,
+            sheet.name,
+            reading,
+            sheetsByName,
+            hiddenIn,
+            valueOf(sheet, cell),
+          )
         )
           continue;
         blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });

@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { decisionsToken } from '../../../shared/api/change-requests';
-import { previewRebase, type RebasePreview } from '../../../shared/api/drafts';
+import { getRebaseConflict, previewRebase, type RebasePreview } from '../../../shared/api/drafts';
 import type { CellEdit, ParagraphEdit } from '../../../shared/api/drafts';
 import type { VersionView } from '../../../shared/api/records';
 import { call } from '../../api/call';
@@ -20,7 +20,9 @@ import { CUSTOM_CHOICE_PREFIX, plural } from '../../format';
 import { ConflictCard, type SideNames } from '../merge/ConflictCard';
 import { ConflictPager } from '../merge/ConflictPager';
 import type { Resolutions } from '../merge/decisions';
+import { versionName, versionNameInText } from '../../version-names';
 import { asRebaseShown } from './rebase-words';
+import { useWholeClashes } from './useWholeClashes';
 
 /** The edits as the server takes them: a workbook's cells and rows, or a document's paragraphs. */
 export interface EditsToPut {
@@ -63,8 +65,9 @@ type Preview =
 /** What each side is called here: the version the edits were made on, version N, and the edits. */
 export function rebaseSides(editedOn: VersionView, newer: VersionView): SideNames {
   return {
-    base: `Version ${editedOn.number} (you started from)`,
-    main: `Version ${newer.number} (now)`,
+    // a draft's versions are numbered apart from Main's: each says whose it is
+    base: `${versionName(editedOn)} (you started from)`,
+    main: `${versionName(newer)} (now)`,
     branch: 'Your edits',
   };
 }
@@ -99,6 +102,15 @@ export function PutOnNewerChoice({
     edits.current = putOn.edits;
   });
   const editedOn = putOn.editedOn.id;
+  // a clash cut short is fetched whole by the same rebase, with the decisions held now
+  const wholes = useWholeClashes(
+    (conflictId) =>
+      call(getRebaseConflict, {
+        params: { id: draftId },
+        body: { editedOn, onto: newer.id, ...edits.current(), resolutions, conflictId },
+      }).then((answer) => answer.conflict),
+    askAgain,
+  );
   useEffect(() => {
     let alive = true;
     call(previewRebase, {
@@ -126,7 +138,7 @@ export function PutOnNewerChoice({
   if (shown.state === 'reading') {
     return (
       <output className="banner info mb" data-testid="put-on-newer-reading">
-        Putting your edits on version {newer.number} to see what clashes…
+        Putting your edits on {versionNameInText(newer)} to see what clashes…
       </output>
     );
   }
@@ -134,7 +146,7 @@ export function PutOnNewerChoice({
     return (
       <div className="banner warn mb" role="alert" tabIndex={-1} ref={takeLostFocus}>
         <div className="grow">
-          Your edits could not be put on version {newer.number} to compare them, so nothing was
+          Your edits could not be put on {versionNameInText(newer)} to compare them, so nothing was
           saved. {shown.words}
         </div>
         <button
@@ -195,15 +207,15 @@ export function PutOnNewerChoice({
         {count > 0 ? <AlertTriangle size={15} color="var(--warn-solid)" /> : null}
         <b id="put-on-newer-title">
           {count > 0
-            ? `Your edits and version ${newer.number} clash in ${plural(count, 'place')}`
-            : `Your edits go on version ${newer.number} with nothing to choose`}
+            ? `Your edits and ${versionNameInText(newer)} clash in ${plural(count, 'place')}`
+            : `Your edits go on ${versionNameInText(newer)} with nothing to choose`}
         </b>
       </div>
       <div className="card-b col" style={{ gap: 12 }}>
         <div className="small">
           {count > 0
-            ? `Each is shown with what version ${putOn.editedOn.number} held, what version ${newer.number} holds and what you made it. Choose what each should hold: nothing is saved until every one is chosen.`
-            : `Rows and paragraphs version ${newer.number} added or moved are matched up first, so each edit lands where it belongs.`}
+            ? `Each is shown with what ${versionNameInText(putOn.editedOn)} held, what ${versionNameInText(newer)} holds and what you made it. Choose what each should hold: nothing is saved until every one is chosen.`
+            : `Rows and paragraphs ${versionNameInText(newer)} added or moved are matched up first, so each edit lands where it belongs.`}
         </div>
         {preview.notices.length ? (
           <ul className="small muted" data-testid="put-on-newer-notices">
@@ -226,7 +238,12 @@ export function PutOnNewerChoice({
           <ConflictCard
             key={conflict.id}
             // the engine's "Main" and "the draft", said as version N and your edits
-            conflict={asRebaseShown(conflict, newer.number)}
+            conflict={asRebaseShown(conflict, versionNameInText(newer))}
+            whole={((whole) => whole && asRebaseShown(whole, versionNameInText(newer)))(
+              wholes.wholeOf(conflict),
+            )}
+            wholeAsk={wholes.askOf(conflict)}
+            onShowWhole={() => wholes.showWhole(conflict)}
             sideNames={sides}
             number={preview.conflictsFrom + index + 1}
             choice={resolutions[conflict.id]}
@@ -251,7 +268,7 @@ export function PutOnNewerChoice({
             onClick={save}
             data-testid="put-on-newer-save"
           >
-            Put my edits on version {newer.number} and save
+            Put my edits on {versionNameInText(newer)} and save
           </BusyButton>
           <button type="button" className="btn sm" onClick={onCancel}>
             Not now

@@ -19,6 +19,7 @@ import { DocToolbar, type DocMode } from './DocToolbar';
 import { blockKey, isMoveOrigin, pageItems, stepIndex, threadsByBlock } from './items';
 import { PageBlock } from './PageBlock';
 import { ParagraphInspector } from './ParagraphInspector';
+import type { DecisionMark } from '../sheet-grid/GridCell';
 
 interface Props {
   diff: DocDiff;
@@ -30,6 +31,8 @@ interface Props {
   onThreadsChanged?: () => void;
   /** paragraph (new-version index) to select on arrival */
   initialBlock?: number | null;
+  /** paragraphs (by index in the later document) of a conflict, decided or not: the merged file's preview */
+  decisionMarks?: ReadonlyMap<number, DecisionMark>;
 }
 
 export function DocDiffView({
@@ -41,6 +44,7 @@ export function DocDiffView({
   canComment,
   onThreadsChanged,
   initialBlock,
+  decisionMarks,
 }: Props): ReactElement {
   const [mode, setMode] = useState<DocMode>('inline');
   const [onlyChanges, setOnlyChanges] = useState(false);
@@ -150,6 +154,9 @@ export function DocDiffView({
                     mode={mode}
                     selected={selected === item.index}
                     threadCount={threadsOn(block).length}
+                    decision={
+                      block.newIndex === null ? undefined : decisionMarks?.get(block.newIndex)
+                    }
                     onSelect={setSelected}
                   />
                 );
@@ -176,6 +183,7 @@ export function DocDiffView({
               <ParagraphInspector
                 diff={diff}
                 block={selectedBlock}
+                before={before}
                 after={after}
                 threads={threadsOn(selectedBlock)}
                 crId={crId}

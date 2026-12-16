@@ -27,6 +27,7 @@ import {
   type WorkbookDiff,
 } from './diff';
 import { onlyMoved, scanRefs, transformFormula, type SheetTransform } from './formula';
+import { originOf, recordsCovered, type RecordsRead } from './range-records';
 import { spilledCells } from './align';
 import { rowLabel } from './labels';
 import { movedRows } from './moved-rows';
@@ -44,6 +45,7 @@ import {
 } from './types';
 import { formatValue, sameConstant } from './values';
 import { checkItems } from './items-check';
+import { checkRecordsByKey } from './record-check';
 import type { MergePlan } from './plan';
 import { planLayout } from './plan-layout';
 import { tableNaming, withTablesBroken, type AddedRename } from './renames';
@@ -487,7 +489,38 @@ class SideCheck {
   run(): number {
     for (const sheetDiff of this.baseToSide.sheets) this.checkSheetArrived(sheetDiff);
     for (const sheetDiff of this.otherToMerged.sheets) this.checkSheetExplained(sheetDiff);
+    // once, from the draft's side: Main is the other side there
+    if (this.input.sideKey === 'branch') this.checkRecordRanges();
     return this.confirmed;
+  }
+
+  /**
+   * Every range formula of the merged file that all three versions hold, each
+   * side having moved its ranges by its own rows only, covers every record
+   * either side's range covered that the merged file kept, and nothing else
+   * (must 1): read through the self-check's own pairing of rows, so a range
+   * the merge moved by its ends and left short is named.
+   */
+  private checkRecordRanges(): void {
+    const contexts = [this.baseToMerged, this.sideToMerged, this.otherToMergedContext];
+    for (const sheet of this.input.merged.sheets) {
+      const moved = contexts.some((context) =>
+        [...context.transforms.values()].some(
+          (transform) => transform.newName === sheet.name && !transform.rows.isIdentity(),
+        ),
+      );
+      if (!moved) continue;
+      for (const cell of Object.values(sheet.cells)) {
+        if (!cell.formula?.includes(':')) continue;
+        if (this.decisions.cells.has(mergedKey(sheet.name, cell.r, cell.c))) continue;
+        const read = this.recordsRead(sheet.name, cell.r, cell.c);
+        if (read !== 'missing' && read !== 'extra') continue;
+        const label = rowLabel(sheet, cell.r, cell.c);
+        this.residue.push(
+          `The formula at ${sheet.name}!${toA1(cell.r, cell.c)}${label ? ` (${label})` : ''}, =${cell.formula}, ${read === 'missing' ? 'leaves out a record a side’s version of it covered' : 'covers a record neither side’s version of it covered'}.`,
+        );
+      }
+    }
   }
 
   /** Every change the side made to one sheet is in the merged file. */
@@ -586,10 +619,18 @@ class SideCheck {
     const { sideName } = this.input;
     const baseSheet = (sheetDiff.oldName ?? '').toLowerCase();
     const sideLookup = lookupOf(this.sideToMerged);
+    const baseModel = sheetNamed(this.input.base, sheetDiff.oldName);
     for (const position of changedPositions(sheetDiff, sideSheet, this.linesOf(sideSheet))) {
       const mergedRow = transform.rows.get(position.r);
       const mergedCol = transform.cols.get(position.c);
       const sideCell = sideSheet.cells[cellKey(position.r, position.c)];
+      // a formula left as the starting point typed it, its rows moved under it by a sort (which
+      // Excel does not move references for): the side did not change it (should 2)
+      const typed =
+        position.baseRow !== undefined && position.baseCol !== undefined
+          ? baseModel?.cells[cellKey(position.baseRow, position.baseCol)]?.formula
+          : undefined;
+      if (typed !== undefined && sideCell?.formula === typed) continue;
       const where = `${sideSheet.name}!${toA1(position.r, position.c)}`;
       // a change to a line of a region both sides replaced, where a person chose the other side's
       if (this.lostToDecision(sheetDiff, baseSheet, position)) continue;
@@ -623,6 +664,7 @@ class SideCheck {
         !sameContent(sideCell, sideSheet.name, sideLookup, mergedCell, this.input.names.side) &&
         !this.renameGaveWay(sheetDiff, position, sideCell) &&
         !this.sameSpill(sideSheet, sideCell, mergedSheet, mergedCell, sideLookup) &&
+        this.recordsRead(mergedSheet.name, mergedRow, mergedCol) !== 'covered' &&
         !(
           sideCell?.formula &&
           mergedCell?.formula &&
@@ -666,10 +708,83 @@ class SideCheck {
     });
   }
 
+  /**
+   * Whether the merged file's formula at (r, c) is the side's there, which the
+   * side left as the starting point typed it while its rows moved under it (a
+   * sort, which Excel does not move references for): the merged file reads as
+   * the side's file does (should 2).
+   */
+  private leftAsTyped(sheetName: string, r: number, c: number): boolean {
+    const formula = sheetNamed(this.input.merged, sheetName)?.cells[cellKey(r, c)]?.formula;
+    if (formula === undefined) return false;
+    const at = (workbook: WorkbookModel, context: DiffContext): string | undefined => {
+      for (const [name, transform] of context.transforms) {
+        if (transform.newName !== sheetName) continue;
+        const row = originOf(transform.rows, r);
+        const col = originOf(transform.cols, c);
+        if (row === undefined || col === undefined) return undefined;
+        return workbook.sheets.find((one) => one.name.toLowerCase() === name)?.cells[
+          cellKey(row, col)
+        ]?.formula;
+      }
+      return undefined;
+    };
+    return (
+      at(this.input.side, this.sideToMerged) === formula &&
+      at(this.input.base, this.baseToMerged) === formula
+    );
+  }
+
+  /** Rows a check of ranges as records may still read (range-records.ts), over the whole check. */
+  private readonly recordBudget = { left: 20_000_000 };
+
+  /**
+   * The merged file's formula at (r, c) read as records (range-records.ts):
+   * `covered` when it is the one formula of all three versions, each side's
+   * ranges moved by its own rows, covering every record either side's covered
+   * and nothing else; read independently of how the merge moved it.
+   */
+  private recordsRead(sheetName: string, r: number, c: number): RecordsRead {
+    const mergedSheet = sheetNamed(this.input.merged, sheetName);
+    const formula = mergedSheet?.cells[cellKey(r, c)]?.formula;
+    if (!formula?.includes(':')) return 'unrelated';
+    const version = (
+      workbook: WorkbookModel,
+      context: DiffContext,
+      names: (f: string) => string,
+    ) => {
+      for (const [name, transform] of context.transforms) {
+        if (transform.newName !== sheetName) continue;
+        const sheet = workbook.sheets.find((one) => one.name.toLowerCase() === name);
+        const row = originOf(transform.rows, r);
+        const col = originOf(transform.cols, c);
+        if (!sheet || row === undefined || col === undefined) return undefined;
+        const cell = sheet.cells[cellKey(row, col)];
+        if (!cell?.formula) return undefined;
+        return { formula: names(cell.formula), sheet: sheet.name, toMerged: lookupOf(context) };
+      }
+      return undefined;
+    };
+    const { base, side, other, names } = this.input;
+    const versions = {
+      base: version(base, this.baseToMerged, names.base),
+      side: version(side, this.sideToMerged, names.side),
+      other: version(other, this.otherToMergedContext, names.other),
+    };
+    if (!versions.base || !versions.side || !versions.other) return 'unrelated';
+    return recordsCovered(
+      { formula, sheet: sheetName },
+      { base: versions.base, side: versions.side, other: versions.other },
+      this.recordBudget,
+    );
+  }
+
   /** A difference between the other side and the merged file must be one of the side's changes or a decision. */
   private explain(sheet: string, r: number, c: number, what: string): void {
     const key = mergedKey(sheet, r, c);
     if (this.expected.has(key) || this.decisions.cells.has(key)) return;
+    if (this.recordsRead(sheet, r, c) === 'covered') return;
+    if (this.leftAsTyped(sheet, r, c)) return;
     if (this.input.renamedHeaders?.has(key)) return;
     if (this.keptRows.has(`${sheet.toLowerCase()}|${r}`)) return;
     if (this.keptCols.has(`${sheet.toLowerCase()}|${c}`)) return;
@@ -1155,6 +1270,8 @@ function selfCheckOnce(
   });
   residue.push(...items.residue);
   notes.push(...items.notes);
+  // each record found by its key, without the merge's pairing of rows (record-check.ts)
+  residue.push(...checkRecordsByKey(base, main, draft, merged, conflicts));
   residue.push(...faultResidue(merged.faults ?? [], 'Excel'));
   // what the packages hold beyond the models, three ways: named where a side's is not in the merged file
   notCarried.push(...packagePlaces(diffs, { base, main, draft, merged }));

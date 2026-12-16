@@ -1440,6 +1440,15 @@ export function pairedPositions(pairs: AlignPair[]): Array<[number, number]> {
  * sheet still matches its counterpart. `budget` is the comparison's work
  * budget, shared with its other sheets; a fresh one when not given.
  */
+/**
+ * For tests only: a pairing of rows to put in place of the one found, to show
+ * what a wrong pairing does (record-check.ts finds an edit laid on the wrong
+ * record; the self-check, which shares the pairing, does not). Unset in use.
+ */
+export const alignmentForTests: {
+  rows?: (sheetA: SheetModel, sheetB: SheetModel, rows: AlignPair[]) => AlignPair[];
+} = {};
+
 export function alignSheets(
   sheetA: SheetModel,
   sheetB: SheetModel,
@@ -1480,6 +1489,7 @@ export function alignSheets(
   );
   rows = emptyKeptAtEnd(keptRows, sheetA.rowCount, (line) => lineHolds(sheetA, 'row', line));
   cols = emptyKeptAtEnd(keptCols, sheetA.colCount, (line) => lineHolds(sheetA, 'col', line));
+  if (alignmentForTests.rows) rows = alignmentForTests.rows(sheetA, sheetB, rows);
   if (coarse.rows || coarse.cols) return { rows, cols, coarse };
   const disputes = rowDisputes(rows, rowLook(indexA, indexB, cols));
   return disputes.length ? { rows, cols, disputes } : { rows, cols };

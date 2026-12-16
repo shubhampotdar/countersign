@@ -4,18 +4,29 @@
  * The merge itself is kept in the worker's cache, so each of these computes it
  * once; only plain results go back to the request thread.
  */
+import { createHash } from 'node:crypto';
 import {
   type AnyModel,
+  applyEditsDetailed,
+  applyParagraphEdits,
+  type CellEdit,
   cone,
+  type DocModel,
   dependents,
   engineFor,
   type FileKind,
   type MergeConflict,
+  type ParagraphEdit,
   posKey,
+  type Resolutions,
   type SelfCheckResult,
   traceNotice,
   type WriteOutcome,
 } from '../../../engine';
+import type { SheetDiff } from '../../../engine/xlsx/diff';
+import { quoteSheetName } from '../../../engine/xlsx/a1';
+import { markNotRecalculated } from '../../../engine/xlsx/recalc';
+import { marksOfModel } from './marks';
 import type { Interactions, MergeTimeCheck } from '../../../shared/api/change-requests';
 import { DocxMergeStats, type MergeStats, XlsxMergeStats } from '../../../shared/api/engine';
 import { ContractBreach } from '../../log';
@@ -23,7 +34,15 @@ import { notGiven } from './comparing';
 import { blobOf } from '../model-ref';
 import { errorInfo } from '../../log';
 import type { ErrorInfo } from '../protocol';
-import { asWorkbook, type MergeKey, mergeId, type WorkContext } from './context';
+import {
+  asWorkbook,
+  jsonBytes,
+  type MergeKey,
+  mergeId,
+  type ModelRef,
+  refusingWith,
+  type WorkContext,
+} from './context';
 import { locate, type OutputSpec } from './outputs';
 
 export interface MergeSummary {
@@ -199,4 +218,278 @@ export async function interactions(
   });
   if (!pairs.length && !sharedOutputs.length) return null;
   return { pairs, sharedOutputs };
+}
+
+/**
+ * Conflicts other than a single cell's that a merged-file diff looks for, each by one more
+ * merge: decided ones first, then undecided ones. The rest are named as not placed.
+ */
+export const DECISIONS_TRACED = 20;
+
+/**
+ * A conflict, as a merged-file diff needs it. `tryWith`, for one not decided: an option other
+ * than Main's, whose merge shows where the conflict sits (null when it offers none).
+ */
+export interface ConflictAt {
+  id: string;
+  kind: MergeConflict['kind'];
+  sheet: string;
+  location: string;
+  tryWith?: string | null;
+}
+
+/** Where one conflict is in the merged file (DecidedPlace). */
+export interface Place {
+  conflictId: string;
+  sheet?: string;
+  cells?: string[];
+  block?: number;
+}
+
+/** A single cell's conflict, at its own address in the merged file. */
+const cellsOf = (c: ConflictAt): Place => ({
+  conflictId: c.id,
+  sheet: c.sheet,
+  cells: [c.location],
+});
+
+/** A merged-file diff, its large parts as JSON to be sent on as they are. */
+export interface MergedDiffParts {
+  /** the sheet asked for is not one of the comparison's */
+  noSuchSheet?: true;
+  diff: Uint8Array;
+  before: Uint8Array;
+  after: Uint8Array;
+  sheets: Array<{ name: string; status: SheetDiff['status']; changes: number }>;
+  /** the sheet shown, as the merged file names it, and as the compared side names it */
+  sheet: string | null;
+  beforeSheet: string | null;
+  decided: Place[];
+  undecided: Place[];
+  /** conflicts of the view shown that are in neither list, decided or not */
+  unplaced: string[];
+  notRecalculated: string[];
+}
+
+/**
+ * The merged file of `after` (a merge, or a stored file when Main has not moved) compared with
+ * `against`, a workbook one sheet at a time, and where each conflict is in it, decided or not.
+ * A single cell's conflict is placed by its own address. Any other is placed by one more merge,
+ * at most DECISIONS_TRACED of them: a decided one where the merge differs from the merge without
+ * that decision (Main's for now), so one that keeps Main's is found nowhere; an undecided one
+ * where the merge differs from the merge with it decided another way. Every conflict of the
+ * view not placed is named in `unplaced`.
+ */
+export async function mergedDiff(
+  ctx: WorkContext,
+  args: {
+    kind: FileKind;
+    against: string;
+    after: ModelRef;
+    sheet?: string;
+    decided: ConflictAt[];
+    undecided: ConflictAt[];
+  },
+): Promise<MergedDiffParts> {
+  const { models } = ctx;
+  const before = await models.model(args.kind, args.against);
+  const key = 'merge' in args.after ? args.after.merge : null;
+  const after = key
+    ? (await models.merged(key)).model
+    : await models.model(args.kind, blobRef(args.after));
+  /** the merge with one decision taken away (Main's for now) or made (`to`) */
+  const changedBy = async (id: string, to: string | null): Promise<AnyModel> => {
+    if (!key) throw new Error('A conflict needs a merge');
+    const { [id]: _left, ...rest } = key.resolutions;
+    const resolutions = to === null ? rest : { ...rest, [id]: to };
+    return (await models.merged({ ...key, resolutions })).model;
+  };
+  /** the decided and undecided conflicts of the view, placed where they can be */
+  const place = async (
+    inView: (c: ConflictAt) => boolean,
+    find: (c: ConflictAt, other: AnyModel, decided: boolean) => Place[],
+  ) => {
+    const decided: Place[] = [];
+    const undecided: Place[] = [];
+    const unplaced: string[] = [];
+    for (const c of args.decided) if (inView(c) && c.kind === 'cell') decided.push(cellsOf(c));
+    for (const c of args.undecided) if (inView(c) && c.kind === 'cell') undecided.push(cellsOf(c));
+    const others = [
+      ...args.decided.filter((c) => inView(c) && c.kind !== 'cell').map((c) => ({ c, done: true })),
+      ...args.undecided
+        .filter((c) => inView(c) && c.kind !== 'cell')
+        .map((c) => ({ c, done: false })),
+    ];
+    for (const [i, { c, done }] of others.entries()) {
+      const tryWith = done ? null : (c.tryWith ?? null);
+      const places =
+        i < DECISIONS_TRACED && (done || tryWith !== null)
+          ? find(c, await changedBy(c.id, tryWith), done)
+          : [];
+      if (!places.length) unplaced.push(c.id);
+      else (done ? decided : undecided).push(...places);
+    }
+    return { decided, undecided, unplaced };
+  };
+  if (args.kind === 'docx') {
+    const docx = engineFor('docx');
+    const placed = await place(
+      () => true,
+      (c, other, decided) =>
+        // decided: the merge without it → this one; undecided: this one → the merge with it
+        (decided
+          ? docx.diff(asDocument(other), asDocument(after))
+          : docx.diff(asDocument(after), asDocument(other))
+        ).blocks.flatMap((b) => {
+          const index = decided ? b.newIndex : b.oldIndex;
+          return b.status !== 'same' && index !== null ? [{ conflictId: c.id, block: index }] : [];
+        }),
+    );
+    return {
+      diff: jsonBytes(docx.diff(asDocument(before), asDocument(after))),
+      before: jsonBytes(before),
+      after: jsonBytes(after),
+      sheets: [],
+      sheet: null,
+      beforeSheet: null,
+      ...placed,
+      notRecalculated: [],
+    };
+  }
+  const a = asWorkbook(before);
+  const b = asWorkbook(after);
+  const diff = models.workbookDiff(a, b);
+  const sheets = diff.sheets.map((d) => ({
+    name: d.newName ?? d.oldName ?? '',
+    status: d.status,
+    changes: d.counts.changes ?? d.changes.length + d.structural.length,
+  }));
+  const asked = args.sheet === undefined ? -1 : sheets.findIndex((x) => x.name === args.sheet);
+  if (args.sheet !== undefined && asked < 0) return { noSuchSheet: true, ...EMPTY_PARTS };
+  const first = Math.max(
+    0,
+    sheets.findIndex((x) => x.status !== 'unchanged'),
+  );
+  const shown = diff.sheets[asked < 0 ? first : asked];
+  if (!shown) return EMPTY_PARTS;
+  const name = shown.newName ?? shown.oldName ?? '';
+  const beforeSheet = shown.oldIndex === undefined ? undefined : a.sheets[shown.oldIndex];
+  const afterSheet = shown.newIndex === undefined ? undefined : b.sheets[shown.newIndex];
+  const prefix = `${quoteSheetName(name)}!`;
+  const notRecalculated = (diff.notRecalculated ?? []).filter((at) => at.startsWith(prefix));
+  const placed = await place(
+    (c) => c.sheet === name,
+    (c, other, decided) => {
+      const found = decided
+        ? models.workbookDiff(asWorkbook(other), b)
+        : models.workbookDiff(b, asWorkbook(other));
+      const there = found.sheets.find((d) => (decided ? d.newName : d.oldName) === name);
+      const cells = there?.changes.map((ch) => (decided ? ch.newAddr : ch.oldAddr)) ?? [];
+      return cells.length ? [{ conflictId: c.id, sheet: name, cells }] : [];
+    },
+  );
+  return {
+    diff: jsonBytes({ ...diff, sheets: [shown], notRecalculated }),
+    before: jsonBytes({ ...a, sheets: beforeSheet ? [beforeSheet] : [] }),
+    after: jsonBytes({ ...b, sheets: afterSheet ? [afterSheet] : [] }),
+    sheets,
+    sheet: name,
+    beforeSheet: beforeSheet?.name ?? null,
+    ...placed,
+    notRecalculated,
+  };
+}
+
+const EMPTY_PARTS: MergedDiffParts = {
+  diff: new Uint8Array(),
+  before: new Uint8Array(),
+  after: new Uint8Array(),
+  sheets: [],
+  sheet: null,
+  beforeSheet: null,
+  decided: [],
+  undecided: [],
+  unplaced: [],
+  notRecalculated: [],
+};
+
+function blobRef(ref: ModelRef): string {
+  if (!('blob' in ref)) throw new Error('Expected a stored file');
+  return ref.blob;
+}
+
+function asDocument(model: AnyModel): DocModel {
+  if (!('blocks' in model)) throw new Error('Expected a document model');
+  return model;
+}
+
+/** What a rebase works out, before anything is stored. */
+export interface RebaseWorked {
+  /** the merge's conflicts, with the decisions sent; none when the edits were made on the newest */
+  conflicts: MergeConflict[];
+  /** the conflicts found without any decision, when decisions were sent: what may be decided */
+  offered: MergeConflict[] | null;
+  /** what writing the edits and the merge have to say */
+  notices: string[];
+}
+
+/**
+ * Edits made on one version, put on a newer one, as a dry run: the edits are written in memory
+ * and the merge (base the version they were made on, Main's side the newer, the draft's side the
+ * edits) worked out on that, so nothing is stored. Each is kept in the worker's cache by what
+ * it is of, the edits by their hash, so a preview asked again works out nothing again.
+ */
+export async function rebaseMerge(
+  ctx: WorkContext,
+  args: {
+    kind: FileKind;
+    editedOn: string;
+    onto: string;
+    edits: CellEdit[];
+    blocks: ParagraphEdit[];
+    resolutions: Resolutions;
+  },
+): Promise<RebaseWorked> {
+  const { models } = ctx;
+  const engine = engineFor(args.kind);
+  const editsHash = createHash('sha256')
+    .update(JSON.stringify(args.kind === 'xlsx' ? args.edits : args.blocks))
+    .digest('hex');
+  const headKey = `rebase:${args.kind}:${args.editedOn}:${editsHash}`;
+  const head = await models.memo(headKey, async () => {
+    const source = await ctx.blobs.get(blobOf(args.editedOn));
+    if (args.kind === 'xlsx') {
+      const out = await refusingWith('The edits could not be applied to the workbook.', () =>
+        applyEditsDetailed(source, args.edits, { limits: ctx.limits }),
+      );
+      const model = asWorkbook(await engine.parse(out.buffer, { limits: ctx.limits }));
+      const marks = await marksOfModel(
+        ctx,
+        () => Promise.resolve(model),
+        [args.editedOn],
+        out.notRecalculated ?? [],
+      );
+      return { model: markNotRecalculated(model, marks) as AnyModel, notices: out.notices };
+    }
+    const out = await refusingWith('The edits could not be applied to the document.', () =>
+      applyParagraphEdits(source, args.blocks, { limits: ctx.limits }),
+    );
+    return { model: await engine.parse(out, { limits: ctx.limits }), notices: [] as string[] };
+  });
+  if (args.editedOn === args.onto) return { conflicts: [], offered: null, notices: head.notices };
+  const [base, main] = await Promise.all([
+    models.model(args.kind, args.editedOn),
+    models.model(args.kind, args.onto),
+  ]);
+  const mergeWith = (resolutions: Resolutions) =>
+    models.memo(`${headKey}:onto:${args.onto}:${JSON.stringify(resolutions)}`, async () =>
+      engine.merge(base, main, head.model, resolutions, { limits: ctx.limits }),
+    );
+  const merged = await mergeWith(args.resolutions);
+  const offered = Object.keys(args.resolutions).length ? (await mergeWith({})).conflicts : null;
+  return {
+    conflicts: merged.conflicts,
+    offered,
+    notices: [...new Set([...head.notices, ...(merged.notices ?? [])])],
+  };
 }

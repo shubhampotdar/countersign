@@ -178,6 +178,7 @@ const NEEDS: Record<string, Need> = {
   'POST /drafts/:id/doc-edits': 'own',
   'POST /drafts/:id/rebase-preview': 'own',
   'POST /drafts/:id/rebase': 'own',
+  'POST /drafts/:id/rebase-conflict': 'own',
   'POST /drafts/:id/change-request': 'own',
   'POST /drafts/:id/close': 'own',
 
@@ -199,6 +200,7 @@ const NEEDS: Record<string, Need> = {
   'POST /change-requests/:id/rerun-checks': 'own',
   'POST /change-requests/:id/merge': 'merge',
   'POST /change-requests/:id/merge-preview': 'merge',
+  'POST /change-requests/:id/merged-diff': 'merge',
 };
 
 const RANK: Record<WorkspaceRole, number> = { viewer: 0, reviewer: 1, editor: 2, owner: 3 };

@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import type { ConflictVersion, Segment } from '../../../engine/browser';
 import { Segs } from '../../components/doc-diff/text';
+import { ReplacedWith, replacedWithOf } from './ReplacedParagraph';
 
 function isSegment(value: unknown): value is Segment {
   if (typeof value !== 'object' || value === null) return false;
@@ -42,6 +43,7 @@ export function SideOption({
 }): ReactElement {
   const { version } = side;
   const segments = parseSegments(version?.detail);
+  const replacement = isPara ? replacedWithOf(version) : [];
   return (
     <button
       type="button"
@@ -61,7 +63,9 @@ export function SideOption({
         </span>
         {chosen ? <Check size={14} /> : null}
       </span>
-      {isPara ? (
+      {replacement.length > 0 ? (
+        <ReplacedWith texts={replacement} />
+      ) : isPara ? (
         <span className="t">{segments ? <Segs segs={segments} /> : version?.text}</span>
       ) : (
         <>

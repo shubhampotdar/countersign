@@ -129,6 +129,17 @@ export function draftRoutes(wf: Workflow): Route[] {
       },
     ),
 
+    // one conflict of a rebase whole, where the preview clips it
+    route(
+      api.getRebaseConflict,
+      inWorkspace('contribute', draftAt()),
+      async ({ params, body }) => {
+        const { conflictId, ...rebase } = body;
+        return wf.rebaseConflict(params.id, rebase, conflictId);
+      },
+      { writes: 'nothing' },
+    ),
+
     route(api.closeDraft, inWorkspace('contribute', draftAt()), ({ params, actor }) => {
       wf.closeDraft(params.id, actor());
       return OK;

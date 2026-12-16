@@ -136,7 +136,10 @@ code.sha {
   .ev-list li {
     break-inside: avoid;
   }
-  .ev-table td,
+  /* on paper nothing scrolls: a long formula or value wraps anywhere rather than widen its table
+     past the page. Above compare.css's screen rule (break-word, which keeps a long string whole and
+     so widens the column): the pack's cell table ran 133 px past A4 by one formula */
+  .ev .ev-table td,
   .ev-p,
   code {
     overflow-wrap: anywhere;
@@ -144,6 +147,80 @@ code.sha {
   .ev a {
     color: inherit;
     text-decoration: none;
+  }
+  /* columns set on paper: wrapping anywhere, a formula or a hash would otherwise take the width and
+     leave the cell's name, or the reviewer's comment, a sliver read a word to a line */
+  .ev .ev-cells,
+  .ev .ev-reviews,
+  .ev .ev-checks {
+    table-layout: fixed;
+  }
+  .ev-checks th:nth-child(1) {
+    width: 24%;
+  }
+  .ev-checks th:nth-child(2) {
+    width: 13%;
+  }
+  .ev-checks th:nth-child(3) {
+    width: 33%;
+  }
+  .ev-checks th:nth-child(4),
+  .ev-checks th:nth-child(5) {
+    width: 15%;
+  }
+  /* six columns cannot each get a readable width on A4: each conflict prints as a block, where it
+     is and its problem on one line, the three sides and the decision on the next, each named */
+  .ev .ev-conflicts thead {
+    display: none;
+  }
+  .ev .ev-conflicts,
+  .ev .ev-conflicts tbody {
+    display: block;
+  }
+  .ev .ev-conflicts tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-bottom: 1px solid var(--border-strong);
+  }
+  .ev .ev-conflicts td {
+    border-bottom: none;
+  }
+  .ev .ev-conflicts td:nth-child(2) {
+    grid-column: span 3;
+  }
+  .ev .ev-conflicts td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    color: var(--muted);
+  }
+  .ev-cells th:nth-child(1) {
+    width: 30%;
+  }
+  .ev-cells th:nth-child(2) {
+    width: 12%;
+  }
+  .ev-cells th:nth-child(3),
+  .ev-cells th:nth-child(4) {
+    width: 29%;
+  }
+  .ev-reviews th:nth-child(1) {
+    width: 28%;
+  }
+  .ev-reviews th:nth-child(2),
+  .ev-reviews th:nth-child(4) {
+    width: 15%;
+  }
+  .ev-reviews th:nth-child(3) {
+    width: 17%;
+  }
+  .ev-reviews th:nth-child(5) {
+    width: 25%;
+  }
+  .ev .ev-reviews td.ev-tight,
+  .ev .ev-checks td.ev-tight {
+    white-space: normal;
   }
 }
 

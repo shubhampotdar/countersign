@@ -10,9 +10,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { MulterError } from 'multer';
 import type { EndpointSpec } from '../../shared/api/endpoint';
 import { ERROR_STATUS, type ErrorBody } from '../../shared/api/common';
+import * as crApi from '../../shared/api/change-requests';
 import * as draftsApi from '../../shared/api/drafts';
+import * as evidenceApi from '../../shared/api/evidence';
 import * as workspacesApi from '../../shared/api/workspaces';
-import type { IdentityCore } from '../auth/core';
+import type { IdentityCore, LimitName } from '../auth/core';
 import { addressKey } from '../auth/rate-limit';
 import type { Gate } from '../auth/gate';
 import { demoRoutes } from '../demo/routes';
@@ -154,6 +156,15 @@ const EDITS: ReadonlySet<EndpointSpec> = new Set([
   draftsApi.editWorkbookDraft,
   draftsApi.editDocumentDraft,
   draftsApi.uploadDraftVersion,
+  draftsApi.rebaseDraft,
+]);
+
+/** Reads limited for each person, by the limit each counts against. */
+const READS: ReadonlyMap<EndpointSpec, LimitName> = new Map<EndpointSpec, LimitName>([
+  [crApi.getConflict, 'conflictReads'],
+  [evidenceApi.getEvidence, 'evidencePacks'],
+  [evidenceApi.getEvidenceList, 'evidencePages'],
+  [crApi.getMergedDiff, 'mergedDiffs'],
 ]);
 
 export function apiRouter(
@@ -195,6 +206,10 @@ export function apiRouter(
       if (endpoint.files?.length) limits.uploads.take(person);
       if (endpoint === workspacesApi.compareFiles) limits.compare.take(person);
       if (EDITS.has(endpoint)) limits.edits.take(person);
+      if (endpoint === draftsApi.previewRebase || endpoint === draftsApi.getRebaseConflict)
+        limits.rebasePreviews.take(person);
+      const read = READS.get(endpoint);
+      if (read) limits[read].take(person);
     },
   });
   router.use((req: Request) => {

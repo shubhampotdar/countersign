@@ -11,7 +11,7 @@ import {
 } from '../../src/shared/api/evidence';
 import { verifyEvidence } from '../../src/engine/evidence';
 import { evidenceKey } from '../../src/server/evidence';
-import type { EvidenceListPage } from '../../src/shared/api/evidence-digest';
+import { checkEvidenceList, type EvidenceListPage } from '../../src/shared/api/evidence-digest';
 import type * as EvidenceModule from '../../src/engine/evidence';
 import { makeXlsx, type Spec } from '../helpers';
 import {
@@ -60,7 +60,7 @@ beforeAll(async () => {
   s = openTestServices();
   const { wf } = s;
   addPeople(s, [['ana', 'Ana', 'Analyst']]);
-  for (const id of ['vera', 'otto'])
+  for (const id of ['vera', 'otto', 'rita'])
     s.db.users.insertAccount({
       id,
       name: id,
@@ -73,7 +73,7 @@ beforeAll(async () => {
       passwordHash: await s.identity.passwords.hash('a long password'),
     });
   const ws = wf.createWorkspace('W', '', {
-    members: { ana: 'owner', vera: 'owner', otto: 'owner' },
+    members: { ana: 'owner', vera: 'owner', otto: 'owner', rita: 'owner' },
   });
   const file = await wf.addFile(ws.id, 'Book.xlsx', await makeXlsx(book('base')), 'ana');
   const draft = wf.startDraft(file.id, 'draft', 'ana');
@@ -90,7 +90,7 @@ beforeAll(async () => {
   await wf.merge(cr.id, Object.fromEntries(plan.conflicts.map((c) => [c.id, 'main'])), 'vera');
   crId = cr.id;
   server = await startTestServer(s);
-  for (const id of ['vera', 'otto']) {
+  for (const id of ['vera', 'otto', 'rita']) {
     people[id] = new ApiClient(server);
     await people[id].call('POST', '/auth/sign-in', {
       json: { email: `${id}@example.com`, password: 'a long password' },
@@ -185,5 +185,39 @@ describe('a page of a list the evidence pack cut', () => {
     expect(refused.headers.get('retry-after')).toMatch(/^\d+$/);
     expect(JSON.stringify(refused.json)).toContain('Try again in');
     expect((await firstPage('otto')).status).toBe(200);
+  });
+});
+
+describe('a decider who renames themself after the merge', () => {
+  it('leaves the evidence as it was: names as they were when decided, every page matching', async () => {
+    const pack = async () =>
+      (await people.rita.call('GET', `/change-requests/${crId}/evidence`)).json as {
+        cut: Record<string, number>;
+        cutDigests: Record<string, string>;
+      };
+    // read once, so whatever is kept of it is kept
+    const before = await pack();
+    const renamed = await people.vera.call('PATCH', '/me', {
+      json: { name: 'Vera Patel', title: 'VP Finance' },
+    });
+    expect(renamed.status).toBe(200);
+    const after = await pack();
+    expect(after.cutDigests.conflicts).toBe(before.cutDigests.conflicts);
+    const pages: EvidenceListPage[] = [];
+    for (let from = 0; from < after.cut.conflicts; from += ENTRIES_SHOWN) {
+      const reply = await people.rita.call(
+        'GET',
+        `/change-requests/${crId}/evidence/list?section=conflicts&from=${from}`,
+      );
+      pages.push(reply.json as EvidenceListPage);
+    }
+    expect(
+      await checkEvidenceList(pages, after.cutDigests.conflicts, after.cut.conflicts),
+    ).toMatchObject({ ok: true });
+    expect((pages[0].entries[0] as { decidedBy: unknown }).decidedBy).toEqual({
+      id: 'vera',
+      name: 'vera',
+      title: '',
+    });
   });
 });

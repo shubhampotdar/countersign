@@ -3,7 +3,7 @@
  * conflict the preview cut short (`clipped`) says so, and nothing can be chosen or typed on it
  * until it is shown whole: a decision is never made on part of a value.
  */
-import { useEffect, useId, useRef, type ReactElement } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactElement } from 'react';
 import { Check, Grid3x3, Pilcrow, Scissors } from 'lucide-react';
 import type { MergeConflict } from '../../../engine/browser';
 import type { ShownConflict } from '../../../shared/api/engine';
@@ -11,9 +11,10 @@ import { BusyButton } from '../../components/BusyButton';
 import { T } from '../../../shared/glossary';
 import { CUSTOM_CHOICE_PREFIX, conflictPlace } from '../../format';
 import { ItemConflictRow } from '../../components/item-changes/ItemRow';
-import { DANGLING_REFERENCE_PREFIX, mergeConflictTitle } from './conflict-kinds';
+import { BOTH_MOVED_PREFIX, DANGLING_REFERENCE_PREFIX, mergeConflictTitle } from './conflict-kinds';
 import { ReplaceSides } from './ReplaceSides';
 import { SideOption, type Side } from './SideOption';
+import { OptionLines } from './ReplacedParagraph';
 import { REPLACE_KINDS, takesTypedValue } from './typed-value';
 import { isDecided } from './decisions';
 
@@ -86,17 +87,20 @@ function CutShort({
   ask,
   onShowWhole,
   id,
+  todo,
 }: {
   ask: WholeAsk;
   onShowWhole: () => void;
   id: string;
+  /** what there is to do with it once whole, in its kind's terms: "choose or type its final wording" */
+  todo: string;
 }): ReactElement {
   return (
     <div className="notice" id={id} data-testid="conflict-cut-short">
       <Scissors size={16} aria-hidden />
       <div className="grow">
         Some of this conflict is too long to show here and is cut short (marked “…”). See it whole
-        before you choose or type its final value.
+        before you {todo}.
         {ask.error ? (
           <div className="field-error" role="alert">
             {ask.error}
@@ -177,20 +181,25 @@ export function ConflictCard({
   const choose = (picked: string): void => {
     if (!held) onChoose(picked);
   };
-  // shown whole: the button pressed goes with the notice, so the focus goes to the value shown
+  // shown whole: the button pressed goes with the notice, so the focus goes to the value shown, in
+  // the same commit (a layout effect), so it never falls to the page in between
   const body = useRef<HTMLDivElement>(null);
   const heldBefore = useRef(held);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (heldBefore.current && !held) body.current?.focus();
     heldBefore.current = held;
   }, [held]);
   const isPara = conflict.kind.startsWith('paragraph');
   const isDangling = conflict.id.startsWith(DANGLING_REFERENCE_PREFIX);
   // pick a side by clicking it; other conflicts offer named options instead
+  // a paragraph both moved is decided by where it goes, which only its options say
   const threeWay =
     (conflict.kind === 'cell' && !isDangling) ||
-    conflict.kind === 'paragraph' ||
+    (conflict.kind === 'paragraph' && !conflict.id.startsWith(BOTH_MOVED_PREFIX)) ||
     conflict.kind === 'sheet-rename';
+  // a side is picked only where the engine offers it (no starting point when it is not an option)
+  const offered = new Set(conflict.options.map((option) => option.key));
+  const offers = (key: string): boolean => conflict.options.length === 0 || offered.has(key);
   const sides: Side[] = [
     { key: 'base', who: sideNames.base, version: conflict.base },
     { key: 'main', who: sideNames.main, version: conflict.main },
@@ -252,7 +261,18 @@ export function ConflictCard({
         data-testid="conflict-body"
       >
         <div className="small">{conflict.description}</div>
-        {held ? <CutShort ask={wholeAsk} onShowWhole={() => onShowWhole?.()} id={cutId} /> : null}
+        {held ? (
+          <CutShort
+            ask={wholeAsk}
+            onShowWhole={() => onShowWhole?.()}
+            id={cutId}
+            todo={
+              takesTypedValue(conflict)
+                ? `choose or type its final ${isPara ? 'wording' : 'value'}`
+                : 'choose'
+            }
+          />
+        ) : null}
         {refusal ? (
           <div className="field-error" role="alert" id={refusalId}>
             {refusal}
@@ -283,13 +303,16 @@ export function ConflictCard({
                   key={side.key}
                   side={side}
                   isPara={isPara}
-                  selectable={!held && threeWay && side.version?.exists !== undefined}
+                  selectable={
+                    !held && threeWay && side.version?.exists !== undefined && offers(side.key)
+                  }
                   chosen={choice === side.key}
                   onChoose={() => choose(side.key)}
                 />
               ))}
             </div>
             {threeWay ? null : optionButtons}
+            {threeWay ? null : <OptionLines conflict={conflict} />}
           </>
         )}
         {takesTypedValue(conflict) ? (

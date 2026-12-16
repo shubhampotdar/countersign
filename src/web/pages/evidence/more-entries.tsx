@@ -5,8 +5,11 @@
  * much that is. Entries fetched are read against the pack's own shape before they are shown.
  *
  * A list read to its end is checked against the digest the signed pack gives for it (`cutDigests`,
- * shared/api/evidence-digest.ts): every page from the first, by each entry's hash. The first page
- * is fetched again for its hashes, which the pack does not carry.
+ * shared/api/evidence-digest.ts): every page from the first, by each entry's hash. The entries
+ * checked are the ones on the page: the pack's own first entries as it displays them, then those
+ * fetched. Only the first page's hashes (and which of its entries are cut short) are fetched again,
+ * since the pack does not carry them; a fresh copy of its entries would vouch for an entry the pack
+ * shows altered.
  */
 import { createContext, useContext, useMemo, useState, type ReactElement } from 'react';
 import { ChevronDown, ShieldAlert } from 'lucide-react';
@@ -89,8 +92,12 @@ export function useMoreEntries(
     const count = pack?.cut?.[path];
     if (digest === undefined || count === undefined) return;
     setChecks((was) => ({ ...was, [path]: { state: 'checking' } }));
+    // as displayed; a pack without the list shows none of it, which cannot match
+    const displayed = pack ? (listIn(pack, path) ?? []) : [];
     call(getEvidenceList, { params: { id: requestId }, query: { section: path, from: '0' } })
-      .then((first) => checkEvidenceList([first, ...fetchedPages], digest, count))
+      .then((first) =>
+        checkEvidenceList([{ ...first, entries: displayed }, ...fetchedPages], digest, count),
+      )
       .then(
         (found) => setChecks((was) => ({ ...was, [path]: { state: 'done', check: found } })),
         (e: unknown) =>

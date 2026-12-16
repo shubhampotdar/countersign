@@ -18,6 +18,7 @@ import { theLockCountsBeats } from './015-the-lock-counts-beats';
 import { whatAMergeDidNotCarry } from './016-what-a-merge-did-not-carry';
 import { aDarkerTeal } from './017-a-darker-teal';
 import { decisionsByConflict } from './018-decisions-by-conflict';
+import { decidersAsTheyWere } from './019-deciders-as-they-were';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -38,4 +39,5 @@ export const MIGRATIONS: readonly Migration[] = [
   whatAMergeDidNotCarry,
   aDarkerTeal,
   decisionsByConflict,
+  decidersAsTheyWere,
 ];

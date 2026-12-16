@@ -136,6 +136,15 @@ const AUTHOR_ONLY: Record<string, () => Promise<{ url: string; json?: unknown; f
         edits: [{ kind: 'set', sheet: 'S', addr: 'B1', input: '9' }],
       },
     }),
+    'POST /drafts/:id/rebase-conflict': async () => ({
+      url: `/drafts/${draftId}/rebase-conflict`,
+      json: {
+        editedOn: head(),
+        onto: head(),
+        edits: [{ kind: 'set', sheet: 'S', addr: 'B1', input: '9' }],
+        conflictId: 'cell|S|1|2',
+      },
+    }),
     'POST /drafts/:id/close': async () => ({ url: `/drafts/${draftId}/close` }),
     'POST /drafts/:id/change-request': async () => ({
       url: `/drafts/${draftId}/change-request`,
@@ -169,6 +178,7 @@ const OPEN_TO_OTHERS = new Set([
   'POST /change-requests/:id/comments',
   'POST /change-requests/:id/merge',
   'POST /change-requests/:id/merge-preview',
+  'POST /change-requests/:id/merged-diff',
   'POST /change-requests/:id/reviews',
   'POST /comments/:id/resolve',
 ]);

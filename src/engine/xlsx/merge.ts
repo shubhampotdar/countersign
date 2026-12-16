@@ -307,8 +307,11 @@ function movesDecided(
   sides: { main: SideDiff; branch: SideDiff };
   plans: Map<number, MovePlan>;
   carried: Map<number, Record<'main' | 'branch', Moves>>;
+  /** every record each side moved, by sheet, whatever was decided about the move */
+  all: Map<number, Record<'main' | 'branch', Moves>>;
 } {
   const plans = new Map<number, MovePlan>();
+  const all = new Map<number, Record<'main' | 'branch', Moves>>();
   const carried = new Map<number, Record<'main' | 'branch', Moves>>();
   const rewrites = { main: new Rewrites(), branch: new Rewrites() };
   for (const [baseIndex, mainAlignment] of sides.main.context.alignments) {
@@ -330,6 +333,7 @@ function movesDecided(
       branch: sideMoves(baseSheet, sheets.branch, rows.branch, cols.branch),
     };
     if (!moves.main.size && !moves.branch.size) continue;
+    all.set(baseIndex, moves);
     const plan = decideMoves({
       sheetName: sheets.main.name,
       base: baseSheet,
@@ -390,7 +394,67 @@ function movesDecided(
     if (workbook !== sides[side].workbook)
       out[side] = sideOf(base, workbook, withChosen(sides[side], new Map(), workbook));
   }
-  return { sides: out, plans, carried };
+  return { sides: out, plans, carried, all };
+}
+
+/**
+ * Each record a side moved, with every version's line of it the merged
+ * rows left out (its old place, a moved copy the merge did not write) named
+ * on the one line of the result that holds it (plan.ts `Origin.records`),
+ * so a reference to a cell of the record points there, not at #REF! (the
+ * seventeenth review, must 1 and should 2: moves applied to references).
+ * A record the result holds on more than one line, or on none, is left.
+ */
+function withMovedRecords(
+  origins: Origin[],
+  pairs: Record<'main' | 'branch', readonly AlignPair[]>,
+  moves: Record<'main' | 'branch', Moves> | undefined,
+): Origin[] {
+  if (!moves) return origins;
+  const lineOf = {
+    base: new Map<number, number>(),
+    main: new Map<number, number>(),
+    branch: new Map<number, number>(),
+  };
+  origins.forEach((origin, i) => {
+    for (const side of ['base', 'main', 'branch'] as const) {
+      const at = origin[side];
+      if (at !== undefined) lineOf[side].set(at, i);
+    }
+  });
+  const partner = (side: 'main' | 'branch') => {
+    const out = new Map<number, number>();
+    for (const pair of pairs[side])
+      if (pair.a !== null && pair.b !== null) out.set(pair.a + 1, pair.b + 1);
+    return out;
+  };
+  const partners = { main: partner('main'), branch: partner('branch') };
+  const out = [...origins];
+  for (const record of new Set([...moves.main.keys(), ...moves.branch.keys()])) {
+    const rows: Record<SourceSide, number | undefined> = {
+      base: record,
+      main: moves.main.get(record)?.row ?? partners.main.get(record),
+      branch: moves.branch.get(record)?.row ?? partners.branch.get(record),
+    };
+    const lines = new Set<number>();
+    for (const side of ['base', 'main', 'branch'] as const) {
+      const row = rows[side];
+      const line = row === undefined ? undefined : lineOf[side].get(row);
+      if (line !== undefined) lines.add(line);
+    }
+    if (lines.size !== 1) continue;
+    const [line] = lines;
+    for (const side of ['base', 'main', 'branch'] as const) {
+      const row = rows[side];
+      if (row === undefined || lineOf[side].has(row)) continue;
+      const origin = out[line];
+      out[line] = {
+        ...origin,
+        records: { ...origin.records, [side]: [...(origin.records?.[side] ?? []), row] },
+      };
+    }
+  }
+  return out;
 }
 
 /**
@@ -415,6 +479,8 @@ function readingsDecided(
   base: WorkbookModel,
   sides: { main: SideDiff; branch: SideDiff },
   log: ConflictLog,
+  /** every record each side moved, by sheet: a reading that takes a moved record for another row is no reading */
+  movedRecords: ReadonlyMap<number, Record<'main' | 'branch', Moves>> = new Map(),
 ): { main: SideDiff; branch: SideDiff; deleted: Map<number, Set<number>> } {
   const rewrites = { main: new Rewrites(), branch: new Rewrites() };
   /** per base sheet, the rows the other side deleted inside a decided block: the option said what each takes */
@@ -437,6 +503,10 @@ function readingsDecided(
         const [first, last] = dispute.span;
         const spanRows = Array.from({ length: last - first + 1 }, (_, i) => first + i);
         const rows = readingRows(alignment.rows, dispute);
+        if (
+          readsMoveAsEdit(rows[READING_OTHER[dispute.reading]], movedRecords.get(baseIndex)?.[side])
+        )
+          continue;
         const landings = landingsOf(other, baseSheet.name, spanRows, alignment.cols, rows, hit);
         const gone = spanRows.filter((row) => touched.deleted.has(row));
         if (gone.length)
@@ -739,6 +809,30 @@ function partnersOf(pairs: AlignPair[]): Map<number, number | null> {
   return out;
 }
 
+/**
+ * Whether a reading pairs a row of the starting point with the side's row
+ * that is another record moved there unedited (moves.ts): that reading would write
+ * the moved record twice, once as moved and once as an edit of the row,
+ * and lose the row's own record (the seventeenth review, p04), so it is not
+ * offered.
+ */
+function readsMoveAsEdit(
+  reading: ReadonlyMap<number, number | null>,
+  moves: Moves | undefined,
+): boolean {
+  if (!moves?.size) return false;
+  // a record moved unedited: one moved with an edit may be a row deleted and another added
+  const copies = new Map(
+    [...moves].filter(([, move]) => !move.edited).map(([from, move]) => [move.row, from]),
+  );
+  for (const [from, to] of reading) {
+    if (to === null) continue;
+    const record = copies.get(to);
+    if (record !== undefined && record !== from) return true;
+  }
+  return false;
+}
+
 /** Each starting point's row (1-based) to the side's row its record goes to ('follow') or that stays in its place ('stay'). */
 interface ReadingRows {
   follow: Map<number, number | null>;
@@ -986,7 +1080,17 @@ class SheetPlanner {
         // the same sheet added on both sides
         if (sheetSimilarity(this.main.workbook.sheets[mainIndex], sheet) === 1) return;
       }
-      const choice = this.log.decide(sheetAddAddConflict(sheet.name), 'main');
+      const otherName = this.freeName(sheet.name);
+      const choice = this.log.decide(sheetAddAddConflict(sheet.name, otherName), 'main');
+      if (choice === 'both') {
+        this.pending.push({
+          name: otherName,
+          kind: 'branch',
+          branchIndex,
+          order: clash.order + BETWEEN,
+        });
+        return;
+      }
       if (choice === 'branch') {
         clash.kind = 'branch';
         clash.mainIndex = undefined;
@@ -1422,7 +1526,7 @@ export function mergeWorkbooks(
     main: mainSide,
     branch: branchSide,
     deleted: deletedInReadings,
-  } = readingsDecided(base, movesCarried(base, moved.sides, moved.carried, log), log);
+  } = readingsDecided(base, movesCarried(base, moved.sides, moved.carried, log), log, moved.all);
   const [main, branch] = [mainSide.workbook, branchSide.workbook];
   const [mainContext, branchContext] = [mainSide.context, branchSide.context];
   const pending = new SheetPlanner(base, mainSide, branchSide, log).plan();
@@ -1543,7 +1647,11 @@ export function mergeWorkbooks(
       mainName: mainSheet.name,
       branchName: branchSheet.name,
       rows: withFormattedTail(
-        withAcross(rows.origins, cols.origins, 'row', { main: mainSheet, branch: branchSheet }),
+        withMovedRecords(
+          withAcross(rows.origins, cols.origins, 'row', { main: mainSheet, branch: branchSheet }),
+          { main: mainAlignment.rows, branch: branchAlignment.rows },
+          moved.all.get(baseIndex),
+        ),
         'row',
         { base: baseSheet, main: mainSheet, branch: branchSheet },
         extents,

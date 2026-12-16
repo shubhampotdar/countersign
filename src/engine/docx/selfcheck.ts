@@ -12,6 +12,7 @@ import { alignBlocks, diffDocs, normText, type BlockDiff } from './diff';
 import { sideLayout, signature, type SideLayout } from './merge';
 import type { DocBlock, DocModel } from './parse';
 import { keyedNotes, noteLabel } from './items';
+import { movesAlike, paragraphMoves, type ParagraphMove } from './moves';
 
 /** Messages quote at most this many characters of a paragraph. */
 const QUOTE_LENGTH = 70;
@@ -83,7 +84,13 @@ interface Decisions {
   dropped: { main: Set<string>; branch: Set<string> };
   /** starting-point paragraphs [from, to) both sides replaced, and the side whose version a person dropped */
   replaced: Array<{ from: number; to: number; loser: 'main' | 'branch' }>;
+  /** wording a person chose for a paragraph one side rewrote in place: the starting point's, or typed */
+  restored: Set<string>;
 }
+
+/** The side a decision for `keep` left out. */
+const loserOf = (keep: 'main' | 'branch'): 'main' | 'branch' =>
+  keep === 'main' ? 'branch' : 'main';
 
 function decisionsOf(conflicts: MergeConflict[]): Decisions {
   const decisions: Decisions = {
@@ -93,6 +100,7 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     typed: new Map(),
     dropped: { main: new Set(), branch: new Set() },
     replaced: [],
+    restored: new Set(),
   };
   for (const conflict of conflicts) {
     if (conflict.resolution === undefined) continue;
@@ -103,10 +111,33 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     if (conflict.resolution === 'delete') decisions.deleted.add(index);
     const typed = typedText(conflict.resolution);
     if (typed !== undefined) decisions.typed.set(index, normText(typed));
+    // a side's new paragraph the decision left out: a rewrite in place not chosen, a move undone,
+    // a moved and edited paragraph deleted
+    const id = conflict.id.split('|');
+    const leftOut = (side: 'main' | 'branch') => {
+      const text = conflict[side]?.text;
+      if (conflict[side]?.exists && text) decisions.dropped[side].add(normText(text));
+    };
+    if (id[0] === 'pararewrite') {
+      const rewriter = id[2] === 'branch' ? 'branch' : 'main';
+      if (conflict.resolution !== rewriter) leftOut(rewriter);
+      if (conflict.resolution === 'base')
+        decisions.restored.add(normText(conflict.base?.text ?? ''));
+      const wording = typedText(conflict.resolution);
+      if (wording !== undefined) decisions.restored.add(normText(wording));
+    } else if (id[0] === 'paramove')
+      leftOut(loserOf(conflict.resolution === 'branch' ? 'branch' : 'main'));
+    else if (id[0] === 'paramoved') {
+      if (conflict.resolution !== 'main') leftOut('main');
+      if (conflict.resolution !== 'branch') leftOut('branch');
+    } else if (conflict.kind === 'paragraph-delete-edit' && conflict.resolution === 'delete') {
+      leftOut('main');
+      leftOut('branch');
+    }
     if (conflict.kind === 'paragraph-replace') {
       const loser = conflict.resolution === 'branch' ? 'main' : 'branch';
       for (const text of (conflict[loser]?.text ?? '').split('\n'))
-        decisions.dropped[loser].add(text);
+        decisions.dropped[loser].add(normText(text));
       // ids are "parareplace|<from>|<to>"
       decisions.replaced.push({ from: index, to: Number(conflict.id.split('|')[2]), loser });
     }
@@ -126,6 +157,10 @@ interface SideCheckInput {
   otherName: string;
   /** which side `side` is */
   sideKey: 'main' | 'branch';
+  /** the paragraphs each side moved (moves.ts), found here as the merge finds them */
+  moves: { side: ParagraphMove[]; other: ParagraphMove[] };
+  /** each side's paragraphs seen from the starting point, a swap read as the merge reads it */
+  layouts: { side: SideLayout; other: SideLayout };
 }
 
 /** Strings counted with repetition: texts that may each explain one paragraph. */
@@ -220,6 +255,14 @@ function checkSide(
         base.blocks.slice(region.from, region.to).map((block) => normText(block.text)),
       ),
   );
+  const otherLayout = input.layouts.other;
+  /** Whether what became of a moved paragraph is the other side's doing or a decision, not the move's to carry. */
+  const movedElsewhere = (move: ParagraphMove): boolean => {
+    if (decisions.decided.has(move.base)) return true;
+    if (input.moves.other.some((one) => one.base === move.base)) return true;
+    const at = otherLayout.indexOf[move.base];
+    return at < 0 || signature(other.blocks[at]) !== signature(base.blocks[move.base]);
+  };
   let confirmed = 0;
   for (const block of diffDocs(base, side).blocks) {
     if (block.status !== 'modified' && block.status !== 'inserted') continue;
@@ -230,6 +273,12 @@ function checkSide(
     if (block.status === 'modified' && decisions.decided.has(must(block.oldIndex, 'old index')))
       continue;
     if (!text || (block.status === 'inserted' && decisions.dropped[sideKey].has(text))) continue;
+    // a paragraph the side moved, which the other side deleted, changed or moved too, or a person decided
+    const move =
+      block.status === 'inserted'
+        ? input.moves.side.find((one) => one.index === block.newIndex)
+        : undefined;
+    if (move && !mergedTexts.has(text) && movedElsewhere(move)) continue;
     if (!mergedTexts.has(text)) {
       const was = block.oldIndex === null ? undefined : base.blocks[block.oldIndex];
       const now = side.blocks[must(block.newIndex, 'new index')];
@@ -247,26 +296,55 @@ function checkSide(
     confirmed++;
   }
 
-  const layouts = {
-    side: sideLayout(alignBlocks(base, side), base.blocks.length),
-    other: sideLayout(alignBlocks(base, other), base.blocks.length),
-  };
+  const { layouts } = input;
   const otherToBase = new Map<number, number>();
   layouts.other.indexOf.forEach((otherIndex, baseIndex) => {
     if (otherIndex >= 0) otherToBase.set(otherIndex, baseIndex);
   });
+  // the other side's moved paragraph is the starting point's it moved
+  for (const move of input.moves.other)
+    if (!otherToBase.has(move.index)) otherToBase.set(move.index, move.base);
   const changes = sideChanges(input, layouts, decisions);
+  // the other side's edit of a paragraph this side moved goes with the move, to where it went
+  for (const move of input.moves.side) {
+    const at = layouts.other.indexOf[move.base];
+    if (!move.edited && at >= 0) changes.insertions.add(normText(other.blocks[at].text));
+  }
+  /** what a decided paragraph may read: an edit, a typed wording, the starting point's */
+  const decidedTexts = new Set([
+    ...changes.edited.values(),
+    ...decisions.typed.values(),
+    ...[...decisions.decided].map((index) => normText(base.blocks[index]?.text ?? '')),
+  ]);
   /** Whether removing the other side's paragraph is the side's deletion or a person's decision. */
   const removalExplained = (baseIndex: number | undefined): boolean =>
     baseIndex !== undefined && (changes.deleted.has(baseIndex) || decisions.decided.has(baseIndex));
 
-  for (const block of diffDocs(other, merged).blocks) {
+  const toMerged = diffDocs(other, merged).blocks;
+  // where a side moved paragraphs, one the diff reads as deleted here and inserted there, the
+  // same wording, is the order: which of two paragraphs moved is the alignment's guess
+  const reordered = { deleted: new TextPool(), inserted: new TextPool() };
+  if (input.moves.side.length || input.moves.other.length) {
+    const deleted = new TextPool();
+    for (const block of toMerged)
+      if (block.status === 'deleted')
+        deleted.add(normText(other.blocks[must(block.oldIndex, 'old index')].text));
+    for (const block of toMerged) {
+      if (block.status !== 'inserted') continue;
+      const text = normText(merged.blocks[must(block.newIndex, 'new index')].text);
+      if (deleted.take(text)) {
+        reordered.deleted.add(text);
+        reordered.inserted.add(text);
+      }
+    }
+  }
+  for (const block of toMerged) {
     if (block.status === 'same' || onlyReformatted(block)) continue;
     const otherIndex = block.oldIndex;
     const baseIndex = otherIndex === null ? undefined : otherToBase.get(otherIndex);
     if (block.status === 'deleted') {
       const text = normText(other.blocks[must(otherIndex, 'old index')].text);
-      if (!text || removalExplained(baseIndex)) continue;
+      if (!text || removalExplained(baseIndex) || reordered.deleted.take(text)) continue;
       if (baseIndex === undefined && decisions.dropped[otherKey].has(text)) continue;
       residue.push(
         baseIndex === undefined
@@ -297,10 +375,17 @@ function checkSide(
         )
       )
         continue;
-      // otherwise the paragraph was replaced: one removed, another put in its place
-      if (removalExplained(baseIndex) && changes.insertions.take(text)) continue;
-    } else if (changes.insertions.take(text)) continue;
-    if (keptByDecision.has(text)) continue;
+      // otherwise the paragraph was replaced: one removed, another put in its place; the one
+      // removed may be the other side's own new paragraph, dropped by a decided replace
+      const otherText = normText(other.blocks[must(otherIndex, 'old index')].text);
+      const droppedByDecision =
+        baseIndex === undefined && decisions.dropped[otherKey].has(otherText);
+      if ((removalExplained(baseIndex) || droppedByDecision) && changes.insertions.take(text))
+        continue;
+      // a rewrite in place a person did not choose: the paragraph reads as decided
+      if (droppedByDecision && decidedTexts.has(text)) continue;
+    } else if (reordered.inserted.take(text) || changes.insertions.take(text)) continue;
+    if (keptByDecision.has(text) || decisions.restored.has(text)) continue;
     residue.push(`Unexplained paragraph (compared with ${otherName}): “${quote(text)}”.`);
   }
   return confirmed;
@@ -316,6 +401,18 @@ export function selfCheckDocx(
   const residue: string[] = [];
   const decisions = decisionsOf(conflicts);
   const mergedTexts = new Set(merged.blocks.map((block) => normText(block.text)));
+  const layouts = movesAlike(
+    base,
+    { main, branch: draft },
+    {
+      main: sideLayout(alignBlocks(base, main), base.blocks.length),
+      branch: sideLayout(alignBlocks(base, draft), base.blocks.length),
+    },
+  );
+  const moved = {
+    main: paragraphMoves(base, main, layouts.main),
+    branch: paragraphMoves(base, draft, layouts.branch),
+  };
   const fromDraft = checkSide(
     {
       base,
@@ -325,6 +422,8 @@ export function selfCheckDocx(
       sideName: 'The draft',
       otherName: 'Main',
       sideKey: 'branch',
+      moves: { side: moved.branch, other: moved.main },
+      layouts: { side: layouts.branch, other: layouts.main },
     },
     decisions,
     mergedTexts,
@@ -339,6 +438,8 @@ export function selfCheckDocx(
       sideName: 'Main',
       otherName: 'the draft',
       sideKey: 'main',
+      moves: { side: moved.main, other: moved.branch },
+      layouts: { side: layouts.main, other: layouts.branch },
     },
     decisions,
     mergedTexts,

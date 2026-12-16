@@ -44,7 +44,7 @@ beforeEach(() => {
   keepFor(PRIYA.id);
 });
 
-function openClosedDraft(): void {
+function openClosedDraft(page = `/d/${DRAFT_ID}/edit`): void {
   fakeApi({
     '/instance': INSTANCE,
     '/me': PRIYA,
@@ -58,7 +58,7 @@ function openClosedDraft(): void {
     [`/versions/${draft.head.id}/view`]: { kind: 'xlsx', version: draft.head, model: BOOK },
   });
   render(
-    <MemoryRouter initialEntries={[`/d/${DRAFT_ID}/edit`]}>
+    <MemoryRouter initialEntries={[page]}>
       <ToastProvider>
         <App />
       </ToastProvider>
@@ -67,6 +67,20 @@ function openClosedDraft(): void {
 }
 
 describe('edits kept for a draft that has closed', () => {
+  it('the draft page says so too, where the person looks for the draft', async () => {
+    writeKept(KEPT.editor(DRAFT_ID), JSON.stringify(SHEET_EDITS));
+    openClosedDraft(`/d/${DRAFT_ID}`);
+    await screen.findByTestId('draft-not-active');
+    const note = await screen.findByTestId('kept-for-closed');
+    expect(note.textContent).toContain('3 unsaved edits');
+  });
+
+  it('the draft page of a closed draft with nothing kept says nothing of edits', async () => {
+    openClosedDraft(`/d/${DRAFT_ID}`);
+    await screen.findByTestId('draft-not-active');
+    expect(screen.queryByTestId('kept-for-closed')).toBeNull();
+  });
+
   it('are said to be kept, and what they are', async () => {
     writeKept(KEPT.editor(DRAFT_ID), JSON.stringify(SHEET_EDITS));
     openClosedDraft();

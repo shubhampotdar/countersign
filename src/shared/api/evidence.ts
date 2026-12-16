@@ -109,6 +109,7 @@ export const EvidenceConflict = z.object({
   main: z.string().nullable(),
   draft: z.string().nullable(),
   decision: z.string(),
+  /** who decided, named as they were when they decided: a rename later changes no evidence */
   decidedBy: Person,
   decidedAt: Timestamp,
   /** a value was cut to TEXT_SHOWN characters: the whole is fetched by `id` */

@@ -27,6 +27,19 @@ function isConflictKind(kind: string): kind is MergeConflict['kind'] {
 /** A formula that points at something the other side deleted, by its conflict's id. */
 export const DANGLING_REFERENCE_PREFIX = 'ref|';
 
+/** A paragraph both sides moved to different places, by its conflict's id: decided by where. */
+export const BOTH_MOVED_PREFIX = 'paramove|';
+
+/**
+ * Paragraph conflicts of one kind told apart by the engine's id: what happened to the paragraph,
+ * so the heading says it (the description says which side did what).
+ */
+const PARAGRAPH_TITLES: readonly (readonly [string, string])[] = [
+  [BOTH_MOVED_PREFIX, 'Both sides moved this paragraph, to different places'],
+  ['pararewrite|', 'Paragraph rewritten on one side, edited on the other'],
+  ['paramoved|', 'Paragraph moved and edited on one side, edited differently on the other'],
+];
+
 /** A conflict as far as its heading needs: its kind, its id, and which sides have the item. */
 export interface TitledConflict {
   kind: string;
@@ -45,6 +58,9 @@ export function conflictTitle({ kind, id, has }: TitledConflict): string {
     return 'Formula points at something the other side deleted';
   if (kind === 'item' && has && !has.base && has.main !== has.branch)
     return 'Uses something the other side deleted';
+  const paragraph =
+    kind === 'paragraph' ? PARAGRAPH_TITLES.find(([at]) => id?.startsWith(at)) : null;
+  if (paragraph) return paragraph[1];
   return isConflictKind(kind) ? KIND_TITLE[kind] : 'Both sides changed this differently';
 }
 

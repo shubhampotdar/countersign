@@ -5,6 +5,15 @@ import { cellKey, type CellRange, type Selection } from './addresses';
 import { cellAt } from './axis';
 import { cellStyle, cellTitle, changeClass, inRange, styleOf } from './cell-look';
 
+/** A conflict's place in the merged file's preview: decided, or showing Main's for now. */
+export type DecisionMark = 'decided' | 'undecided';
+
+/** What a decision mark says to a screen reader. */
+export const DECISION_MARK_WORDS: Record<DecisionMark, string> = {
+  decided: ' (your decision)',
+  undecided: ' (not decided yet: Main’s for now)',
+};
+
 /** How a cell came to be selected; the editor starts typing only after a click. */
 export type SelectedBy = 'pointer' | 'keyboard';
 
@@ -14,6 +23,8 @@ export interface CellLayers {
   changes?: Map<string, CellChange>;
   /** cells with a comment */
   marks?: Set<string>;
+  /** cells of a conflict in the merged file's preview (MergedFilePreview), decided or not yet */
+  decisionMarks?: ReadonlyMap<string, DecisionMark>;
   /** text typed in the editor, by cell key */
   edited?: ReadonlyMap<string, string>;
   /** when a filter is on: whether a changed cell keeps its highlight */
@@ -63,6 +74,7 @@ export const GridCell = memo(function GridCell({
   const tinted = Boolean(columnTint || rowTint);
   const ownFill = !highlightClass && tinted && style.background;
   const hasMark = !useOld && layers.marks?.has(key);
+  const decision = useOld ? undefined : layers.decisionMarks?.get(key);
   const classes = [
     cls,
     columnTint,
@@ -71,6 +83,7 @@ export const GridCell = memo(function GridCell({
     !useOld && inRange(layers.runRange, r, c) ? 'in-run' : '',
     ownFill ? 'own-fill' : '',
     cell?.stale ? 'stale' : '',
+    decision ?? '',
   ].join(' ');
   return (
     <td
@@ -87,6 +100,7 @@ export const GridCell = memo(function GridCell({
     >
       {editedText ?? cell?.text ?? ''}
       {cell?.stale ? <span className="sr-only"> (not recalculated)</span> : null}
+      {decision ? <span className="sr-only">{DECISION_MARK_WORDS[decision]}</span> : null}
       {hasMark ? (
         <span className="cmark">
           <span className="sr-only"> (has comments)</span>

@@ -273,7 +273,7 @@ which the writers follow.
 
 **Sheets.** A sheet added on one side is added. A sheet removed on one side is removed, unless the
 other side edited it, which is a conflict (_delete the sheet_ or _keep it with the edits_). Both sides
-renaming the same sheet differently is a conflict. Two different sheets that would take one name (sheet names do not depend on case: Main renames T to "q2" while the draft renames S to "Q2", or adds a sheet "Q2") is a conflict too: one keeps the name, the other its own name (or "Q2 (2)" for an added sheet), and neither sheet's content is lost.
+renaming the same sheet differently is a conflict. Two different sheets that would take one name (sheet names do not depend on case: Main renames T to "q2" while the draft renames S to "Q2", or adds a sheet "Q2") is a conflict too: one keeps the name, the other its own name (or "Q2 (2)" for an added sheet), and neither sheet's content is lost. Both sides adding a sheet of one name with different contents is asked: Main's, the draft's, or both, the draft's as "Q2 (2)" with its formulas pointing at it there.
 
 **Renames carried.** Excel renames every reference in a workbook when a sheet, a table or a table
 column is renamed, so each side writes its own names; the merge does the same for the other side.
@@ -328,6 +328,23 @@ listing the rows where the orders differ; the other side's moves are undone and 
 the winner's rows. Different records moved by each side are combined. Whatever a block of rows taken
 from one side by a decision holds, a record's moved copy is left out where its own line stays, and
 its own line stays where a decision left its copy out; the self-check is told which rows these are.
+
+A reference to one cell of a moved record follows the record: a line of any version the merged rows
+left out because its record moved (its old place, or a moved copy a decision left out) is named on
+the one merged line that holds the record, so a formula pointing at it points there rather than at
+`#REF!`. A formula a side left exactly as the starting point typed it, while that side's rows moved
+under it (a sort, which Excel does not move references for), is that side's untouched: the other
+side's edit of it is taken, unasked, and where neither edited it, it reads as the sorting side's
+file does.
+
+**Ranges over records.** A range in a formula that all three versions hold in one shape, where each
+side changed its ranges only by its own rows (inserting, deleting, moving, sorting), covers every
+record any version's range covered ([`range-records.ts`](../src/engine/xlsx/range-records.ts)): a
+footer `SUM` covers a record Main inserted next to its last row while the draft deleted that row,
+and a sort or a move on one side and an insertion on the other leave none out. Moving a range by its
+two end rows alone, as before, could leave records out silently. The self-check holds every such
+range to the same rule by its own pairing of rows: the records each side's range covered and the
+merged file kept are inside the merged range, and nothing else is.
 
 **Records added past the end.** The lines both sides add below (or right of) the data form one run:
 Main's first, then the draft's, one line where both wrote the same line alike. A range a side
@@ -476,8 +493,21 @@ listed. When the residue is a fault Excel would repair, and a change the patch w
 from the residue (`wayThrough`): make the change in Excel on top of Main as it is now. Merging `/cr/3` as above gives _confirmed: 2 changes from Main, 9 from the draft, residue:
 none_.
 
-The self-check uses the same diff as everything else, so it cannot catch a mistake the diff itself
-makes (for example, a wrong row pairing that hides on both sides). It does catch writer mistakes: a
+The self-check uses the same diff as everything else, so on its own it cannot catch a mistake the
+diff itself makes (for example, a wrong row pairing that hides on both sides). A second check does
+not use the pairing ([`record-check.ts`](../src/engine/xlsx/record-check.ts)). In each of the four
+versions it reads each sheet's header row, matches columns by their header text, and takes as the
+key the first column whose constants are unique on every version and do not simply number the rows.
+Each record of the merged file, found by that key, must be what the three versions give for that
+key: a side's change where only one side changed a cell, either side's (or the starting point's) where
+both did; a record one side deleted is gone unless the other side changed it, and a record a side
+added is there as added. A key a side changed is followed when the rest of the record stayed the
+same. Anything else is residue, so an edit laid on the wrong record refuses the merge
+([`record-check.test.ts`](../tests/engine/record-check.test.ts) forces a wrong pairing and shows the
+self-check passing it and this check naming it). Only constants are compared, and it skips sheets
+with no such key, sheets not under one name in all four versions, columns a decision kept or deleted
+whole, and records whose key and contents a side changed together. On a sheet where a decision chose a
+reading of rows, only what no decision can explain is held: a record in the merged file twice. It does catch writer mistakes: a
 formatting change the writer failed to carry would be residue. `tests/engine/kinds-at-size.test.ts` merges
 the formatting-only request after Main has moved and checks that it arrives.
 
@@ -551,6 +581,18 @@ take it; changed on both sides differently, a conflict (keep Main, use the draft
 final wording); deleted on one side and edited on the other, a conflict; inserted by both sides at the
 same place, both kept with Main's first, and identical insertions collapsed. Two edits to different
 words of the same paragraph are a conflict, not a word-level merge.
+
+A paragraph a side moved is the same paragraph, not one deleted and one inserted
+([`docx/moves.ts`](../src/engine/docx/moves.ts)): the same wording deleted in one place and inserted
+in another (one of each), or, for paragraphs of thirty characters or more, at least 60% of the same
+words, the one paragraph each is most like. Where the other side deleted it, the deletion sticks; a
+move that also reworded it is asked (_delete_ or _keep_, "moved it and edited it"). Where the other
+side edited it, the edit goes with the move to its new place, unasked; both rewording it differently
+is asked as one paragraph. Both moving it to different places is asked: _where Main moved it_ or
+_where the draft moved it_. A paragraph one side rewrote whole where it stands (deleted, one new
+paragraph in its place) that the other side edited is asked as two wordings of one paragraph
+("Main rewrote this paragraph, and this draft edited it"), with both texts, never as a deletion with
+the rewrite kept besides.
 
 The merged document is written from Main's .docx by rebuilding the body from the original paragraph
 XML of whichever side each paragraph came from, so numbering, styles and formatting survive. Only a
