@@ -212,7 +212,7 @@ On success it prints one line, for example `Merged main.xlsx: 4 changes from mai
 draft, 1 decision applied; written by patching main’s file.`, and any notices. What a side changed
 that the merged file, read back, does not carry (a format it could not place, a part it could not
 keep) does not stop the merge, as on the server: the line counts it (`…; 2 changes not carried,
-listed below.`) and each place follows on its own line, `Not carried: …`. `--json` prints the
+listed below.`) and each place follows on its own line, `Not carried: …`; past 40 places the last line says how many more, and the count is of them all. `--json` prints the
 outcome instead: `written`, `out`, `writer` (`patch` or `rebuild`), `conflicts` (each with `id`,
 `kind`, `sheet`, `location`, `label`, `description`, `choices` and the choice `decided`),
 `confirmed` (`fromMain`, `fromDraft`, `decisions`), `residue` (what the self-check found missing), `wayThrough` (see above),

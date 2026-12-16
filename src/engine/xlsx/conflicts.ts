@@ -7,6 +7,8 @@ import type { ConflictVersion, MergeConflict } from '../types';
 import { colToLetters, toA1 } from './a1';
 import type { Side } from './plan';
 import { cellsOnLine, isEmptyCell, type CellModel, type SheetModel } from './types';
+import type { RowDispute } from './readings';
+import { offsetFormula } from './formula';
 import { displayFormula } from './stored-form';
 import { formatValue } from './values';
 
@@ -505,6 +507,156 @@ export function lineReplaceEditConflict(line: LineReplaceEdit): MergeConflict {
         lines: [...linesOf('main'), ...linesOf('branch')],
       },
     ],
+    allowCustom: false,
+  };
+}
+
+/** Where one of the other side's edits lands under each reading. */
+export interface ReadingLanding {
+  /** the edit, as a person reads it: its cell at the starting point and what it holds ("B4 (=A4*3)") */
+  edit: string;
+  /** the row (1-based, on the side read two ways) the edit goes to with its record; null where that record's row is deleted */
+  follow: number | null;
+  /** the row it stays on */
+  stay: number | null;
+  /** the column (1-based, on the side read two ways) the edit is in, and what it shows there */
+  column: number;
+  shown: string;
+  /** a formula, as the other side has it in row `fromRow`: shown moved to the row it lands on */
+  formula?: string;
+  fromRow: number;
+}
+
+/** What a landed edit shows in `row`: its formula moved there, or its value. */
+function landedText(landing: ReadingLanding, row: number): string {
+  return landing.formula === undefined
+    ? landing.shown
+    : '=' + displayFormula(offsetFormula(landing.formula, row - landing.fromRow, 0));
+}
+
+/**
+ * The side's rows, each as a conflict shows a line, with the other side's
+ * edits put where one reading lands them: what that option writes there.
+ */
+function landedLines(
+  sheet: SheetModel,
+  rows: number[],
+  landed: Map<number, Map<number, string>>,
+): string[] {
+  const shown = rows.slice(0, REPLACE_SHOWN).map((row) => {
+    const values = new Map<number, string>();
+    for (const cell of cellsOnLine(sheet, 'row', row))
+      if (!isEmptyCell(cell)) values.set(cell.c, cell.text ?? formatValue(cell.value, cell.numFmt));
+    for (const [column, text] of landed.get(row) ?? []) values.set(column, text);
+    const parts = [...values].toSorted(([a], [b]) => a - b).slice(0, LINE_SUMMARY_VALUES);
+    return parts.map(([, text]) => text).join(' · ') || '(empty)';
+  });
+  if (rows.length > REPLACE_SHOWN) shown.push(`… and ${rows.length - REPLACE_SHOWN} more`);
+  return shown;
+}
+
+export interface RowReading {
+  /** the merged sheet's name */
+  sheetName: string;
+  base: SheetModel;
+  /** the side read two ways, and its sheet */
+  side: Side;
+  sideSheet: SheetModel;
+  /** the other side's sheet, which edited the disputed rows */
+  otherSheet: SheetModel;
+  dispute: RowDispute;
+  /** the disputed rows (1-based, at the starting point) the other side edited */
+  edited: number[];
+  /** where each of those edits lands, follow and stay */
+  landings: ReadingLanding[];
+}
+
+/** "row 4", "rows 2 and 3", "rows 2–6". */
+function rowsWord(rows: number[]): string {
+  if (rows.length === 1) return `row ${rows[0]}`;
+  const run = rows.every((row, i) => i === 0 || row === rows[i - 1] + 1);
+  if (run && rows.length > 2) return `rows ${rows[0]}–${rows[rows.length - 1]}`;
+  return `rows ${rows.slice(0, -1).join(', ')} and ${rows[rows.length - 1]}`;
+}
+
+/** The decision a two-readings conflict falls back to: the reading the merge chose. */
+export const READING_CHOSEN = { shift: 'follow', names: 'stay' } as const;
+/** The decision that compares the side again with the other reading's pairing. */
+export const READING_OTHER = { shift: 'stay', names: 'follow' } as const;
+
+/** Most edits an option's label names one by one. */
+const LANDINGS_NAMED = 3;
+
+/**
+ * One side's change reads two ways about equally (readings.ts), and the other
+ * side edited a row whose record differs between them: which was meant is
+ * asked, not guessed. Decisions: 'follow' (the edit goes with its record:
+ * rows deleted and added, or records moved with their names) or 'stay' (it
+ * stays on its row: values typed over, or names corrected in place). Each
+ * option's label says where the edit lands: which row, holding what.
+ */
+export function rowReadingConflict(reading: RowReading): MergeConflict {
+  const { dispute, side, sideSheet } = reading;
+  const [first, last] = dispute.span;
+  const span = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  const editor = otherSide(side);
+  const read = {
+    follow:
+      dispute.reading === 'shift'
+        ? `deleted ${rowsWord(dispute.deleted)} and added ${rowsWord(dispute.added)}`
+        : `moved those records`,
+    stay:
+      dispute.reading === 'shift'
+        ? `typed new values into ${rowsWord(span)}`
+        : `corrected the names in ${rowsWord(dispute.rows)}`,
+  };
+  const where = (key: 'follow' | 'stay'): string => {
+    const named = reading.landings.slice(0, LANDINGS_NAMED).map((landing) => {
+      const row = landing[key];
+      if (row === null)
+        return `${landing.edit} goes with its row, which ${sideObject(side)} deleted`;
+      const holding = lineSummary(sideSheet, 'row', row);
+      if (key === 'stay') return `${landing.edit} stays on row ${row}, which now holds ${holding}`;
+      // a record moved past another is two rows replaced, which the merge then asks about
+      const asked =
+        dispute.reading === 'names' ? ', as rows replaced: the merge asks about those next' : '';
+      return `${landing.edit} goes to row ${row}, with its record (${holding})${asked}`;
+    });
+    const more = reading.landings.length - named.length;
+    return named.join('; ') + (more > 0 ? `; and ${more} more` : '');
+  };
+  const label = (key: 'follow' | 'stay'): string =>
+    `${sideSubject(side)} ${read[key]}: ${sideOwner(editor)}’s ${where(key)}`;
+  const chosen = READING_CHOSEN[dispute.reading];
+  const other = READING_OTHER[dispute.reading];
+  // what each option writes in those rows: the side's rows, the edits where it lands them
+  const linesOf = (key: 'follow' | 'stay'): string[] => {
+    const landed = new Map<number, Map<number, string>>();
+    for (const landing of reading.landings) {
+      const row = landing[key];
+      if (row === null) continue;
+      if (!landed.has(row)) landed.set(row, new Map());
+      landed.get(row)?.set(landing.column, landedText(landing, row));
+    }
+    return landedLines(sideSheet, span, landed);
+  };
+  return {
+    id: `rowreading|${reading.base.name}|${first}|${last}|${side}|${dispute.reading}`,
+    kind: 'row-reading',
+    sheet: reading.sheetName,
+    location: `${rowsWord(span).replace(/^r/, 'R')} (at the starting point)`,
+    description: `${sideSubject(side)} either ${read.stay} or ${read.follow}; ${sideObject(editor)} edited ${rowsWord(reading.edited)}.`,
+    base: { exists: true, text: linesText(reading.base, 'row', span) },
+    main: {
+      exists: true,
+      text: linesText(side === 'main' ? sideSheet : reading.otherSheet, 'row', span),
+    },
+    branch: {
+      exists: true,
+      text: linesText(side === 'branch' ? sideSheet : reading.otherSheet, 'row', span),
+    },
+    // the reading the merge chose first; each lists the rows as it writes them
+    options: [chosen, other].map((key) => ({ key, label: label(key), lines: linesOf(key) })),
     allowCustom: false,
   };
 }

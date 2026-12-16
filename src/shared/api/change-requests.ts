@@ -15,6 +15,7 @@ import {
   FileKind,
   Interaction,
   MergeConflict,
+  ShownConflict,
   MergeStats,
   Pos,
   SelfCheck,
@@ -33,6 +34,7 @@ import {
   WorkspaceRecord,
 } from './records';
 import { DocxComparison, XlsxComparison } from './versions';
+import { EvidenceConflict } from './evidence';
 
 export const ReviewerState = z.object({
   userId: UserId,
@@ -123,7 +125,11 @@ export const NOT_CARRIED_SHOWN = 50;
 // the engine groups each sheet's items into one sentence of at most 1,000 characters
 export const NOT_CARRIED_ENTRY_CHARS = 1000;
 
-/** How many things a merge did not carry in all; present with `notCarried`, which shows the first ones. */
+/**
+ * How many things a merge did not carry in all, as the engine counts them (its own total when it
+ * gives one, which its entries may only partly name); present with `notCarried`. Not the number
+ * of entries: one entry can name several things.
+ */
 const NotCarriedCount = z.number().int().min(0).optional();
 
 /** The latest merge attempt. */
@@ -359,8 +365,15 @@ export type ChangeRequestDiff = z.infer<typeof ChangeRequestDiff>;
 /** Conflict id to decision: one of the conflict's option keys (main, branch, base, keep, delete, both), or `custom:<typed input>`. */
 export const Resolutions = z.record(z.string().max(200), z.string().max(32_767));
 
-/** What a merge preview is asked about: the conflict decisions. */
-export const PreviewBody = z.strictObject({ resolutions: Resolutions.default({}) });
+const Decided = z.strictObject({ resolutions: Resolutions.default({}) });
+
+/**
+ * What a merge preview is asked about: the conflict decisions, all of them, and which page of
+ * the conflicts to show (`CONFLICTS_PAGE` of them from `conflictsFrom`).
+ */
+export const PreviewBody = Decided.extend({
+  conflictsFrom: z.number().int().min(0).max(1_000_000).default(0),
+});
 
 /**
  * A merge names what the person was shown, the versions of Main and of the
@@ -368,18 +381,39 @@ export const PreviewBody = z.strictObject({ resolutions: Resolutions.default({})
  * longer the newest, the merge is refused with 409 (`main_moved` or
  * `head_moved`) and nothing changes: ask for the preview again.
  */
-export const MergeBody = PreviewBody.extend({ mainVersionId: Id, draftVersionId: Id });
+export const MergeBody = Decided.extend({ mainVersionId: Id, draftVersionId: Id });
 
-/**
- * The token naming a set of decisions (conflict id to decision), as a merge
- * preview gives it back in `decisions`: the same decisions, in any order, give
- * the same token. A page compares the preview's with the token of the
- * decisions it holds now; while they differ, the preview is not for them.
- */
-export function decisionsToken(resolutions: Readonly<Record<string, string>>): string {
+/** A set of decisions (conflict id to decision) as one text: the same decisions, in any order, give the same. */
+export function decisionsText(resolutions: Readonly<Record<string, string>>): string {
   return JSON.stringify(
     Object.entries(resolutions).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
+}
+
+/**
+ * The token naming a set of decisions, as a merge preview gives it back in `decisions`: the
+ * same decisions, in any order, give the same token, of the same length however many there
+ * are (a 106-bit hash of `decisionsText`, worked out alike in the browser). A page compares the
+ * preview's with the token of the decisions it holds now; while they differ, the preview is
+ * not for them. It names, and never stands in for, the decisions a merge is sent.
+ */
+export function decisionsToken(resolutions: Readonly<Record<string, string>>): string {
+  const text = decisionsText(resolutions);
+  return `d:${hash53(text, 0x9e3779b9)}${hash53(text, 0x85ebca6b)}`;
+}
+
+/** A 53-bit hash of `text` from `seed` (cyrb53), as 14 hex digits. */
+function hash53(text: string, seed: number): string {
+  let h1 = 0xdeadbeef ^ seed;
+  let h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ unit, 2_654_435_761);
+    h2 = Math.imul(h2 ^ unit, 1_597_334_677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2_246_822_507) ^ Math.imul(h2 ^ (h2 >>> 13), 3_266_489_909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2_246_822_507) ^ Math.imul(h1 ^ (h1 >>> 13), 3_266_489_909);
+  return (4_294_967_296 * (2_097_151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
 }
 
 export const MergePreview = z.object({
@@ -398,7 +432,16 @@ export const MergePreview = z.object({
    */
   ready: z.boolean(),
   mainMoved: z.boolean(),
-  conflicts: z.array(MergeConflict),
+  /**
+   * a page of the conflicts: `CONFLICTS_PAGE` of them from `conflictsFrom`, each clipped
+   * (`clipped`, shared/api/bounds.ts); the whole of one is `GET /change-requests/:id/conflicts/:conflictId`
+   */
+  conflicts: z.array(ShownConflict),
+  conflictsFrom: z.number().int().min(0),
+  /** how many conflicts in all, and how many of them the decisions asked about decide */
+  conflictCount: z.number().int().min(0),
+  decided: z.number().int().min(0),
+  /** how many conflicts in all are still undecided */
   unresolved: z.number().int().min(0),
   /**
    * what the engine combined without asking: cells or paragraphs from each
@@ -424,7 +467,7 @@ export const MergePreview = z.object({
    * Main has not moved; null while conflicts are undecided or the merged file is still being checked
    */
   notCarried: z.array(z.string()).nullable(),
-  /** how many in all, when `notCarried` is a list: it shows at most `NOT_CARRIED_SHOWN` */
+  /** how many things in all, as the engine counts them, when `notCarried` is a list */
   notCarriedCount: NotCarriedCount,
   /** only when a work budget made the merge coarser than usual: what to know before merging */
   notices: z.array(z.string()).optional(),
@@ -592,6 +635,32 @@ export const previewMerge = endpoint({
   params: CrParams,
   body: PreviewBody,
   response: MergePreview,
+});
+
+/**
+ * One conflict whole, where answers show it clipped: while the request is open, as Main and
+ * the draft stand now (`state` open, with the versions it was worked out on); once merged, the
+ * decision the merge kept (`state` merged). 404 when the request has no conflict with that id
+ * (Main or the draft may have moved since: ask for the preview again).
+ */
+export const ConflictDetail = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('open'),
+    mainVersionId: Id,
+    draftVersionId: Id,
+    conflict: MergeConflict,
+  }),
+  z.object({ state: z.literal('merged'), decision: EvidenceConflict }),
+]);
+export type ConflictDetail = z.infer<typeof ConflictDetail>;
+
+export const getConflict = endpoint({
+  method: 'GET',
+  path: '/change-requests/:id/conflicts/:conflictId',
+  summary: 'One conflict of a merge, whole',
+  access: 'user',
+  params: z.object({ id: IdParam, conflictId: z.string().min(1).max(200) }),
+  response: ConflictDetail,
 });
 
 /** Refused with 409 and `blockers`, `conflicts` or `residue` in the error body. */

@@ -1,0 +1,22 @@
+/**
+ * How much of what grows with a file, or with a merge's conflicts, one answer
+ * carries. However long a cell's text or however many conflicts, no answer
+ * outgrows these: a value is clipped (with `clipped` set on what holds it),
+ * a list shows its first entries with how many there are, and the whole of
+ * one conflict is fetched on its own (`GET /change-requests/:id/conflicts/:conflictId`).
+ */
+
+/** the characters of any one text value an answer shows (counted by code points, with "…" at a cut) */
+export const TEXT_SHOWN = 2000;
+
+/** the lines of any one option of a replace conflict an answer shows */
+export const LINES_SHOWN = 10;
+
+/** the conflicts a merge preview shows at a time, from `conflictsFrom` */
+export const CONFLICTS_PAGE = 50;
+
+/** the entries of any one list in an evidence pack; `cut` gives how many there are */
+export const ENTRIES_SHOWN = 200;
+
+/** the entries of any one list in an activity event (a refused merge's residue, a writer's notices) */
+export const EVENT_ENTRIES_SHOWN = 20;

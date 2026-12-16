@@ -346,7 +346,10 @@ const NAMES_THEM_AS_SUCH: Record<string, string> = {
   'GET /admin/workspaces': 'the workspaces and their owners, him among them',
   'GET /admin/audit': 'the audit log, his own acts among them',
 };
-const NOT_ANSWERED_HERE: Record<string, string> = {};
+const NOT_ANSWERED_HERE: Record<string, string> = {
+  // the request here has no conflicts; one conflict whole names no one (answer-bounds.test.ts)
+  'GET /change-requests/:id/conflicts/:conflictId': 'a conflict, of a request that has none here',
+};
 
 interface Asker {
   s: TestServices;

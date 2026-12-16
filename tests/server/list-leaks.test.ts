@@ -138,6 +138,8 @@ function fill(path: string): string | null {
     if (param === 'userId') return 'ana';
     // someone else's key: the answer kept for it is theirs
     if (param === 'key') return 'bob-kept-answer-key';
+    // the seeded request has no conflicts: the walk checks its refusal names nothing
+    if (param === 'conflictId') return 'none';
     unfilled = true;
     return '';
   });

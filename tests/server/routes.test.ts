@@ -248,6 +248,9 @@ describe('every route', () => {
     });
     expect(merged.draftId).toBeNull();
     await ok('GET', `/change-requests/${cr.id}/evidence`);
+    // one conflict whole: this merge decided none, so there is none to give
+    const none = await call('GET', `/change-requests/${cr.id}/conflicts/none`);
+    expect(none.status, JSON.stringify(none.json)).toBe(404);
   });
 
   it('finds change requests and people, and sets a file’s default reviewers', async () => {

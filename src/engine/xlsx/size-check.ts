@@ -23,10 +23,13 @@
  * refused rather than guessed at. A defined name's text is a formula, so its
  * ranges are read with ExcelJS's own code, which is what will expand them.
  *
- * The parts counted are the ones ExcelJS reads, found as ExcelJS finds them:
- * the workbook, shared strings and styles at their exact paths, and every
- * part whose path matches ExcelJS's worksheet pattern. Parts no reader parses
- * are not scanned at all (`workbookReads`).
+ * The parts counted are the ones ExcelJS reads: the workbook, shared strings
+ * and styles at their exact paths, and the worksheets at theirs. ExcelJS finds
+ * parts by patterns it does not anchor, so it would read
+ * `a/xl/worksheets/sheet1.xml` as sheet 1: a part one of its patterns finds
+ * anywhere but at that part's own path is refused (`decoyPart`, the server's
+ * tenth look), and every pattern here is anchored. Parts no reader parses are
+ * not scanned at all (`workbookReads`).
  */
 // ExcelJS internals, by deep path: tests/engine/exceljs-pins.test.ts fails if an upgrade changes them
 import colCache from 'exceljs/lib/utils/col-cache';
@@ -42,33 +45,72 @@ import { lettersToCol, MAX_COL, MAX_ROW } from './a1';
 export const WORKBOOK_PART = 'xl/workbook.xml';
 const SHARED_STRINGS_PART = 'xl/sharedStrings.xml';
 const STYLES_PART = 'xl/styles.xml';
-/** ExcelJS's own pattern for worksheet parts, unanchored as it is there. */
-export const WORKSHEET_PART = /xl\/worksheets\/sheet(\d+)[.]xml/;
-/** ExcelJS's own pattern for theme parts, which it keeps as text. */
-export const THEME_PART = /xl\/theme\/([a-zA-Z0-9]+)[.]xml/;
+/**
+ * ExcelJS's own patterns for the parts it reads, unanchored as they are in its
+ * reader (`lib/xlsx/xlsx.js`; tests/engine/exceljs-pins.test.ts holds them to it).
+ */
+export const EXCELJS_PART_PATTERNS: readonly RegExp[] = [
+  /xl\/media\//,
+  /xl\/theme\/([a-zA-Z0-9]+)[.]xml/,
+  /xl\/worksheets\/sheet(\d+)[.]xml/,
+  /xl\/worksheets\/_rels\/sheet(\d+)[.]xml.rels/,
+  /xl\/media\/([a-zA-Z0-9]+[.][a-zA-Z0-9]{3,4})$/,
+  /xl\/drawings\/([a-zA-Z0-9]+)[.]xml/,
+  /xl\/(comments\d+)[.]xml/,
+  /xl\/tables\/(table\d+)[.]xml/,
+  /xl\/drawings\/_rels\/([a-zA-Z0-9]+)[.]xml[.]rels/,
+  /xl\/drawings\/(vmlDrawing\d+)[.]vml/,
+];
+
+/** A pattern held to the whole name: from its start, and to its end unless it names a folder. */
+function anchored(pattern: RegExp): RegExp {
+  const source = pattern.source.endsWith('$') ? pattern.source.slice(0, -1) : pattern.source;
+  return new RegExp(`^${source}${source.endsWith('\\/') ? '' : '$'}`);
+}
+
+const EXCELJS_PARTS_ANCHORED = EXCELJS_PART_PATTERNS.map(anchored);
 
 /**
- * The XML parts a workbook's readers and writers parse: ExcelJS's own
- * patterns, unanchored as they are there, and the parts the patch writer and
- * the stamp read. Every other XML part (custom XML, the calculation chain,
- * pivot tables, external links...) is carried as verified bytes and never
- * given to a parser. A reader added for another part must add it here.
+ * Whether ExcelJS would read the part as one of its own though it is not at
+ * that part's path (`a/xl/worksheets/sheet1.xml`): what it reads could then
+ * differ from what Excel opens. Only a part ExcelJS can be given counts: XML
+ * by its extension, or one not XML at all (parse.ts `givenToExcelJs`), so
+ * `xl/worksheets/sheet1.xml.bak`, which it never sees, is carried as bytes.
+ */
+export function decoyPart(name: string): boolean {
+  const given = /\.(xml|rels|vml)$/i.test(name) || !/\.(xml|rels|vml)/i.test(name);
+  return (
+    given &&
+    EXCELJS_PART_PATTERNS.some(
+      (pattern, i) => pattern.test(name) && !EXCELJS_PARTS_ANCHORED[i].test(name),
+    )
+  );
+}
+
+/** Worksheet parts, at their own path. */
+export const WORKSHEET_PART = anchored(EXCELJS_PART_PATTERNS[2]);
+/** Theme parts, which ExcelJS keeps as text, at their own path. */
+export const THEME_PART = anchored(EXCELJS_PART_PATTERNS[1]);
+
+/**
+ * The XML parts a workbook's readers and writers parse: ExcelJS's parts
+ * (anchored: one elsewhere is refused, `decoyPart`), and the parts the patch
+ * writer and the stamp read. Every other XML part (custom XML, the calculation
+ * chain, pivot tables, external links...) is carried as verified bytes and
+ * never given to a parser. A reader added for another part must add it here.
  */
 const READ_PARTS: RegExp[] = [
   /^\[Content_Types\][.]xml$/,
   /[.]rels$/i,
-  /docProps\/(app|core|custom)[.]xml/,
-  /xl\/workbook[.]xml/,
-  /xl\/sharedStrings[.]xml/,
-  /xl\/styles[.]xml/,
-  WORKSHEET_PART,
-  THEME_PART,
-  /xl\/drawings\//,
-  /xl\/comments\d+[.]xml/,
-  /xl\/tables\/table\d+[.]xml/,
+  /^docProps\/(app|core|custom)[.]xml$/,
+  /^xl\/workbook[.]xml$/,
+  /^xl\/sharedStrings[.]xml$/,
+  /^xl\/styles[.]xml$/,
+  ...EXCELJS_PARTS_ANCHORED,
+  /^xl\/drawings\//,
   // the patch writer shifts chart series and checks pivot caches
-  /xl\/charts\/chart\d*[.]xml/,
-  /pivotCacheDefinition\d*[.]xml/,
+  /^xl\/charts\/chart\d*[.]xml$/,
+  /^xl\/pivotCache\/pivotCacheDefinition\d*[.]xml$/,
 ];
 
 /** Whether a workbook reader or writer parses the part. */
@@ -478,6 +520,11 @@ export function workbookSizeCheck(limits: Limits, counted?: { writtenCells: numb
   return {
     reads: workbookReads,
     part(name, size) {
+      if (decoyPart(name))
+        throw new InvalidFileError(
+          'unsafe',
+          `The workbook holds a part named “${name.slice(0, 200)}”, which a reader could take for one of the workbook's own, so what is compared could differ from what Excel opens. Save it again in Excel and upload the saved copy.`,
+        );
       if (!THEME_PART.test(name)) return;
       themeBytes += size;
       checkLimit(limits, 'themeBytes', themeBytes);

@@ -21,6 +21,8 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import {
   definedNameCells,
+  decoyPart,
+  EXCELJS_PART_PATTERNS,
   THEME_PART,
   WORKSHEET_PART,
   workbookReads,
@@ -79,11 +81,22 @@ describe("ExcelJS's reader parses the parts the guard scans, and no others", () 
     expect(workbookReads(name)).toBe(true);
   });
 
-  it("copies ExcelJS's worksheet and theme patterns as they are", () => {
-    const sources = PATTERNS.map(([source]) => source);
-    expect(sources).toContain(WORKSHEET_PART.source);
-    expect(sources).toContain(THEME_PART.source);
+  it("copies ExcelJS's patterns as they are, and anchors the worksheet and theme ones", () => {
+    expect(EXCELJS_PART_PATTERNS.map((pattern) => pattern.source).toSorted()).toEqual(
+      PATTERNS.map(([source]) => source).toSorted(),
+    );
+    expect(WORKSHEET_PART.test('a/xl/worksheets/sheet1.xml')).toBe(false);
+    expect(THEME_PART.test('a/xl/theme/theme1.xml')).toBe(false);
   });
+
+  // ExcelJS would read these as the workbook's own parts though they are elsewhere (the server's tenth look)
+  it.each(PATTERNS.map(([, example]) => example))(
+    'a decoy of %s is refused, the part itself is not',
+    (name) => {
+      expect(decoyPart(name)).toBe(false);
+      expect(decoyPart(`a/${name}`)).toBe(true);
+    },
+  );
 });
 
 describe("ExcelJS's own code counts a defined name's cells", () => {

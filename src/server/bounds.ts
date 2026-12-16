@@ -1,0 +1,91 @@
+/**
+ * What grows with a file or with a merge's conflicts, cut to what one answer
+ * carries (shared/api/bounds.ts): text clipped by code points, lists cut to
+ * their first entries. Whatever the engine or a stored row holds, an answer
+ * built through these stays under a fixed size.
+ */
+import type { ConflictVersion, MergeConflict } from '../engine';
+import { EVENT_ENTRIES_SHOWN, LINES_SHOWN, TEXT_SHOWN } from '../shared/api/bounds';
+import type { EventData } from '../shared/api/records';
+
+/** A conflict as an answer shows it: `clipped` when any of its values or lines was cut. */
+export type ShownConflict = MergeConflict & { clipped?: true };
+
+/** `text` cut to TEXT_SHOWN characters, the last an ellipsis; as it is when short enough. */
+export function clipText(text: string): string {
+  // at most TEXT_SHOWN UTF-16 units are at most that many code points
+  if (text.length <= TEXT_SHOWN) return text;
+  // 2n + 1 units hold more than n code points: past that, the text is longer than shown
+  const points = Array.from(text.slice(0, TEXT_SHOWN * 2 + 1));
+  if (points.length <= TEXT_SHOWN) return text;
+  return `${points.slice(0, TEXT_SHOWN - 1).join('')}…`;
+}
+
+/** Every string in `value` clipped, objects and arrays copied; `cut` is told when any was. */
+export function clipDeep<T>(value: T, cut: () => void): T {
+  if (typeof value === 'string') {
+    const clipped = clipText(value);
+    if (clipped !== value) cut();
+    return clipped as T;
+  }
+  if (Array.isArray(value)) return value.map((item) => clipDeep(item, cut)) as T;
+  if (value && typeof value === 'object')
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, clipDeep(item, cut)]),
+    ) as T;
+  return value;
+}
+
+/** A conflict with every text clipped and each option's first LINES_SHOWN lines. */
+export function shownConflict(conflict: MergeConflict): ShownConflict {
+  let clipped = false;
+  const cut = () => {
+    clipped = true;
+  };
+  const side = (version: ConflictVersion | undefined) => version && clipDeep(version, cut);
+  const shown: ShownConflict = {
+    ...conflict,
+    sheet: clipDeep(conflict.sheet, cut),
+    location: clipDeep(conflict.location, cut),
+    description: clipDeep(conflict.description, cut),
+    ...(conflict.label === undefined ? {} : { label: clipDeep(conflict.label, cut) }),
+    ...(conflict.base ? { base: side(conflict.base) } : {}),
+    ...(conflict.main ? { main: side(conflict.main) } : {}),
+    ...(conflict.branch ? { branch: side(conflict.branch) } : {}),
+    options: conflict.options.map(({ lines, ...option }) => {
+      if (lines && lines.length > LINES_SHOWN) cut();
+      return {
+        ...clipDeep(option, cut),
+        ...(lines ? { lines: clipDeep(lines.slice(0, LINES_SHOWN), cut) } : {}),
+      };
+    }),
+  };
+  return clipped ? { ...shown, clipped: true } : shown;
+}
+
+/** The first `most` of `list`, and how many it has. */
+export function firstOf<T>(list: readonly T[], most: number): { shown: T[]; count: number } {
+  return { shown: list.slice(0, most), count: list.length };
+}
+
+/** For text clipped where nothing records that it was. */
+export const unmarked = (): void => undefined;
+
+/**
+ * An activity event's data as stored, bounded as answers show it: a refused
+ * merge's residue and a writer's notices to their first EVENT_ENTRIES_SHOWN
+ * (with how many), each clipped; the list of every decision that `cr.merged`
+ * events once held, dropped (its count stays, in `conflictsResolved`).
+ */
+export function shownEventData(stored: string | null): EventData {
+  const { resolutions: _listed, ...data } = (stored ? JSON.parse(stored) : {}) as EventData;
+  for (const list of ['residue', 'notices'] as const) {
+    const entries = data[list];
+    if (!entries) continue;
+    data[list] = clipDeep(entries.slice(0, EVENT_ENTRIES_SHOWN), unmarked);
+    if (entries.length > EVENT_ENTRIES_SHOWN) data[`${list}Count`] = entries.length;
+  }
+  for (const text of ['wayThrough', 'note'] as const)
+    if (typeof data[text] === 'string') data[text] = clipText(data[text]);
+  return data;
+}

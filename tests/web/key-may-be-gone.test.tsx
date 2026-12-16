@@ -9,7 +9,8 @@
  * page says so, never "nothing was done", and sending again uses the same key, which the server
  * makes once however many times it arrives.
  */
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IDEMPOTENCY_HOURS } from '../../src/shared/api/common';
@@ -169,6 +170,26 @@ describe('"none" for a young key: not made so far', () => {
   });
 });
 
+/** A notice cleared by its own button, with the control that comes after it on the page. */
+function Page(): ReactElement {
+  const [gone, setGone] = useState(false);
+  return (
+    <>
+      {gone ? null : (
+        <AttemptNotice
+          outcome={{ state: 'unknown', words: MAY_BE_FORGOTTEN }}
+          onCheckAgain={() => undefined}
+          onClear={() => setGone(true)}
+          what="merge"
+          check={{ look: 'the request’s page' }}
+          testId="m"
+        />
+      )}
+      <button type="button">Complete merge</button>
+    </>
+  );
+}
+
 describe('cleared once looked into', () => {
   it('“I have checked” clears the notice', () => {
     const onClear = vi.fn();
@@ -186,6 +207,16 @@ describe('cleared once looked into', () => {
     );
     screen.getByRole('button', { name: 'I have checked' }).click();
     expect(onClear).toHaveBeenCalledOnce();
+  });
+
+  it('“I have checked” leaves focus on what comes next, not on the page’s body', async () => {
+    render(<Page />);
+    const clear = screen.getByRole('button', { name: 'I have checked' });
+    clear.focus();
+    act(() => clear.click());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Complete merge' })),
+    );
   });
 
   it('with no link, the words name the place to look', () => {

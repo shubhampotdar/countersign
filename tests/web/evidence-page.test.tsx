@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** The evidence pack page, rendered in the app shell against a fake server. */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/web/App';
@@ -200,5 +200,56 @@ describe('the evidence page', () => {
     const table = await screen.findByTestId('evidence-conflicts');
     expect(table.textContent).toContain('Both sides changed this differently');
     expect(table.textContent).not.toContain('name::TaxRate');
+  });
+
+  it('says which lists it cut and how long each is, and marks each value cut short', async () => {
+    const decidedBy = { id: 'priya', name: 'Priya Shah', title: 'Analyst' };
+    const decided = {
+      id: 'cell|Inputs|B5',
+      kind: 'cell',
+      location: 'B5',
+      label: null,
+      problem: 'Both changed B5.',
+      startingPoint: '1',
+      main: `${'x'.repeat(1999)}…`,
+      draft: '3',
+      decision: 'main',
+      decidedBy,
+      decidedAt: evidence.generatedAt,
+      clipped: true,
+    };
+    const whole = 'x'.repeat(2400);
+    fakeApi({
+      '/instance': DEMO_INSTANCE,
+      '/me': PRIYA,
+      '/bootstrap': bootstrap,
+      '/change-requests/20/evidence': {
+        ...evidence,
+        conflicts: [decided],
+        cut: { conflicts: 340, 'whatChanged.items': 1234 },
+      },
+      [`/change-requests/20/conflicts/${encodeURIComponent('cell|Inputs|B5')}`]: {
+        state: 'merged',
+        decision: { ...decided, main: whole, clipped: undefined },
+      },
+    });
+    render(
+      <MemoryRouter initialEntries={['/cr/20/evidence']}>
+        <App />
+      </MemoryRouter>,
+    );
+    const cut = await screen.findByTestId('evidence-cut');
+    expect(cut.textContent).toContain('conflicts decided: the first 1 of 340');
+    expect(cut.textContent).toContain(
+      `items changed: the first ${evidence.whatChanged.items.length} of 1,234`,
+    );
+    expect(screen.getByTestId('evidence-cut-conflicts').textContent).toBe(
+      'This record lists the first 1 of 340 conflicts decided.',
+    );
+    const table = screen.getByTestId('evidence-conflicts');
+    expect(within(table).getByTestId('evidence-cut-short').textContent).toContain('cut short');
+    fireEvent.click(within(table).getByTestId('evidence-show-whole'));
+    await waitFor(() => expect(within(table).getByText(whole)).toBeTruthy());
+    expect(within(table).queryByTestId('evidence-cut-short')).toBeNull();
   });
 });

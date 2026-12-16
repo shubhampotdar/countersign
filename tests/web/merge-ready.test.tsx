@@ -12,7 +12,7 @@ import type { FakeCall } from './fake-api';
 import type { MergeConflict } from '../../src/shared/api/engine';
 import { App } from '../../src/web/App';
 import { ToastProvider } from '../../src/web/toast';
-import { fakeApi } from './fake-api';
+import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import { INSTANCE, PRIYA } from './instances';
@@ -94,7 +94,10 @@ describe('Complete merge waits for the preview of the decisions on the page', ()
     fireEvent.click(merge());
     expect(merges(calls)).toHaveLength(0);
     await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
-    expect(previews(calls).at(-1)?.body).toEqual({ resolutions: { [NOTE.id]: 'branch' } });
+    expect(previews(calls).at(-1)?.body).toEqual({
+      resolutions: { [NOTE.id]: 'branch' },
+      conflictsFrom: 0,
+    });
   });
 
   it('held while the preview for the decisions says the merge would not go through yet', async () => {
@@ -138,5 +141,45 @@ describe('Complete merge while it waits', () => {
     expect(merge().textContent).toContain('Complete merge');
     fireEvent.click(merge());
     expect(screen.getByTestId('merge-held-why').textContent).toMatch(/Decide 1 more conflict/);
+  });
+
+  it('the reason said follows the state: gone once Merge can go, never left out of date', async () => {
+    open(previewAnswer(PARTS));
+    await screen.findByTestId('option-branch');
+    fireEvent.click(merge());
+    expect(screen.getByTestId('merge-held-why').textContent).toMatch(/Decide 1 more conflict/);
+    fireEvent.click(screen.getByTestId('option-branch'));
+    expect(screen.getByTestId('merge-held-why').textContent).toMatch(/checked for these decisions/);
+    await waitFor(() => expect(held()).toBe(false));
+    expect(screen.getByTestId('merge-held-why').textContent).toBe('');
+  });
+
+  it('when the preview could not be worked out, says that, not what merging would do', async () => {
+    let fail = false;
+    open((call: FakeCall) =>
+      fail ? failing(500, 'Something went wrong on the server.')() : previewAnswer(PARTS)(call),
+    );
+    await screen.findByTestId('option-branch');
+    fail = true;
+    fireEvent.click(screen.getByTestId('option-branch'));
+    await waitFor(() => expect(screen.queryByText(/Something went wrong/)).not.toBeNull());
+    fireEvent.click(merge());
+    const why = screen.getByTestId('merge-held-why').textContent ?? '';
+    expect(why).toMatch(/preview could not be worked out/);
+    expect(why).not.toMatch(/Merging creates/);
+  });
+
+  it('a preview whose answer could not be read: never "may or may not have gone through"', async () => {
+    let broken = false;
+    open((call: FakeCall) =>
+      broken
+        ? new Response('<html>Bad gateway</html>', { status: 502 })
+        : previewAnswer(PARTS)(call),
+    );
+    await screen.findByTestId('option-branch');
+    broken = true;
+    fireEvent.click(screen.getByTestId('option-branch'));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeNull());
+    expect(document.body.textContent).not.toMatch(/may or may not/);
   });
 });

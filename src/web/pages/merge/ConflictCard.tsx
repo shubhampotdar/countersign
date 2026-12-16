@@ -1,13 +1,19 @@
-/** One conflict to decide: what each side holds, the choices, and typing the final value. */
+/**
+ * One conflict to decide: what each side holds, the choices, and typing the final value. A
+ * conflict the preview cut short (`clipped`) says so, and nothing can be chosen or typed on it
+ * until it is shown whole: a decision is never made on part of a value.
+ */
 import { useId, type ReactElement } from 'react';
-import { Check, Grid3x3, Pilcrow } from 'lucide-react';
+import { Check, Grid3x3, Pilcrow, Scissors } from 'lucide-react';
 import type { MergeConflict } from '../../../engine/browser';
+import type { ShownConflict } from '../../../shared/api/engine';
+import { BusyButton } from '../../components/BusyButton';
 import { T } from '../../../shared/glossary';
 import { CUSTOM_CHOICE_PREFIX, conflictPlace } from '../../format';
 import { ItemConflictRow } from '../../components/item-changes/ItemRow';
-import { conflictTitle } from './conflict-kinds';
+import { DANGLING_REFERENCE_PREFIX, mergeConflictTitle } from './conflict-kinds';
 import { ReplaceSides } from './ReplaceSides';
-import { DANGLING_REFERENCE_PREFIX, SideOption, type Side } from './SideOption';
+import { SideOption, type Side } from './SideOption';
 import { REPLACE_KINDS, takesTypedValue } from './typed-value';
 import { isDecided } from './decisions';
 
@@ -23,8 +29,11 @@ function CustomValue({
   text,
   onCustom,
   describedBy,
+  held,
 }: {
   conflict: MergeConflict;
+  /** cut short and not yet shown whole: nothing can be typed */
+  held: boolean;
   isPara: boolean;
   isCustom: boolean;
   text: string;
@@ -43,13 +52,15 @@ function CustomValue({
           style={isCustom ? { borderColor } : undefined}
           value={text}
           placeholder={mainText}
+          readOnly={held}
           onFocus={() => {
             // start from Main's wording, which is usually closest to the final text
-            if (!text && mainText) onCustom(mainText);
+            if (!held && !text && mainText) onCustom(mainText);
           }}
           onChange={(e) => onCustom(e.target.value)}
           aria-describedby={describedBy}
           aria-invalid={describedBy ? true : undefined}
+          aria-disabled={held || undefined}
           data-testid="custom-input"
         />
       ) : (
@@ -57,10 +68,12 @@ function CustomValue({
           className="input"
           style={{ maxWidth: 320, borderColor }}
           value={text}
+          readOnly={held}
           placeholder="e.g. 6.15% or =B5*B11"
           onChange={(e) => onCustom(e.target.value)}
           aria-describedby={describedBy}
           aria-invalid={describedBy ? true : undefined}
+          aria-disabled={held || undefined}
           data-testid="custom-input"
         />
       )}
@@ -68,8 +81,53 @@ function CustomValue({
   );
 }
 
+/** Said on a conflict cut short, with the way to see it whole. */
+function CutShort({
+  ask,
+  onShowWhole,
+  id,
+}: {
+  ask: WholeAsk;
+  onShowWhole: () => void;
+  id: string;
+}): ReactElement {
+  return (
+    <div className="notice" id={id} data-testid="conflict-cut-short">
+      <Scissors size={16} aria-hidden />
+      <div className="grow">
+        Some of this conflict is too long to show here and is cut short (marked “…”). See it whole
+        before you choose or type its final value.
+        {ask.error ? (
+          <div className="field-error" role="alert">
+            {ask.error}
+          </div>
+        ) : null}
+      </div>
+      <BusyButton
+        type="button"
+        className="btn sm"
+        busy={ask.busy}
+        failed={ask.error !== undefined}
+        onClick={onShowWhole}
+        data-testid="show-whole"
+      >
+        {ask.busy ? 'Fetching it whole…' : 'Show it whole'}
+      </BusyButton>
+    </div>
+  );
+}
+
+/** Fetching a conflict whole: under way, or what went wrong. */
+export interface WholeAsk {
+  busy: boolean;
+  error?: string;
+}
+
 export function ConflictCard({
-  conflict,
+  conflict: shown,
+  whole,
+  wholeAsk = { busy: false },
+  onShowWhole,
   number,
   choice,
   customText,
@@ -78,7 +136,12 @@ export function ConflictCard({
   refusal,
   decideAgain = false,
 }: {
-  conflict: MergeConflict;
+  /** as the preview shows it, perhaps cut short */
+  conflict: ShownConflict;
+  /** the same conflict whole, once fetched */
+  whole?: MergeConflict;
+  wholeAsk?: WholeAsk;
+  onShowWhole?: () => void;
   /** its decision was dropped because its sides changed when Main moved */
   decideAgain?: boolean;
   /** why the server would not take the decision made, until another is chosen */
@@ -90,6 +153,13 @@ export function ConflictCard({
   onCustom: (text: string) => void;
 }): ReactElement {
   const refusalId = useId();
+  const cutId = useId();
+  const conflict = whole ?? shown;
+  // cut short and not yet seen whole: what it shows is part of it, so nothing is chosen by it
+  const held = shown.clipped === true && whole === undefined;
+  const choose = (picked: string): void => {
+    if (!held) onChoose(picked);
+  };
   const isPara = conflict.kind.startsWith('paragraph');
   const isDangling = conflict.id.startsWith(DANGLING_REFERENCE_PREFIX);
   // pick a side by clicking it; other conflicts offer named options instead
@@ -115,7 +185,9 @@ export function ConflictCard({
           key={option.key}
           className={`btn ${choice === option.key ? 'primary' : ''}`}
           aria-pressed={choice === option.key}
-          onClick={() => onChoose(option.key)}
+          aria-disabled={held || undefined}
+          aria-describedby={held ? cutId : undefined}
+          onClick={() => choose(option.key)}
           data-testid={`option-${option.key}`}
         >
           {choice === option.key ? <Check size={14} /> : null} {option.label}
@@ -135,11 +207,7 @@ export function ConflictCard({
         <span className="tag warn">{number}</span>
         {isPara ? <Pilcrow size={15} /> : <Grid3x3 size={15} />}
         <div className="grow">
-          <b>
-            {isDangling
-              ? 'Formula points at something the other side deleted'
-              : conflictTitle(conflict.kind, conflict)}
-          </b>
+          <b>{mergeConflictTitle(conflict)}</b>
           <div className="small muted">
             {conflictPlace(conflict)}
             {conflict.label && conflict.label !== conflict.location ? ` · ${conflict.label}` : ''}
@@ -154,13 +222,19 @@ export function ConflictCard({
       </div>
       <div className="card-b col" style={{ gap: 12 }}>
         <div className="small">{conflict.description}</div>
+        {held ? <CutShort ask={wholeAsk} onShowWhole={() => onShowWhole?.()} id={cutId} /> : null}
         {refusal ? (
           <div className="field-error" role="alert" id={refusalId}>
             {refusal}
           </div>
         ) : null}
         {isReplace ? (
-          <ReplaceSides conflict={conflict} choice={choice} onChoose={onChoose} />
+          <ReplaceSides
+            conflict={conflict}
+            choice={choice}
+            onChoose={choose}
+            heldBy={held ? cutId : undefined}
+          />
         ) : isItem ? (
           <ItemConflictRow
             label={conflict.label ?? 'This item'}
@@ -179,9 +253,9 @@ export function ConflictCard({
                   key={side.key}
                   side={side}
                   isPara={isPara}
-                  selectable={threeWay && side.version?.exists !== undefined}
+                  selectable={!held && threeWay && side.version?.exists !== undefined}
                   chosen={choice === side.key}
-                  onChoose={() => onChoose(side.key)}
+                  onChoose={() => choose(side.key)}
                 />
               ))}
             </div>
@@ -195,7 +269,10 @@ export function ConflictCard({
             isCustom={isCustom}
             text={customText}
             onCustom={onCustom}
-            describedBy={refusal ? refusalId : undefined}
+            held={held}
+            describedBy={
+              [refusal ? refusalId : '', held ? cutId : ''].join(' ').trim() || undefined
+            }
           />
         ) : null}
       </div>

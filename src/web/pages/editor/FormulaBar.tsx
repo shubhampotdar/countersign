@@ -35,7 +35,9 @@ export function FormulaBar({
   }, [focusOn]);
   return (
     <div className="formula-bar">
-      <span className="addr">{selected ? a1(selected.r, selected.c) : '—'}</span>
+      <span className="addr" data-testid="formula-bar-addr">
+        {selected ? a1(selected.r, selected.c) : '—'}
+      </span>
       <input
         ref={inputRef}
         className="input"
@@ -47,7 +49,9 @@ export function FormulaBar({
         onChange={(e) => onText(e.target.value)}
         onBlur={onLeave}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          // Enter that ends an input method's composition (Japanese, Chinese…) picks the characters,
+          // and does not enter the cell
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault();
             onCommit(true);
           }

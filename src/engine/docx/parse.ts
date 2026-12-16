@@ -10,6 +10,7 @@ import { DOMParser, type Document, type Element } from '@xmldom/xmldom';
 import { Package, readPackage } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
 import { DEFAULT_LIMITS, limitsOf, type Limits, type ReadOptions } from '../common/limits';
+import { mainPartOf, ROOT_RELATIONSHIPS } from '../common/main-part';
 import { TextCount } from '../common/text-count';
 import { DOCUMENT_PART, documentSizeCheck } from './size-check';
 import { docResidueOf, type DocResidue } from './residue';
@@ -173,7 +174,9 @@ const documentPackages = new WeakSet<Package>();
 /** Read a document's package once: every limit on what it declares is checked here. */
 export function readDocument(buf: Uint8Array, limits: Limits): Package {
   const pkg = readPackage(buf, limits, documentSizeCheck(limits));
-  if (!pkg.has(DOCUMENT_PART))
+  // the document Word opens, which the root relationships name: refused unless it is the one read here
+  const main = mainPartOf(pkg.text(ROOT_RELATIONSHIPS), limits.depth);
+  if (main?.part !== DOCUMENT_PART || !pkg.has(DOCUMENT_PART))
     throw new InvalidFileError('wrong-kind', 'This file is not a Word document.');
   documentPackages.add(pkg);
   return pkg;

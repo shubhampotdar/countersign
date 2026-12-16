@@ -52,8 +52,11 @@ describe('a merge that does not carry everything a side changed', () => {
     expect(listed).toContainEqual(
       expect.stringMatching(/^The draft’s .*Tests!C2 .* was not carried\.$/),
     );
+    // every thing counted, listed or not (the engine's notCarriedCount)
     const count = Number(/; (\d+) change/.exec(run.out)?.[1]);
-    expect(count).toBe(listed.length);
+    expect(count).toBeGreaterThanOrEqual(listed.length);
+    const json = await cli([...MERGE, '--accept-losses', '--json']);
+    expect((JSON.parse(json.out) as { notCarriedCount?: number }).notCarriedCount).toBe(count);
   });
 
   it('puts the list in the JSON output', async () => {

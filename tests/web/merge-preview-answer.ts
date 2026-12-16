@@ -3,11 +3,19 @@
  * (their token), and ready only when every conflict is decided, nothing blocks the merge and the
  * merged file is not still being checked.
  */
+import { isDecided } from '../../src/web/pages/merge/decisions';
 import { decisionsToken, type MergePreview } from '../../src/shared/api/change-requests';
 import type { FakeCall } from './fake-api';
 
-/** A preview without what the server works out from the decisions it was sent. */
-export type PreviewParts = Omit<MergePreview, 'decisions' | 'ready'>;
+/** What the server counts from the decisions it was sent, which a fixture may give or leave to it. */
+type Counted = 'conflictsFrom' | 'conflictCount' | 'decided';
+
+/**
+ * A preview without what the server works out from the decisions it was sent. Left out, the
+ * conflicts are all there are (one page from the first), and `decided` counts those decided.
+ */
+export type PreviewParts = Omit<MergePreview, 'decisions' | 'ready' | Counted> &
+  Partial<Pick<MergePreview, Counted>>;
 
 function decisionsSent(call: FakeCall): Record<string, string> {
   const body = call.body as { resolutions?: Record<string, string> } | undefined;
@@ -19,13 +27,17 @@ export function forDecisions(
   parts: PreviewParts,
   resolutions: Record<string, string>,
 ): MergePreview {
+  const conflictCount = parts.conflictCount ?? parts.conflicts.length;
+  const decided =
+    parts.decided ??
+    parts.conflicts.filter((conflict) => isDecided(resolutions[conflict.id])).length;
   return {
     ...parts,
+    conflictsFrom: parts.conflictsFrom ?? 0,
+    conflictCount,
+    decided,
     decisions: decisionsToken(resolutions),
-    ready:
-      parts.conflicts.every((conflict) => conflict.id in resolutions) &&
-      parts.blockers.length === 0 &&
-      !parts.checkingMergedFile,
+    ready: decided === conflictCount && parts.blockers.length === 0 && !parts.checkingMergedFile,
   };
 }
 

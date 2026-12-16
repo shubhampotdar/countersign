@@ -38,10 +38,13 @@ export function ReplaceSides({
   conflict,
   choice,
   onChoose,
+  heldBy,
 }: {
   conflict: MergeConflict;
   choice: string | undefined;
   onChoose: (choice: string) => void;
+  /** the id of why nothing can be chosen yet (the conflict is cut short), while it cannot */
+  heldBy?: string;
 }): ReactElement {
   const replaced = linesOf(conflict.base?.text);
   const shown = conflict.options.filter(hasLines);
@@ -62,6 +65,8 @@ export function ReplaceSides({
               key={option.key}
               className={`replace-side ${chosen ? 'chosen' : ''}`}
               aria-pressed={chosen}
+              aria-disabled={heldBy !== undefined || undefined}
+              aria-describedby={heldBy}
               onClick={() => onChoose(option.key)}
               data-testid={`option-${option.key}`}
             >

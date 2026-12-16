@@ -24,7 +24,10 @@ import {
   valueOr,
 } from '../workflow/read-refusals';
 import { FileReply, OK, RawJson, type Route, route } from './route';
-import { boundNotCarried, selfCheckOf, storedNotCarried } from '../not-carried';
+import { selfCheckOf, storedNotCarried } from '../not-carried';
+import { CONFLICTS_PAGE } from '../../shared/api/bounds';
+import { clipDeep, clipText, shownConflict, unmarked } from '../bounds';
+import { decidedConflicts } from '../evidence';
 import {
   commentView,
   draftVersionsOf,
@@ -223,7 +226,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           isOpen && plan && file.kind === 'xlsx'
             ? valueOr(
                 await attempt(log, 'Finding interactions', MERGE_NOT_CHECKED, () =>
-                  wf.interactions(cr.id),
+                  wf.interactionsOf(cr.id, plan),
                 ),
                 null,
               )
@@ -274,20 +277,22 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             isOpen && plan && !mergeRefusal
               ? valueOr(
                   await attempt(log, 'Planning the writer', MERGE_NOT_CHECKED, () =>
-                    inTime(wf.plannedWriter(cr.id), until),
+                    // of the merge this page worked out, never one onto a Main that moved since
+                    inTime(wf.writerOf(plan), until),
                   ),
                   null,
                 )
               : null,
-          interactions,
+          // the engine names at most a dozen pairs; their labels are a cell's text, clipped
+          interactions: interactions && clipDeep(interactions, unmarked),
           mergeRecord: mergeRecordOf(wf, cr.id),
           reviewers,
           askedReviewers: wf.db.reviewers.of(cr.id),
           approvals,
           required,
-          blockers,
+          blockers: blockers.map(clipText),
           checkingMergedFile,
-          ...(notCarried ? boundNotCarried(notCarried) : {}),
+          ...notCarried,
           mergeRefusal,
           rule,
           impact,
@@ -493,7 +498,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const checkedAtMerge = (await inTime(wf.mergeChecks(crId, chosen), until)) ?? [];
         // from the check the blockers waited for; null when it has not finished (the blockers say why)
         const notCarried = await wf.plannedNotCarried(crId, chosen);
-        const carried = notCarried ? boundNotCarried(notCarried) : { notCarried: null };
+        const carried = notCarried ?? { notCarried: null };
         return {
           mainVersionId: plan.main.id,
           draftVersionId: plan.head.id,
@@ -501,7 +506,13 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           // the merged file is checked for these decisions only once every conflict is decided
           ready: plan.unresolved.length === 0 && blockers.length === 0 && !checkingMergedFile,
           mainMoved: plan.mainMoved,
-          conflicts: plan.conflicts,
+          // a page of them, clipped: every decision still counts, in `decisions` and `decided`
+          conflicts: plan.conflicts
+            .slice(body.conflictsFrom, body.conflictsFrom + CONFLICTS_PAGE)
+            .map(shownConflict),
+          conflictsFrom: body.conflictsFrom,
+          conflictCount: plan.conflicts.length,
+          decided: plan.conflicts.length - plan.unresolved.length,
           unresolved: plan.unresolved.length,
           stats: plan.stats,
           impact,
@@ -509,15 +520,41 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             plan.unresolved.length === 0
               ? await inTime(wf.plannedWriter(crId, chosen), until)
               : null,
-          interactions,
-          blockers,
+          // the engine names at most a dozen pairs; their labels are a cell's text, clipped
+          interactions: interactions && clipDeep(interactions, unmarked),
+          blockers: blockers.map(clipText),
           approvals,
           required,
           rule,
           checkingMergedFile,
           ...carried,
-          ...(plan.notices.length ? { notices: plan.notices } : {}),
+          ...(plan.notices.length ? { notices: plan.notices.map(clipText) } : {}),
           ...(checkedAtMerge.length ? { mergeChecks: checkedAtMerge } : {}),
+        };
+      },
+      { writes: 'nothing' },
+    ),
+
+    // one conflict whole, where answers clip it: as Main and the draft stand, or as the merge kept it
+    route(
+      api.getConflict,
+      inWorkspace('read', changeRequestAt()),
+      async ({ params }) => {
+        const cr = wf.cr(params.id);
+        if (cr.status === 'merged') {
+          const decision = decidedConflicts(wf, cr.id).find((d) => d.id === params.conflictId);
+          if (!decision) throw noSuchConflict();
+          return { state: 'merged' as const, decision };
+        }
+        // the plan the page and the preview work from (no decisions), never one of its own
+        const plan = await wf.computeMerge(cr.id);
+        const conflict = plan.conflicts.find((c) => c.id === params.conflictId);
+        if (!conflict) throw noSuchConflict();
+        return {
+          state: 'open' as const,
+          mainVersionId: plan.main.id,
+          draftVersionId: plan.head.id,
+          conflict,
         };
       },
       { writes: 'nothing' },
@@ -602,4 +639,11 @@ function auditRefusal(
       problems: Array.isArray(listed) ? listed.length : 1,
     },
   });
+}
+
+function noSuchConflict(): HttpError {
+  return new HttpError(
+    'not_found',
+    'This change request has no such conflict now. Main or the draft may have moved: ask for the merge preview again.',
+  );
 }

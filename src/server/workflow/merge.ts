@@ -4,12 +4,15 @@
  * that fails the check is recorded as a refused attempt and Main is left as
  * it was.
  */
+import { createHash } from 'node:crypto';
 import { afterCommit, settle, stillAllowed } from '../work/request-context';
 import { approvedBy, reviewVerdicts } from './approvals';
 import { modelRef } from '../work/model-ref';
 import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { HttpError } from '../errors';
-import type { Interactions } from '../../shared/api/change-requests';
+import { CONFLICTS_PAGE, EVENT_ENTRIES_SHOWN } from '../../shared/api/bounds';
+import { decisionsText, type Interactions } from '../../shared/api/change-requests';
+import { clipText, shownConflict } from '../bounds';
 import type { Impact } from '../../shared/api/records';
 import type { MergeWriter } from '../db/tables/merges';
 import type { VersionRow } from '../db/tables/versions';
@@ -159,7 +162,12 @@ export async function merge(
     throw new HttpError(
       'conflict',
       `${plural(plan.unresolved.length, 'conflict')} still need a decision.`,
-      { conflicts: plan.unresolved, reason: 'unresolved_conflicts' },
+      {
+        // a page of them, clipped, as the preview shows them: the preview pages through the rest
+        conflicts: plan.unresolved.slice(0, CONFLICTS_PAGE).map(shownConflict),
+        conflictCount: plan.unresolved.length,
+        reason: 'unresolved_conflicts',
+      },
     );
   const file = records.file(cr.fileId);
   const draft = records.draft(cr.draftId);
@@ -224,7 +232,7 @@ export async function merge(
       lost: JSON.stringify(lost),
       notRecalculated: JSON.stringify(notRecalculated),
       // the self-check's: what a side changed that the merged file does not have
-      notCarried: storeNotCarried(check.notCarried ?? []),
+      notCarried: storeNotCarried(check),
       mergeChecks: JSON.stringify(checkedAtMerge),
       // which approvals counted, as they stood when the merge was made: the evidence keeps this
       approvals: versionId === null ? null : JSON.stringify(reviewVerdicts(core, crId)),
@@ -242,7 +250,14 @@ export async function merge(
     throw new HttpError(
       'conflict',
       selfCheckRefusal(check, file.kind),
-      { residue: check.residue, reason: 'self_check_failed' },
+      {
+        // its first entries, clipped, and how many: the evidence pack has the merge's own
+        residue: check.residue.slice(0, EVENT_ENTRIES_SHOWN).map(clipText),
+        ...(check.residue.length > EVENT_ENTRIES_SHOWN
+          ? { residueCount: check.residue.length }
+          : {}),
+        reason: 'self_check_failed',
+      },
       { kinds: ['self_check_failed'] },
     );
   }
@@ -316,13 +331,8 @@ export async function merge(
       mainMoved: plan.mainMoved,
       conflictsResolved: plan.conflicts.length,
       writer,
-      resolutions: plan.conflicts.map((c) => ({
-        id: c.id,
-        sheet: c.sheet,
-        location: c.location,
-        label: c.label,
-        choice: c.resolution,
-      })),
+      // counts and a digest: each decision is kept once, with the merge (`decisions`)
+      ...decisionsDigest(plan.conflicts),
     });
     // the answer, and its record, go with the merge
     settle(records.version(id));
@@ -341,4 +351,24 @@ function draftNotActive(): never {
   throw new HttpError('conflict', 'This draft has already been merged or closed.', {
     reason: 'draft_not_active',
   });
+}
+
+/**
+ * What the merge's event says of its decisions: how many of each choice, and
+ * the SHA-256 of their text (`decisionsText`), which names them without
+ * holding them. The decisions themselves are kept once, with the merge.
+ */
+function decisionsDigest(conflicts: readonly MergeConflict[]): {
+  choices?: Record<string, number>;
+  decisionsDigest?: string;
+} {
+  if (!conflicts.length) return {};
+  const choices: Record<string, number> = {};
+  for (const c of conflicts) {
+    // a typed value is counted as typed, never named
+    const choice = c.resolution?.startsWith('custom:') ? 'custom' : (c.resolution ?? 'none');
+    choices[choice] = (choices[choice] ?? 0) + 1;
+  }
+  const token = decisionsText(Object.fromEntries(conflicts.map((c) => [c.id, c.resolution ?? ''])));
+  return { choices, decisionsDigest: createHash('sha256').update(token).digest('hex') };
 }

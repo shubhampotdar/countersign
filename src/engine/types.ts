@@ -84,6 +84,12 @@ export interface MergeConflict {
     | 'paragraph-replace'
     /** one side replaced rows (deleted them and put its own in their place) the other side edited: the draft's, Main's, or both (Main's first) */
     | 'row-replace-edit'
+    /**
+     * one side's rows read two ways about equally (inputs pasted a row up, two names swapped) and the
+     * other side edited one of them: 'follow' (the edit goes with its record) or 'stay' (it stays on
+     * its row); each option's label says where the edit lands
+     */
+    | 'row-reading'
     /** a defined name, note, rule, sheet's visibility or the sheet order; a header, footer or note (`location` is the item's key) */
     | 'item';
   sheet: string;
@@ -151,6 +157,13 @@ export interface SelfCheckResult {
    * place. Not blocking: shown with the write's `lost`, which it adds to.
    */
   notCarried?: string[];
+  /**
+   * How many separate things were not carried, `notCarried` past its
+   * ceiling naming only the first and naming one thing on several sheets in
+   * one sentence (`boundedNotCarried`), so this less its length is not how
+   * many more: set whenever `notCarried` is.
+   */
+  notCarriedCount?: number;
 }
 
 export interface EngineMergeResult<M> {

@@ -32,6 +32,7 @@ import {
   type Resolutions,
 } from '../engine';
 import { short } from './render';
+import { MAX_NOT_CARRIED } from '../engine/xlsx/selfcheck';
 
 const USAGE = `Usage: countersign merge <base> <main> <draft> --out <file> [--resolve <id>=<choice>]... [--resolutions <file.json>] [--accept-losses] [--json]
        countersign merge --git <base> <current> <other> <path>`;
@@ -181,6 +182,8 @@ interface Outcome {
   lost?: string[];
   /** what a side changed that the merged file, read back, does not have (named; it does not stop the merge) */
   notCarried?: string[];
+  /** how many separate things were not carried: past its ceiling the list names only the first */
+  notCarriedCount?: number;
   notices: string[];
   reason?: string;
 }
@@ -297,6 +300,15 @@ async function run(io: Output, argv: string[]): Promise<number> {
   outcome.confirmed = check.confirmed;
   outcome.residue = check.residue;
   const notCarried = check.notCarried ?? [];
+  // past the list's ceiling its last line says how many more: the summary counts them all
+  const notCarriedCount = check.notCarriedCount ?? notCarried.length;
+  if (notCarried.length) outcome.notCarriedCount = notCarriedCount;
+  // at its ceiling the list leaves some out; a sentence may name one thing on several sheets, so
+  // the total less the list is not how many
+  const unlisted =
+    notCarried.length >= MAX_NOT_CARRIED && notCarriedCount > notCarried.length
+      ? `  Not every place is listed: ${notCarriedCount.toLocaleString('en-US')} in all.`
+      : undefined;
   outcome.notCarried = notCarried;
   if (check.wayThrough) outcome.wayThrough = check.wayThrough;
   if (!check.ok)
@@ -317,6 +329,7 @@ async function run(io: Output, argv: string[]): Promise<number> {
       if (check.wayThrough) io.err(check.wayThrough);
       if (check.ok) for (const line of outcome.lost) io.err(`  Lost: ${line}`);
       for (const line of notCarried) io.err(`  Not carried: ${line}`);
+      if (unlisted) io.err(unlisted);
       if (outcome.lost.length && check.ok)
         io.err('Run it again with --accept-losses to write it all the same.');
       for (const notice of written.notices) io.err(`  ${notice}`);
@@ -332,12 +345,13 @@ async function run(io: Output, argv: string[]): Promise<number> {
     return EXIT.OK;
   }
   const { fromMain, fromDraft, decisions } = check.confirmed;
-  const line = `Merged ${inputs.display}: ${fromMain.toLocaleString('en-US')} change${fromMain === 1 ? '' : 's'} from main, ${fromDraft.toLocaleString('en-US')} from the draft, ${decisions} decision${decisions === 1 ? '' : 's'} applied; ${written.writer === 'patch' ? 'written by patching main’s file' : 'rebuilt'}${notCarriedText(notCarried.length)}.`;
+  const line = `Merged ${inputs.display}: ${fromMain.toLocaleString('en-US')} change${fromMain === 1 ? '' : 's'} from main, ${fromDraft.toLocaleString('en-US')} from the draft, ${decisions} decision${decisions === 1 ? '' : 's'} applied; ${written.writer === 'patch' ? 'written by patching main’s file' : 'rebuilt'}${notCarriedText(notCarriedCount)}.`;
   // a Git merge driver's own output is noise next to Git's; keep it to the error stream
   if (values.git) say(line);
   else io.out(line);
   for (const notice of written.notices) say(`  ${notice}`);
   for (const place of notCarried) say(`  Not carried: ${place}`);
+  if (unlisted) say(unlisted);
   return EXIT.OK;
 }
 

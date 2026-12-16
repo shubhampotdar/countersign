@@ -4,14 +4,25 @@
  * gives it back under its own extension and media type, so Excel opens it
  * (Excel refuses a macro workbook named .xlsx).
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FILE_KINDS } from '../../src/engine/common/file-kinds';
 import { MAIN_PART_TYPES } from '../../src/server/file-kinds';
 import { stem } from '../../src/server/text';
 import { checkName } from '../../src/server/workflow/files';
+import { tmpdir } from 'node:os';
 import JSZip from 'jszip';
+import { InvalidFileError } from '../../src/engine/common/errors';
+import type { WorkContext } from '../../src/server/work/tasks/context';
+import { mainPartType } from '../../src/server/work/tasks/files';
 import { makeXlsx } from '../helpers';
 import {
   addPeople,
@@ -276,5 +287,41 @@ describe('an upload whose content type is not its file’s', () => {
       form: upload(doc, 'Memo.docx'),
     });
     expect(reply.status, JSON.stringify(reply.json)).toBe(200);
+  });
+});
+
+describe('an upload whose main part is not where Excel keeps it', () => {
+  // Excel opens the workbook the package's root relationships name; one named elsewhere
+  // (a decoy) is refused, saying why, and the kind check reads the same part the engine does
+  it('is the part the kind check reads too, so the check refuses it as the engine does', async () => {
+    const zip = await JSZip.loadAsync(await makeXlsx({ S: [['Rent', 100]] }));
+    zip.file('xl/decoy.xml', (await zip.file('xl/workbook.xml')?.async('string')) ?? '');
+    const rels = (await zip.file('_rels/.rels')?.async('string')) ?? '';
+    zip.file('_rels/.rels', rels.replace('xl/workbook.xml', 'xl/decoy.xml'));
+    const dir = mkdtempSync(path.join(tmpdir(), 'decoy-'));
+    const file = path.join(dir, 'decoy.xlsx');
+    writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+    await expect(
+      mainPartType({} as WorkContext, { file: { path: file, sha256: '' } }),
+    ).rejects.toBeInstanceOf(InvalidFileError);
+  });
+
+  it('is refused with the engine’s reason, and nothing is stored', async () => {
+    const { services, ws, ana } = await workspace();
+    const zip = await JSZip.loadAsync(await makeXlsx({ S: [['Rent', 100]] }));
+    const workbook = (await zip.file('xl/workbook.xml')?.async('string')) ?? '';
+    zip.file('xl/decoy.xml', workbook);
+    const rels = (await zip.file('_rels/.rels')?.async('string')) ?? '';
+    zip.file('_rels/.rels', rels.replace('xl/workbook.xml', 'xl/decoy.xml'));
+    const decoy = await zip.generateAsync({ type: 'nodebuffer' });
+    const reply = await ana.call('POST', `/workspaces/${ws}/files`, {
+      form: upload(decoy, 'Decoy.xlsx'),
+    });
+    // as every file the engine refuses to read: 400, in the engine's words, never "could not be read"
+    expect(reply.status, JSON.stringify(reply.json)).toBe(400);
+    expect(reply.json).toMatchObject({ code: 'invalid_request' });
+    expect((reply.json as { error: string }).error).toContain('xl/decoy.xml');
+    const dir = path.join(services.root, 'blobs', 'staging');
+    expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
   });
 });

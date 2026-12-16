@@ -345,11 +345,10 @@ it(
     expect(merged.status, JSON.stringify(merged.json)).toBe(200);
     expect(wf.cr(cr.id).status).toBe('merged');
     // what was merged is the merge's decision, not the newer preview's
-    const event = services.db.events.ofChangeRequest(cr.id).find((e) => e.type === 'cr.merged');
-    const { resolutions } = JSON.parse(event?.data ?? '{}') as {
-      resolutions: { choice: string }[];
-    };
-    expect(resolutions.map((r) => r.choice)).toEqual(['custom:7']);
+    const decisions = JSON.parse(services.db.merges.succeeded(cr.id)?.decisions ?? '[]') as {
+      choice: string;
+    }[];
+    expect(decisions.map((d) => d.choice)).toEqual(['custom:7']);
     expect(dropped).toEqual([]);
   },
 );

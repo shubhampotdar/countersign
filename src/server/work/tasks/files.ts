@@ -22,7 +22,7 @@ import {
 import JSZip from 'jszip';
 import { readFile } from 'node:fs/promises';
 import { contentTypeOf } from '../../../engine/common/content-types';
-import { parseRelationships, resolveTarget } from '../../../engine/xlsx/package';
+import { mainPartOf, ROOT_RELATIONSHIPS } from '../../../engine/common/main-part';
 import { notRecalculatedNotice, staleCells } from '../../../engine/xlsx/recalc';
 import { asWorkbook, jsonBytes, Refused, refusingWith, type WorkContext } from './context';
 
@@ -61,11 +61,10 @@ export async function mainPartType(
 ): Promise<string | null> {
   const zip = await JSZip.loadAsync(await readFile(args.file.path));
   const text = async (name: string) => (await zip.file(name)?.async('string')) ?? '';
-  const office = parseRelationships(await text('_rels/.rels')).find((rel) =>
-    rel.type.endsWith('/officeDocument'),
-  );
-  if (!office) return null;
-  const type = contentTypeOf(await text('[Content_Types].xml'), resolveTarget('', office.target));
+  // the part Excel or Word opens, as the engine's readers find it: one function for both
+  const main = mainPartOf(await text(ROOT_RELATIONSHIPS));
+  if (!main) return null;
+  const type = contentTypeOf(await text('[Content_Types].xml'), main.part);
   return type?.toLowerCase() ?? null;
 }
 

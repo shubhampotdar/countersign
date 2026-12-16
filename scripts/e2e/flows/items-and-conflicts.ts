@@ -169,11 +169,18 @@ export async function itemsAndConflicts(ui: Ui): Promise<void> {
   await takeTheDraftsSide(ui, bookCr, 'item-conflict');
   // every conflict decided: the footer says what merging will do beside the button
   await ui.measure('every conflict decided');
-  // the notices are a list named "Before you merge" beside the button
-  const footer = await ui.textOf('[data-testid="merge-footer"] ul[aria-label="Before you merge"]');
+  // the notices sit at the top of the page; beside the button a line counts them and links there
+  const notices = await ui.textOf('#merge-notices');
   assert(
-    footer.includes('may be out of date') && footer.includes('Rent!B2'),
-    'beside the merge button: what the merge cannot recalculate, before anyone merges',
+    notices.includes('may be out of date') && notices.includes('Rent!B2'),
+    'before anyone merges, the page says what the merge cannot recalculate',
+  );
+  const pointer = await page.$eval('[data-testid="footer-notices"] a', (link) =>
+    link.getAttribute('href'),
+  );
+  assert(
+    pointer === '#merge-notices',
+    'beside the merge button: a line that links to those notices',
   );
   await ui.shot('43-item-conflict-decided');
   await ui.press('complete-merge');

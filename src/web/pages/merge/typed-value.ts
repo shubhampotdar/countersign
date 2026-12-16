@@ -4,12 +4,16 @@
  */
 import type { MergeConflict } from '../../../engine/browser';
 
-/** Both sides replaced the same rows or paragraphs: one side's lines stay, never typed ones. */
+/**
+ * Both sides replaced the same rows or paragraphs, or one side's rows read two ways: one of the
+ * offered blocks of lines stands, never typed ones.
+ */
 export const REPLACE_KINDS: ReadonlySet<MergeConflict['kind']> = new Set([
   'row-replace',
   'col-replace',
   'paragraph-replace',
   'row-replace-edit',
+  'row-reading',
 ]);
 
 export function takesTypedValue(conflict: MergeConflict): boolean {

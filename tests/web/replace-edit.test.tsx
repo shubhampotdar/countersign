@@ -40,7 +40,9 @@ function linesIn(button: HTMLElement): (string | null)[] {
 
 describe('a row replaced on one side, edited on the other', () => {
   it('has a heading of its own', () => {
-    expect(conflictTitle('row-replace-edit')).toBe('Row replaced on one side, edited on the other');
+    expect(conflictTitle({ kind: 'row-replace-edit' })).toBe(
+      'Row replaced on one side, edited on the other',
+    );
   });
 
   it.each([

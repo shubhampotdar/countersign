@@ -69,6 +69,8 @@ const NOT_THE_REQUEST: Record<string, string> = {
   '/versions/:a/compare/:b': 'two versions, compared whole',
   // a Word redline is a file made on asking, like the preview: workbooks have none
   '/change-requests/:id/redline': 'a Word file made on asking',
+  // one conflict whole is worked out as the preview works it out, and refused as it is
+  '/change-requests/:id/conflicts/:conflictId': 'one conflict, as the preview has it',
 };
 
 /** Every GET route's path, outside the demo and in it. */
@@ -350,6 +352,11 @@ describe('the reads of a change request the engine cannot work on', () => {
         json: { resolutions: {} },
       });
       expect(preview.status).toBe(state.refusedWith);
+      const conflict = await ana.call(
+        'GET',
+        `/change-requests/${cr.id}/conflicts/${encodeURIComponent('cell|S|1|2')}`,
+      );
+      expect(conflict.status).toBe(state.refusedWith);
       const merged = await ana.call('POST', `/change-requests/${cr.id}/merge`, {
         json: {
           resolutions: {},

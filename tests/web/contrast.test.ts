@@ -133,8 +133,8 @@ function nearest(selector: string, prop: 'colour' | 'background'): string | unde
 const UNUSABLE = /:disabled|\[disabled\]|\[aria-disabled='true'\]|\.disabled\b/;
 /** elements that hold only an icon: held to 3:1 */
 const ICON = /\bsvg\b|icon|-ico\b|\.bmark\b|\.mb-ic\b/;
-/** the top bar's parts, on its --brand ground */
-const ON_BRAND = /^\.(topbar|crumbs|bell|user-btn|demo-note)\b/;
+/** the top bar's parts, on its --brand ground; not the person menu it opens, on its own surface */
+const ON_BRAND = /^\.(topbar(?! \.menu\b)|crumbs|bell|user-btn|demo-note)\b/;
 /** set from the page (Avatar, ui.tsx): measured in its own test below */
 const PAGE_SET = /^\.avatar\b|\.avatar$/;
 const UNREADABLE = /^(inherit|currentcolor|transparent|none|initial|unset)$/i;

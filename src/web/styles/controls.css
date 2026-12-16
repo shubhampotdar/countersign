@@ -37,8 +37,8 @@
   box-shadow: var(--focus-ring);
   border-color: var(--focus-color);
 }
-.btn:disabled,
-.btn[aria-disabled='true'] {
+/* disabled for a reason that is not work (nothing typed yet): out of the tab order, faded */
+.btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
   box-shadow: none;
@@ -94,6 +94,27 @@
 }
 .btn.ghost:hover {
   background: var(--surface-hover);
+}
+/* after the rule above that takes a ghost's shadow away: the ring is its focus */
+.btn.ghost:focus-visible {
+  box-shadow: var(--focus-ring);
+  border-color: var(--focus-color);
+}
+/* held (BusyButton): still focusable and its label still read ("Checking the merged file…"), so
+   it is not faded; it looks plain whatever its kind. After every kind, so a held Merge looks held */
+.btn[aria-disabled='true'] {
+  cursor: not-allowed;
+  background: var(--surface-sunken);
+  border-color: var(--border);
+  color: var(--muted);
+}
+.btn[aria-disabled='true']:hover {
+  background: var(--surface-sunken);
+  border-color: var(--border);
+}
+.btn[aria-disabled='true']:focus-visible {
+  box-shadow: var(--focus-ring);
+  border-color: var(--focus-color);
 }
 .btn.sm {
   min-height: var(--control-h-sm);

@@ -40,6 +40,14 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   on the last page. `users` maps the id of every person the page mentions to their name, so you
   need no second request to show who did what.
 - Every answer is `Cache-Control: no-store`.
+- No answer grows with the length of the text in a file or with the number of a merge's conflicts
+  (`src/shared/api/bounds.ts`). A text value in a conflict, a change or an evidence entry shows at
+  most 2,000 characters, the last an ellipsis, and what holds it says `clipped: true`. The
+  merge preview shows 50 conflicts at a time (`conflictsFrom` in the body, with `conflictCount`
+  and `decided` in the answer). `GET /api/change-requests/{id}/conflicts/{conflictId}` gives one
+  conflict whole: as Main and the draft stand while the request is open (`state: "open"`), or as
+  the merge decided it (`state: "merged"`). The evidence pack shows the first 200 entries of each
+  list, and `cut` gives how many each cut list has.
 - No route under `/api` answers `HEAD`. On a path a route has, it gets 405 with no body and an
   `Allow` header naming the methods that path takes; on any other path, 404 `not_found`. Nothing is
   done either way (a `HEAD` answered as a `GET` could record an export nobody received).
@@ -102,22 +110,22 @@ words:
 
 A 409 always carries a `reason`:
 
-| `reason`               | What to do                                                                                                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `head_moved`           | The draft has a newer version. Read it, then make your change again on top of it.                                                                                              |
-| `main_moved`           | Main changed since the merge was previewed. Preview the merge again.                                                                                                           |
-| `changed_since_shown`  | What you changed (reviewers, workspace settings, a webhook) was changed by someone else since you read it. Read it again and redo your change.                                 |
-| `in_progress`          | The first request with this `Idempotency-Key` is still running. Ask again shortly for its answer.                                                                              |
-| `request_not_open`     | The change request is closed or merged.                                                                                                                                        |
-| `draft_not_active`     | The draft is merged or closed.                                                                                                                                                 |
-| `copy_expired`         | The copy's token was used already or has expired. Upload the copy again.                                                                                                       |
-| `merge_blocked`        | The rules refused the merge. `blockers` lists each reason.                                                                                                                     |
-| `unresolved_conflicts` | Both sides changed the same thing. `conflicts` lists the decisions needed.                                                                                                     |
-| `self_check_failed`    | The merged file failed its self-check. The message names the first three problems and what to do; `residue` has them all. The merge preview shows the same words as a blocker. |
-| `already_exists`       | A name, account, membership, lock or open change request that exists already. Reopening a change request while another is open on its draft is refused this way.               |
-| `unchanged`            | The file is identical to the draft's latest version.                                                                                                                           |
-| `webhook_inactive`     | The webhook is turned off. Turn it on before pinging or redelivering.                                                                                                          |
-| `other`                | Any other conflict. Read `error`.                                                                                                                                              |
+| `reason`               | What to do                                                                                                                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `head_moved`           | The draft has a newer version. Read it, then make your change again on top of it.                                                                                                                                                   |
+| `main_moved`           | Main changed since the merge was previewed. Preview the merge again.                                                                                                                                                                |
+| `changed_since_shown`  | What you changed (reviewers, workspace settings, a webhook) was changed by someone else since you read it. Read it again and redo your change.                                                                                      |
+| `in_progress`          | The first request with this `Idempotency-Key` is still running. Ask again shortly for its answer.                                                                                                                                   |
+| `request_not_open`     | The change request is closed or merged.                                                                                                                                                                                             |
+| `draft_not_active`     | The draft is merged or closed.                                                                                                                                                                                                      |
+| `copy_expired`         | The copy's token was used already or has expired. Upload the copy again.                                                                                                                                                            |
+| `merge_blocked`        | The rules refused the merge. `blockers` lists each reason.                                                                                                                                                                          |
+| `unresolved_conflicts` | Both sides changed the same thing. `conflicts` lists the first 50 that still need a decision, clipped as the preview clips them; `conflictCount` says how many still do.                                                            |
+| `self_check_failed`    | The merged file failed its self-check. The message names the first three problems and what to do; `residue` has the first 20, and `residueCount` how many when there are more. The merge preview shows the same words as a blocker. |
+| `already_exists`       | A name, account, membership, lock or open change request that exists already. Reopening a change request while another is open on its draft is refused this way.                                                                    |
+| `unchanged`            | The file is identical to the draft's latest version.                                                                                                                                                                                |
+| `webhook_inactive`     | The webhook is turned off. Turn it on before pinging or redelivering.                                                                                                                                                               |
+| `other`                | Any other conflict. Read `error`.                                                                                                                                                                                                   |
 
 ### Who a tab acts as
 
@@ -441,9 +449,18 @@ A preview says whether merging with its decisions would go through as things sta
 checked for those decisions. It is never `true` while that check is unknown. The merged file
 cannot be checked while a conflict is undecided, so such a preview has no blockers yet but is not
 ready. `decisions` names the decisions the preview was worked out for: the same decisions, in any
-order, give the same string (`decisionsToken` in `src/shared/api/change-requests.ts`). A client
-that changes a decision should treat the preview it holds as out of date until one arrives whose
-`decisions` names the new set.
+order, give the same string, of the same length however many there are (`decisionsToken` in
+`src/shared/api/change-requests.ts`). It names every decision sent, not only those of the page of
+conflicts shown. A client that changes a decision should treat the preview it holds as out of date
+until one arrives whose `decisions` names the new set.
+
+A preview shows 50 conflicts at a time, from `conflictsFrom` (0 by default): send every decision
+each time, and page through the conflicts with `conflictsFrom`. `conflictCount` is how many there
+are, `decided` how many of them the decisions sent decide, and `unresolved` how many do not. A
+long value in a conflict is clipped (`clipped: true`); fetch the conflict whole with
+`GET /api/change-requests/1/conflicts/{conflictId}`. The merge's event on the timeline gives how
+many conflicts were decided each way (`conflictsResolved`, `choices`) and a SHA-256 of the
+decisions (`decisionsDigest`); the decisions themselves are in the evidence pack.
 
 Once a reviewer approves the change request (`POST /api/change-requests/1/reviews` with the
 version they reviewed), the same merge request succeeds. Had a version been added to the draft, or

@@ -90,6 +90,19 @@ const quarters = (order: number[], typed?: number) =>
 
 const doc = (paragraphs: string[]) => docWithItems({ paragraphs });
 
+/** Inputs in A, a rate typed in B. */
+const rated = (inputs: number[], rates: number[]) =>
+  makeXlsx({ S: [['Input', 'Rate'], ...inputs.map((v, i) => [v, rates[i]])] });
+
+/** Names, a region each, and amounts. */
+const people = (names: string[], amounts: number[]) =>
+  makeXlsx({
+    S: [
+      ['Name', 'Region', 'Amount'],
+      ...names.map((name, i) => [name, ['North', 'South', 'East', 'West'][i], amounts[i]]),
+    ],
+  });
+
 const SCENARIOS: Scenario[] = [
   {
     name: 'a cell both sides changed',
@@ -236,6 +249,34 @@ const SCENARIOS: Scenario[] = [
       doc(['First', 'Middle by the draft', 'Last']),
     ],
   },
+  {
+    // read two ways: Main pasted the inputs up a row (values typed over, or a row deleted and one added)
+    name: 'inputs Main pasted one row up, a rate the draft retyped in one of those rows',
+    format: 'xlsx',
+    files: async () => {
+      const flat = [0.1, 0.1, 0.1, 0.1, 0.1];
+      return Promise.all([
+        rated([4, 7, 2, 9, 5], flat),
+        rated([7, 2, 9, 5, 1], flat),
+        rated([4, 7, 2, 9, 5], [0.1, 0.1, 0.2, 0.1, 0.1]),
+      ]);
+    },
+  },
+  {
+    // read two ways: names corrected in place, or the two records moved past each other
+    name: 'two names the draft swapped, an amount Main edited in one of those rows',
+    format: 'xlsx',
+    // Alice and Bob with the same amount: following Bob, the draft changed only his region, so nothing further is asked
+    files: async () => {
+      const names = ['Alice', 'Bob', 'Carol', 'Dave'];
+      const amounts = [100, 100, 300, 400];
+      return Promise.all([
+        people(names, amounts),
+        people(names, [100, 250, 300, 400]),
+        people(['Bob', 'Alice', 'Carol', 'Dave'], amounts),
+      ]);
+    },
+  },
 ];
 
 async function decided(scenario: Scenario, files: Buffer[], resolutions: Resolutions) {
@@ -305,6 +346,7 @@ describe('every conflict kind, decided by every option, passes the self-check', 
         'paragraph',
         'paragraph-delete-edit',
         'row-delete-edit',
+        'row-reading',
         'row-replace-edit',
         'sheet-add-add',
         'sheet-delete-edit',

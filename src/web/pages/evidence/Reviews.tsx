@@ -1,12 +1,10 @@
-/** Who approved what, the rules in force, the checks, and each conflict with its decision. */
+/** Who approved what, the rules in force, and the checks. */
 import type { ReactElement } from 'react';
 import type { EvidencePack } from '../../../shared/api/evidence';
-import { resolutionText } from '../../components/timeline/resolutions';
 import { statusWords, verdictOf } from '../change-request/check-status';
 import { absTime } from '../../format';
-import { Sha, who, type ChangeRequestFacts } from './parts';
+import { Sha, who } from './parts';
 import { TableScroll } from '../../components/TableScroll';
-import { conflictTitle } from '../merge/conflict-kinds';
 
 function rulesText(rules: EvidencePack['rules']): string {
   const checks = rules.checksMustPass ? 'must pass' : 'are advisory';
@@ -123,62 +121,6 @@ export function Checks({ checks }: { checks: EvidencePack['checks'] }): ReactEle
               </td>
               <td>{check.ranOn?.label}</td>
               <td>{check.completedAt ? absTime(check.completedAt) : 'running'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </TableScroll>
-  );
-}
-
-export function Conflicts({
-  conflicts,
-  status,
-}: {
-  conflicts: EvidencePack['conflicts'];
-  status: ChangeRequestFacts['status'];
-}): ReactElement {
-  if (conflicts.length === 0) {
-    return (
-      <p className="ev-p muted">
-        {status === 'merged' ? 'No conflicts: nothing needed a decision.' : 'Not merged yet.'}
-      </p>
-    );
-  }
-  return (
-    <TableScroll label="Conflicts decided">
-      <table className="ev-table" data-testid="evidence-conflicts">
-        <thead>
-          <tr>
-            <th>Where</th>
-            <th>Problem</th>
-            <th>Starting point</th>
-            <th>Main</th>
-            <th>Draft</th>
-            <th>Decision</th>
-          </tr>
-        </thead>
-        <tbody>
-          {conflicts.map((conflict) => (
-            <tr key={`${conflict.location}|${conflict.problem}`}>
-              <td>
-                {/* an item's location is its key, which is for the engine; its label names it */}
-                {conflict.kind === 'item' ? (conflict.label ?? '') : conflict.location}
-                {conflict.label && conflict.kind !== 'item' ? (
-                  <div className="tiny muted">{conflict.label}</div>
-                ) : null}
-              </td>
-              <td>
-                <b>{conflictTitle(conflict.kind)}</b>
-                <div>{conflict.problem}</div>
-              </td>
-              <td>{conflict.startingPoint}</td>
-              <td>{conflict.main}</td>
-              <td>{conflict.draft}</td>
-              <td>
-                <b>{resolutionText(conflict.decision)}</b>
-                <div className="tiny muted">by {conflict.decidedBy?.name}</div>
-              </td>
             </tr>
           ))}
         </tbody>

@@ -2,6 +2,7 @@
 import { type Package, readPackage } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
 import type { Limits } from '../common/limits';
+import { mainPartOf, ROOT_RELATIONSHIPS } from '../common/main-part';
 import { WORKBOOK_PART, workbookSizeCheck } from './size-check';
 
 /** Packages read with the workbook profile, the only ones ExcelJS may be given, and the cells each writes. */
@@ -11,7 +12,9 @@ const workbookPackages = new WeakMap<Package, number>();
 export function readWorkbook(buf: Uint8Array, limits: Limits): Package {
   const counted = { writtenCells: 0 };
   const pkg = readPackage(buf, limits, workbookSizeCheck(limits, counted));
-  if (!pkg.has(WORKBOOK_PART))
+  // the workbook Excel opens, which the root relationships name: refused unless it is the one read here
+  const main = mainPartOf(pkg.text(ROOT_RELATIONSHIPS), limits.depth);
+  if (main?.part !== WORKBOOK_PART || !pkg.has(WORKBOOK_PART))
     throw new InvalidFileError('wrong-kind', 'This file is not an Excel workbook.');
   workbookPackages.set(pkg, counted.writtenCells);
   return pkg;

@@ -42,6 +42,7 @@ import { withoutSavedNoise } from '../common/saved-noise';
 import { isOnlyStamp, withoutStamp, withoutStampProperties } from './stamp-noise';
 import { readWorkbook } from './workbook-package';
 import { reach } from './carry';
+import { mergeTableNames } from './table-fields';
 import { workbookParts } from './items-read';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { partKindName } from './parts';
@@ -687,6 +688,7 @@ export function partName(pkg: Package, name: string): string {
   return `the ${kind} ${name}`;
 }
 
+const TABLE_PART = /^xl\/tables\/[^/]+\.xml$/i;
 const PIVOT_CACHE = /^xl\/pivotCache\/pivotCacheDefinition[^/]*\.xml$/i;
 const REFRESH_ON_LOAD = /<(?:\w+:)?pivotCacheDefinition\b[^>]*\srefreshOnLoad="(?:1|true)"/;
 
@@ -870,6 +872,25 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
         (baseMoved !== undefined && draftOwn === created(base, baseMoved))
       ) {
         verdicts.set(name, { what: partName(main, name), want: 'main', canonicalWanted: m });
+        continue;
+      }
+    }
+    // a table both changed, the draft only its names: each name three ways (table-fields.ts)
+    if (m !== b && xml && TABLE_PART.test(name) && draftMoved && mainMoved) {
+      const baseText = movedPart(base, moves.base, baseParts.sheets)?.text;
+      const written = result.content(name);
+      const writtenText = written && UTF8.decode(written).replace(/^\uFEFF/, '');
+      const merged =
+        baseText !== undefined && writtenText
+          ? mergeTableNames(baseText, mainMoved.text, draftMoved.text, writtenText)
+          : null;
+      if (merged !== null) {
+        if (merged !== writtenText) {
+          zip.file(name, merged);
+          touchedParts.push(name);
+          changed = true;
+          carried.push(`the names in ${what}`);
+        }
         continue;
       }
     }

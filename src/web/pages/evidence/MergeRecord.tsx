@@ -76,7 +76,8 @@ function eventDetail(data: EventData): string {
   if (data.excerpt) return `: “${mentionsAsText(data.excerpt)}”`;
   if (data.message) return `: ${data.message}`;
   // a refused merge: what its self-check found
-  if (data.residue?.length) return `: ${failureText(data.residue, data.wayThrough)}`;
+  if (data.residue?.length)
+    return `: ${failureText(data.residue, data.wayThrough, data.residueCount)}`;
   return '';
 }
 

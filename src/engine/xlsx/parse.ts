@@ -25,7 +25,7 @@ import { formatValue } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 import { inventory } from './parts';
 import { attachFormatsWhenAsked } from './cell-format';
-import { attachResidueWhenAsked, residueOf } from './residue';
+import { attachResidueWhenAsked, formatSource, residueOf } from './residue';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 import { unmergedOf } from './unmodelled';
 import { faultsOf, wayThroughOf } from '../common/written-faults';
@@ -242,14 +242,18 @@ export async function modelOf(pkg: Package, limits: Limits): Promise<Workbook> {
   // what the package holds beyond the model, for comparisons (residue.ts): built when one first
   // asks, from the sheets' names as read now, so a write or a recalculation never pays for it
   const names = model.sheets.map((sheet) => sheet.name);
+  // formats alone are read without the rest of the residue, which then reuses them
+  let source: ReturnType<typeof formatSource> | null = null;
+  const sourced = (): ReturnType<typeof formatSource> => (source ??= formatSource(pkg, limits));
   let residue: ReturnType<typeof residueOf> | null = null;
-  const built = (): ReturnType<typeof residueOf> => (residue ??= residueOf(pkg, limits, names));
+  const built = (): ReturnType<typeof residueOf> =>
+    (residue ??= sourced() && residueOf(pkg, limits, names, sourced()));
   attachResidueWhenAsked(model, built);
   // each cell's format, all it says: the one answer to whether it changed (cell-format.ts)
   for (const [i, sheet] of model.sheets.entries())
     attachFormatsWhenAsked(sheet, () => {
-      const read = built();
-      return read && { cells: read.sheets[names[i] ?? '']?.cells ?? {}, styles: read.cellStyles };
+      const read = sourced();
+      return read && { cells: read.cellsOf(names[i] ?? '') ?? {}, styles: read.styles.whole };
     });
   // empty cells with a format stay out of the model, but ExcelJS holds them: the merge budget counts them
   const written = writtenCellsOf(pkg) ?? 0;

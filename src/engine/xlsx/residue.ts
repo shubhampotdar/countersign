@@ -114,7 +114,17 @@ const OUTSIDE = ' →';
 
 /** A part's text as compared: a hash as it is, a positioned part's text canonical. */
 const compared = (text: string | undefined): string | undefined =>
-  text === undefined || text.startsWith('#') ? text : canonicalXml(text);
+  text === undefined || text.startsWith('#') ? text : canonicalXml(withoutRefreshMark(text));
+
+/**
+ * A pivot cache without its mark to refresh on opening: the writer sets it on
+ * every cache whose source it moved, or that it carried saved before a
+ * refresh (unmodelled.ts `refreshKept`), so it is no change of a side's to
+ * compare (the fourteenth review, minor 1: the draft's carried cache read as
+ * not carried for the mark alone).
+ */
+const withoutRefreshMark = (text: string): string =>
+  text.replace(/(<(?:\w+:)?pivotCacheDefinition\b[^>]*?)\s+refreshOnLoad="(?:1|true)"/, '$1');
 
 /** A part's text with every place in it left out: cell references, and a drawing's anchor cells. */
 const withoutPlaces = (text: string | undefined): string | undefined =>
@@ -338,14 +348,52 @@ export function attachResidueWhenAsked<T extends object>(model: T, build: () => 
   });
 }
 
+/**
+ * What a sheet's cells' formats are read from (cell-format.ts): the workbook's
+ * formats and each sheet's cell residue, each read when first asked, without
+ * the rest of the residue. The residue, built later, reuses what was read.
+ */
+export interface FormatSource {
+  parts: NonNullable<ReturnType<typeof workbookParts>>;
+  styles: Styles;
+  /** the shared strings that hold phonetic guides */
+  rich(): Map<number, string>;
+  /** a sheet's cell residue (`cellExtras`); undefined when the sheet has no part */
+  cellsOf(name: string): Record<string, string> | undefined;
+}
+
+/** A workbook's format source; undefined when the package has no workbook to read. */
+export function formatSource(pkg: Package, limits: Limits): FormatSource | undefined {
+  const parts = workbookParts(pkg, limits);
+  if (!parts) return undefined;
+  let rich: Map<number, string> | undefined;
+  const cells = new Map<string, Record<string, string> | undefined>();
+  const source: FormatSource = {
+    parts,
+    styles: stylesOf(pkg),
+    rich: () => (rich ??= richStrings(pkg)),
+    cellsOf(name) {
+      if (!cells.has(name)) {
+        const path = parts.sheets.get(name);
+        const xml = path && textOf(pkg, path);
+        cells.set(name, path && xml ? cellExtras(xml, source.rich()) : undefined);
+      }
+      return cells.get(name);
+    },
+  };
+  return source;
+}
+
 /** The workbook's residue, read from its package, its sheets named as the model names them. */
 export function residueOf(
   pkg: Package,
   limits: Limits,
   sheetNames: readonly string[],
+  given?: FormatSource,
 ): WorkbookResidue | undefined {
-  const parts = workbookParts(pkg, limits);
-  if (!parts) return undefined;
+  const source = given ?? formatSource(pkg, limits);
+  if (!source) return undefined;
+  const { parts } = source;
   const sheetPaths = new Set(parts.sheets.values());
   const out: WorkbookResidue = {
     parts: {},
@@ -356,7 +404,7 @@ export function residueOf(
     workbook: {},
     cellStyles: [],
   };
-  const styles = stylesOf(pkg);
+  const { styles } = source;
   // each comments part's sheet, by the sheet's relationship to it
   const notesSheet = new Map<string, string>();
   for (const [sheet, path] of parts.sheets)
@@ -389,7 +437,6 @@ export function residueOf(
     out.partNames[name] = { what: partName(pkg, name), ...(sheet ? { sheet } : {}) };
   }
   out.cellStyles = styles.whole;
-  const rich = richStrings(pkg);
   for (const name of sheetNames) {
     const path = parts.sheets.get(name);
     const xml = path && textOf(pkg, path);
@@ -403,7 +450,7 @@ export function residueOf(
     out.sheets[name] = {
       shell: withDxfs(shellOf(xml, linksOf(pkg, path)), styles.dxfs),
       rows,
-      cells: cellExtras(xml, rich),
+      cells: source.cellsOf(name) ?? {},
       cols: colsOf(xml, styles),
     };
   }

@@ -67,6 +67,8 @@ describe('a column edit inside the records a pivot table reads', () => {
     expect(pivot).toContain('<location ref="G1:H4"');
     expect(check.residue).toEqual([]);
     expect(check.ok).toBe(true);
+    // the draft's change carried: the writer's own mark to refresh is not a difference (fourteenth review, minor 1)
+    expect(check.notCarried ?? []).toEqual([]);
   });
 
   it('a column deleted: patched, the source narrowed and the cache refreshed on opening', async () => {
@@ -83,6 +85,8 @@ describe('a column edit inside the records a pivot table reads', () => {
     expect(pivot).toContain('<location ref="E1:F4"');
     expect(check.residue).toEqual([]);
     expect(check.ok).toBe(true);
+    // the draft's change carried: the writer's own mark to refresh is not a difference (fourteenth review, minor 1)
+    expect(check.notCarried ?? []).toEqual([]);
   });
 
   it('by Main, with the draft changing a cell: Main’s cache as it is, refreshed on opening', async () => {
@@ -96,6 +100,7 @@ describe('a column edit inside the records a pivot table reads', () => {
     expect(written.lost ?? []).toEqual([]);
     expect(cache).toContain('<worksheetSource ref="A1:D4" sheet="S1"/>');
     expect(check.ok).toBe(true);
+    expect(check.notCarried ?? []).toEqual([]);
   });
 });
 

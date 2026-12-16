@@ -16,6 +16,8 @@ const AFTER_SWITCH_MS = 600;
 const CLICK_TIMEOUT_MS = 15000;
 const TEXT_TIMEOUT_MS = 20000;
 const MENU_ITEM_TIMEOUT_MS = 3000;
+/** long enough for a dialog a press opens to be drawn, to measure it */
+const DIALOG_OPEN_MS = 150;
 const SWITCH_ATTEMPTS = 4;
 /** how long `settled` waits for the page's requests to end */
 const SETTLE_TIMEOUT_MS = 30000;
@@ -76,6 +78,24 @@ export class Ui {
   /** Measures the page as it is now, in a state a flow names, as `go` measures a page it opens. */
   async measure(state: string): Promise<void> {
     await checkWidths(this.page, state);
+    await checkContrast(this.page, state);
+  }
+
+  /** A dialog the last press opened, measured once by its name (contrast.ts). */
+  private async measureDialog(): Promise<void> {
+    await sleep(DIALOG_OPEN_MS);
+    const name = await this.page.evaluate(() => {
+      const dialog = document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]');
+      if (!dialog) return null;
+      const labelledBy = dialog.getAttribute('aria-labelledby');
+      return (
+        dialog.getAttribute('aria-label') ??
+        (labelledBy ? document.getElementById(labelledBy)?.textContent : null) ??
+        dialog.querySelector('h1, h2, h3')?.textContent ??
+        'a dialog'
+      ).trim();
+    });
+    if (name) await checkContrast(this.page, `the dialog “${name}”`);
   }
 
   async shot(name: string, fullPage = false): Promise<void> {
@@ -96,6 +116,7 @@ export class Ui {
   async click(testId: string): Promise<void> {
     const element = await this.visible(testId, CLICK_TIMEOUT_MS);
     await element.click();
+    await this.measureDialog();
   }
 
   /** Presses a button once it can be pressed: not disabled, and not held (aria-disabled) while the page checks. */
@@ -107,6 +128,7 @@ export class Ui {
     });
     if (!element) throw new Error(`${testId} could not be pressed`);
     await element.click();
+    await this.measureDialog();
   }
 
   /** Replaces the contents of an input with `text`, as a person typing would. */

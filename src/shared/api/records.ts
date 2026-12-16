@@ -162,7 +162,7 @@ export type ResolvedConflict = z.infer<typeof ResolvedConflict>;
 
 /**
  * The payload of an activity event. Which fields are present depends on the
- * event type (`cr.merged` carries `number` and `resolutions`, `version.locked`
+ * event type (`cr.merged` carries `number` and `conflictsResolved`, `version.locked`
  * carries `number` and `tag`, and so on).
  */
 export const EventData = z.object({
@@ -191,6 +191,8 @@ export const EventData = z.object({
   writer: MergeWriter.optional(),
   note: z.string().nullable().optional(),
   residue: z.array(z.string()).optional(),
+  /** how many in `residue`, when it shows only its first EVENT_ENTRIES_SHOWN */
+  residueCount: z.number().int().min(0).optional(),
   /** a refused merge's: the engine's way through, when it has one for what made the file fail */
   wayThrough: z.string().optional(),
   confirmed: z
@@ -198,6 +200,15 @@ export const EventData = z.object({
     .optional(),
   mainMoved: z.boolean().optional(),
   conflictsResolved: z.number().optional(),
+  /** `cr.merged`: how many conflicts were decided each way (main, branch, base, keep, delete, both, custom) */
+  choices: z.record(z.string(), z.number().int().min(0)).optional(),
+  /** `cr.merged`: the SHA-256 of the decisions' `decisionsText`; the decisions are kept with the merge */
+  decisionsDigest: z.string().optional(),
+  /**
+   * no longer sent: `cr.merged` events once listed every decision here. They now give
+   * `conflictsResolved`, `choices` and `decisionsDigest`; the decisions are in the evidence pack
+   * and `GET /change-requests/:id/conflicts/:conflictId`
+   */
   resolutions: z.array(ResolvedConflict).optional(),
   /** the version an event made or is about */
   versionId: Id.optional(),
@@ -210,6 +221,8 @@ export const EventData = z.object({
   reason: z.string().optional(),
   /** what the merge writer reported (`cr.merge_verified`) */
   notices: z.array(z.string()).optional(),
+  /** how many in `notices`, when it shows only its first EVENT_ENTRIES_SHOWN */
+  noticesCount: z.number().int().min(0).optional(),
 });
 export type EventData = z.infer<typeof EventData>;
 

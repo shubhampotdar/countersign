@@ -25,6 +25,8 @@ interface SheetFormats {
   cells: Record<string, string>;
   /** each cell format of the workbook, all it says, by number (`cellStyles`) */
   styles: string[];
+  /** the cells' formats resolved, when first compared (`resolvedOf`) */
+  resolved?: ResolvedFormats;
 }
 
 const FORMATS = 'formats';
@@ -69,16 +71,43 @@ function wholeFormat(formats: SheetFormats, index: number): string {
   return formats.styles[index] ?? `#${index}`;
 }
 
+/** A sheet's formats resolved once: each place's whole format, and a place's with none of its own. */
+interface ResolvedFormats {
+  byPlace: Map<number, string>;
+  none: string;
+}
+
+/** A place as one number (a sheet is at most 16,384 columns wide). */
+const placeOf = (r: number, c: number): number => r * 16_385 + c;
+
+function resolvedOf(formats: SheetFormats): ResolvedFormats {
+  if (formats.resolved) return formats.resolved;
+  const byPlace = new Map<number, string>();
+  for (const key in formats.cells) {
+    const index = /(?:^| )f=(\d+)/.exec(formats.cells[key])?.[1];
+    if (index === undefined) continue;
+    const { r, c } = splitCellKey(key);
+    byPlace.set(placeOf(r, c), wholeFormat(formats, Number(index)));
+  }
+  formats.resolved = { byPlace, none: wholeFormat(formats, 0) };
+  return formats.resolved;
+}
+
+/** The cell's format as its package has it, from the sheet's resolved formats. */
+function resolvedFormat(sheet: SheetModel | undefined, r: number, c: number): string | undefined {
+  const formats = formatsOf(sheet);
+  if (!formats) return undefined;
+  const { byPlace, none } = resolvedOf(formats);
+  return byPlace.get(placeOf(r, c)) ?? none;
+}
+
 /** The cell's format as its package has it; undefined when the sheet was not read from one. */
 export function packageFormat(
   sheet: SheetModel | undefined,
   r: number,
   c: number,
 ): string | undefined {
-  const formats = formatsOf(sheet);
-  if (!formats) return undefined;
-  const index = /(?:^| )f=(\d+)/.exec(formats.cells[cellKey(r, c)] ?? '')?.[1];
-  return wholeFormat(formats, Number(index ?? 0));
+  return resolvedFormat(sheet, r, c);
 }
 
 /** Number format and four-property look as one string: a model's format when no package says more. */
@@ -99,7 +128,7 @@ export interface FormatPlace {
  * look otherwise.
  */
 export function formatsDiffer(a: FormatPlace, b: FormatPlace): boolean {
-  const [x, y] = [packageFormat(a.sheet, a.r, a.c), packageFormat(b.sheet, b.r, b.c)];
+  const [x, y] = [resolvedFormat(a.sheet, a.r, a.c), resolvedFormat(b.sheet, b.r, b.c)];
   if (x !== undefined && y !== undefined) return x !== y;
   const cellA = a.sheet ? getCell(a.sheet, a.r, a.c) : undefined;
   const cellB = b.sheet ? getCell(b.sheet, b.r, b.c) : undefined;

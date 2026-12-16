@@ -116,6 +116,11 @@ describe('a failed self-check', () => {
     expect(screen.getByTestId('entry').textContent).toContain(WAY);
   });
 
+  it('in the timeline, an event that shows its first problems: counted against all of them', () => {
+    renderTimelineEntry({ residue: PROBLEMS, residueCount: 45, wayThrough: WAY });
+    expectProblems(screen.getByTestId('entry'), 42);
+  });
+
   it('in the timeline, with no way through from the engine: the problems only', () => {
     renderTimelineEntry({ residue: PROBLEMS });
     expectProblems(screen.getByTestId('entry'));
@@ -123,7 +128,7 @@ describe('a failed self-check', () => {
   });
 });
 
-function renderTimelineEntry(data: EventData): void {
+function renderTimelineEntry(data: EventData, type = 'cr.merge_check_failed'): void {
   render(
     <MemoryRouter>
       <p data-testid="entry">
@@ -132,7 +137,7 @@ function renderTimelineEntry(data: EventData): void {
           workspaceId: 1,
           fileId: 1,
           crId: 5,
-          type: 'cr.merge_check_failed',
+          type,
           actorId: null,
           data,
           createdAt: '2026-12-10T10:00:00.000Z',
@@ -141,6 +146,18 @@ function renderTimelineEntry(data: EventData): void {
     </MemoryRouter>,
   );
 }
+
+describe('a merge in the timeline', () => {
+  it('says how many conflicts were decided each way, not each decision', () => {
+    renderTimelineEntry(
+      { conflictsResolved: 16, choices: { main: 12, branch: 3, custom: 1 } },
+      'cr.merged',
+    );
+    expect(screen.getByTestId('entry').textContent).toContain(
+      'deciding 16 conflicts (12 kept Main, 3 used the draft, 1 typed a value)',
+    );
+  });
+});
 
 /**
  * The engine's own answer for a real merge that fails (a column inserted on a sheet whose Excel

@@ -278,6 +278,7 @@ paragraphs edited or moved). It can pair rows wrongly when a table is sorted, or
 rows change at once; the diff then lists more or different changes than were made. A changed cell is
 not hidden by a wrong pairing, because every cell of the new sheet is either compared with a cell of
 the old one or reported as inserted. Rows and columns moved within a sheet are shown as deleted and inserted.
+Where a change reads two ways about equally (inputs pasted one row up, two names swapped) and the other side edited one of the rows involved, a merge asks which was meant rather than choosing ([how the diff works](how-the-diff-works.md)); a near tie it does not see is still chosen silently.
 A row with no label whose every cell one side changed (an input and the formula beside it, say) is
 also taken for a row deleted and another inserted. In a merge where the other side edited that row,
 this is a conflict worded as a deletion ("This draft deleted this row, but Main edited it"):
@@ -417,14 +418,17 @@ followed to a later version. The files and operations are in
 [`benchmarks/engine/`](../benchmarks/engine/), run by `npm run bench:bar`, with their numbers in
 [`RESULTS.md`](../benchmarks/engine/RESULTS.md).
 
-On the machine they were measured on (an Apple M3 Pro), all 63 cases are within the bar, but not
-by much. The slowest, a merge at the merge budget written by the rebuild writer, read back and
-checked, takes 19.9 s (11 December 2026), so a machine taking about 1.5 times as long would reach
-30 s on it. Memory growth varies by up to 200 MB from run to run of
+On the machine they were measured on (an Apple M3 Pro with 18 GB), all 86 cases are within the bar
+(16 December 2026), one of them only just. The slowest, the largest merge the size limits allow,
+written by the rebuild writer, read back and checked, takes 28 to 30 s, so a machine about 7%
+slower would take longer than the bar on it. The bar is a test of the engine, not a limit in the
+product: a page says the merged file is being checked after 10 seconds and the work goes on, and
+the server stops a task only after 120 seconds, about four times this machine's time for that case
+([the closest case](../benchmarks/engine/RESULTS.md#the-bar-every-operation-with-v8s-heap-capped-at-1280-mb)). Memory growth varies by up to 200 MB from run to run of
 one case, so memory has a margin of its own: the worst of three runs of a case is at least 10% under
 the bar, 1,382 MB, and `npm run bench:bar` fails a case over it. To meet it, the size of a file
 unpacked was lowered from 128 MB to 80 MB and the text limit from 32,000,000 characters to
-24,000,000; the largest growth is now recalculating the costliest workbook of cells, 1,343 MB at worst
+24,000,000; the largest growth is recalculating the costliest workbook of cells, 1,343 MB at worst
 of three ([the memory margin](../benchmarks/engine/RESULTS.md#the-memory-margin)). Memory does not
 depend on the processor, but another Node or V8 version can move it.
 The limits were not lowered for a slower machine: on one, the costliest files take longer than 30

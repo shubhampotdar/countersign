@@ -147,6 +147,13 @@ export const WorkbookDiff = z.looseObject({
 export const DocDiff = z.looseObject({ counts: DocCounts }) as unknown as z.ZodType<DocDiff>;
 export const MergeConflict = engineObject<engine.MergeConflict>();
 export type MergeConflict = engine.MergeConflict;
+/**
+ * A conflict as an answer shows it (shared/api/bounds.ts): every text clipped to TEXT_SHOWN
+ * characters and each option to its first LINES_SHOWN lines, `clipped` when any was cut. The
+ * whole of one is `GET /change-requests/:id/conflicts/:conflictId`.
+ */
+export const ShownConflict = engineObject<engine.MergeConflict & { clipped?: true }>();
+export type ShownConflict = engine.MergeConflict & { clipped?: true };
 export const Interaction = engineObject<engine.Interaction>();
 export type Interaction = engine.Interaction;
 export const OutputImpact = engineObject<engine.OutputImpact>();

@@ -3,10 +3,33 @@
  * person sent it: being checked, cannot tell (with Check again, which asks the server), not made
  * so far (sending again is safe), or done for something the person can no longer open. Nothing while there is no word.
  */
-import type { ReactElement } from 'react';
+import type { MouseEvent, ReactElement } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { CANNOT_TELL, cannotTell, MAY_BE_FORGOTTEN, mayBeForgotten } from '../api/client';
 import type { AttemptOutcome } from '../api/keyed-attempt';
+import { focusIfLost } from './focus-landing';
+
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * Clears the notice, whose button then goes from the page: focus moves to the first control after
+ * the notice, where the person was, rather than dropping to the page's body.
+ */
+function clearing(onClear: () => void): (event: MouseEvent<HTMLButtonElement>) => void {
+  return (event) => {
+    const notice = event.currentTarget.closest('.banner');
+    const after = notice
+      ? [...document.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
+          (element) =>
+            !notice.contains(element) &&
+            Boolean(notice.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING),
+        )
+      : undefined;
+    onClear();
+    // once the notice is gone from the page
+    setTimeout(() => focusIfLost(after), 0);
+  };
+}
 
 export function AttemptNotice({
   outcome,
@@ -70,7 +93,7 @@ export function AttemptNotice({
               <button
                 type="button"
                 className="btn sm ghost"
-                onClick={onClear}
+                onClick={clearing(onClear)}
                 data-testid={`${testId}-clear`}
               >
                 I have checked

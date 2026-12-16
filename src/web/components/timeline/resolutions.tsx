@@ -1,8 +1,6 @@
 /** Merge decisions in words, for the activity log and the evidence record. */
-import type { ReactElement } from 'react';
-import type { ResolvedConflict } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
-import { CUSTOM_CHOICE_PREFIX, conflictPlace } from '../../format';
+import { CUSTOM_CHOICE_PREFIX } from '../../format';
 
 const RESOLUTION_TEXT: Record<string, string> = {
   main: `kept ${T.main}`,
@@ -12,8 +10,12 @@ const RESOLUTION_TEXT: Record<string, string> = {
   base: 'reverted to the starting point',
   keep: 'kept it',
   delete: 'deleted it',
+  remove: 'removed it',
   accept: 'accepted as merged',
   clear: 'cleared',
+  // rows that read two ways: an edit goes with its record, or stays on its row
+  follow: 'moved the edit with its record',
+  stay: 'kept the edit on its row',
 };
 
 /** A merge decision in words: "kept Main", "typed “4.25%”". */
@@ -24,15 +26,16 @@ export function resolutionText(choice: string | undefined): string {
   return RESOLUTION_TEXT[choice] ?? choice;
 }
 
-export function ResolutionLine({ resolution }: { resolution: ResolvedConflict }): ReactElement {
-  const isDocument = resolution.sheet === 'Document';
-  // a paragraph is best named by its label; a cell by its address, with the label after it
-  const place = isDocument ? (resolution.label ?? resolution.location) : conflictPlace(resolution);
-  const label = resolution.label && !isDocument ? ` (${resolution.label})` : '';
-  return (
-    <div>
-      • {place}
-      {label}: {resolutionText(resolution.choice)}
-    </div>
-  );
+/**
+ * How many conflicts a merge decided each way, as its event counts them (`choices`): "12 kept
+ * Main, 3 used the draft, 1 typed a value". Empty when the event does not say.
+ */
+export function choicesText(choices: Readonly<Record<string, number>>): string {
+  return Object.entries(choices)
+    .filter(([, count]) => count > 0)
+    .map(
+      ([choice, count]) =>
+        `${count} ${choice === 'custom' ? 'typed a value' : resolutionText(choice)}`,
+    )
+    .join(', ');
 }

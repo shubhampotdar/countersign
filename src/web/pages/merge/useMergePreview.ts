@@ -23,6 +23,8 @@ export interface MergePreviewState {
 export function useMergePreview(
   requestId: string | undefined,
   resolutions: Resolutions,
+  /** the first conflict of the page to show */
+  conflictsFrom = 0,
 ): MergePreviewState {
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -31,6 +33,8 @@ export function useMergePreview(
   /** bumped to ask again, at once, while the merged file is still being checked */
   const [again, setAgain] = useState(0);
   const answeredAgain = useRef(0);
+  /** the page asked for last: turning to another goes at once */
+  const askedFrom = useRef(conflictsFrom);
   // asked again whenever the decisions object changes; a newer decision cancels the request
   // in flight, so an older answer never replaces a newer one
   useEffect(() => {
@@ -40,7 +44,9 @@ export function useMergePreview(
       asked.current = true;
       call(previewMerge, {
         params: { id: requestId },
-        body: { resolutions },
+        body: { resolutions, conflictsFrom },
+        // it works out what a merge would do and changes nothing
+        onlyAsks: true,
         signal: controller.signal,
       })
         .then((next) => {
@@ -51,9 +57,11 @@ export function useMergePreview(
           if (!isCancelled(e)) setError(toApiError(e));
         });
     };
-    // the first ask and an ask again go at once; a change of decisions waits for a pause
-    const now = !asked.current || again !== answeredAgain.current;
+    // the first ask, an ask again and another page go at once; a change of decisions waits for a pause
+    const now =
+      !asked.current || again !== answeredAgain.current || conflictsFrom !== askedFrom.current;
     answeredAgain.current = again;
+    askedFrom.current = conflictsFrom;
     if (now) {
       ask();
       return () => controller.abort();
@@ -63,7 +71,7 @@ export function useMergePreview(
       clearTimeout(timer);
       controller.abort();
     };
-  }, [requestId, resolutions, again]);
+  }, [requestId, resolutions, conflictsFrom, again]);
   const askAgain = useCallback(() => setAgain((n) => n + 1), []);
   // while the server is still writing and checking the merged file, Merge is held and the
   // preview asked for again

@@ -154,9 +154,12 @@ describe('deciding conflicts on the merge page', () => {
     expect(screen.getByTestId('complete-merge').getAttribute('aria-disabled')).toBe('true');
   });
 
-  it('repeats the merge notices beside the merge button', async () => {
+  it('points at the merge notices from beside the merge button, without repeating them there', async () => {
     openMerge(() => new Response('{}'));
     const footer = await screen.findByTestId('merge-footer');
-    expect(footer.textContent).toContain(LOST);
+    expect(footer.textContent).not.toContain(LOST);
+    const link = within(footer).getByTestId('footer-notices').querySelector('a');
+    const notices = document.getElementById(link?.getAttribute('href')?.slice(1) ?? '');
+    expect(notices?.textContent).toContain(LOST);
   });
 });

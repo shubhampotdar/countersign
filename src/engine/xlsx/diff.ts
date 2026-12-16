@@ -277,8 +277,16 @@ function numbersFrom1(n: number): number[] {
   return out;
 }
 
-/** Match sheets and align each matched pair; the result can be reused for several diffs. */
-export function buildDiffContext(a: WorkbookModel, b: WorkbookModel): DiffContext {
+/**
+ * Match sheets and align each matched pair; the result can be reused for
+ * several diffs. `givenRows`: an old sheet's row pairing decided already (by
+ * its index), as a reading chosen in a conflict.
+ */
+export function buildDiffContext(
+  a: WorkbookModel,
+  b: WorkbookModel,
+  givenRows?: ReadonlyMap<number, AlignPair[]>,
+): DiffContext {
   const match = matchSheets(a, b);
   // one budget for every sheet: a workbook of many sheets cannot multiply it
   const budget = new AlignBudget();
@@ -303,7 +311,7 @@ export function buildDiffContext(a: WorkbookModel, b: WorkbookModel): DiffContex
       continue;
     }
     const sheetB = b.sheets[pair.b];
-    const alignment = alignSheets(sheetA, sheetB, renames, budget);
+    const alignment = alignSheets(sheetA, sheetB, renames, budget, givenRows?.get(pair.a));
     alignments.set(pair.a, alignment);
     transforms.set(sheetA.name.toLowerCase(), {
       newName: sheetB.name,

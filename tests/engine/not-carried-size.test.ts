@@ -10,7 +10,11 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { boundedNotCarried, MAX_NOT_CARRIED } from '../../src/engine/xlsx/selfcheck';
+import {
+  boundedNotCarried,
+  MAX_NOT_CARRIED,
+  notCarriedTotal,
+} from '../../src/engine/xlsx/selfcheck';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 
 const SHEETS = 200;
@@ -76,11 +80,19 @@ describe('the not-carried list of a merge over many sheets', () => {
 });
 
 describe('the not-carried list’s ceiling', () => {
-  it('past the most sentences, one more says how many there are in all', () => {
+  it('past the most sentences, the first only, every one real; the total beside it counts things', () => {
     const many = Array.from({ length: 100 }, (_, i) => `The thing ${i} was not carried.`);
     const bounded = boundedNotCarried(many, []);
-    expect(bounded).toHaveLength(MAX_NOT_CARRIED + 1);
-    expect(bounded.at(-1)).toBe(`And ${100 - MAX_NOT_CARRIED} more not carried (100 in all).`);
+    expect(bounded).toHaveLength(MAX_NOT_CARRIED);
+    expect(bounded.every((line) => /^The thing \d+ was not carried\.$/.test(line))).toBe(true);
+    expect(notCarriedTotal(many)).toBe(100);
+    // one thing on two sheets: one sentence, two things
+    const two = [
+      'The page setup on “A” was not carried.',
+      'The page setup on “B” was not carried.',
+    ];
+    expect(boundedNotCarried(two, ['A', 'B'])).toHaveLength(1);
+    expect(notCarriedTotal(two)).toBe(2);
   });
 
   it('a sentence longer than the most is cut, the same sentence on two sheets said once', () => {

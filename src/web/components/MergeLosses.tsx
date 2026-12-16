@@ -14,20 +14,28 @@ function Listed({
 }: {
   title: string;
   items: readonly string[] | null | undefined;
-  /** how many there are in all, when the server sent only the first of them */
+  /**
+   * how many separate things there are in all (the engine's count, not the entries: one entry can
+   * name several things on a sheet), said as a total and never as "N more"
+   */
   total?: number;
   testId: string;
 }): ReactElement | null {
   if (!items?.length) return null;
-  const more = total === undefined ? 0 : total - items.length;
+  const listed =
+    items.length === 1 ? 'the first is listed' : `the first ${items.length} are listed`;
   return (
     <div className="small" data-testid={testId}>
       <b>{title}</b>
+      {total !== undefined && total > items.length ? (
+        <div className="muted">
+          {total} things in all; {listed}.
+        </div>
+      ) : null}
       <ul className="ev-list">
         {items.map((item) => (
           <li key={item}>{item}</li>
         ))}
-        {more > 0 ? <li className="muted">and {more} more</li> : null}
       </ul>
     </div>
   );
@@ -41,7 +49,7 @@ export function MergeLosses({
 }: {
   lost?: readonly string[] | null;
   notCarried?: readonly string[] | null;
-  /** how many `notCarried` holds in all: the server sends at most the first fifty */
+  /** how many things `notCarried` names in all (the engine's total): the server sends at most the first fifty entries */
   notCarriedCount?: number;
   /** false before merging: what the merge would not carry */
   merged?: boolean;

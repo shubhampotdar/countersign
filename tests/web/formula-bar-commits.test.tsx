@@ -4,7 +4,7 @@
  * the bar, picking another cell, or pressing Save, as well as by Enter. Escape still puts back what
  * the cell held. Nothing typed is dropped while the editor says it saved.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WorkbookModel } from '../../src/engine/browser';
@@ -17,6 +17,7 @@ import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
 import { freshTab } from './storage-modes';
+import { readKeptEdits } from '../../src/web/pages/editor/kept-edits';
 
 const MAY_EDIT = {
   role: 'owner',
@@ -53,14 +54,16 @@ async function until(seen: () => boolean): Promise<void> {
   }
 }
 
-async function openEditor(): Promise<FakeCall[]> {
+async function openEditor(
+  saveAnswer: unknown = { ...draft.head, id: draft.head.id + 1 },
+): Promise<FakeCall[]> {
   const api = fakeApi({
     '/instance': INSTANCE,
     '/me': PRIYA,
     '/bootstrap': bootstrap,
     [`/drafts/${DRAFT_ID}`]: { ...draft, file: { ...draft.file, kind: 'xlsx' }, access: MAY_EDIT },
     [`/versions/${draft.head.id}/view`]: { kind: 'xlsx', version: draft.head, model: BOOK },
-    [`/drafts/${DRAFT_ID}/edits`]: { ...draft.head, id: draft.head.id + 1 },
+    [`/drafts/${DRAFT_ID}/edits`]: saveAnswer,
   });
   render(
     <MemoryRouter initialEntries={[`/d/${DRAFT_ID}/edit`]}>
@@ -80,6 +83,15 @@ const saveButton = (): HTMLButtonElement => screen.getByTestId('save-edits');
 function typeOnly(r: number, c: number, text: string): void {
   fireEvent.click(drawnCell(r, c));
   fireEvent.change(bar(), { target: { value: text } });
+}
+
+/** A save's answer that waits until the test gives it. */
+function heldAnswer(): { held: Promise<unknown>; answer: (value: unknown) => void } {
+  let answer: ((value: unknown) => void) | null = null;
+  const held = new Promise((resolve) => {
+    answer = resolve;
+  });
+  return { held, answer: (value) => answer?.(value) };
 }
 
 function sentEdits(calls: FakeCall[]): string[][] {
@@ -143,5 +155,61 @@ describe('the formula bar keeps what was typed when the person moves on', () => 
     expect(bar().value).toBe('7777');
     fireEvent.click(screen.getByRole('button', { name: /Discard/ }));
     expect(bar().value).toBe('1100');
+  });
+
+  it('a reload keeps what is in the bar, not only what was entered', async () => {
+    await openEditor();
+    typeOnly(2, 2, '1');
+    fireEvent.keyDown(bar(), { key: 'Enter' });
+    typeOnly(4, 2, '2');
+    const kept = readKeptEdits<{ typed: Record<string, Record<string, string>> }>(DRAFT_ID, 'xlsx');
+    expect(kept?.edits.typed.Inputs).toEqual({ '2:2': '1', '4:2': '2' });
+    cleanup();
+    await openEditor();
+    expect(saveButton().textContent).toContain('2 changes');
+  });
+
+  it('typed in another cell while a save is held: kept, and never said to be saved', async () => {
+    const { held, answer } = heldAnswer();
+    const calls = await openEditor(() => held);
+    typeOnly(2, 2, '1');
+    fireEvent.click(saveButton());
+    await until(() => sentEdits(calls).length > 0);
+    typeOnly(4, 2, '2');
+    answer({ ...draft.head, id: draft.head.id + 1 });
+    await until(
+      () =>
+        screen.queryByText(/Saved as a new draft version/) !== null ||
+        readKeptEdits(DRAFT_ID, 'xlsx')?.openedOn === draft.head.id + 1,
+    );
+    expect(screen.queryByText(/Saved as a new draft version/)).toBeNull();
+    const kept = readKeptEdits<{ typed: Record<string, Record<string, string>> }>(DRAFT_ID, 'xlsx');
+    expect(kept?.edits.typed.Inputs).toEqual({ '4:2': '2' });
+  });
+
+  it('Discard takes back what is only in the bar too', async () => {
+    await openEditor();
+    typeOnly(1, 1, '8888');
+    const discard = screen.getByRole('button', { name: /Discard/ });
+    expect(discard.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(discard);
+    expect(bar().value).toBe('1100');
+    expect(readKeptEdits(DRAFT_ID, 'xlsx')).toBeNull();
+  });
+
+  it('another sheet: the bar is empty, not the sheet left’s text', async () => {
+    await openEditor();
+    typeOnly(2, 2, '555');
+    fireEvent.click(screen.getByRole('button', { name: /Other/ }));
+    expect(bar().value).toBe('');
+  });
+
+  it('Enter while an input method is composing does not enter the cell', async () => {
+    await openEditor();
+    typeOnly(2, 2, 'にほ');
+    fireEvent.keyDown(bar(), { key: 'Enter', isComposing: true });
+    expect(screen.getByTestId('formula-bar-addr').textContent).toBe('B2');
+    fireEvent.keyDown(bar(), { key: 'Enter' });
+    expect(screen.getByTestId('formula-bar-addr').textContent).toBe('B3');
   });
 });

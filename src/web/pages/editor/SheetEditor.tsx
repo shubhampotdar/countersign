@@ -157,6 +157,9 @@ export function SheetEditor({
   // the same axes until the sheet's size changes, so typing redraws no cell
   const rows = useMemo(() => plainAxis(sheet.rowCount, EXTRA_ROWS), [sheet.rowCount]);
   const cols = useMemo(() => plainAxis(sheet.colCount, EXTRA_COLS), [sheet.colCount]);
+  // the one source of what is typed: the cells entered, with what the bar holds for its cell not yet
+  // entered. Every path that keeps or sends the edits (a reload, Save, a save finishing while more
+  // was typed, Discard, another sheet) goes by it, never by `typed` alone
   const typedNow = useMemo(
     () => withBarText(typed, sheet, selected, text),
     [typed, sheet, selected, text],
@@ -171,9 +174,9 @@ export function SheetEditor({
     rowEdits.length;
   const savingOn = head.headVersionId;
   // the edits as they are now, for a save that finishes after more was typed
-  const latest = useRef({ typed, rowEdits, message, sheets });
+  const latest = useRef({ typed: typedNow, rowEdits, message, sheets });
   useEffect(() => {
-    latest.current = { typed, rowEdits, message, sheets };
+    latest.current = { typed: typedNow, rowEdits, message, sheets };
   });
   /**
    * A save went through. Its own edits (`sent`) are done with, and nothing else: what was typed
@@ -224,10 +227,16 @@ export function SheetEditor({
     keepEdits(
       draft.draft.id,
       editCount || message
-        ? { kind: 'xlsx', openedOn: version.id, savingOn, edits: { typed, rowEdits }, message }
+        ? {
+            kind: 'xlsx',
+            openedOn: version.id,
+            savingOn,
+            edits: { typed: typedNow, rowEdits },
+            message,
+          }
         : null,
     );
-  }, [draft.draft.id, version.id, savingOn, typed, rowEdits, message, editCount]);
+  }, [draft.draft.id, version.id, savingOn, typedNow, rowEdits, message, editCount]);
 
   const inputFor = (r: number, c: number): string => {
     const key = cellKey(r, c);
@@ -280,13 +289,13 @@ export function SheetEditor({
     setRowEdits([...rowsKept]);
     setSheets(replayRows(copySheets(model), rowsKept));
   };
-  const mayDiscard = canDiscard(flat(typed), sentNow ? flat(sentNow) : null) || rowsSinceSent;
+  const mayDiscard = canDiscard(flat(typedNow), sentNow ? flat(sentNow) : null) || rowsSinceSent;
   // Undo on the selected cell: what was typed there since the send, or every edit there once known
   const place = selected ? JSON.stringify([sheet.name, cellKey(selected.r, selected.c)]) : null;
-  const mayUndo = place !== null && canUndo(flat(typed), sentNow ? flat(sentNow) : null, place);
+  const mayUndo = place !== null && canUndo(flat(typedNow), sentNow ? flat(sentNow) : null, place);
   const undoCell = (): void => {
     if (!place || !selected) return;
-    const left = byCell(undone(flat(typed), sentNow ? flat(sentNow) : null, place));
+    const left = byCell(undone(flat(typedNow), sentNow ? flat(sentNow) : null, place));
     setTyped(left);
     setText(
       left[sheet.name]?.[cellKey(selected.r, selected.c)] ??
@@ -459,6 +468,8 @@ export function SheetEditor({
                     keepBar();
                     setSheetIndex(i);
                     setSelected(null);
+                    // no cell is selected on the sheet opened: the bar holds nothing of the one left
+                    setText('');
                   }}
                 >
                   {s.name}

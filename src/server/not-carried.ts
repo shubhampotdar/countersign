@@ -22,17 +22,26 @@ function clipped(entry: string): string {
     .join('')}…`;
 }
 
-/** The first entries of `list`, each clipped, and how many it has. */
-export function boundNotCarried(list: readonly string[]): NotCarried {
+/**
+ * The first entries of `list`, each clipped, and how many there are in all: `total`, the
+ * engine's count of everything not carried, when it gives one (its list may name only some),
+ * else the list's own length.
+ */
+export function boundNotCarried(list: readonly string[], total?: number): NotCarried {
   return {
     notCarried: list.slice(0, NOT_CARRIED_SHOWN).map(clipped),
-    notCarriedCount: list.length,
+    notCarriedCount: Math.max(total ?? 0, list.length),
   };
 }
 
-/** The column's value for a merge's list. */
-export function storeNotCarried(list: readonly string[]): string {
-  return JSON.stringify(boundNotCarried(list));
+/** What a self-check did not carry, bounded, with the engine's total (`notCarriedCount`). */
+export function notCarriedOf(check: SelfCheckResult): NotCarried {
+  return boundNotCarried(check.notCarried ?? [], check.notCarriedCount);
+}
+
+/** The column's value for what a merge's self-check did not carry. */
+export function storeNotCarried(check: SelfCheckResult): string {
+  return JSON.stringify(notCarriedOf(check));
 }
 
 /**
@@ -48,9 +57,15 @@ export function storedNotCarried(column: string | null): NotCarried | undefined 
   return { ...boundNotCarried(notCarried), notCarriedCount };
 }
 
-/** A self-check as kept and sent: without the list, which is kept once, apart. */
-export function withoutNotCarried<T extends object>(check: T): Omit<T, 'notCarried'> {
-  const { notCarried: _kept, ...rest } = check as T & { notCarried?: unknown };
+/** A self-check as kept and sent: without the list and its total, which are kept once, apart. */
+export function withoutNotCarried<T extends object>(
+  check: T,
+): Omit<T, 'notCarried' | 'notCarriedCount'> {
+  const {
+    notCarried: _kept,
+    notCarriedCount: _counted,
+    ...rest
+  } = check as T & { notCarried?: unknown; notCarriedCount?: unknown };
   return rest;
 }
 

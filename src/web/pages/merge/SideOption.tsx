@@ -21,9 +21,6 @@ function parseSegments(detail: string | undefined): Segment[] | null {
   }
 }
 
-/** A formula that points at something the other side deleted. */
-export const DANGLING_REFERENCE_PREFIX = 'ref|';
-
 export interface Side {
   key: 'base' | 'main' | 'branch';
   who: string;

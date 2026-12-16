@@ -44,6 +44,8 @@ export const EvidenceCellChange = z.object({
   formatToo: z.literal(true).optional(),
   before: CellSide,
   after: CellSide,
+  /** a value was cut to TEXT_SHOWN characters */
+  clipped: z.literal(true).optional(),
 });
 export type EvidenceCellChange = z.infer<typeof EvidenceCellChange>;
 
@@ -72,6 +74,8 @@ export const EvidenceItemChange = z.object({
   address: z.string().optional(),
   /** footnotes and endnotes: the paragraph that refers to it */
   block: z.number().int().optional(),
+  /** a value was cut to TEXT_SHOWN characters */
+  clipped: z.literal(true).optional(),
 });
 export type EvidenceItemChange = z.infer<typeof EvidenceItemChange>;
 
@@ -84,11 +88,33 @@ export const EvidenceParagraphChange = z.object({
   formatChanged: z.literal(true).optional(),
   /** the paragraph's style changed */
   styleChanged: z.literal(true).optional(),
+  /** a value was cut to TEXT_SHOWN characters */
+  clipped: z.literal(true).optional(),
 });
 export type EvidenceParagraphChange = z.infer<typeof EvidenceParagraphChange>;
 
 const Person = EvidencePerson.nullable();
 const VersionRef = EvidenceVersionRef.nullable();
+
+/** A conflict the merge decided, as the pack and `GET /change-requests/:id/conflicts/:conflictId` give it. */
+export const EvidenceConflict = z.object({
+  /** the conflict's id, to fetch it whole; absent from packs made before it was given */
+  id: z.string().optional(),
+  /** the engine's kind: cell, row-replace, paragraph-replace, item, … */
+  kind: z.string(),
+  location: z.string(),
+  label: z.string().nullable(),
+  problem: z.string(),
+  startingPoint: z.string().nullable(),
+  main: z.string().nullable(),
+  draft: z.string().nullable(),
+  decision: z.string(),
+  decidedBy: Person,
+  decidedAt: Timestamp,
+  /** a value was cut to TEXT_SHOWN characters: the whole is fetched by `id` */
+  clipped: z.literal(true).optional(),
+});
+export type EvidenceConflict = z.infer<typeof EvidenceConflict>;
 
 /**
  * The instance's Ed25519 signature over the pack's canonical JSON (RFC 8785)
@@ -234,21 +260,8 @@ export const EvidencePack = z.object({
       completedAt: Timestamp.nullable(),
     }),
   ),
-  conflicts: z.array(
-    z.object({
-      /** the engine's kind: cell, row-replace, paragraph-replace, item, … */
-      kind: z.string(),
-      location: z.string(),
-      label: z.string().nullable(),
-      problem: z.string(),
-      startingPoint: z.string().nullable(),
-      main: z.string().nullable(),
-      draft: z.string().nullable(),
-      decision: z.string(),
-      decidedBy: Person,
-      decidedAt: Timestamp,
-    }),
-  ),
+  /** the first ENTRIES_SHOWN of the merge's decided conflicts, clipped; `cut.conflicts` says how many in all */
+  conflicts: z.array(EvidenceConflict),
   merge: z
     .object({
       at: Timestamp,
@@ -267,6 +280,7 @@ export const EvidencePack = z.object({
        * most NOT_CARRIED_SHOWN of them, and how many in all; absent when not known
        */
       notCarried: z.array(z.string()).optional(),
+      /** how many things in all, as the engine counts them: one entry can name several */
       notCarriedCount: z.number().int().min(0).optional(),
       /** checks run on Main and the merged file read back */
       checksAtMerge: z
@@ -288,6 +302,13 @@ export const EvidencePack = z.object({
     .nullable(),
   comments: z.object({ threads: z.number().int(), resolved: z.number().int() }),
   auditTrail: z.array(z.object({ at: Timestamp, by: Person, event: z.string(), data: EventData })),
+  /**
+   * the lists cut to their first ENTRIES_SHOWN entries (shared/api/bounds.ts), by where they
+   * are in the pack ("conflicts", "whatChanged.cells", "merge.notices", …), each with how many
+   * it has; text anywhere in the pack is clipped to TEXT_SHOWN characters. Absent when nothing
+   * was cut, and from packs made before lists were bounded
+   */
+  cut: z.record(z.string(), z.number().int().min(0)).optional(),
   signature: EvidenceSignature,
 });
 export type EvidencePack = z.infer<typeof EvidencePack>;

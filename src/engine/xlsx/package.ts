@@ -8,7 +8,11 @@ import { Package, readPackage } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
 import { DEFAULT_LIMITS, type Limits } from '../common/limits';
 import { XmlText } from '../common/xml-edit';
+import { parseRelationships, resolveTarget, type Relationship } from '../common/relationships';
+import { mainPartOf, ROOT_RELATIONSHIPS } from '../common/main-part';
 import { workbookSizeCheck } from './size-check';
+
+export { parseRelationships, resolveTarget, type Relationship } from '../common/relationships';
 
 export interface XlsxPackage {
   zip: JSZip;
@@ -21,27 +25,7 @@ export interface XlsxPackage {
   order: string[];
 }
 
-export interface Relationship {
-  id: string;
-  type: string;
-  target: string;
-  mode?: string;
-}
-
 const WORKSHEET_RELATIONSHIP = /\/worksheet$/;
-const OFFICE_DOCUMENT_RELATIONSHIP = /\/officeDocument$/;
-
-/** The part a relationship target points at, from the folder of the part that has the relationship. */
-export function resolveTarget(baseDir: string, target: string): string {
-  if (target.startsWith('/')) return target.slice(1);
-  const parts = `${baseDir}/${target}`.split('/');
-  const out: string[] = [];
-  for (const part of parts) {
-    if (part === '..') out.pop();
-    else if (part && part !== '.') out.push(part);
-  }
-  return out.join('/');
-}
 
 /** The folder a part is in. */
 export function folderOf(part: string): string {
@@ -52,24 +36,6 @@ export function folderOf(part: string): string {
 export function relsPathFor(part: string): string {
   const slash = part.lastIndexOf('/');
   return `${part.slice(0, slash)}/_rels/${part.slice(slash + 1)}.rels`;
-}
-
-/** The relationships in a relationships part, read through the scanner; none when the part is missing or empty (''), or its root is not `Relationships`. */
-export function parseRelationships(xml: string, maxDepth = DEFAULT_LIMITS.depth): Relationship[] {
-  // a part with no relationships may be absent, or empty: neither is damage
-  if (!xml.trim()) return [];
-  const part = new XmlText(xml, ['Relationships', 'Relationship'], maxDepth);
-  const root = part.root();
-  if (root?.name !== 'Relationships') return [];
-  return part.childrenOf(root, 'Relationship').map((element) => {
-    const attributes = part.attributes(element);
-    return {
-      id: attributes.Id,
-      type: attributes.Type,
-      target: attributes.Target,
-      mode: attributes.TargetMode,
-    };
-  });
 }
 
 export async function readRels(
@@ -104,15 +70,10 @@ export async function openPackage(
   const zip = pkg.jszip();
   const contentTypes = await zip.file('[Content_Types].xml')?.async('string');
   if (!contentTypes) return null;
-  const rootRels = await zip.file('_rels/.rels')?.async('string');
-  const officeDocument = rootRels
-    ? parseRelationships(rootRels, limits.depth).find((rel) =>
-        OFFICE_DOCUMENT_RELATIONSHIP.test(rel.type ?? ''),
-      )
-    : undefined;
-  const workbookPath = officeDocument
-    ? resolveTarget('', officeDocument.target)
-    : 'xl/workbook.xml';
+  // the workbook Excel opens, as every reader finds it (common/main-part.ts): refused elsewhere
+  const main = mainPartOf(await zip.file(ROOT_RELATIONSHIPS)?.async('string'), limits.depth);
+  if (main?.kind !== 'xlsx') return null;
+  const workbookPath = main.part;
   const workbookXml = await zip.file(workbookPath)?.async('string');
   if (!workbookXml) return null;
   const workbookRels = await readRels(zip, workbookPath, limits.depth);

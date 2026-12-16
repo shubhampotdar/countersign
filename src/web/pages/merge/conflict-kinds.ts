@@ -1,5 +1,6 @@
 /** Each kind of merge conflict in words, for the merge page and the evidence pack. */
 import type { MergeConflict } from '../../../engine/browser';
+import type { EvidenceConflict } from '../../../shared/api/evidence';
 
 const KIND_TITLE: Record<MergeConflict['kind'], string> = {
   cell: 'Both sides changed this cell',
@@ -14,6 +15,7 @@ const KIND_TITLE: Record<MergeConflict['kind'], string> = {
   'col-replace': 'Both sides replaced these columns with different ones',
   'paragraph-replace': 'Both sides replaced these paragraphs with different ones',
   'row-replace-edit': 'Row replaced on one side, edited on the other',
+  'row-reading': 'One side’s rows read two ways; the other side edited one of them',
   // a name, note, rule, header or the like: the conflict's own description says which
   item: 'Both sides changed this differently',
 };
@@ -22,20 +24,52 @@ function isConflictKind(kind: string): kind is MergeConflict['kind'] {
   return Object.hasOwn(KIND_TITLE, kind);
 }
 
-/** What a side holds, as far as the heading needs: whether it has the item at all. */
-type Held = { readonly exists: boolean; readonly text?: string } | null | undefined;
+/** A formula that points at something the other side deleted, by its conflict's id. */
+export const DANGLING_REFERENCE_PREFIX = 'ref|';
+
+/** A conflict as far as its heading needs: its kind, its id, and which sides have the item. */
+export interface TitledConflict {
+  kind: string;
+  id?: string;
+  has?: { base: boolean; main: boolean; branch: boolean };
+}
 
 /**
- * The heading for a conflict of this kind; the evidence pack's kinds are any string, so a kind added
- * later reads as a conflict. An item only one side has (a name it added using a table column the
- * other side deleted) is headed by that, not by "both sides changed".
+ * The heading for a conflict, the one used wherever a conflict is shown (the merge page's card, the
+ * evidence record). The evidence pack's kinds are any string, so a kind added later reads as a
+ * conflict. An item only one side has (a name it added using a table column the other side
+ * deleted) is headed by that, not by "both sides changed".
  */
-export function conflictTitle(
-  kind: string,
-  sides?: { base?: Held; main?: Held; branch?: Held },
-): string {
-  const has = (side: Held): boolean => side?.exists === true;
-  if (kind === 'item' && sides && !has(sides.base) && has(sides.main) !== has(sides.branch))
+export function conflictTitle({ kind, id, has }: TitledConflict): string {
+  if (id?.startsWith(DANGLING_REFERENCE_PREFIX))
+    return 'Formula points at something the other side deleted';
+  if (kind === 'item' && has && !has.base && has.main !== has.branch)
     return 'Uses something the other side deleted';
   return isConflictKind(kind) ? KIND_TITLE[kind] : 'Both sides changed this differently';
+}
+
+/** The heading of a conflict as the merge preview shows it. */
+export function mergeConflictTitle(conflict: MergeConflict): string {
+  return conflictTitle({
+    kind: conflict.kind,
+    id: conflict.id,
+    has: {
+      base: conflict.base?.exists === true,
+      main: conflict.main?.exists === true,
+      branch: conflict.branch?.exists === true,
+    },
+  });
+}
+
+/** The heading of a conflict as the evidence record keeps it: a side without the item is null. */
+export function evidenceConflictTitle(conflict: EvidenceConflict): string {
+  return conflictTitle({
+    kind: conflict.kind,
+    id: conflict.id,
+    has: {
+      base: conflict.startingPoint !== null,
+      main: conflict.main !== null,
+      branch: conflict.draft !== null,
+    },
+  });
 }

@@ -9,8 +9,11 @@ import { modelRef } from './work/model-ref';
 import type { OutputImpact, SelfCheckResult } from '../engine';
 import { publicKeyId, signEvidence } from '../engine/evidence';
 import { APP_NAME } from '../shared/glossary';
+import type { CheckFinding } from '../shared/api/engine';
 import type { MergeTimeCheck } from '../shared/api/change-requests';
-import type { EvidencePack } from '../shared/api/evidence';
+import { ENTRIES_SHOWN } from '../shared/api/bounds';
+import type { EvidenceConflict, EvidencePack } from '../shared/api/evidence';
+import { clipDeep, clipText, shownEventData, unmarked } from './bounds';
 import type { Impact } from '../shared/api/records';
 import type { WorkspaceRow } from './db/tables/workspaces';
 import type { Workflow } from './workflow';
@@ -72,6 +75,36 @@ function ruleTriggers(w: WorkspaceRow, impact: Impact | null): string[] {
     .map((r) => `${r.label} ${r.deltaText}`);
 }
 
+/** Who someone is, as the pack names them. */
+function personOf(wf: Workflow, userId: string | null | undefined): PersonRef | null {
+  if (!userId) return null;
+  const u = wf.user(userId);
+  return { id: u.id, name: u.name, title: u.title };
+}
+
+/**
+ * The conflicts a merged request's merge decided, whole, as the merge kept them: the pack shows
+ * the first ENTRIES_SHOWN of them, clipped; `GET /change-requests/:id/conflicts/:conflictId` one.
+ */
+export function decidedConflicts(wf: Workflow, crId: number): EvidenceConflict[] {
+  const merge = wf.db.merges.succeeded(crId);
+  if (!merge) return [];
+  return (JSON.parse(merge.decisions ?? '[]') as MergeDecision[]).map((c) => ({
+    id: c.id,
+    kind: c.kind,
+    location: c.sheet && c.sheet !== 'Document' ? `${c.sheet} · ${c.location}` : c.location,
+    label: c.label ?? null,
+    problem: c.description,
+    startingPoint: c.base ?? null,
+    main: c.main ?? null,
+    draft: c.branch ?? null,
+    // a merge goes through only when every conflict has a decision
+    decision: c.choice ?? '',
+    decidedBy: personOf(wf, c.decidedBy),
+    decidedAt: merge.createdAt,
+  }));
+}
+
 export async function buildEvidence(
   wf: Workflow,
   crId: number,
@@ -82,10 +115,26 @@ export async function buildEvidence(
   const file = wf.file(cr.fileId);
   const workspace = wf.workspace(cr.workspaceId);
   const draft = wf.draft(cr.draftId);
-  const person = (userId: string | null | undefined): PersonRef | null => {
-    if (!userId) return null;
-    const u = wf.user(userId);
-    return { id: u.id, name: u.name, title: u.title };
+  const person = (userId: string | null | undefined) => personOf(wf, userId);
+  // what grows with the files or the conflicts: the first entries of each list, text clipped,
+  // and how many each list has when it was cut
+  const cut: Record<string, number> = {};
+  const shown = <T>(where: string, list: readonly T[]): T[] => {
+    if (list.length > ENTRIES_SHOWN) cut[where] = list.length;
+    return list.slice(0, ENTRIES_SHOWN).map((entry) => clipDeep(entry, unmarked));
+  };
+  const shownSelfCheck = (check: SelfCheckResult | null) =>
+    check && { ...check, residue: shown('merge.selfCheck.residue', check.residue) };
+  // the same, for entries that say when a value of theirs was cut
+  const shownFlagged = <T extends object>(where: string, list: readonly T[]): T[] => {
+    if (list.length > ENTRIES_SHOWN) cut[where] = list.length;
+    return list.slice(0, ENTRIES_SHOWN).map((entry) => {
+      let clipped = false;
+      const out = clipDeep(entry, () => {
+        clipped = true;
+      });
+      return clipped ? { ...out, clipped: true } : out;
+    });
   };
   const versionRef = (versionId: number | null | undefined): VersionRef | null => {
     if (!versionId) return null;
@@ -169,12 +218,12 @@ export async function buildEvidence(
     countedAtMerge: verdicts.get(r.id)?.counts ?? null,
     notCountedReason: verdicts.get(r.id)?.reason ?? null,
   }));
-  const checks = db.checkRuns.ofChangeRequest(crId).map((c) => ({
+  const checks = db.checkRuns.ofChangeRequest(crId).map((c, i) => ({
     check: c.name,
     key: c.checkKey,
     result: c.status,
     summary: c.summary,
-    findings: c.details ? JSON.parse(c.details) : [],
+    findings: shown<CheckFinding>(`checks[${i}].findings`, c.details ? JSON.parse(c.details) : []),
     ranOn: versionRef(c.versionId),
     runner: c.runner,
     startedAt: c.startedAt,
@@ -194,10 +243,9 @@ export async function buildEvidence(
     at: e.createdAt,
     by: person(e.actorId),
     event: e.type,
-    data: e.data ? JSON.parse(e.data) : {},
+    data: shownEventData(e.data),
   }));
   const threads = db.comments.threadCounts(crId);
-  const decisions: MergeDecision[] = merge ? JSON.parse(merge.decisions ?? '[]') : [];
 
   const pack: Omit<EvidencePack, 'signature'> = {
     format: EVIDENCE_FORMAT,
@@ -229,11 +277,25 @@ export async function buildEvidence(
     },
     whatChanged: {
       ...changes,
+      summary: clipText(changes.summary),
+      ...(changes.cells ? { cells: shownFlagged('whatChanged.cells', changes.cells) } : {}),
+      ...(changes.structural
+        ? { structural: shown('whatChanged.structural', changes.structural) }
+        : {}),
+      ...(changes.paragraphs
+        ? { paragraphs: shownFlagged('whatChanged.paragraphs', changes.paragraphs) }
+        : {}),
+      items: shownFlagged('whatChanged.items', changes.items),
+      ...(changes.alsoDifferent
+        ? { alsoDifferent: shown('whatChanged.alsoDifferent', changes.alsoDifferent) }
+        : {}),
       // and what writing the final draft could not recalculate, which a diff of stored files cannot see
-      notices: [...new Set([...changes.notices, ...JSON.parse(head.notices ?? '[]')])],
-      notRecalculated: [
+      notices: shown('whatChanged.notices', [
+        ...new Set([...changes.notices, ...JSON.parse(head.notices ?? '[]')]),
+      ]),
+      notRecalculated: shown('whatChanged.notRecalculated', [
         ...new Set([...changes.notRecalculated, ...JSON.parse(head.notRecalculated ?? '[]')]),
-      ],
+      ]),
     },
     keyOutputImpact: outputImpactSection(impact),
     rules: {
@@ -250,30 +312,19 @@ export async function buildEvidence(
     versions,
     reviews,
     checks,
-    conflicts: merge
-      ? decisions.map((c) => ({
-          kind: c.kind,
-          location: c.sheet && c.sheet !== 'Document' ? `${c.sheet} · ${c.location}` : c.location,
-          label: c.label ?? null,
-          problem: c.description,
-          startingPoint: c.base ?? null,
-          main: c.main ?? null,
-          draft: c.branch ?? null,
-          // a merge goes through only when every conflict has a decision
-          decision: c.choice ?? '',
-          decidedBy: person(c.decidedBy),
-          decidedAt: merge.createdAt,
-        }))
-      : [],
+    conflicts: shownFlagged('conflicts', decidedConflicts(wf, crId)),
     merge: merge
       ? {
           at: merge.createdAt,
           by: person(merge.mergedBy),
           // a merge recorded without its writer is not assumed to have been rebuilt
           writer: WRITER_DESCRIPTIONS[merge.writer ?? ''] ?? 'not recorded',
-          notices: JSON.parse(merge.notices ?? '[]'),
-          lost: JSON.parse(merge.lost ?? '[]'),
-          notRecalculated: JSON.parse(merge.notRecalculated ?? '[]'),
+          notices: shown('merge.notices', JSON.parse(merge.notices ?? '[]')),
+          lost: shown('merge.lost', JSON.parse(merge.lost ?? '[]')),
+          notRecalculated: shown(
+            'merge.notRecalculated',
+            JSON.parse(merge.notRecalculated ?? '[]'),
+          ),
           // absent from a merge recorded before it was kept: not known, never none
           ...storedNotCarried(merge.notCarried),
           checksAtMerge: (JSON.parse(merge.mergeChecks ?? '[]') as MergeTimeCheck[]).map((c) => ({
@@ -282,13 +333,13 @@ export async function buildEvidence(
             result: c.status,
             summary: c.summary,
           })),
-          selfCheck: selfCheckOf(merge.selfCheck),
+          selfCheck: shownSelfCheck(selfCheckOf(merge.selfCheck)),
           refusedAttempts: failedMerges.map((m) => {
             const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');
             return {
               at: m.createdAt,
               by: person(m.mergedBy),
-              residue: check.residue ?? [],
+              residue: shown('merge.refusedAttempts.residue', check.residue ?? []),
               ...(check.wayThrough ? { wayThrough: check.wayThrough } : {}),
             };
           }),
@@ -296,6 +347,7 @@ export async function buildEvidence(
       : null,
     comments: threads,
     auditTrail,
+    ...(Object.keys(cut).length ? { cut } : {}),
   };
   // signed with the instance's key, so the pack can be checked offline (D17)
   return signEvidence(pack, db.instanceKeys.get('evidence-ed25519'));

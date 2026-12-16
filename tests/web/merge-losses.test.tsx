@@ -69,21 +69,26 @@ describe('what a merge did not carry', () => {
     expectBoth(container);
   });
 
-  it('before merging, in the footer', () => {
+  it('before merging, the footer says how many and links to the list in the page', () => {
     render(
       <MergeFooter
         decided={1}
         total={1}
         note=""
-        notices={[]}
-        notCarried={NOT_CARRIED}
+        noticeCount={0}
+        notCarriedCount={NOT_CARRIED.length}
         canMerge
         busy={false}
         stillWorking={false}
         onMerge={() => undefined}
       />,
     );
-    expect(screen.getByTestId('merge-not-carried').textContent).toContain(NOT_CARRIED[0]);
+    const said = screen.getByTestId('footer-not-carried');
+    expect(said.textContent).toBe(
+      `${NOT_CARRIED.length === 1 ? '1 thing' : `${NOT_CARRIED.length} things`} would not be carried: see the list.`,
+    );
+    expect(said.querySelector('a')?.getAttribute('href')).toBe('#merge-not-carried-list');
+    expect(screen.queryByTestId('merge-not-carried')).toBeNull();
   });
 
   it('nothing to say: no list', () => {
@@ -143,11 +148,14 @@ const SHOWN = ['Fill colour of Model!B4', 'Fill colour of Model!B5', 'Fill colou
 const IN_ALL = 62;
 
 describe('a list longer than the server sends', () => {
-  it('says how many more there are than it shows, counted from the number in all', () => {
+  it('says the number in all as a total, never as "more" (one entry can name several things)', () => {
     render(<MergeLosses notCarried={SHOWN} notCarriedCount={IN_ALL} />);
     const listed = screen.getByTestId('merge-not-carried');
-    expect(within(listed).getAllByRole('listitem')).toHaveLength(SHOWN.length + 1);
-    expect(listed.textContent).toContain(`and ${IN_ALL - SHOWN.length} more`);
+    expect(within(listed).getAllByRole('listitem')).toHaveLength(SHOWN.length);
+    expect(listed.textContent).toContain(
+      `${IN_ALL} things in all; the first ${SHOWN.length} are listed`,
+    );
+    expect(listed.textContent).not.toMatch(/more/);
   });
 
   it.each([
@@ -155,11 +163,11 @@ describe('a list longer than the server sends', () => {
     ['the number in all is not known', undefined],
   ])('says no more when %s', (_, count) => {
     render(<MergeLosses notCarried={SHOWN} notCarriedCount={count} />);
-    expect(screen.getByTestId('merge-not-carried').textContent).not.toMatch(/more/);
+    expect(screen.getByTestId('merge-not-carried').textContent).not.toMatch(/more|in all/);
   });
 
   it('in every place the list is said', () => {
-    const more = `and ${IN_ALL - SHOWN.length} more`;
+    const more = `${IN_ALL} things in all; the first ${SHOWN.length} are listed`;
     const places: Array<() => HTMLElement> = [
       () => {
         box(SHOWN, IN_ALL);
@@ -198,21 +206,6 @@ describe('a list longer than the server sends', () => {
         } as unknown as NonNullable<EvidencePack['merge']>;
         return render(<MergeDetails merge={merge} />).container;
       },
-      () =>
-        render(
-          <MergeFooter
-            decided={1}
-            total={1}
-            note=""
-            notices={[]}
-            notCarried={SHOWN}
-            notCarriedCount={IN_ALL}
-            canMerge
-            busy={false}
-            stillWorking={false}
-            onMerge={() => undefined}
-          />,
-        ).container,
     ];
     for (const place of places) {
       const at = place();

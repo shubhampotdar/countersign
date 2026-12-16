@@ -1117,6 +1117,7 @@ export function selfCheckXlsx(
             notCarried,
             merged.sheets.map((sheet) => sheet.name),
           ),
+          notCarriedCount: notCarriedTotal(notCarried),
         }
       : {}),
   };
@@ -1172,10 +1173,22 @@ const placeWith = (place: string, ones: string[]): string =>
 /**
  * The not-carried list with a fixed ceiling on its size: the same sentence
  * on several sheets said once for them all, at most `MAX_NOT_CARRIED`
- * sentences and one saying how many more, and none longer than
- * `MAX_SENTENCE`.
+ * sentences, none longer than `MAX_SENTENCE`, every one a real one: how
+ * many there are in all is `notCarriedCount` beside it (the platform
+ * track's decision; a sentence may name one thing on several sheets, so the
+ * total less the sentences is not how many more).
  */
 export function boundedNotCarried(sentences: string[], sheetNames: Iterable<string>): string[] {
+  return notCarriedSaid(sentences, sheetNames).slice(0, MAX_NOT_CARRIED);
+}
+
+/** How many separate things were not carried: each sentence once, before one thing on several sheets is said once. */
+export function notCarriedTotal(sentences: string[]): number {
+  return new Set(sentences).size;
+}
+
+/** Each sentence not carried as the list says it: once for every sheet it is on, and clipped. */
+function notCarriedSaid(sentences: string[], sheetNames: Iterable<string>): string[] {
   const sheets = new Set(sheetNames);
   const groups = new Map<string, { sentence: string; sheets: string[] }>();
   for (const sentence of new Set(sentences)) {
@@ -1199,14 +1212,9 @@ export function boundedNotCarried(sentences: string[], sheetNames: Iterable<stri
         )
       : sentence,
   );
-  const clipped = said.map((sentence) =>
+  return said.map((sentence) =>
     sentence.length > MAX_SENTENCE ? `${sentence.slice(0, MAX_SENTENCE - 1)}…` : sentence,
   );
-  if (clipped.length <= MAX_NOT_CARRIED) return clipped;
-  return [
-    ...clipped.slice(0, MAX_NOT_CARRIED),
-    `And ${clipped.length - MAX_NOT_CARRIED} more not carried (${clipped.length} in all).`,
-  ];
 }
 
 /**
@@ -1300,15 +1308,20 @@ function tableColumnsExplained(
     merged: WorkbookModel;
   },
 ): boolean {
+  const merged = versions.merged.tables?.find((one) => lower(one.name) === lower(name));
+  // each version's table: by the id Excel keeps through a rename, else by the name (the
+  // fourteenth review, should 1: a table one side renamed, its columns renamed on the other)
   const find = (model: WorkbookModel) =>
-    model.tables?.find((one) => one.name.toLowerCase() === name.toLowerCase());
-  const [base, main, draft, merged] = [
-    find(versions.base),
-    find(versions.main),
-    find(versions.draft),
-    find(versions.merged),
-  ];
+    (merged?.id !== undefined
+      ? model.tables?.find(
+          (one) => one.id === merged.id && lower(one.sheet) === lower(merged.sheet),
+        )
+      : undefined) ?? model.tables?.find((one) => lower(one.name) === lower(name));
+  const [base, main, draft] = [find(versions.base), find(versions.main), find(versions.draft)];
   if (!base?.columns || !main?.columns || !draft?.columns || !merged?.columns) return false;
+  // the table's name three ways: the side that renamed it named it
+  const owedName = lower(main.name) !== lower(base.name) ? main.name : draft.name;
+  if (lower(owedName) !== lower(merged.name)) return false;
   if (merged.c2 - merged.c1 + 1 !== merged.columns.length) return false;
   // a side's column for a starting point's one: by its id, else by its name
   const counterpart = (side: typeof base, i: number): string | null => {

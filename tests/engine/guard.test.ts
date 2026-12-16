@@ -217,12 +217,13 @@ describe('2. every part has one name, and parsers get only the parts read under 
       { name: 'custom/xl/worksheets/sheet1.xml', content: doctype },
     ]);
     await expectInvalid(() => parseXlsx(nested), 'unsafe');
-    // ExcelJS reads this as a worksheet too, so its merged range counts
-    const counted = buildZip([
+    // ExcelJS would read this as a worksheet too: a part it would take for one of the workbook's
+    // own, elsewhere, is refused before anything counts it (the server's tenth look)
+    const elsewhere = buildZip([
       ...oneSheet(ONE_CELL),
       { name: 'custom/xl/worksheets/sheet7.xml', content: worksheet(merged('ref="A2:J201"')) },
     ]);
-    await expectLimit(() => parseXlsx(counted, SMALL_CELLS), 'cells');
+    await expectInvalid(() => parseXlsx(elsewhere, SMALL_CELLS), 'unsafe');
   });
 
   it('never gives ExcelJS a part it did not check as XML (p09)', async () => {

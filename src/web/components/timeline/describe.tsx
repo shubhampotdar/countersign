@@ -6,6 +6,7 @@ import { T } from '../../../shared/glossary';
 import { plural } from '../../format';
 import { mentionsAsText } from '../mentions/MentionText';
 import { failureText } from '../self-check-problems';
+import { choicesText } from './resolutions';
 import { statusWords } from '../../pages/change-request/check-status';
 import { Person } from '../ui';
 
@@ -47,7 +48,13 @@ function ChecksOutcome({ data }: { data: EventData }): ReactElement {
 
 function mergedDetail(data: EventData): ReactNode {
   if (data.conflictsResolved) {
-    return <>, deciding {plural(data.conflictsResolved, 'conflict')}</>;
+    const each = choicesText(data.choices ?? {});
+    return (
+      <>
+        , deciding {plural(data.conflictsResolved, 'conflict')}
+        {each ? ` (${each})` : ''}
+      </>
+    );
   }
   if (data.mainMoved) return <>, combining it automatically with newer changes on {T.main}</>;
   return null;
@@ -223,7 +230,9 @@ export function describe(event: ActivityEvent, context: EventContext = {}): Reac
         <>
           <b style={{ color: 'var(--bad)' }}>Merge refused</b>: the merged file failed its
           self-check, so Main was not changed
-          {data.residue?.length ? <>: {failureText(data.residue, data.wayThrough)}</> : null}
+          {data.residue?.length ? (
+            <>: {failureText(data.residue, data.wayThrough, data.residueCount)}</>
+          ) : null}
         </>
       );
     case 'file.key_output_added':

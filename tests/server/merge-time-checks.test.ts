@@ -152,7 +152,10 @@ it('keeps and shows what the merge did not carry, as it does what was lost', asy
   expect(await wf.plannedNotCarried(cr.id)).toBeNull();
   // the preview checks it (the blockers), then says it
   await wf.allBlockers(cr.id, {});
-  expect(await wf.plannedNotCarried(cr.id)).toEqual(NOT_CARRIED);
+  expect(await wf.plannedNotCarried(cr.id)).toEqual({
+    notCarried: NOT_CARRIED,
+    notCarriedCount: 2,
+  });
   await wf.merge(cr.id, {}, 'vp');
   // the merge record keeps it beside what was lost
   const record = s.db.merges.latest(cr.id);
@@ -336,6 +339,81 @@ it('answers the request page when Main moves while it waits, and the merge on th
     const page = await reader.call('GET', `/change-requests/${cr.id}`);
     expect(page.status, JSON.stringify(page.json)).toBe(200);
     expect(moving).toBeNull();
+  } finally {
+    await server.close();
+  }
+});
+
+it('answers the request page from one Main when Main moves while it waits', async () => {
+  // the page works out the merge, then waits for the merged file; meanwhile another change is
+  // merged. Everything the page says is of the merge it worked out: no merge onto the new Main
+  let moving: (() => Promise<void>) | null = null;
+  let newMain = '';
+  const ontoNewMain: string[] = [];
+  const moved: Patch = async (name, v, args) => {
+    if (name === 'selfCheck' && moving) {
+      const move = moving;
+      moving = null;
+      await move();
+    }
+    const main = (args as { main?: string } | undefined)?.main;
+    if (name === 'merge' && newMain && main === newMain) ontoNewMain.push(main);
+    return v;
+  };
+  const { wf, cr, crs } = await secondOfTwo(moved, false, true);
+  const { server, reader } = await readerOf(wf, cr.id);
+  try {
+    moving = async () => {
+      await wf.merge(crs[2].id, {}, 'vp');
+      newMain = wf.version(wf.file(wf.cr(crs[2].id).fileId).mainVersionId).blob;
+    };
+    const page = await reader.call('GET', `/change-requests/${cr.id}`);
+    expect(page.status, JSON.stringify(page.json)).toBe(200);
+    expect(moving).toBeNull();
+    expect(ontoNewMain).toEqual([]);
+    expect((page.json as { writerPlan: unknown }).writerPlan).not.toBeNull();
+  } finally {
+    await server.close();
+  }
+});
+
+it('carries the engine’s total of what the merge did not carry, not the number of its entries', async () => {
+  // the engine names some of what it did not carry and counts all of it (`notCarriedCount`)
+  const named = ['Fill of S!B1 (Main)', 'Note on S!C2 (Main)', 'Rule on S!D1:D9 (Main)'];
+  const counted: Patch = (name, v) => {
+    if (name === 'selfCheck') return { ...v, notCarried: named, notCarriedCount: 122 };
+    if (name === 'writeMerge')
+      return { ...v, check: { ...(v.check as object), notCarried: named, notCarriedCount: 122 } };
+    return v;
+  };
+  const { wf, cr } = await secondOfTwo(counted, false);
+  const { server, reader } = await readerOf(wf, cr.id);
+  const total = (where: string, held: { notCarried?: unknown; notCarriedCount?: unknown }) =>
+    expect({ list: held.notCarried, count: held.notCarriedCount }, where).toEqual({
+      list: named,
+      count: 122,
+    });
+  try {
+    total('page', (await reader.call('GET', `/change-requests/${cr.id}`)).json as object);
+    total(
+      'preview',
+      (
+        await reader.call('POST', `/change-requests/${cr.id}/merge-preview`, {
+          json: { resolutions: {} },
+        })
+      ).json as object,
+    );
+    await wf.merge(cr.id, {}, 'vp');
+    expect(s.db.merges.latest(cr.id)?.selfCheck ?? '').not.toContain('notCarried');
+    const after = (await reader.call('GET', `/change-requests/${cr.id}`)).json as {
+      mergeRecord: object;
+    };
+    total('merge record', after.mergeRecord);
+    expect(after.mergeRecord).not.toHaveProperty('selfCheck.notCarriedCount');
+    const pack = await reader.call('GET', `/change-requests/${cr.id}/evidence`, {
+      headers: { 'Countersign-Acting-As': 'reader' },
+    });
+    total('evidence', (pack.json as { merge: object }).merge);
   } finally {
     await server.close();
   }

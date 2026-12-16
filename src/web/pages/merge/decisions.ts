@@ -2,7 +2,7 @@
 import type { MergePreview } from '../../../shared/api/change-requests';
 import type { MergeConflict } from '../../../shared/api/engine';
 import { T } from '../../../shared/glossary';
-import { CUSTOM_CHOICE_PREFIX, NOT_KNOWN, plural } from '../../format';
+import { conflictPlace, CUSTOM_CHOICE_PREFIX, NOT_KNOWN, plural } from '../../format';
 
 /** Conflict id → 'main' | 'branch' | 'base' | an option key | 'custom:<typed value>'. */
 export type Resolutions = Readonly<Record<string, string>>;
@@ -38,20 +38,118 @@ export function decidedOn(conflict: MergeConflict): string {
   return JSON.stringify([conflict.base, conflict.main, conflict.branch, conflict.options]);
 }
 
+/** A page of a merge preview: its conflicts and the versions they were worked out on. */
+export type PreviewPage = Pick<MergePreview, 'mainVersionId' | 'draftVersionId'> & {
+  readonly conflicts: readonly MergeConflict[];
+};
+
+/** A conflict whose decision was dropped, by the name the page gives it. */
+export interface DroppedDecision {
+  readonly id: string;
+  readonly name: string;
+}
+
 /**
- * The decisions that still stand: those whose conflict still has the values it was decided on.
- * After Main moves, a conflict can keep its id with new values; a decision on the old ones is
- * dropped, to be made again, never sent against values nobody looked at.
+ * The decisions a merge page holds. The preview shows one page of the conflicts, so they reach
+ * past what is on screen: each is checked against its conflict as a page showed it, on the
+ * versions of Main and of the draft that page was worked out on.
  */
-export function standingDecisions(
-  resolutions: Resolutions,
-  madeOn: Readonly<Record<string, string>>,
-  conflicts: readonly MergeConflict[],
-): { standing: Resolutions; dropped: MergeConflict[] } {
-  const now = new Map(conflicts.map((conflict) => [conflict.id, decidedOn(conflict)]));
-  const stands = (id: string): boolean => madeOn[id] !== undefined && madeOn[id] === now.get(id);
-  const standing = Object.fromEntries(Object.entries(resolutions).filter(([id]) => stands(id)));
-  // a decision on a conflict that is gone altogether needs no deciding again
-  const dropped = conflicts.filter((c) => resolutions[c.id] !== undefined && !stands(c.id));
-  return { standing, dropped };
+export interface HeldDecisions {
+  /** the decisions sent with the preview and the merge */
+  readonly resolutions: Resolutions;
+  /** decisions on other pages made before Main or the draft moved: kept, sent once seen again */
+  readonly setAside: Resolutions;
+  /** each decision's conflict as it was when the decision was made (`decidedOn`) */
+  readonly madeOn: Readonly<Record<string, string>>;
+  /** the versions each decision was last seen to stand on */
+  readonly seenOn: Readonly<Record<string, string>>;
+  /** decisions dropped because their conflict changed, until made again */
+  readonly dropped: readonly DroppedDecision[];
+}
+
+export const NO_DECISIONS: HeldDecisions = {
+  resolutions: {},
+  setAside: {},
+  madeOn: {},
+  seenOn: {},
+  dropped: [],
+};
+
+const versionsKey = (page: PreviewPage): string => `${page.mainVersionId}/${page.draftVersionId}`;
+
+const without = <T>(record: Readonly<Record<string, T>>, id: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
+
+/**
+ * The decisions held, checked against a page of the preview. One whose conflict is on the page
+ * stands if the conflict still has the values it was decided on, and is dropped otherwise (after
+ * Main moves a conflict can keep its id with new values: a decision on the old ones is made
+ * again, never sent against values nobody looked at). One on another page is kept while the
+ * versions it was seen on stand, and set aside once they move, until its page is seen. Nothing
+ * changed gives back the same object.
+ */
+export function heldDecisions(held: HeldDecisions, page: PreviewPage): HeldDecisions {
+  const on = versionsKey(page);
+  const resolutions: Record<string, string> = { ...held.resolutions };
+  const setAside: Record<string, string> = { ...held.setAside };
+  const madeOn: Record<string, string> = { ...held.madeOn };
+  const seenOn: Record<string, string> = { ...held.seenOn };
+  let dropped = [...held.dropped];
+  let changed = false;
+  const onPage = new Set<string>();
+  for (const conflict of page.conflicts) {
+    onPage.add(conflict.id);
+    const choice = resolutions[conflict.id] ?? setAside[conflict.id];
+    if (choice === undefined) continue;
+    if (madeOn[conflict.id] === decidedOn(conflict)) {
+      if (setAside[conflict.id] !== undefined || seenOn[conflict.id] !== on) changed = true;
+      resolutions[conflict.id] = choice;
+      delete setAside[conflict.id];
+      seenOn[conflict.id] = on;
+      continue;
+    }
+    changed = true;
+    delete resolutions[conflict.id];
+    delete setAside[conflict.id];
+    delete madeOn[conflict.id];
+    delete seenOn[conflict.id];
+    dropped = [
+      ...dropped.filter((d) => d.id !== conflict.id),
+      { id: conflict.id, name: conflict.label ?? conflictPlace(conflict) },
+    ];
+  }
+  for (const [id, choice] of Object.entries(resolutions)) {
+    if (onPage.has(id) || seenOn[id] === on) continue;
+    changed = true;
+    setAside[id] = choice;
+    delete resolutions[id];
+  }
+  return changed ? { resolutions, setAside, madeOn, seenOn, dropped } : held;
+}
+
+/** The decisions held with `choice` made on a conflict of `page`. */
+export function chooseOn(
+  held: HeldDecisions,
+  page: PreviewPage,
+  conflictId: string,
+  choice: string,
+): HeldDecisions {
+  const conflict = page.conflicts.find((c) => c.id === conflictId);
+  if (!conflict) return held;
+  return {
+    resolutions: { ...held.resolutions, [conflictId]: choice },
+    setAside: without(held.setAside, conflictId),
+    madeOn: { ...held.madeOn, [conflictId]: decidedOn(conflict) },
+    seenOn: { ...held.seenOn, [conflictId]: versionsKey(page) },
+    dropped: held.dropped.filter((d) => d.id !== conflictId),
+  };
+}
+
+/** The decisions held with none made on a conflict. */
+export function undecide(held: HeldDecisions, conflictId: string): HeldDecisions {
+  return {
+    ...held,
+    resolutions: without(held.resolutions, conflictId),
+    setAside: without(held.setAside, conflictId),
+  };
 }

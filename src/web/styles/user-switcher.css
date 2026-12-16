@@ -58,6 +58,15 @@
   border: 0;
   text-align: left;
 }
+/* the menu opens inside the dark top bar, whose links and focus ring are white for the bar: on
+   the menu's white they would not show, so the menu's own are put back (a stronger selector) */
+.topbar .menu a,
+.topbar .menu .menu-item {
+  color: var(--text);
+}
+.topbar .menu :focus-visible {
+  outline-color: var(--focus-color);
+}
 .menu-item:hover {
   background: var(--surface-hover);
 }

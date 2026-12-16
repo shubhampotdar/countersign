@@ -227,10 +227,19 @@ export const ErrorBody = z.object({
   fields: z.array(FieldIssue).optional(),
   /** a refused merge: the rules not yet met */
   blockers: z.array(z.string()).optional(),
-  /** a refused merge: the conflicts that still need a decision */
-  conflicts: z.array(z.custom<MergeConflict>()).optional(),
-  /** a merge whose result failed its self-check: what the check found */
+  /**
+   * a refused merge: the conflicts that still need a decision, the first CONFLICTS_PAGE of them,
+   * clipped as a merge preview clips them (`clipped`); `conflictCount` says how many still do
+   */
+  conflicts: z.array(z.custom<MergeConflict & { clipped?: true }>()).optional(),
+  conflictCount: z.number().int().min(0).optional(),
+  /**
+   * a merge whose result failed its self-check: what the check found, its first
+   * EVENT_ENTRIES_SHOWN entries clipped to TEXT_SHOWN characters; `residueCount` says how many
+   * when there are more
+   */
   residue: z.array(z.string()).optional(),
+  residueCount: z.number().int().min(0).optional(),
   /** `file_kind_mismatch`: the extension the file keeps, and the one the upload's content type is (`other` for none) */
   extensions: z.object({ file: z.string(), upload: z.string() }).optional(),
 });

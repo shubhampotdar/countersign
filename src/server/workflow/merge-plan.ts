@@ -14,6 +14,7 @@ import { HttpError } from '../errors';
 import type { MergeKey } from '../work/tasks/context';
 import type { WorkflowCore } from './core';
 import { outputSpecs } from './key-outputs';
+import { boundNotCarried, type NotCarried, notCarriedOf } from '../not-carried';
 
 export interface MergePlan {
   /** false when Main has not changed since the draft started: merging is then a copy */
@@ -139,20 +140,21 @@ export async function plannedNotCarried(
   core: WorkflowCore,
   crId: number,
   resolutions: Resolutions = {},
-): Promise<string[] | null> {
+): Promise<NotCarried | null> {
   return knownNotCarried(core, await computeMerge(core, crId, resolutions));
 }
 
 /**
  * The same, for a merge already worked out (a page's `plan`): from what is
  * known, never starting work, so a page read never merges again to fill it.
+ * Bounded, with the engine's total of all it did not carry.
  */
-export function knownNotCarried(core: WorkflowCore, plan: MergePlan): string[] | null {
-  if (!plan.key) return [];
+export function knownNotCarried(core: WorkflowCore, plan: MergePlan): NotCarried | null {
+  if (!plan.key) return boundNotCarried([]);
   if (plan.unresolved.length) return null;
   // what the blockers' own check found: never a second check, nor one older decisions' work keeps alive
   const known = core.results.known('selfCheck', plan.key);
-  return known?.ok ? (known.value.notCarried ?? []) : null;
+  return known?.ok ? notCarriedOf(known.value) : null;
 }
 
 /** Which writer a merge would use, and any warning to show before merging; null while conflicts are undecided. */
@@ -161,7 +163,11 @@ export async function plannedWriter(
   crId: number,
   resolutions: Resolutions = {},
 ): Promise<WriterPlan | null> {
-  const plan = await computeMerge(core, crId, resolutions);
+  return writerOf(core, await computeMerge(core, crId, resolutions));
+}
+
+/** The same, for a merge already worked out (a page's `plan`): never a merge of its own. */
+export async function writerOf(core: WorkflowCore, plan: MergePlan): Promise<WriterPlan | null> {
   if (!plan.key) return { writer: 'copy', notices: [] };
   if (plan.unresolved.length) return null;
   return core.results.of('plannedWrite', plan.key);
@@ -176,7 +182,15 @@ export async function interactions(
   crId: number,
   resolutions: Resolutions = {},
 ): Promise<Interactions | null> {
-  const plan = await computeMerge(core, crId, resolutions);
+  return interactionsOf(core, crId, await computeMerge(core, crId, resolutions));
+}
+
+/** The same, for a merge already worked out (a page's `plan`): never a merge of its own. */
+export async function interactionsOf(
+  core: WorkflowCore,
+  crId: number,
+  plan: MergePlan,
+): Promise<Interactions | null> {
   if (!plan.key || plan.key.kind !== 'xlsx') return null;
   const outputs = outputSpecs(core, core.records.cr(crId).fileId);
   return core.results.of('interactions', { merge: plan.key, outputs });

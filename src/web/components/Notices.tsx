@@ -9,14 +9,18 @@ import { AlertTriangle } from 'lucide-react';
 export function Notices({
   notices,
   className = '',
+  id,
 }: {
   notices?: readonly string[];
   className?: string;
+  /** for a link to them from elsewhere on the page */
+  id?: string;
 }): ReactElement | null {
   if (!notices?.length) return null;
   return (
     <div
       className={`banner warn ${className}`}
+      id={id}
       role="note"
       aria-label="Read this first"
       data-testid="notices"

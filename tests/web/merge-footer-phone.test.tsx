@@ -20,8 +20,8 @@ function footer(): HTMLElement {
       decided={1}
       total={1}
       note={NOTE}
-      notices={[]}
-      notCarried={null}
+      noticeCount={0}
+      notCarriedCount={null}
       canMerge={false}
       busy={false}
       stillWorking={false}

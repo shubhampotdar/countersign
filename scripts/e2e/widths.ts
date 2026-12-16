@@ -16,10 +16,26 @@ const PRINTED = [/^\/cr\/\d+$/, /^\/cr\/\d+\/evidence$/];
 /** long enough for the layout to follow a change of width */
 const SETTLE_MS = 150;
 
+/** The share of the screen's height a bar kept in view at the bottom may take: past it, it covers the page. */
+const KEPT_IN_VIEW_SHARE = 0.45;
+
 /** What runs past the page or past its container, at the width the page has now. */
 async function overflows(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+  return page.evaluate((share) => {
     const found: string[] = [];
+    // a bar kept in view at the foot of the screen (the merge footer) that covers the page
+    for (const element of document.body.querySelectorAll<HTMLElement>('*')) {
+      const look = getComputedStyle(element);
+      if (look.position !== 'sticky' && look.position !== 'fixed') continue;
+      if (look.bottom === 'auto') continue;
+      const height = element.getBoundingClientRect().height;
+      if (height > innerHeight * share) {
+        const name = element.getAttribute('data-testid') ?? element.className;
+        found.push(
+          `${name} kept in view is ${Math.round(height)} px tall, past ${share * 100}% of the screen`,
+        );
+      }
+    }
     const root = document.documentElement;
     const extra = root.scrollWidth - root.clientWidth;
     if (extra > 1) {
@@ -130,7 +146,7 @@ async function overflows(page: Page): Promise<string[]> {
       if (past > 1) found.push(`${name} runs ${past} px past its container`);
     }
     return found;
-  });
+  }, KEPT_IN_VIEW_SHARE);
 }
 
 /** Pages already measured, by their route: /cr/12 and /cr/14 are one page. */

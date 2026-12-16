@@ -12,7 +12,6 @@ import { ThreadCard } from '../Comments';
 import { Time } from '../ui';
 import { describe, type EventContext } from './describe';
 import { ICON_SIZE, iconFor } from './icons';
-import { ResolutionLine } from './resolutions';
 import { MentionText } from '../mentions/MentionText';
 
 function EventMeta({ event }: { event: ActivityEvent }): ReactElement {
@@ -33,7 +32,6 @@ export function EventLine({
   context?: EventContext;
 }): ReactElement {
   const icon = iconFor(event.type);
-  const resolutions = event.type === 'cr.merged' ? (event.data.resolutions ?? []) : [];
   return (
     <div className="tl-item">
       <span className={`tl-icon ${icon.tone ?? ''}`}>{icon.node}</span>
@@ -47,13 +45,6 @@ export function EventLine({
               view request
             </Link>
           </>
-        ) : null}
-        {resolutions.length > 0 ? (
-          <div className="small muted mt-sm">
-            {resolutions.map((r) => (
-              <ResolutionLine key={r.id} resolution={r} />
-            ))}
-          </div>
         ) : null}
       </div>
     </div>

@@ -11,37 +11,48 @@ import { colLetters } from '../../components/sheet-grid/addresses';
 import { plural } from '../../format';
 import { TableScroll } from '../../components/TableScroll';
 import type { KeyOutputImpact } from './parts';
+import { CutMark, CutNote } from './cut';
 
 /** Defined names, notes, rules, headers and the like, one row each. */
-function ItemTable({ items }: { items: EvidenceItemChange[] }): ReactElement | null {
+function ItemTable({
+  items,
+  cut,
+}: {
+  items: EvidenceItemChange[];
+  cut: EvidencePack['cut'];
+}): ReactElement | null {
   if (items.length === 0) return null;
   return (
-    <TableScroll label="Items changed">
-      <table className="ev-table" data-testid="evidence-items">
-        <thead>
-          <tr>
-            <th>What</th>
-            <th>Change</th>
-            <th>Before</th>
-            <th>After</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item) => (
-            <tr key={`${item.kind}|${item.sheet ?? ''}|${item.label}`}>
-              <td>
-                <div className="tiny muted">{itemKindName(item.kind)}</div>
-                {item.sheet ? `${item.sheet}: ` : ''}
-                {item.label}
-              </td>
-              <td>{item.change}</td>
-              <td className="mono">{item.before ?? '(none)'}</td>
-              <td className="mono">{item.after ?? '(none)'}</td>
+    <>
+      <TableScroll label="Items changed">
+        <table className="ev-table" data-testid="evidence-items">
+          <thead>
+            <tr>
+              <th>What</th>
+              <th>Change</th>
+              <th>Before</th>
+              <th>After</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </TableScroll>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr key={`${item.kind}|${item.sheet ?? ''}|${item.label}`}>
+                <td>
+                  <div className="tiny muted">{itemKindName(item.kind)}</div>
+                  {item.sheet ? `${item.sheet}: ` : ''}
+                  {item.label}
+                  <CutMark clipped={item.clipped} />
+                </td>
+                <td>{item.change}</td>
+                <td className="mono">{item.before ?? '(none)'}</td>
+                <td className="mono">{item.after ?? '(none)'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
+      <CutNote cut={cut} path="whatChanged.items" shown={items.length} />
+    </>
   );
 }
 
@@ -69,7 +80,14 @@ function structuralKey(change: EvidenceStructuralChange): string {
   return `${change.kind}|${change.sheet}|${change.index ?? change.from ?? ''}`;
 }
 
-export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] }): ReactElement {
+export function WhatChanged({
+  changed,
+  cut,
+}: {
+  changed: EvidencePack['whatChanged'];
+  /** the lists the record cut, by where they are in the pack, with how many each has */
+  cut: EvidencePack['cut'];
+}): ReactElement {
   const structural = changed.structural ?? [];
   const cells = changed.cells ?? [];
   const paragraphs = changed.paragraphs ?? [];
@@ -88,6 +106,7 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
               <li key={notice}>{notice}</li>
             ))}
           </ul>
+          <CutNote cut={cut} path="whatChanged.notices" shown={changed.notices.length} />
         </div>
       ) : null}
       <p className="ev-p">
@@ -109,6 +128,7 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
           ))}
         </ul>
       ) : null}
+      <CutNote cut={cut} path="whatChanged.structural" shown={structural.length} />
       {cells.length > 0 ? (
         <TableScroll label="Cells changed">
           <table className="ev-table" data-testid="evidence-cells">
@@ -129,6 +149,7 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
                       {cell.sheet}!{cell.cell}
                     </div>
                     {cell.label ? <div className="tiny muted">{cell.label}</div> : null}
+                    <CutMark clipped={cell.clipped} />
                   </td>
                   <td>{cell.type}</td>
                   <td>
@@ -149,6 +170,7 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
           </table>
         </TableScroll>
       ) : null}
+      <CutNote cut={cut} path="whatChanged.cells" shown={cells.length} />
       {paragraphs.length > 0 ? (
         <TableScroll label="Paragraphs changed">
           <table className="ev-table">
@@ -168,6 +190,7 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
                     {paragraph.section ? (
                       <div className="tiny muted">{paragraph.section}</div>
                     ) : null}
+                    <CutMark clipped={paragraph.clipped} />
                   </td>
                   <td className="serif">{paragraph.before ?? '—'}</td>
                   <td className="serif">{paragraph.after ?? '—'}</td>
@@ -177,7 +200,8 @@ export function WhatChanged({ changed }: { changed: EvidencePack['whatChanged'] 
           </table>
         </TableScroll>
       ) : null}
-      <ItemTable items={changed.items} />
+      <CutNote cut={cut} path="whatChanged.paragraphs" shown={paragraphs.length} />
+      <ItemTable items={changed.items} cut={cut} />
       {changed.alsoDifferent?.length ? (
         <p className="ev-p" data-testid="evidence-also-different">
           <b>Also different.</b> What the comparison found different but lists no item for:{' '}

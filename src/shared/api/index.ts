@@ -6,6 +6,7 @@
 export * from './common';
 export * from './endpoint';
 export * from './issues';
+export * from './bounds';
 export * as admin from './admin';
 export * as changeRequests from './change-requests';
 export * as checks from './checks';

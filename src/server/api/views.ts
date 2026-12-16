@@ -10,6 +10,7 @@ import type { CommentRecord, CommentReply, CommentThread } from '../../shared/ap
 import type { ActivityEvent, UsersById, VersionView } from '../../shared/api/records';
 import type { ChangeRequestSummary } from '../../shared/api/workspaces';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
+import { shownEventData } from '../bounds';
 import { RawJson } from './route';
 import type { CommentRow } from '../db/tables/comments';
 import type { EventRow } from '../db/tables/events';
@@ -44,7 +45,8 @@ export function versionView(v: VersionRow): VersionView {
 }
 
 export function eventView(e: EventRow): ActivityEvent {
-  return { ...e, data: e.data ? JSON.parse(e.data) : {} };
+  // bounded: an event is never larger than an answer carries
+  return { ...e, data: shownEventData(e.data) };
 }
 
 function anchorOf(comment: CommentRow): Anchor | null {

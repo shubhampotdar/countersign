@@ -57,6 +57,12 @@ with the same label (the first text cell in the row) get at least 0.65, which cl
 threshold: a row whose every formula was rewritten is still the same row. Columns are compared the
 same way, mixing formula shapes (80%) with values (20%), because a time series often has the same
 formula in every column and only the values tell them apart.
+A label more than one row holds (Cash and Revenue down a journal) names no record, so a row holding
+one is scored like any other: its text is not weighted three times, and another label with more
+changed besides is not by itself another record. Any other value repeated down its column still
+counts here (only the key rule below sets repeated values aside): measured on every sweep workbook
+and mutation, giving them no weight split no rows and joined only 18, but it swapped the rows of a
+sheet of small repeated numbers (side-changed test), so it was not adopted.
 
 A cell an array formula spills into holds the formula's output, not a value anyone typed, so it is
 compared by the formula and its place in it: a row whose input changed, with the array's value beside
@@ -69,12 +75,16 @@ Where a sheet holds records, their identity is decided by a key before similarit
 ([`byKey`](../src/engine/xlsx/align.ts)). In each block of rows, a column is a key when its values are
 constant (numbers, dates or text, not formulas), unique and non-empty over at least three
 consecutive rows of the starting point, and at least two of those values are still there in the new
-version; the most persistent key is chosen. Where a key exists, rows pair by key: a row whose key
+version. A column numbering its rows (1..n or n..1 in row order, on either side, as a "No." column
+renumbered when rows come and go) is where a row stands, not which record it is: never a key, and
+where every number of it on both sides is such a numbering, rows are not compared by it. Of the
+keys left, the most persistent is chosen; then text over numbers; then the one whose pairing keeps
+more of the rest of each row together. Where a key exists, rows pair by key: a row whose key
 changed pairs only with the row at its place, and only when no other row holds that key, and a row
 is never paired with one whose key belongs to another row. A key that two new rows share is not
-used. A number key that would move a row from where the alignment put it counts only when the
-row's other cells agree (repeated values in a column carry no weight), or when it explains more
-rows than the alignment did. So relabelling a record, or a delete and an insert beside an edit,
+used. A pairing by key is kept only where the paired rows agree in their other cells (values
+repeated down a column aside) at least as well as the alignment's pairing did; a number key, only
+where they agree better, since a number may be a value typed over another's. So relabelling a record, or a delete and an insert beside an edit,
 pairs each record with itself. Where no column is unique, similarity above decides.
 
 Rows and columns depend on each other: to compare two rows you need to know which columns line up.
@@ -284,6 +294,19 @@ deleting side put rows of its own in that place (it replaced the row) and the ot
 the conflict offers _the draft's row_, _Main's row_ or _both_ (Main's first), the replacing side's
 first. When both sides replaced the same rows differently, only one side's can stay. Every option of
 these replace conflicts lists the rows it writes, in the order it writes them.
+
+**Two readings of one side's rows.** Some changes read two ways about equally, and an edit the other
+side made lands on a different record in each. Inputs pasted one row up (a rolling window) are new
+values typed down one column, or the top row deleted and one added at the end; two names swapped are
+names corrected in place, or the two records moved past each other. Where the other reading takes
+about as few edits as the one chosen (at most 1.25 times as many, plus one: a row deleted or added is
+one edit, and so is each run of cells changed down one column, so a pasted block is one) and the
+other side edited a row whose record differs between them, the merge does not choose: the conflict
+names both readings (_the draft either typed new values into rows 2–6 or deleted row 2 and added row
+6; Main edited row 4_) and offers each: _follow_ (the edit goes with its record) or _stay_ (it stays on its row), each saying where the edit lands, in which row, beside what. Where records moved with their names, the one the other side edited keeps its row. A stretch read in place only when one column changes in it
+(where an id and its amount both would, whole records moved), and never where a row would take
+another row's name (a sort). Where the other side edited nothing in the disputed rows, the merge
+chooses as before.
 
 **Records added past the end.** The lines both sides add below (or right of) the data form one run:
 Main's first, then the draft's, one line where both wrote the same line alike. A range a side

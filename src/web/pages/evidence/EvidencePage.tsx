@@ -10,13 +10,26 @@ import { ExactFiles, Versions } from './Files';
 import { Head } from './Head';
 import { AuditTrail, MergeDetails } from './MergeRecord';
 import { Section } from './parts';
-import { Checks, Conflicts, Reviews } from './Reviews';
+import { Checks, Reviews } from './Reviews';
+import { Conflicts } from './Conflicts';
+import { CutLists } from './cut';
 import { download } from '../../api/call';
 import { DownloadButton } from '../../components/DownloadButton';
 import { OutputImpact, WhatChanged } from './WhatChanged';
 
+/** How many entries the pack holds in the list at `path` ("whatChanged.cells"). */
+function shownAt(pack: EvidencePack, path: string): number {
+  const found = path
+    .split('.')
+    .reduce<unknown>(
+      (at, key) => (typeof at === 'object' && at !== null ? Reflect.get(at, key) : undefined),
+      pack,
+    );
+  return Array.isArray(found) ? found.length : 0;
+}
+
 /** The sections in order; the impact section is there only for workbooks with key outputs. */
-function sections(pack: EvidencePack): { title: string; body: ReactElement }[] {
+function sections(pack: EvidencePack, requestId: string): { title: string; body: ReactElement }[] {
   const cr = pack.changeRequest;
   return [
     {
@@ -28,7 +41,7 @@ function sections(pack: EvidencePack): { title: string; body: ReactElement }[] {
       ),
     },
     { title: 'Exact files', body: <ExactFiles hashes={pack.fileHashes} /> },
-    { title: 'What changed', body: <WhatChanged changed={pack.whatChanged} /> },
+    { title: 'What changed', body: <WhatChanged changed={pack.whatChanged} cut={pack.cut} /> },
     ...(pack.keyOutputImpact
       ? [
           {
@@ -42,7 +55,14 @@ function sections(pack: EvidencePack): { title: string; body: ReactElement }[] {
     { title: 'Checks', body: <Checks checks={pack.checks} /> },
     {
       title: 'Conflicts and decisions',
-      body: <Conflicts conflicts={pack.conflicts} status={cr.status} />,
+      body: (
+        <Conflicts
+          conflicts={pack.conflicts}
+          status={cr.status}
+          cut={pack.cut}
+          requestId={requestId}
+        />
+      ),
     },
     {
       title: 'Merge and self-check',
@@ -98,7 +118,8 @@ export function EvidencePage(): ReactElement {
       </div>
       <div className="card ev" data-testid="evidence">
         <Head pack={pack} cr={pack.changeRequest} />
-        {sections(pack).map((section, index) => (
+        <CutLists cut={pack.cut} shownOf={(path) => shownAt(pack, path)} />
+        {sections(pack, asked.params.id).map((section, index) => (
           <Section key={section.title} number={index + 1} title={section.title}>
             {section.body}
           </Section>

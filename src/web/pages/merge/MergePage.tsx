@@ -3,7 +3,9 @@
  * same cells or paragraphs changed on both sides. Each conflict is decided
  * here (keep one side, or type the final value where that conflict takes one);
  * the preview of the merged outputs updates with every decision, and Complete
- * merge applies them.
+ * merge applies them. The preview shows the conflicts a page at a time: the
+ * decisions made on every page are kept, sent and counted, and Merge waits for
+ * the preview's word on all of them.
  */
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -11,6 +13,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, Info } from 'lucide-react';
 import {
   decisionsToken,
   getChangeRequest,
+  getConflict,
   merge as mergeEndpoint,
   type MergePreview,
 } from '../../../shared/api/change-requests';
@@ -18,7 +21,15 @@ import { T } from '../../../shared/glossary';
 import { refusal } from '../../access';
 import { call } from '../../api/call';
 import type { ConflictReason } from '../../../shared/api/common';
-import { conflictReason, errorCode, LONG_TIME_LIMIT_MS, type ApiError } from '../../api/client';
+import type { MergeConflict } from '../../../shared/api/engine';
+import {
+  conflictReason,
+  errorCode,
+  LONG_TIME_LIMIT_MS,
+  toApiError,
+  type ApiError,
+} from '../../api/client';
+import { CONFLICTS_PAGE } from '../../../shared/api/bounds';
 import { useRefusedHere } from '../../components/useRefusedHere';
 import { MERGE_WORKED_OUT } from '../change-request/loading-words';
 import { customValueRefusal } from '../../typed-refusal';
@@ -30,17 +41,21 @@ import { InteractionNotice } from '../../components/Interactions';
 import { Notices } from '../../components/Notices';
 import { ErrorState, PageState, ReloadFailed } from '../../components/states';
 import { useCrumbs } from '../../crumbs';
-import { conflictPlace, CUSTOM_CHOICE_PREFIX, plural } from '../../format';
+import { CUSTOM_CHOICE_PREFIX, plural } from '../../format';
 import { useToast } from '../../toast';
-import { ConflictCard } from './ConflictCard';
+import { ConflictCard, type WholeAsk } from './ConflictCard';
+import { ConflictPager, pageWords } from './ConflictPager';
 import {
+  chooseOn,
   combinedText,
   decidedOn,
+  heldDecisions,
   isDecided,
-  standingDecisions,
-  type Resolutions,
+  NO_DECISIONS,
+  undecide,
 } from './decisions';
-import { MergeFooter } from './MergeFooter';
+import { MergeFooter, NOT_CARRIED_ID, NOTICES_ID } from './MergeFooter';
+import { MergeLosses } from '../../components/MergeLosses';
 import { useMergePreview } from './useMergePreview';
 import { decideWords } from './typed-value';
 import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
@@ -49,6 +64,17 @@ import { KEPT } from '../../kept';
 import { takeLostFocus } from '../../components/focus-landing';
 
 const DECISION_PATH = 'resolutions.';
+
+/** A conflict asked for whole after Main or the draft moved past the page that showed it. */
+const MOVED_SINCE_WORDS =
+  'This conflict changed since this page was worked out: it is being compared again. Look at it again before deciding.';
+
+/** Where the conflicts still to decide are, when some are on other pages: " (all on other pages)". */
+function whereWords(here: number, all: number): string {
+  if (here >= all) return '';
+  if (here === 0) return ` (${all === 1 ? 'it is' : 'all'} on other pages)`;
+  return `: ${here} on this page, ${all - here} on other pages`;
+}
 
 /**
  * A merge refused because something moved under the preview is compared again, keeping the
@@ -95,6 +121,13 @@ const versionsOf = (preview: PreviewVersions): PreviewVersions => ({
 const sameVersions = (a: PreviewVersions, b: PreviewVersions): boolean =>
   a.mainVersionId === b.mainVersionId && a.draftVersionId === b.draftVersionId;
 
+/** A conflict fetched whole, for the versions and the cut-short conflict it was fetched for. */
+interface Whole {
+  on: PreviewVersions;
+  shown: string;
+  conflict: MergeConflict;
+}
+
 /** What moved, in the words for the decisions it dropped. */
 function movedWords(reason: ConflictReason | null): string {
   if (reason === 'head_moved') return 'when the draft got a newer version';
@@ -114,14 +147,20 @@ export function MergePage(): ReactElement {
     navigate(`/cr/${id}`);
   });
   const { data: page, error, reload } = useApi(getChangeRequest, id ? { params: { id } } : null);
-  const [resolutions, setResolutions] = useState<Resolutions>({});
+  /** the decisions made on every page, each checked against its conflict as a page showed it */
+  const [held, setHeld] = useState(NO_DECISIONS);
+  /** the first conflict of the page asked for */
+  const [from, setFrom] = useState(0);
+  /** after turning the page, focus lands on its heading once it is in */
+  const turned = useRef(false);
+  /** conflicts the preview cut short, fetched whole, by id */
+  const [wholes, setWholes] = useState<Readonly<Record<string, Whole>>>({});
+  const [wholeAsks, setWholeAsks] = useState<Readonly<Record<string, WholeAsk>>>({});
   const [customText, setCustomText] = useState<Readonly<Record<string, string>>>({});
   // the choice each conflict held before its value was typed: erasing the typed value gives it back
   const [beforeTyping, setBeforeTyping] = useState<Readonly<Record<string, string | undefined>>>(
     {},
   );
-  /** each decision's conflict as it was when the decision was made */
-  const [madeOn, setMadeOn] = useState<Readonly<Record<string, string>>>({});
   /**
    * A merge refused because Main or the draft moved since the preview it named: the server's
    * words, and the versions that preview was worked out on. Until a preview of newer versions
@@ -138,11 +177,33 @@ export function MergePage(): ReactElement {
   const pageRef = useRef<HTMLDivElement>(null);
   /** decisions the server refused, by conflict id, until another is chosen */
   const [refusedDecisions, setRefusedDecisions] = useState<Readonly<Record<string, string>>>({});
-  const { preview, error: previewError, askAgain: retry } = useMergePreview(id, resolutions);
+  const {
+    preview,
+    error: previewError,
+    askAgain: retry,
+  } = useMergePreview(id, held.resolutions, from);
+  // each preview as it comes, worked out as it is drawn (not after): the decisions held are checked
+  // against its page (kept, set aside or dropped), and a page past the last conflicts (Main moved
+  // and took some away) turns back to the last
+  const [checkedWith, setCheckedWith] = useState<MergePreview | null>(null);
+  if (preview && preview !== checkedWith) {
+    setCheckedWith(preview);
+    setHeld((was) => heldDecisions(was, preview));
+    if (preview.conflictsFrom === from && from > 0 && from >= preview.conflictCount) {
+      setFrom(
+        Math.max(0, Math.floor((preview.conflictCount - 1) / CONFLICTS_PAGE) * CONFLICTS_PAGE),
+      );
+    }
+  }
+  useEffect(() => {
+    if (!turned.current || preview?.conflictsFrom !== from) return;
+    turned.current = false;
+    pageRef.current?.querySelector<HTMLElement>('[data-testid="conflicts-shown"]')?.focus();
+  }, [preview, from]);
   const stale = moved !== null && preview !== null && sameVersions(preview, moved.on);
   // a refusal of the merge stays beside the button, and holds it while the same would be refused
   const refusedHere = useRefusedHere(
-    JSON.stringify({ resolutions, on: preview ? versionsOf(preview) : null }),
+    JSON.stringify({ resolutions: held.resolutions, on: preview ? versionsOf(preview) : null }),
     'merge-refused-here',
   );
   useEffect(() => {
@@ -187,9 +248,24 @@ export function MergePage(): ReactElement {
     );
   }
   const { conflicts } = preview;
-  const { standing, dropped } = standingDecisions(resolutions, madeOn, conflicts);
-  const decided = conflicts.filter((c) => isDecided(standing[c.id])).length;
-  const allDecided = decided === conflicts.length;
+  // as the effect above will hold them, from this drawing on
+  const decisions = heldDecisions(held, preview);
+  const standing = decisions.resolutions;
+  const { dropped } = decisions;
+  const token = decisionsToken(standing);
+  // the preview's count when it was worked out for these decisions; until then, those held (each
+  // one seen on a page of these versions)
+  const decided =
+    preview.decisions === token
+      ? preview.decided
+      : Object.values(standing).filter((choice) => isDecided(choice)).length;
+  const total = preview.conflictCount;
+  const allDecided = decided >= total;
+  const undecidedHere = conflicts.filter((c) => !isDecided(standing[c.id])).length;
+  const turningTo = preview.conflictsFrom === from ? null : from;
+  const setAside = Object.keys(decisions.setAside).length;
+  // more conflicts than one page shows, or a page past the first
+  const paged = total > conflicts.length || preview.conflictsFrom > 0;
   // conflicts are what this page is for; anything else that blocks the merge is shown beside the button
   // undecided conflicts are never among the blockers (the preview counts them apart), and a
   // blocker may quote content that says "conflict": every one is shown
@@ -200,25 +276,64 @@ export function MergePage(): ReactElement {
     // decided again on the newest comparison: what moved has been dealt with
     if (!stale) setMoved(null);
     setRefusedDecisions(({ [conflictId]: _dropped, ...rest }) => rest);
-    const conflict = conflicts.find((c) => c.id === conflictId);
-    if (conflict) setMadeOn((was) => ({ ...was, [conflictId]: decidedOn(conflict) }));
-    setResolutions((current) =>
-      current[conflictId] === choice ? current : { ...current, [conflictId]: choice },
+    setHeld((was) =>
+      was.resolutions[conflictId] === choice
+        ? was
+        : chooseOn(heldDecisions(was, preview), preview, conflictId, choice),
     );
+  };
+  const turnTo = (next: number): void => {
+    turned.current = true;
+    setFrom(next);
+  };
+  // whole only for the versions and the cut-short conflict it was fetched for
+  const wholeOf = (conflict: MergeConflict): MergeConflict | undefined => {
+    const whole = wholes[conflict.id];
+    return whole && sameVersions(whole.on, preview) && whole.shown === decidedOn(conflict)
+      ? whole.conflict
+      : undefined;
+  };
+  const showWhole = (conflict: MergeConflict): void => {
+    const on = versionsOf(preview);
+    const shown = decidedOn(conflict);
+    setWholeAsks((was) => ({ ...was, [conflict.id]: { busy: true } }));
+    call(getConflict, { params: { id: page.cr.id, conflictId: conflict.id } })
+      .then((detail) => {
+        if (detail.state !== 'open' || !sameVersions(detail, on)) {
+          // Main or the draft moved since this page: compared again, and asked for whole there
+          setWholeAsks((was) => ({
+            ...was,
+            [conflict.id]: { busy: false, error: MOVED_SINCE_WORDS },
+          }));
+          retry();
+          return;
+        }
+        setWholes((was) => ({ ...was, [conflict.id]: { on, shown, conflict: detail.conflict } }));
+        setWholeAsks(({ [conflict.id]: _done, ...rest }) => rest);
+      })
+      .catch((e: unknown) => {
+        const failure = toApiError(e);
+        const gone = errorCode(failure) === 'not_found';
+        setWholeAsks((was) => ({
+          ...was,
+          [conflict.id]: { busy: false, error: gone ? MOVED_SINCE_WORDS : failure.message },
+        }));
+        if (gone) retry();
+      });
   };
   const typeCustom = (conflictId: string, text: string): void => {
     setCustomText((current) => ({ ...current, [conflictId]: text }));
-    const held = resolutions[conflictId];
-    const typing = held?.startsWith(CUSTOM_CHOICE_PREFIX) ?? false;
-    if (!typing) setBeforeTyping((was) => ({ ...was, [conflictId]: held }));
+    const now = standing[conflictId];
+    const typing = now?.startsWith(CUSTOM_CHOICE_PREFIX) ?? false;
+    if (!typing) setBeforeTyping((was) => ({ ...was, [conflictId]: now }));
     if (text) {
       choose(conflictId, `${CUSTOM_CHOICE_PREFIX}${text}`);
       return;
     }
     // an empty box decides nothing: back to what was chosen before typing, or to undecided
-    const earlier = typing ? beforeTyping[conflictId] : held;
+    const earlier = typing ? beforeTyping[conflictId] : now;
     if (earlier) choose(conflictId, earlier);
-    else setResolutions(({ [conflictId]: _typed, ...rest }) => rest);
+    else setHeld((was) => undecide(was, conflictId));
   };
   const merge = (): Promise<boolean> => {
     refusedHere.clear();
@@ -319,11 +434,22 @@ export function MergePage(): ReactElement {
     !refused &&
     !previewError &&
     blockers.length === 0 &&
-    (preview.decisions !== decisionsToken(resolutions) || !preview.ready);
-  const undecided = conflicts.length - decided;
+    (preview.decisions !== token || !preview.ready);
+  const undecided = Math.max(0, total - decided);
+  // each way Merge can be held says its own reason, the first that holds it
   let heldWhy = footerNote;
-  if (waiting) heldWhy = 'Merge waits while the merged file is checked for these decisions.';
-  else if (undecided > 0) heldWhy = `Decide ${plural(undecided, 'more conflict')} first.`;
+  if (refused) heldWhy = refused;
+  else if (previewError)
+    heldWhy = 'Merge waits: the preview could not be worked out. Try again above.';
+  else if (stale)
+    heldWhy = 'Merge waits while the conflicts are compared with the newest versions.';
+  else if (refusedHere.holds)
+    heldWhy = 'Merge waits: as things stand it would be refused again, as said above.';
+  else if (Object.keys(refusedDecisions).length > 0)
+    heldWhy = 'Merge waits until you change the decision that would not be taken, as said on it.';
+  else if (waiting) heldWhy = 'Merge waits while the merged file is checked for these decisions.';
+  else if (undecided > 0)
+    heldWhy = `Decide ${plural(undecided, 'more conflict')} first${whereWords(undecidedHere, undecided)}.`;
   return (
     <div className="page" style={{ maxWidth: 1100 }} ref={pageRef}>
       <ReloadFailed error={error} onRetry={reload} />
@@ -337,7 +463,7 @@ export function MergePage(): ReactElement {
           </div>
         </div>
       </div>
-      <Notices notices={preview.notices} className="mb" />
+      <Notices notices={preview.notices} className="mb" id={NOTICES_ID} />
       <div className="banner info mb">
         <Info size={16} />
         <div>
@@ -370,16 +496,44 @@ export function MergePage(): ReactElement {
           </div>
         </div>
       ) : null}
-      {conflicts.length === 0 ? (
+      {total === 0 ? (
         <div className="banner ok mb">
           <CheckCircle2 size={16} /> No conflicts: this can be merged directly.
+        </div>
+      ) : null}
+      {total > 0 ? (
+        <h2 className="h3 mb" tabIndex={-1} data-testid="conflicts-shown">
+          {pageWords(preview.conflictsFrom, conflicts.length, total)}
+        </h2>
+      ) : null}
+      {paged ? (
+        <ConflictPager
+          from={preview.conflictsFrom}
+          shown={conflicts.length}
+          total={total}
+          turningTo={turningTo}
+          onTurn={turnTo}
+          place="top"
+        />
+      ) : null}
+      {setAside > 0 ? (
+        <div className="banner warn mb" data-testid="set-aside">
+          <AlertTriangle size={16} />
+          <span>
+            {plural(setAside, 'decision')} you made on other pages {setAside === 1 ? 'is' : 'are'}{' '}
+            kept, but not counted or sent until you see {setAside === 1 ? 'its' : 'their'} page
+            again: {movedWords(moved?.reason ?? null)}, the conflicts were compared again.
+          </span>
         </div>
       ) : null}
       {conflicts.map((conflict, index) => (
         <ConflictCard
           key={conflict.id}
           conflict={conflict}
-          number={index + 1}
+          whole={wholeOf(conflict)}
+          wholeAsk={wholeAsks[conflict.id]}
+          onShowWhole={() => showWhole(conflict)}
+          number={preview.conflictsFrom + index + 1}
           choice={standing[conflict.id]}
           customText={customText[conflict.id] ?? ''}
           onChoose={(choice) => choose(conflict.id, choice)}
@@ -388,6 +542,16 @@ export function MergePage(): ReactElement {
           decideAgain={dropped.some((c) => c.id === conflict.id)}
         />
       ))}
+      {paged ? (
+        <ConflictPager
+          from={preview.conflictsFrom}
+          shown={conflicts.length}
+          total={total}
+          turningTo={turningTo}
+          onTurn={turnTo}
+          place="bottom"
+        />
+      ) : null}
       {dropped.length > 0 ? (
         <div
           className="banner warn mb"
@@ -399,8 +563,7 @@ export function MergePage(): ReactElement {
           <AlertTriangle size={16} />
           <span>
             {plural(dropped.length, 'conflict')} you had decided changed{' '}
-            {movedWords(moved?.reason ?? null)} (
-            {dropped.map((c) => c.label ?? conflictPlace(c)).join(', ')}), so{' '}
+            {movedWords(moved?.reason ?? null)} ({dropped.map((c) => c.name).join(', ')}), so{' '}
             {dropped.length === 1 ? 'that decision was' : 'those decisions were'} dropped: look at{' '}
             {dropped.length === 1 ? 'it' : 'them'} again and decide.
           </span>
@@ -428,6 +591,17 @@ export function MergePage(): ReactElement {
           <ErrorState error={previewError} onRetry={retry} />
         </div>
       ) : null}
+      {preview.notCarried?.length ? (
+        <div className="card mb" id={NOT_CARRIED_ID} tabIndex={-1}>
+          <div className="card-b">
+            <MergeLosses
+              notCarried={preview.notCarried}
+              notCarriedCount={preview.notCarriedCount}
+              merged={false}
+            />
+          </div>
+        </div>
+      ) : null}
       {refusedHere.banner}
       <AttemptNotice
         outcome={attempt.outcome}
@@ -438,12 +612,13 @@ export function MergePage(): ReactElement {
         testId="merge-attempt"
       />
       <MergeFooter
-        decided={decided}
-        total={conflicts.length}
+        decided={Math.min(decided, total)}
+        total={total}
         note={footerNote}
-        notices={preview.notices ?? []}
-        notCarried={preview.notCarried}
-        notCarriedCount={preview.notCarriedCount}
+        noticeCount={preview.notices?.length ?? 0}
+        notCarriedCount={
+          preview.notCarried?.length ? (preview.notCarriedCount ?? preview.notCarried.length) : null
+        }
         // a preview that failed to update may not reflect the latest decisions
         waiting={waiting}
         heldWhy={heldWhy}
@@ -451,7 +626,7 @@ export function MergePage(): ReactElement {
           // right after a decision the preview shown is the one from before it: Merge waits for the
           // one worked out for the decisions held now, and for its word that the merge would go through
           preview.ready &&
-          preview.decisions === decisionsToken(resolutions) &&
+          preview.decisions === token &&
           allDecided &&
           blockers.length === 0 &&
           !previewError &&

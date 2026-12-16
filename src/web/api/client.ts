@@ -88,6 +88,11 @@ export interface RequestOptions {
    * answer what it remembers of work that stopped a moment ago.
    */
   fresh?: boolean;
+  /**
+   * A POST that only asks and changes nothing (a merge preview): an answer that cannot be read is
+   * a failed read, never "may or may not have gone through"
+   */
+  onlyAsks?: true;
 }
 
 /**
@@ -581,7 +586,8 @@ async function unkeyed<T>(path: string, opts: RequestOptions): Promise<T> {
   try {
     return await requestOnce<T>(path, opts);
   } catch (e) {
-    const changes = (opts.method ?? (opts.body || opts.form ? 'POST' : 'GET')) !== 'GET';
+    const changes =
+      !opts.onlyAsks && (opts.method ?? (opts.body || opts.form ? 'POST' : 'GET')) !== 'GET';
     const ranOut = e instanceof ApiError && e.reason === 'timed-out';
     if (!changes || ranOut || serversOwnAnswer(e) || opts.signal?.aborted) throw e;
     for (const listener of maybeChangedListeners) listener();

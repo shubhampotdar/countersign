@@ -54,6 +54,8 @@ const THINGS: Record<string, TargetKind> = {
 /** Path parameters a route in a workspace leaves to its handler, and why that is safe. */
 const LEFT_TO_HANDLER: Record<string, string> = {
   'GET /files/:id/since/:vid': 'the workflow refuses a version that is not of this file',
+  'GET /change-requests/:id/conflicts/:conflictId':
+    "the handler looks it up in the request's own merge",
 };
 /** Path parameters that name a person, not a thing in a workspace. */
 const PEOPLE = new Set(['userId']);
@@ -182,6 +184,7 @@ const NEEDS: Record<string, Need> = {
   'GET /change-requests/:id/diff': 'viewer',
   'GET /change-requests/:id/evidence': 'viewer',
   'GET /change-requests/:id/redline': 'viewer',
+  'GET /change-requests/:id/conflicts/:conflictId': 'viewer',
   'POST /change-requests/:id/comments': 'reviewer',
   'POST /comments/:id/resolve': 'reviewer',
   'POST /change-requests/:id/reviews': 'reviewer',

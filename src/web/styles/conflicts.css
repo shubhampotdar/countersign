@@ -107,19 +107,21 @@
   }
 }
 
-/* notices beside the merge button: what merging simplifies or cannot keep */
+/* one line each, beside the merge button, for what merging simplifies or would not carry */
 .merge-notices {
   margin: 0;
-  padding-left: 30px;
   border-bottom: 1px solid var(--border);
   color: var(--release-text);
 }
 
-/* the merge page's footer stays in view at the bottom while the conflicts above it are decided */
+/* the merge page's footer stays in view at the bottom while the conflicts above it are decided;
+   capped, so that whatever it says it never covers the page (past the cap it scrolls itself) */
 .merge-footer {
   position: sticky;
   bottom: 12px;
   box-shadow: var(--shadow-lg);
+  max-height: min(40vh, 22rem);
+  overflow-y: auto;
 }
 /* why Merge waits, said when it is pressed meanwhile: kept in the page (a live region must be
    there before its words), taking no room until there is something to say */

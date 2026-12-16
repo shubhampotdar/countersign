@@ -12,9 +12,15 @@ const SHOWN = 3;
  * "A; B; C, and 2 more." then the way through when there is one: for a sentence (the timeline,
  * the audit trail, a refused attempt).
  */
-export function failureText(residue: readonly string[], wayThrough?: string): string {
+export function failureText(
+  residue: readonly string[],
+  wayThrough?: string,
+  /** how many problems in all, when `residue` holds only the first of them */
+  count = residue.length,
+): string {
   const named = residue.slice(0, SHOWN).map((problem) => problem.trim().replace(/\.$/, ''));
-  const more = residue.length > SHOWN ? `, and ${residue.length - SHOWN} more` : '';
+  const all = Math.max(count, residue.length);
+  const more = all > named.length ? `, and ${all - named.length} more` : '';
   const way = wayThrough?.trim() ? ` ${wayThrough.trim()}` : '';
   return `${named.join('; ')}${more}.${way}`;
 }
