@@ -160,6 +160,8 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
+- Fewer formulas are marked "not recalculated": INDEX with a row or column left out, values Excel saved halfway at the 16th digit, links to other workbooks and formulas that read only their own cell are now recalculated or kept as Excel saved them.
+- The evidence records how each sheet's rows were matched, as the comparison reported it at the time of the merge.
 - "Find in this sheet" in comparisons, for values and formulas on both versions, and copying a range of cells as Excel pastes it.
 - "Match rows by" a chosen column for a workbook's sheets, recorded in the file's history and the evidence.
 - The merge page lists every Word paragraph that holds both sides' edits, each linked to its place in the merged file.
@@ -322,6 +324,13 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- Text that changed into a date or number could be read wrongly by SUM, MAX, AVERAGE or COUNT around TRIM or LEFT, with no mark.
+- After a workbook with names scoped to a sheet, the next workbook in the same process could be left uncalculated.
+- Abbreviations such as "a.m.", "p.m.", "U.K." and lettered lists such as "(a)" were read as sentence ends, so two edits in one sentence could be combined.
+- A reviewer could approve a newer version of the draft than the comparison on screen.
+- Find counted unchanged cells twice, and failed to match "İstanbul" or "straße" in other letters.
+- One person's searches and sheet reads could keep every worker busy; each person now leaves a worker free for others.
+- Copying a tall column range was refused below the stated limit.
 - Word paragraphs edited on both sides were combined when the edits were in the same sentence, which could write a statement neither side wrote. Only edits to different sentences are combined now; the rest are asked.
 - One change request's merge could be refused because of another request's check of identical output.
 - Changing the workspace's combining setting between the preview and the merge could override the choices made; the merge is now refused and compared again.
