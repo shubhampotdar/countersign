@@ -744,9 +744,11 @@ const MergedDiffExtra = {
   decided: z.array(DecidedPlace),
   /**
    * a document's: where in the merged file the paragraphs the merge combined from both sides'
-   * edits are (as DecidedPlace.block), every one; absent when none was, and for a workbook
+   * edits are (as DecidedPlace.block), the first COMBINED_MARKED in merged-file order;
+   * `combinedCount` says how many when there are more. Absent when none was, and for a workbook
    */
   combined: z.array(z.number().int().min(0)).optional(),
+  combinedCount: z.number().int().min(0).optional(),
   /**
    * where the conflicts not decided yet are, on the sheet shown: they show Main's for now, and
    * are placed where a decision other than Main's would write

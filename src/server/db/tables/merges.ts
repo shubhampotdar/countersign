@@ -44,6 +44,12 @@ export interface MergeRow {
    * workbook, and for a merge recorded before
    */
   combineWords: number | null;
+  /**
+   * a workbook's merge: the sheets its comparison matched rows by a key column (R3), as it reported
+   * them when the merge was made (JSON {sheet, column, header}[], migration 22); null when rows
+   * were matched by what they hold, and for a merge recorded before
+   */
+  rowsMatchedByKey: string | null;
 }
 
 export type NewMerge = Omit<MergeRow, 'id' | 'createdAt'>;
@@ -59,8 +65,8 @@ export class Merges {
     const { id } = this.sql.run(
       `INSERT INTO merges (cr_id, base_version_id, main_version_id, draft_version_id, merged_version_id, merged_by,
          created_at, ok, decisions, self_check, writer, notices, impact, interactions, lost,
-         not_recalculated, merge_checks, approvals, not_carried, combine_words)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         not_recalculated, merge_checks, approvals, not_carried, combine_words, rows_matched_by_key)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       m.crId,
       m.baseVersionId,
       m.mainVersionId,
@@ -81,6 +87,7 @@ export class Merges {
       m.approvals ?? null,
       m.notCarried,
       m.combineWords,
+      m.rowsMatchedByKey,
     );
     // each decision of a merge that went through, by conflict: one is read without the rest
     if (m.ok && m.decisions)

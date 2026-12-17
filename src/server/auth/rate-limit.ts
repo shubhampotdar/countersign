@@ -70,6 +70,22 @@ export class RateLimit {
     }
   }
 
+  /**
+   * Count `n` more attempts for `key` without refusing this one: for work found to cost more
+   * once done. The attempts after it are refused sooner.
+   */
+  charge(key: string, n: number): void {
+    const now = this.now();
+    let window = this.windows.get(key);
+    if (!window || window.endsAt <= now) {
+      this.windows.delete(key);
+      if (this.windows.size >= MAX_KEYS && this.sweep() === 0) this.dropOldest();
+      window = { count: 0, endsAt: now + this.windowMs };
+      this.windows.set(key, window);
+    }
+    window.count += n;
+  }
+
   /** Forget the attempts of `key`, after one succeeded. */
   clear(key: string): void {
     this.windows.delete(key);

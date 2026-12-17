@@ -14,50 +14,106 @@
  * is a number, a logical value or an error passes on no text.
  */
 import type { Area, FormulaReader } from './reads';
+import { argumentsOf, literalEnd } from './unsure-inputs';
 import { cellList, positionKey, type CellModel, type Pos, type WorkbookModel } from './types';
 
+/** What a function does with a text in each argument (`converts`). */
+type ArgumentRule =
+  /** reads every argument as text: tests it, joins it, cuts it, passes it on */
+  | 'text'
+  /** skips text in a reference, and converts a text given as a value (SUM(TRIM(A1)) is 12 of " 12 ") */
+  | 'references'
+  /** the arguments, by place from 0, read as text; any other is a number, and converts */
+  | ((place: number) => boolean);
+
+const asText =
+  (...places: number[]) =>
+  (place: number): boolean =>
+    places.includes(place);
+
 /**
- * Functions that read a text argument as text: they look it up, compare it,
- * cut or join it, or test it, never make a number of it. Functions over
- * references (SUM, COUNT, AVERAGE, MIN, MAX) skip text in a reference, in
- * Excel and HyperFormula alike. Any function not listed may convert.
+ * The functions that never make a number of a text, given as Excel gives it
+ * to them: in the places shown, a text is looked up, compared, cut, joined,
+ * tested or passed on. A text in any other place (INDEX's row, LEFT's
+ * count, IF's condition), or given as a value to a function over references,
+ * Excel converts. Any function not listed may convert. NOT is not listed:
+ * NOT("x") is an error in Excel, and the engine's was not shown alike.
  */
-const READS_AS_TEXT = new Set([
-  'IF',
-  'IFS',
-  'IFERROR',
-  'IFNA',
-  'AND',
-  'OR',
-  'NOT',
-  'XOR',
-  'SWITCH',
-  'CHOOSE',
-  'VLOOKUP',
-  'HLOOKUP',
-  'XLOOKUP',
-  'INDEX',
+const ARGUMENT_RULES = new Map<string, ArgumentRule>([
+  ...[
+    'IFERROR',
+    'IFNA',
+    'SWITCH',
+    'CONCATENATE',
+    'CONCAT',
+    'TRIM',
+    'CLEAN',
+    'UPPER',
+    'LOWER',
+    'PROPER',
+    'T',
+    'EXACT',
+    'LEN',
+    'ISBLANK',
+    'ISTEXT',
+    'ISNONTEXT',
+    'ISNUMBER',
+    'ISERROR',
+    'ISERR',
+    'ISNA',
+    'ISLOGICAL',
+    'COUNTA',
+    'COUNTBLANK',
+    'ROW',
+    'COLUMN',
+    'ROWS',
+    'COLUMNS',
+  ].map((name): [string, ArgumentRule] => [name, 'text']),
+  ...['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'AND', 'OR', 'XOR'].map(
+    (name): [string, ArgumentRule] => [name, 'references'],
+  ),
+  ['IF', asText(1, 2)],
+  ['IFS', (place) => place % 2 === 1],
+  ['CHOOSE', (place) => place > 0],
+  ['VLOOKUP', asText(0, 1)],
+  ['HLOOKUP', asText(0, 1)],
+  ['XLOOKUP', asText(0, 1, 2, 3)],
+  ['INDEX', asText(0)],
+  ['MATCH', asText(0, 1)],
+  ['XMATCH', asText(0, 1)],
+  ['TEXTJOIN', (place) => place !== 1],
+  ['LEFT', asText(0)],
+  ['RIGHT', asText(0)],
+  ['MID', asText(0)],
+  ['FIND', asText(0, 1)],
+  ['SEARCH', asText(0, 1)],
+  ['SUBSTITUTE', asText(0, 1, 2)],
+  ['REPLACE', asText(0, 3)],
+  ['REPT', asText(0)],
+]);
+
+/** Functions whose value is a number or a logical value, never a text: one fills a number's place. */
+const NUMBER_VALUED = new Set([
   'MATCH',
   'XMATCH',
-  'CONCATENATE',
-  'CONCAT',
-  'TEXTJOIN',
-  'LEFT',
-  'RIGHT',
-  'MID',
+  'ROW',
+  'ROWS',
+  'COLUMN',
+  'COLUMNS',
   'LEN',
   'FIND',
   'SEARCH',
-  'SUBSTITUTE',
-  'REPLACE',
-  'TRIM',
-  'CLEAN',
-  'UPPER',
-  'LOWER',
-  'PROPER',
+  'COUNT',
+  'COUNTA',
+  'COUNTBLANK',
+  'SUM',
+  'AVERAGE',
+  'MIN',
+  'MAX',
+  'AND',
+  'OR',
+  'XOR',
   'EXACT',
-  'REPT',
-  'T',
   'ISBLANK',
   'ISTEXT',
   'ISNONTEXT',
@@ -66,17 +122,6 @@ const READS_AS_TEXT = new Set([
   'ISERR',
   'ISNA',
   'ISLOGICAL',
-  'COUNTA',
-  'COUNTBLANK',
-  'COUNT',
-  'SUM',
-  'AVERAGE',
-  'MIN',
-  'MAX',
-  'ROW',
-  'COLUMN',
-  'ROWS',
-  'COLUMNS',
 ]);
 
 /** Text, quoted sheet names and bracketed table parts, taken out before operators are looked for. */
@@ -85,15 +130,80 @@ const QUOTED = /"(?:[^"]|"")*"|'(?:[^']|'')*'|\[[^\]]*\]/g;
 /** An operator that makes a number of its operands, or a number written with an exponent's sign. */
 const ARITHMETIC = /[+\-*/^%]/;
 
-/** Whether a formula may make a number of a text it reads. */
+/** A reference alone, to a cell, a range, whole columns or rows, on a sheet named or not. */
+const PLAIN_REFERENCE =
+  /^\s*(?:(?:'(?:[^']|'')+'|[^!'"\s()]+)!)?(?:\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?\d+:\$?\d+)\s*$/i;
+
+const NUMBER_LITERAL = /^\s*\d*\.?\d+(?:e\d+)?\s*$/i;
+const LOGICAL_LITERAL = /^\s*(?:TRUE|FALSE)(?:\(\))?\s*$/i;
+const CALL = /^\s*(?:_xlfn\.)?([A-Za-z][\w.]*)\s*\(/i;
+
+/** Each function call of a formula, nested ones too: its name (upper-cased, no prefix) and its arguments' texts. */
+function callsOf(formula: string): Array<{ name: string; args: string[] }> {
+  const calls: Array<{ name: string; args: string[] }> = [];
+  for (let i = 0; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") {
+      i = literalEnd(formula, i);
+      continue;
+    }
+    if (ch !== '(') continue;
+    const name = /(?:_xlfn\.)?([A-Za-z][\w.]*)\s*$/i.exec(formula.slice(Math.max(0, i - 64), i));
+    if (!name) continue;
+    calls.push({ name: name[1].toUpperCase(), args: argumentsOf(formula, i).texts });
+  }
+  return calls;
+}
+
+/** Whether an expression has a comparison outside brackets and text: its value is a logical value. */
+function compares(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") i = literalEnd(text, i);
+    else if (ch === '(' || ch === '{') depth++;
+    else if (ch === ')' || ch === '}') depth--;
+    else if (depth === 0 && (ch === '=' || ch === '<' || ch === '>')) return true;
+  }
+  return false;
+}
+
+/** Whether an argument in a number's place can hold no text: a number, a logical value, a comparison, or a function valued so. */
+function noText(text: string): boolean {
+  if (!text.trim() || NUMBER_LITERAL.test(text) || LOGICAL_LITERAL.test(text) || compares(text))
+    return true;
+  const call = CALL.exec(text);
+  if (!call || !NUMBER_VALUED.has(call[1].toUpperCase())) return false;
+  // the call is the whole argument
+  return argumentsOf(text, call[0].length - 1).close === text.trimEnd().length - 1;
+}
+
+/**
+ * Whether a formula may make a number of a text it reads. Not when it does
+ * no arithmetic and each of its calls, nested ones too, takes a text only
+ * where it reads it as text: a function over references only references
+ * (SUM(A1:A9), not SUM(TRIM(A1))), and a number's place (INDEX's row) only
+ * what can hold no text. What cannot be told converts: the formula is marked.
+ */
 function converts(
   formula: string,
   functions: ReadonlySet<string>,
   names: ReadonlySet<string>,
 ): boolean {
   if (names.size) return true;
-  for (const fn of functions) if (!READS_AS_TEXT.has(fn)) return true;
-  return ARITHMETIC.test(formula.replace(QUOTED, ''));
+  for (const fn of functions) if (!ARGUMENT_RULES.has(fn)) return true;
+  if (ARITHMETIC.test(formula.replace(QUOTED, ''))) return true;
+  for (const { name, args } of callsOf(formula)) {
+    const rule = ARGUMENT_RULES.get(name);
+    if (!rule) return true;
+    if (rule === 'text') continue;
+    for (const [place, arg] of args.entries()) {
+      if (rule === 'references') {
+        if (!PLAIN_REFERENCE.test(arg)) return true;
+      } else if (!rule(place) && !noText(arg)) return true;
+    }
+  }
+  return false;
 }
 
 /** Most pairs of a formula and a text looked at before the answer is every reader, as before. */

@@ -52,7 +52,8 @@ import {
   rangeCells,
   rangeOf,
   rangeSize,
-  rangeText,
+  rangeClip,
+  type Clip,
   type GridRange,
 } from './range';
 
@@ -62,7 +63,19 @@ export { COPY_CELLS_MOST };
  * The text of cells to copy, row by row (null where no cell is), for a grid whose cells are not
  * all at hand: a promise while some are fetched, refused with why when they cannot be had.
  */
-export type CopyCells = (cells: (Selection | null)[][]) => string | Promise<string>;
+export type CopyCells = (cells: (Selection | null)[][]) => Clip | Promise<Clip>;
+
+/** Puts a copy on the clipboard after its copy event is over: as a table too, where the browser can. */
+function writeClip(clip: Clip): Promise<void> {
+  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard.write)
+    return navigator.clipboard.writeText(clip.text);
+  return navigator.clipboard.write([
+    new ClipboardItem({
+      'text/plain': new Blob([clip.text], { type: 'text/plain' }),
+      'text/html': new Blob([clip.html], { type: 'text/html' }),
+    }),
+  ]);
+}
 
 const sameCell = (a: Selection | null | undefined, b: Selection): boolean =>
   a?.side === b.side && a.r === b.r && a.c === b.c;
@@ -363,23 +376,22 @@ export function Grid({
     }
     const cells = rangeCells(rows, cols, area);
     const copied = `Copied ${plural(size, 'cell')}.`;
-    const text = copyCells ? copyCells(cells) : rangeText(cells, layers);
-    if (typeof text === 'string') {
-      e.clipboardData.setData('text/plain', text);
+    const clip = copyCells ? copyCells(cells) : rangeClip(cells, layers);
+    if (!(clip instanceof Promise)) {
+      e.clipboardData.setData('text/plain', clip.text);
+      e.clipboardData.setData('text/html', clip.html);
       setCopyNote(copied);
       return;
     }
     // the copy event is over by the time they come: written to the clipboard then
     setCopyNote('Getting the cells to copy…');
-    text
-      .then((got) => navigator.clipboard.writeText(got))
-      .then(
-        () => setCopyNote(copied),
-        (error: unknown) =>
-          setCopyNote(
-            `Nothing was copied: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-      );
+    clip.then(writeClip).then(
+      () => setCopyNote(copied),
+      (error: unknown) =>
+        setCopyNote(
+          `Nothing was copied: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    );
   };
 
   // a cell focused by a click or by Tab is where the keyboard is

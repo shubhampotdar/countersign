@@ -9,6 +9,13 @@ import type { MergePreview } from '../../../shared/api/change-requests';
 import { T } from '../../../shared/glossary';
 import { shownCount } from '../../format';
 
+/** How much of a paragraph its button quotes. */
+const EXCERPT_CHARS = 40;
+
+function excerpt(text: string): string {
+  return text.length > EXCERPT_CHARS ? text.slice(0, EXCERPT_CHARS).trimEnd() : text;
+}
+
 export function CombinedParagraphs({
   combined,
   count,
@@ -43,7 +50,13 @@ export function CombinedParagraphs({
                 {paragraph.clipped ? '…' : ''}
               </span>
               {onShow ? (
-                <button type="button" className="btn sm" onClick={() => onShow(paragraph.block)}>
+                <button
+                  type="button"
+                  className="btn sm"
+                  // the list holds many of these: each names its paragraph
+                  aria-label={`Show “${excerpt(paragraph.text)}${paragraph.clipped || paragraph.text.length > EXCERPT_CHARS ? '…' : ''}” in the merged file`}
+                  onClick={() => onShow(paragraph.block)}
+                >
                   Show it in the merged file
                 </button>
               ) : null}

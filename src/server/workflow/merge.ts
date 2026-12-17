@@ -17,7 +17,7 @@ import type { Impact } from '../../shared/api/records';
 import type { MergeWriter } from '../db/tables/merges';
 import type { VersionRow } from '../db/tables/versions';
 import { plural } from '../text';
-import { type Comparison, compareVersions } from './comparisons';
+import { type Comparison, compareVersions, rowKeysInUse } from './comparisons';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import {
@@ -246,6 +246,7 @@ export async function merge(
     decidedByName: decider.name,
     decidedByTitle: decider.title,
   }));
+  const keyed = await keyedAtMerge(core, file.id, file.kind, plan);
   const recordMerge = (versionId: number | null, found: Interactions | null): void => {
     db.merges.insert({
       crId,
@@ -272,6 +273,8 @@ export async function merge(
       // a document's: whether edits to different sentences of one paragraph were combined, as the
       // merge was made (its key); none when Main had not moved and nothing was combined
       combineWords: combinedWords(file, plan),
+      // a workbook's: the sheets its comparison matched rows by a key, as the merge was made
+      rowsMatchedByKey: keyed,
     });
   };
   const scope = { workspace: file.workspaceId, file: file.id, cr: crId };
@@ -446,4 +449,24 @@ function refuseGone(plan: MergePlan, resolutions: Resolutions): void {
       fieldCount: gone.length,
     },
   );
+}
+
+/**
+ * The sheets a merge's comparison (the draft's starting point to its version reviewed) matched
+ * rows by a key column, as it reported them, kept with the merge as JSON; null when none did. No
+ * work at all while comparisons take no keys (rowKeysInUse): none can then be matched by one.
+ */
+async function keyedAtMerge(
+  core: WorkflowCore,
+  fileId: number,
+  kind: FileKind,
+  plan: MergePlan,
+): Promise<string | null> {
+  if (kind !== 'xlsx' || !rowKeysInUse(core.db, fileId).length) return null;
+  const compared = await core.results.of('evidenceChanges', {
+    kind,
+    base: modelRef(plan.base),
+    head: modelRef(plan.head),
+  });
+  return compared.rowsMatchedByKey?.length ? JSON.stringify(compared.rowsMatchedByKey) : null;
 }

@@ -27,8 +27,12 @@ export interface RefusalInfo {
   cause?: ErrorInfo;
 }
 
-export type Envelope<T> =
-  { ok: true; value: T } | { ok: false; refusal: RefusalInfo } | { ok: false; failure: ErrorInfo };
+export type Envelope<T> = (
+  { ok: true; value: T } | { ok: false; refusal: RefusalInfo } | { ok: false; failure: ErrorInfo }
+) & {
+  /** files the task had to parse, not finding them kept: charged to whoever asked (pool.ts) */
+  parsed?: number;
+};
 
 /** What every worker is started with. */
 export interface WorkerSettings {

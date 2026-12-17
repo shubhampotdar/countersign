@@ -297,6 +297,31 @@ const WRITTEN_RANGE =
  * gives. undefined for any other INDEX (n computed, a name), which stays
  * refused, so its formula keeps Excel's value, marked.
  */
+/**
+ * INDEX's arguments with each row or column left out, or 0, given as Excel
+ * reads it (forHyperFormula): 1 over a range one row (column) high (wide),
+ * else 0 where left out. Undefined when none changes.
+ */
+function indexWithLinesGiven(texts: string[]): string[] | undefined {
+  if (texts.length < 2 || texts.length > 3) return undefined;
+  const written = WRITTEN_RANGE.exec(texts[0]) ?? WRITTEN_CELL.exec(texts[0]);
+  const area = written ? parseRange(written[2].replaceAll('$', '')) : undefined;
+  let changed = false;
+  const out = texts.map((text, k) => {
+    const trimmed = text.trim();
+    if (k === 0 || (trimmed !== '' && trimmed !== '0')) return text;
+    const single = area && (k === 1 ? area.r1 === area.r2 : area.c1 === area.c2);
+    if (single) {
+      changed = true;
+      return '1';
+    }
+    if (trimmed !== '') return text;
+    changed = true;
+    return '0';
+  });
+  return changed ? out : undefined;
+}
+
 function wholeLine(texts: string[]): string | undefined {
   const written = texts.length === 3 ? WRITTEN_RANGE.exec(texts[0]) : null;
   if (!written) return undefined;
@@ -797,6 +822,24 @@ export function forHyperFormula(stored: string): string {
       const name = word.toUpperCase().replace(/^_XLFN\./, '');
       const parent = calls.at(-1)?.name ?? '';
       const args = name === 'INDEX' || name === 'CHOOSE' ? argumentsOf(formula, i) : undefined;
+      // INDEX(O20:Q20,,$H$16): a row or column left out, or 0, is all of them to Excel, and
+      // HyperFormula refuses it (#VALUE!) unless wholeLine writes the call out. Over a range of one
+      // row (or column) it is that row: written 1 (E3: 47 of the 56 places where one real
+      // workbook's calculation first parted from Excel's, feeding 12,628 formulas marked).
+      // Otherwise left out is 0, for wholeLine
+      const texts =
+        name === 'INDEX' && args && wholeLine(args.texts.map(forHyperFormula)) === undefined
+          ? indexWithLinesGiven(args.texts)
+          : undefined;
+      if (texts && args) {
+        const given = texts.map(forHyperFormula);
+        out =
+          out.slice(0, out.length - word.length) +
+          (wholeLine(given) ?? `${word}(${given.join(',')})`);
+        i = args.close;
+        word = '';
+        continue;
+      }
       const line =
         name === 'INDEX' && args ? wholeLine(args.texts.map(forHyperFormula)) : undefined;
       if (line !== undefined && args) {
@@ -864,6 +907,8 @@ export function sheetGrid(
   quoted: Map<string, string>,
   date1904: boolean,
   extent?: Extent,
+  /** cells typed or changed: each given as its formula, never as its stored value (`heldAsStored`) */
+  edited?: ReadonlySet<string>,
 ): RawCellContent[][] {
   const { ends, height } = rowEnds(sheet);
   const empty: RawCellContent[] = [];
@@ -871,8 +916,41 @@ export function sheetGrid(
   for (const [r, end] of ends)
     grid[r - 1] = Array.from({ length: end }, (): RawCellContent => null);
   for (const cell of cellList(sheet))
-    grid[cell.r - 1][cell.c - 1] = toHyperFormula(cell, quoted, date1904, extent);
+    grid[cell.r - 1][cell.c - 1] = toHyperFormula(
+      heldAsStored(cell, sheet.name) && !edited?.has(positionKey(sheet.name, cell.r, cell.c))
+        ? { value: cell.value }
+        : cell,
+      quoted,
+      date1904,
+      extent,
+    );
   return grid;
+}
+
+/** A link to a cell of another workbook, alone: '[2]1.2 BUDGET'!N43. */
+const LINKED_CELL = /^\s*(?:'\[\d+\](?:[^']|'')*'|\[\d+\][^!'"\s()]*)!\$?[A-Z]{1,3}\$?\d+\s*$/i;
+
+/** A reference to one cell, alone, on a sheet named or not: FUEL!A1, 'My sheet'!$B$2, C3. */
+const ONE_CELL = /^\s*(?:('(?:[^']|'')+'|[^!'"\s()]+)!)?\$?([A-Z]{1,3})\$?(\d+)\s*$/i;
+
+/**
+ * A formula whose value no edit can change, given to the engine as the value
+ * Excel stored: a link to another workbook's cell (the engine has not the
+ * workbook, and gives #REF!), or a reference to its own cell (Excel keeps the
+ * value, the engine gives #CYCLE!). Before, each was computed wrong in
+ * calibration, failed, and everything it fed was marked (E3: one real
+ * workbook's 259 formulas, another's FUEL!A1 = FUEL!A1).
+ */
+function heldAsStored(cell: CellModel, sheet: string): boolean {
+  if (!cell.formula || cell.array || cell.value === null || cell.value === undefined) return false;
+  if (LINKED_CELL.test(cell.formula)) return true;
+  const one = ONE_CELL.exec(cell.formula);
+  if (!one) return false;
+  const named = one[1] ? one[1].replace(/^'|'$/g, '').replaceAll("''", "'") : sheet;
+  return (
+    named.toLowerCase() === sheet.toLowerCase() &&
+    toA1(cell.r, cell.c) === `${one[2]}${one[3]}`.toUpperCase()
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1752,6 +1830,23 @@ function modelValue(computed: unknown, cell: CellModel): CellValue {
 }
 
 /**
+ * Whether two numbers are at most one apart in their 15th significant digit.
+ * A value Excel stored half way between two 15-digit numbers
+ * (0.4856102102853215) rounds to one, and the engine's value of the same
+ * sum, a bit past half way, to the other (0.485610210285322): calibration
+ * called the formula failed, and everything it fed was marked (E3: 14 such
+ * places in one real workbook fed 14,005 formulas). Only where the engine is
+ * held to Excel's stored value (`reproduces`): never where two versions'
+ * values, or a value written and the one stored, are compared.
+ */
+function withinLastDigit(a: number, b: number): boolean {
+  const larger = Math.max(Math.abs(a), Math.abs(b));
+  if (!Number.isFinite(larger) || larger === 0 || Math.sign(a) !== Math.sign(b)) return false;
+  // a little over one unit, for the binary value of each side
+  return Math.abs(a - b) <= 1.000_001 * 10 ** (Math.floor(Math.log10(larger)) - 14);
+}
+
+/**
  * Whether a computed value is the one Excel stored: numbers at the 15
  * significant digits Excel keeps, so a value it stored to the last bit
  * (0.30000000000000004) is kept rather than replaced by its rounding.
@@ -1840,9 +1935,15 @@ function storedValue(cell: CellModel, date1904: boolean): CellValue {
     : cell.value;
 }
 
-/** Whether a value computed (`asStored`) is the one stored: an empty text and an empty result read alike. */
+/** Whether a value computed (`asStored`) is the one stored: an empty text and an empty result read alike, and numbers one apart in the 15th digit (`withinLastDigit`). */
 function reproduces(computed: CellValue, stored: CellValue): boolean {
-  return sameValue(computed, stored) || ((computed === '' || computed === 0) && stored === '');
+  return (
+    sameValue(computed, stored) ||
+    (typeof computed === 'number' &&
+      typeof stored === 'number' &&
+      withinLastDigit(computed, stored)) ||
+    ((computed === '' || computed === 0) && stored === '')
+  );
 }
 
 /** A computed value as Excel would have stored it: an empty result is 0, an error its kind. */
@@ -1945,15 +2046,19 @@ export const engineBuilds = { count: 0 };
  * from it), else reloaded or built (kept-engine.ts). Release it with
  * `releaseEngine`.
  */
-function buildEngine(written: WorkbookModel): HyperFormula {
+function buildEngine(written: WorkbookModel, edited?: readonly Pos[]): HyperFormula {
   engineBuilds.count++;
   const model = readableByHyperFormula(givenToEngine(written).model);
   countText();
   textLeft = { chars: TEXT_BUDGET - textHeld(model) };
   const quoted = new Map<string, string>();
   const extent = extentOf(model);
+  const editedKeys = edited?.length
+    ? new Set(edited.map((pos) => positionKey(pos.sheet, pos.r, pos.c)))
+    : undefined;
   const sheets = model.sheets.map(
-    (sheet) => [sheet.name, sheetGrid(sheet, quoted, !!model.date1904, extent)] as const,
+    (sheet) =>
+      [sheet.name, sheetGrid(sheet, quoted, !!model.date1904, extent, editedKeys)] as const,
   );
   return engineHolding(`calc ${!!model.date1904}`, config(!!model.date1904), {
     sheets,
@@ -2145,6 +2250,8 @@ export interface RecalcReport {
   roots: Array<{ pos: Pos; reason: MarkReason; formula?: string }>;
   /** the formulas the given cells feed, by position key */
   reachOf: (starts: Pos[]) => Set<string>;
+  /** each version calibrated against: the formulas, by position key there, whose stored value the engine does not reproduce */
+  diverged: ReadonlyMap<string, CellValue>;
 }
 
 /**
@@ -2200,7 +2307,7 @@ function recalcAttempt(
     // what reading the file and calibrating left behind goes before the instance is built: the
     // build is the peak, and how much garbage it found held made it vary by 140 MB from run to run
     collectGarbage();
-    hf = buildEngine(model);
+    hf = buildEngine(model, given);
     let changed = 0;
     const stale: Pos[] = [];
     /** What calibration said of a formula: undefined when it gave no verdict. */
@@ -2418,6 +2525,7 @@ function recalcAttempt(
       stale,
       roots,
       reachOf: (starts) => reach(model, starts, graph, reader),
+      diverged: new Map(verdicts.flatMap(({ found }) => (found ? [...found.diverged] : []))),
     });
     return {
       model: out,

@@ -1467,6 +1467,15 @@ const WRITTEN_AFRESH_PHRASE = /\bxl\/drawings\/[^\s]*\.vml\b/i;
  */
 const VOLATILE_PHRASE = /^values of formulas recalculated every time\b/;
 
+/**
+ * A sheet's filter, held to the three-way rule by the item check
+ * (items-check.ts) with every version's range moved by the records it
+ * covers: read two versions at a time, a record one side added past the
+ * other's filter looks like the filter not carried (the twentieth review,
+ * r02 case A), so it is left to that check.
+ */
+const FILTER_PHRASE = /^the filter on “/;
+
 /** Who a sentence is about. */
 export type NotCarriedSide = 'main' | 'draft';
 
@@ -1659,7 +1668,8 @@ function packagePlaces(
       if (
         PARTS_PHRASE.test(phrase) ||
         WRITTEN_AFRESH_PHRASE.test(phrase) ||
-        VOLATILE_PHRASE.test(phrase)
+        VOLATILE_PHRASE.test(phrase) ||
+        FILTER_PHRASE.test(phrase)
       )
         continue;
       const place = placeOf(phrase);

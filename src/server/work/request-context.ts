@@ -31,6 +31,11 @@ export interface RequestContext {
    * with `Cache-Control: no-cache` (Ask again), and on every act, which is asked for on purpose
    */
   askingAgain?: boolean;
+  /**
+   * what the files a task had to parse cost the person, against the limit of what they asked for
+   * (api/index.ts): a search that re-reads two workbooks is not one search's worth of work
+   */
+  chargeParses?: (parsed: number) => void;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();

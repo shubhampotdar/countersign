@@ -6,7 +6,7 @@
  */
 import type { CellModel, SheetModel } from '../../../engine/browser';
 import type { SheetDiff } from '../../../shared/api/engine';
-import { FIND_SHOWN, type FoundCell } from '../../../shared/api/versions';
+import { FIND_SHOWN, foldForFind, type FoundCell } from '../../../shared/api/versions';
 import type { Selection } from '../sheet-grid/addresses';
 import { cellAt } from '../sheet-grid/axis';
 
@@ -49,10 +49,10 @@ export function placeMatches(
   return [...byPlace.entries()].toSorted(([a], [b]) => a - b).map(([, place]) => place);
 }
 
+/** Whether a cell's shown text or formula holds the (folded) words, folded as the server's search folds them. */
 function holds(cell: CellModel, words: string): boolean {
   return (
-    (cell.text ?? '').toLowerCase().includes(words) ||
-    (cell.formula ?? '').toLowerCase().includes(words)
+    foldForFind(cell.text ?? '').includes(words) || foldForFind(cell.formula ?? '').includes(words)
   );
 }
 
@@ -63,7 +63,8 @@ export function findLocally(
   after: SheetModel | undefined,
   words: string,
 ): FindAnswer {
-  const looked = words.trim().toLowerCase();
+  // any case, and no accents, as the server's search and a browser's find
+  const looked = foldForFind(words.trim());
   if (!looked) return { places: [], count: 0, more: false };
   const found: Pick<FoundCell, 'side' | 'r' | 'c'>[] = [];
   for (const [side, model] of [

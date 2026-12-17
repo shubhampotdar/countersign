@@ -4,6 +4,12 @@
  * stopped with its worker and answered with a clear error, and a new worker
  * takes its place. Tasks wait in a bounded queue; when it is full the server
  * answers 503 with Retry-After.
+ *
+ * The workers are shared fairly. Piscina is given a task only when a worker is free for it;
+ * until then each task waits here in its person's own line, and the line served next is the one
+ * whose person started a task longest ago.
+ * Nobody runs on more than all workers but one at once (one when there is only one), so another
+ * person's task starts as soon as it comes, however many tasks the first has waiting.
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -49,6 +55,15 @@ export interface PoolSettings extends WorkerSettings {
   tasksPerPerson: number;
 }
 
+/** The line of tasks run for no person (checks after a commit, deliveries): shared by them. */
+const NO_PERSON = '\u0000server';
+
+/** A task waiting here for a worker: started when its turn comes, or refused. */
+interface Waiting {
+  start: () => void;
+  refuse: (e: unknown) => void;
+}
+
 /** How long a client is asked to wait when the queue is full. */
 const RETRY_AFTER_SECONDS = 10;
 /**
@@ -73,11 +88,23 @@ export class EnginePool implements EngineWork {
   private inFlight = 0;
   /** the same, by person (request-context.ts) */
   private readonly byPerson = new Map<string, number>();
+  /** tasks given to piscina: each has a worker, or will have the next one free */
+  private running = 0;
+  /** the same, by person (NO_PERSON for the rest) */
+  private readonly runningBy = new Map<string, number>();
+  /** tasks waiting for a worker, one line per person */
+  private readonly lines = new Map<string, Waiting[]>();
+  /** when each person with tasks last had one started (a count of starts): the oldest goes next */
+  private readonly lastStart = new Map<string, number>();
+  private starts = 0;
+  /** workers one person may run on at once: all but one, so another person always has one */
+  private readonly runningMost: number;
 
   constructor(
     private readonly settings: PoolSettings,
     private readonly log: Logger,
   ) {
+    this.runningMost = Math.max(1, settings.workers - 1);
     const { filename, execArgv } = workerFile();
     const workerData: WorkerSettings = {
       blobDir: settings.blobDir,
@@ -134,13 +161,21 @@ export class EnginePool implements EngineWork {
         abort.abort();
       }, this.settings.taskTimeoutMs);
     });
+    const line = person ?? NO_PERSON;
     try {
-      const envelope = (await this.pool.run(
-        { name, args, started: port2 },
-        // piscina types its transfer list by the DOM's MessagePort, not node's
-        { transferList: [port2] as never, signal: abort.signal },
-      )) as Envelope<TaskResult<N>>;
-      return opened(envelope);
+      // a worker free for it, in its turn: until then it waits in its person's line
+      await this.turn(line, abort.signal);
+      try {
+        const envelope = (await this.pool.run(
+          { name, args, started: port2 },
+          // piscina types its transfer list by the DOM's MessagePort, not node's
+          { transferList: [port2] as never, signal: abort.signal },
+        )) as Envelope<TaskResult<N>>;
+        if (envelope.parsed) request?.chargeParses?.(envelope.parsed);
+        return opened(envelope);
+      } finally {
+        this.done(line);
+      }
     } catch (e) {
       if (request?.signal.aborted || this.destroyed) throw gone();
       throw this.explain(e, name, timedOut);
@@ -154,6 +189,84 @@ export class EnginePool implements EngineWork {
       request?.signal.removeEventListener('abort', onGone);
       clearTimeout(timer);
       port1.close();
+    }
+  }
+
+  /** Resolves when a worker is free for a task of `line`'s and it is that line's turn. */
+  private turn(line: string, signal: AbortSignal): Promise<void> {
+    if (this.destroyed) return Promise.reject(gone());
+    if (this.running < this.settings.workers && this.lines.size === 0 && this.mayRun(line)) {
+      this.take(line);
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      const waiting: Waiting = {
+        start: () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        },
+        refuse: (e) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(e);
+        },
+      };
+      // nobody waits for it any more: out of its line, never started
+      const onAbort = (): void => {
+        const queue = this.lines.get(line);
+        const at = queue?.indexOf(waiting) ?? -1;
+        if (queue && at >= 0) {
+          queue.splice(at, 1);
+          if (!queue.length) this.lines.delete(line);
+        }
+        if (!this.lines.has(line) && !this.runningBy.has(line)) this.lastStart.delete(line);
+        waiting.refuse(gone());
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      const queue = this.lines.get(line);
+      if (queue) queue.push(waiting);
+      else this.lines.set(line, [waiting]);
+      this.serve();
+    });
+  }
+
+  private mayRun(line: string): boolean {
+    return (this.runningBy.get(line) ?? 0) < this.runningMost;
+  }
+
+  private take(line: string): void {
+    this.running++;
+    this.runningBy.set(line, (this.runningBy.get(line) ?? 0) + 1);
+    this.lastStart.set(line, ++this.starts);
+  }
+
+  /** A task of `line`'s let go of its worker: the next line in turn may have it. */
+  private done(line: string): void {
+    this.running--;
+    const left = (this.runningBy.get(line) ?? 1) - 1;
+    if (left) this.runningBy.set(line, left);
+    else this.runningBy.delete(line);
+    // nothing of theirs runs or waits: forgotten
+    if (!left && !this.lines.has(line)) this.lastStart.delete(line);
+    this.serve();
+  }
+
+  /** Start waiting tasks while workers are free: next, the line whose person started one longest ago. */
+  private serve(): void {
+    while (this.running < this.settings.workers) {
+      let next: string | undefined;
+      for (const line of this.lines.keys())
+        if (
+          this.mayRun(line) &&
+          (next === undefined || (this.lastStart.get(line) ?? 0) < (this.lastStart.get(next) ?? 0))
+        )
+          next = line;
+      if (next === undefined) return;
+      const queue = this.lines.get(next) ?? [];
+      const waiting = queue.shift();
+      if (!queue.length) this.lines.delete(next);
+      if (!waiting) continue;
+      this.take(next);
+      waiting.start();
     }
   }
 
@@ -191,8 +304,19 @@ export class EnginePool implements EngineWork {
     if (this.destroyed) return;
     this.destroyed = true;
     this.closed = true;
+    // what waits here for a worker is dropped too
+    const waiting = [...this.lines.values()].flat();
+    this.lines.clear();
+    for (const w of waiting) w.refuse(gone());
     // piscina rejects what waits and terminates the workers
     await this.pool.destroy();
+  }
+
+  /** For tests: tasks waiting here for a worker. */
+  get waiting(): number {
+    let n = 0;
+    for (const queue of this.lines.values()) n += queue.length;
+    return n;
   }
 
   /** For tests: tasks running or waiting. */

@@ -81,7 +81,14 @@ Excel to recalculate when it is opened.
 recalculated, the version its unchanged cells come from (the file before an edit, Main for a merge)
 is computed in full, and each formula the change can reach is compared with the value Excel stored.
 A formula the engine does not reproduce from the same inputs keeps Excel's value after the change,
-marked "not recalculated", and so does everything it feeds. One it reproduces is recalculated. A few
+marked "not recalculated", and so does everything it feeds. One it reproduces is recalculated.
+Reproduced means equal at 15 significant digits, or one apart in the 15th: a value Excel stored just
+under half way between two 15-digit numbers and the engine's just over are the same value. A formula
+no edit can change is given to the engine as the value Excel stored, and what reads it is computed
+from that: a link to a cell of another workbook (`='[2]Budget'!N43`, which the engine cannot open), and
+a formula reading only its own cell (`=A1` in A1, a circular formula Excel keeps). Typed anew, each is
+marked. `INDEX` with its row or column left out (`INDEX(O20:Q20,,$H$16)`) is read as Excel reads it.
+A circular formula is still never computed: what it feeds is marked. A few
 are kept and marked even when reproduced, because the engine is wrong on some inputs only: `SUMX2MY2`,
 `SUMX2PY2`, `SUMXMY2`, `DEVSQ`, `AVEDEV`, and `T` or `CONCATENATE` given a range; and any formula
 whose new inputs give `#VALUE!` or `#NUM!` where Excel stored something else. A formula calibration

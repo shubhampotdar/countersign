@@ -7,7 +7,7 @@
  * and the next ask finds it done. Merging is held meanwhile, and the merge
  * itself waits for the check, whatever the deadline.
  */
-import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { CHECKING_MERGED_FILE, MERGED_FILE_UNCHECKED } from '../../src/server/workflow/merge-rules';
 import { currentRequest } from '../../src/server/work/request-context';
 import { makeXlsx } from '../helpers';
@@ -83,6 +83,12 @@ class Gate {
     this.letGo = resolve;
   });
 }
+
+// each test puts the engine back as it was, whatever order they run in and however one ends:
+// a spy left on `run` would be bound as "the real run" by the next, which then calls itself
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 afterAll(async () => {
   vi.restoreAllMocks();

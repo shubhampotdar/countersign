@@ -402,7 +402,8 @@ range's own columns, so it takes in the draft's records too, and two sides exten
 agree instead of conflicting. A note typed beside the records, in other columns, neither stops it nor
 is taken in. The same holds for a defined name, a table, a validation or conditional-format range and
 a print area. A range ending just before the run, covering none of it, is left as written. The merge
-names each formula carried, and each left short, in a notice; the self-check knows the rule
+names each formula carried, and each left short, in a notice; a line holding a record a sort
+moved there is no record added, and is named in neither. The self-check knows the rule
 ([`formula.ts`](../src/engine/xlsx/formula.ts) `AxisMap.rangeEnd`).
 
 **Cells.** Every cell is compared in merged coordinates, with formulas from all three versions
@@ -634,8 +635,10 @@ Two edits to different sentences of one paragraph are combined, both kept
 first sentence, the draft "advance" to "arrears" in the second, and the merged paragraph holds both.
 Two edits in one sentence are a conflict, however far apart their words: each side wrote its
 sentence whole, and the two together can say what neither wrote ("may not sublicense … to any
-Affiliate"). A sentence ends at a full stop, question or exclamation mark (not after a title such as
-"Mr." or an initial); a whole sentence inserted or deleted touches no other, and an edit that joins
+Affiliate"). A sentence ends at a full stop, question or exclamation mark followed by a capital letter, an
+opening quote or bracket, or the paragraph's end; not after an abbreviation ("Mr.", "No.", "Sch.",
+an initial) or a dotted run ("a.m.", "U.K.", "e.g."), so "5 p.m. on 1 June" and "2.5 per cent. a
+year" stay one sentence. In doubt it is no end, and the paragraph is asked; a whole sentence inserted or deleted touches no other, and an edit that joins
 or splits sentences touches both. Words side by side, the same words changed differently, or two
 insertions at one place are still a conflict too. The draft's formatting, style, list and notes of that paragraph must be as they
 were, since only its words cross over. Its words are laid on Main's own runs, so Main's bold words,

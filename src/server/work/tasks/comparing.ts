@@ -3,10 +3,12 @@
  * comment's anchor to a later version, "who last changed this", the built-in
  * checks, and what changed as the evidence pack lists it.
  */
+import { foldForFind } from '../../../shared/api/versions';
 import {
   type Anchor,
   type AnyDiff,
   type AnyModel,
+  type AxisEntry,
   type BlockDiff,
   type CellChange,
   type CellModel,
@@ -20,6 +22,7 @@ import {
   type FileKind,
   outputsFedDetailed,
   type Pos,
+  type SheetDiff,
   type WorkbookDiff,
 } from '../../../engine';
 import type { z } from 'zod';
@@ -253,9 +256,20 @@ function cellEntry(sheet: string, c: CellChange): EvidenceCellChange {
 function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
   const cells: EvidenceCellChange[] = [];
   const structural: EvidenceStructuralChange[] = [];
+  const rowMatching: NonNullable<EvidencePack['whatChanged']['rowMatching']> = [];
+  const rowsMatchedByKey: NonNullable<EvidencePack['whatChanged']['rowsMatchedByKey']> = [];
   for (const s of changed.sheets) {
     // a sheet changed names the sheet on at least one side
     const sheet = s.newName ?? s.oldName ?? '';
+    // how its rows were matched, as the engine says: never what a setting asked for
+    if (s.rowMatching)
+      rowMatching.push({
+        sheet,
+        by: s.rowMatching.by,
+        uncertainRows: s.rowMatching.uncertain.length,
+      });
+    const key = keyColumnOf(s);
+    if (key) rowsMatchedByKey.push({ sheet, ...key });
     if (s.status === 'added' || s.status === 'removed' || s.status === 'renamed')
       structural.push({ kind: `sheet-${s.status}`, sheet, from: s.oldName });
     for (const st of s.structural) structural.push({ ...st, sheet });
@@ -271,7 +285,23 @@ function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
     alsoDifferent: changed.alsoDifferent ?? [],
     notices: changed.notices ?? [],
     notRecalculated: changed.notRecalculated ?? [],
+    rowMatching,
+    ...(rowsMatchedByKey.length ? { rowsMatchedByKey } : {}),
   };
+}
+
+/**
+ * The key column a sheet's rows were matched by, as the engine reported it (by 'key', with the
+ * column and its header): read as the engine may give it once it takes keys (E5), and never
+ * otherwise. None for a sheet matched by what its rows hold.
+ */
+function keyColumnOf(sheet: SheetDiff): { column: number; header: string } | null {
+  const matching: unknown = sheet.rowMatching;
+  if (!matching || typeof matching !== 'object') return null;
+  const { by, column, header } = matching as Record<string, unknown>;
+  if (by !== 'key' || typeof column !== 'number' || !Number.isInteger(column) || column < 1)
+    return null;
+  return { column, header: typeof header === 'string' ? header : '' };
 }
 
 /** An entry of the other lists, the engine's whole (`sheet` null where it has none). */
@@ -430,10 +460,12 @@ function shownText(cell: CellModel): string {
 /**
  * "Find in this sheet" (a comparison the browser draws a part at a time, so its own find cannot
  * reach the rest): the cells of one compared sheet, on both sides, whose shown text or formula
- * (without its "=") holds `q`, in any letters. `sheet` is the sheet's name in the later
+ * (without its "=") holds `q`, folded as foldForFind folds. `sheet` is the sheet's name in the later
  * workbook, or in the earlier for a sheet removed; a renamed sheet is searched under each name,
- * as the comparison pairs them. The later side first, each row by row; the first `shown`, and
- * how many there are, counted up to `countMost` (`more` past it).
+ * as the comparison pairs them. Each cell once, as the grid draws it: the later side's matches,
+ * then the earlier side's whose cell the comparison pairs with no later match (a deleted row or
+ * column, or a value the change took away), each row by row. The first `shown`, and how many
+ * there are, counted up to `countMost` (`more` past it).
  */
 export async function findInComparison(
   ctx: WorkContext,
@@ -451,20 +483,30 @@ export async function findInComparison(
     { on: 'new' as const, sheet: after.sheets.find((x) => x.name === pair.newName) },
     { on: 'old' as const, sheet: before.sheets.find((x) => x.name === pair.oldName) },
   ];
-  const q = args.q.toLowerCase();
+  const q = foldForFind(args.q);
   const matches: FoundCell[] = [];
   let count = 0;
   let more = false;
+  // the later side's cells found, by "row:col": an earlier cell paired with one is that cell
+  const foundLater = new Set<string>();
+  const rowOf = lineMap(pair.rows, pair.status);
+  const colOf = lineMap(pair.cols, pair.status);
   for (const { on, sheet } of sides) {
     if (!sheet) continue;
     const found: Array<{ cell: CellModel; in: FoundCell['in'] }> = [];
     for (const cell of Object.values(sheet.cells)) {
-      const where = shownText(cell).toLowerCase().includes(q)
+      const where = foldForFind(shownText(cell)).includes(q)
         ? 'value'
-        : cell.formula?.toLowerCase().includes(q)
+        : cell.formula !== undefined && foldForFind(cell.formula).includes(q)
           ? 'formula'
           : null;
       if (!where) continue;
+      if (on === 'new') foundLater.add(`${cell.r}:${cell.c}`);
+      else {
+        const [r, c] = [rowOf(cell.r), colOf(cell.c)];
+        // the same cell, found on the later side already: one place on the grid
+        if (r !== null && c !== null && foundLater.has(`${r}:${c}`)) continue;
+      }
       if (count === args.countMost) {
         more = true;
         break;
@@ -478,4 +520,18 @@ export async function findInComparison(
     if (more) break;
   }
   return { matches, count, more };
+}
+
+/**
+ * An earlier line's number in the later version, as a sheet's comparison pairs them; null for a
+ * line deleted. A sheet compared with nothing to list keeps its lines where they were.
+ */
+function lineMap(
+  lines: readonly AxisEntry[],
+  status: SheetDiff['status'],
+): (old: number) => number | null {
+  if (!lines.length) return (old) => (status === 'unchanged' || status === 'renamed' ? old : null);
+  const paired = new Map<number, number | null>();
+  for (const line of lines) if (line.old !== null) paired.set(line.old, line.new);
+  return (old) => paired.get(old) ?? null;
 }

@@ -22,8 +22,10 @@ function server(): {
   queue: TileQueue;
   asked: string[];
   open: Map<string, { ok: () => void; refuse: (e: Error) => void }>;
+  errors: string[];
 } {
   const asked: string[] = [];
+  const errors: string[] = [];
   const open = new Map<string, { ok: () => void; refuse: (e: Error) => void }>();
   const queue = new TileQueue({
     load: (tile: Tile) =>
@@ -35,11 +37,11 @@ function server(): {
         });
       }),
     onSheet: () => undefined,
-    onError: () => undefined,
+    onError: (words) => errors.push(words),
     onChange: () => undefined,
   });
   queue.start();
-  return { queue, asked, open };
+  return { queue, asked, open, errors };
 }
 
 /** Eight tiles: 200 rows by 200 columns. */
@@ -173,5 +175,31 @@ describe('tiles asked for a few at a time', () => {
     await answer(open, asked[0]);
     await queue.need(one);
     expect(asked).toHaveLength(1);
+  });
+
+  it('while it waits as the server said, it is busy, not failed: nothing is said as an error (sixteenth look, should 6)', async () => {
+    for (const wait of [2, 30]) {
+      const { queue, asked, open, errors } = server();
+      const one = JUMP.slice(0, 1);
+      queue.show(one);
+      open.get(asked[0])?.refuse(new ApiError('Too busy.', 'refused', 429, null, null, wait));
+      open.clear();
+      await settle();
+      expect(errors).toEqual([]);
+      expect(queue.serverBusy).toBe(true);
+      await vi.advanceTimersByTimeAsync(wait * 1000);
+      await answer(open, asked[1]);
+      expect(queue.serverBusy).toBe(false);
+      expect(queue.stateOf(one[0])).toBe('loaded');
+    }
+  });
+
+  it('a final failure is said as an error', async () => {
+    const { queue, asked, open, errors } = server();
+    queue.show(JUMP.slice(0, 1));
+    open.get(asked[0])?.refuse(new ApiError('Broken.', 'refused', 500));
+    await settle();
+    expect(errors).toEqual(['Broken.']);
+    expect(queue.serverBusy).toBe(false);
   });
 });

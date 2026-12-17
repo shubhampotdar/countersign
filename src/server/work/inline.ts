@@ -3,6 +3,7 @@
  * tests, where nothing waits on the event loop. Arguments and results are
  * copied as they would be between threads, so what works here works in a worker.
  */
+import { currentRequest } from './request-context';
 import { DiskBlobStore } from '../blobs/disk-blob-store';
 import {
   type EngineWork,
@@ -33,7 +34,11 @@ export class InlineWork implements EngineWork {
   }
 
   async run<N extends TaskName>(name: N, args: TaskArgs<N>): Promise<TaskResult<N>> {
+    const before = this.ctx.models.parses;
     const envelope = await runTask(await this.table, this.ctx, name, structuredClone(args));
+    // as a worker's are (pool.ts)
+    const parsed = this.ctx.models.parses - before;
+    if (parsed) currentRequest()?.chargeParses?.(parsed);
     return opened(structuredClone(envelope)) as TaskResult<N>;
   }
 

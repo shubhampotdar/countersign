@@ -69,6 +69,8 @@ class PairCache<V> {
 
 export class ModelStore {
   private readonly cache: ByteLru<unknown>;
+  /** files parsed so far, each a cache miss: what a task cost beyond what was kept (pool.ts) */
+  parses = 0;
   private readonly contexts = new PairCache<DiffContext>();
   private readonly diffs = new PairCache<WorkbookDiff>();
 
@@ -87,9 +89,10 @@ export class ModelStore {
   model<K extends FileKind>(kind: K, ref: string): Promise<ModelOf<K>> {
     const { blob, notRecalculated } = readModelRef(ref);
     if (!notRecalculated.length || kind !== 'xlsx')
-      return this.memo(`model:${kind}:${blob}`, async () =>
-        engineFor(kind).parse(await this.blobs.get(blob), { limits: this.limits }),
-      );
+      return this.memo(`model:${kind}:${blob}`, async () => {
+        this.parses++;
+        return engineFor(kind).parse(await this.blobs.get(blob), { limits: this.limits });
+      });
     return this.memo(
       `model:${kind}:${ref}`,
       async () =>
@@ -99,9 +102,10 @@ export class ModelStore {
 
   /** Parse a file not stored yet, keeping its model under the hash it will be stored by. */
   staged<K extends FileKind>(kind: K, path: string, sha256: string): Promise<ModelOf<K>> {
-    return this.memo(`model:${kind}:${sha256}`, async () =>
-      engineFor(kind).parse(await readFile(path), { limits: this.limits }),
-    );
+    return this.memo(`model:${kind}:${sha256}`, async () => {
+      this.parses++;
+      return engineFor(kind).parse(await readFile(path), { limits: this.limits });
+    });
   }
 
   /** The three-way merge of `key`, as a dry run. */

@@ -422,7 +422,7 @@ export class AxisMap {
       for (let line = end + 1; line <= run.end; line++) if (inside(line)) last = line;
       // named when it now reads a record the other side added
       for (let line = run.start; line <= last; line++)
-        if (within(run.theirs, line)) {
+        if (within(run.theirs, line) && !this.holdsMoved(line)) {
           runReads.carried++;
           break;
         }
@@ -430,9 +430,19 @@ export class AxisMap {
     }
     // a line other than the formula's own: written in a line a side added, reading the data
     // above, it is that line's content, not a formula stopping short of records (minor 10)
-    const lines = [...run.mine.keys(), ...run.theirs.keys()].filter((line) => line !== own);
+    // nor a line holding a record a sort moved there: no record was added (the twentieth review, r09 M)
+    const lines = [...run.mine.keys(), ...run.theirs.keys()].filter(
+      (line) => line !== own && !this.holdsMoved(line),
+    );
     if (a < b && end === run.start - 1 && lines.some(inside)) runReads.before++;
     return end;
+  }
+
+  /** Whether a line of the result holds a record moved there from one of this side's lines. */
+  private holdsMoved(line: number): boolean {
+    if (!this.records) return false;
+    for (const to of this.records.values()) if (to === line) return true;
+    return false;
   }
 
   private lastSurviving(a: number, b: number): number | null {

@@ -195,11 +195,33 @@ export const EvidencePack = z.object({
     notices: z.array(z.string()),
     /** cells whose formulas could not be recalculated, so their values may be out of date */
     notRecalculated: z.array(z.string()),
-    /**
-     * the columns rows were matched by, per sheet, when the file has any ("Match rows by…");
-     * absent when rows were matched by their content, and from packs made before keys were kept
-     */
+    /** no longer given: packs made before it was replaced by `rowsMatchedByKey` may hold it */
     rowKeys: z.array(z.object({ sheet: z.string(), column: z.number().int() })).optional(),
+    /**
+     * the sheets the comparison above matched rows by a key column ("Match rows by…"), as it
+     * reported them: for a merged request, as recorded with the merge when it was made. The
+     * column (1-based) and its header. Absent when every sheet's rows were matched by what they
+     * hold; never the file's setting alone
+     */
+    rowsMatchedByKey: z
+      .array(z.object({ sheet: z.string(), column: z.number().int().min(1), header: z.string() }))
+      .optional(),
+    /**
+     * a workbook's: how the comparison above matched each sheet's rows, as the engine reported
+     * it: by what they hold (`content`), partly by position when its work budget ran out
+     * (`position`), or by a key column (`key`, named in `rowsMatchedByKey`); `uncertainRows` counts the earlier version's rows another matching, about as
+     * likely, reads as a different record. Each sheet paired by the comparison; absent for a
+     * document, and from packs made before it was given
+     */
+    rowMatching: z
+      .array(
+        z.object({
+          sheet: z.string(),
+          by: z.enum(['content', 'position', 'key']),
+          uncertainRows: z.number().int().min(0),
+        }),
+      )
+      .optional(),
   }),
   keyOutputImpact: z
     .object({

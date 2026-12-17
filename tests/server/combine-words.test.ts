@@ -5,10 +5,10 @@
  * says which it used.
  */
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseDocx } from '../../src/engine/docx/parse';
-import { shownCombined } from '../../src/server/bounds';
-import { ENTRIES_SHOWN, TEXT_SHOWN } from '../../src/shared/api/bounds';
+import { markedCombined, shownCombined } from '../../src/server/bounds';
+import { COMBINED_MARKED, ENTRIES_SHOWN, TEXT_SHOWN } from '../../src/shared/api/bounds';
 import {
   ApiClient,
   openTestServices,
@@ -272,6 +272,33 @@ describe('a merge is of what its preview was worked out on', () => {
     expect(s.wf.file(file.id).mainVersionId).toBe(shown.mainVersionId);
   });
 
+  it('is refused when the setting changes while the merged file is being written', async () => {
+    const { ws, cr, file, at } = await wordsApart(false);
+    const decided = Object.fromEntries(
+      (await previewOf(cr.id)).conflicts.map((c) => [c.id, 'branch']),
+    );
+    const shown = await previewOf(cr.id, decided);
+    // the window: after the merge was worked out and checked against the preview, before it writes
+    const run = s.wf.engine.run.bind(s.wf.engine);
+    const spy = vi.spyOn(s.wf.engine, 'run').mockImplementation(async (name, args) => {
+      if (name === 'writeMerge') await setWords(ws, true);
+      return run(name, args);
+    });
+    try {
+      const refused = await send(cr.id, shown, decided);
+      expect(refused.status, JSON.stringify(refused.json).slice(0, 300)).toBe(409);
+      expect(refused.json).toMatchObject({ reason: 'changed_since_shown' });
+      expect(spy.mock.calls.some(([name]) => name === 'writeMerge')).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+    // nothing landed: Main as it was, the request open, no merge recorded
+    expect(s.wf.file(file.id).mainVersionId).toBe(shown.mainVersionId);
+    expect(s.wf.cr(cr.id).status).toBe('open');
+    expect(s.db.merges.succeeded(cr.id)).toBeUndefined();
+    expect(await textOfMain(file.id, at)).not.toContain('lastly.');
+  });
+
   it('merges as before when nothing changed since', async () => {
     const { cr, file, at, words } = await wordsApart(false);
     const conflict = (await previewOf(cr.id)).conflicts[0].id;
@@ -330,6 +357,38 @@ describe('the paragraphs a merge combined', () => {
       })
     ).json as { combined?: number[] };
     expect(diff).not.toHaveProperty('combined');
+  });
+
+  it('are marked by a merged-file diff up to a bound, however large the document', async () => {
+    const { cr } = await wordsApart();
+    // a document whose merge combined more paragraphs than are marked: the merge as worked out,
+    // with that many combined
+    const many = Array.from({ length: COMBINED_MARKED + 50 }, (_, i) => ({
+      block: i,
+      text: `P${i}`,
+    }));
+    const computeMerge = s.wf.computeMerge.bind(s.wf);
+    const spy = vi.spyOn(s.wf, 'computeMerge').mockImplementation(async (...args) => ({
+      ...(await computeMerge(...args)),
+      combined: many,
+    }));
+    try {
+      const diff = await una.call('POST', `/change-requests/${cr.id}/merged-diff`, {
+        json: { resolutions: {} },
+      });
+      expect(diff.status, JSON.stringify(diff.json).slice(0, 300)).toBe(200);
+      const answer = diff.json as { combined?: number[]; combinedCount?: number };
+      expect(answer.combined).toHaveLength(COMBINED_MARKED);
+      expect(answer.combined?.slice(0, 3)).toEqual([0, 1, 2]);
+      expect(answer.combinedCount).toBe(COMBINED_MARKED + 50);
+    } finally {
+      spy.mockRestore();
+    }
+    // the cut itself: the first so many, and how many only when cut
+    const three = many.slice(0, 3);
+    expect(markedCombined(three, 2)).toEqual({ combined: [0, 1], combinedCount: 3 });
+    expect(markedCombined(three, 3)).toEqual({ combined: [0, 1, 2] });
+    expect(markedCombined([], 3)).toEqual({});
   });
 
   it('are shown a page at a time, each clipped, with how many there are', () => {

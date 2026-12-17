@@ -24,6 +24,12 @@ export const GONE_SHOWN = 1000;
 /** the ids of conflicts a merged-file diff does not mark (`unplaced`); `unplacedCount` gives how many */
 export const UNPLACED_SHOWN = 1000;
 
+/**
+ * At most this many places of combined paragraphs a merged-file diff marks (MergedDiff.combined):
+ * a number each, so about 60 KB at most, whatever the document
+ */
+export const COMBINED_MARKED = 10_000;
+
 /** the problems a refused request names in `fields`; `fieldCount` gives how many there are */
 export const FIELDS_SHOWN = 50;
 

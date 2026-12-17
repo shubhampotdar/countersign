@@ -35,6 +35,15 @@ function invoices(name: string): SheetModel {
   };
 }
 
+/** The engine's answer as it is today: rows matched by what they hold, no column offered. */
+function comparedByContent(): unknown {
+  const diff = diffWorkbooks(
+    { sheets: [invoices('invoices')] },
+    { sheets: [invoices('Invoices 2026')] },
+  );
+  return JSON.parse(JSON.stringify(diff));
+}
+
 /** The engine's answer for a sheet renamed from "invoices" to "Invoices 2026", keyable by A. */
 function comparison(): unknown {
   const diff = diffWorkbooks(
@@ -57,7 +66,11 @@ const VIEWER_ACCESS = {
   refusals: { contribute: 'You are a viewer in this workspace.' },
 };
 
-function open(access: unknown = file1.access, saved: FakeAnswer = { rowKeys: [] }): FakeCall[] {
+function open(
+  access: unknown = file1.access,
+  saved: FakeAnswer = { rowKeys: [] },
+  compared: () => unknown = comparison,
+): FakeCall[] {
   const { calls } = fakeApi({
     '/instance': INSTANCE,
     '/me': PRIYA,
@@ -67,7 +80,7 @@ function open(access: unknown = file1.access, saved: FakeAnswer = { rowKeys: [] 
     '/files/1/row-keys': saved,
     '/versions/14': LATER,
     '/versions/12': EARLIER,
-    '/versions/12/compare/14': comparison,
+    '/versions/12/compare/14': compared,
   });
   render(
     <MemoryRouter initialEntries={['/v/14?compare=12']}>
@@ -101,6 +114,15 @@ describe('Match rows by… on a compared workbook', () => {
       'The choice was not saved: A workbook keeps at most 500 row keys.',
     );
     expect(comparisons(calls)).toBe(1);
+  });
+
+  it('says the rows were matched by what they hold, and offers no picker, while the engine matches by nothing else (sixteenth look)', async () => {
+    // a column saved with the file is not used until the engine matches rows by it (E5): the line
+    // goes by what the comparison reports, never by what was saved
+    open(file1.access, { rowKeys: [{ sheet: 'invoices', column: 1 }] }, comparedByContent);
+    await until(() => screen.queryByTestId('row-matching') !== null);
+    expect(screen.getByTestId('row-matching').textContent).toBe('Rows matched by what they hold.');
+    expect(picker()).toBeNull();
   });
 
   it('is not offered to someone who may only read', async () => {

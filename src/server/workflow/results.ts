@@ -132,9 +132,16 @@ export class Results {
       waiting.join(request?.signal);
       this.waiting.set(key, waiting);
       const run = (): Promise<TaskResult<N>> => this.engine.run(name, args);
-      // counted against whoever asked first; dropped only when nobody waits
+      // counted against whoever asked first, with what it parsed; dropped only when nobody waits
       const started = request
-        ? asRequest({ person: request.person, signal: waiting.signal }, run)
+        ? asRequest(
+            {
+              person: request.person,
+              signal: waiting.signal,
+              ...(request.chargeParses ? { chargeParses: request.chargeParses } : {}),
+            },
+            run,
+          )
         : run();
       return started
         .catch((error: unknown) => {

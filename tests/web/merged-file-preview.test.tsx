@@ -8,7 +8,7 @@
  */
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DocModel, WorkbookModel } from '../../src/engine/browser';
 import { diffDocs } from '../../src/engine/docx/diff';
 import { diffWorkbooks } from '../../src/engine/xlsx/diff';
@@ -286,6 +286,9 @@ describe('the merged file as a diff, before merging', () => {
   });
 });
 
+/** The paragraph the preview marks as combined from both sides' edits. */
+const combinedParagraph = (): Element | null => document.querySelector('.blk.combined');
+
 describe('paragraphs the merge combined (fifteenth look, should 4)', () => {
   const before: DocModel = {
     blocks: [
@@ -328,6 +331,52 @@ describe('paragraphs the merge combined (fifteenth look, should 4)', () => {
     expect(marked.textContent).toContain('quarterly');
     expect(marked.textContent).toContain('(holds both sides’ edits)');
     expect(marked.classList.contains('sel')).toBe(true);
+  });
+
+  it('says how many combined paragraphs are past those outlined (sixteenth look)', async () => {
+    fakeApi({
+      [PATH]: (call: FakeCall) => ({ ...(docAnswer(call) as object), combinedCount: 12_000 }),
+    });
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} show={{ block: 1 }} />);
+    expect((await screen.findByTestId('merged-preview-combined-more')).textContent).toBe(
+      '11,999 more paragraphs hold both sides’ edits than are outlined here: the merge page lists them.',
+    );
+  });
+
+  it('says nothing more when every combined paragraph is outlined', async () => {
+    fakeApi({ [PATH]: docAnswer });
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} show={{ block: 1 }} />);
+    await until(() => document.querySelector('.blk.combined') !== null);
+    expect(screen.queryByTestId('merged-preview-combined-more')).toBeNull();
+  });
+
+  it('scrolls the paragraph itself into view once the file is drawn, and again when asked again (sixteenth look, should 5)', async () => {
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this);
+    });
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    try {
+      fakeApi({ [PATH]: docAnswer });
+      const { rerender } = render(
+        <MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} show={{ block: 1 }} />,
+      );
+      await until(() => document.querySelector('.blk.combined') !== null);
+      // not only the section, while the file was still being worked out: the paragraph, once there
+      await until(() => scrolled.at(-1) === combinedParagraph());
+      const scrolledBefore = scrolled.length;
+      // the same paragraph asked for again (the page scrolled away meanwhile): shown again
+      rerender(
+        <MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} show={{ block: 1 }} />,
+      );
+      await until(() => scrolled.length > scrolledBefore);
+      expect(scrolled.at(-1)).toBe(combinedParagraph());
+    } finally {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
   });
 });
 
@@ -504,7 +553,15 @@ describe('on the merge page', () => {
     expect(items).toHaveLength(2);
     expect(items[1].textContent).toContain('Notice of three months…');
     expect(list.textContent).toContain('and 7 more, marked in the merged file');
-    fireEvent.click(within(items[1]).getByRole('button', { name: 'Show it in the merged file' }));
+    // each button names its paragraph, so a list of them is not nine of the same (minor)
+    expect(within(items[0]).getByRole('button').getAttribute('aria-label')).toBe(
+      'Show “The rent is 120, paid quarterly.” in the merged file',
+    );
+    fireEvent.click(
+      within(items[1]).getByRole('button', {
+        name: 'Show “Notice of three months…” in the merged file',
+      }),
+    );
     await until(() => calls.some((c) => c.path === '/change-requests/5/merged-diff'));
     expect(screen.getByTestId('merged-preview-open').getAttribute('aria-expanded')).toBe('true');
   });

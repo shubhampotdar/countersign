@@ -6,7 +6,7 @@
  * draft cannot even be compared, the Changes tab says so in place of the comparison. The merge
  * page, whose preview is refused as too large (413), says so too, with the way back, and no retry.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import type { ChangeRequestPageData } from '../../src/shared/api/change-requests';
@@ -186,6 +186,42 @@ describe('a change that could not be compared, in lists', () => {
     openAt('/w/1?status=open', { '/workspaces/1': { ...workspacePage, requests } });
     const said = await screen.findAllByTestId('row-refused');
     expect(said[0]?.textContent).toContain(NOT_READ);
+  });
+});
+
+/**
+ * Counts stored by the comparison before it changed (another way of counting): shown, with the
+ * line that says so, rather than an empty row, until the comparison is made again.
+ */
+describe('counts from before the comparison changed, in lists (sixteenth look)', () => {
+  const EARLIER = 'Counted before the comparison changed. Open it to compare again.';
+  const earlier = { kind: 'not_checked', message: EARLIER } as const;
+
+  it('the file’s version history shows them, and says they are earlier', async () => {
+    const versions = filePage.versions.map((v, i) =>
+      i === 0 && v.changes
+        ? { ...v, changes: { ...v.changes, refusal: earlier, earlier: true } }
+        : v,
+    );
+    openAt('/f/1', { '/files/1': { ...filePage, versions } });
+    fireEvent.click(await screen.findByTestId('tab-history'));
+    const row = (await screen.findByTestId('version-refused')).closest(
+      '[data-testid="version-row"]',
+    ) as HTMLElement;
+    expect(within(row).getByTestId('version-refused').textContent).toBe(EARLIER);
+    expect(within(row).queryByTestId('version-kinds')).not.toBeNull();
+  });
+
+  it('the workspace’s requests show them, and say they are earlier', async () => {
+    const requests = workspacePage.requests.map((r) => ({
+      ...r,
+      diff: { ...r.diff, refusal: earlier, earlier: true },
+    }));
+    openAt('/w/1?status=open', { '/workspaces/1': { ...workspacePage, requests } });
+    const said = await screen.findAllByTestId('row-refused');
+    expect(said[0]?.textContent).toBe(EARLIER);
+    const row = said[0]?.closest('[data-testid="request-row"]') as HTMLElement;
+    expect(within(row).queryByTestId('row-kinds')).not.toBeNull();
   });
 });
 

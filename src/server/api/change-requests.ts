@@ -29,7 +29,14 @@ import {
 import { FileReply, OK, RawJson, type Route, route } from './route';
 import { selfCheckOf, storedNotCarried } from '../not-carried';
 import { CONFLICTS_PAGE, GONE_SHOWN, UNPLACED_SHOWN } from '../../shared/api/bounds';
-import { clipDeep, clipText, shownCombined, shownConflict, unmarked } from '../bounds';
+import {
+  clipDeep,
+  clipText,
+  markedCombined,
+  shownCombined,
+  shownConflict,
+  unmarked,
+} from '../bounds';
 import { decidedConflictOf } from '../evidence';
 import {
   commentView,
@@ -648,7 +655,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             kind: 'docx' as const,
             ...shown,
             // the paragraphs the merge combined, where they are in the merged file
-            ...(plan.combined?.length ? { combined: plan.combined.map((c) => c.block) } : {}),
+            ...markedCombined(plan.combined),
             outputs: null,
           };
         // the key outputs on the sheet shown; the diff shows without them

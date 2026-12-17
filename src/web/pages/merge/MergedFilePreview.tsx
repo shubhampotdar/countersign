@@ -16,6 +16,7 @@ import {
   type MergedDiff,
 } from '../../../shared/api/change-requests';
 import { call } from '../../api/call';
+import { shownCount } from '../../format';
 import { isCancelled, toApiError } from '../../api/client';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { cellKey, parseA1 } from '../../components/sheet-grid/addresses';
@@ -155,15 +156,32 @@ const MARKS_WORDS =
   'What your decisions wrote is outlined with a dashed line; conflicts not decided yet, showing ' +
   `${T.main}’s for now, with a dotted one.`;
 
+/** Combined paragraphs past those the preview outlines (it outlines the first COMBINED_MARKED). */
+function CombinedPast({
+  answer,
+}: {
+  answer: Extract<MergedDiff, { kind: 'docx' }>;
+}): ReactElement | null {
+  const past = (answer.combinedCount ?? 0) - (answer.combined?.length ?? 0);
+  if (past <= 0) return null;
+  return (
+    <p className="small muted" data-testid="merged-preview-combined-more">
+      {past === 1
+        ? 'One more paragraph holds both sides’ edits than are outlined here: the merge page lists it.'
+        : `${shownCount(past)} more paragraphs hold both sides’ edits than are outlined here: the merge page lists them.`}
+    </p>
+  );
+}
+
 function Compared({
   answer,
   resolutions,
-  block,
+  reveal,
 }: {
   answer: MergedDiff;
   resolutions: Resolutions;
-  /** a document's paragraph to select */
-  block: number | undefined;
+  /** a document's paragraph to select and show: a new object each time it is asked for */
+  reveal: { block: number } | null;
 }): ReactElement {
   if (answer.kind === 'refused') {
     return (
@@ -181,12 +199,13 @@ function Compared({
       <>
         {marks.size > 0 ? <p className="small muted">{MARKS_WORDS}</p> : null}
         <Unplaced answer={answer} where="in this document" resolutions={resolutions} />
+        <CombinedPast answer={answer} />
         <DocDiffView
           diff={answer.diff}
           before={answer.before}
           after={answer.after}
           decisionMarks={marks}
-          initialBlock={block}
+          reveal={reveal}
         />
       </>
     );
@@ -239,9 +258,7 @@ export function MergedFilePreview({
     setShownFor(show);
     if (show) setOpen(true);
   }
-  useEffect(() => {
-    if (show) section.current?.scrollIntoView?.({ block: 'start' });
-  }, [show]);
+
   const [shown, setShown] = useState<Shown>({ state: 'reading' });
   // the page draws its decisions afresh each time; asked again only when they change (their token)
   const token = decisionsToken(resolutions);
@@ -320,6 +337,16 @@ export function MergedFilePreview({
       ? answer
       : null;
   const failed = shown.state === 'failed' ? shown : null;
+  // the paragraph asked for, once the merged file is drawn with it selected: brought into the
+  // page's view (whose scroll padding keeps it clear of the merge footer), once each time asked
+  const revealed = useRef<{ block: number } | null>(null);
+  useEffect(() => {
+    if (!show || revealed.current === show || !current) return;
+    const paragraph = section.current?.querySelector('.blk.sel');
+    if (!paragraph) return;
+    revealed.current = show;
+    paragraph.scrollIntoView?.({ block: 'center' });
+  });
   return (
     <section
       ref={section}
@@ -388,7 +415,7 @@ export function MergedFilePreview({
                   answer={current}
                   onShow={(sheet) => setAsked((was) => ({ ...was, sheet, now: true }))}
                 />
-                <Compared answer={current} resolutions={resolutions} block={show?.block} />
+                <Compared answer={current} resolutions={resolutions} reveal={show} />
               </>
             ) : (
               <output className="small muted" data-testid="merged-preview-reading">

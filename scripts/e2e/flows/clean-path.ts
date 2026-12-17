@@ -10,6 +10,45 @@ import { api, attempt, json, type ChangeRequestJson, type FileJson } from '../ap
 import { DATA, assert, ok, stampKey } from '../harness';
 import type { Ui } from '../ui';
 
+/** The narrowest screen measured: a phone. */
+const PHONE_PX = 375;
+/** A box narrower than this cannot show what is typed in it. */
+const FIND_BOX_LEAST_PX = 120;
+
+/**
+ * Find in this sheet at a phone's width (sixteenth web look, should 4): the box keeps a usable
+ * width and every button stays inside the bar, which wraps rather than cutting Close off.
+ */
+async function findBarOnAPhone(ui: Ui): Promise<void> {
+  const { page } = ui;
+  const viewport = page.viewport();
+  if (!viewport) throw new Error('The page has no viewport to narrow');
+  await page.setViewport({ ...viewport, width: PHONE_PX });
+  try {
+    await page.click('button[aria-label="Find in this sheet"]');
+    await page.waitForSelector('[data-testid="find-bar"] input');
+    const measured = await page.$eval('[data-testid="find-bar"]', (bar) => {
+      const edge = bar.getBoundingClientRect();
+      const box = (bar.querySelector('input') as HTMLElement).getBoundingClientRect();
+      const cut = [...bar.querySelectorAll('button')]
+        .filter((button) => {
+          const at = button.getBoundingClientRect();
+          return at.left < edge.left - 1 || at.right > Math.min(edge.right, innerWidth) + 1;
+        })
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
+      return { box: box.width, cut };
+    });
+    assert(
+      measured.box >= FIND_BOX_LEAST_PX && measured.cut.length === 0,
+      `Find in this sheet at ${PHONE_PX} px: a box ${Math.round(measured.box)} px wide, every button inside the bar${measured.cut.length ? ` (cut off: ${measured.cut.join(', ')})` : ''}`,
+    );
+    await ui.shot('07b-find-on-a-phone');
+    await page.keyboard.press('Escape');
+  } finally {
+    await page.setViewport(viewport);
+  }
+}
+
 export async function cleanPath(ui: Ui): Promise<void> {
   const { page } = ui;
   console.log(
@@ -85,6 +124,7 @@ export async function cleanPath(ui: Ui): Promise<void> {
   await ui.click('tab-changes');
   await page.waitForSelector('[data-testid="diff-grid"]');
   await ui.shot('07-diff-overview');
+  await findBarOnAPhone(ui);
   await ui.clickText('[data-testid="change-item"]', 'Operating expenses');
   await page.waitForSelector('[data-testid="inspector"]');
   await ui.type(

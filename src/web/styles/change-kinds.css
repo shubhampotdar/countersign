@@ -367,9 +367,13 @@ table.sheet .axis-uncertain {
   font-weight: var(--weight-bold);
 }
 
-/* Find in this sheet: a line above the grid, its box taking the room its count and buttons leave */
+/*
+ * Find in this sheet: a line above the grid, its box taking the room its count and buttons leave.
+ * Where there is not room for a usable box beside them (a phone), they wrap to a second line.
+ */
 .find-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 4px 12px;
@@ -377,8 +381,23 @@ table.sheet .axis-uncertain {
 }
 .find-bar input {
   flex: 1 1 12em;
-  min-width: 0;
+  min-width: 10em;
 }
 .find-bar output {
   white-space: nowrap;
+}
+
+/* the Changes tab's comparison takes the focus after "Show it": outlined for the keyboard only */
+.changes-shown:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* "Loading… (the server is busy)" under a sheet's name: a line only while there is something to say */
+.cells-busy {
+  display: block;
+}
+.cells-busy:empty {
+  /* collapsed, not hidden: a live region taken out of the page may not be heard when it speaks */
+  padding: 0;
+  border: 0;
 }

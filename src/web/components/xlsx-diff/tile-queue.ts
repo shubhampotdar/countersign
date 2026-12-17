@@ -40,6 +40,8 @@ export class TileQueue {
   private readonly inFlight = new Set<string>();
   private readonly failed = new Set<string>();
   private readonly later = new Map<string, ReturnType<typeof setTimeout>>();
+  /** tiles the server said to ask for again later, until one comes or fails for good */
+  private readonly waitedOn = new Set<string>();
   private waiting: Tile[] = [];
   /** tiles a copy waits for: asked before those in view, never dropped by a new view */
   private needed: Tile[] = [];
@@ -90,6 +92,15 @@ export class TileQueue {
     return this.failed.has(key) ? 'failed' : 'loading';
   }
 
+  /** Waiting as the server said (Retry-After) before asking again: not a failure, said politely. */
+  get serverBusy(): boolean {
+    // one the view has moved away from meanwhile is waited for no more
+    const pending = new Set([...this.waiting, ...this.needed].map(tileKey));
+    return [...this.waitedOn].some(
+      (key) => this.inFlight.has(key) || this.later.has(key) || pending.has(key),
+    );
+  }
+
   /** Tiles in view not in yet, failed ones aside. */
   get busy(): boolean {
     return (
@@ -112,6 +123,7 @@ export class TileQueue {
     this.stopped = true;
     for (const timer of this.later.values()) clearTimeout(timer);
     this.later.clear();
+    this.waitedOn.clear();
     if (this.pause) clearTimeout(this.pause);
     this.pause = null;
     for (const n of this.needs) n.fail(new Error('The sheet was left before its cells came.'));
@@ -163,6 +175,7 @@ export class TileQueue {
           // stopped meanwhile: asked again if started again (React may stop and start a queue)
           if (this.stopped) return void this.requeue(tile);
           this.loaded.add(key);
+          this.waitedOn.delete(key);
           this.model = withWindow(this.model, answer);
           this.events.onSheet(this.model);
           this.settleNeeds(key, null);
@@ -171,9 +184,16 @@ export class TileQueue {
           if (this.stopped) return void this.requeue(tile);
           const wait = toApiError(e).retryAfterSeconds;
           if (wait === null) {
+            this.waitedOn.delete(key);
             this.failed.add(key);
             this.settleNeeds(key, new Error(errorMessage(e)));
-          } else if (wait > QUICK_RETRY_MOST_SECONDS) {
+            // a failure for good: said as one (the cell details offer Try again)
+            this.events.onError(errorMessage(e));
+            return;
+          }
+          // asked again by itself once the server says: busy, not failed
+          this.waitedOn.add(key);
+          if (wait > QUICK_RETRY_MOST_SECONDS) {
             // too many windows this minute: stop all asking, then start again with this tile
             this.requeue(tile);
             if (this.pause) clearTimeout(this.pause);
@@ -192,7 +212,6 @@ export class TileQueue {
               }, wait * 1000),
             );
           }
-          this.events.onError(errorMessage(e));
         },
       )
       .finally(() => {

@@ -154,12 +154,12 @@ export function versionRoutes(wf: Workflow): Route[] {
             'invalid_request',
             'A document has no sheets: this is for workbooks.',
           );
-        // the same search in any letters is the same search, and is kept once
+        // the same search, folded, is the same search, and is kept once
         const part = await wf.findInComparison({
           a: modelRef(a),
           b: modelRef(b),
           sheet: query.sheet,
-          q: query.q.toLowerCase(),
+          q: api.foldForFind(query.q),
           shown: api.FIND_SHOWN,
           countMost: api.FIND_COUNT_MOST,
         });

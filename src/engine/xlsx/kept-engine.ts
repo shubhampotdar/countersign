@@ -93,7 +93,7 @@ const out = new WeakMap<HyperFormula, { key: string; kept: Kept | null }>();
 export const keeping = { on: true };
 
 /** How the engines given out were made: read by tests. */
-export const engineUpdates = { built: 0, reloaded: 0, updated: 0, rowsWritten: 0 };
+export const engineUpdates = { built: 0, reloaded: 0, updated: 0, rowsWritten: 0, fellBack: 0 };
 
 /**
  * An engine holding `content`, made with `config`: the kept one for `key`
@@ -132,12 +132,14 @@ export function engineHolding(
       hf = buildWhole(config, content);
     }
   } catch (error) {
-    // what it holds is not known: it is not kept
-    if (entry && kept.get(key) === entry) {
-      kept.delete(key);
-      entry.hf.destroy();
-    }
-    throw error;
+    // what it holds is not known: it is not kept, and the content goes to an engine of its own,
+    // built as if none were kept (the twentieth review, must 2: never a refusal a fresh engine
+    // would not give)
+    if (!entry) throw error;
+    if (kept.get(key) === entry) kept.delete(key);
+    entry.hf.destroy();
+    engineUpdates.fellBack++;
+    hf = buildWhole(config, content);
   }
   const now: Kept = entry && entry.hf === hf ? entry : { hf, held: null, busy: false };
   now.busy = true;
@@ -204,9 +206,18 @@ function reload(hf: HyperFormula, content: EngineContent): void {
   content.addNames(hf);
 }
 
+/**
+ * Removes every name, each sheet's by the sheet's id. The serialized form's
+ * scope is the sheet's place among the sheets, not its id: after a reload
+ * the two differ, a name was removed from a sheet the engine did not have,
+ * and the call threw (the twentieth review, must 2).
+ */
 function removeNames(hf: HyperFormula): void {
-  for (const named of hf.getAllNamedExpressionsSerialized())
-    hf.removeNamedExpression(named.name, named.scope);
+  for (const name of hf.getSheetNames()) {
+    const id = sheetIdOf(hf, name);
+    for (const named of hf.listNamedExpressions(id)) hf.removeNamedExpression(named, id);
+  }
+  for (const named of hf.listNamedExpressions()) hf.removeNamedExpression(named);
 }
 
 const sheetIdOf = (hf: HyperFormula, name: string): number => {

@@ -3,13 +3,21 @@
  * which row is which (an invoice number, a property id), so a comparison
  * matches rows by it rather than by their content. One key per sheet, kept
  * on the file, set by those who may change the file (owners and editors),
- * audited and on the file's activity, and named in each evidence pack. The
- * stored summaries of a comparison are kept by the keys too, so counts made
- * with other keys are never shown.
+ * audited and on the file's activity. Until the engine takes keys (E5), a key
+ * picked changes no comparison, so nothing may say it did: summaries are not
+ * kept by it, merges do not record it, evidence does not name it, and the
+ * evidence says how the engine did match each sheet's rows. A merge keeps the
+ * keys its comparison used, and its evidence reads them from there.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ModelStore } from '../../src/server/work/tasks/context';
 import { MAX_ROW_KEYS } from '../../src/shared/api/files';
-import { DIFF_SUMMARY_VERSION, summaryVersion } from '../../src/server/workflow/comparisons';
+import type { Connection } from '../../src/server/db/connection';
+import {
+  DIFF_SUMMARY_VERSION,
+  rowKeysInUse,
+  summaryVersion,
+} from '../../src/server/workflow/comparisons';
 import { makeXlsx } from '../helpers';
 import {
   ApiClient,
@@ -176,39 +184,60 @@ async function underReview() {
 }
 
 describe('what the row keys change', () => {
-  it('keeps the stored summaries of a comparison by the keys it was made with', async () => {
+  it('change no comparison and no stored summary while the engine does not take them', async () => {
     const { file, baseVersionId, headVersionId } = await underReview();
     const blobs = [baseVersionId, headVersionId].map((id) => s.wf.version(id).blob) as [
       string,
       string,
     ];
-    expect(summaryVersion([])).toBe(DIFF_SUMMARY_VERSION);
-    await s.wf.diffSummary(baseVersionId, headVersionId);
+    const before = await s.wf.diffSummary(baseVersionId, headVersionId);
     expect(s.db.diffSummaries.get(...blobs, DIFF_SUMMARY_VERSION)).toBeDefined();
-    // with a key, what was stored without one is not what is shown
-    s.wf.setRowKey(file.id, 'Invoices', 1, 'ana');
-    const keyed = summaryVersion(s.db.rowKeys.of(file.id));
-    expect(keyed).not.toBe(DIFF_SUMMARY_VERSION);
-    expect(keyed.startsWith(`${DIFF_SUMMARY_VERSION}+`)).toBe(true);
-    s.db.diffSummaries.put({
-      aBlob: blobs[0],
-      bBlob: blobs[1],
-      engine: keyed,
-      counts: JSON.stringify({ items: 0, changes: 0 }),
-      summary: 'counted by the key',
+    // a key picked is kept, but comparisons are made, and summaries kept, without it
+    await setKey('ana', file.id, 'Invoices', 1);
+    expect(s.db.rowKeys.of(file.id)).toEqual([{ sheet: 'Invoices', column: 1 }]);
+    expect(rowKeysInUse(s.db, file.id)).toEqual([]);
+    // the list still shows what was stored, never "not compared yet"
+    expect(await s.wf.diffSummary(baseVersionId, headVersionId, { wait: false })).toEqual(before);
+    // the comparison itself says rows were matched by content
+    const diff = await s.wf.compareVersions(baseVersionId, headVersionId);
+    const sheets = (
+      JSON.parse(new TextDecoder().decode(diff.json)) as {
+        sheets: { rowMatching?: { by: string } }[];
+      }
+    ).sheets;
+    expect(sheets.map((x) => x.rowMatching?.by)).toEqual(['content']);
+  });
+
+  it('leave a list showing the earlier count, said to be earlier, until compared again', async () => {
+    const { baseVersionId, headVersionId } = await underReview();
+    const counted = await s.wf.diffSummary(baseVersionId, headVersionId);
+    // the comparison changed since (keys taken, or its counting): the stored count is an earlier one
+    const [a, b] = [baseVersionId, headVersionId].map((id) => s.wf.version(id).blob);
+    sql().run(
+      'UPDATE diff_summaries SET engine = ? WHERE a_blob = ? AND b_blob = ?',
+      'diff-0',
+      a,
+      b,
+    );
+    (s.wf.results as unknown as { cache: { clear(): void } }).cache.clear();
+    const listed = await s.wf.diffSummary(baseVersionId, headVersionId, { wait: false });
+    expect(listed).toMatchObject({
+      counts: counted.counts,
+      summary: counted.summary,
+      earlier: true,
+      refusal: { kind: 'not_checked' },
     });
-    expect((await s.wf.diffSummary(baseVersionId, headVersionId)).summary).toBe(
-      'counted by the key',
-    );
-    // another key is another count; none again is the first
-    s.wf.setRowKey(file.id, 'Invoices', 2, 'ana');
-    expect(summaryVersion(s.db.rowKeys.of(file.id))).not.toBe(keyed);
-    expect((await s.wf.diffSummary(baseVersionId, headVersionId)).summary).not.toBe(
-      'counted by the key',
-    );
-    s.wf.setRowKey(file.id, 'Invoices', null, 'ana');
-    expect(summaryVersion(s.db.rowKeys.of(file.id))).toBe(DIFF_SUMMARY_VERSION);
-    // the same keys in other letters or order are the same keys
+    expect(listed.refusal?.message).toMatch(/compare/i);
+    // compared again, it is today's
+    await s.wf.diffSummary(baseVersionId, headVersionId);
+    expect(await s.wf.diffSummary(baseVersionId, headVersionId, { wait: false })).toEqual(counted);
+  });
+
+  it('are kept by, once the engine takes them, in any letters and order', () => {
+    expect(summaryVersion([])).toBe(DIFF_SUMMARY_VERSION);
+    const keyed = summaryVersion([{ sheet: 'Invoices', column: 1 }]);
+    expect(keyed.startsWith(`${DIFF_SUMMARY_VERSION}+`)).toBe(true);
+    expect(summaryVersion([{ sheet: 'Invoices', column: 2 }])).not.toBe(keyed);
     expect(
       summaryVersion([
         { sheet: 'A', column: 1 },
@@ -222,16 +251,82 @@ describe('what the row keys change', () => {
     );
   });
 
-  it('names the keys in the evidence, and none when there are none', async () => {
+  it('are not named by the evidence when the comparison did not use them; it says how rows were matched', async () => {
     const { file, cr } = await underReview();
-    const evidence = async () =>
-      (
-        (await as.ana.call('GET', `/change-requests/${cr.id}/evidence`)).json as {
-          whatChanged: { rowKeys?: unknown };
-        }
-      ).whatChanged;
-    expect((await evidence()).rowKeys).toBeUndefined();
     await setKey('ana', file.id, 'Invoices', 1);
-    expect((await evidence()).rowKeys).toEqual([{ sheet: 'Invoices', column: 1 }]);
+    const changed = await whatChanged(cr.id);
+    expect(changed.rowKeys).toBeUndefined();
+    expect(changed.rowsMatchedByKey).toBeUndefined();
+    expect(changed.rowMatching).toEqual([{ sheet: 'Invoices', by: 'content', uncertainRows: 0 }]);
+  });
+
+  it('are named by the evidence as the comparison reports them, column and header, once it does', async () => {
+    const { cr } = await underReview();
+    // today's engine never matches by a key: what one that does (E5) would report, put in its diff
+    const diff = ModelStore.prototype.workbookDiff;
+    const spy = vi.spyOn(ModelStore.prototype, 'workbookDiff').mockImplementation(function (
+      this: ModelStore,
+      a,
+      b,
+    ) {
+      const found = diff.call(this, a, b);
+      return {
+        ...found,
+        sheets: found.sheets.map((sheet) => ({
+          ...sheet,
+          rowMatching: { by: 'key', uncertain: [], column: 1, header: 'Invoice' } as never,
+        })),
+      };
+    });
+    try {
+      // a comparison not kept from before: the evidence's own
+      (s.wf.results as unknown as { cache: { clear(): void } }).cache.clear();
+      expect(await whatChanged(cr.id)).toMatchObject({
+        rowsMatchedByKey: [{ sheet: 'Invoices', column: 1, header: 'Invoice' }],
+        rowMatching: [{ sheet: 'Invoices', by: 'key', uncertainRows: 0 }],
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('are read by a merged request’s evidence from its merge, never from the file as it is now', async () => {
+    const { file, cr, headVersionId } = await underReview();
+    await s.wf.review(cr.id, 'approved', '', 'ed', headVersionId);
+    await s.wf.merge(cr.id, {}, 'ana');
+    // merged with no key in use: its comparison matched by content, and the merge records none
+    expect(s.db.merges.succeeded(cr.id)?.rowsMatchedByKey).toBeNull();
+    await setKey('ana', file.id, 'Invoices', 2);
+    expect((await whatChanged(cr.id)).rowsMatchedByKey).toBeUndefined();
+    // a merge whose comparison matched by a key (once the engine takes them) keeps what it said,
+    // whatever the file says after, and the pack never names the setting
+    const recorded = [{ sheet: 'Invoices', column: 1, header: 'Invoice' }];
+    sql().run(
+      'UPDATE merges SET rows_matched_by_key = ? WHERE cr_id = ?',
+      JSON.stringify(recorded),
+      cr.id,
+    );
+    expect(await whatChanged(cr.id)).toMatchObject({ rowsMatchedByKey: recorded });
+    await setKey('ana', file.id, 'Invoices', null);
+    const after = await whatChanged(cr.id);
+    expect(after.rowsMatchedByKey).toEqual(recorded);
+    expect(after.rowKeys).toBeUndefined();
   });
 });
+
+const sql = (): Connection => (s.db as unknown as { sql: Connection }).sql;
+
+/** The evidence pack's "what changed", as its owner reads it. */
+async function whatChanged(crId: number) {
+  const reply = await as.ana.call('GET', `/change-requests/${crId}/evidence`);
+  expect(reply.status, JSON.stringify(reply.json).slice(0, 300)).toBe(200);
+  return (
+    reply.json as {
+      whatChanged: {
+        rowKeys?: unknown;
+        rowsMatchedByKey?: unknown;
+        rowMatching?: unknown;
+      };
+    }
+  ).whatChanged;
+}

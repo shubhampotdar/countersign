@@ -115,7 +115,9 @@ describe('the evidence page', () => {
     expect(screen.getByTestId('evidence-not-recalculated').textContent).toContain("'Rent Roll'!C4");
   });
 
-  it('says which sheets had their rows matched by a chosen column, and which column', async () => {
+  it('never says rows were matched by a chosen column from the columns saved with the file (sixteenth look)', async () => {
+    // `rowKeys` is what the file had saved when the pack was made, not what the comparison did:
+    // the engine does not match rows by a column yet, so saying so would be untrue
     openEvidence(DEMO_INSTANCE, {
       ...evidence,
       whatChanged: {
@@ -126,10 +128,9 @@ describe('the evidence page', () => {
         ],
       },
     });
-    const said = await screen.findByTestId('evidence-row-keys');
-    expect(said.textContent).toBe(
-      'Rows matched by a chosen column. Rather than by what they hold, the rows of Invoices were matched by column A and of Rent Roll by column C.',
-    );
+    await screen.findByTestId('evidence-selfcheck');
+    expect(screen.queryByTestId('evidence-row-keys')).toBeNull();
+    expect(screen.getByTestId('evidence').textContent).not.toContain('matched by');
   });
 
   it('says how a document merge treated edits to different sentences of one paragraph (fifteenth look, should 5)', async () => {
@@ -147,6 +148,51 @@ describe('the evidence page', () => {
     openEvidence(DEMO_INSTANCE);
     await screen.findByTestId('evidence-selfcheck');
     expect(screen.queryByTestId('evidence-combine-words')).toBeNull();
+  });
+
+  it('says how each sheet’s rows were matched, as the comparison reported it (sixteenth look)', async () => {
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        rowMatching: [
+          { sheet: 'Rent roll', by: 'content', uncertainRows: 3 },
+          { sheet: 'Assumptions', by: 'content', uncertainRows: 0 },
+          { sheet: 'Ledger', by: 'position', uncertainRows: 0 },
+        ],
+      },
+    });
+    const said = await screen.findByTestId('evidence-row-matching');
+    expect(said.textContent).toBe(
+      'How rows were matched. The rows of Rent roll were matched by what they hold; 3 rows could be read either way. ' +
+        'The rows of Assumptions were matched by what they hold. ' +
+        'Some rows of Ledger were matched by their place on the sheet, not by what they hold: comparing them all would have taken too long.',
+    );
+  });
+
+  it('names the column a sheet’s rows were matched by, only as the comparison reported it', async () => {
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        rowMatching: [
+          { sheet: 'Invoices', by: 'key', uncertainRows: 0 },
+          { sheet: 'Ledger', by: 'key', uncertainRows: 0 },
+        ],
+        // Ledger's column is not named: what it was is not said
+        rowsMatchedByKey: [{ sheet: 'Invoices', column: 3, header: 'Invoice No' }],
+      },
+    });
+    expect((await screen.findByTestId('evidence-row-matching')).textContent).toBe(
+      'How rows were matched. The rows of Invoices were matched by column C (Invoice No). ' +
+        'The rows of Ledger were matched by the values in one column.',
+    );
+  });
+
+  it('says nothing of how rows were matched for a document, or a pack made before it was recorded', async () => {
+    openEvidence(DEMO_INSTANCE);
+    await screen.findByTestId('evidence-selfcheck');
+    expect(screen.queryByTestId('evidence-row-matching')).toBeNull();
   });
 
   it('says nothing of row keys where the rows were matched by what they hold', async () => {

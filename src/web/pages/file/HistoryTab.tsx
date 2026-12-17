@@ -88,7 +88,8 @@ function HistoryRow({
             <KindChips kind={data.file.kind} counts={counts} compact testId="version-kinds" />
           </div>
         ) : null}
-        {/* no counts because it could not be compared, not because nothing changed */}
+        {/* why there are no counts (it could not be compared, not that nothing changed), or that
+            those shown are from before the comparison changed (`earlier`) */}
         {version.changes?.refusal ? (
           <div className="small muted mt-sm" data-testid="version-refused">
             {version.changes.refusal.message}

@@ -42,9 +42,11 @@ function sheetXml(cells: Cell[], hidden: number[] = []): string {
   const rows = new Map<number, string[]>();
   for (const [addr, value, formula] of cells) {
     const r = Number(/\d+/.exec(addr)?.[0]);
+    // a formula's text value is written as Excel writes it (t="str"), an error as an error (t="e")
+    const kind = typeof value === 'number' ? '' : value.startsWith('#') ? ' t="e"' : ' t="str"';
     const xml =
-      typeof value === 'number'
-        ? `<c r="${addr}">${formula ? `<f>${escape(formula)}</f>` : ''}<v>${value}</v></c>`
+      typeof value === 'number' || formula
+        ? `<c r="${addr}"${kind}>${formula ? `<f>${escape(formula)}</f>` : ''}<v>${escape(String(value))}</v></c>`
         : `<c r="${addr}" t="inlineStr"><is><t>${escape(value)}</t></is></c>`;
     rows.set(r, [...(rows.get(r) ?? []), xml]);
   }
@@ -497,6 +499,42 @@ const lookupBook = () =>
     ['J1', 1, 'I1+1'],
   ]);
 
+// the twentieth review, must 1: Excel converts a text given to these as a value, not through a reference
+describe('a text given as a value where a number goes is marked', () => {
+  // A1 holds "pending", each formula Excel's value for it; the edit makes A1 a date's text
+  it.each([
+    ['SUM(TRIM(A1),B1)', '#VALUE!'],
+    ['COUNT(TRIM(A1),B1)', 1],
+    ['MAX(TRIM(A1),B1)', '#VALUE!'],
+    ['AVERAGE(LEFT(A1,10),B1)', '#VALUE!'],
+    ['SUM(IF(B1>0,TRIM(A1),0))', '#VALUE!'],
+    ['IF(B1>0,INDEX(E1:F1,1,LEFT(A1,1)),0)', '#VALUE!'],
+    ['IF(NOT(TRIM(A1)),B1,0)', '#VALUE!'],
+  ])('%s', async (formula, cached) => {
+    const buffer = book([
+      ['A1', 'pending'],
+      ['B1', 1],
+      ['E1', 5],
+      ['F1', 6],
+      ['C1', cached, formula],
+    ]);
+    expect(await written(await set(buffer, 'A1', "'1/03/2024"), 'C1')).toBe('marked');
+  });
+
+  it.each([
+    ['a lookup of the text', 'IF(B1>0,MATCH(A1,A1:A2,0),0)', 1, 1],
+    ['the text passed on', 'IF(B1>0,TRIM(A1),"")', 'pending', '1/03/2024'],
+    ['a range holding it', 'SUM(A1:B1)', 1, 1],
+  ])('computes %s', async (_what, formula, cached, expected) => {
+    const buffer = book([
+      ['A1', 'pending'],
+      ['B1', 1],
+      ['C1', cached, formula],
+    ]);
+    expect(await written(await set(buffer, 'A1', "'1/03/2024"), 'C1')).toBe(expected);
+  });
+});
+
 describe('item 8: text a locale reads as a date is not guessed', () => {
   // 2024-03-04 is day 45,355 of the 1900 system
   it.each([
@@ -596,5 +634,100 @@ describe('item 13: a table column is read at the grain of its column', () => {
       { ...edit, sheet: 'S1' },
     ]);
     expect(await written(out, at)).toBe(expected);
+  });
+});
+
+describe('E3: calibration holds a formula to what it reads, not to what Excel cannot be asked', () => {
+  // F1 is the input typed; C1 reads what calibration judges, and F1, with Excel's value cached
+  it.each([
+    // a row or column left out of INDEX is 0 to Excel: all of a line, the one there is here
+    [
+      'INDEX with its row left out',
+      [
+        ['A1', 10],
+        ['B1', 20],
+        ['D1', 20, 'INDEX(A1:B1,,2)'],
+      ] as Cell[],
+      'D1+F1',
+      21,
+      25,
+    ],
+    [
+      'INDEX with its column left out',
+      [
+        ['A1', 10],
+        ['A2', 20],
+        ['D1', 20, 'INDEX(A1:A2,2,)'],
+      ] as Cell[],
+      'D1+F1',
+      21,
+      25,
+    ],
+    [
+      'INDEX with 0 for a row, its column read from a cell',
+      [
+        ['A1', 10],
+        ['B1', 20],
+        ['E1', 2],
+        ['D1', 20, 'INDEX(A1:B1,0,E1)'],
+      ] as Cell[],
+      'D1+F1',
+      21,
+      25,
+    ],
+    // Excel stored a value just under half way between two 15-digit numbers, and the engine
+    // computes the next number up, just over: one rounds down, the other up
+    [
+      'a value stored half way at the 16th digit',
+      [
+        ['A1', 0.485_610_210_285_321_53],
+        ['D1', 0.485_610_210_285_321_5, 'A1*1'],
+      ] as Cell[],
+      'D1*F1',
+      0.485_610_210_285_321_5,
+      2.428_051_051_426_61,
+    ],
+    // the engine has not the other workbook (#REF!), and keeps no value for a cell reading itself (#CYCLE!)
+    [
+      'a link to another workbook’s cell',
+      [['D1', 20, "'[2]Budget'!N43"]] as Cell[],
+      'D1+F1',
+      21,
+      25,
+    ],
+    ['a cell reading itself', [['D1', 20, 'S1!D1']] as Cell[], 'D1+F1', 21, 25],
+  ])('%s', async (_what, cells, formula, cached, expected) => {
+    const buffer = book([...cells, ['F1', 1], ['C1', cached, formula]]);
+    const value = await written(await set(buffer, 'F1', '5'), 'C1');
+    expect(typeof value === 'number' ? Number(value.toPrecision(15)) : value).toBe(expected);
+  });
+
+  it.each(["='[2]Budget'!N43", '=S1!D1'])(
+    'marks %s typed in, and does not give it the value the cell held',
+    async (input) => {
+      const buffer = book([
+        ['D1', 7],
+        ['F1', 1],
+        ['C1', 8, 'D1+F1'],
+      ]);
+      const out = await applyEditsDetailed(buffer, [
+        { kind: 'set', sheet: 'S1', addr: 'D1', input },
+      ]);
+      expect(await written(out, 'D1')).toBe('marked');
+      expect(await written(out, 'C1')).toBe('marked');
+    },
+  );
+
+  it('computes a cell reading itself once it is typed anew', async () => {
+    const buffer = book([
+      ['D1', 20, 'S1!D1'],
+      ['F1', 1],
+      ['C1', 21, 'D1+F1'],
+    ]);
+    const out = await applyEditsDetailed(buffer, [
+      { kind: 'set', sheet: 'S1', addr: 'D1', input: '=F1*3' },
+    ]);
+    expect(await written(out, 'D1')).toBe(3);
+    expect(await written(out, 'C1')).toBe(4);
   });
 });

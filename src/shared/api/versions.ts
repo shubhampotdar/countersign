@@ -284,6 +284,16 @@ export const changesSince = endpoint({
   response: SinceData,
 });
 
+/**
+ * Text as "Find in this sheet" compares it, as a find in the browser does: letters in any case
+ * and without their accents. Decomposed (so "İ" is "I" and a dot, "é" is "e" and an accent),
+ * the marks dropped, then upper- and lower-cased, which folds what lower-casing alone does not
+ * ("ß" is "ss", "ﬁ" is "fi", a final sigma is a sigma).
+ */
+export function foldForFind(text: string): string {
+  return text.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().toLowerCase();
+}
+
 /** At most this many cells a search names (`findInComparison`). */
 export const FIND_SHOWN = 1000;
 
@@ -304,9 +314,13 @@ export const FoundCell = z.object({
 export type FoundCell = z.infer<typeof FoundCell>;
 
 export const FindInComparison = z.object({
-  /** the first FIND_SHOWN: the later side first, then the earlier, each row by row */
+  /**
+   * the first FIND_SHOWN, each cell once as the grid draws it: the later side's, then the earlier
+   * side's whose cell has no later match (a row or column deleted, or a value the change took
+   * away), each row by row. A cell matching on both sides, changed or not, is the later side's
+   */
   matches: z.array(FoundCell),
-  /** how many cells were found on both sides, counted up to FIND_COUNT_MOST */
+  /** how many cells were found, each once as above, counted up to FIND_COUNT_MOST */
   count: z.number().int().min(0),
   /** there are more than FIND_COUNT_MOST */
   more: z.boolean(),
@@ -316,11 +330,11 @@ export type FindInComparison = z.infer<typeof FindInComparison>;
 /**
  * "Find in this sheet" on a comparison of two versions of one workbook (the grid draws only the
  * part in view, so the browser's find cannot reach the rest): the cells of one compared sheet,
- * on both sides, whose shown text or formula (without its "=") holds `q` in any letters.
- * `sheet` is the sheet's name in `b`, or in `a` for a sheet `b` removed; a renamed sheet is
- * searched under each of its names, as the comparison pairs them. 404 when the comparison has no
- * such sheet; 400 for documents and for versions of two files. The same search, in any letters,
- * is answered from what was kept.
+ * on both sides, whose shown text or formula (without its "=") holds `q`, in any case and with
+ * or without accents (foldForFind). `sheet` is the sheet's name in `b`, or in `a` for a sheet `b`
+ * removed; a renamed sheet is searched under each of its names, as the comparison pairs them. 404
+ * when the comparison has no such sheet; 400 for documents and for versions of two files. The
+ * same search, folded alike, is answered from what was kept.
  */
 export const findInComparison = endpoint({
   method: 'GET',

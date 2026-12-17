@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * A sheet's key column chosen, changed or cleared (`file.row_key`) is on the file's activity, in
- * words: it changes how every comparison of the file matches that sheet's rows.
+ * words. It is said to be saved, not used: comparisons match rows by what they hold until the
+ * engine matches by a column (E5), and say so themselves when one does.
  */
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -37,19 +38,19 @@ function said(data: EventData): string {
 describe('a sheet’s key column on the file’s activity', () => {
   it('chosen', () => {
     expect(said({ sheet: 'Invoices', column: 1, previousColumn: null })).toBe(
-      `${PRIYA.name} chose to match the rows of Invoices by column A`,
+      `${PRIYA.name} saved column A as the column to match the rows of Invoices by`,
     );
   });
 
   it('changed', () => {
     expect(said({ sheet: 'Invoices', column: 3, previousColumn: 1 })).toBe(
-      `${PRIYA.name} chose to match the rows of Invoices by column C, not column A`,
+      `${PRIYA.name} saved column C as the column to match the rows of Invoices by, in place of column A`,
     );
   });
 
   it('cleared', () => {
     expect(said({ sheet: 'Invoices', column: null, previousColumn: 1 })).toBe(
-      `${PRIYA.name} went back to matching the rows of Invoices by what they hold, not column A`,
+      `${PRIYA.name} cleared column A, saved as the column to match the rows of Invoices by`,
     );
   });
 

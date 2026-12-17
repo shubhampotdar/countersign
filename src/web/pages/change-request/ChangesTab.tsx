@@ -3,7 +3,7 @@
  * comments on cells and paragraphs. A link can point at a place with
  * ?sheet=&r=&c= (or &addr=, and &side=old for something deleted) or ?block=.
  */
-import { useMemo, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { KnownPeople } from '../../people';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -39,18 +39,42 @@ export function focusFromParams(params: URLSearchParams): Required<Place> | null
 export function ChangesTab({
   data,
   reload,
+  onShown,
+  focusOn,
 }: {
   data: ChangeRequestPageData;
   reload: () => void;
+  /** the draft version whose comparison is on screen, each time one is: what an approval names */
+  onShown: (versionId: number) => void;
+  /** a version whose comparison takes the focus once on screen ("Show it" on a newer version) */
+  focusOn: number | null;
 }): ReactElement {
   const [params] = useSearchParams();
   const crId = data.cr.id;
   const {
     data: diff,
     error,
+    loading,
     reload: reloadDiff,
     askAgain,
   } = useApi(getChangeRequestDiff, { params: { id: crId } });
+  // the request compares its newest version: when the page loads a newer one, so does this
+  const headId = data.head.id;
+  const [askedFor, setAskedFor] = useState(headId);
+  if (askedFor !== headId) {
+    setAskedFor(headId);
+    reloadDiff();
+  }
+  // an older version's comparison is not left on screen under the newer version's header
+  const outdated = diff !== null && loading && diff.to.id !== headId;
+  const shownId = diff && !outdated ? diff.to.id : null;
+  useEffect(() => {
+    if (shownId !== null) onShown(shownId);
+  }, [shownId, onShown]);
+  const shown = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focusOn !== null && shownId === focusOn) shown.current?.focus();
+  }, [focusOn, shownId]);
   const focus = useMemo(() => focusFromParams(params), [params]);
   // a sheet's key column is the file's, chosen by who may contribute to its workspace, not only
   // by this request's author: the file's own page says who that is
@@ -72,77 +96,92 @@ export function ChangesTab({
       label="Show more comments"
     />
   );
-  if (error) return <ErrorState error={error} />;
-  if (!diff) return <Loading label="Comparing versions…" />;
   // a new comment changes both the threads in the diff and the counts on the page
   const refresh = (): void => {
     reloadDiff();
     reload();
   };
-  const canComment = data.cr.status === 'open' && can(data.access, 'comment');
-  // the people the comparison and every page of comments name
-  const people = { ...diff.users, ...threads.users };
-  if (diff.kind === 'refused') {
-    // the two versions could not be compared: what stopped it, in place of the comparison
-    return (
-      <output className="banner warn" data-testid="changes-refused">
-        <div>
-          {diff.refusal.message} Comments on the request are on its Conversation tab.
-          {/* work that stopped may finish if asked again; the others would be refused the same */}
-          {mayAskAgain(diff.refusal) ? (
-            <>
-              {' '}
-              <button
-                type="button"
-                className="btn sm"
-                onClick={askAgain}
-                data-testid="changes-ask-again"
-              >
-                Ask again
-              </button>
-            </>
-          ) : null}
-        </div>
-      </output>
-    );
-  }
-  if (diff.kind === 'docx') {
-    const block = params.get('block');
+  if (error) return <ErrorState error={error} />;
+  if (!diff || outdated) return <Loading label="Comparing versions…" />;
+  return (
+    <div
+      ref={shown}
+      tabIndex={-1}
+      className="changes-shown"
+      data-testid="changes-shown"
+      aria-label={`The changes in version ${diff.to.number}`}
+    >
+      {comparison()}
+    </div>
+  );
+
+  function comparison(): ReactElement {
+    if (!diff) return <Loading label="Comparing versions…" />;
+    const canComment = data.cr.status === 'open' && can(data.access, 'comment');
+    // the people the comparison and every page of comments name
+    const people = { ...diff.users, ...threads.users };
+    if (diff.kind === 'refused') {
+      // the two versions could not be compared: what stopped it, in place of the comparison
+      return (
+        <output className="banner warn" data-testid="changes-refused">
+          <div>
+            {diff.refusal.message} Comments on the request are on its Conversation tab.
+            {/* work that stopped may finish if asked again; the others would be refused the same */}
+            {mayAskAgain(diff.refusal) ? (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={askAgain}
+                  data-testid="changes-ask-again"
+                >
+                  Ask again
+                </button>
+              </>
+            ) : null}
+          </div>
+        </output>
+      );
+    }
+    if (diff.kind === 'docx') {
+      const block = params.get('block');
+      return (
+        <KnownPeople users={people}>
+          <DocDiffView
+            diff={diff.diff}
+            before={diff.before}
+            after={diff.after}
+            threads={threads.items ?? diff.threads}
+            crId={crId}
+            canComment={canComment}
+            onThreadsChanged={refresh}
+            initialBlock={block === null ? null : Number(block)}
+          />
+          {moreThreads}
+        </KnownPeople>
+      );
+    }
     return (
       <KnownPeople users={people}>
-        <DocDiffView
+        {data.impact ? (
+          <div className="mb">
+            <ImpactPanel impact={data.impact} rule={data.rule} compact linkFor={changeLink(crId)} />
+          </div>
+        ) : null}
+        <XlsxDiffView
           diff={diff.diff}
-          before={diff.before}
-          after={diff.after}
           threads={threads.items ?? diff.threads}
           crId={crId}
           canComment={canComment}
           onThreadsChanged={refresh}
-          initialBlock={block === null ? null : Number(block)}
+          initialFocus={focus}
+          outputs={diff.outputs}
+          versions={{ before: diff.from.id, after: diff.to.id }}
+          onPickRowKey={pickRowKey}
         />
         {moreThreads}
       </KnownPeople>
     );
   }
-  return (
-    <KnownPeople users={people}>
-      {data.impact ? (
-        <div className="mb">
-          <ImpactPanel impact={data.impact} rule={data.rule} compact linkFor={changeLink(crId)} />
-        </div>
-      ) : null}
-      <XlsxDiffView
-        diff={diff.diff}
-        threads={threads.items ?? diff.threads}
-        crId={crId}
-        canComment={canComment}
-        onThreadsChanged={refresh}
-        initialFocus={focus}
-        outputs={diff.outputs}
-        versions={{ before: diff.from.id, after: diff.to.id }}
-        onPickRowKey={pickRowKey}
-      />
-      {moreThreads}
-    </KnownPeople>
-  );
 }

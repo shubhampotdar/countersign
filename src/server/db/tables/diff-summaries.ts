@@ -17,6 +17,15 @@ export interface DiffSummaryRow {
 export class DiffSummaries {
   constructor(private readonly sql: Connection) {}
 
+  /** What an earlier counting stored for the two, the latest: shown until they are compared again. */
+  earlier(aBlob: string, bBlob: string): Pick<DiffSummaryRow, 'counts' | 'summary'> | undefined {
+    return this.sql.get(
+      'SELECT counts, summary FROM diff_summaries WHERE a_blob = ? AND b_blob = ? ORDER BY rowid DESC LIMIT 1',
+      aBlob,
+      bBlob,
+    );
+  }
+
   get(
     aBlob: string,
     bBlob: string,

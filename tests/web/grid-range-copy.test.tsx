@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AxisEntry, CellModel, SheetModel } from '../../src/engine/browser';
 import type { Selection } from '../../src/web/components/sheet-grid/addresses';
 import { COPY_CELLS_MOST, Grid, type CopyCells } from '../../src/web/components/sheet-grid/Grid';
+import type { Clip } from '../../src/web/components/sheet-grid/range';
 import { drawnCell, layOutGrids } from './grid-layout';
 
 const ROWS = 50;
@@ -55,17 +56,21 @@ function Harness({ copyCells }: { copyCells?: CopyCells }): ReactElement {
 
 layOutGrids({ viewPx: 400, rows: ROWS });
 
-/** What a copy event put on the clipboard, and whether the browser's own copy was stopped. */
-function copyFrom(el: HTMLElement): { put: string | undefined; stopped: boolean } {
-  let put: string | undefined;
+/** What a copy event put on the clipboard (its text, and every type), and whether the browser's own copy was stopped. */
+function copyFrom(el: HTMLElement): {
+  put: string | undefined;
+  types: Record<string, string>;
+  stopped: boolean;
+} {
+  const types: Record<string, string> = {};
   const event = new Event('copy', { bubbles: true, cancelable: true });
   Object.assign(event, {
-    clipboardData: { setData: (_type: string, value: string) => (put = value) },
+    clipboardData: { setData: (type: string, value: string) => (types[type] = value) },
   });
   act(() => {
     el.dispatchEvent(event);
   });
-  return { put, stopped: event.defaultPrevented };
+  return { put: types['text/plain'], types, stopped: event.defaultPrevented };
 }
 
 /** A copy whose cells could not be had. */
@@ -105,8 +110,12 @@ describe('a range of cells', () => {
     fireEvent.click(drawnCell(1, 2));
     fireEvent.click(drawnCell(2, 3), { shiftKey: true });
     await waitFor(() => expect(selectedKeys()).toHaveLength(4));
-    const { put, stopped } = copyFrom(drawnCell(2, 3));
+    const { put, types, stopped } = copyFrom(drawnCell(2, 3));
     expect(put).toBe('R1C2\tR1C3\nR2C2\tR2C3');
+    // and as a table, which a spreadsheet takes in preference to the text
+    expect(types['text/html']).toBe(
+      '<table><tr><td>R1C2</td><td>R1C3</td></tr><tr><td>R2C2</td><td>R2C3</td></tr></table>',
+    );
     expect(stopped).toBe(true);
     expect(screen.getByTestId('copy-note').textContent).toBe('Copied 4 cells.');
   });
@@ -114,7 +123,7 @@ describe('a range of cells', () => {
   it('cells not loaded yet are fetched first, then put on the clipboard', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    const held = { give: (_words: string): void => undefined };
+    const held = { give: (_clip: Clip): void => undefined };
     const copyCells: CopyCells = () => new Promise((done) => (held.give = done));
     try {
       render(<Harness copyCells={copyCells} />);
@@ -123,7 +132,7 @@ describe('a range of cells', () => {
       await waitFor(() => expect(selectedKeys()).toHaveLength(4));
       expect(copyFrom(drawnCell(2, 2)).stopped).toBe(true);
       expect(screen.getByTestId('copy-note').textContent).toBe('Getting the cells to copy…');
-      await act(async () => held.give('a\tb\nc\td'));
+      await act(async () => held.give({ text: 'a\tb\nc\td', html: '<table></table>' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('a\tb\nc\td'));
       expect(screen.getByTestId('copy-note').textContent).toBe('Copied 4 cells.');
     } finally {
@@ -145,7 +154,7 @@ describe('a range of cells', () => {
   });
 
   it('a range too large to copy at once is refused before anything is fetched', async () => {
-    const copyCells = vi.fn<CopyCells>(() => '');
+    const copyCells = vi.fn<CopyCells>(() => ({ text: '', html: '' }));
     const many = Array.from({ length: COPY_CELLS_MOST }, (_, i) => same(i + 1));
     function Big(): ReactElement {
       const [selected, setSelected] = useState<Selection | null>(null);

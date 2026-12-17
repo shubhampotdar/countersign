@@ -31,6 +31,8 @@ interface Props {
   onThreadsChanged?: () => void;
   /** paragraph (new-version index) to select on arrival */
   initialBlock?: number | null;
+  /** a paragraph (new-version index) to select and scroll to: a new object each time, the same one again included */
+  reveal?: { block: number } | null;
   /** paragraphs (by index in the later document) of a conflict, decided or not: the merged file's preview */
   decisionMarks?: ReadonlyMap<number, DecisionMark>;
 }
@@ -44,6 +46,7 @@ export function DocDiffView({
   canComment,
   onThreadsChanged,
   initialBlock,
+  reveal = null,
   decisionMarks,
 }: Props): ReactElement {
   const [mode, setMode] = useState<DocMode>('inline');
@@ -81,6 +84,12 @@ export function DocDiffView({
       initialBlock === null || initialBlock === undefined
         ? -1
         : diff.blocks.findIndex((b) => b.newIndex === initialBlock);
+    if (index >= 0) select(index);
+  }
+  const [appliedReveal, setAppliedReveal] = useState<{ block: number } | null>(null);
+  if (reveal !== appliedReveal) {
+    setAppliedReveal(reveal);
+    const index = reveal ? diff.blocks.findIndex((b) => b.newIndex === reveal.block) : -1;
     if (index >= 0) select(index);
   }
 

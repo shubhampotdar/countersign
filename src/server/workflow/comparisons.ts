@@ -12,8 +12,15 @@ import { HttpError } from '../errors';
 import type { DiffSummary } from '../../shared/api/records';
 import type { KindExample } from '../../shared/api/workspaces';
 import type { DiffCounts } from '../../shared/api/engine';
-import { attempt, CHANGES_NOT_CHECKED, NOT_COMPARED_YET, readRefusal } from './read-refusals';
+import {
+  attempt,
+  CHANGES_NOT_CHECKED,
+  COUNTED_EARLIER,
+  NOT_COMPARED_YET,
+  readRefusal,
+} from './read-refusals';
 import type { WorkflowCore } from './core';
+import type { Db } from '../db';
 import { stillAllowed } from '../work/request-context';
 import { MAX_ROW_KEYS, type RowKey } from '../../shared/api/files';
 
@@ -41,6 +48,23 @@ export function summaryVersion(keys: readonly RowKey[]): string {
     .toSorted()
     .join('\n');
   return `${DIFF_SUMMARY_VERSION}+${createHash('sha256').update(canonical).digest('hex').slice(0, 16)}`;
+}
+
+/**
+ * Whether the engine's comparison takes row keys yet (Track C's E5). Until it does, a key a
+ * person picks is kept for later but changes no comparison, so nothing may say rows were matched
+ * by it: no summary is kept by it, no merge records it, no evidence names it. When E5 lands, the
+ * diff task is given the keys (rowKeysInUse) and this is true, with DIFF_SUMMARY_VERSION diff-8.
+ */
+const ENGINE_TAKES_ROW_KEYS = false;
+
+/**
+ * The row keys a comparison of this file is made with: the file's, once the engine takes them,
+ * and none before. Every comparison, stored summary, merge record and evidence pack goes by
+ * this, never by the setting alone.
+ */
+export function rowKeysInUse(db: Db, fileId: number): RowKey[] {
+  return ENGINE_TAKES_ROW_KEYS ? db.rowKeys.of(fileId) : [];
 }
 
 /**
@@ -105,7 +129,7 @@ export async function compareVersions(
   if (a.fileId !== b.fileId)
     throw new HttpError('invalid_request', 'Versions belong to different files.');
   const kind = records.file(a.fileId).kind;
-  const kept = summaryVersion(db.rowKeys.of(a.fileId));
+  const kept = summaryVersion(rowKeysInUse(db, a.fileId));
   const found = await core.results.of('diff', { kind, a: modelRef(a), b: modelRef(b) });
   if (!db.diffSummaries.get(a.blob, b.blob, kept))
     db.diffSummaries.put({
@@ -136,7 +160,7 @@ export async function diffSummary(
   const b = records.version(toId);
   const kind = records.file(a.fileId).kind;
   if (a.blob === b.blob) return { kind, counts: null, summary: 'No changes yet', refusal: null };
-  const stored = db.diffSummaries.get(a.blob, b.blob, summaryVersion(db.rowKeys.of(a.fileId)));
+  const stored = db.diffSummaries.get(a.blob, b.blob, summaryVersion(rowKeysInUse(db, a.fileId)));
   if (stored)
     return { kind, counts: JSON.parse(stored.counts), summary: stored.summary, refusal: null };
   if (options.wait === false) {
@@ -148,8 +172,19 @@ export async function diffSummary(
         summary: known.value.summary,
         refusal: null,
       };
-    const refusal = (known && readRefusal(known.error, CHANGES_NOT_CHECKED)) ?? NOT_COMPARED_YET;
-    return { kind, counts: null, summary: refusal.message, refusal };
+    const refusal = known && readRefusal(known.error, CHANGES_NOT_CHECKED);
+    if (refusal) return { kind, counts: null, summary: refusal.message, refusal };
+    // counted before the comparison changed: that, said to be earlier, rather than nothing
+    const earlier = db.diffSummaries.earlier(a.blob, b.blob);
+    if (earlier)
+      return {
+        kind,
+        counts: JSON.parse(earlier.counts),
+        summary: earlier.summary,
+        refusal: COUNTED_EARLIER,
+        earlier: true,
+      };
+    return { kind, counts: null, summary: NOT_COMPARED_YET.message, refusal: NOT_COMPARED_YET };
   }
   const found = await attempt(core.log, 'Comparing the versions', CHANGES_NOT_CHECKED, () =>
     compareVersions(core, fromId, toId),
@@ -181,10 +216,10 @@ export async function mapAnchorToVersion(
  * stored summaries, so it never parses a file.
  */
 export function kindExamples(core: WorkflowCore): KindExample[] {
-  // each change request by the summary its file's row keys keep
+  // each change request by the summary of the row keys its file's comparisons are made with
   const candidates = core.db.changeRequests
     .withStoredCounts(DIFF_SUMMARY_VERSION)
-    .filter((c) => c.engine === summaryVersion(core.db.rowKeys.of(c.fileId)));
+    .filter((c) => c.engine === summaryVersion(rowKeysInUse(core.db, c.fileId)));
   const withCounts = candidates.map((c) => ({ ...c, n: kindCounts(c.kind, JSON.parse(c.counts)) }));
   const examples: KindExample[] = [];
   for (const def of [...XLSX_KINDS, ...DOCX_KINDS]) {

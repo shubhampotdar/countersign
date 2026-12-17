@@ -220,6 +220,15 @@ export interface RecordRanges {
    * the reading that takes it in.
    */
   ambiguous?: true;
+  /** each such record: who inserted it, and its row on that side's sheet (the twentieth review, minor) */
+  inDoubt?: InDoubt[];
+}
+
+/** A record one side inserted at the end the other side moved a range's end to. */
+export interface InDoubt {
+  side: SideName;
+  sheet: string;
+  row: number;
 }
 
 /**
@@ -265,11 +274,13 @@ export function recordRangesDetailed(input: RecordRangesInput): RecordRanges | u
   const textFrom: SideName = edited.length === 1 ? edited[0] : 'main';
   const placed: string[] = [];
   let ambiguous = false;
+  const inDoubt: InDoubt[] = [];
   for (const [i, was] of refs.base.entries()) {
     const one = placeRef(input, i, was, refs.main[i], refs.branch[i], refs[textFrom][i], textFrom);
     if (one === undefined) return undefined;
     if (one.edited) for (const side of one.edited) if (!edited.includes(side)) edited.push(side);
     if (one.ambiguous) ambiguous = true;
+    if (one.inDoubt) inDoubt.push(...one.inDoubt);
     placed.push(one.text);
   }
   const own = formulas[textFrom].formula;
@@ -282,7 +293,7 @@ export function recordRangesDetailed(input: RecordRangesInput): RecordRanges | u
   return {
     formula: out + own.slice(pos),
     edited,
-    ...(ambiguous ? { ambiguous: true as const } : {}),
+    ...(ambiguous ? { ambiguous: true as const, inDoubt } : {}),
   };
 }
 
@@ -324,7 +335,7 @@ function placeRef(
   theirs: RefToken,
   shown: RefToken,
   textFrom: SideName,
-): { text: string; edited?: SideName[]; ambiguous?: boolean } | undefined {
+): { text: string; edited?: SideName[]; ambiguous?: boolean; inDoubt?: InDoubt[] } | undefined {
   const own = { main: mine, branch: theirs };
   const moved = {
     main: movedOnly(was, mine, input.base.sheet, input.fromBase.main),
@@ -382,6 +393,7 @@ function placeRef(
     text: must(texts[0], 'a reshaped range is placed'),
     edited: reshaped,
     ambiguous: results.some((one) => one?.ambiguous),
+    inDoubt: results.flatMap((one) => one?.inDoubt ?? []),
   };
 }
 
@@ -400,9 +412,12 @@ function reshapedRange(
   otherRef: RefToken,
   was: RefToken,
   otherMovedOnly: boolean,
-): { ref: RefToken; transform: SheetTransform; ambiguous?: boolean } | undefined {
+):
+  | { ref: RefToken; transform: SheetTransform; ambiguous?: boolean; inDoubt: InDoubt[] }
+  | undefined {
   const placedHere = intoMerged(input, side, ref);
   let ambiguous = false;
+  const inDoubt: InDoubt[] = [];
   if (!placedHere || placedHere.transform.newName === null) return undefined;
   // the side's ends may be records the other side moved (a sort): its records' hull places it
   const placed = placedHere.moved ?? columnsOnly(ref, placedHere.transform);
@@ -442,7 +457,10 @@ function reshapedRange(
           before !== undefined && after !== undefined && before >= baseLo && after <= baseHi;
         if (!strictlyInside || !(keeps(before) || keeps(after))) continue;
         // next to a record the range keeps and one it let go: at the end the side moved
-        if (keeps(before) !== keeps(after)) ambiguous = true;
+        if (keeps(before) !== keeps(after)) {
+          ambiguous = true;
+          inDoubt.push({ side: other, sheet: otherRef.sheet ?? input[other].sheet, row: y });
+        }
         const into = otherInto.rows.record(y);
         if (into === null) continue;
         least = Math.min(least, into);
@@ -450,7 +468,12 @@ function reshapedRange(
       }
     }
   }
-  return { ref: { ...placed, r1: least, r2: most }, transform: placedHere.transform, ambiguous };
+  return {
+    ref: { ...placed, r1: least, r2: most },
+    transform: placedHere.transform,
+    ambiguous,
+    inDoubt,
+  };
 }
 
 /**

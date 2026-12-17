@@ -21,8 +21,10 @@ import {
   type TestServer,
   type TestServices,
 } from './harness';
+import { PARSES_PER_MINUTE } from '../../src/server/api';
 
 let s: TestServices;
+let ws = 0;
 let server: TestServer;
 const as: Record<string, ApiClient> = {};
 /** the versions compared: the first, and a draft's that changes A1 and renames nothing */
@@ -32,7 +34,7 @@ beforeAll(async () => {
   s = openTestServices();
   server = await startTestServer(s);
   const hash = await s.identity.passwords.hash('a long password');
-  for (const id of ['ana', 'out']) {
+  for (const id of ['ana', 'out', 'cy']) {
     s.db.users.insertAccount({
       id,
       name: id,
@@ -49,7 +51,7 @@ beforeAll(async () => {
       json: { email: `${id}@example.com`, password: 'a long password' },
     });
   }
-  const ws = s.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } }).id;
+  ws = s.wf.createWorkspace('Deals', '', { members: { ana: 'owner', cy: 'viewer' } }).id;
   const file = await s.wf.addFile(
     ws,
     'Rent.xlsx',
@@ -76,11 +78,11 @@ beforeAll(async () => {
     'ana',
   );
   const other = await s.wf.addFile(ws, 'Other.xlsx', await makeXlsx({ S: [['Rent']] }), 'ana');
-  // more matches than are counted: one per row, on each side
+  // more matches than are counted on the later side alone: one per row
   const big = await s.wf.addFile(
     ws,
     'Big.xlsx',
-    await makeXlsx({ S: Array.from({ length: FIND_COUNT_MOST / 2 + 100 }, (_, i) => [`x${i}`]) }),
+    await makeXlsx({ S: Array.from({ length: FIND_COUNT_MOST + 100 }, (_, i) => [`x${i}`]) }),
     'ana',
   );
   const bigDraft = s.wf.startDraft(big.id, 'd', 'ana');
@@ -146,30 +148,114 @@ const found = async (query: string) => {
 describe('finding in a sheet of a comparison', () => {
   it('finds what each cell shows and its formula, on both sides, in any letters', async () => {
     const rent = await found('sheet=S&q=rEnT');
+    // each cell once: A1 changed (Rent to Base RENT) and A2 did not, and both match on both sides
     expect(rent).toEqual({
-      // the new side first, row by row
       matches: [
         { side: 'new', r: 1, c: 1, in: 'value' },
         { side: 'new', r: 2, c: 1, in: 'value' },
-        { side: 'old', r: 1, c: 1, in: 'value' },
-        { side: 'old', r: 2, c: 1, in: 'value' },
       ],
-      count: 4,
+      count: 2,
       more: false,
     });
     // a formula, without its "="; the sheet asked for only
     const formula = await found('sheet=S&q=b1*2');
-    expect(formula.matches).toEqual([
-      { side: 'new', r: 1, c: 3, in: 'formula' },
-      { side: 'old', r: 1, c: 3, in: 'formula' },
-    ]);
+    expect(formula.matches).toEqual([{ side: 'new', r: 1, c: 3, in: 'formula' }]);
     // a cell holding it in what it shows is listed once, as a value
     expect((await found('sheet=S&q=200')).matches).toEqual([
       { side: 'new', r: 1, c: 3, in: 'value' },
-      { side: 'old', r: 1, c: 3, in: 'value' },
     ]);
-    expect((await found('sheet=Notes&q=rent')).count).toBe(2);
+    expect((await found('sheet=Notes&q=rent')).count).toBe(1);
     expect(await found('sheet=S&q=nowhere')).toEqual({ matches: [], count: 0, more: false });
+  });
+
+  it('counts a cell once: on the later side, or the earlier only where the later has no match for it', async () => {
+    const file = await s.wf.addFile(
+      ws,
+      'Pairs.xlsx',
+      await makeXlsx({
+        S: [
+          ['R5C1', 'id1'],
+          ['R5C1', 'id2'],
+          ['Rent old', 'id3'],
+          ['gone R5C1', 'id4'],
+          ['R5C1 here', 'id5'],
+          ['keep', 'id6'],
+        ],
+      }),
+      'ana',
+    );
+    const draft = s.wf.startDraft(file.id, 'd', 'ana');
+    // a row inserted at the top, id4's deleted, id3's and id5's changed
+    await s.wf.addDraftVersion(
+      draft.id,
+      await makeXlsx({
+        S: [
+          ['top', 'id0'],
+          ['R5C1', 'id1'],
+          ['R5C1', 'id2'],
+          ['Rent new', 'id3'],
+          ['now other', 'id5'],
+          ['keep', 'id6'],
+        ],
+      }),
+      'v',
+      'ana',
+      'upload',
+    );
+    const [a, b] = [file.mainVersionId, s.wf.draft(draft.id).headVersionId];
+    const answer = async (q: string) => {
+      const reply = await find(`sheet=S&q=${encodeURIComponent(q)}`, 'ana', a, b);
+      expect(reply.status, JSON.stringify(reply.json)).toBe(200);
+      return reply.json as FindInComparison;
+    };
+    // unchanged cells once, as the later side's; the deleted row's, and the cell whose new
+    // value no longer matches, on the earlier side
+    expect(await answer('r5c1')).toEqual({
+      matches: [
+        { side: 'new', r: 2, c: 1, in: 'value' },
+        { side: 'new', r: 3, c: 1, in: 'value' },
+        { side: 'old', r: 4, c: 1, in: 'value' },
+        { side: 'old', r: 5, c: 1, in: 'value' },
+      ],
+      count: 4,
+      more: false,
+    });
+    // a changed cell matching on both sides is one match, the later side's
+    expect(await answer('rent')).toEqual({
+      matches: [{ side: 'new', r: 4, c: 1, in: 'value' }],
+      count: 1,
+      more: false,
+    });
+  });
+
+  it('folds letters as a find in the browser does: İ is i, ß is ss, é is e', async () => {
+    const file = await s.wf.addFile(
+      ws,
+      'Places.xlsx',
+      await makeXlsx({ S: [['İstanbul office'], ['Hauptstraße 5'], ['Café lease'], ['ΣΟΦΟΣ']] }),
+      'ana',
+    );
+    const draft = s.wf.startDraft(file.id, 'd', 'ana');
+    await s.wf.editDraft(
+      draft.id,
+      [{ kind: 'set', sheet: 'S', addr: 'B1', input: '1' }],
+      'v',
+      'ana',
+    );
+    const [a, b] = [file.mainVersionId, s.wf.draft(draft.id).headVersionId];
+    const rows = async (q: string) => {
+      const reply = await find(`sheet=S&q=${encodeURIComponent(q)}`, 'ana', a, b);
+      expect(reply.status, JSON.stringify(reply.json)).toBe(200);
+      return (reply.json as FindInComparison).matches
+        .filter((m) => m.side === 'new')
+        .map((m) => m.r);
+    };
+    expect(await rows('istanbul')).toEqual([1]);
+    expect(await rows('ISTANBUL')).toEqual([1]);
+    expect(await rows('strasse')).toEqual([2]);
+    expect(await rows('STRAẞE')).toEqual([2]);
+    expect(await rows('cafe')).toEqual([3]);
+    expect(await rows('σοφος')).toEqual([4]);
   });
 
   it('says at most so many, and how many there are', async () => {
@@ -186,7 +272,6 @@ describe('finding in a sheet of a comparison', () => {
     expect(renamed.status, JSON.stringify(renamed.json)).toBe(200);
     expect((renamed.json as FindInComparison).matches).toEqual([
       { side: 'new', r: 1, c: 1, in: 'value' },
-      { side: 'old', r: 1, c: 1, in: 'value' },
     ]);
     const gone = await find('sheet=Gone&q=rent', 'ana', v.was, v.renamed);
     expect((gone.json as FindInComparison).matches).toEqual([
@@ -225,5 +310,29 @@ describe('finding in a sheet of a comparison', () => {
     const refused = await find('sheet=S&q=rent');
     expect(refused.status).toBe(429);
     expect(refused.headers.get('retry-after')).toMatch(/^\d+$/);
+  });
+
+  it('counts each workbook it had to parse again as a share of the limit', async () => {
+    // two versions the engine keeps no parse of: the first search parses both
+    const file = await s.wf.addFile(ws, 'Fresh.xlsx', await makeXlsx({ S: [['Rent', 1]] }), 'ana');
+    const draft = s.wf.startDraft(file.id, 'd', 'ana');
+    await s.wf.editDraft(
+      draft.id,
+      [{ kind: 'set', sheet: 'S', addr: 'B1', input: '2' }],
+      'v',
+      'ana',
+    );
+    const [a, b] = [file.mainVersionId, s.wf.draft(draft.id).headVersionId];
+    // saving the draft parsed both: the engine forgets every file it kept
+    (
+      s.wf.engine as unknown as { ctx: { models: { cache: { clear(): void } } } }
+    ).ctx.models.cache.clear();
+    expect((await find('sheet=S&q=rent', 'cy', a, b)).status).toBe(200);
+    // that one counted as itself and two parses, each a sixth of a minute's searches
+    const parse = Math.ceil(FINDS_PER_PERSON.max / PARSES_PER_MINUTE);
+    const left = FINDS_PER_PERSON.max - 1 - 2 * parse;
+    for (let i = 0; i < left; i++)
+      expect((await find(`sheet=S&q=nowhere${i}`, 'cy', a, b)).status).toBe(200);
+    expect((await find('sheet=S&q=one more', 'cy', a, b)).status).toBe(429);
   });
 });

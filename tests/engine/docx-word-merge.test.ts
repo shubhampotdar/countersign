@@ -150,7 +150,8 @@ describe('combineWords', () => {
     expect(combineWords(base, base, base.replace('rent', 'fee'))).toBeUndefined();
   });
   it('generated: edits in different sentences give the starting point with both sides’ words, edits close give nothing', () => {
-    const words = Array.from({ length: 24 }, (_, i) => `w${i}${stop(i)}`);
+    // capitals: a stop ends a sentence only before one
+    const words = Array.from({ length: 24 }, (_, i) => `W${i}${stop(i)}`);
     let seed = 7;
     const next = (n: number) => {
       seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
@@ -177,6 +178,79 @@ describe('combineWords', () => {
             .join(' '),
         );
     }
+  });
+});
+
+// the twentieth review, should: a stop ends a sentence only before a capital, a quote or a bracket, and
+// never after an abbreviation or a dotted run
+describe('a stop inside a sentence does not split it', () => {
+  it.each([
+    [
+      'p.m.',
+      'The Licensee may sublicense the Software before 5 p.m. on 1 June to any person.',
+      'The Licensee may not sublicense the Software before 5 p.m. on 1 June to any person.',
+      'The Licensee may sublicense the Software before 5 p.m. on 1 June to any Affiliate.',
+    ],
+    [
+      'U.K.',
+      'The Supplier may store Personal Data in the U.K. and the EEA with consent.',
+      'The Supplier may not store Personal Data in the U.K. and the EEA with consent.',
+      'The Supplier may store Personal Data in the U.K. and the EEA without consent.',
+    ],
+    [
+      'a.m.',
+      'The Fee of GBP 1,000 is due at 9 a.m. on the first day of each month.',
+      'The Fee of GBP 12,000 is due at 9 a.m. on the first day of each month.',
+      'The Fee of GBP 1,000 is due at 9 a.m. on the first day of each year.',
+    ],
+    [
+      'Sch.',
+      'The Buyer shall comply with Sch. 2 and shall pay the Price within 30 days.',
+      'The Buyer shall comply with Sch. 3 and shall pay the Price within 30 days.',
+      'The Buyer shall comply with Sch. 2 and shall pay the Price within 60 days.',
+    ],
+    [
+      'per cent.',
+      'Interest accrues at 2.5 per cent. a year on (a) the Price; and (b) the Fee.',
+      'Interest accrues at 4.5 per cent. a year on (a) the Price; and (b) the Fee.',
+      'Interest accrues at 2.5 per cent. a year on (a) the Price; and (b) the Deposit.',
+    ],
+  ])('after %s: asked', (_what, base, main, draft) => {
+    expect(combineWords(base, main, draft)).toBeUndefined();
+  });
+
+  it('a bracket starts a sentence only with a capital directly inside: "(a)" does not', () => {
+    expect(
+      combineWords(
+        'Is the Fee due? (a) the Buyer pays it; and (b) the Seller invoices it.',
+        'Is the Fee payable? (a) the Buyer pays it; and (b) the Seller invoices it.',
+        'Is the Fee due? (a) the Buyer pays it; and (b) the Agent invoices it.',
+      ),
+    ).toBeUndefined();
+    expect(
+      combineWords(
+        'The Fee is due monthly. (The Agent may waive it.)',
+        'The Fee is due weekly. (The Agent may waive it.)',
+        'The Fee is due monthly. (The Agent may not waive it.)',
+      )?.text,
+    ).toBe('The Fee is due weekly. (The Agent may not waive it.)');
+  });
+
+  it('a stop before a capital ends a sentence, unless after a dotted run (in doubt, asked)', () => {
+    expect(
+      combineWords(
+        'Rent is due at 9 a.m. Payment is made to the landlord.',
+        'Rent is due at 10 a.m. Payment is made to the landlord.',
+        'Rent is due at 9 a.m. Payment is made to the owner.',
+      ),
+    ).toBeUndefined();
+    expect(
+      combineWords(
+        'Rent is due monthly. Payment is made to the landlord.',
+        'Rent is due weekly. Payment is made to the landlord.',
+        'Rent is due monthly. Payment is made to the owner.',
+      )?.text,
+    ).toBe('Rent is due weekly. Payment is made to the owner.');
   });
 });
 

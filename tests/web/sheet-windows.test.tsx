@@ -3,7 +3,9 @@
  * R5: a comparison of two stored versions draws its sheet from windows the server sends as the
  * view moves, and follows formulas on the server, so the page never needs either whole workbook.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { useSheetWindows } from '../../src/web/components/xlsx-diff/useSheetWindows';
+import { TILES_AT_ONCE } from '../../src/web/components/xlsx-diff/tile-queue';
 import { describe, expect, it, vi } from 'vitest';
 import type { AxisEntry, CellModel } from '../../src/engine/browser';
 import type { SheetDiff, WorkbookDiff } from '../../src/shared/api/engine';
@@ -356,5 +358,96 @@ describe('a comparison of stored versions', () => {
         'Could not search: Too many searches. Try again in 20 seconds.',
       ),
     );
+  });
+
+  it('counts a cell found on both versions once, as it is drawn once (sixteenth look, must 2)', async () => {
+    const FIND = '/versions/7/compare/8/find?sheet=Model&q=r2c2';
+    fakeApi({
+      [windowOf(7)]: answer([1, 100], [1, 3], [cell(2, 2, 'R2C2')]),
+      [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, 'R2C2')]),
+      // an unchanged cell matches on both sides: the server lists it twice
+      [FIND]: {
+        matches: [
+          { side: 'new', r: 2, c: 2, in: 'value' },
+          { side: 'old', r: 2, c: 2, in: 'value' },
+        ],
+        count: 2,
+        more: false,
+      },
+    });
+    show();
+    await waitFor(() => expect(drawnCell(2, 2).textContent).toContain('R2C2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Find in this sheet' }));
+    const box = await screen.findByRole('searchbox', { name: 'Find in this sheet' });
+    fireEvent.change(box, { target: { value: 'r2c2' } });
+    await waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 1'));
+  });
+
+  it('copies a range across many tiles, limited by its cells only, asking a few tiles at a time (sixteenth look, should 3)', async () => {
+    // A1:C2500 is 7,500 cells across 25 tiles: each is fetched, never more than three at once
+    const TALL = 2500;
+    let inFlight = 0;
+    let most = 0;
+    const routes: Record<string, () => Promise<SheetWindow>> = {};
+    for (let row = 1; row <= TALL; row += TILE_ROWS) {
+      const tile = answer([row, TILE_ROWS], [1, 3], [cell(row + TILE_ROWS - 1, 3, `end ${row}`)]);
+      routes[windowOf(8, row)] = () => {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            inFlight -= 1;
+            resolve({ ...tile, sheet: { ...tile.sheet, rowCount: TALL } });
+          }, 5),
+        );
+      };
+    }
+    const api = fakeApi(routes);
+    const { result } = renderHook(() =>
+      useSheetWindows({ versionId: 8, sheetName: 'Model', rows: null, cols: null }),
+    );
+    const cells = Array.from({ length: TALL }, (_, i) =>
+      [1, 2, 3].map((c) => ({ r: i + 1, c })),
+    ).flat();
+    const sheet = await result.current.cellsFor(cells);
+    expect(sheet?.cells[`${TALL}:3`]?.text).toBe(`end ${TALL - TILE_ROWS + 1}`);
+    expect(api.calls.filter((c) => c.path.includes('/sheet-window'))).toHaveLength(25);
+    expect(most).toBeLessThanOrEqual(TILES_AT_ONCE);
+  });
+
+  it('says politely that the server is busy while it waits to ask again, with no alert (sixteenth look, should 6)', async () => {
+    let refused = false;
+    fakeApi({
+      [windowOf(7)]: answer([1, 100], [1, 3], [cell(2, 2, '1,000')]),
+      [windowOf(8)]: () => {
+        if (refused) return answer([1, 100], [1, 3], [cell(2, 2, '1,100')]);
+        refused = true;
+        return Response.json(
+          { error: 'Too busy.', code: 'rate_limited', requestId: 'req-test-1' },
+          { status: 429, headers: { 'Retry-After': '1' } },
+        );
+      },
+    });
+    show();
+    await waitFor(() =>
+      expect(screen.getByTestId('cells-busy').textContent).toBe('Loading… (the server is busy)'),
+    );
+    expect(screen.queryByTestId('cells-error')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(drawnCell(2, 2).textContent).toContain('1,100'), { timeout: 3000 });
+    expect(screen.getByTestId('cells-busy').textContent).toBe('');
+  });
+
+  it('cell details show the earlier version’s box, saying Loading…, while its tile is on its way (sixteenth look)', async () => {
+    // an unchanged cell has no change to give its earlier value: the box waits for the tile
+    fakeApi({
+      [windowOf(7)]: () => new Promise(() => undefined),
+      [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, '1,100'), cell(3, 3, 'Rent')]),
+    });
+    show();
+    await waitFor(() => expect(drawnCell(3, 3).textContent).toContain('Rent'));
+    fireEvent.click(drawnCell(3, 3));
+    const before = await screen.findByTestId('cell-before');
+    expect(before.textContent).toContain('Loading…');
   });
 });

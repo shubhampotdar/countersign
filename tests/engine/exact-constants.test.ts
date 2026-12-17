@@ -51,6 +51,30 @@ describe.each([
   });
 });
 
+// E3's calibration takes these for the same value (recalc.ts withinLastDigit); a diff or a merge never
+// does (coordinator). Typed, a number keeps 15 digits, so only a file can hold the second
+describe('one bit past half way at the 16th digit', () => {
+  const [was, now] = [0.485_610_210_285_321_5, 0.485_610_210_285_321_53];
+
+  it('is an input in the diff', async () => {
+    const diff = xlsxEngine.diff(await parseXlsx(book(was)), await parseXlsx(book(now)));
+    expect(diff.counts.input).toBe(1);
+  });
+
+  it('is carried by a merge, and the self-check holds the merged file to it', async () => {
+    const [base, main, draft] = [book(was), book(was, 200), book(now)];
+    const result = xlsxEngine.merge(
+      await parseXlsx(base),
+      await parseXlsx(main),
+      await parseXlsx(draft),
+      {},
+    );
+    const written = await result.write({ base, main, branch: draft });
+    expect(await A1(written.buffer)).toBe(now);
+    expect(result.selfCheck(await parseXlsx(main)).ok).toBe(false);
+  });
+});
+
 describe('the two rules', () => {
   it('constants: the same number only', () => {
     expect(sameConstant(12_345_678.9, 12_345_678.91)).toBe(false);

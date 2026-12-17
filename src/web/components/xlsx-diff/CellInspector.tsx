@@ -195,6 +195,9 @@ export function CellInspector({
   const oldR = row?.old ?? null;
   const oldC = col?.old ?? null;
   const beforeCell = oldR && oldC ? beforeSheet?.cells[cellKey(oldR, oldC)] : undefined;
+  // a windowed comparison's earlier tile on its way, or failed: its box says so, even for a
+  // cell no change describes (whose earlier value only the tile holds)
+  const beforeState = oldR && oldC ? tiles?.before(oldR, oldC) : undefined;
   const afterCell = onNewSide ? afterSheet?.cells[cellKey(selected.r, selected.c)] : undefined;
   const structural = structuralState(row, col);
   const inserted = structural?.tone === 'ins';
@@ -235,12 +238,13 @@ export function CellInspector({
           Was {a1(oldR, oldC)} before rows or columns were inserted or deleted.
         </div>
       ) : null}
-      {(beforeCell || change?.before) && !inserted ? (
+      {(beforeCell || change?.before || beforeState === 'loading' || beforeState === 'failed') &&
+      !inserted ? (
         <CellValue
           title="BEFORE"
           side="before"
           cell={beforeCell}
-          state={oldR && oldC ? tiles?.before(oldR, oldC) : undefined}
+          state={beforeState}
           onRetry={tiles?.retry}
         />
       ) : null}

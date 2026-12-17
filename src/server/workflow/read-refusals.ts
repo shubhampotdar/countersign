@@ -30,6 +30,12 @@ export const NOT_COMPARED_YET: Refusal = {
   message: 'Not compared yet. Open it to compare the changes.',
 };
 
+/** A list's count stored by the comparison as it was before it changed, shown until compared again. */
+export const COUNTED_EARLIER: Refusal = {
+  kind: 'not_checked',
+  message: 'Counted before the comparison changed. Open it to compare again.',
+};
+
 /** Refusals that are the server's, not the asker's: said on a read, never failing it. */
 const SERVER_SIDE = new Set(['too_large', 'timed_out', 'unavailable', 'rate_limited']);
 

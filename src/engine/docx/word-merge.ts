@@ -88,19 +88,54 @@ function hunksOf(before: string[], after: string[]): Hunk[] | undefined {
 
 /** Shortened words whose full stop ends no sentence. */
 const ABBREVIATION =
-  /^(?:[([“"‘']*)(?:[A-Z]|Mr|Mrs|Ms|Dr|Prof|St|No|Nos|vs|etc|e\.g|i\.e|cf|Inc|Ltd|Co|Corp|plc|Art|Arts|Sec|Cl|para|paras|p|pp|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.$/i;
+  /^(?:[([“"‘']*)(?:[A-Z]|Mr|Mrs|Ms|Dr|Prof|St|No|Nos|vs|etc|e\.g|i\.e|cf|Inc|Ltd|Co|Corp|plc|Art|Arts|Sec|Cl|para|paras|Sch|p|pp|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.$/i;
 
-/** Whether a word ends a sentence: a full stop, question or exclamation mark, then closing quotes or brackets. */
-const endsSentence = (token: string): boolean =>
-  isWord(token) && /[.!?…][)\]”"’']*$/.test(token) && !ABBREVIATION.test(token);
+/** A dotted run: letters with full stops between (a.m., U.K., e.g.), which ends no sentence. */
+const DOTTED = /\p{L}\.\p{L}/u;
+
+/**
+ * How a sentence starts: a capital letter, an opening quote, or an opening
+ * bracket with a capital letter directly after it; "(a)" and "(i)" start a
+ * list item, not a sentence (the twentieth review, settled with the coordinator).
+ */
+const SENTENCE_START = /^(?:[\p{Lu}“"‘']|[([]\p{Lu})/u;
+
+/**
+ * Whether a word ends a sentence: a full stop, question or exclamation mark,
+ * then closing quotes or brackets; not after a known abbreviation or a dotted
+ * run; and the next word (`next`, undefined at the paragraph's end) starts a
+ * sentence. Before, any stop did: "a.m.", "U.K." and "per cent." split a
+ * sentence in two, and two edits within it were combined without asking (the
+ * twentieth review: 251 of 48,740 real paragraphs split mid-sentence). When
+ * in doubt it is no end, and the paragraph is asked.
+ */
+export function endsSentence(token: string, next: string | undefined): boolean {
+  return (
+    isWord(token) &&
+    /[.!?…][)\]”"’']*$/.test(token) &&
+    !ABBREVIATION.test(token) &&
+    !DOTTED.test(token) &&
+    (next === undefined || SENTENCE_START.test(next))
+  );
+}
+
+/** The first word of `tokens` from `from` on, if any. */
+function wordFrom(tokens: readonly string[], from: number): string | undefined {
+  for (let k = from; k < tokens.length; k++) if (isWord(tokens[k])) return tokens[k];
+  return undefined;
+}
+
+/** For each of `words`, whether it ends a sentence, the word after the last being `after`. */
+const sentenceEnds = (words: readonly string[], after: string | undefined): boolean[] =>
+  words.map((word, k) => endsSentence(word, k + 1 < words.length ? words[k + 1] : after));
 
 /** Each of the starting point's tokens' sentence, counted from 0. */
 function sentencesOf(tokens: string[]): number[] {
   const out: number[] = [];
   let sentence = 0;
-  for (const token of tokens) {
+  for (const [k, token] of tokens.entries()) {
     out.push(sentence);
-    if (endsSentence(token)) sentence++;
+    if (isWord(token) && endsSentence(token, wordFrom(tokens, k + 1))) sentence++;
   }
   return out;
 }
@@ -117,13 +152,14 @@ function sentenceSpan(hunk: Hunk, base: string[], sentence: number[]): [number, 
   const at = (k: number) => (k < sentence.length ? sentence[k] : last);
   const removed = base.slice(hunk.from, hunk.to).filter(isWord);
   const added = hunk.tokens.filter(isWord);
-  const ends = (tokens: string[]) => tokens.filter(endsSentence).length;
-  const lastEnds = (tokens: string[]) =>
-    tokens.length > 0 && endsSentence(tokens[tokens.length - 1]);
+  // what follows the hunk in the starting point, for its last word
+  const after = wordFrom(base, hunk.to);
+  const ends = (words: string[]) => sentenceEnds(words, after).filter(Boolean).length;
+  const lastEnds = (words: string[]) => sentenceEnds(words, after).at(-1) === true;
   // where the hunk starts: after a sentence's end (or at the paragraph's start)?
   let p = hunk.from - 1;
   while (p >= 0 && !isWord(base[p])) p--;
-  const atStart = p < 0 || endsSentence(base[p]);
+  const atStart = p < 0 || endsSentence(base[p], wordFrom(base, p + 1));
   // whole sentences inserted or taken away, at a sentence's start
   if (atStart && !removed.length && lastEnds(added)) return null;
   const first = hunk.from < hunk.to || atStart ? at(hunk.from) : sentence[p];

@@ -211,6 +211,10 @@ const withTotal = async (file: Buffer, total: number) => {
   return zip.generateAsync({ type: 'nodebuffer' });
 };
 
+/** Sheet S with a filter over the header and the records. */
+const withFilter = (records: Rec[]) =>
+  one(block(records), `<autoFilter ref="A1:B${records.length + 1}"/>`);
+
 const keyed = (rows: Array<[string, string, number]>) =>
   one([['id', 'name', 'amount'], ...rows.map(([i, n, a]): Cell[] => [i, n, a])]);
 
@@ -283,6 +287,10 @@ describe('each range inside a formula covers the records (must 2)', () => {
     ] as const;
     const asked = await merge(...files);
     expect(asked.result.conflicts.map((c) => c.kind)).toEqual(['cell']);
+    // the twentieth review, minor: the question names the record in doubt
+    expect(asked.result.conflicts[0].description).toContain(
+      `The draft inserted row ${after + 2} (“Zed”) at the end Main moved this formula’s range to`,
+    );
     const id = asked.result.conflicts[0].id;
     for (const [choice, formula, value] of [
       ['main', mainFormula, mainValue],
@@ -392,6 +400,27 @@ describe('every place a range is stored follows the records (must 3)', () => {
     expect(check.ok).toBe(false);
   });
 
+  // the twentieth review, minor (r02 case A): a right filter is said nothing of; a wrong one is residue
+  it('a filter over a record one side added past the other side’s deleted end: no note when right, residue when short', async () => {
+    const [base, main, draft] = [
+      withFilter(PEOPLE),
+      withFilter([...PEOPLE.slice(0, 3), ZED, PEOPLE[3]]),
+      withFilter(PEOPLE.slice(0, 3)),
+    ];
+    const out = await merge(base, main, draft);
+    const written = must(out.written, 'a written file').buffer;
+    expect(await part(written, 'xl/worksheets/sheet1.xml')).toContain('<autoFilter ref="A1:B5"/>');
+    expect(out.check?.ok).toBe(true);
+    expect(out.check?.notCarried ?? []).toEqual([]);
+    const zip = await JSZip.loadAsync(written);
+    const sheet = await part(written, 'xl/worksheets/sheet1.xml');
+    zip.file('xl/worksheets/sheet1.xml', sheet.replace('A1:B5"/>', 'A1:B4"/>'));
+    const short = await zip.generateAsync({ type: 'nodebuffer' });
+    const check = out.result.selfCheck(await xlsxEngine.parse(short));
+    expect(check.ok).toBe(false);
+    expect(check.residue.join(' ')).toContain('filter on “S”');
+  });
+
   it('an Excel table over the block, read by a structured reference, covers every record', async () => {
     const rows: Array<[string, number]> = [
       ['a', 1],
@@ -488,6 +517,42 @@ describe('a sort on one side against an edge record deleted on the other (the ni
     expect(await part(written.buffer, 'xl/workbook.xml')).toContain('S!$B$2:$B$5');
     expect(await part(written.buffer, 'xl/worksheets/sheet1.xml')).toContain('sqref="B2:B5"');
     expect(out.check?.residue).toEqual([]);
+  });
+});
+
+/** Sheet S of records, and sheet T totalling them. */
+const totalledElsewhere = (records: Rec[]) =>
+  xlsx([
+    { name: 'S', rows: block(records) },
+    {
+      name: 'T',
+      rows: [
+        [
+          'Total',
+          {
+            f: `SUM(S!B2:B${records.length + 1})`,
+            v: records.reduce((total, [, amount]) => total + amount, 0),
+          },
+        ],
+      ],
+    },
+  ]);
+
+// the twentieth review, minor (r09 cases J and M): records a sort moved are no records added
+describe('a sort against a deleted record says nothing of records added past the end', () => {
+  it.each([
+    ['Main deletes the first record', PEOPLE.slice(1), 'SUM(S!B2:B4)'],
+    ['Main deletes the last and adds one at the end', [...PEOPLE.slice(0, 3), ZED], 'SUM(S!B2:B5)'],
+  ])('the draft sorts, %s', async (_what, main, formula) => {
+    const out = await merge(
+      totalledElsewhere(PEOPLE),
+      totalledElsewhere(main),
+      totalledElsewhere(desc(PEOPLE)),
+    );
+    const written = must(out.written, 'a written file');
+    expect((await at(written.buffer, 2, 'B1')).formula).toBe(formula);
+    expect(out.check?.ok).toBe(true);
+    expect(written.notices.join(' ')).not.toMatch(/added past the end/);
   });
 });
 

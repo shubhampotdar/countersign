@@ -315,7 +315,6 @@ async function assemble(
     wanted.section.startsWith(`${where}[`);
   const cr = wf.cr(crId);
   const file = wf.file(cr.fileId);
-  const rowKeys = wf.db.rowKeys.of(file.id);
   const workspace = wf.workspace(cr.workspaceId);
   const draft = wf.draft(cr.draftId);
   const person = (userId: string | null | undefined) => personOf(wf, userId);
@@ -541,8 +540,12 @@ async function assemble(
       notRecalculated: shown('whatChanged.notRecalculated', [
         ...new Set([...changes.notRecalculated, ...JSON.parse(head.notRecalculated ?? '[]')]),
       ]),
-      // the keys the comparison above was made with (R3)
-      ...(rowKeys.length ? { rowKeys } : {}),
+      // how the comparison matched rows, as it said; the sheets matched by a key, for a merged
+      // request as recorded with the merge, never what the file says now
+      ...keyedRows(merge, changes.rowsMatchedByKey),
+      ...(changes.rowMatching
+        ? { rowMatching: shown('whatChanged.rowMatching', changes.rowMatching) }
+        : {}),
     },
     keyOutputImpact: outputImpactSection(impact),
     rules: {
@@ -628,4 +631,20 @@ export function evidenceKey(db: Workflow['db']): { keyId: string; publicKey: str
     .export({ type: 'spki', format: 'pem' })
     .toString();
   return { keyId: publicKeyId(publicKey), publicKey };
+}
+
+type RowsMatchedByKey = NonNullable<EvidencePack['whatChanged']['rowsMatchedByKey']>;
+
+/**
+ * The sheets matched by a key column: a merged request's as its merge recorded them (none from
+ * a merge recorded before they were kept), an open one's as its comparison reports them.
+ */
+function keyedRows(
+  merge: { rowsMatchedByKey: string | null } | undefined,
+  compared: RowsMatchedByKey | undefined,
+): { rowsMatchedByKey?: RowsMatchedByKey } {
+  const rows: RowsMatchedByKey = merge
+    ? JSON.parse(merge.rowsMatchedByKey ?? '[]')
+    : (compared ?? []);
+  return rows.length ? { rowsMatchedByKey: rows } : {};
 }

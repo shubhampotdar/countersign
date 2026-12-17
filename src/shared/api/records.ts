@@ -274,8 +274,16 @@ export const DiffSummary = z.object({
   kind: FileKind,
   counts: DiffCounts.nullable(),
   summary: z.string(),
-  /** set when the two could not be compared: `counts` is then null and `summary` is its message */
+  /**
+   * set when the two could not be compared: `counts` is then null and `summary` is its message;
+   * or, with `earlier`, when the counts are an earlier comparison's and this one is not made yet
+   */
   refusal: Refusal.nullable(),
+  /**
+   * `counts` and `summary` were stored by the comparison as it was before it changed (another
+   * way of counting, or row keys taken): shown rather than nothing, until it is compared again
+   */
+  earlier: z.literal(true).optional(),
 });
 export type DiffSummary = z.infer<typeof DiffSummary>;
 

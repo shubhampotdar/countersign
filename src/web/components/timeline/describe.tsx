@@ -86,23 +86,27 @@ function MergeVerified({ data }: { data: EventData }): ReactElement {
 /** A column of a sheet, as the person knows it from the sheet's own letters. */
 const columnText = (column: number): string => `column ${colLetters(column)}`;
 
-/** A sheet's key column chosen, changed or cleared: how its rows are matched from now on. */
+/**
+ * A sheet's key column chosen, changed or cleared. Said to be saved, not used: comparisons match
+ * rows by what they hold until the engine matches by a column, and then say so themselves.
+ */
 function rowKeyText(data: EventData): ReactNode {
-  const before =
+  const had =
     data.previousColumn === null || data.previousColumn === undefined
-      ? ''
-      : `, not ${columnText(data.previousColumn)}`;
+      ? null
+      : columnText(data.previousColumn);
   if (data.column === null || data.column === undefined) {
     return (
       <>
-        went back to matching the rows of <b>{data.sheet}</b> by what they hold{before}
+        cleared {had ? `${had}, ` : 'the column '}saved as the column to match the rows of{' '}
+        <b>{data.sheet}</b> by
       </>
     );
   }
   return (
     <>
-      chose to match the rows of <b>{data.sheet}</b> by {columnText(data.column)}
-      {before}
+      saved {columnText(data.column)} as the column to match the rows of <b>{data.sheet}</b> by
+      {had ? `, in place of ${had}` : ''}
     </>
   );
 }

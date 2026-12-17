@@ -92,7 +92,8 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   sentence always are). Every merge, merge preview, merged-file diff and rebase of the workspace
   follows it as it stands when asked. A merge preview lists the paragraphs combined (`combined`:
   where each is in the merged file and its text, the first 200, with `combinedCount` when there
-  are more), and a merged-file diff gives where every one is (`combined`). The
+  are more), and a merged-file diff gives where they are (`combined`, the first 10,000, with
+  `combinedCount` when there are more). The
   evidence of a document's merge says which way it went (`merge.combineWords`); it is absent for a
   workbook, and for a merge recorded before it was kept.
 - A merge, a merge preview, a merged-file diff and a rebase take at most 100,000 decisions in `resolutions`: past
@@ -248,7 +249,10 @@ The other writes name nothing, for these reasons:
 - Opening a change request: refused while another is open on the draft (`already_exists`).
 - Changing a member's role, removing a member, deleting a webhook, adding or removing a key output,
   setting or clearing the column a sheet's rows are matched by (`PUT /files/{id}/row-keys`):
-  each sets or removes one named thing, so the last one wins and nothing is merged away.
+  each sets or removes one named thing, so the last one wins and nothing is merged away. A row
+  key is kept for when comparisons match rows by it; until then it changes no comparison, and
+  no summary, merge record or evidence pack names it. The evidence says how the engine matched
+  each sheet's rows (`whatChanged.rowMatching`), and a merge keeps the keys its comparison used.
 - Comments and replies add to what is there; resolving a thread twice is the same as once.
 - Placing a copy only stores a candidate, which housekeeping removes if nothing uses it.
 
@@ -309,8 +313,14 @@ demo, whose visitors share its sample people, each is kept for the visitor's add
 - Parts of a sheet (`GET /api/versions/{id}/sheet-window`): 600 a minute.
 - Traces of a cell (`GET /api/versions/{a}/trace/{b}`): 120 a minute.
 - Searches of a sheet in a comparison (`GET /api/versions/{a}/compare/{b}/find`): 60 a minute.
+  A search matches letters in any case and with or without accents, as a browser's find does.
+- For parts of a sheet, traces and searches, each workbook the engine had to parse again for one
+  (it no longer kept it) counts as a sixth of that minute's limit, so at most about six parses a
+  minute come from any one of them. The answer is still given; the next ones are refused sooner.
 - Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON`, answered `Retry-After: 2`. An
-  answer already worked out (the same window or search asked again) takes none.
+  answer already worked out (the same window or search asked again) takes none. The workers are
+  shared fairly: one person runs on all of them but one at most (one, with a single worker), and
+  waiting work starts in turn, the person whose last piece started longest ago first.
 
 Past any of them the answer is 429 with `Retry-After`; wait that many seconds and try again. When
 the whole server is busy, the answer is 503 with `Retry-After`. [Security](security.md#limits-on-attempts)

@@ -46,6 +46,10 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
   );
   const { userId } = useSession();
   const [reviewing, setReviewing] = useState<ReviewState | null>(null);
+  // the draft version whose comparison the Changes tab last showed: what an approval names
+  const [shownVersion, setShownVersion] = useState<number | null>(null);
+  // a newer version asked for with "Show it": its comparison takes the focus once shown
+  const [focusOn, setFocusOn] = useState<number | null>(null);
   const listInput = id ? { params: { id } } : null;
   const timeline = useRest(
     listTimeline,
@@ -91,17 +95,28 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
       <MentionScope workspaceId={data.workspace.id}>
         <div className={`page ${tab === 'changes' ? 'wide' : ''}`}>
           <ReloadFailed error={error} onRetry={reload} />
-          {newer ? (
-            <div className="banner info mb" data-testid="newer-version">
-              <Info size={16} />
-              <span className="grow">
-                Version {newer.number} of the draft was saved since this page was loaded.
-              </span>
-              <button type="button" className="btn sm" onClick={reload}>
-                Show it
-              </button>
-            </div>
-          ) : null}
+          {/* there before anything is said in it, so a newer version is announced as it arrives (no test
+              id: empty, it is not on screen, and what waits for a page looks for the first one) */}
+          <div aria-live="polite" className="newer-version-region">
+            {newer ? (
+              <div className="banner info mb" data-testid="newer-version">
+                <Info size={16} />
+                <span className="grow">
+                  Version {newer.number} of the draft was saved since this page was loaded.
+                </span>
+                <button
+                  type="button"
+                  className="btn sm"
+                  onClick={() => {
+                    setFocusOn(newer.id);
+                    reload();
+                  }}
+                >
+                  Show it
+                </button>
+              </div>
+            ) : null}
+          </div>
           <div className="ph" style={{ marginBottom: 12 }}>
             <Header data={data} />
             <div className="actions">
@@ -171,13 +186,15 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
             <>
               {/* what the newest version's file says of itself, before its values are read */}
               <Notices notices={data.head.notices} className="mb" />
-              <ChangesTab data={data} reload={reload} />
+              <ChangesTab data={data} reload={reload} onShown={setShownVersion} focusOn={focusOn} />
             </>
           )}
           {reviewing ? (
             <ReviewModal
               crId={cr.id}
-              versionId={data.head.id}
+              // the version whose comparison is on screen, never one the reviewer has not seen
+              // (the server refuses an approval of a version that is not the newest)
+              versionId={tab === 'changes' && shownVersion !== null ? shownVersion : data.head.id}
               initial={reviewing}
               onClose={() => setReviewing(null)}
               onDone={reviewDone}

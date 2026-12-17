@@ -39,7 +39,11 @@ export default async function run(message: TaskMessage): Promise<unknown> {
   // the time limit counts from here, not from when the task was queued
   message.started?.postMessage('started');
   message.started?.close();
-  const envelope = await runTask(await table, ctx, message.name, message.args);
+  const before = ctx.models.parses;
+  const envelope = {
+    ...(await runTask(await table, ctx, message.name, message.args)),
+    parsed: ctx.models.parses - before,
+  };
   const transfer = envelope.ok ? movable(envelope.value) : [];
   if (!transfer.length) return envelope;
   // moved, not copied: a model's JSON can be tens of megabytes

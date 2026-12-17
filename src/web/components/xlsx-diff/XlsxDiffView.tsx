@@ -28,7 +28,7 @@ import { CellInspector } from './CellInspector';
 import { findLocally, placeMatches, type FindIn } from './find-in-sheet';
 import { FindInSheet } from './FindInSheet';
 import type { CopyCells } from '../sheet-grid/Grid';
-import { rangeText } from '../sheet-grid/range';
+import { rangeClip } from '../sheet-grid/range';
 import { ChangeGroup } from './ChangeList';
 import { Notices } from '../Notices';
 import { OtherChanges } from '../other-changes/OtherChanges';
@@ -144,7 +144,7 @@ export function XlsxDiffView({
           olds.length ? beforeWindows.cellsFor(olds) : undefined,
           news.length ? afterWindows.cellsFor(news) : undefined,
         ]);
-        return rangeText(cells, { before: copiedBefore, after: copiedAfter });
+        return rangeClip(cells, { before: copiedBefore, after: copiedAfter });
       }
     : undefined;
   const [finding, setFinding] = useState(false);
@@ -158,11 +158,13 @@ export function XlsxDiffView({
           call(findInComparison, {
             params: { a: windows.before, b: windows.after },
             query: { sheet: sheetName, q: words },
-          }).then(({ matches, count, more }) => ({
-            places: placeMatches(sheet, matches),
-            count,
-            more,
-          }))
+          }).then(({ matches, count, more }) => {
+            const places = placeMatches(sheet, matches);
+            // a cell found on both versions is drawn, and stepped to, once: with every match
+            // listed, the cells drawn are the count
+            const listedAll = !more && count === matches.length;
+            return { places, count: listedAll ? places.length : count, more };
+          })
       : windows
         ? undefined
         : (words) => Promise.resolve(findLocally(sheet, beforeSheet, afterSheet, words));
@@ -348,6 +350,13 @@ export function XlsxDiffView({
               Some cells could not be loaded: {cellsError} Scroll to try again.
             </div>
           ) : null}
+          {/* asked again by itself once the server says: said politely, kept in the page so it is
+              heard as it comes, and taking no room while there is nothing to say */}
+          <output className="row-matching cells-busy" data-testid="cells-busy">
+            {windows && !cellsError && (afterWindows.serverBusy || beforeWindows.serverBusy)
+              ? 'Loading… (the server is busy)'
+              : ''}
+          </output>
           {find && finding ? (
             <FindInSheet
               // a fresh search per sheet

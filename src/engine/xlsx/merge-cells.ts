@@ -21,7 +21,7 @@ import {
   transformFormula,
   type SheetTransform,
 } from './formula';
-import { recordRangesDetailed, type RecordRanges } from './range-records';
+import { recordRangesDetailed, type InDoubt, type RecordRanges } from './range-records';
 import { colLabel, joinLabels, rowLabel } from './labels';
 import { spilledCells } from './align';
 import {
@@ -229,6 +229,12 @@ function namesOf(workbook: WorkbookModel): Set<string> {
 }
 
 /** Merges the cells of every planned sheet. Fills each plan sheet's `styleFrom` on the way. */
+/** A side as a question names it. */
+const sideWho = (side: Side): string => (side === 'main' ? 'Main' : 'the draft');
+
+/** The text with its first letter a capital. */
+const capitalFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 class CellMerger {
   private readonly sides: Record<SourceSide, SideView>;
 
@@ -719,7 +725,7 @@ class CellMerger {
     // a record inserted at an end a side moved: asked (the nineteenth review, minor 1)
     let asked: Side | undefined;
     if (found?.ambiguous) {
-      const decided = this.decideCell(at, base, main, branch);
+      const decided = this.decideCell(at, base, main, branch, this.inDoubtSaid(found.inDoubt));
       if (decided === 'done') return;
       asked = decided;
     }
@@ -811,11 +817,29 @@ class CellMerger {
    * the decision. Returns the side to take, or 'done' when the decision
    * (revert, or a typed value) has been written already.
    */
+  /**
+   * What the question about a range's end says of the records in doubt: who
+   * inserted which, by its row and label on that side (the twentieth review,
+   * minor: the question named no record).
+   */
+  private inDoubtSaid(inDoubt: readonly InDoubt[] | undefined): string | undefined {
+    if (!inDoubt?.length) return undefined;
+    return inDoubt
+      .map(({ side, sheet, row }) => {
+        const model = this.sheetOf(side, sheet);
+        const label = model && rowLabel(model, row);
+        const mover = sideWho(side === 'main' ? 'branch' : 'main');
+        return `${capitalFirst(sideWho(side))} inserted row ${row}${label ? ` (“${label}”)` : ''} at the end ${mover} moved this formula’s range to: whether the range takes that record in is yours to say.`;
+      })
+      .join(' ');
+  }
+
   private decideCell(
     at: CellTarget,
     base: SideCell,
     main: SideCell,
     branch: SideCell,
+    why?: string,
   ): Side | 'done' {
     const rowName = rowLabel(base.sheet, base.r, base.c) ?? rowLabel(main.sheet, main.r, main.c);
     const colName = colLabel(main.sheet, main.c, main.r);
@@ -829,6 +853,7 @@ class CellMerger {
       main,
       branch,
     });
+    if (why) conflict.description = `${conflict.description} ${why}`;
     const choice = this.log.decide(conflict, 'main');
     if (choice === 'branch') return 'branch';
     const key = cellKey(at.r, at.c);

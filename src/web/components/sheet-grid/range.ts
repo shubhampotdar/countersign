@@ -58,19 +58,45 @@ function field(text: string): string {
   return /[\t\n\r"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-/** The cells as tab-separated rows, each as the grid shows it (an edit typed but not saved, too). */
-export function rangeText(cells: (Selection | null)[][], layers: CellLayers): string {
-  return cells
-    .map((line) =>
-      line
-        .map((at) => {
-          if (!at) return '';
-          const key = cellKey(at.r, at.c);
-          const edited = at.side === 'new' ? layers.edited?.get(key) : undefined;
-          const sheet = at.side === 'old' ? layers.before : layers.after;
-          return field(edited ?? sheet?.cells[key]?.text ?? '');
-        })
-        .join('\t'),
-    )
-    .join('\n');
+/** What a copy puts on the clipboard: the cells as plain text, and as a table. */
+export interface Clip {
+  /** tab-separated rows */
+  text: string;
+  /** an HTML table, which a spreadsheet takes in preference to the text */
+  html: string;
+}
+
+/**
+ * Text Excel reads as a formula when pasted ("=", "+", "-" or "@" first), a number such as -5
+ * aside: in the table such a cell is formatted as text, so it pastes as the grid shows it.
+ */
+function readAsFormula(text: string): boolean {
+  return /^[=+\-@]/.test(text) && !Number.isFinite(Number(text.replaceAll(',', '')));
+}
+
+function escaped(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
+function tableCell(text: string): string {
+  return readAsFormula(text)
+    ? `<td style="mso-number-format:'\\@'">${escaped(text)}</td>`
+    : `<td>${escaped(text)}</td>`;
+}
+
+/** The cells, each as the grid shows it (an edit typed but not saved, too), as text and as a table. */
+export function rangeClip(cells: (Selection | null)[][], layers: CellLayers): Clip {
+  const shown = cells.map((line) =>
+    line.map((at) => {
+      if (!at) return '';
+      const key = cellKey(at.r, at.c);
+      const edited = at.side === 'new' ? layers.edited?.get(key) : undefined;
+      const sheet = at.side === 'old' ? layers.before : layers.after;
+      return edited ?? sheet?.cells[key]?.text ?? '';
+    }),
+  );
+  return {
+    text: shown.map((line) => line.map(field).join('\t')).join('\n'),
+    html: `<table>${shown.map((line) => `<tr>${line.map(tableCell).join('')}</tr>`).join('')}</table>`,
+  };
 }

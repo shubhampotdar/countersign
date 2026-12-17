@@ -17,6 +17,7 @@ import * as versionsApi from '../../shared/api/versions';
 import * as workspacesApi from '../../shared/api/workspaces';
 import type { IdentityCore, LimitName } from '../auth/core';
 import { addressKey } from '../auth/rate-limit';
+import { currentRequest } from '../work/request-context';
 import type { Gate } from '../auth/gate';
 import { demoRoutes } from '../demo/routes';
 import { adminRoutes } from './admin';
@@ -171,6 +172,24 @@ const READS: ReadonlyMap<EndpointSpec, LimitName> = new Map<EndpointSpec, LimitN
   [versionsApi.findInComparison, 'finds'],
 ]);
 
+/**
+ * Files parsed again a person may cause in a minute through the reads below, whatever they ask
+ * for: a read over files the engine keeps costs milliseconds, and one that has to parse a
+ * workbook again seconds, so each parse counts as a share of the limit.
+ */
+export const PARSES_PER_MINUTE = 6;
+
+/** What one file parsed again counts as, against the limit of the read that caused it. */
+const PARSE_COSTS: ReadonlyMap<LimitName, number> = new Map<LimitName, number>(
+  (
+    [
+      ['sheetWindows', versionsApi.SHEET_WINDOWS_PER_PERSON],
+      ['traces', versionsApi.TRACES_PER_PERSON],
+      ['finds', versionsApi.FINDS_PER_PERSON],
+    ] as const
+  ).map(([name, limit]) => [name, Math.ceil(limit.max / PARSES_PER_MINUTE)]),
+);
+
 export function apiRouter(
   options: ApiOptions,
   routes: readonly Route[] = apiRoutes(options),
@@ -214,6 +233,11 @@ export function apiRouter(
         limits.rebasePreviews.take(person);
       const read = READS.get(endpoint);
       if (read) limits[read].take(person);
+      // a file the engine had to parse again for it counts as more than one read
+      const parseCost = read && PARSE_COSTS.get(read);
+      const request = currentRequest();
+      if (parseCost && request)
+        request.chargeParses = (parsed) => limits[read].charge(person, parsed * parseCost);
     },
   });
   router.use((req: Request) => {

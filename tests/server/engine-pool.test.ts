@@ -110,7 +110,9 @@ const piscinaOf = (pool: EnginePool): Piscina => (pool as unknown as { pool: Pis
 async function oneRunning(pool: EnginePool, total: number) {
   await vi.waitFor(() => {
     expect(piscinaOf(pool).threads).toHaveLength(1);
-    expect(piscinaOf(pool).queueSize).toBe(total - 1);
+    // the rest wait in the pool's own lines, piscina given only what a worker runs
+    expect(pool.waiting).toBe(total - 1);
+    expect(piscinaOf(pool).queueSize).toBe(0);
   }, PATIENT);
   const [worker] = piscinaOf(pool).threads;
   // workers are never retired here (no idle timeout): one that exits was stopped
@@ -179,6 +181,26 @@ describe('the engine pool', () => {
     });
   });
 
+  it('tells whoever asked how many files a worker had to parse for them', async () => {
+    const { pool, blobs } = open();
+    const a = await blobs.put(await rent(100));
+    const b = await blobs.put(await rent(120));
+    const charged: number[] = [];
+    const ask = () =>
+      asRequest(
+        {
+          person: () => 'user:ana',
+          signal: new AbortController().signal,
+          chargeParses: (n) => charged.push(n),
+        },
+        () => pool.run('diff', { kind: 'xlsx', a, b }),
+      );
+    await ask();
+    // the second time the worker has both: nothing parsed, nothing charged
+    await ask();
+    expect(charged).toEqual([2]);
+  });
+
   it('lets one person have only so many tasks at once, answering 429, and others go on', async () => {
     const { pool, blobs } = open({ tasksPerPerson: 2 });
     const a = await blobs.put(await rent(100));
@@ -191,6 +213,44 @@ describe('the engine pool', () => {
       expect.objectContaining({ code: 'rate_limited', retryAfterSeconds: 2 }),
     ]);
     await expect(other).resolves.toMatchObject({ counts: { input: 1 } });
+  });
+
+  it('starts another person’s task at once while one person floods two workers', async () => {
+    const { pool, blobs } = open({ workers: 2, tasksPerPerson: 4 });
+    const { a, b } = await slowPair(blobs);
+    const small = [await blobs.put(await rent(100)), await blobs.put(await rent(120))];
+    const flood = [1, 2, 3, 4].map(() =>
+      asPerson('user:ana', () => pool.run('diff', { kind: 'xlsx', a, b })).catch((e: unknown) => e),
+    );
+    // one of hers runs, three wait in her line: a worker stays free for anyone else
+    await vi.waitFor(() => expect(pool.waiting).toBe(3), PATIENT);
+    const asked = performance.now();
+    await expect(
+      asPerson('user:ben', () => pool.run('diff', { kind: 'xlsx', a: small[0], b: small[1] })),
+    ).resolves.toMatchObject({ counts: { input: 1 } });
+    const took = performance.now() - asked;
+    // his small diff did not wait for her big ones (each takes seconds)
+    const first = await Promise.race(flood.map((p) => p.then(() => performance.now())));
+    expect(first - asked).toBeGreaterThan(took);
+    await pool.destroy();
+    await Promise.all(flood);
+  });
+
+  it('serves people in turn when one worker is shared', async () => {
+    const { pool, blobs } = open({ workers: 1, tasksPerPerson: 4 });
+    const { a, b } = await slowPair(blobs);
+    const small = [await blobs.put(await rent(100)), await blobs.put(await rent(120))];
+    const order: string[] = [];
+    const run = (person: string, big: boolean) =>
+      asPerson(person, () =>
+        pool.run('diff', big ? { kind: 'xlsx', a, b } : { kind: 'xlsx', a: small[0], b: small[1] }),
+      ).then(() => order.push(person));
+    // she asks for three first, then he asks for one: his comes second, not fourth
+    const hers = [run('user:ana', true), run('user:ana', false), run('user:ana', false)];
+    await vi.waitFor(() => expect(pool.waiting).toBe(2), PATIENT);
+    const his = run('user:ben', false);
+    await Promise.all([...hers, his]);
+    expect(order).toEqual(['user:ana', 'user:ben', 'user:ana', 'user:ana']);
   });
 
   it('drops a waiting task and stops a running one when its request goes away', async () => {

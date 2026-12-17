@@ -25,19 +25,19 @@ export interface WindowedSheet {
   loading: boolean;
   /** why the last tile asked for could not be had */
   error: string | null;
+  /** waiting as the server said before asking again: busy, not failed */
+  serverBusy: boolean;
   /** whether the tile holding a cell of this version is in, on its way, or failed */
   stateOf: (r: number, c: number) => TileState;
   /** asks again for the tiles in view that failed */
   retry: () => void;
   /**
-   * the sheet once the tiles holding these cells (of this version) are in, fetched if need be;
-   * refused with why if one cannot be had, or if they span more than COPY_TILES_MOST tiles
+   * the sheet once the tiles holding these cells (of this version) are in, fetched if need be, a
+   * few at a time as the queue asks for any (the grid limits a copy by its cells); refused with
+   * why if one cannot be had
    */
   cellsFor: (cells: { r: number; c: number }[]) => Promise<SheetModel | undefined>;
 }
-
-/** A copy fetches at most this many tiles of a version (each 100 rows by 50 columns). */
-export const COPY_TILES_MOST = 20;
 
 interface Loaded {
   /** the version and sheet these are of, so a new sheet never shows the last one's cells */
@@ -109,19 +109,13 @@ export function useSheetWindows({
     sheet: current?.sheet,
     loading: tiles?.busy ?? of !== null,
     error: current?.error ?? null,
+    serverBusy: tiles?.serverBusy ?? false,
     stateOf: (r, c) => tiles?.stateOf(tileOf(r, c)) ?? 'loading',
     retry: () => tiles?.retry(),
     cellsFor: (cells) => {
       if (!tiles) return Promise.resolve(undefined);
       const needed = new Map<string, Tile>();
       for (const { r, c } of cells) needed.set(tileKey(tileOf(r, c)), tileOf(r, c));
-      if (needed.size > COPY_TILES_MOST) {
-        return Promise.reject(
-          new Error(
-            `The cells lie across ${needed.size} parts of the sheet, more than the ${COPY_TILES_MOST} fetched for one copy. Choose a smaller range.`,
-          ),
-        );
-      }
       // the queue's own sheet: in as soon as the tiles are, before the page draws them
       return tiles.need([...needed.values()]).then(() => tiles.sheet);
     },

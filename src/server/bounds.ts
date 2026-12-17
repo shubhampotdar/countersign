@@ -5,7 +5,13 @@
  * built through these stays under a fixed size.
  */
 import type { ConflictVersion, MergeConflict } from '../engine';
-import { ENTRIES_SHOWN, EVENT_ENTRIES_SHOWN, LINES_SHOWN, TEXT_SHOWN } from '../shared/api/bounds';
+import {
+  COMBINED_MARKED,
+  ENTRIES_SHOWN,
+  EVENT_ENTRIES_SHOWN,
+  LINES_SHOWN,
+  TEXT_SHOWN,
+} from '../shared/api/bounds';
 import type { EventData } from '../shared/api/records';
 
 /** A conflict as an answer shows it: `clipped` when any of its values or lines was cut. */
@@ -115,5 +121,20 @@ export function shownCombined(combined: readonly CombinedParagraph[] | undefined
       return shown === text ? { block, text } : { block, text: shown, clipped: true as const };
     }),
     ...(combined.length > ENTRIES_SHOWN ? { combinedCount: combined.length } : {}),
+  };
+}
+
+/**
+ * Where the paragraphs a merge combined are, as a merged-file diff marks them: the first
+ * `most` (COMBINED_MARKED), with `combinedCount` when there are more. Nothing when none.
+ */
+export function markedCombined(
+  combined: readonly CombinedParagraph[] | undefined,
+  most = COMBINED_MARKED,
+): { combined?: number[]; combinedCount?: number } {
+  if (!combined?.length) return {};
+  return {
+    combined: combined.slice(0, most).map((c) => c.block),
+    ...(combined.length > most ? { combinedCount: combined.length } : {}),
   };
 }

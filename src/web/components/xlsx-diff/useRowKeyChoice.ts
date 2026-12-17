@@ -1,7 +1,8 @@
 /**
  * Keeping the column a sheet's rows are matched by (R3, E5) with the file: for someone who may
  * contribute to the workspace (the server allows owners and editors; viewers and reviewers only
- * read), and then the comparison is asked for again, as it now matches that sheet's rows by it.
+ * read), and then the comparison is asked for again: it says itself whether it matched the rows by
+ * that column. Offered only where the comparison lists columns that could key the rows (E5).
  */
 import { useCallback } from 'react';
 import { setRowKey } from '../../../shared/api/files';

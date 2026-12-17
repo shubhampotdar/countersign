@@ -80,15 +80,24 @@ function structuralKey(change: EvidenceStructuralChange): string {
   return `${change.kind}|${change.sheet}|${change.index ?? change.from ?? ''}`;
 }
 
-/** The sheets whose rows were matched by a chosen column, and by which: one sentence. */
-function keyedSheets(rowKeys: { sheet: string; column: number }[]): string {
-  return rowKeys
-    .map(({ sheet, column }, i) =>
-      i === 0
-        ? `${sheet} were matched by column ${colLetters(column)}`
-        : `of ${sheet} by column ${colLetters(column)}`,
-    )
-    .join(' and ');
+type SheetMatching = NonNullable<EvidencePack['whatChanged']['rowMatching']>[number];
+type KeyColumn = NonNullable<EvidencePack['whatChanged']['rowsMatchedByKey']>[number];
+
+/** How one sheet's rows were matched, as the comparison reported it: one sentence. */
+function matchedSentence({ sheet, by, uncertainRows }: SheetMatching, keys: KeyColumn[]): string {
+  if (by === 'key') {
+    // the column as the comparison recorded it; never the file's setting
+    const key = keys.find((k) => k.sheet === sheet);
+    const column = key
+      ? `column ${colLetters(key.column)}${key.header ? ` (${key.header})` : ''}`
+      : null;
+    return column
+      ? `The rows of ${sheet} were matched by ${column}.`
+      : `The rows of ${sheet} were matched by the values in one column.`;
+  }
+  if (by === 'position')
+    return `Some rows of ${sheet} were matched by their place on the sheet, not by what they hold: comparing them all would have taken too long.`;
+  return `The rows of ${sheet} were matched by what they hold${uncertainRows ? `; ${plural(uncertainRows, 'row')} could be read either way` : ''}.`;
 }
 
 export function WhatChanged({
@@ -226,10 +235,12 @@ export function WhatChanged({
           <span className="mono">{changed.notRecalculated.join(', ')}</span>.
         </p>
       ) : null}
-      {changed.rowKeys?.length ? (
-        <p className="ev-p" data-testid="evidence-row-keys">
-          <b>Rows matched by a chosen column.</b> Rather than by what they hold, the rows of{' '}
-          {keyedSheets(changed.rowKeys)}.
+      {changed.rowMatching?.length ? (
+        <p className="ev-p" data-testid="evidence-row-matching">
+          <b>How rows were matched.</b>{' '}
+          {changed.rowMatching
+            .map((sheet) => matchedSentence(sheet, changed.rowsMatchedByKey ?? []))
+            .join(' ')}
         </p>
       ) : null}
     </>
