@@ -160,7 +160,11 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
-- When both sides change different words of one Word paragraph, the edits are combined instead of asked, and a notice names each combined paragraph. A workspace setting turns this off.
+- "Find in this sheet" in comparisons, for values and formulas on both versions, and copying a range of cells as Excel pastes it.
+- "Match rows by" a chosen column for a workbook's sheets, recorded in the file's history and the evidence.
+- The merge page lists every Word paragraph that holds both sides' edits, each linked to its place in the merged file.
+- A change request page offers a draft's newer version when one is saved while it is open.
+- When both sides change different sentences of one Word paragraph, the edits are combined instead of asked, and the merge page lists each combined paragraph. A workspace setting turns this off.
 - Word tables and short headings are followed when they move, like paragraphs, and joining two clauses is read as a join.
 - Comparisons say whether a sheet's rows were matched by what they hold or by position, and mark rows that could have been matched another way.
 - Wide sheets draw only the columns in view, and comparisons of saved versions load the part of a sheet on screen instead of the whole workbook.
@@ -318,6 +322,15 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- Word paragraphs edited on both sides were combined when the edits were in the same sentence, which could write a statement neither side wrote. Only edits to different sentences are combined now; the rest are asked.
+- One change request's merge could be refused because of another request's check of identical output.
+- Changing the workspace's combining setting between the preview and the merge could override the choices made; the merge is now refused and compared again.
+- A merge started from the change request page combined Word paragraphs before saying so.
+- A sort on one side and the first or last record deleted on the other turned totals over the block into #REF!.
+- Inserting a row pushed ranges that run to the last row of the sheet past it.
+- A sort alone was read as a change to names, conditional formats, validation and filters, and comments were reported changed after a row was inserted.
+- Formulas reading another workbook were marked not recalculated after any edit.
+- Typing in a long clash stopped after the first pause, and a comparison loaded in parts could go blank after a jump.
 - Excel files with tables whose filter buttons are hidden, some drawings or old-style comment shapes were refused as damaged.
 - A formula in a date format whose result was text or an error stopped the file from being read.
 - Text inside quotes in a formula shared by a block of cells was shifted like a cell address, so the cells below could show and calculate the wrong formula.
