@@ -59,7 +59,8 @@ export function FindInSheet({
     let gone = false;
     const timer = window.setTimeout(() => {
       setFound({ state: 'finding' });
-      latest.current.find(words).then(
+      // trimmed here for both searches, the server's and the one in the page
+      latest.current.find(words.trim()).then(
         (answer) => {
           if (gone) return;
           setFound({ state: 'found', answer, at: 0 });
@@ -111,30 +112,33 @@ export function FindInSheet({
           }
         }}
       />
-      <output className="small muted" data-testid="find-count">
-        {countText(found)}
-      </output>
-      <button
-        type="button"
-        className="btn sm ghost"
-        aria-label="Previous match"
-        aria-disabled={!canStep || undefined}
-        onClick={() => step(-1)}
-      >
-        <ChevronUp size={14} />
-      </button>
-      <button
-        type="button"
-        className="btn sm ghost"
-        aria-label="Next match"
-        aria-disabled={!canStep || undefined}
-        onClick={() => step(1)}
-      >
-        <ChevronDown size={14} />
-      </button>
-      <button type="button" className="btn sm ghost" aria-label="Close find" onClick={onClose}>
-        <X size={14} />
-      </button>
+      {/* the count and its buttons move as one, so Close never ends up alone on a line */}
+      <span className="find-steps">
+        <output className="small muted" data-testid="find-count">
+          {countText(found)}
+        </output>
+        <button
+          type="button"
+          className="btn sm ghost"
+          aria-label="Previous match"
+          aria-disabled={!canStep || undefined}
+          onClick={() => step(-1)}
+        >
+          <ChevronUp size={14} />
+        </button>
+        <button
+          type="button"
+          className="btn sm ghost"
+          aria-label="Next match"
+          aria-disabled={!canStep || undefined}
+          onClick={() => step(1)}
+        >
+          <ChevronDown size={14} />
+        </button>
+        <button type="button" className="btn sm ghost" aria-label="Close find" onClick={onClose}>
+          <X size={14} />
+        </button>
+      </span>
     </search>
   );
 }

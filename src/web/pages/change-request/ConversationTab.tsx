@@ -44,6 +44,7 @@ export function ConversationTab({
   isAuthor,
   timeline,
   threads,
+  focusOn = null,
 }: {
   data: ChangeRequestPageData;
   reload: () => void;
@@ -53,6 +54,8 @@ export function ConversationTab({
   /** the timeline and the threads loaded so far, and the way to the rest */
   timeline: Rest<ActivityEvent>;
   threads: Rest<CommentThread>;
+  /** a newer version asked for with "Show it": its summary takes the focus once shown */
+  focusOn?: number | null;
 }): ReactElement {
   const navigate = useNavigate();
   const { me } = useSession();
@@ -100,7 +103,7 @@ export function ConversationTab({
             </div>
           </div>
         </div>
-        <SummaryCard data={data} />
+        <SummaryCard data={data} focusOn={focusOn} />
         <ChecksCard data={data} reload={reload} />
         <MoreButton
           more={showEarlier}

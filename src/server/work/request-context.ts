@@ -19,6 +19,12 @@ import { errorFields } from '../log';
 export interface RequestContext {
   /** read when a task starts: the account is known only once the request is signed in */
   person(): string;
+  /**
+   * the workspace what was asked for is in, as the route's permission found it (route.ts): the
+   * engine's workers are shared between workspaces before people, so accounts one member makes
+   * in their own workspace share its turn. Absent for work in no workspace
+   */
+  workspace?: string;
   signal: AbortSignal;
   /** the route's permission checked again (route.ts), for a write after an await */
   recheck?: () => void;

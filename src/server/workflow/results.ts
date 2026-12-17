@@ -137,6 +137,7 @@ export class Results {
         ? asRequest(
             {
               person: request.person,
+              ...(request.workspace === undefined ? {} : { workspace: request.workspace }),
               signal: waiting.signal,
               ...(request.chargeParses ? { chargeParses: request.chargeParses } : {}),
             },

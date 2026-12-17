@@ -14,8 +14,9 @@
     "render": "node scripts/all.mjs --from timeline",
     "stills": "node scripts/render.mjs --stills",
     "check": "node scripts/check.mjs",
-    "gifs": "node scripts/app.mjs snapshot && node scripts/app.mjs seed && node scripts/app.mjs start && node scripts/prepare.mjs && node scripts/gifs.mjs",
+    "gifs": "node scripts/app.mjs snapshot && node scripts/app.mjs seed && node scripts/app.mjs start && node scripts/prepare.mjs --readme && node scripts/gifs.mjs",
     "inline": "node scripts/inline.mjs",
-    "format": "../../node_modules/.bin/prettier --config ../../.prettierrc.json --write scripts scene"
+    "format": "../../node_modules/.bin/prettier --config ../../.prettierrc.json --write scripts scene",
+    "readme": "node scripts/app.mjs snapshot && node scripts/app.mjs seed && node scripts/app.mjs start && node scripts/prepare.mjs --readme && node scripts/stills.mjs --phase before && node scripts/gifs.mjs && node scripts/stills.mjs --phase after"
   }
 }

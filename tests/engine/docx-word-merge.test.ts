@@ -215,6 +215,25 @@ describe('a stop inside a sentence does not split it', () => {
       'Interest accrues at 4.5 per cent. a year on (a) the Price; and (b) the Fee.',
       'Interest accrues at 2.5 per cent. a year on (a) the Price; and (b) the Deposit.',
     ],
+    // the twenty-first review: an abbreviation before a closing mark, and names' abbreviations
+    [
+      'etc.)',
+      'Comply with the Act (Treatment of Claimants etc.) Act 2004 within 60 days of the Start.',
+      'Comply with the Act (Treatment of Claimants etc.) Act 2004 within 30 days of the Start.',
+      'Comply with the Act (Treatment of Claimants etc.) Act 2004 within 60 days of the Date.',
+    ],
+    [
+      'Bros.',
+      'The Supplier may assign this Agreement to Smith Bros. Limited at any time.',
+      'The Supplier may not assign this Agreement to Smith Bros. Limited at any time.',
+      'The Supplier may assign this Agreement to Smith Bros. Limited at no time.',
+    ],
+    [
+      'Messrs.',
+      'Notices go to Messrs. Jones and Smith at the address in clause 2.',
+      'Notices go to Messrs. Jones and Smith at the address in clause 3.',
+      'Notices go to Messrs. Jones and Brown at the address in clause 2.',
+    ],
   ])('after %s: asked', (_what, base, main, draft) => {
     expect(combineWords(base, main, draft)).toBeUndefined();
   });

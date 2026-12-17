@@ -31,6 +31,8 @@ export interface ChangeNavigation {
   selected: Selection | null;
   /** a new object each time the grid should scroll to the selection */
   scrollTarget: Selection | null;
+  /** whether `scrollTarget` was revealed (a cell found by Find), to be brought into the page's view too */
+  scrollPage: boolean;
   current: ChangeItem | null;
   /** what Previous/Next steps through, and where the current entry is in it (-1: not in it) */
   steps: ChangeItem[];
@@ -66,15 +68,17 @@ export function useChangeNavigation({
   const [sheetIndex, setSheetIndex] = useState(firstChanged);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [scrollTarget, setScrollTarget] = useState<Selection | null>(null);
+  const [scrollPage, setScrollPage] = useState(false);
   const [current, setCurrent] = useState<ChangeItem | null>(null);
 
   const steps = useMemo(() => navigableItems(items, active), [items, active]);
   const position = current ? steps.indexOf(current) : -1;
 
-  const jumpTo = (index: number, selection: Selection | null): void => {
+  const jumpTo = (index: number, selection: Selection | null, page = false): void => {
     setSheetIndex(index);
     setSelected(selection);
     setScrollTarget(selection);
+    setScrollPage(page);
   };
   const open = (item: ChangeItem): void => {
     setCurrent(item);
@@ -155,6 +159,7 @@ export function useChangeNavigation({
     sheetIndex,
     selected,
     scrollTarget,
+    scrollPage,
     current,
     steps,
     position,
@@ -168,6 +173,6 @@ export function useChangeNavigation({
     },
     clearCurrent: () => setCurrent(null),
     goTo: (place) => arrive({ ...place, side: place.side ?? 'new' }),
-    reveal: (selection) => jumpTo(sheetIndex, selection),
+    reveal: (selection) => jumpTo(sheetIndex, selection, true),
   };
 }

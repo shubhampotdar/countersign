@@ -51,13 +51,15 @@ COUNTERSIGN_DEMO=false COUNTERSIGN_DATA=data-real npm run dev
 ```
 
 `npm run countersign -- user reset-password priya@example.com` (with the same `COUNTERSIGN_DATA`)
-prints a link that sets a new password.
+prints a link that sets a new password. The link is made from `COUNTERSIGN_BASE_URL`, or else from
+`COUNTERSIGN_HOST` and `COUNTERSIGN_PORT`, so give the command the server's own.
 
 ### Signing in from scripts
 
 In demo mode, a request without a session acts as the first sample person (Priya). To act as
 another, send `POST /api/demo/sign-in` with `{"userId": "marcus"}` and keep the cookie it sets
-(`countersign_session`) for the following requests; `POST /api/auth/sign-out` goes back to Priya. A
+(`countersign_session`) for the following requests; `POST /api/auth/sign-out` goes back to Priya. Switching person is limited to 120 times a minute
+from one address. A
 script that changes things must send either no `Origin` header or the app's own.
 
 Outside demo mode, make an API token with `POST /api/me/tokens` from a signed-in browser and send it as `Authorization: Bearer csk_...`; a `read` token can only GET. Or sign in

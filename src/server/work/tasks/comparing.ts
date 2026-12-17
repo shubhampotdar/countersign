@@ -3,7 +3,6 @@
  * comment's anchor to a later version, "who last changed this", the built-in
  * checks, and what changed as the evidence pack lists it.
  */
-import { foldForFind } from '../../../shared/api/versions';
 import {
   type Anchor,
   type AnyDiff,
@@ -11,7 +10,6 @@ import {
   type AxisEntry,
   type BlockDiff,
   type CellChange,
-  type CellModel,
   type CheckOutcome,
   type DocDiff,
   type DocModel,
@@ -41,7 +39,7 @@ import type {
 } from '../../../shared/api/evidence';
 import { ContractBreach, errorInfo } from '../../log';
 import type { ErrorInfo } from '../protocol';
-import { asWorkbook, jsonBytes, type WorkContext } from './context';
+import { asWorkbook, type FoldedCell, jsonBytes, type WorkContext } from './context';
 
 /** The diff of two stored versions of a file. */
 async function diffOf(ctx: WorkContext, kind: FileKind, a: string, b: string): Promise<AnyDiff> {
@@ -256,20 +254,9 @@ function cellEntry(sheet: string, c: CellChange): EvidenceCellChange {
 function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
   const cells: EvidenceCellChange[] = [];
   const structural: EvidenceStructuralChange[] = [];
-  const rowMatching: NonNullable<EvidencePack['whatChanged']['rowMatching']> = [];
-  const rowsMatchedByKey: NonNullable<EvidencePack['whatChanged']['rowsMatchedByKey']> = [];
   for (const s of changed.sheets) {
     // a sheet changed names the sheet on at least one side
     const sheet = s.newName ?? s.oldName ?? '';
-    // how its rows were matched, as the engine says: never what a setting asked for
-    if (s.rowMatching)
-      rowMatching.push({
-        sheet,
-        by: s.rowMatching.by,
-        uncertainRows: s.rowMatching.uncertain.length,
-      });
-    const key = keyColumnOf(s);
-    if (key) rowsMatchedByKey.push({ sheet, ...key });
     if (s.status === 'added' || s.status === 'removed' || s.status === 'renamed')
       structural.push({ kind: `sheet-${s.status}`, sheet, from: s.oldName });
     for (const st of s.structural) structural.push({ ...st, sheet });
@@ -285,9 +272,51 @@ function workbookChanges(changed: WorkbookDiff): EvidencePack['whatChanged'] {
     alsoDifferent: changed.alsoDifferent ?? [],
     notices: changed.notices ?? [],
     notRecalculated: changed.notRecalculated ?? [],
-    rowMatching,
-    ...(rowsMatchedByKey.length ? { rowsMatchedByKey } : {}),
+    ...matchingIn(changed),
   };
+}
+
+type RowMatching = NonNullable<EvidencePack['whatChanged']['rowMatching']>;
+type RowsMatchedByKey = NonNullable<EvidencePack['whatChanged']['rowsMatchedByKey']>;
+
+/**
+ * How a workbook comparison matched each sheet's rows, as the engine says (never what a setting
+ * asked for), and the sheets it matched by a key column.
+ */
+function matchingIn(changed: WorkbookDiff): {
+  rowMatching: RowMatching;
+  rowsMatchedByKey?: RowsMatchedByKey;
+} {
+  const matched: RowMatching = [];
+  const rowsMatchedByKey: RowsMatchedByKey = [];
+  for (const s of changed.sheets) {
+    const sheet = s.newName ?? s.oldName ?? '';
+    if (s.rowMatching)
+      matched.push({
+        sheet,
+        by: s.rowMatching.by,
+        uncertainRows: s.rowMatching.uncertain.length,
+      });
+    const key = keyColumnOf(s);
+    if (key) rowsMatchedByKey.push({ sheet, ...key });
+  }
+  return { rowMatching: matched, ...(rowsMatchedByKey.length ? { rowsMatchedByKey } : {}) };
+}
+
+/**
+ * How the comparison of two workbooks matched rows, as the evidence says it (`evidenceChanges`),
+ * without the rest of what changed: what a merge keeps with it. The comparison is the one the
+ * evidence reads, worked out once.
+ */
+export async function rowMatching(
+  ctx: WorkContext,
+  args: { base: string; head: string },
+): Promise<ReturnType<typeof matchingIn>> {
+  const [before, after] = await Promise.all([
+    ctx.models.model('xlsx', args.base),
+    ctx.models.model('xlsx', args.head),
+  ]);
+  return matchingIn(ctx.models.workbookDiff(asWorkbook(before), asWorkbook(after)));
 }
 
 /**
@@ -448,19 +477,11 @@ export type FindPart =
   | { noSuchSheet: true }
   | { noSuchSheet?: undefined; matches: FoundCell[]; count: number; more: boolean };
 
-/** What a cell shows, as the grid shows it: its formatted text, or its value. */
-function shownText(cell: CellModel): string {
-  if (cell.text !== undefined) return cell.text;
-  const { value } = cell;
-  if (value === null) return '';
-  if (typeof value === 'object') return 'error' in value ? value.error : value.date;
-  return String(value);
-}
-
 /**
  * "Find in this sheet" (a comparison the browser draws a part at a time, so its own find cannot
  * reach the rest): the cells of one compared sheet, on both sides, whose shown text or formula
- * (without its "=") holds `q`, folded as foldForFind folds. `sheet` is the sheet's name in the later
+ * (without its "=") holds `q`, given folded (foldForFind) and folded nowhere else, each sheet's
+ * cells folded once while its workbook is kept (ModelStore.folded). `sheet` is the sheet's name in the later
  * workbook, or in the earlier for a sheet removed; a renamed sheet is searched under each name,
  * as the comparison pairs them. Each cell once, as the grid draws it: the later side's matches,
  * then the earlier side's whose cell the comparison pairs with no later match (a deleted row or
@@ -483,7 +504,7 @@ export async function findInComparison(
     { on: 'new' as const, sheet: after.sheets.find((x) => x.name === pair.newName) },
     { on: 'old' as const, sheet: before.sheets.find((x) => x.name === pair.oldName) },
   ];
-  const q = foldForFind(args.q);
+  const { q } = args;
   const matches: FoundCell[] = [];
   let count = 0;
   let more = false;
@@ -493,13 +514,9 @@ export async function findInComparison(
   const colOf = lineMap(pair.cols, pair.status);
   for (const { on, sheet } of sides) {
     if (!sheet) continue;
-    const found: Array<{ cell: CellModel; in: FoundCell['in'] }> = [];
-    for (const cell of Object.values(sheet.cells)) {
-      const where = foldForFind(shownText(cell)).includes(q)
-        ? 'value'
-        : cell.formula !== undefined && foldForFind(cell.formula).includes(q)
-          ? 'formula'
-          : null;
+    const found: Array<{ cell: FoldedCell; in: FoundCell['in'] }> = [];
+    for (const cell of ctx.models.folded(sheet)) {
+      const where = cell.value.includes(q) ? 'value' : cell.formula?.includes(q) ? 'formula' : null;
       if (!where) continue;
       if (on === 'new') foundLater.add(`${cell.r}:${cell.c}`);
       else {

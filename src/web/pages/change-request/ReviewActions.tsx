@@ -13,9 +13,12 @@ import { takeLostFocus } from '../../components/focus-landing';
 export function ReviewActions({
   myApproval,
   onReview,
+  comparing = false,
 }: {
   myApproval: ReviewerState | undefined;
   onReview: (state: ReviewState) => void;
+  /** the Changes tab is still comparing the newest version: nothing on screen to approve yet */
+  comparing?: boolean;
 }): ReactElement {
   const version = myApproval?.versionNumber ? ` version ${myApproval.versionNumber}` : '';
   return (
@@ -62,6 +65,8 @@ export function ReviewActions({
           className="btn ok"
           onClick={() => onReview('approved')}
           data-testid="approve"
+          disabled={comparing}
+          title={comparing ? 'Comparing versions… Approve once the changes are shown.' : undefined}
         >
           <Check size={15} /> {T.approve}
         </button>

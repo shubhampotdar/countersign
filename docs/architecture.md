@@ -437,8 +437,11 @@ every operation fits in, plus its own model cache. A file that still needs more 
 alone: the request is refused as too large (`413`), and a new worker takes its place. A task past
 `COUNTERSIGN_TASK_SECONDS`, counted from when it starts, not from when it was queued, is stopped
 the same way but refused as `timed_out` (`503`): time depends on how busy the machine is, so
-asking again may work, where a limit on files holds. When
-more tasks wait than `COUNTERSIGN_TASK_QUEUE`, a request is answered `503` with `Retry-After`.
+asking again may work, where a limit on files holds. Tasks
+wait in the server for a worker, one line per person within one per workspace, and start in turn
+across workspaces, then people; no workspace runs on every worker. When more wait than
+`COUNTERSIGN_TASK_QUEUE`, a workspace holding its share of the queue is answered `429` with
+`Retry-After` and others still get in; at twice that, everyone is answered `503`.
 A refusal from the engine (a file past a limit, a file it cannot read) crosses back as a code and a
 message in the server's words; any other failure crosses back as its type and stack frames only,
 never its message, which could quote the file. Scripts and tests run the same tasks in their own

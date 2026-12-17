@@ -427,6 +427,9 @@ function guard(r: Route, gate: Gate, db: Db): RequestHandler {
     }
     // the same check, for a write that comes after the engine's work (stillAllowed)
     const request = currentRequest();
+    // the engine's turns go to workspaces first (pool.ts)
+    const workspace = found[0]?.workspace.id;
+    if (request && workspace !== undefined) request.workspace = String(workspace);
     if (request)
       request.recheck = () => {
         stillSignedIn(auth, db);

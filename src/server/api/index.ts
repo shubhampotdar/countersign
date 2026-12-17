@@ -144,13 +144,19 @@ function describeError(err: unknown, maxUploadBytes: number, exposeBugs: boolean
  */
 /**
  * Who a request is from, for its limits and its share of the engine: the
- * account, or the address without one and in the demo, whose visitors share
- * its sample people.
+ * account, or the address without one. In the demo, whose visitors share its
+ * sample people, the address, and the sample person a visitor chose there
+ * (a demo session): people switched between in one browser are each counted
+ * as themselves, and never with another visitor's.
  */
 export function personKey(demo: boolean, gate: Gate, req: Request, res: Response): string {
   const userId: unknown = res.locals.userId;
   if (typeof userId === 'string' && !demo) return `user:${userId}`;
-  return addressKey(gate.client(req).address);
+  const address = addressKey(gate.client(req).address);
+  const { auth } = res.locals as { auth?: { via: string } | null };
+  return demo && typeof userId === 'string' && auth?.via === 'session'
+    ? `${address} as user:${userId}`
+    : address;
 }
 
 /** Saving a new draft version: each one costs engine work and a stored file. */
@@ -170,25 +176,11 @@ const READS: ReadonlyMap<EndpointSpec, LimitName> = new Map<EndpointSpec, LimitN
   [versionsApi.getSheetWindow, 'sheetWindows'],
   [versionsApi.traceCell, 'traces'],
   [versionsApi.findInComparison, 'finds'],
+  [versionsApi.compareVersions, 'comparisons'],
+  [crApi.getChangeRequestDiff, 'comparisons'],
+  [versionsApi.changesSince, 'comparisons'],
+  [versionsApi.viewVersion, 'comparisons'],
 ]);
-
-/**
- * Files parsed again a person may cause in a minute through the reads below, whatever they ask
- * for: a read over files the engine keeps costs milliseconds, and one that has to parse a
- * workbook again seconds, so each parse counts as a share of the limit.
- */
-export const PARSES_PER_MINUTE = 6;
-
-/** What one file parsed again counts as, against the limit of the read that caused it. */
-const PARSE_COSTS: ReadonlyMap<LimitName, number> = new Map<LimitName, number>(
-  (
-    [
-      ['sheetWindows', versionsApi.SHEET_WINDOWS_PER_PERSON],
-      ['traces', versionsApi.TRACES_PER_PERSON],
-      ['finds', versionsApi.FINDS_PER_PERSON],
-    ] as const
-  ).map(([name, limit]) => [name, Math.ceil(limit.max / PARSES_PER_MINUTE)]),
-);
 
 export function apiRouter(
   options: ApiOptions,
@@ -232,12 +224,13 @@ export function apiRouter(
       if (endpoint === draftsApi.previewRebase || endpoint === draftsApi.getRebaseConflict)
         limits.rebasePreviews.take(person);
       const read = READS.get(endpoint);
-      if (read) limits[read].take(person);
-      // a file the engine had to parse again for it counts as more than one read
-      const parseCost = read && PARSE_COSTS.get(read);
-      const request = currentRequest();
-      if (parseCost && request)
-        request.chargeParses = (parsed) => limits[read].charge(person, parsed * parseCost);
+      if (read) {
+        limits[read].take(person);
+        // the files the engine had to read again for them, apart from how often they ask
+        limits.parses.check(person);
+        const request = currentRequest();
+        if (request) request.chargeParses = (parsed) => limits.parses.charge(person, parsed);
+      }
     },
   });
   router.use((req: Request) => {

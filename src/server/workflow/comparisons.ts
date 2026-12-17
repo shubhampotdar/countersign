@@ -11,7 +11,7 @@ import { DOCX_KINDS, kindCounts, XLSX_KINDS } from '../../shared/kinds';
 import { HttpError } from '../errors';
 import type { DiffSummary } from '../../shared/api/records';
 import type { KindExample } from '../../shared/api/workspaces';
-import type { DiffCounts } from '../../shared/api/engine';
+import { DocCounts, type DiffCounts, WorkbookCounts } from '../../shared/api/engine';
 import {
   attempt,
   CHANGES_NOT_CHECKED,
@@ -174,12 +174,16 @@ export async function diffSummary(
       };
     const refusal = known && readRefusal(known.error, CHANGES_NOT_CHECKED);
     if (refusal) return { kind, counts: null, summary: refusal.message, refusal };
-    // counted before the comparison changed: that, said to be earlier, rather than nothing
-    const earlier = db.diffSummaries.earlier(a.blob, b.blob);
+    // counted before the comparison changed: that, said to be earlier, rather than nothing; only
+    // in the shape the contract has now (an older engine's counts lack what lists show)
+    const earlier = db.diffSummaries
+      .earlier(a.blob, b.blob)
+      .map((row) => ({ ...row, counts: countsAsNow(kind, row.counts) }))
+      .find((row) => row.counts !== null);
     if (earlier)
       return {
         kind,
-        counts: JSON.parse(earlier.counts),
+        counts: earlier.counts,
         summary: earlier.summary,
         refusal: COUNTED_EARLIER,
         earlier: true,
@@ -251,4 +255,16 @@ export function kindExamples(core: WorkflowCore): KindExample[] {
       });
   }
   return examples;
+}
+
+/** Counts stored as JSON, if they have the shape a file of `kind`'s has now; null otherwise. */
+function countsAsNow(kind: FileKind, stored: string): DiffCounts | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(stored);
+  } catch {
+    return null;
+  }
+  const parsed = (kind === 'xlsx' ? WorkbookCounts : DocCounts).safeParse(json);
+  return parsed.success ? parsed.data : null;
 }

@@ -81,6 +81,9 @@ const selectedKeys = (): string[] =>
     (td) => td.getAttribute('data-k') ?? '',
   );
 
+/** A cell as the copied table marks a text cell. */
+const td = (words: string): string => `<td style="mso-number-format:'\\@'">${words}</td>`;
+
 describe('a range of cells', () => {
   it('Shift with the arrow keys widens the selection from where it was; an arrow alone narrows it again', async () => {
     render(<Harness />);
@@ -113,8 +116,9 @@ describe('a range of cells', () => {
     const { put, types, stopped } = copyFrom(drawnCell(2, 3));
     expect(put).toBe('R1C2\tR1C3\nR2C2\tR2C3');
     // and as a table, which a spreadsheet takes in preference to the text
+    // (each a text cell, so marked as text: copy-as-text.test.ts has what each kind of cell becomes)
     expect(types['text/html']).toBe(
-      '<table><tr><td>R1C2</td><td>R1C3</td></tr><tr><td>R2C2</td><td>R2C3</td></tr></table>',
+      `<table xmlns:x="urn:schemas-microsoft-com:office:excel"><tr>${td('R1C2')}${td('R1C3')}</tr><tr>${td('R2C2')}${td('R2C3')}</tr></table>`,
     );
     expect(stopped).toBe(true);
     expect(screen.getByTestId('copy-note').textContent).toBe('Copied 4 cells.');

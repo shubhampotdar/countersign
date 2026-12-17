@@ -7,7 +7,7 @@
  * than swapping it in under a person reading the changes.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/App';
 import { ToastProvider } from '../../src/web/toast';
@@ -134,7 +134,7 @@ describe('a newer version saved while the request is open', () => {
     expect(await approve(calls)).toBe(NEWER.id);
   });
 
-  it('approves only the version whose comparison was on screen, even while the newer one is still coming', async () => {
+  it('offers no approval while the newer version is still being compared (seventeenth look)', async () => {
     let held = false;
     const { calls, saveNewer } = open('/cr/5/changes', (head) =>
       held ? new Promise(() => undefined) : comparisonTo(head),
@@ -150,8 +150,31 @@ describe('a newer version saved while the request is open', () => {
     await until(() => asks(calls, '/change-requests/5/diff') === 2);
     // the older comparison is not left on screen under the newer version's header
     await until(() => screen.queryByTestId('changes-refused') === null);
-    // the server refuses an approval of a version that is not the newest: never one not seen
-    expect(await approve(calls)).toBe(crFixture.head.id);
+    // nothing on screen to approve: Approve waits for the comparison
+    expect((screen.getByTestId('approve') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('on the Conversation tab, Show it moves the focus to what the newer version changes (seventeenth look)', async () => {
+    const { calls, saveNewer } = open();
+    await until(() => asks(calls, '/change-requests/5') === 1);
+    saveNewer();
+    await passUntil(() => screen.queryByTestId('newer-version') !== null, {
+      stepMs: 1_000,
+      steps: 31,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Show it' }));
+    await until(() => document.activeElement === screen.queryByTestId('summary-card'));
+    expect(screen.getByRole('region', { name: 'What changed in version 2' })).toBe(
+      document.activeElement,
+    );
+  });
+
+  it('names the comparison shown as a region, so its label is said', async () => {
+    open('/cr/5/changes');
+    await until(() => screen.queryByTestId('changes-refused') !== null);
+    expect(screen.getByRole('region', { name: 'The changes in version 1' })).toBe(
+      screen.getByTestId('changes-shown'),
+    );
   });
 
   it('says a newer version politely, as it arrives', async () => {
@@ -165,5 +188,62 @@ describe('a newer version saved while the request is open', () => {
       steps: 31,
     });
     expect(region.contains(screen.getByTestId('newer-version'))).toBe(true);
+  });
+});
+
+/**
+ * Going from one request to another inside the app (seventeenth look, should 1): the page kept
+ * the version the first request's Changes tab had shown, so approving the second while its
+ * comparison loaded named the first request's version.
+ */
+describe('another request opened from this one', () => {
+  it('approving it names its own version, not the one the last request showed', async () => {
+    vi.useFakeTimers();
+    const OTHER = {
+      ...crFixture,
+      cr: { ...crFixture.cr, id: 6, number: 6, title: 'Another request' },
+      draft: { ...crFixture.draft, id: 6 },
+      head: { ...crFixture.head, id: 57, number: 3 },
+    };
+    const held = { release: (): void => undefined };
+    const api = fakeApi({
+      '/instance': INSTANCE,
+      '/me': PRIYA,
+      '/bootstrap': bootstrap,
+      '/change-requests/6': OTHER,
+      '/change-requests/6/diff': comparisonTo(OTHER.head),
+      '/change-requests/6/timeline': { items: [], nextCursor: null, users: {} },
+      '/change-requests/6/threads': { items: [], nextCursor: null, users: {} },
+      '/drafts/6/versions?limit=1': versions(OTHER.head),
+      '/change-requests/5': crFixture,
+      // #5's comparison is held back until the test lets it come
+      '/change-requests/5/diff': () =>
+        new Promise((resolve) => (held.release = () => resolve(comparisonTo(crFixture.head)))),
+      '/change-requests/5/reviews': { ok: true },
+      '/change-requests/5/timeline': { items: [], nextCursor: null, users: {} },
+      '/change-requests/5/threads': { items: [], nextCursor: null, users: {} },
+      [NEWEST]: versions(crFixture.head),
+    });
+    let navigate: NavigateFunction | null = null;
+    function Navigator(): null {
+      navigate = useNavigate();
+      return null;
+    }
+    render(
+      <MemoryRouter initialEntries={['/cr/6/changes']}>
+        <ToastProvider>
+          <Navigator />
+          <App />
+        </ToastProvider>
+      </MemoryRouter>,
+    );
+    await until(() => screen.queryByTestId('changes-refused') !== null);
+    act(() => navigate?.('/cr/5/changes'));
+    await until(() => asks(api.calls, '/change-requests/5/diff') === 1);
+    // while #5 is compared there is nothing to approve; once it is shown, its own version is named
+    expect((screen.getByTestId('approve') as HTMLButtonElement).disabled).toBe(true);
+    act(() => held.release());
+    await until(() => !(screen.getByTestId('approve') as HTMLButtonElement).disabled);
+    expect(await approve(api.calls)).toBe(crFixture.head.id);
   });
 });

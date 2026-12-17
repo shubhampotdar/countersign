@@ -78,8 +78,7 @@ export const UNSURE_FUNCTIONS = new Set([
   'HLOOKUP',
   'MATCH',
   'LOOKUP',
-  'AND',
-  'OR',
+  // AND and OR are not here: they read cells as Excel's do (excel-rounding.ts `logicalsOf`)
   'PRODUCT',
   'REPLACE',
   'SUBSTITUTE',
@@ -323,11 +322,6 @@ function callUnsure(
     case 'MATCH':
     case 'LOOKUP':
       return lookupUnsure(name, args, at);
-    case 'AND':
-    case 'OR': {
-      const values = onlyReferences(args, at);
-      return !!values && !values.some((v) => isNumber(v) || typeof v === 'boolean');
-    }
     case 'PRODUCT': {
       const values = onlyReferences(args, at);
       return !!values && !values.some(isNumber);

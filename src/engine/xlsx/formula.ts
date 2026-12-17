@@ -691,6 +691,10 @@ function sheetPrefix(ref: RefToken, sheetAlias?: (name: string) => string): stri
  * counts by its sheet and its shape only, not by the row and column it points
  * at: where it points depends on that sheet's rows, not on this one's, so a row
  * inserted or deleted there does not make this sheet's rows look changed.
+ *
+ * Given `otherSheetsAsWritten`, a reference that names a sheet is kept as
+ * written, not read from the formula's row: a row cut and pasted elsewhere
+ * keeps where its references to other sheets point (moved-rows.ts).
  */
 export function relativeSignature(
   formula: string,
@@ -698,6 +702,7 @@ export function relativeSignature(
   c: number,
   sheetAlias?: (name: string) => string,
   ownSheet?: string,
+  otherSheetsAsWritten = false,
 ): string {
   const own = ownSheet?.toUpperCase();
   const row = (value: number, absolute: boolean): string =>
@@ -705,6 +710,7 @@ export function relativeSignature(
   const col = (value: number, absolute: boolean): string =>
     `C${absolute ? value : `[${value - c}]`}`;
   return rewriteRefs(canonicalFormula(formula), (ref) => {
+    if (otherSheetsAsWritten && ref.sheet) return null;
     const prefix = sheetPrefix(ref, sheetAlias);
     if (own !== undefined && ref.sheet && ref.sheet.toUpperCase() !== own)
       return `${prefix}¤${ref.kind}`;

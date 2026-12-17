@@ -54,10 +54,14 @@ function open(as: { userId: string; owner: boolean }, refuse = false): FakeCall[
   return api.calls;
 }
 
-/** The button to add to the draft, once whose it is is known. */
+/**
+ * The button to add to the draft, once whose it is is known. Until the draft's answer comes the
+ * button is busy, not disabled (it stays focusable and ignores presses), so a press then would be
+ * lost: under a heavy load that answer comes late, and the press must wait for it.
+ */
 async function addButton(): Promise<HTMLElement> {
   const button = await screen.findByRole('button', { name: /Add as a new version of/ });
-  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(button.getAttribute('aria-busy')).toBeNull());
   return button;
 }
 

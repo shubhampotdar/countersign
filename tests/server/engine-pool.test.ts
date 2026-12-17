@@ -97,10 +97,39 @@ async function bigBook(n: number, length = 30_000): Promise<Buffer> {
 const asPerson = <T>(person: string, fn: () => Promise<T>, signal = new AbortController().signal) =>
   asRequest({ person: () => person, signal }, fn);
 
+/** Work done for a request by `person` in `workspace` (the route's permission found it). */
+const asIn = <T>(person: string, workspace: string, fn: () => Promise<T>) =>
+  asRequest({ person: () => person, workspace, signal: new AbortController().signal }, fn);
+
 /** Two workbooks whose diff keeps a worker busy for seconds (tens on a busy machine). */
 async function slowPair(blobs: DiskBlobStore) {
   const [first, second] = await Promise.all([bigBook(1, 120_000), bigBook(2, 120_000)]);
   return { a: await blobs.put(first), b: await blobs.put(second) };
+}
+
+/**
+ * Two workbooks as slow to read as `slowPair`'s whose diff is one row added: many of them finished
+ * at once hold little memory.
+ */
+async function slowQuietPair(blobs: DiskBlobStore) {
+  const [first, second] = await Promise.all([bigBook(1, 120_000), bigBook(1, 120_001)]);
+  return { a: await blobs.put(first), b: await blobs.put(second) };
+}
+
+/** Of two visitors' big comparisons in one workspace, how many wait once both are asked for. */
+async function waitingOfTwoIn(demo: boolean): Promise<number> {
+  const { pool, blobs } = open({ workers: 2, demo });
+  const { a, b } = await slowPair(blobs);
+  const runs = ['address:1', 'address:2'].map((who) =>
+    asIn(who, '1', () => pool.run('diff', { kind: 'xlsx', a, b })).catch((e: unknown) => e),
+  );
+  // both started, or one waiting for the workspace’s turn
+  await vi.waitFor(() => expect(pool.tasks).toBe(2), PATIENT);
+  await new Promise((r) => setTimeout(r, 50));
+  const waiting = pool.waiting;
+  await pool.destroy();
+  await Promise.all(runs);
+  return waiting;
 }
 
 /** The pool's piscina, for what only it knows: its workers and what waits for them. */
@@ -314,18 +343,73 @@ describe('the engine pool', () => {
     expect(await run).toMatchObject({ code: 'unavailable' });
   });
 
-  it('answers 503 with Retry-After when the queue is full', async () => {
-    const { pool, blobs } = open({ taskQueue: 1 });
-    const a = await blobs.put(await rent(100));
-    const b = await blobs.put(await rent(120));
-    // one running, one waiting: the other four are turned away at once
-    const runs = [1, 2, 3, 4, 5, 6].map(() =>
-      pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e),
+  it('refuses whoever fills a full queue with 429, lets another in, and answers 503 at twice its size', async () => {
+    // one worker and three places waiting: four tasks fill it, eight are the most let in
+    const { pool, blobs } = open({ taskQueue: 3, tasksPerPerson: 100 });
+    const { a, b } = await slowQuietPair(blobs);
+    const small = [await blobs.put(await rent(100)), await blobs.put(await rent(120))];
+    const slow = () => pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e);
+    const quick = () =>
+      pool.run('diff', { kind: 'xlsx', a: small[0], b: small[1] }).catch((e: unknown) => e);
+    // one workspace fills it: what it asks for next is refused, its own fault, with a time to wait
+    const filling = [1, 2, 3, 4].map(() => asIn('user:ana', '1', slow));
+    const refused = await Promise.all([1, 2, 3].map(() => asIn('user:bo', '1', slow)));
+    expect(refused).toEqual(
+      [1, 2, 3].map(() =>
+        expect.objectContaining({
+          code: 'rate_limited',
+          retryAfterSeconds: 10,
+          message: expect.stringContaining('in this workspace'),
+        }),
+      ),
     );
-    const outcomes = await Promise.all(runs);
-    const refused = outcomes.filter((o) => o instanceof Error);
-    expect(refused).toHaveLength(4);
-    for (const e of refused)
-      expect(e).toMatchObject({ code: 'unavailable', retryAfterSeconds: 10 });
+    // another workspace still gets in, up to its share (half, with two holding it)
+    const others = [asIn('user:cy', '2', quick), asIn('user:cy', '2', quick)];
+    await expect(asIn('user:cy', '2', quick)).resolves.toMatchObject({ code: 'rate_limited' });
+    // and so do others, till it holds twice its size
+    others.push(asIn('user:dee', '3', quick), asIn('user:eve', '4', quick));
+    await vi.waitFor(() => expect(pool.tasks).toBe(8), PATIENT);
+    // at twice the queue’s size nobody does, whoever they are
+    await expect(asIn('user:fay', '5', quick)).resolves.toMatchObject({
+      code: 'unavailable',
+      retryAfterSeconds: 10,
+    });
+    await pool.destroy();
+    await Promise.all([...filling, ...others]);
+  });
+
+  it('shares the workers between workspaces first: accounts made in one cannot hold up another, nor the server’s own work', async () => {
+    const { pool, blobs } = open({ workers: 2, tasksPerPerson: 4, taskQueue: 64 });
+    const { a, b } = await slowQuietPair(blobs);
+    const small = [await blobs.put(await rent(100)), await blobs.put(await rent(120))];
+    // six accounts of one member’s workspace, four big comparisons each: one runs, the rest wait
+    const flood = ['a', 'b', 'c', 'd', 'e', 'f'].flatMap((who) =>
+      [1, 2, 3, 4].map(() =>
+        asIn(`user:${who}`, '1', () => pool.run('diff', { kind: 'xlsx', a, b })).catch(
+          (e: unknown) => e,
+        ),
+      ),
+    );
+    await vi.waitFor(() => expect(pool.waiting).toBe(23), PATIENT);
+    const asked = performance.now();
+    const quick = { kind: 'xlsx' as const, a: small[0], b: small[1] };
+    // another workspace’s comparison, and the server’s own work (no person), start on the worker
+    // the flood leaves free
+    const [theirs, server] = await Promise.all([
+      asIn('user:zed', '2', () => pool.run('diff', quick)).then(() => performance.now()),
+      pool.run('diff', quick).then(() => performance.now()),
+    ]);
+    const first = await Promise.race(flood.map((p) => p.then(() => performance.now())));
+    expect(first).toBeGreaterThan(Math.max(theirs, server));
+    expect(Math.max(theirs, server) - asked).toBeLessThan(first - asked);
+    await pool.destroy();
+    await Promise.all(flood);
+  });
+
+  it('in the demo, whose visitors share its workspaces, shares the workers between visitors', async () => {
+    // two visitors in the demo’s workspace each run at once: the workspace is not one turn there
+    expect(await waitingOfTwoIn(true)).toBe(0);
+    // outside the demo, the same two in one workspace take its one turn in turn
+    expect(await waitingOfTwoIn(false)).toBe(1);
   });
 });

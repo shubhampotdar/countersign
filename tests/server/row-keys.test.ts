@@ -233,6 +233,40 @@ describe('what the row keys change', () => {
     expect(await s.wf.diffSummary(baseVersionId, headVersionId, { wait: false })).toEqual(counted);
   });
 
+  it('leave a count stored by an older engine, in a shape the contract no longer has, uncounted', async () => {
+    const { baseVersionId, headVersionId } = await underReview();
+    const counted = await s.wf.diffSummary(baseVersionId, headVersionId);
+    const [a, b] = [baseVersionId, headVersionId].map((id) => s.wf.version(id).blob);
+    // what diff-5 stored: counts without edits, items or lines
+    const old: Record<string, unknown> = { ...counted.counts };
+    for (const key of [
+      'edits',
+      'linesInserted',
+      'linesDeleted',
+      'rowsAdded',
+      'colsAdded',
+      'alsoDifferent',
+      'items',
+    ])
+      delete old[key];
+    sql().run('DELETE FROM diff_summaries WHERE a_blob = ? AND b_blob = ?', a, b);
+    sql().run(
+      'INSERT INTO diff_summaries (a_blob, b_blob, engine, counts, summary) VALUES (?,?,?,?,?)',
+      a,
+      b,
+      'diff-5',
+      JSON.stringify(old),
+      'old summary',
+    );
+    (s.wf.results as unknown as { cache: { clear(): void } }).cache.clear();
+    const listed = await s.wf.diffSummary(baseVersionId, headVersionId, { wait: false });
+    expect(listed).toMatchObject({ counts: null, refusal: { kind: 'not_checked' } });
+    expect(listed.earlier).toBeUndefined();
+    // the list answers as its contract says (responses are checked here)
+    const reply = await as.ana.call('GET', `/workspaces/${ws}/change-requests`);
+    expect(reply.status, JSON.stringify(reply.json).slice(0, 300)).toBe(200);
+  });
+
   it('are kept by, once the engine takes them, in any letters and order', () => {
     expect(summaryVersion([])).toBe(DIFF_SUMMARY_VERSION);
     const keyed = summaryVersion([{ sheet: 'Invoices', column: 1 }]);
@@ -296,6 +330,18 @@ describe('what the row keys change', () => {
     await s.wf.merge(cr.id, {}, 'ana');
     // merged with no key in use: its comparison matched by content, and the merge records none
     expect(s.db.merges.succeeded(cr.id)?.rowsMatchedByKey).toBeNull();
+    // how it matched rows is recorded with it, and the evidence reads that, never a new comparison
+    const recordedMatching = [{ sheet: 'Invoices', by: 'content', uncertainRows: 0 }];
+    expect(JSON.parse(s.db.merges.succeeded(cr.id)?.rowMatching ?? 'null')).toEqual(
+      recordedMatching,
+    );
+    expect((await whatChanged(cr.id)).rowMatching).toEqual(recordedMatching);
+    const said = [{ sheet: 'Invoices', by: 'key', uncertainRows: 0 }];
+    sql().run('UPDATE merges SET row_matching = ? WHERE cr_id = ?', JSON.stringify(said), cr.id);
+    expect((await whatChanged(cr.id)).rowMatching).toEqual(said);
+    // a merge recorded before it was kept says nothing of it
+    sql().run('UPDATE merges SET row_matching = NULL WHERE cr_id = ?', cr.id);
+    expect((await whatChanged(cr.id)).rowMatching).toBeUndefined();
     await setKey('ana', file.id, 'Invoices', 2);
     expect((await whatChanged(cr.id)).rowsMatchedByKey).toBeUndefined();
     // a merge whose comparison matched by a key (once the engine takes them) keeps what it said,

@@ -14,15 +14,22 @@ export interface DiffSummaryRow {
   summary: string;
 }
 
+/** How many earlier countings of a pair are looked at: one per engine version, at most. */
+const EARLIER_KEPT = 10;
+
 export class DiffSummaries {
   constructor(private readonly sql: Connection) {}
 
-  /** What an earlier counting stored for the two, the latest: shown until they are compared again. */
-  earlier(aBlob: string, bBlob: string): Pick<DiffSummaryRow, 'counts' | 'summary'> | undefined {
-    return this.sql.get(
-      'SELECT counts, summary FROM diff_summaries WHERE a_blob = ? AND b_blob = ? ORDER BY rowid DESC LIMIT 1',
+  /**
+   * What earlier countings stored for the two, the latest first (at most EARLIER_KEPT): shown
+   * until they are compared again, if one has the shape counts have now.
+   */
+  earlier(aBlob: string, bBlob: string): Array<Pick<DiffSummaryRow, 'counts' | 'summary'>> {
+    return this.sql.all(
+      'SELECT counts, summary FROM diff_summaries WHERE a_blob = ? AND b_blob = ? ORDER BY rowid DESC LIMIT ?',
       aBlob,
       bBlob,
+      EARLIER_KEPT,
     );
   }
 

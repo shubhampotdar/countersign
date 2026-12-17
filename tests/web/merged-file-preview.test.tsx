@@ -555,11 +555,11 @@ describe('on the merge page', () => {
     expect(list.textContent).toContain('and 7 more, marked in the merged file');
     // each button names its paragraph, so a list of them is not nine of the same (minor)
     expect(within(items[0]).getByRole('button').getAttribute('aria-label')).toBe(
-      'Show “The rent is 120, paid quarterly.” in the merged file',
+      'Show it in the merged file: “The rent is 120, paid quarterly.”',
     );
     fireEvent.click(
       within(items[1]).getByRole('button', {
-        name: 'Show “Notice of three months…” in the merged file',
+        name: 'Show it in the merged file: “Notice of three months…”',
       }),
     );
     await until(() => calls.some((c) => c.path === '/change-requests/5/merged-diff'));

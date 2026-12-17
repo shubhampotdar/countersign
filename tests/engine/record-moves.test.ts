@@ -132,6 +132,25 @@ describe('records moved on one side, deleted or moved on the other (the sixteent
     }
   });
 
+  it('two different sorts, and both add the same record: asked whose order; that record once, either way', async () => {
+    // the round-18 census, imball0202: both versions added "Williams" and sorted differently,
+    // and the merge kept both copies
+    const zed: Rec = ['Zed', 'North', 900];
+    const [main, draft] = [byName([...B, zed], true), byRegion([...B, zed])];
+    const asked = await merged(B, main, draft);
+    const order = asked.conflicts.find((conflict) => conflict.options.length === 2);
+    expect(order?.options.map((option) => option.key)).toEqual(['main', 'branch']);
+    for (const [key, expected] of [
+      ['main', main],
+      ['branch', draft],
+    ] as const) {
+      const out = await merged(B, main, draft, { [order?.id ?? '']: key });
+      expect(out.records.filter(([name]) => name === 'Zed')).toHaveLength(1);
+      expect(out.records).toEqual(expected);
+      expect(out.check.ok).toBe(true);
+    }
+  });
+
   it('l: both move Carol, to different places: asked; never two Carols', async () => {
     const main = [B[2], ...without(B, 'Carol')];
     const draft = [...without(B, 'Carol'), B[2]];

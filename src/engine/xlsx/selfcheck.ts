@@ -46,6 +46,7 @@ import {
 } from './types';
 import { formatValue, sameConstant } from './values';
 import { checkItems } from './items-check';
+import { gridResidue } from './grid-check';
 import { checkRecordsByKey } from './record-check';
 import type { MergePlan } from './plan';
 import { planLayout } from './plan-layout';
@@ -1323,6 +1324,8 @@ function selfCheckOnce(
   // each record found by its key, without the merge's pairing of rows (record-check.ts)
   residue.push(...checkRecordsByKey(base, main, draft, merged, conflicts));
   residue.push(...faultResidue(merged.faults ?? [], 'Excel'));
+  // no reference past Excel's last row or column (the round-18 census, F12)
+  residue.push(...gridResidue(base, merged));
   // what the packages hold beyond the models, three ways: named where a side's is not in the merged file
   notCarried.push(...packagePlaces(diffs, { base, main, draft, merged }));
   const wayThrough = merged.faults?.length ? merged.wayThrough : undefined;

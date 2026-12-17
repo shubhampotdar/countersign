@@ -20,6 +20,7 @@ import {
   type Limits,
   type ModelOf,
   type Resolutions,
+  type SheetModel,
   type WorkbookDiff,
   type WorkbookModel,
 } from '../../../engine';
@@ -29,6 +30,8 @@ import { ByteLru } from '../lru';
 import { readModelRef } from '../model-ref';
 import { markNotRecalculated } from '../../../engine/xlsx/recalc';
 import type { RefusalInfo } from '../protocol';
+import { foldForFind } from '../../../shared/api/versions';
+import { shownText } from './shown-text';
 
 /** The three versions and the decisions of a three-way merge. */
 export interface MergeKey {
@@ -67,12 +70,34 @@ class PairCache<V> {
   }
 }
 
+/** A cell as a find reads it: where it is, and what it shows and its formula, folded. */
+export interface FoldedCell {
+  r: number;
+  c: number;
+  value: string;
+  formula?: string;
+}
+
+/** How long a cell's folded text is kept, in characters for each of its own. */
+export const FOLDED_MOST_PER_CHARACTER = 2;
+
+/** Characters folded that count as reading one file: about as long to make. */
+export const FOLDED_PER_PARSE = 1_000_000;
+
+/** `text` folded, kept to FOLDED_MOST_PER_CHARACTER times its length; what folding made, counted. */
+function foldKept(text: string, made: { characters: number }): string {
+  const folded = foldForFind(text);
+  made.characters += folded.length;
+  return folded.slice(0, FOLDED_MOST_PER_CHARACTER * text.length);
+}
+
 export class ModelStore {
   private readonly cache: ByteLru<unknown>;
   /** files parsed so far, each a cache miss: what a task cost beyond what was kept (pool.ts) */
   parses = 0;
   private readonly contexts = new PairCache<DiffContext>();
   private readonly diffs = new PairCache<WorkbookDiff>();
+  private readonly folds = new WeakMap<SheetModel, readonly FoldedCell[]>();
 
   constructor(
     private readonly blobs: DiskBlobStore,
@@ -137,6 +162,28 @@ export class ModelStore {
 
   workbookDiff(a: WorkbookModel, b: WorkbookModel): WorkbookDiff {
     return this.diffs.getOrCompute(a, b, () => diffWorkbooks(a, b, this.diffContext(a, b)));
+  }
+
+  /**
+   * A sheet's cells as "Find in this sheet" reads them, folded (foldForFind) once for every search
+   * of it while its workbook is kept. Folding a sheet of long texts can take seconds, so the first
+   * time counts as reading files (`parses`, charged to whoever asked): one for each
+   * FOLDED_PER_PARSE characters it made. Each cell's folded text is kept to
+   * FOLDED_MOST_PER_CHARACTER times its length: a few characters fold to many ("ﷺ" to 18).
+   */
+  folded(sheet: SheetModel): readonly FoldedCell[] {
+    const kept = this.folds.get(sheet);
+    if (kept) return kept;
+    const made = { characters: 0 };
+    const cells = Object.values(sheet.cells).map((cell) => ({
+      r: cell.r,
+      c: cell.c,
+      value: foldKept(shownText(cell), made),
+      ...(cell.formula === undefined ? {} : { formula: foldKept(cell.formula, made) }),
+    }));
+    this.parses += Math.floor(made.characters / FOLDED_PER_PARSE);
+    this.folds.set(sheet, cells);
+    return cells;
   }
 
   /** Compute once per key, kept while it fits; the key must name every input. */

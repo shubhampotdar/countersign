@@ -120,12 +120,32 @@ Everything intermediate goes to `work/`, which is not committed and can be delet
 npm run gifs
 ```
 
-records the six product GIFs in `../../docs/media/` (about two minutes): a fresh copy of the app is
+records the eight product GIFs in `../../docs/media/` (about three minutes): a fresh copy of the app is
 seeded first, because two of them merge and upload. Each is 1200x720 at 12 fps, recorded at that
 viewport so the app's text is at its real size, with a drawn pointer and no captions, and ends with a
-short fade back to its first frame so it loops. `node scripts/gifs.mjs diff-tour` records one; four-frame
+short fade back to its first frame so it loops. Like the stills, every frame is in a fixed language and
+time zone with every time redrawn against a fixed "now" (`scripts/lib/steady.mjs`), so no GIF shows
+when it was recorded. `node scripts/gifs.mjs diff-tour` records one; four-frame
 contact sheets for review go to `work/gif-review/`. The shot lists are in `scripts/gifs.mjs`, the frame
 recorder in `scripts/lib/frames.mjs`.
+
+Two of them need examples the video does not use: a lease request whose merge combines paragraphs,
+takes a paragraph from each side and has one conflict to decide (`prepare.mjs --readme` adds it) and the search word in `find-in-sheet`, which must match at least two
+cells or the recording stops and says so.
+
+```bash
+npm run readme
+```
+
+re-takes everything in the README and the docs: the stills in `../../docs/images/` (`scripts/stills.mjs`)
+and the GIFs, on a freshly seeded copy. Some stills show the refinance request before its merge and some
+after, and the merge-conflict GIF merges it, so the stills are taken in two phases around the GIFs:
+`node scripts/stills.mjs --phase before|after [name ...]` (a still that does not show that request can be
+taken in either). Each still is cut to what it shows: as wide as one element and from the top of one to
+the bottom of another, so nothing is cut at the side and no half row shows. It is taken in a fixed
+language and time zone, with every time redrawn against a fixed "now" (plain-text clock times included)
+and no pointer, caret or toast, so a re-take changes only what changed in the app. File hashes and
+the installation’s signing key may still differ between seeds.
 
 ```bash
 npm run inline

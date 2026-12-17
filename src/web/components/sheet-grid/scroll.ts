@@ -7,13 +7,34 @@ function stickyEdges(container: HTMLElement): { left: number; top: number } {
   };
 }
 
+/** How far a cell brought into the page's view lands from the top bar and the window's bottom edge. */
+const PAGE_MARGIN = 16;
+
 /**
- * Bring el into view inside a scrolling container without scrolling the page.
- * An axis on which the element is already fully visible (outside the sticky
- * column headers and row numbers) is left alone; horizontally the view lands
- * on a clean column edge, so no column is left half under the row numbers.
+ * Scroll the page so el, at `top` in the window once its container has scrolled, is between the
+ * sticky top bar and the window's bottom edge; nothing moves while it already is.
  */
-export function scrollWithin(container: HTMLElement, el: HTMLElement): void {
+function intoPage(top: number, height: number): void {
+  const bar = document.querySelector('header.topbar')?.getBoundingClientRect().bottom ?? 0;
+  const ceiling = bar + PAGE_MARGIN;
+  const floor = window.innerHeight - PAGE_MARGIN;
+  if (top >= ceiling && top + height <= floor) return;
+  // to the middle of what the top bar leaves of the window
+  window.scrollBy({ top: top - (ceiling + floor - height) / 2, behavior: 'smooth' });
+}
+
+/**
+ * Bring el into view inside a scrolling container. An axis on which the element is already fully
+ * visible (outside the sticky column headers and row numbers) is left alone; horizontally the view
+ * lands on a clean column edge, so no column is left half under the row numbers. The page itself
+ * stays where it is, unless `page`: a cell found with "Find in this sheet" is brought into the
+ * page's view too, because on a phone the grid can be below the window or under the top bar.
+ */
+export function scrollWithin(
+  container: HTMLElement,
+  el: HTMLElement,
+  { page = false }: { page?: boolean } = {},
+): void {
   const box = container.getBoundingClientRect();
   const target = el.getBoundingClientRect();
   const { left: stickyLeft, top: stickyTop } = stickyEdges(container);
@@ -38,6 +59,8 @@ export function scrollWithin(container: HTMLElement, el: HTMLElement): void {
   if (top !== container.scrollTop || left !== container.scrollLeft) {
     container.scrollTo({ top: Math.max(0, top), left, behavior: 'smooth' });
   }
+  // where el will be in the window once the container has scrolled
+  if (page) intoPage(target.top - (Math.max(0, top) - container.scrollTop), target.height);
 }
 
 /**

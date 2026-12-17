@@ -7,29 +7,25 @@
  *    in one paragraph, words inserted in another, a new paragraph and a removed paragraph. Reviewer: David Okafor.
  *    (The seeded Harbor Way lease requests have no removed paragraph.)
  *
- * Writes work/prepared.json with the ids capture.mjs needs.
+ * With --readme, for the README's GIFs and stills only (the video does not show it, and its lease
+ * chapter expects Main as seeded):
+ *
+ *  - Lease change request "Tenant comments: allowance window, expense cap", whose draft and Main each
+ *    changed a different sentence of the same two paragraphs, so its merge combines them and its
+ *    merge page lists them. Each side also changed a paragraph the other did not (Notices on Main,
+ *    Default in the draft), and both changed the renewal notice period, differently: one conflict to
+ *    decide. Main's side is merged first, as a change request of its own.
+ *
+ * Writes work/prepared.json with the ids capture.mjs and gifs.mjs need.
+ *
+ *   node scripts/prepare.mjs [--readme]
  */
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BASE, WORK } from './lib/config.mjs';
-import { cookieFor } from './lib/demo.mjs';
-
-async function call(p, user, init = {}) {
-  const r = await fetch(`${BASE}/api${p}`, {
-    ...init,
-    headers: { cookie: await cookieFor(user), ...(init.headers ?? {}) },
-  });
-  if (!r.ok) throw new Error(`${init.method ?? 'GET'} ${p}: ${r.status} ${await r.text()}`);
-  return r.json();
-}
-const get = (p, user = 'marcus') => call(p, user);
-const post = (p, body, user = 'marcus') =>
-  call(p, user, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+import { parseArgs } from 'node:util';
+import { WORK } from './lib/config.mjs';
+import { approve, get, mergeNow, newDraft, openRequest, post, replaceWords } from './lib/api.mjs';
 
 /** seeded change requests, found by title so a reseed with other ids still works */
 const SEEDED = {
@@ -38,9 +34,86 @@ const SEEDED = {
   exitValue: 'Fix exit value', // Bayview #5: one formula changed (the cell comment)
   typedOver: 'Use the property manager', // Bayview #6: formulas typed over, a failing check blocks the merge
   purchaseAgreement: 'Purchase agreement: seller', // Bayview #12: a moved paragraph (GIFs)
+  brightline: 'Add Brightline Dental', // Harbor Way #3: outputs, checks and the impact rule (README still)
 };
 
-export async function prepare() {
+/**
+ * Lease paragraphs no seeded or prepared request touches. Two of two sentences each: Main changes the
+ * first sentence of each and the draft the second, so they are combined, not a conflict. Notices only
+ * on Main and Default only in the draft, so the merge also takes a paragraph from each side. And the
+ * renewal option on both, to different periods: a conflict.
+ */
+const COMBINED = {
+  main: [
+    {
+      starts: 'Landlord shall provide a tenant improvement allowance',
+      from: '$55.00',
+      to: '$60.00',
+    },
+    {
+      starts: 'Tenant shall pay its proportionate share',
+      from: 'calendar year 2027',
+      to: 'calendar year 2026',
+    },
+    {
+      starts: 'Notices must be in writing',
+      from: 'Attention: Asset Manager',
+      to: 'Attention: General Counsel',
+    },
+    { starts: 'Renewal option.', from: 'nine (9) months', to: 'twelve (12) months' },
+  ],
+  draft: [
+    {
+      starts: 'Landlord shall provide a tenant improvement allowance',
+      from: 'twelve (12) months',
+      to: 'eighteen (18) months',
+    },
+    {
+      starts: 'Tenant shall pay its proportionate share',
+      from: 'five percent (5%)',
+      to: 'four percent (4%)',
+    },
+    {
+      starts: 'Each of the following is an event of default',
+      from: 'three (3) business days',
+      to: 'five (5) business days',
+    },
+    { starts: 'Renewal option.', from: 'nine (9) months', to: 'six (6) months' },
+  ],
+};
+
+/** The README's combined-paragraph example on the lease (see the top of this file); its request's id. */
+async function prepareCombined(leaseId) {
+  // the draft starts from Main as it is now, before Main's side lands
+  const draft = await newDraft(leaseId, 'Tenant comments');
+  const mainSide = await newDraft(leaseId, 'Lender comments');
+  await replaceWords(mainSide, COMBINED.main, 'Lender comments: allowance and base year');
+  const lenderCr = await openRequest(
+    mainSide,
+    'Lender comments: allowance and base year',
+    'The lender asked for the larger allowance, a 2026 base year, notices to its counsel and a year’s notice of renewal.',
+    ['elena'],
+  );
+  await approve(lenderCr, ['elena']);
+  await mergeNow(lenderCr, 'marcus');
+  await replaceWords(draft, COMBINED.draft, 'Tenant comments: allowance window, expense cap');
+  const cr = await openRequest(
+    draft,
+    'Tenant comments: allowance window, expense cap',
+    'The tenant asked for eighteen months to use the allowance, a 4% cap on controllable expenses, five business days to pay after notice and six months’ notice of renewal.',
+    ['elena'],
+  );
+  const preview = await post(`/change-requests/${cr}/merge-preview`, {}, 'elena');
+  const combined = preview.combinedCount ?? preview.combined?.length ?? 0;
+  const conflicts = preview.conflictCount ?? preview.conflicts?.length ?? 0;
+  if (combined !== 2 || conflicts !== 1)
+    throw new Error(
+      `the combined example has ${combined} combined paragraphs and ${conflicts} conflicts, not 2 and 1`,
+    );
+  return cr;
+}
+
+export async function prepare({ readme = false } = {}) {
   const boot = await get('/bootstrap');
   const wsIds = (boot.workspaces ?? []).map((w) => w.id);
   const workspaces = [];
@@ -100,6 +173,7 @@ export async function prepare() {
   ];
   await post(`/drafts/${draft2}/doc-edits`, {
     blocks: docEdits,
+    headVersionId: dj.head.id,
     message: 'Landlord comments: rent, deposit, abatement, umbrella cover',
   });
   const cr2 = await post(`/drafts/${draft2}/change-request`, {
@@ -109,6 +183,7 @@ export async function prepare() {
     reviewers: ['david'],
   });
   ids.leaseCr = cr2.id ?? cr2.cr?.id;
+  if (readme) ids.leaseCombined = await prepareCombined(lease.id);
   writeFileSync(path.join(WORK, 'prepared.json'), JSON.stringify(ids, null, 2));
   console.log('prepared', ids);
   for (const k of ['refinance', 'everyKind', 'exitValue', 'typedOver', 'leaseCr']) {
@@ -120,4 +195,7 @@ export async function prepare() {
   return ids;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await prepare();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { values } = parseArgs({ options: { readme: { type: 'boolean' } } });
+  await prepare({ readme: values.readme ?? false });
+}

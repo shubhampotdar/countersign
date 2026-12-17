@@ -18,6 +18,7 @@ const FIND_BOX_LEAST_PX = 120;
 /**
  * Find in this sheet at a phone's width (sixteenth web look, should 4): the box keeps a usable
  * width and every button stays inside the bar, which wraps rather than cutting Close off.
+ * Seventeenth look: at a phone's width it all fits on one line, Close included.
  */
 async function findBarOnAPhone(ui: Ui): Promise<void> {
   const { page } = ui;
@@ -36,11 +37,17 @@ async function findBarOnAPhone(ui: Ui): Promise<void> {
           return at.left < edge.left - 1 || at.right > Math.min(edge.right, innerWidth) + 1;
         })
         .map((button) => button.getAttribute('aria-label') ?? button.textContent ?? '');
-      return { box: box.width, cut };
+      // on one line: every button's middle level with the box's
+      const boxMiddle = box.top + box.height / 2;
+      const apart = [...bar.querySelectorAll('button')].filter((button) => {
+        const at = button.getBoundingClientRect();
+        return Math.abs(at.top + at.height / 2 - boxMiddle) > 4;
+      }).length;
+      return { box: box.width, cut, apart };
     });
     assert(
-      measured.box >= FIND_BOX_LEAST_PX && measured.cut.length === 0,
-      `Find in this sheet at ${PHONE_PX} px: a box ${Math.round(measured.box)} px wide, every button inside the bar${measured.cut.length ? ` (cut off: ${measured.cut.join(', ')})` : ''}`,
+      measured.box >= FIND_BOX_LEAST_PX && measured.cut.length === 0 && measured.apart === 0,
+      `Find in this sheet at ${PHONE_PX} px: a box ${Math.round(measured.box)} px wide, every button inside the bar and on its line${measured.apart ? ` (${measured.apart} on another line)` : ''}${measured.cut.length ? ` (cut off: ${measured.cut.join(', ')})` : ''}`,
     );
     await ui.shot('07b-find-on-a-phone');
     await page.keyboard.press('Escape');

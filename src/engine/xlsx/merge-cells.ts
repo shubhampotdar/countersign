@@ -43,7 +43,8 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
-import { formatValue, parseUserInput, sameConstant, typedFormat } from './values';
+import { formatValue, parseUserInput, sameConstant, typedFormat, valueToString } from './values';
+import { heldAsStored } from './held';
 import { InvalidEditError } from '../common/errors';
 import type { MergeConflict } from '../types';
 import { parseRange, quoteSheetName, toA1 } from './a1';
@@ -461,7 +462,13 @@ class CellMerger {
         formula: `{${cell.r - from.r},${cell.c - from.c}}${canonicalFormula(this.into(from.formula, side, sheetName))}`,
       };
     if (!cell.formula) return { kind: 'value', value: cell.value, runs: cell.runs };
-    return { kind: 'formula', formula: canonicalFormula(this.into(cell.formula, side, sheetName)) };
+    const formula = canonicalFormula(this.into(cell.formula, side, sheetName));
+    // a formula held at Excel's stored value (a link to another workbook, a reference to its own
+    // cell): the value is what a side changes, refreshing or re-pointing the link (the twenty-first
+    // review, must 2: the draft's refreshed 20 was written back as Main's 10)
+    if (heldAsStored(cell, sheetName))
+      return { kind: 'formula', formula: `${formula}\u0000${valueToString(cell.value)}` };
+    return { kind: 'formula', formula };
   }
 
   /** The cell as it goes into the result at (r, c), its formula rewritten into merged coordinates. */
@@ -741,13 +748,20 @@ class CellMerger {
     // which Excel does not move references for): that side did not touch it (should 2)
     const asTyped = (source: SideCell): boolean =>
       !!source.cell?.formula && !!base.cell?.formula && source.cell.formula === base.cell.formula;
+    // a formula held at Excel's stored value whose value a side changed (a link refreshed or
+    // re-pointed): that side's change, its text as typed or not (the twenty-first review, must 2)
+    const heldChanged = (source: SideCell): boolean =>
+      !!source.cell &&
+      heldAsStored(source.cell, source.sheet.name) &&
+      !sameConstant(source.cell.value, base.cell?.value ?? null);
     const mainUnchanged =
-      mainSame || records !== undefined || asTyped(main) || this.movedOnly(base, 'main', main);
+      mainSame ||
+      ((records !== undefined || asTyped(main) || this.movedOnly(base, 'main', main)) &&
+        !heldChanged(main));
     const branchUnchanged =
       branchSame ||
-      records !== undefined ||
-      asTyped(branch) ||
-      this.movedOnly(base, 'branch', branch);
+      ((records !== undefined || asTyped(branch) || this.movedOnly(base, 'branch', branch)) &&
+        !heldChanged(branch));
     const position: Pos = { sheet: at.planSheet.name, r: at.r, c: at.c };
     let take: Side = 'main';
     if (asked) take = asked;

@@ -88,7 +88,7 @@ function hunksOf(before: string[], after: string[]): Hunk[] | undefined {
 
 /** Shortened words whose full stop ends no sentence. */
 const ABBREVIATION =
-  /^(?:[([“"‘']*)(?:[A-Z]|Mr|Mrs|Ms|Dr|Prof|St|No|Nos|vs|etc|e\.g|i\.e|cf|Inc|Ltd|Co|Corp|plc|Art|Arts|Sec|Cl|para|paras|Sch|p|pp|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.$/i;
+  /^(?:[([“"‘']*)(?:[A-Z]|Mr|Mrs|Ms|Dr|Prof|St|Mt|Rev|Hon|Messrs|Bros|Pty|No|Nos|vs|etc|e\.g|i\.e|cf|Inc|Ltd|Co|Corp|plc|Art|Arts|Sec|Cl|para|paras|Sch|p|pp|approx|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.$/i;
 
 /** A dotted run: letters with full stops between (a.m., U.K., e.g.), which ends no sentence. */
 const DOTTED = /\p{L}\.\p{L}/u;
@@ -106,15 +106,18 @@ const SENTENCE_START = /^(?:[\p{Lu}“"‘']|[([]\p{Lu})/u;
  * run; and the next word (`next`, undefined at the paragraph's end) starts a
  * sentence. Before, any stop did: "a.m.", "U.K." and "per cent." split a
  * sentence in two, and two edits within it were combined without asking (the
- * twentieth review: 251 of 48,740 real paragraphs split mid-sentence). When
- * in doubt it is no end, and the paragraph is asked.
+ * twentieth review: 251 of 48,740 real paragraphs split mid-sentence). The
+ * abbreviation and dotted tests read the word without its closing marks
+ * ("etc.)", "Co.”": the twenty-first review). When in doubt it is no end,
+ * and the paragraph is asked.
  */
 export function endsSentence(token: string, next: string | undefined): boolean {
+  const bare = token.replace(/[)\]”"’']+$/, '');
   return (
     isWord(token) &&
     /[.!?…][)\]”"’']*$/.test(token) &&
-    !ABBREVIATION.test(token) &&
-    !DOTTED.test(token) &&
+    !ABBREVIATION.test(bare) &&
+    !DOTTED.test(bare) &&
     (next === undefined || SENTENCE_START.test(next))
   );
 }

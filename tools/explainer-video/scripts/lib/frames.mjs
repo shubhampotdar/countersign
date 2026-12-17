@@ -4,11 +4,13 @@
  * pointer glides to each target, presses, the real click happens, and the result is held on screen.
  *
  * Every frame is a PNG with a duration. Pointer motion is stepped one frame at a time, so the GIF does
- * not depend on how fast the machine takes screenshots.
+ * not depend on how fast the machine takes screenshots. Each frame shows the times on screen as the
+ * stills do (lib/steady.mjs), so no GIF shows when it was recorded.
  */
 import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { actInPage } from './demo.mjs';
+import { STAND_IN, dressPage, steadyTimes, unsteadyTimes } from './steady.mjs';
 
 /** The browser window. GIFs are this size, so the app's text is shown at its real size. */
 export const VIEWPORT = { width: 1200, height: 720 };
@@ -58,7 +60,13 @@ const POINTER_SCRIPT = () => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
+/**
+ * A page for a GIF: the pointer drawn on every document it opens, and the page dressed as the stills
+ * are (its language and zone fixed, and its Content-Security-Policy bypassed, without which the
+ * pointer's style is refused and it is drawn unstyled at the foot of the page).
+ */
 export async function preparePage(page) {
+  await dressPage(page);
   await page.evaluateOnNewDocument(POINTER_SCRIPT);
 }
 
@@ -66,6 +74,7 @@ export function createFrames(page, { outDir, base }) {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const frames = []; // { file, dur }
+  const unsteady = new Set(); // times on screen that steadyTimes could not redraw, for a warning
   let pointer = { x: VIEWPORT.width * 0.62, y: VIEWPORT.height * 0.55 };
   let home = pointer; // where the first frame shows it; the GIF returns there before looping
 
@@ -78,6 +87,18 @@ export function createFrames(page, { outDir, base }) {
   async function pointOf(target, at = { x: 0.5, y: 0.5 }) {
     if (target && typeof target.x === 'number') return target;
     const h = await handle(target);
+    // a target below the fold of its own list (or the page) would put the pointer off the picture and
+    // the click nowhere, so bring it into view first, smoothly, the way a person would scroll to it
+    await h.evaluate(async (e) => {
+      const r = e.getBoundingClientRect();
+      let box = e.parentElement;
+      while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement;
+      const shown = box ? box.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      if (r.top >= Math.max(0, shown.top) && r.bottom <= Math.min(innerHeight, shown.bottom))
+        return;
+      e.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      await new Promise((done) => setTimeout(done, 600));
+    });
     const b = await h.evaluate((e) => {
       const r = e.getBoundingClientRect();
       return { x: r.left, y: r.top, w: r.width, h: r.height };
@@ -87,6 +108,8 @@ export function createFrames(page, { outDir, base }) {
 
   async function capture(dur, ring = 0) {
     await page.evaluate((p, r) => window.__pointer(p.x, p.y, r), pointer, ring);
+    await page.evaluate(steadyTimes, STAND_IN);
+    for (const text of await page.evaluate(unsteadyTimes)) unsteady.add(text);
     const file = path.join(outDir, `${String(frames.length).padStart(4, '0')}.png`);
     await page.screenshot({ path: file, type: 'png' });
     frames.push({ file, dur });
@@ -225,6 +248,7 @@ export function createFrames(page, { outDir, base }) {
   return {
     page,
     frames,
+    unsteady,
     pointer: () => pointer,
     pointOf,
     hold,

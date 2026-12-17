@@ -81,6 +81,54 @@ function partners(pairs: readonly AlignPair[]): Map<number, number | null> {
   return out;
 }
 
+/** A row's cells as `cellText` reads them, by column: two rows alike have the same. */
+function rowSignature(sheet: SheetModel, row: number): string {
+  const out: string[] = [];
+  for (let c = 1; c <= sheet.colCount; c++) {
+    const text = cellText(sheet.cells[`${row}:${c}`]);
+    if (text !== undefined) out.push(`${c}:${text}`);
+  }
+  return out.join('\u0000');
+}
+
+/**
+ * The rows `loser` added, not moves, that `winner` added too, alike in every
+ * cell: one record both sides added, which the merge keeps once, where the
+ * winner has it. Where both sides also put rows in different orders, the two
+ * copies stand in different places, and both were kept (the round-18 census,
+ * imball0202: "Williams" twice).
+ */
+function addedByBoth(
+  input: {
+    sheets: Record<Side, SheetModel>;
+    rows: Record<Side, readonly AlignPair[]>;
+    moves: Record<Side, Moves>;
+  },
+  winner: Side,
+): number[] {
+  const loser = other(winner);
+  const added = (side: Side): number[] => {
+    const targets = new Set([...input.moves[side].values()].map((move) => move.row));
+    return input.rows[side]
+      .filter((pair) => pair.a === null && pair.b !== null && !targets.has(pair.b + 1))
+      .map((pair) => (pair.b as number) + 1);
+  };
+  const winners = new Map<string, number>();
+  for (const row of added(winner)) {
+    const signature = rowSignature(input.sheets[winner], row);
+    if (signature) winners.set(signature, (winners.get(signature) ?? 0) + 1);
+  }
+  const out: number[] = [];
+  for (const row of added(loser)) {
+    const signature = rowSignature(input.sheets[loser], row);
+    const left = winners.get(signature);
+    if (!signature || !left) continue;
+    winners.set(signature, left - 1);
+    out.push(row);
+  }
+  return out;
+}
+
 export function decideMoves(input: {
   sheetName: string;
   base: SheetModel;
@@ -140,8 +188,12 @@ export function decideMoves(input: {
     held.toSorted((x, y) => (placeOf(side, x) ?? 0) - (placeOf(side, y) ?? 0));
   const [mainOrder, branchOrder] = [orderOf('main'), orderOf('branch')];
   const sameOrder = mainOrder.every((row, i) => row === branchOrder[i]);
-  // different records moved into orders that differ: the rows' merge combines the moves
-  if (!sameOrder && !both.length) return plan;
+  // different records moved into orders that differ: the rows' merge combines the moves, a
+  // record both added kept once, Main's
+  if (!sameOrder && !both.length) {
+    for (const row of addedByBoth(input, 'main')) plan.dropped.branch.add(row);
+    return plan;
+  }
   let winner: Side = 'main';
   if (!sameOrder) {
     // the stretch where the orders differ, in each side's rows
@@ -160,6 +212,7 @@ export function decideMoves(input: {
     winner = log.decide(conflict, 'main') === 'branch' ? 'branch' : 'main';
   }
   const loser = other(winner);
+  for (const row of addedByBoth(input, winner)) plan.dropped[loser].add(row);
   // one order, the winner's (in the same order, Main's arrangement of it): the loser's moves go,
   // its edits laid on the winner's rows
   const undo = [...moves[loser].keys()].filter((row) => !handled.has(row));

@@ -35,6 +35,7 @@ export const TASKS = {
   checkList: comparing.checkList,
   checks: comparing.checks,
   evidenceChanges: comparing.evidenceChanges,
+  rowMatching: comparing.rowMatching,
   merge: merging.merge,
   plannedWrite: merging.plannedWrite,
   writeMerge: merging.writeMerge,

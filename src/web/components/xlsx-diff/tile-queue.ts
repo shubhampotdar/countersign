@@ -13,9 +13,10 @@ import type { SheetModel } from '../../../engine/browser';
 import { tileKey, withWindow, type Tile } from './sheet-windows';
 
 /**
- * A Retry-After longer than this is the server's limit on windows a minute (up to 60 s): all
- * asking stops until then. A shorter one (2 s: the person's tasks are all busy) holds back only
- * the tile refused. Both are 429 rate_limited, told apart by how long the server asks to wait.
+ * A Retry-After longer than this is the server's limit on windows a minute (up to 60 s), or its
+ * queue full with this workspace's files (10 s): all asking stops until then, as more would only
+ * be refused too. A shorter one (2 s: the person's tasks are all busy) holds back only the tile
+ * refused. All are 429 rate_limited, told apart by how long the server asks to wait.
  */
 export const QUICK_RETRY_MOST_SECONDS = 5;
 
@@ -194,7 +195,8 @@ export class TileQueue {
           // asked again by itself once the server says: busy, not failed
           this.waitedOn.add(key);
           if (wait > QUICK_RETRY_MOST_SECONDS) {
-            // too many windows this minute: stop all asking, then start again with this tile
+            // too many windows this minute, or the server's queue full: stop all asking, then start
+            // again with this tile
             this.requeue(tile);
             if (this.pause) clearTimeout(this.pause);
             this.pause = setTimeout(() => {

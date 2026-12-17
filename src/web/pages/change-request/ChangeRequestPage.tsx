@@ -38,8 +38,23 @@ import { DownloadButton } from '../../components/DownloadButton';
 import { KnownPeople } from '../../people';
 import { useNewerVersion } from './useNewerVersion';
 
+/**
+ * One page per request: going to another request inside the app starts the page afresh, so what
+ * it held for the last one (the version its Changes tab showed, which an approval names) is not
+ * carried over to the next. The two tabs of one request share it.
+ */
 export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }): ReactElement {
   const { id } = useParams();
+  return <RequestPage key={id} id={id} tab={tab} />;
+}
+
+function RequestPage({
+  id,
+  tab,
+}: {
+  id: string | undefined;
+  tab: 'conversation' | 'changes';
+}): ReactElement {
   const { data, error, reload, askAgain } = useApi(
     getChangeRequest,
     id ? { params: { id } } : null,
@@ -137,7 +152,11 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
               </Link>
             </div>
             {cr.status === 'open' && !isAuthor && can(data.access, 'review') ? (
-              <ReviewActions myApproval={myApproval} onReview={setReviewing} />
+              <ReviewActions
+                myApproval={myApproval}
+                onReview={setReviewing}
+                comparing={tab === 'changes' && shownVersion !== data.head.id}
+              />
             ) : null}
           </div>
           {cr.status === 'open' ? (
@@ -181,6 +200,7 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
               isAuthor={isAuthor}
               timeline={timeline}
               threads={threads}
+              focusOn={focusOn}
             />
           ) : (
             <>

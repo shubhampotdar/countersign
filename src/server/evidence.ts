@@ -410,6 +410,9 @@ async function assemble(
         notices: [compared.refusal.message],
         notRecalculated: [],
       };
+  // how rows were matched is the merge's record for a merged request (keyedRows, matchedRows), never
+  // what comparing now says
+  const { rowMatching, rowsMatchedByKey, ...comparedAsIs } = changes;
 
   // the merge, the impact and the rule hold no list: a page never works them out
   const planned =
@@ -520,7 +523,7 @@ async function assemble(
       mergedMain: merge ? versionRef(merge.mergedVersionId) : null,
     },
     whatChanged: {
-      ...changes,
+      ...comparedAsIs,
       summary: clipText(changes.summary),
       ...(changes.cells ? { cells: shownFlagged('whatChanged.cells', changes.cells) } : {}),
       ...(changes.structural
@@ -542,10 +545,8 @@ async function assemble(
       ]),
       // how the comparison matched rows, as it said; the sheets matched by a key, for a merged
       // request as recorded with the merge, never what the file says now
-      ...keyedRows(merge, changes.rowsMatchedByKey),
-      ...(changes.rowMatching
-        ? { rowMatching: shown('whatChanged.rowMatching', changes.rowMatching) }
-        : {}),
+      ...keyedRows(merge, rowsMatchedByKey),
+      ...matchedRows(merge, rowMatching, (rows) => shown('whatChanged.rowMatching', rows)),
     },
     keyOutputImpact: outputImpactSection(impact),
     rules: {
@@ -647,4 +648,23 @@ function keyedRows(
     ? JSON.parse(merge.rowsMatchedByKey ?? '[]')
     : (compared ?? []);
   return rows.length ? { rowsMatchedByKey: rows } : {};
+}
+
+type RowMatching = NonNullable<EvidencePack['whatChanged']['rowMatching']>;
+
+/**
+ * How the comparison matched rows: a merged request's as its merge recorded it (nothing from a
+ * merge recorded before it was kept), an open one's as its comparison reports it.
+ */
+function matchedRows(
+  merge: { rowMatching: string | null } | undefined,
+  compared: RowMatching | undefined,
+  show: (rows: RowMatching) => RowMatching,
+): { rowMatching?: RowMatching } {
+  const rows: RowMatching | undefined = merge
+    ? merge.rowMatching === null
+      ? undefined
+      : JSON.parse(merge.rowMatching)
+    : compared;
+  return rows ? { rowMatching: show(rows) } : {};
 }

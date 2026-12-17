@@ -33,7 +33,8 @@ Open http://localhost:4300: a new data folder opens on the page that makes the f
 administrator. `npm start` does the same from the source, building the web app first.
 
 `node dist/server/countersign.js --help` lists the commands: `serve`, `migrate`, `user`, `backup`
-and `restore`.
+and `restore` run the instance, and `diff`, `merge`, `verify-evidence` and `stamp` work on files
+without it.
 
 ## Behind a reverse proxy
 

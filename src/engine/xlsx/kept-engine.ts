@@ -93,7 +93,38 @@ const out = new WeakMap<HyperFormula, { key: string; kept: Kept | null }>();
 export const keeping = { on: true };
 
 /** How the engines given out were made: read by tests. */
-export const engineUpdates = { built: 0, reloaded: 0, updated: 0, rowsWritten: 0, fellBack: 0 };
+export const engineUpdates = {
+  built: 0,
+  reloaded: 0,
+  updated: 0,
+  rowsWritten: 0,
+  fellBack: 0,
+  /** updates set aside for a fresh build: they reached a sheet where a formula spills */
+  spillRebuilt: 0,
+};
+
+/**
+ * Whether the engine holds a formula whose results spill (an array: TRANSPOSE,
+ * SORT, A1:A3*2) on one of `sheets`. HyperFormula's spills come out short
+ * when cells they read or cover are written one by one (the twenty-first
+ * review: random updates, g03 and g04), so an update that reaches such a
+ * sheet is not relied on: the content goes to an engine built fresh.
+ */
+function spillsOn(hf: HyperFormula, sheets: ReadonlySet<number>): boolean {
+  const graph = (
+    hf as unknown as {
+      dependencyGraph?: { arrayMapping?: { arrayMapping?: Map<string, unknown> } };
+    }
+  ).dependencyGraph;
+  const arrays = graph?.arrayMapping?.arrayMapping;
+  // not knowable: as if it did
+  if (!(arrays instanceof Map)) return true;
+  for (const vertex of arrays.values()) {
+    const start = (vertex as { getRange?: () => { start: { sheet: number } } }).getRange?.().start;
+    if (!start || sheets.has(start.sheet)) return true;
+  }
+  return false;
+}
 
 /**
  * An engine holding `content`, made with `config`: the kept one for `key`
@@ -119,7 +150,13 @@ export function engineHolding(
     if (entry && delta) {
       hf = entry.hf;
       update(hf, content, delta, held as Held);
-      engineUpdates.updated++;
+      const touched = new Set([...delta.keys()].map((name) => sheetIdOf(hf, name)));
+      if (delta.size && spillsOn(hf, touched)) {
+        kept.delete(key);
+        entry.hf.destroy();
+        engineUpdates.spillRebuilt++;
+        hf = buildWhole(config, content);
+      } else engineUpdates.updated++;
     } else if (entry && fresh.positions <= RELOAD_POSITIONS) {
       hf = entry.hf;
       reload(hf, content);

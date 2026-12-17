@@ -120,12 +120,12 @@ export function readsOf(name: string): ReadonlySet<ReadingKind> | undefined {
  * and an empty one inserted, to HyperFormula, and the functions whose result
  * never moved, of those it computes, are this list. A function the test
  * cannot compute (HyperFormula does not have it, or no shape fits) is not
- * shown, so it reads by position. AND is not here though Excel's skips an
- * empty cell: HyperFormula reads one as 0, so the test cannot show it.
+ * shown, so it reads by position. AND, OR and XOR skip an empty cell as
+ * Excel's do (excel-rounding.ts `logicalsOf`, the round-18 census).
  */
 export const ORDER_FREE_FUNCTIONS: ReadonlySet<string> = new Set(
   words(`
-    AVEDEV AVERAGE AVERAGEA AVERAGEIF CORREL COUNT COUNTA COVAR COVARIANCE.P COVARIANCE.S DEVSQ
+    AND AVEDEV AVERAGE AVERAGEA AVERAGEIF CORREL COUNT COUNTA COVAR COVARIANCE.P COVARIANCE.S DEVSQ
     F.TEST FTEST FVSCHEDULE GCD GEOMEAN HARMEAN IMPRODUCT IMSUM ISFORMULA LARGE LCM MAX MAXA MEDIAN
     MIN MINA MULTINOMIAL NETWORKDAYS.INTL OR PEARSON PERCENTILE PERCENTILE.EXC PERCENTILE.INC
     PRODUCT QUARTILE QUARTILE.EXC QUARTILE.INC RSQ SKEW SKEW.P SLOPE SMALL STDEV STDEV.P STDEV.S

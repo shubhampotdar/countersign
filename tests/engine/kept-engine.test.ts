@@ -388,3 +388,112 @@ describe('updating the kept engine', () => {
     releaseEngine(third, true);
   });
 });
+
+/** A1:A3 numbers from `n`; a spill of them in row 5 from column `at`; B1 reading A1. */
+const spilling = (n: number, at: number): EngineContent => {
+  const row5: Array<number | string | null> = Array.from({ length: at }, () => null);
+  row5[at - 1] = '=TRANSPOSE(A1:A3)';
+  return {
+    sheets: [['S', [[n, '=A1*2'], [n + 1], [n + 2], [], row5]]],
+    namesKey: '',
+    addNames: () => undefined,
+  };
+};
+
+/** The values an engine gives for S. */
+const valuesIn = (hf: ReturnType<typeof engineHolding>) =>
+  JSON.stringify(hf.getSheetValues(hf.getSheetId('S') as number));
+
+/** S with no spill, T with one: an update reaching S alone. */
+const plain = (n: number): EngineContent => ({
+  sheets: [
+    ['S', [[n, '=A1*2']]],
+    ['T', [[1], [2], [3], ['=TRANSPOSE(A1:A3)']]],
+  ],
+  namesKey: '',
+  addNames: () => undefined,
+});
+
+// the twenty-first review, a minor: random updates left spills short (g03, g04); an update that
+// reaches a sheet where a formula spills is set aside for an engine built fresh
+describe('a kept engine and formulas that spill', () => {
+  it('gives, step by step, what an engine built fresh gives, and builds one where a spill is', () => {
+    const steps = [spilling(1, 1), spilling(5, 1), spilling(5, 2), spilling(9, 3), spilling(2, 1)];
+    const settings = config(false);
+    const counts = { ...engineUpdates };
+    const kept = steps.map((content) => {
+      const hf = engineHolding('spills', settings, content);
+      try {
+        return valuesIn(hf);
+      } finally {
+        releaseEngine(hf, true);
+      }
+    });
+    expect(engineUpdates.spillRebuilt - counts.spillRebuilt).toBe(steps.length - 1);
+    keeping.on = false;
+    expect(kept).toEqual(
+      steps.map((content) => {
+        const hf = engineHolding('spills', settings, content);
+        try {
+          return valuesIn(hf);
+        } finally {
+          releaseEngine(hf, true);
+        }
+      }),
+    );
+  });
+
+  it('still updates in place a sheet with no spill', () => {
+    const settings = config(false);
+    releaseEngine(engineHolding('no spill here', settings, plain(1)), true);
+    const counts = { ...engineUpdates };
+    const hf = engineHolding('no spill here', settings, plain(4));
+    try {
+      expect(engineUpdates.updated).toBe(counts.updated + 1);
+      expect(engineUpdates.spillRebuilt).toBe(counts.spillRebuilt);
+      expect(hf.getCellValue({ sheet: hf.getSheetId('S') as number, row: 0, col: 1 })).toBe(8);
+    } finally {
+      releaseEngine(hf, true);
+    }
+  });
+});
+
+// the twenty-first review, not reached: tables in a sequence of workbooks on one kept engine
+/** A table of `rows` amounts from `from` in A2:A…, its header in A1, and its total read by name in C1. */
+function withTable(rows: number, from: number): Workbook {
+  const cells: Array<[number, number, number | string]> = [[1, 1, 'Amt']];
+  for (let k = 0; k < rows; k++) cells.push([k + 2, 1, from + k]);
+  cells.push([1, 3, '=SUM(Sales[Amt])']);
+  const one = book(cells);
+  return {
+    ...one,
+    tables: [
+      {
+        name: 'Sales',
+        sheet: 'S',
+        r1: 1,
+        c1: 1,
+        r2: rows + 1,
+        c2: 1,
+        columns: ['Amt'],
+        headerRows: 1,
+        totalsRows: 0,
+      },
+    ],
+  } as Workbook;
+}
+
+describe('a kept engine used for workbooks with tables, one after another', () => {
+  it('gives each what a fresh engine gives', () => {
+    const books = [withTable(3, 1), withTable(5, 10), withTable(2, 100), withTable(5, 11)];
+    const kept = books.map((one) => valuesOf(recalcModel(one).model));
+    keeping.on = false;
+    expect(kept).toEqual(books.map((one) => valuesOf(recalcModel(one).model)));
+    expect(kept.map((values) => values['S!1:3'])).toEqual([
+      [6, false],
+      [60, false],
+      [201, false],
+      [65, false],
+    ]);
+  });
+});

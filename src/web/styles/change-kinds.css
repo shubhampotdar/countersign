@@ -369,7 +369,8 @@ table.sheet .axis-uncertain {
 
 /*
  * Find in this sheet: a line above the grid, its box taking the room its count and buttons leave.
- * Where there is not room for a usable box beside them (a phone), they wrap to a second line.
+ * The box starts at its least width, so on a phone (375 px) the count and buttons still fit beside
+ * it; only narrower than that do they wrap, together, to a second line.
  */
 .find-bar {
   display: flex;
@@ -380,10 +381,17 @@ table.sheet .axis-uncertain {
   border-bottom: 1px solid var(--border);
 }
 .find-bar input {
-  flex: 1 1 12em;
-  min-width: 10em;
+  flex: 1 1 8em;
+  min-width: 8em;
+}
+.find-steps {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
 }
 .find-bar output {
+  margin-right: 4px;
   white-space: nowrap;
 }
 

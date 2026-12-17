@@ -22,6 +22,7 @@ import { decidersAsTheyWere } from './019-deciders-as-they-were';
 import { combineWords } from './020-combine-words';
 import { rowKeys } from './021-row-keys';
 import { mergeRowKeys } from './022-merge-row-keys';
+import { mergeRowMatching } from './023-merge-row-matching';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -46,4 +47,5 @@ export const MIGRATIONS: readonly Migration[] = [
   combineWords,
   rowKeys,
   mergeRowKeys,
+  mergeRowMatching,
 ];

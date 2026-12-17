@@ -71,7 +71,7 @@ export function ChangesTab({
   useEffect(() => {
     if (shownId !== null) onShown(shownId);
   }, [shownId, onShown]);
-  const shown = useRef<HTMLDivElement>(null);
+  const shown = useRef<HTMLElement>(null);
   useEffect(() => {
     if (focusOn !== null && shownId === focusOn) shown.current?.focus();
   }, [focusOn, shownId]);
@@ -104,7 +104,7 @@ export function ChangesTab({
   if (error) return <ErrorState error={error} />;
   if (!diff || outdated) return <Loading label="Comparing versions…" />;
   return (
-    <div
+    <section
       ref={shown}
       tabIndex={-1}
       className="changes-shown"
@@ -112,7 +112,7 @@ export function ChangesTab({
       aria-label={`The changes in version ${diff.to.number}`}
     >
       {comparison()}
-    </div>
+    </section>
   );
 
   function comparison(): ReactElement {

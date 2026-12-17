@@ -203,6 +203,22 @@ export type SheetWindow = z.infer<typeof SheetWindow>;
  * `WINDOW_ROWS` by `WINDOW_COLS` and `WINDOW_CELLS` cells. With no `sheet`, the first.
  */
 /**
+ * Comparisons one person may ask for in a while: two versions compared, a change request's
+ * changes, the changes since a version, and a version shown. Each may read two workbooks in a
+ * worker; a reviewer opening one after another never comes near it. Past it, 429 with Retry-After.
+ */
+export const COMPARISONS_PER_PERSON = { max: 120, minutes: 1 };
+
+/**
+ * Files the engine may read again for one person in a while, through the reads limited above
+ * (windows, traces, searches, comparisons, versions shown): a file no longer kept, or kept by
+ * another worker, is read again, which takes from a moment to seconds. Someone clicking through
+ * new versions as fast as they can reads two for each; the same reads asked for again read none.
+ * Past it, those reads are refused with 429 and Retry-After until the minute ends.
+ */
+export const PARSES_PER_PERSON = { max: 240, minutes: 1 };
+
+/**
  * Windows of sheets one person may ask for in a while: a grid scrolled quickly asks for a few a
  * second. Each may read a workbook in a worker. Past it, 429 with Retry-After.
  */
@@ -287,11 +303,12 @@ export const changesSince = endpoint({
 /**
  * Text as "Find in this sheet" compares it, as a find in the browser does: letters in any case
  * and without their accents. Decomposed (so "İ" is "I" and a dot, "é" is "e" and an accent),
- * the marks dropped, then upper- and lower-cased, which folds what lower-casing alone does not
- * ("ß" is "ss", "ﬁ" is "fi", a final sigma is a sigma).
+ * the marks dropped, then lower-, upper- and lower-cased, which folds what lower-casing alone does
+ * not ("ẞ" and "ß" are "ss", "ﬁ" is "fi", a final sigma is a sigma). Folding what it gave changes
+ * nothing, so text folded once and folded again is found by either.
  */
 export function foldForFind(text: string): string {
-  return text.normalize('NFKD').replace(/\p{M}/gu, '').toUpperCase().toLowerCase();
+  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().toUpperCase().toLowerCase();
 }
 
 /** At most this many cells a search names (`findInComparison`). */

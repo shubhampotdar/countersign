@@ -54,13 +54,17 @@ const window = (rows: number) =>
 
 /** Ana's tasks in the workers, as the pool counts them: all of them busy while this runs. */
 async function whileBusy(work: () => Promise<void>): Promise<void> {
-  const byPerson = (s.engine as unknown as { byPerson: Map<string, number> }).byPerson;
-  expect(byPerson).toBeInstanceOf(Map);
-  byPerson.set('user:ana', 1);
+  const byPerson = (
+    s.engine as unknown as {
+      byPerson: { add(key: string, n: number): void; get(key: string): number };
+    }
+  ).byPerson;
+  byPerson.add('user:ana', 1);
+  expect(byPerson.get('user:ana')).toBe(1);
   try {
     await work();
   } finally {
-    byPerson.delete('user:ana');
+    byPerson.add('user:ana', -1);
   }
 }
 

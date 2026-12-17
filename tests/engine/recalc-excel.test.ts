@@ -35,11 +35,13 @@ const FILES = readdirSync(DIR).filter((name) => isKind(name, 'xlsx'));
  */
 const EDGE_INPUTS: Record<string, string> = {};
 
-/** The cells of those inputs, each now marked not recalculated: never Excel's value missed unmarked. */
+/**
+ * The cells of those inputs, each now marked not recalculated: never Excel's value missed unmarked.
+ * AND and OR of empty text and of a range of text (F136, P136, I1020) are computed as Excel does
+ * now, text and blanks in a reference left out (excel-rounding.ts), and are checked above as
+ * every other formula is.
+ */
 const MARKED_EDGES: Record<string, string> = {
-  'FormulaEvalTestData_Copy.xlsx EverythingTests!F136': 'AND of empty text',
-  'FormulaEvalTestData_Copy.xlsx EverythingTests!P136': 'AND of a range of text',
-  'FormulaEvalTestData_Copy.xlsx EverythingTests!I1020': 'OR of a range of text',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!K1084': 'PRODUCT of text',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!L1084': 'PRODUCT of empty cells',
   'FormulaEvalTestData_Copy.xlsx EverythingTests!D1136': 'REPLACE at 2.3 for 3.9',

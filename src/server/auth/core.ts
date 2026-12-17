@@ -1,5 +1,7 @@
 /** What every part of identity shares: the database, settings, password hashing and rate limits. */
 import {
+  COMPARISONS_PER_PERSON,
+  PARSES_PER_PERSON,
   FINDS_PER_PERSON,
   SHEET_WINDOWS_PER_PERSON,
   TRACES_PER_PERSON,
@@ -97,6 +99,16 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
     ),
     traces: make(TRACES_PER_PERSON.max, TRACES_PER_PERSON.minutes, 'Too many traces asked for'),
     finds: make(FINDS_PER_PERSON.max, FINDS_PER_PERSON.minutes, 'Too many searches'),
+    comparisons: make(
+      COMPARISONS_PER_PERSON.max,
+      COMPARISONS_PER_PERSON.minutes,
+      'Too many comparisons asked for',
+    ),
+    parses: make(
+      PARSES_PER_PERSON.max,
+      PARSES_PER_PERSON.minutes,
+      'Too many files read again for what you asked for',
+    ),
     // each writes a workspace and an audit row: per person
     createWorkspace: make(20, 60, 'Too many workspaces created'),
   };
@@ -124,6 +136,8 @@ export type LimitName =
   | 'sheetWindows'
   | 'traces'
   | 'finds'
+  | 'comparisons'
+  | 'parses'
   | 'createWorkspace';
 
 export interface IdentityCore {

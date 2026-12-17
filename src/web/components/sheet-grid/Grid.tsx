@@ -65,9 +65,9 @@ export { COPY_CELLS_MOST };
  */
 export type CopyCells = (cells: (Selection | null)[][]) => Clip | Promise<Clip>;
 
-/** Puts a copy on the clipboard after its copy event is over: as a table too, where the browser can. */
+/** Puts a copy on the clipboard after its copy event is over: as a table too, where it has one and the browser can. */
 function writeClip(clip: Clip): Promise<void> {
-  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard.write)
+  if (clip.html === null || typeof ClipboardItem === 'undefined' || !navigator.clipboard.write)
     return navigator.clipboard.writeText(clip.text);
   return navigator.clipboard.write([
     new ClipboardItem({
@@ -107,6 +107,8 @@ interface GridProps extends CellLayers {
   hideRecalc?: boolean;
   /** scroll this cell into view each time a new target object is passed */
   scrollTarget?: Selection | null;
+  /** bring `scrollTarget` into the page's view too, not only the grid's (a cell found by Find) */
+  scrollPage?: boolean;
   /**
    * told which rows and columns are in view (as indexes into `rows` and `cols`, first and last)
    * each time they change, for a page that loads only those cells
@@ -166,6 +168,7 @@ export function Grid({
   onActivate,
   hideRecalc,
   scrollTarget,
+  scrollPage = false,
   onView,
   uncertainRows,
   copyCells,
@@ -306,7 +309,7 @@ export function Grid({
       const el = container.querySelector<HTMLElement>(`td[data-k="${side}:${r}:${c}"]`);
       if (el) {
         pendingScroll.current = null;
-        scrollWithin(container, el);
+        scrollWithin(container, el, { page: scrollPage });
       } else if (!scroll.asked) {
         const at = positionOf(rows, cols, scroll.target);
         // a row already within the view is only waiting to be drawn (on the first render the
@@ -379,7 +382,7 @@ export function Grid({
     const clip = copyCells ? copyCells(cells) : rangeClip(cells, layers);
     if (!(clip instanceof Promise)) {
       e.clipboardData.setData('text/plain', clip.text);
-      e.clipboardData.setData('text/html', clip.html);
+      if (clip.html !== null) e.clipboardData.setData('text/html', clip.html);
       setCopyNote(copied);
       return;
     }

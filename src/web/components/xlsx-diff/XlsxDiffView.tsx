@@ -380,6 +380,7 @@ export function XlsxDiffView({
             decisionMarks={decisionMarks}
             hideRecalc={!showRecalc}
             scrollTarget={nav.scrollTarget}
+            scrollPage={nav.scrollPage}
             uncertainRows={uncertainRows}
             copyCells={copyCells}
             onFind={

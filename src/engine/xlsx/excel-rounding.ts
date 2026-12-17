@@ -9,6 +9,7 @@
  */
 import {
   CellError,
+  EmptyValue,
   ErrorType,
   FunctionArgumentType,
   FunctionPlugin,
@@ -150,6 +151,55 @@ export function excelIndex(
 }
 
 type Ast = { args: unknown[] };
+
+/** The kinds of argument that name cells: their text and blanks are left out of AND, OR and XOR. */
+const NAMES_CELLS = new Set([
+  'CELL_REFERENCE',
+  'CELL_RANGE',
+  'COLUMN_RANGE',
+  'ROW_RANGE',
+  'NAMED_EXPRESSION',
+]);
+
+/** A value as a number, where HyperFormula holds a date or a currency as an object. */
+const numberOf = (value: unknown): number | undefined =>
+  typeof value === 'number'
+    ? value
+    : value instanceof Object && typeof (value as { val?: unknown }).val === 'number'
+      ? (value as { val: number }).val
+      : undefined;
+
+/**
+ * The logical values AND, OR and XOR read from their arguments, as Excel
+ * reads them: from cells (a reference, a range, a name, an array), a number
+ * is TRUE unless 0 and a logical is itself, while text and blanks are left out;
+ * a value given directly may also be the text TRUE or FALSE, and other text is
+ * #VALUE!. An error is the result. HyperFormula read a blank or a text cell as
+ * FALSE, so AND(2, a blank cell) was FALSE where Excel's is TRUE (the round-18
+ * census, FormulaEvalTestData D136). With nothing to read, #VALUE!.
+ */
+function logicalsOf(evaluate: (ast: unknown) => unknown, args: unknown[]): boolean[] | CellError {
+  const out: boolean[] = [];
+  for (const arg of args) {
+    const value = evaluate(arg);
+    if (value instanceof CellError) return value;
+    const fromCells = NAMES_CELLS.has((arg as { type?: string }).type ?? '');
+    const values =
+      value instanceof Object && 'valuesFromTopLeftCorner' in value
+        ? [...(value as SimpleRangeValue).valuesFromTopLeftCorner()]
+        : undefined;
+    for (const one of values ?? [value]) {
+      if (one instanceof CellError) return one;
+      if (typeof one === 'boolean') out.push(one);
+      else if (numberOf(one) !== undefined) out.push(numberOf(one) !== 0);
+      else if (values || fromCells || one === EmptyValue) continue;
+      else if (typeof one === 'string' && /^(?:true|false)$/i.test(one))
+        out.push(one.toUpperCase() === 'TRUE');
+      else return new CellError(ErrorType.VALUE);
+    }
+  }
+  return out.length ? out : new CellError(ErrorType.VALUE);
+}
 type Run = (
   args: unknown,
   state: unknown,
@@ -169,6 +219,21 @@ class ExcelRounding extends FunctionPlugin {
     MOD: { method: 'mod', parameters: [NUMBER, NUMBER] },
     TEXT: { method: 'text', parameters: [SCALAR, STRING] },
     FV: { method: 'fv', parameters: [NUMBER, NUMBER, NUMBER, OPTIONAL, OPTIONAL] },
+    AND: {
+      method: 'and',
+      parameters: [{ argumentType: FunctionArgumentType.ANY }],
+      repeatLastArgs: 1,
+    },
+    OR: {
+      method: 'or',
+      parameters: [{ argumentType: FunctionArgumentType.ANY }],
+      repeatLastArgs: 1,
+    },
+    XOR: {
+      method: 'xor',
+      parameters: [{ argumentType: FunctionArgumentType.ANY }],
+      repeatLastArgs: 1,
+    },
     INDEX: {
       method: 'index',
       parameters: [
@@ -181,6 +246,25 @@ class ExcelRounding extends FunctionPlugin {
 
   private call(name: string, ast: Ast, state: unknown, fn: (...args: number[]) => unknown) {
     return (this.runFunction as unknown as Run)(ast.args, state, this.metadata(name), fn);
+  }
+
+  private logicals(ast: Ast, state: unknown): boolean[] | CellError {
+    return logicalsOf((arg) => this.evaluateAst(arg as never, state as never), ast.args);
+  }
+
+  and(ast: Ast, state: unknown) {
+    const values = this.logicals(ast, state);
+    return values instanceof CellError ? values : values.every(Boolean);
+  }
+
+  or(ast: Ast, state: unknown) {
+    const values = this.logicals(ast, state);
+    return values instanceof CellError ? values : values.some(Boolean);
+  }
+
+  xor(ast: Ast, state: unknown) {
+    const values = this.logicals(ast, state);
+    return values instanceof CellError ? values : values.filter(Boolean).length % 2 === 1;
   }
 
   round(ast: Ast, state: unknown) {
@@ -316,6 +400,98 @@ function emptyTextIsNoNumber(): void {
   }
 }
 
+/** A value's place in Excel's order of types (a number, a text, a logical); undefined for others. */
+function typeRank(value: unknown): number | undefined {
+  if (typeof value === 'number') return 1;
+  if (
+    value instanceof Object &&
+    !(value instanceof CellError) &&
+    typeof (value as { val?: unknown }).val === 'number'
+  )
+    return 1;
+  if (typeof value === 'string') return 2;
+  if (typeof value === 'boolean') return 3;
+  return undefined;
+}
+
+/**
+ * In Excel a comparison never reads text as a number: any number ranks below
+ * any text, a logical above both, and two texts compare as text
+ * (`"09:00">0.4` is TRUE, `"2024-03-10"="2024-3-10"` FALSE). HyperFormula's
+ * compare first parses text with the date and time formats, and on two
+ * numbers compares those (the twenty-first review, must 1: "09:00"<B2 gave
+ * "late", unmarked). The method is replaced on the prototype, reached through
+ * a workbook built for the purpose: text against a number or a logical ranks
+ * by its type, two texts by the original's text comparison, and everything
+ * else (blanks, two numbers, two logicals) as before. SWITCH and the
+ * comparison operators go through it; COUNTIF's criteria, which Excel does
+ * read as numbers, do not.
+ */
+function textComparesAsText(): void {
+  const probe = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
+  try {
+    const internals = probe as unknown as Record<
+      string,
+      { interpreter: { arithmeticHelper: object } } | undefined
+    >;
+    const helper = internals[EVALUATOR]?.interpreter.arithmeticHelper;
+    if (!helper) throw new Error('HyperFormula changed: no evaluator');
+    type Compare = (
+      this: { stringCmp(a: string, b: string): number },
+      a: unknown,
+      b: unknown,
+    ) => number;
+    const proto = Object.getPrototypeOf(helper) as Record<string, Compare>;
+    const original = proto.compare;
+    if (typeof original !== 'function' || typeof proto.stringCmp !== 'function')
+      throw new Error('HyperFormula changed: no compare');
+    proto.compare = function (left: unknown, right: unknown): number {
+      if (typeof left === 'string' && typeof right === 'string') return this.stringCmp(left, right);
+      if (typeof left === 'string' || typeof right === 'string') {
+        const [a, b] = [typeRank(left), typeRank(right)];
+        if (a !== undefined && b !== undefined) return Math.sign(a - b);
+      }
+      return original.call(this, left, right);
+    };
+  } finally {
+    probe.destroy();
+  }
+}
+
+/**
+ * SHEET gives a sheet's place among the workbook's sheets (1 for the first);
+ * HyperFormula gives its internal id, plus 1, which grows each time a kept
+ * engine takes a workbook anew (kept-engine.ts reload): the same formula gave
+ * 1419 after an edit and 182 in a full recalculation (graph-trust.test.ts).
+ * The method is wrapped on the prototype: a number it gives is read as an id,
+ * and given as that sheet's place, the ids being in the sheets' order.
+ */
+function sheetPlaces(): void {
+  type Sheet = (this: SheetPluginThis, ...args: unknown[]) => unknown;
+  const plugin = HyperFormula.getFunctionPlugin('SHEET')?.prototype as
+    Record<string, Sheet> | undefined;
+  const original = plugin?.['sheet'];
+  if (!plugin || typeof original !== 'function') throw new Error('HyperFormula changed: no SHEET');
+  plugin['sheet'] = function (this: SheetPluginThis, ...args: unknown[]) {
+    const id = original.apply(this, args);
+    if (typeof id !== 'number') return id;
+    const mapping = this.dependencyGraph.sheetMapping;
+    const ids = mapping
+      .getSheetNames()
+      .map((name) => mapping.getSheetId(name))
+      .filter((one): one is number => typeof one === 'number')
+      .toSorted((a, b) => a - b);
+    const place = ids.indexOf(id - 1);
+    return place < 0 ? id : place + 1;
+  };
+}
+
+interface SheetPluginThis {
+  dependencyGraph: {
+    sheetMapping: { getSheetNames(): string[]; getSheetId(name: string): number | undefined };
+  };
+}
+
 /** Why a number made text is not computed: below 0.0001, the form Excel writes it in is not certain. */
 export const UNCERTAIN_NUMBER_TEXT = 'A number Excel may write as text in another form';
 
@@ -361,10 +537,15 @@ function numbersAsExcelText(): void {
   const coerce = plugin['coerceToType'];
   if (typeof coerce !== 'function') throw new Error('HyperFormula changed: no coerceToType');
   plugin['coerceToType'] = function (this: unknown, arg: unknown, type: unknown, state: unknown) {
-    if ((type as { argumentType?: unknown }).argumentType === FunctionArgumentType.STRING) {
+    const wanted = (type as { argumentType?: unknown }).argumentType;
+    if (wanted === FunctionArgumentType.STRING) {
       const text = asExcelText(arg);
       if (text !== arg) return text;
     }
+    // empty text where a logical is wanted (IF's condition, NOT): Excel's #VALUE!, where
+    // HyperFormula read FALSE (the twenty-first review: IF over a cell a formula left "")
+    if (wanted === FunctionArgumentType.BOOLEAN && arg === '')
+      return new CellError(ErrorType.VALUE, 'Empty text is no logical');
     return coerce.call(this, arg, type, state);
   };
   const textPlugin = HyperFormula.getFunctionPlugin('TEXTJOIN')?.prototype as
@@ -477,6 +658,8 @@ export function installExcelRounding(): void {
   if (registered) return;
   HyperFormula.registerFunctionPlugin(ExcelRounding);
   emptyTextIsNoNumber();
+  textComparesAsText();
+  sheetPlaces();
   numbersAsExcelText();
   truncatedArguments();
   fifteenDigitsAtAnyMagnitude();

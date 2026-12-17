@@ -1,5 +1,5 @@
 /** The "What changed" card of a change request: the summary line and a few counts. */
-import type { ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, FileDiff } from 'lucide-react';
 import type { ChangeRequestPageData } from '../../../shared/api/change-requests';
@@ -52,14 +52,32 @@ function summaryStats(counts: NonNullable<ChangeRequestPageData['counts']>): Sta
   ];
 }
 
-export function SummaryCard({ data }: { data: ChangeRequestPageData }): ReactElement {
+export function SummaryCard({
+  data,
+  focusOn = null,
+}: {
+  data: ChangeRequestPageData;
+  /** a newer version asked for with "Show it": once it is the one summed up, the card takes the focus */
+  focusOn?: number | null;
+}): ReactElement {
   const { cr } = data;
+  const card = useRef<HTMLElement>(null);
+  const headId = data.head.id;
+  useEffect(() => {
+    if (focusOn !== null && headId === focusOn) card.current?.focus();
+  }, [focusOn, headId]);
   const mainMovedNote =
     data.merge.mainMoved && cr.status === 'open'
       ? `. ${T.main} is now at version ${data.main.number}.`
       : '.';
   return (
-    <div className="card" data-testid="summary-card">
+    <section
+      className="card"
+      data-testid="summary-card"
+      ref={card}
+      tabIndex={-1}
+      aria-label={`What changed in version ${data.head.number}`}
+    >
       <div className="card-h">
         <FileDiff size={16} />
         <h3 className="grow">What changed</h3>
@@ -90,6 +108,6 @@ export function SummaryCard({ data }: { data: ChangeRequestPageData }): ReactEle
           {mainMovedNote}
         </div>
       </div>
-    </div>
+    </section>
   );
 }

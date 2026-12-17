@@ -4,7 +4,11 @@
  * as some rows deleted and as many added elsewhere. Where a deleted row and
  * an added one are the same row exactly (every cell, its formulas as they
  * read from their own row), and no other deleted or added row is, the row
- * was moved: no other reading comes close, so nobody is asked. The other
+ * was moved: no other reading comes close, so nobody is asked. A reference
+ * to another sheet is read both ways: from the formula's row (a sort may
+ * shift it with the row) and as written (a row cut and pasted keeps it; the
+ * round-18 census, imball0202's Williams and Citizens-Griffith rows, which
+ * read as deleted and added, so the merge kept both copies). The other
  * side's edits of that row go with it (merge.ts movesCarried), where they
  * met a deletion before.
  */
@@ -36,14 +40,11 @@ function byRow(sheet: SheetModel): Map<number, CellModel[]> {
 function rowKey(
   cells: readonly CellModel[] | undefined,
   column: (c: number) => number | undefined,
+  asWritten = false,
 ): string | undefined {
   const parts: string[] = [];
   for (const cell of cells ?? []) {
-    const content = cell.formula
-      ? `F${relativeSignature(cell.formula, cell.r, cell.c)}`
-      : cell.value === null || cell.value === undefined || cell.value === ''
-        ? undefined
-        : `V${valueToString(cell.value)}`;
+    const content = cellText(cell, asWritten);
     if (content === undefined) continue;
     const at = column(cell.c);
     // a cell in a column the side removed: the row is not the same row
@@ -87,19 +88,31 @@ export function movedRows(
   if (!deleted.length || !added.length) return out;
   const columns = partners(cols);
   const [baseRows, sideRows] = [byRow(base), byRow(side)];
-  const gone = keyed(deleted, (row) => rowKey(baseRows.get(row), (c) => columns.get(c)));
-  const come = keyed(added, (row) => rowKey(sideRows.get(row), (c) => c));
-  for (const [text, from] of gone) {
-    const to = come.get(text);
-    if (from.length === 1 && to?.length === 1) out.set(from[0], to[0]);
+  // read from their own rows first, then the rows left with references to other sheets as written
+  for (const asWritten of [false, true]) {
+    const taken = new Set(out.values());
+    const [from, to] = [
+      deleted.filter((row) => !out.has(row)),
+      added.filter((row) => !taken.has(row)),
+    ];
+    const gone = keyed(from, (row) => rowKey(baseRows.get(row), (c) => columns.get(c), asWritten));
+    const come = keyed(to, (row) => rowKey(sideRows.get(row), (c) => c, asWritten));
+    for (const [text, rowsGone] of gone) {
+      const rowsCome = come.get(text);
+      if (rowsGone.length === 1 && rowsCome?.length === 1) out.set(rowsGone[0], rowsCome[0]);
+    }
   }
   return out;
 }
 
-/** A cell's content as `rowKey` reads it, formulas from their own row; undefined when empty. */
-export function cellText(cell: CellModel | undefined): string | undefined {
+/**
+ * A cell's content as `rowKey` reads it, formulas from their own row (with
+ * `asWritten`, references to other sheets as written); undefined when empty.
+ */
+export function cellText(cell: CellModel | undefined, asWritten = false): string | undefined {
   if (!cell) return undefined;
-  if (cell.formula) return `F${relativeSignature(cell.formula, cell.r, cell.c)}`;
+  if (cell.formula)
+    return `F${relativeSignature(cell.formula, cell.r, cell.c, undefined, undefined, asWritten)}`;
   return cell.value === null || cell.value === undefined || cell.value === ''
     ? undefined
     : `V${valueToString(cell.value)}`;
@@ -108,18 +121,18 @@ export function cellText(cell: CellModel | undefined): string | undefined {
 /** Most deleted-by-added row comparisons tried for records moved and edited (a larger sort is read exactly only). */
 const MOST_COMPARED = 200_000;
 
-/** Each row's cells by column (`column` maps it), as `cellText` reads them. */
+/** Each row's cells by column (`column` maps it), as `cellText` reads them both ways. */
 function rowCells(
   cells: readonly CellModel[] | undefined,
   column: (c: number) => number | undefined,
-): Map<number, string> | undefined {
-  const out = new Map<number, string>();
+): Map<number, [string, string]> | undefined {
+  const out = new Map<number, [string, string]>();
   for (const cell of cells ?? []) {
     const text = cellText(cell);
     if (text === undefined) continue;
     const at = column(cell.c);
     if (at === undefined) return undefined;
-    out.set(at, text);
+    out.set(at, [text, cellText(cell, true) ?? text]);
   }
   return out.size ? out : undefined;
 }
@@ -135,13 +148,17 @@ function best(
 }
 
 /** How many columns two rows hold the same, and how many columns either fills. */
-function likeness(a: Map<number, string>, b: Map<number, string>): { same: number; all: number } {
+function likeness(
+  a: Map<number, [string, string]>,
+  b: Map<number, [string, string]>,
+): { same: number; all: number } {
   let same = 0;
   let both = 0;
-  for (const [column, text] of a) {
-    if (!b.has(column)) continue;
+  for (const [column, [read, written]] of a) {
+    const other = b.get(column);
+    if (!other) continue;
     both++;
-    if (b.get(column) === text) same++;
+    if (other[0] === read || other[1] === written) same++;
   }
   return { same, all: a.size + b.size - both };
 }

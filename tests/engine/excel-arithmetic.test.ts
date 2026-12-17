@@ -233,3 +233,112 @@ describe('fifteen nines stay fifteen nines (review 8, item 12)', () => {
     expect(exponentOf(7)).toBe(0);
   });
 });
+
+/** A1 a number, B1 empty, C1 the text "x", and D1 the formula, FALSE as Excel stored it while A1 was 0. */
+const logicalBook = (formula: string): Buffer =>
+  buildZip(
+    oneSheet(
+      `<sheetData><row r="1"><c r="A1"><v>0</v></c><c r="C1" t="inlineStr"><is><t>x</t></is></c>` +
+        `<c r="D1" t="b"><f>${formula.replace(/"/g, '&quot;')}</f><v>0</v></c></row></sheetData>`,
+    ),
+  );
+
+// the round-18 census (FormulaEvalTestData D136): Excel leaves text and blanks in cells out of
+// AND, OR and XOR, where HyperFormula read them as FALSE
+describe('AND, OR and XOR leave out the text and blanks of the cells they read', () => {
+  it.each([
+    ['a blank cell', 'AND(A1,B1)', true],
+    ['a text cell', 'AND(A1,C1)', true],
+    ['a range of a number, a blank and a text', 'AND(A1:C1)', true],
+    ['OR', 'OR(A1,B1,C1)', true],
+    ['XOR', 'XOR(A1,C1)', true],
+    ['a logical text given directly', 'AND(A1,"TRUE")', true],
+    // Excel's #VALUE!: an error the engine computes keeps Excel's value, marked
+    ['nothing but a blank and a text, once read', 'IF(A1>1,AND(B1:C1),FALSE)', 'marked'],
+  ])('%s: =%s', async (_what, formula, expected) => {
+    const out = await applyEditsDetailed(logicalBook(formula), [
+      { kind: 'set', sheet: 'S1', addr: 'A1', input: '2' },
+    ]);
+    const model = await parseXlsx(out.buffer);
+    if (expected === 'marked') {
+      expect(out.notRecalculated).toEqual(["'S1'!D1"]);
+      return;
+    }
+    expect(out.notRecalculated ?? []).toEqual([]);
+    expect(model.sheets[0].cells['1:4']?.value).toBe(expected);
+  });
+});
+
+/** A1 the text `text`, B1 the number 0, and D1 the formula, with `cached` as Excel stored it. */
+const textBook = (text: string, formula: string, cached: string): Buffer =>
+  buildZip(
+    oneSheet(
+      `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${text}</t></is></c><c r="B1"><v>0</v></c>` +
+        `<c r="D1" t="str"><f>${formula.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')}</f><v>${cached}</v></c></row></sheetData>`,
+    ),
+  );
+
+// the twenty-first review, must 1: HyperFormula compared a text it could read as a date or a time
+// with a number as a number; in Excel any number ranks below any text, and two texts compare as text
+describe('a comparison reads text as text, whatever it looks like', () => {
+  it.each([
+    ['a time against a number', '09:00', 'IF(B1>A1,"late","on time")', 'on time', '0.4', 'on time'],
+    [
+      'an ISO date against a number',
+      '2024-03-10',
+      'IF(B1<=A1,"in time","overdue")',
+      'in time',
+      '45400',
+      'in time',
+    ],
+    [
+      'an ISO date against a number, equal',
+      '2024-03-10',
+      'IF(B1=A1,"same","differs")',
+      'differs',
+      '45361',
+      'differs',
+    ],
+    [
+      'two texts of one date',
+      '2024-03-10',
+      'IF(B1>0,IF(A1="2024-3-10","same","differs"),"x")',
+      'x',
+      '1',
+      'differs',
+    ],
+    ['SWITCH on a time', '09:00', 'SWITCH(A1,B1,"hit","miss")', 'miss', '0.375', 'miss'],
+    [
+      'a logical above a text',
+      '09:00',
+      'IF(B1>0,IF(TRUE>A1,"above","below"),"x")',
+      'x',
+      '1',
+      'above',
+    ],
+  ])('%s', async (_what, text, formula, cached, input, expected) => {
+    const out = await applyEditsDetailed(textBook(text, formula, cached), [
+      { kind: 'set', sheet: 'S1', addr: 'B1', input },
+    ]);
+    const model = await parseXlsx(out.buffer);
+    expect(out.notRecalculated ?? []).toEqual([]);
+    expect(model.sheets[0].cells['1:4']?.value).toBe(expected);
+  });
+});
+
+// the twenty-first review, a minor: IF over a cell a formula left "" is Excel's #VALUE!, where
+// HyperFormula read FALSE and wrote "none"; the engine's error keeps Excel's value, marked
+describe('empty text where a logical is wanted', () => {
+  it('IF over a cell a formula left empty with "": marked, not "none"', async () => {
+    const file = buildZip(
+      oneSheet(
+        '<sheetData><row r="1"><c r="A1"><f>IF(B1&gt;0,B1*10,"")</f><v>10</v></c><c r="B1"><v>1</v></c>' +
+          '<c r="D1" t="str"><f>IF(A1,"some","none")</f><v>some</v></c></row></sheetData>',
+      ),
+    );
+    const out = await applyEditsDetailed(file, [
+      { kind: 'set', sheet: 'S1', addr: 'B1', input: '0' },
+    ]);
+    expect(out.notRecalculated).toEqual(["'S1'!D1"]);
+  });
+});

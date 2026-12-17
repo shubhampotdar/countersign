@@ -383,6 +383,25 @@ describe('a comparison of stored versions', () => {
     await waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 1'));
   });
 
+  it('asks the server for the words as the page searches them: without spaces around (seventeenth look)', async () => {
+    // only the trimmed words are answered: "  r2c2 " sent as typed would be a 404
+    fakeApi({
+      [windowOf(7)]: answer([1, 100], [1, 3], [cell(2, 2, 'R2C2')]),
+      [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, 'R2C2')]),
+      '/versions/7/compare/8/find?sheet=Model&q=r2c2': {
+        matches: [{ side: 'new', r: 2, c: 2, in: 'value' }],
+        count: 1,
+        more: false,
+      },
+    });
+    show();
+    await waitFor(() => expect(drawnCell(2, 2).textContent).toContain('R2C2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Find in this sheet' }));
+    const box = await screen.findByRole('searchbox', { name: 'Find in this sheet' });
+    fireEvent.change(box, { target: { value: '  r2c2 ' } });
+    await waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 1'));
+  });
+
   it('copies a range across many tiles, limited by its cells only, asking a few tiles at a time (sixteenth look, should 3)', async () => {
     // A1:C2500 is 7,500 cells across 25 tiles: each is fetched, never more than three at once
     const TALL = 2500;

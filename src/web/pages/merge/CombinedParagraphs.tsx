@@ -54,7 +54,7 @@ export function CombinedParagraphs({
                   type="button"
                   className="btn sm"
                   // the list holds many of these: each names its paragraph
-                  aria-label={`Show “${excerpt(paragraph.text)}${paragraph.clipped || paragraph.text.length > EXCERPT_CHARS ? '…' : ''}” in the merged file`}
+                  aria-label={`Show it in the merged file: “${excerpt(paragraph.text)}${paragraph.clipped || paragraph.text.length > EXCERPT_CHARS ? '…' : ''}”`}
                   onClick={() => onShow(paragraph.block)}
                 >
                   Show it in the merged file

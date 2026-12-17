@@ -70,6 +70,21 @@ export class RateLimit {
     }
   }
 
+  /** Refuse with 429, as `take` would, when `key` has used its window up; count nothing. */
+  check(key: string): void {
+    const now = this.now();
+    const window = this.windows.get(key);
+    if (!window || window.endsAt <= now || window.count < this.max) return;
+    const seconds = Math.ceil((window.endsAt - now) / 1000);
+    const minutes = Math.ceil(seconds / 60);
+    throw new HttpError(
+      'rate_limited',
+      `${this.what}. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+      {},
+      { retryAfterSeconds: seconds },
+    );
+  }
+
   /**
    * Count `n` more attempts for `key` without refusing this one: for work found to cost more
    * once done. The attempts after it are refused sooner.

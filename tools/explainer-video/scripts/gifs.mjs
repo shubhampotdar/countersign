@@ -5,7 +5,7 @@
  *
  * Writes the repository's docs/media/<name>.gif, and a contact sheet of four frames per GIF to work/gif-review/.
  *
- *   node scripts/gifs.mjs [name ...]   (needs the copy running and prepared: app.mjs start, prepare.mjs)
+ *   node scripts/gifs.mjs [name ...]   (needs the copy running and prepared: app.mjs start, prepare.mjs --readme)
  *
  * Some GIFs approve, merge or upload, so record them on a freshly seeded copy (npm run gifs does this).
  */
@@ -24,8 +24,9 @@ import {
   requireTools,
 } from './lib/config.mjs';
 import { APP } from './app.mjs';
-import { cookieFor } from './lib/demo.mjs';
+import { approve } from './lib/api.mjs';
 import { FPS, VIEWPORT, createFrames, preparePage } from './lib/frames.mjs';
+import { LOCALE } from './lib/steady.mjs';
 
 const MEDIA = path.join(APP_DIR, 'docs/media');
 const FRAMES = path.join(WORK, 'gif-frames');
@@ -53,18 +54,6 @@ async function withText(selector, text) {
 }
 const changeItem = (text) => withText('[data-testid="change-item"]', text);
 const docItem = (text) => withText('[data-testid="doc-change-item"]', text);
-
-/** Approve a change request through the API, as its reviewers would (not filmed). */
-async function approve(crId, users) {
-  for (const user of users) {
-    const r = await fetch(`${BASE}/api/change-requests/${crId}/reviews`, {
-      method: 'POST',
-      headers: { cookie: await cookieFor(user), 'content-type': 'application/json' },
-      body: JSON.stringify({ state: 'approved', body: '' }),
-    });
-    if (!r.ok) throw new Error(`approving #${crId} as ${user}: ${r.status} ${await r.text()}`);
-  }
-}
 
 /** The hero: filter a workbook change request to formula changes and step through them. */
 async function diffTour() {
@@ -163,6 +152,9 @@ async function returnedCopy() {
   await f.place({ x: 700, y: 300 });
   await f.hold(1.2);
   await f.click('[data-testid="place-copy"]', { hold: 0.6 });
+  // aimed only once the dialog has finished sliding in, or the click can land beside the drop area
+  await f.page.waitForSelector('.modal .dropzone', { visible: true });
+  await f.settle(600);
   await f.click('.modal .dropzone', {
     file: RETURNED_COPY,
     wait: 1200,
@@ -175,6 +167,56 @@ async function returnedCopy() {
   await f.click('[data-testid="place-open"]', { wait: 1500, hold: 2.6 });
 }
 
+/**
+ * Find in this sheet: the words looked for, found on both versions, in values and formulas, and
+ * stepped through. "health" finds tenants on both versions and the deleted row on the earlier one.
+ */
+const FIND_WORD = 'health';
+async function findInSheet() {
+  await f.go(`/cr/${ids.everyKind}/changes?sheet=Rent%20Roll&r=1&c=1`, 'elena');
+  await f.scroll('[data-testid="kind-filter"]', { seconds: 0 });
+  await f.place({ x: 760, y: 430 });
+  await f.hold(1.2);
+  await f.click('button[aria-label="Find in this sheet"]', { hold: 0.3 });
+  await f.type(FIND_WORD, { wait: 600 });
+  const found = await f.page.$eval('[data-testid="find-count"]', (e) => e.textContent ?? '');
+  if (!/ of ([2-9]|\d\d)/.test(found))
+    throw new Error(`"${FIND_WORD}" should match at least two cells; the bar says "${found}"`);
+  await f.hold(1.4);
+  await f.click('button[aria-label="Next match"]', { hold: 1.6 });
+  await f.click('button[aria-label="Next match"]', { hold: 2.2 });
+  await f.returnHome();
+}
+
+/**
+ * A document merge where Main and the draft changed different sentences of the same paragraphs:
+ * combined, listed before merging, and one shown where it is in the merged file. Each side also
+ * changed a paragraph of its own, and both the renewal notice period: that conflict is decided first.
+ */
+async function combinedParagraphs() {
+  if (!ids.leaseCombined) throw new Error('run prepare.mjs --readme first: no combined example');
+  await approve(ids.leaseCombined, ['elena']);
+  await f.go(`/cr/${ids.leaseCombined}/merge`, 'elena');
+  const list = '[data-testid="combined-paragraphs"]';
+  await f.page.waitForSelector(list, { timeout: SLOW_TIMEOUT_MS });
+  await f.scroll(list, { seconds: 0, gap: 80 });
+  await f.place({ x: 700, y: 260 });
+  await f.hold(1.8);
+  // the renewal period: the tenant's six months, the draft's side
+  const conflict = '[data-testid="conflict"]';
+  await f.scroll(conflict, { seconds: 0.6, gap: 80 });
+  await f.click(`${conflict} [data-testid="choose-branch"]`, { hold: 0.4 });
+  await f.page.waitForFunction(() => document.body.innerText.includes('1 of 1 decided'));
+  await f.hold(1.2);
+  await f.scroll(list, { seconds: 0.6, gap: 80 });
+  await f.click(`${list} li:first-child button`, {
+    wait: 1200,
+    after: () => f.page.waitForSelector('.blk.combined.sel', { timeout: SLOW_TIMEOUT_MS }),
+  });
+  await f.move('.blk.combined.sel', { at: { x: 0.85, y: 0.5 } });
+  await f.hold(3);
+}
+
 const GIFS = {
   'diff-tour': diffTour,
   'trace-output': traceOutput,
@@ -182,6 +224,8 @@ const GIFS = {
   'word-redline': wordRedline,
   'merge-conflict': mergeConflict,
   'returned-copy': returnedCopy,
+  'find-in-sheet': findInSheet,
+  'combined-paragraphs': combinedParagraphs,
 };
 
 // ------------------------------------------------------------------ encoding
@@ -267,6 +311,7 @@ async function record(browser, name) {
   f = createFrames(page, { outDir: dir, base: BASE });
   await GIFS[name]();
   await page.close();
+  if (f.unsteady.size) console.warn(`${name}: a time not steadied: ${[...f.unsteady].join(' | ')}`);
   const frames = f.frames;
   loopFade(frames, dir);
   const seconds = frames.reduce((s, fr) => s + fr.dur, 0);
@@ -299,6 +344,7 @@ async function main() {
     executablePath: CHROME,
     headless: true,
     defaultViewport: { ...VIEWPORT, deviceScaleFactor: 1 },
+    args: [`--lang=${LOCALE}`],
   });
   try {
     for (const name of names) await record(browser, name);

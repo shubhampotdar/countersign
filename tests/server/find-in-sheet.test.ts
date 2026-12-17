@@ -10,6 +10,8 @@ import {
   FIND_COUNT_MOST,
   FIND_SHOWN,
   FINDS_PER_PERSON,
+  foldForFind,
+  PARSES_PER_PERSON,
   type FindInComparison,
 } from '../../src/shared/api/versions';
 import { makeXlsx } from '../helpers';
@@ -21,7 +23,12 @@ import {
   type TestServer,
   type TestServices,
 } from './harness';
-import { PARSES_PER_MINUTE } from '../../src/server/api';
+import {
+  FOLDED_MOST_PER_CHARACTER,
+  FOLDED_PER_PARSE,
+  type FoldedCell,
+  ModelStore,
+} from '../../src/server/work/tasks/context';
 
 let s: TestServices;
 let ws = 0;
@@ -34,7 +41,7 @@ beforeAll(async () => {
   s = openTestServices();
   server = await startTestServer(s);
   const hash = await s.identity.passwords.hash('a long password');
-  for (const id of ['ana', 'out', 'cy']) {
+  for (const id of ['ana', 'out', 'cy', 'dee', 'eve']) {
     s.db.users.insertAccount({
       id,
       name: id,
@@ -51,7 +58,9 @@ beforeAll(async () => {
       json: { email: `${id}@example.com`, password: 'a long password' },
     });
   }
-  ws = s.wf.createWorkspace('Deals', '', { members: { ana: 'owner', cy: 'viewer' } }).id;
+  ws = s.wf.createWorkspace('Deals', '', {
+    members: { ana: 'owner', cy: 'viewer', dee: 'viewer', eve: 'viewer' },
+  }).id;
   const file = await s.wf.addFile(
     ws,
     'Rent.xlsx',
@@ -312,7 +321,7 @@ describe('finding in a sheet of a comparison', () => {
     expect(refused.headers.get('retry-after')).toMatch(/^\d+$/);
   });
 
-  it('counts each workbook it had to parse again as a share of the limit', async () => {
+  it('counts each workbook it had to parse again against the person’s files read again', async () => {
     // two versions the engine keeps no parse of: the first search parses both
     const file = await s.wf.addFile(ws, 'Fresh.xlsx', await makeXlsx({ S: [['Rent', 1]] }), 'ana');
     const draft = s.wf.startDraft(file.id, 'd', 'ana');
@@ -327,12 +336,92 @@ describe('finding in a sheet of a comparison', () => {
     (
       s.wf.engine as unknown as { ctx: { models: { cache: { clear(): void } } } }
     ).ctx.models.cache.clear();
+    // two files short of what a person may have read again in a minute
+    s.identity.limits.parses.charge('user:cy', PARSES_PER_PERSON.max - 2);
     expect((await find('sheet=S&q=rent', 'cy', a, b)).status).toBe(200);
-    // that one counted as itself and two parses, each a sixth of a minute's searches
-    const parse = Math.ceil(FINDS_PER_PERSON.max / PARSES_PER_MINUTE);
-    const left = FINDS_PER_PERSON.max - 1 - 2 * parse;
-    for (let i = 0; i < left; i++)
-      expect((await find(`sheet=S&q=nowhere${i}`, 'cy', a, b)).status).toBe(200);
-    expect((await find('sheet=S&q=one more', 'cy', a, b)).status).toBe(429);
+    // that one read both again: the next is refused, saying when to ask again
+    const refused = await find('sheet=S&q=one more', 'cy', a, b);
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toMatch(/^\d+$/);
+    expect(JSON.stringify(refused.json)).toContain('read again');
+  });
+
+  it('finds "ẞ" by itself, folding the search once: what the fold gives folds to the same', async () => {
+    const samples = ['ẞ', 'ß', 'STRAẞE', 'İstanbul', 'ΟΔΟΣ', 'ǅ', 'ﬃ', 'ﷺ', 'ŉ', 'Ǆ', 'ǰ', 'ﬆ'];
+    for (const text of samples) expect(foldForFind(foldForFind(text))).toBe(foldForFind(text));
+    const file = await s.wf.addFile(
+      ws,
+      'Streets.xlsx',
+      await makeXlsx({ S: [['GROẞE STRAẞE'], ['Hauptstraße'], ['Gate']] }),
+      'ana',
+    );
+    const draft = s.wf.startDraft(file.id, 'd', 'ana');
+    await s.wf.editDraft(
+      draft.id,
+      [{ kind: 'set', sheet: 'S', addr: 'B1', input: '1' }],
+      'v',
+      'ana',
+    );
+    const [a, b] = [file.mainVersionId, s.wf.draft(draft.id).headVersionId];
+    const rows = async (q: string) => {
+      const reply = await find(`sheet=S&q=${encodeURIComponent(q)}`, 'eve', a, b);
+      expect(reply.status, JSON.stringify(reply.json)).toBe(200);
+      return (reply.json as FindInComparison).matches.map((m) => m.r);
+    };
+    expect(await rows('ẞ')).toEqual([1, 2]);
+    expect(await rows('straẞe')).toEqual([1, 2]);
+    expect(await rows('STRASSE')).toEqual([1, 2]);
+  });
+
+  it('folds each version’s sheet once, keeps each cell’s fold short, and charges a long fold to whoever caused it', async () => {
+    // forty cells of a character that folds to eighteen: 1.2 million characters fold to 21.6 million
+    const long = 'ﷺ'.repeat(30_000);
+    const file = await s.wf.addFile(
+      ws,
+      'Long.xlsx',
+      await makeXlsx({ S: Array.from({ length: 40 }, (_, i) => [`${i} ${long}`]) }),
+      'ana',
+    );
+    const draft = s.wf.startDraft(file.id, 'd', 'ana');
+    await s.wf.editDraft(
+      draft.id,
+      [{ kind: 'set', sheet: 'S', addr: 'B1', input: '1' }],
+      'v',
+      'ana',
+    );
+    const [a, b] = [file.mainVersionId, s.wf.draft(draft.id).headVersionId];
+    const folds: Array<readonly FoldedCell[]> = [];
+    const folded = ModelStore.prototype.folded;
+    const spy = vi.spyOn(ModelStore.prototype, 'folded').mockImplementation(function (
+      this: ModelStore,
+      sheet,
+    ) {
+      const cells = folded.call(this, sheet);
+      folds.push(cells);
+      return cells;
+    });
+    try {
+      // dee’s first search folds both versions’ sheet: answered, and charged as dozens of files
+      // read again, so with a few dozen to spare the next is refused
+      s.identity.limits.parses.charge('user:dee', PARSES_PER_PERSON.max - 30);
+      expect((await find('sheet=S&q=0', 'dee', a, b)).status).toBe(200);
+      expect((await find('sheet=S&q=1', 'dee', a, b)).status).toBe(429);
+      // each cell’s fold is kept to so many characters for each of its own
+      const kept = folds[0].find((cell) => cell.r === 1);
+      expect(kept?.value.length).toBe(FOLDED_MOST_PER_CHARACTER * `0 ${long}`.length);
+      // eve’s searches of the same versions find them folded already: nothing more to pay
+      for (const q of ['2', '3', '4']) {
+        const reply = await find(`sheet=S&q=${q}`, 'eve', a, b);
+        expect(reply.status).toBe(200);
+        expect((reply.json as FindInComparison).matches.map((m) => m.r)).toContain(Number(q) + 1);
+      }
+      // every search read one of the two folds the first made
+      expect(folds.length).toBeGreaterThan(2);
+      expect(new Set(folds).size).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+    // the charge, in files read: the characters folding made over FOLDED_PER_PARSE
+    expect(Math.floor((2 * 40 * 18 * 30_000) / FOLDED_PER_PARSE)).toBeGreaterThan(30);
   });
 });

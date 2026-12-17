@@ -298,14 +298,17 @@ Without the header, a request behaves as it always did.
 ### Limits
 
 The limits are per person or per address, so one script cannot slow everyone else down. In the
-demo, whose visitors share its sample people, each is kept for the visitor's address.
+demo, whose visitors share its sample people, each is kept for the visitor's address and the
+sample person they chose there ([configuration](configuration.md#limits-in-the-demo)).
 
 - Uploads: 120 in 15 minutes.
 - Comparing two files without storing them: 60 in 15 minutes.
 - Versions saved (workbook or document edits, uploads to a draft, rebases): 30 a minute.
 - Rebase previews and rebase conflicts read whole (`POST /api/drafts/{id}/rebase-preview`,
   `/rebase-conflict`): 120 a minute.
-- Comments, replies included: 60 in 10 minutes.
+- Comments, replies included: 60 in 10 minutes. Reviews: 30 in 10 minutes.
+- Workspaces created: 20 an hour.
+- Webhook pings and redeliveries: 60 in 15 minutes.
 - Single conflicts (`GET /api/change-requests/{id}/conflicts/{conflictId}`): 120 a minute.
 - Evidence packs (`GET /api/change-requests/{id}/evidence`): 60 a minute.
 - Merged-file diffs (`POST /api/change-requests/{id}/merged-diff`): 60 a minute.
@@ -314,16 +317,29 @@ demo, whose visitors share its sample people, each is kept for the visitor's add
 - Traces of a cell (`GET /api/versions/{a}/trace/{b}`): 120 a minute.
 - Searches of a sheet in a comparison (`GET /api/versions/{a}/compare/{b}/find`): 60 a minute.
   A search matches letters in any case and with or without accents, as a browser's find does.
-- For parts of a sheet, traces and searches, each workbook the engine had to parse again for one
-  (it no longer kept it) counts as a sixth of that minute's limit, so at most about six parses a
-  minute come from any one of them. The answer is still given; the next ones are refused sooner.
+- Comparisons (`GET /api/versions/{a}/compare/{b}`, `GET /api/change-requests/{id}/diff`,
+  `GET /api/files/{id}/since/{vid}`) and versions shown (`GET /api/versions/{id}/view`): 120 a
+  minute.
+- Files read again: 240 a minute, for parts of a sheet, traces, searches, comparisons and versions
+  shown together. Each workbook the engine had to read again for one of them (it no longer kept it,
+  or another worker did) counts as one; the same read asked for again reads none, and opening new
+  versions as fast as anyone clicks reads two for each. A task stopped for running out of time
+  counts as two. The first search of a sheet folds its text once for every search after it; each
+  million characters folding makes counts as one. The answer is still given; past the minute's
+  240, those reads are refused until it ends.
 - Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON`, answered `Retry-After: 2`. An
   answer already worked out (the same window or search asked again) takes none. The workers are
-  shared fairly: one person runs on all of them but one at most (one, with a single worker), and
-  waiting work starts in turn, the person whose last piece started longest ago first.
+  shared fairly, between workspaces first and then between the people in each: no workspace and
+  no person runs on all of them but one at most (one, with a single worker), and waiting work
+  starts in turn, the workspace whose last piece started longest ago first. Work in no workspace
+  counts as its person's own, and in the demo, whose visitors share its workspaces, each visitor
+  takes turns as a workspace would.
+- When the queue of waiting work (`COUNTERSIGN_TASK_QUEUE`) is full, a workspace holding its
+  share of it or more is answered 429 with `Retry-After: 10`, and others still get in, up to twice
+  its size.
 
 Past any of them the answer is 429 with `Retry-After`; wait that many seconds and try again. When
-the whole server is busy, the answer is 503 with `Retry-After`. [Security](security.md#limits-on-attempts)
+the whole server is busy (the queue twice full), the answer is 503 with `Retry-After`. [Security](security.md#limits-on-attempts)
 lists the limits on signing in.
 
 ### Reads say what cannot be done

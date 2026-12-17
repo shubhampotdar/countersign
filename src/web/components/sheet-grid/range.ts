@@ -2,7 +2,7 @@
  * A range of cells chosen in the grid, from the cell it was widened from (the anchor) to the cell
  * selected now, and that range as text to copy: tab-separated rows, as a spreadsheet pastes them.
  */
-import type { AxisEntry } from '../../../engine/browser';
+import type { AxisEntry, CellModel } from '../../../engine/browser';
 import { cellKey, type Selection } from './addresses';
 import { cellAt } from './axis';
 import type { CellLayers } from './GridCell';
@@ -58,45 +58,109 @@ function field(text: string): string {
   return /[\t\n\r"]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-/** What a copy puts on the clipboard: the cells as plain text, and as a table. */
+/** What a copy puts on the clipboard: the cells as plain text, and as a table where that is safe. */
 export interface Clip {
   /** tab-separated rows */
   text: string;
-  /** an HTML table, which a spreadsheet takes in preference to the text */
-  html: string;
+  /**
+   * an HTML table, which a spreadsheet takes in preference to the text; null when a cell holds
+   * spaces a table would lose (see `spacesMatter`), and then only the text is put there
+   */
+  html: string | null;
+}
+
+/** One cell as copied: its text as the grid shows it, and what a spreadsheet should make of it. */
+interface Copied {
+  text: string;
+  /** a number (a date as Excel's serial number), with its number format if it has one */
+  number?: { value: number; format?: string };
+  /** text, to be kept as text: "00123", "=SUM(A1)" and "-x" paste as typed, not as numbers or formulas */
+  asText: boolean;
+}
+
+/** Excel counts days from 30 December 1899. */
+const EXCEL_EPOCH_MS = Date.UTC(1899, 11, 30);
+const DAY_MS = 86_400_000;
+/**
+ * A number as someone types one: what an edit not yet saved is taken to be, when it reads so. Not
+ * with a leading zero ("007"), which is kept as text.
+ */
+const TYPED_NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/;
+
+function copiedCell(cell: CellModel | undefined, edited: string | undefined): Copied {
+  if (edited !== undefined)
+    return TYPED_NUMBER.test(edited)
+      ? { text: edited, number: { value: Number(edited) }, asText: false }
+      : { text: edited, asText: true };
+  if (!cell) return { text: '', asText: false };
+  const text = cell.text ?? '';
+  const { value } = cell;
+  if (typeof value === 'number')
+    return { text, number: { value, format: cell.numFmt }, asText: false };
+  if (typeof value === 'string') return { text, asText: true };
+  if (value !== null && typeof value === 'object' && 'date' in value) {
+    const serial = (Date.parse(value.date) - EXCEL_EPOCH_MS) / DAY_MS;
+    if (Number.isFinite(serial))
+      return { text, number: { value: serial, format: cell.numFmt }, asText: false };
+  }
+  // true or false, an error such as #REF!, or empty: as shown, which Excel reads back the same
+  return { text, asText: false };
 }
 
 /**
- * Text Excel reads as a formula when pasted ("=", "+", "-" or "@" first), a number such as -5
- * aside: in the table such a cell is formatted as text, so it pastes as the grid shows it.
+ * Whether a table would change the text: an HTML table's cells lose tabs, leading and trailing
+ * spaces and runs of spaces, however they are written (Excel reads a non-breaking space as a
+ * character of its own, not a space). The plain text keeps them.
  */
-function readAsFormula(text: string): boolean {
-  return /^[=+\-@]/.test(text) && !Number.isFinite(Number(text.replaceAll(',', '')));
+function spacesMatter(text: string): boolean {
+  return /\t|\r|^ | $| {2}|\n | \n/.test(text);
 }
 
 function escaped(text: string): string {
-  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
 }
 
-function tableCell(text: string): string {
-  return readAsFormula(text)
-    ? `<td style="mso-number-format:'\\@'">${escaped(text)}</td>`
-    : `<td>${escaped(text)}</td>`;
+/** A number format inside style="mso-number-format:'…'": a CSS string in an HTML attribute. */
+function formatStyle(format: string): string {
+  return `mso-number-format:'${escaped(format.replaceAll('\\', '\\\\').replaceAll("'", "\\'"))}'`;
+}
+
+/** A line break Excel keeps inside the cell rather than starting a new row at. */
+const SAME_CELL_BREAK = '<br style="mso-data-placement:same-cell">';
+
+function tableCell(cell: Copied): string {
+  const content = cell.text.split('\n').map(escaped).join(SAME_CELL_BREAK);
+  if (cell.number) {
+    const { value, format } = cell.number;
+    const style = format && format !== 'General' ? ` style="${formatStyle(format)}"` : '';
+    return `<td x:num="${value}"${style}>${content}</td>`;
+  }
+  return cell.asText
+    ? `<td style="mso-number-format:'\\@'">${content}</td>`
+    : `<td>${content}</td>`;
 }
 
 /** The cells, each as the grid shows it (an edit typed but not saved, too), as text and as a table. */
 export function rangeClip(cells: (Selection | null)[][], layers: CellLayers): Clip {
-  const shown = cells.map((line) =>
+  const copied = cells.map((line) =>
     line.map((at) => {
-      if (!at) return '';
+      if (!at) return copiedCell(undefined, undefined);
       const key = cellKey(at.r, at.c);
       const edited = at.side === 'new' ? layers.edited?.get(key) : undefined;
       const sheet = at.side === 'old' ? layers.before : layers.after;
-      return edited ?? sheet?.cells[key]?.text ?? '';
+      return copiedCell(sheet?.cells[key], edited);
     }),
   );
+  const text = copied.map((line) => line.map((cell) => field(cell.text)).join('\t')).join('\n');
+  if (copied.some((line) => line.some((cell) => spacesMatter(cell.text))))
+    return { text, html: null };
+  const rows = copied.map((line) => `<tr>${line.map(tableCell).join('')}</tr>`).join('');
   return {
-    text: shown.map((line) => line.map(field).join('\t')).join('\n'),
-    html: `<table>${shown.map((line) => `<tr>${line.map(tableCell).join('')}</tr>`).join('')}</table>`,
+    text,
+    html: `<table xmlns:x="urn:schemas-microsoft-com:office:excel">${rows}</table>`,
   };
 }
