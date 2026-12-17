@@ -1,23 +1,43 @@
 /**
  * One sheet of one stored version, loaded a tile at a time as its rows and columns come into
- * view (R5), so the comparison never needs the whole workbook. Each tile is asked for once; a
- * tile that failed is asked for again when the view next moves over it.
+ * view (R5), so the comparison never needs the whole workbook. The tiles are asked for a few at
+ * a time (TileQueue); what is in so far is merged into one sparse sheet model.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { SheetModel } from '../../../engine/browser';
 import { getSheetWindow } from '../../../shared/api/versions';
 import { call } from '../../api/call';
-import { errorMessage } from '../../api/client';
-import { TILE_COLS, TILE_ROWS, tileKey, tilesFor, withWindow, type Span } from './sheet-windows';
+import {
+  TILE_COLS,
+  TILE_ROWS,
+  tileKey,
+  tileOf,
+  tilesFor,
+  type Span,
+  type Tile,
+} from './sheet-windows';
+import { TileQueue, type TileState } from './tile-queue';
 
 export interface WindowedSheet {
   /** the cells loaded so far; undefined until the first tile arrives */
   sheet: SheetModel | undefined;
-  /** tiles asked for and not yet answered */
+  /** tiles in view not in yet */
   loading: boolean;
   /** why the last tile asked for could not be had */
   error: string | null;
+  /** whether the tile holding a cell of this version is in, on its way, or failed */
+  stateOf: (r: number, c: number) => TileState;
+  /** asks again for the tiles in view that failed */
+  retry: () => void;
+  /**
+   * the sheet once the tiles holding these cells (of this version) are in, fetched if need be;
+   * refused with why if one cannot be had, or if they span more than COPY_TILES_MOST tiles
+   */
+  cellsFor: (cells: { r: number; c: number }[]) => Promise<SheetModel | undefined>;
 }
+
+/** A copy fetches at most this many tiles of a version (each 100 rows by 50 columns). */
+export const COPY_TILES_MOST = 20;
 
 interface Loaded {
   /** the version and sheet these are of, so a new sheet never shows the last one's cells */
@@ -41,62 +61,69 @@ export function useSheetWindows({
 }): WindowedSheet {
   const of = versionId !== null && sheetName ? `${versionId}>${sheetName}` : null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [pending, setPending] = useState(0);
-  // tiles asked for, of the sheet `of`; a new sheet starts afresh
-  const asked = useRef<{ of: string | null; tiles: Set<string> }>({ of: null, tiles: new Set() });
+  // bumped when a tile's state changes, so what depends on it is drawn again
+  const [, setTurn] = useState(0);
   const current = loaded?.of === of ? loaded : null;
-  const size = current?.sheet;
+
+  // one queue a sheet (made here, which asks for nothing): a sheet left stops its own
+  const tiles = useMemo(() => {
+    if (of === null || versionId === null || !sheetName) return null;
+    const sheet = sheetName;
+    return new TileQueue({
+      load: (tile) =>
+        call(getSheetWindow, {
+          params: { id: versionId },
+          query: {
+            sheet,
+            row: String(tile.row),
+            rows: String(TILE_ROWS),
+            col: String(tile.col),
+            cols: String(TILE_COLS),
+          },
+        }),
+      onSheet: (model) => setLoaded({ of, sheet: model, error: null }),
+      onError: (words) =>
+        setLoaded((was) => ({ of, sheet: was?.of === of ? was.sheet : undefined, error: words })),
+      onChange: () => setTurn((n) => n + 1),
+    });
+  }, [of, versionId, sheetName]);
+  useEffect(() => {
+    tiles?.start();
+    return () => tiles?.stop();
+  }, [tiles]);
 
   const rowFrom = rows?.from ?? 0;
   const rowTo = rows?.to ?? 0;
   const colFrom = cols?.from ?? 0;
   const colTo = cols?.to ?? 0;
-  const rowCount = size?.rowCount;
-  const colCount = size?.colCount;
+  const rowCount = current?.sheet?.rowCount;
+  const colCount = current?.sheet?.colCount;
   useEffect(() => {
-    if (of === null || versionId === null || !sheetName || rowFrom < 1 || colFrom < 1) return;
-    if (asked.current.of !== of) asked.current = { of, tiles: new Set() };
+    if (!tiles || rowFrom < 1 || colFrom < 1) return;
     const known =
       rowCount === undefined || colCount === undefined ? undefined : { rowCount, colCount };
-    const wanted = tilesFor({ from: rowFrom, to: rowTo }, { from: colFrom, to: colTo }, known);
-    const tiles = asked.current.tiles;
-    for (const tile of wanted) {
-      const key = tileKey(tile);
-      if (tiles.has(key)) continue;
-      tiles.add(key);
-      setPending((n) => n + 1);
-      call(getSheetWindow, {
-        params: { id: versionId },
-        query: {
-          sheet: sheetName,
-          row: String(tile.row),
-          rows: String(TILE_ROWS),
-          col: String(tile.col),
-          cols: String(TILE_COLS),
-        },
-      })
-        .then((answer) => {
-          // an answer for a sheet since left is dropped
-          if (asked.current.of !== of) return;
-          setLoaded((was) => ({
-            of,
-            sheet: withWindow(was?.of === of ? was.sheet : undefined, answer),
-            error: null,
-          }));
-        })
-        .catch((e: unknown) => {
-          if (asked.current.of !== of) return;
-          // asked for again when the view next moves over it
-          tiles.delete(key);
-          setLoaded((was) => ({
-            of,
-            sheet: was?.of === of ? was.sheet : undefined,
-            error: errorMessage(e),
-          }));
-        })
-        .finally(() => setPending((n) => n - 1));
-    }
-  }, [of, versionId, sheetName, rowFrom, rowTo, colFrom, colTo, rowCount, colCount]);
+    tiles.show(tilesFor({ from: rowFrom, to: rowTo }, { from: colFrom, to: colTo }, known));
+  }, [tiles, rowFrom, rowTo, colFrom, colTo, rowCount, colCount]);
 
-  return { sheet: current?.sheet, loading: pending > 0, error: current?.error ?? null };
+  return {
+    sheet: current?.sheet,
+    loading: tiles?.busy ?? of !== null,
+    error: current?.error ?? null,
+    stateOf: (r, c) => tiles?.stateOf(tileOf(r, c)) ?? 'loading',
+    retry: () => tiles?.retry(),
+    cellsFor: (cells) => {
+      if (!tiles) return Promise.resolve(undefined);
+      const needed = new Map<string, Tile>();
+      for (const { r, c } of cells) needed.set(tileKey(tileOf(r, c)), tileOf(r, c));
+      if (needed.size > COPY_TILES_MOST) {
+        return Promise.reject(
+          new Error(
+            `The cells lie across ${needed.size} parts of the sheet, more than the ${COPY_TILES_MOST} fetched for one copy. Choose a smaller range.`,
+          ),
+        );
+      }
+      // the queue's own sheet: in as soon as the tiles are, before the page draws them
+      return tiles.need([...needed.values()]).then(() => tiles.sheet);
+    },
+  };
 }

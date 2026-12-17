@@ -42,6 +42,7 @@ function previewOf(checking: boolean): MergePreview {
       mainVersionId: 50,
       draftVersionId: 60,
       mainMoved: false,
+      combineWords: null,
       checkingMergedFile: checking,
       conflicts: [],
       unresolved: 0,

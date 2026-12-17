@@ -62,8 +62,14 @@ export interface DocMergeResult {
   notices?: string[];
   /** formatting one side changed that the merged document does not hold, a sentence each */
   lost?: string[];
-  /** the paragraphs both sides reworded, in words apart, that hold both edits: as quoted */
-  combined?: string[];
+  /**
+   * Every paragraph both sides reworded, in different sentences, that holds
+   * both edits, in the merged document's order: its index in `model.blocks`
+   * (as `placed` gives them) and its whole text. Absent when there is none.
+   */
+  combined?: Array<{ block: number; text: string }>;
+  /** the same paragraphs as the notice quotes them, in the same order */
+  combinedQuoted?: string[];
   /**
    * For each conflict (by id), the merged blocks (indexes in `model.blocks` and
    * `origins`) its outcome occupies: what its decision put there, or for one not
@@ -1073,6 +1079,7 @@ export function mergeDocs(
   const stats = { fromMain: 0, fromBranch: 0, both: 0, inserted: 0, deleted: 0 };
   const lost: string[] = [];
   const combinedNames: string[] = [];
+  const combinedBlocks: Array<{ block: number; text: string }> = [];
   const origins: DocOrigin[] = [];
   /** for each conflict, the merged blocks its outcome occupies (`DocMergeResult.placed`) */
   const placedBy = new Map<string, number[]>();
@@ -1416,6 +1423,7 @@ export function mergeDocs(
         wordEdits: { on: mainBlock.text, edits: combined.edits },
       });
       combinedNames.push(quoted({ ...mainBlock, text: combined.text } as DocBlock));
+      combinedBlocks.push({ block: origins.length - 1, text: combined.text });
       stats.both++;
       continue;
     }
@@ -1515,6 +1523,9 @@ export function mergeDocs(
   ];
   if (notices.length) result.notices = notices;
   if (lost.length) result.lost = lost;
-  if (combinedNames.length) result.combined = combinedNames;
+  if (combinedBlocks.length) {
+    result.combined = combinedBlocks;
+    result.combinedQuoted = combinedNames;
+  }
   return result;
 }

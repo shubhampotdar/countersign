@@ -92,7 +92,7 @@ const hash = (bytes: Uint8Array | string): string =>
 
 /** Parts whose positions move with a sheet's rows, or whose formulas read cells: kept as text to be moved. */
 const POSITIONED =
-  /^xl\/(tables|pivotTables|drawings|charts|ctrlProps|pivotCache)\/[^/]+\.xml$|^xl\/drawings\/[^/]+\.vml$/i;
+  /^xl\/(tables|pivotTables|drawings|charts|ctrlProps|pivotCache|threadedComments)\/[^/]+\.xml$|^xl\/drawings\/[^/]+\.vml$/i;
 
 /**
  * Parts compared otherwise: the package's own lists (content types and

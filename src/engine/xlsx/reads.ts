@@ -105,6 +105,36 @@ export function sheetPrefixAt(
     : { first: prefix[1], end: i + prefix[0].length };
 }
 
+/** An external workbook's number, as a formula stores it: [1]. */
+const EXTERNAL_BOOK = /\[\d+\]/y;
+const EXTERNAL_SHEET = /[\p{L}\p{N}_.]*/uy;
+
+/**
+ * Where a reference to another workbook that starts at `i` ends (its book,
+ * its sheet if any, and the cell, range or name after `!`); undefined when
+ * none starts there, null when one does but cannot be read to its end.
+ */
+export function externalRefEnd(formula: string, i: number): number | null | undefined {
+  let after: number;
+  if (formula[i] === "'") {
+    const { name, close } = readQuotedName(formula, i);
+    if (!/^\[\d+\]/.test(name)) return undefined;
+    if (formula[close] !== "'" || formula[close + 1] !== '!') return null;
+    after = close + 2;
+  } else {
+    const book = sticky(EXTERNAL_BOOK, formula, i);
+    if (!book) return undefined;
+    const sheet = sticky(EXTERNAL_SHEET, formula, i + book[0].length);
+    const bang = i + book[0].length + (sheet?.[0].length ?? 0);
+    if (formula[bang] !== '!') return null;
+    after = bang + 1;
+  }
+  const ref = parseRefAt(formula, after);
+  if (ref) return ref.end;
+  const word = sticky(IDENTIFIER, formula, after);
+  return word ? after + word[0].length : null;
+}
+
 /** For a function that stretches a range: the argument stretched, and the one whose shape it takes. */
 const STRETCHES: Record<string, { stretched: number; shape: number }> = {
   SUMIF: { stretched: 2, shape: 0 },
@@ -572,9 +602,18 @@ export class FormulaReader {
         i++;
         continue;
       }
+      // [1]Sheet1!A1, '[1]My sheet'!A1, [1]!Name: another workbook's, which no edit here changes
+      // (the nineteenth review, should 4): read as nothing, as a constant is
+      const external = externalRefEnd(formula, i);
+      if (external === null) return null;
+      if (external !== undefined) {
+        simple = false;
+        i = external;
+        afterOperand = true;
+        continue;
+      }
       if (ch === '[') {
-        // [1]Sheet1!A1: another workbook's cell; [Amt] or [@Amt]: a column of the table the formula is in
-        if (/^\[\d+\]/.test(formula.slice(i, i + 12))) return null;
+        // [Amt] or [@Amt]: a column of the table the formula is in
         const end = skipBrackets(formula, i);
         const own =
           at &&

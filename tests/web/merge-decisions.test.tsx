@@ -62,6 +62,7 @@ function openMerge(answer: () => Response, conflict: MergeConflict = ROWS): void
     mainVersionId: 50,
     draftVersionId: 60,
     mainMoved: true,
+    combineWords: null,
     checkingMergedFile: false,
     conflicts: [conflict],
     unresolved: 1,

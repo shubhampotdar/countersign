@@ -38,7 +38,7 @@ export interface MergeKey {
   head: string;
   resolutions: Resolutions;
   /**
-   * documents only: `false` when the workspace asks about two edits to different words of one
+   * documents only: `false` when the workspace asks about two edits to different sentences of one
    * paragraph instead of combining them. Absent when combined (the engine's default), so every
    * key made before the choice existed still names the same merge
    */

@@ -158,9 +158,12 @@ const MARKS_WORDS =
 function Compared({
   answer,
   resolutions,
+  block,
 }: {
   answer: MergedDiff;
   resolutions: Resolutions;
+  /** a document's paragraph to select */
+  block: number | undefined;
 }): ReactElement {
   if (answer.kind === 'refused') {
     return (
@@ -172,6 +175,8 @@ function Compared({
   }
   if (answer.kind === 'docx') {
     const marks = marksOf(answer, (place) => (place.block === undefined ? [] : [place.block]));
+    // a paragraph combined from both sides, where no decision of the person's marks it
+    for (const at of answer.combined ?? []) if (!marks.has(at)) marks.set(at, 'combined');
     return (
       <>
         {marks.size > 0 ? <p className="small muted">{MARKS_WORDS}</p> : null}
@@ -181,6 +186,7 @@ function Compared({
           before={answer.before}
           after={answer.after}
           decisionMarks={marks}
+          initialBlock={block}
         />
       </>
     );
@@ -216,14 +222,26 @@ export function MergedFilePreview({
   crId,
   versions,
   resolutions,
+  show = null,
 }: {
   crId: number | string;
   /** the versions the page shows: when Main or the draft moves, the preview is asked again */
   versions: ShownVersions;
   /** the decisions the merge would be made with now */
   resolutions: Resolutions;
+  /** a paragraph of a document's merged file to show: opened there, a new object each time */
+  show?: { block: number } | null;
 }): ReactElement {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(show !== null);
+  const [shownFor, setShownFor] = useState(show);
+  const section = useRef<HTMLElement>(null);
+  if (show !== shownFor) {
+    setShownFor(show);
+    if (show) setOpen(true);
+  }
+  useEffect(() => {
+    if (show) section.current?.scrollIntoView?.({ block: 'start' });
+  }, [show]);
   const [shown, setShown] = useState<Shown>({ state: 'reading' });
   // the page draws its decisions afresh each time; asked again only when they change (their token)
   const token = decisionsToken(resolutions);
@@ -304,6 +322,7 @@ export function MergedFilePreview({
   const failed = shown.state === 'failed' ? shown : null;
   return (
     <section
+      ref={section}
       className="card mb"
       aria-labelledby="merged-preview-title"
       data-testid="merged-preview"
@@ -369,7 +388,7 @@ export function MergedFilePreview({
                   answer={current}
                   onShow={(sheet) => setAsked((was) => ({ ...was, sheet, now: true }))}
                 />
-                <Compared answer={current} resolutions={resolutions} />
+                <Compared answer={current} resolutions={resolutions} block={show?.block} />
               </>
             ) : (
               <output className="small muted" data-testid="merged-preview-reading">

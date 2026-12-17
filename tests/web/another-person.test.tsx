@@ -142,7 +142,7 @@ it('is nothing when the demo acts as someone else in this same tab', async () =>
   serve(true);
   open();
   fireEvent.click(await screen.findByTestId('user-switcher'));
-  fireEvent.click(screen.getByTestId('as-ada'));
+  fireEvent.click(await screen.findByTestId('as-ada'));
   await waitFor(() => expect(screen.getByTestId('user-switcher').textContent).toContain('Ada'));
   showTab();
   await screen.findByTestId('new-comment');

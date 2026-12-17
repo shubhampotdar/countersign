@@ -7,6 +7,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import JSZip from 'jszip';
 import type Piscina from 'piscina';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
@@ -50,24 +51,57 @@ function open(settings: Partial<PoolSettings> = {}) {
   return { pool, blobs: new DiskBlobStore(blobDir), lines };
 }
 
-/** 30,000 rows of two cells (or `length`), the numbers multiplied by `n`. */
-const rows = (n: number, length = 30_000) => Array.from({ length }, (_, i) => [`Row ${i}`, i * n]);
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const DOC = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PART = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+
+/**
+ * A workbook of `length` rows of two cells (30,000 by default), the numbers multiplied by `n`:
+ * big enough to keep a worker busy for seconds, written as its XML and stored unzipped, so
+ * making it takes milliseconds (a workbook library takes seconds, tens on a busy machine,
+ * which a test would spend before it starts).
+ */
+async function bigBook(n: number, length = 30_000): Promise<Buffer> {
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${PART}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${PART}.worksheet+xml"/></Types>`,
+  );
+  zip.file(
+    '_rels/.rels',
+    `${XML}<Relationships xmlns="${RELS}"><Relationship Id="rId1" Type="${DOC}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+  );
+  zip.file(
+    'xl/workbook.xml',
+    `${XML}<workbook xmlns="${MAIN}" xmlns:r="${DOC}"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+  );
+  zip.file(
+    'xl/_rels/workbook.xml.rels',
+    `${XML}<Relationships xmlns="${RELS}"><Relationship Id="rId1" Type="${DOC}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+  );
+  const rows = Array.from(
+    { length },
+    (_, i) =>
+      `<row r="${i + 1}"><c r="A${i + 1}" t="inlineStr"><is><t>Row ${i}</t></is></c><c r="B${i + 1}"><v>${i * n}</v></c></row>`,
+  );
+  zip.file(
+    'xl/worksheets/sheet1.xml',
+    `${XML}<worksheet xmlns="${MAIN}"><sheetData>${rows.join('')}</sheetData></worksheet>`,
+  );
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'STORE' });
+}
 
 /** Work done for a request by `person`, cancelled when `signal` fires. */
 const asPerson = <T>(person: string, fn: () => Promise<T>, signal = new AbortController().signal) =>
   asRequest({ person: () => person, signal }, fn);
 
-/** Two workbooks whose diff keeps a worker busy for seconds. */
+/** Two workbooks whose diff keeps a worker busy for seconds (tens on a busy machine). */
 async function slowPair(blobs: DiskBlobStore) {
-  // made once (seconds of work), stored in each test's own blob store
-  slowBooks ??= Promise.all([
-    makeXlsx({ Sheet1: rows(1, 120_000) }),
-    makeXlsx({ Sheet1: rows(2, 120_000) }),
-  ]);
-  const [first, second] = await slowBooks;
+  const [first, second] = await Promise.all([bigBook(1, 120_000), bigBook(2, 120_000)]);
   return { a: await blobs.put(first), b: await blobs.put(second) };
 }
-let slowBooks: Promise<[Buffer, Buffer]> | undefined;
 
 /** The pool's piscina, for what only it knows: its workers and what waits for them. */
 const piscinaOf = (pool: EnginePool): Piscina => (pool as unknown as { pool: Piscina }).pool;
@@ -122,8 +156,8 @@ describe('the engine pool', () => {
   it('stops a task that runs past its time, says so, and runs the next one', async () => {
     // long enough for the small task after it even on a busy machine; far too short for 60,000 cells
     const { pool, blobs, lines } = open({ taskTimeoutMs: 300 });
-    const a = await blobs.put(await makeXlsx({ Sheet1: rows(1) }));
-    const b = await blobs.put(await makeXlsx({ Sheet1: rows(2) }));
+    const a = await blobs.put(await bigBook(1));
+    const b = await blobs.put(await bigBook(2));
     // the machine, not a limit on files: its own code, and words that offer asking again
     await expect(pool.run('diff', { kind: 'xlsx', a, b })).rejects.toMatchObject({
       code: 'timed_out',
@@ -154,7 +188,7 @@ describe('the engine pool', () => {
     const other = asPerson('user:ben', diff);
     const outcomes = await Promise.all(theirs);
     expect(outcomes.filter((o) => o instanceof Error)).toEqual([
-      expect.objectContaining({ code: 'rate_limited', retryAfterSeconds: 5 }),
+      expect.objectContaining({ code: 'rate_limited', retryAfterSeconds: 2 }),
     ]);
     await expect(other).resolves.toMatchObject({ counts: { input: 1 } });
   });

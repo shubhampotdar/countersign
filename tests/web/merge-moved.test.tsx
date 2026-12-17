@@ -56,6 +56,7 @@ function previewOf(conflicts: MergeConflict[], on = SEEN): PreviewParts {
   return {
     ...on,
     mainMoved: true,
+    combineWords: null,
     checkingMergedFile: false,
     conflicts,
     unresolved: conflicts.length,
@@ -126,7 +127,23 @@ describe('merging after Main moved', () => {
     await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(merge());
     await waitFor(() => expect(merges(calls)).toHaveLength(1));
-    expect(merges(calls)[0]).toEqual({ resolutions: { [RATE.id]: 'branch' }, ...SEEN });
+    expect(merges(calls)[0]).toEqual({
+      resolutions: { [RATE.id]: 'branch' },
+      ...SEEN,
+      combineWords: null,
+    });
+  });
+
+  it('names the combine-words setting its preview was worked out with', async () => {
+    const calls = open({
+      '/change-requests/5/merge-preview': { ...previewOf([RATE]), combineWords: true },
+      '/change-requests/5/merge': { ...crFixture.main, id: 52, number: 4 },
+    });
+    fireEvent.click(await screen.findByTestId('option-branch'));
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(merge());
+    await waitFor(() => expect(merges(calls)).toHaveLength(1));
+    expect(merges(calls)[0]).toMatchObject({ combineWords: true });
   });
 
   it('refused: compares again at once, drops the decision whose sides changed, names it and lands on it', async () => {
@@ -152,6 +169,7 @@ describe('merging after Main moved', () => {
     expect(merges(calls)[1]).toEqual({
       resolutions: { [RATE.id]: 'branch', [OTHER.id]: 'branch' },
       ...NEWER,
+      combineWords: null,
     });
   });
 
@@ -166,7 +184,7 @@ describe('merging after Main moved', () => {
     await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(merge());
     await waitFor(() => expect(merges(calls)).toHaveLength(2));
-    expect(merges(calls)[1]).toEqual({ resolutions: {}, ...NEWER });
+    expect(merges(calls)[1]).toEqual({ resolutions: {}, ...NEWER, combineWords: null });
   });
 });
 
@@ -257,7 +275,7 @@ describe('a merge from the request page refused by its self-check (should 5)', (
       ...crFixture,
       access: OWNER,
       blockers: [],
-      merge: { ...crFixture.merge, conflicts: 0 },
+      merge: { ...crFixture.merge, mainMoved: false, conflicts: 0 }, // merged from the box itself
     };
     fakeApi({
       '/instance': INSTANCE,
@@ -282,6 +300,72 @@ describe('a merge from the request page refused by its self-check (should 5)', (
     expect(said.closest('[data-testid="merge-box"]')).not.toBeNull();
     await waitFor(() =>
       expect((screen.getByTestId('merge-button') as HTMLButtonElement).disabled).toBe(true),
+    );
+  });
+});
+
+describe('merging after the merge rules or the files changed (changed_since_shown)', () => {
+  const CHANGED_SINCE = 'This merge changed since it was shown to you.';
+
+  it('compares again at once, says why, and drops the decision whose conflict is gone', async () => {
+    let refused = false;
+    const calls = open({
+      '/change-requests/5/merge-preview': () =>
+        // asked again, as the server answers: the setting changed, and Exit is no conflict now
+        refused
+          ? { ...previewOf([RATE]), combineWords: true, gone: [OTHER.id] }
+          : previewOf([RATE, OTHER]),
+      '/change-requests/5/merge': () => {
+        if (refused) return { ...crFixture.main, id: 52, number: 4 };
+        refused = true;
+        return failing(409, CHANGED_SINCE, {
+          code: 'conflict',
+          reason: 'changed_since_shown',
+          fields: [{ path: `resolutions.${OTHER.id}`, message: 'This conflict is gone.' }],
+          fieldCount: 1,
+        })();
+      },
+    });
+    const [first, second] = await screen.findAllByTestId('option-branch');
+    fireEvent.click(first);
+    fireEvent.click(second);
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(merge());
+    const said = await screen.findByTestId('main-moved');
+    await waitFor(() => expect(said.textContent).toContain('Compared again'));
+    expect(said.textContent).toContain(CHANGED_SINCE);
+    expect(screen.getByTestId('decisions-lapsed').textContent).toBe(
+      '1 decision you made no longer applies because the merge rules or the files changed: its conflict is gone, so it was dropped.',
+    );
+    // merged on what is shown now: the decision that stands, and the setting it was worked out with
+    await waitFor(() => expect(merge().getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(merge());
+    await waitFor(() => expect(merges(calls)).toHaveLength(2));
+    expect(merges(calls)[1]).toEqual({
+      resolutions: { [RATE.id]: 'branch' },
+      ...SEEN,
+      combineWords: true,
+    });
+  });
+});
+
+describe('the combine-words setting changed with the merge page open (fifteenth look, minor 8)', () => {
+  it('says the setting changed, and why there are conflicts now', async () => {
+    let turnedOff = false;
+    open({
+      '/change-requests/5/merge-preview': () =>
+        turnedOff
+          ? { ...previewOf([RATE, OTHER]), combineWords: false }
+          : { ...previewOf([RATE]), combineWords: true },
+    });
+    await screen.findByTestId('option-branch');
+    expect(screen.queryByTestId('combine-words-changed')).toBeNull();
+    // the owner turned the setting off; the next preview the page asks for is worked out without it
+    turnedOff = true;
+    fireEvent.click(screen.getByTestId('option-branch'));
+    const said = await screen.findByTestId('combine-words-changed');
+    expect(said.textContent).toBe(
+      'The workspace no longer combines edits to different sentences of one paragraph, so the merge was worked out again: such paragraphs are now conflicts to decide.',
     );
   });
 });

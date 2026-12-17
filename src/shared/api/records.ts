@@ -66,7 +66,7 @@ export const WorkspaceRecord = z.object({
   impactApprover: UserId.nullable(),
   /** only owners may merge, not editors */
   onlyOwnersMerge: z.boolean(),
-  /** two edits to different words of one Word paragraph are combined, not asked about (on by default) */
+  /** two edits to different sentences of one Word paragraph are combined, not asked about (on by default) */
   combineWords: z.boolean(),
   /** reported checks, by name, that must have passed before merging */
   requiredChecks: z.array(z.string()),
@@ -187,6 +187,10 @@ export const EventData = z.object({
   tag: z.string().nullable().optional(),
   label: z.string().optional(),
   sheet: z.string().optional(),
+  /** `file.row_key`: the column the sheet's rows are matched by (1-based); null when cleared */
+  column: z.number().int().nullable().optional(),
+  /** `file.row_key`: the column it was matched by before; null when there was none */
+  previousColumn: z.number().int().nullable().optional(),
   addr: z.string().optional(),
   text: z.string().optional(),
   matchText: z.string().optional(),

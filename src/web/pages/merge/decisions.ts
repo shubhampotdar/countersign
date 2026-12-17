@@ -14,7 +14,7 @@ export function isDecided(choice: string | undefined): boolean {
 }
 
 /**
- * " (12 cells from Main, 3 cells from the draft, 2 rows inserted)", or nothing when there are no
+ * " (12 cells from Main, 3 cells from the draft, 1 cell both changed, 2 rows inserted)", or nothing when there are no
  * stats (null while Main has not moved: no merge ran, so there is nothing to count). Each number is
  * the engine's; one the answer does not carry is said to be not known.
  */
@@ -23,9 +23,11 @@ export function combinedText(stats: MergePreview['stats'], isDoc: boolean): stri
   const unit = isDoc ? 'paragraph' : 'cell';
   const fromMain = taken(stats.fromMain, unit);
   const fromDraft = taken(stats.fromBranch, unit);
+  // changed on both sides and combined (the same change, or a document's edits to different sentences)
+  const both = stats.both ? `, ${plural(stats.both, unit)} both changed` : '';
   const inserted = 'rowsInserted' in stats ? stats.rowsInserted : 0;
   const rows = !isDoc && inserted ? `, ${plural(inserted, 'row')} inserted` : '';
-  return ` (${fromMain} from ${T.main}, ${fromDraft} from the draft${rows})`;
+  return ` (${fromMain} from ${T.main}, ${fromDraft} from the draft${both}${rows})`;
 }
 
 /** "12 cells", or "cells (how many not known)". */

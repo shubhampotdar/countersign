@@ -12,6 +12,7 @@ import { App } from '../../src/web/App';
 import { request } from '../../src/web/api/client';
 import { INSTANCE } from './instances';
 import { failing, fakeApi } from './fake-api';
+import { until } from './page-clock';
 import bootstrap from './fixtures/bootstrap.json';
 
 vi.mock('../../src/web/identity/SessionEndedDialog', () => ({
@@ -51,8 +52,9 @@ describe('P7 the session-ended dialog fails', () => {
     try {
       await act(async () => {
         await request('/drafts/1/close', { method: 'POST' }).catch(() => undefined);
-        await new Promise((done) => setTimeout(done, 100));
       });
+      // the dialog has come (or failed to) once the page says the session ended
+      await until(() => screen.queryByRole('alert') !== null);
     } catch (e) {
       thrown = e;
     }

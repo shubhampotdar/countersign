@@ -53,6 +53,15 @@ export interface PlanSheet {
    */
   mainLength?: number;
   /**
+   * How many rows and columns each version's sheet has: a line past the last
+   * one the result keeps (a record the other side deleted) is gone, not
+   * shifted (range-records.ts, the nineteenth review must 1)
+   */
+  lengths?: {
+    rows: Partial<Record<SourceSide, number>>;
+    cols: Partial<Record<SourceSide, number>>;
+  };
+  /**
    * Each column the draft added to a table under a name Main's table has: the
    * table, the column's place on the draft's sheet, and the name the merge
    * gave it, as Excel names a second one (renames.ts `addedClashes`).

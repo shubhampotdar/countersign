@@ -9,6 +9,7 @@ import {
   type AnyModel,
   type BlockDiff,
   type CellChange,
+  type CellModel,
   type CheckOutcome,
   type DocDiff,
   type DocModel,
@@ -401,4 +402,80 @@ export async function traceCell(
   if (!cells) return { trace: null };
   const { labels, notice } = outputsFedDetailed(before, after, cells, args.outputs);
   return { trace: notice ? { feeds: labels, notice } : { feeds: labels } };
+}
+
+/** One cell a search found, on one side of a comparison, by that side's own row and column. */
+export interface FoundCell {
+  side: 'new' | 'old';
+  r: number;
+  c: number;
+  /** where: in what it shows, or (only when not there) in its formula */
+  in: 'value' | 'formula';
+}
+
+/** What `findInComparison` answers: the first `shown` cells found and how many, or no sheet. */
+export type FindPart =
+  | { noSuchSheet: true }
+  | { noSuchSheet?: undefined; matches: FoundCell[]; count: number; more: boolean };
+
+/** What a cell shows, as the grid shows it: its formatted text, or its value. */
+function shownText(cell: CellModel): string {
+  if (cell.text !== undefined) return cell.text;
+  const { value } = cell;
+  if (value === null) return '';
+  if (typeof value === 'object') return 'error' in value ? value.error : value.date;
+  return String(value);
+}
+
+/**
+ * "Find in this sheet" (a comparison the browser draws a part at a time, so its own find cannot
+ * reach the rest): the cells of one compared sheet, on both sides, whose shown text or formula
+ * (without its "=") holds `q`, in any letters. `sheet` is the sheet's name in the later
+ * workbook, or in the earlier for a sheet removed; a renamed sheet is searched under each name,
+ * as the comparison pairs them. The later side first, each row by row; the first `shown`, and
+ * how many there are, counted up to `countMost` (`more` past it).
+ */
+export async function findInComparison(
+  ctx: WorkContext,
+  args: { a: string; b: string; sheet: string; q: string; shown: number; countMost: number },
+): Promise<FindPart> {
+  const [before, after] = (
+    await Promise.all([ctx.models.model('xlsx', args.a), ctx.models.model('xlsx', args.b)])
+  ).map(asWorkbook);
+  const compared = ctx.models.workbookDiff(before, after);
+  const pair =
+    compared.sheets.find((x) => x.newName === args.sheet) ??
+    compared.sheets.find((x) => x.newName === undefined && x.oldName === args.sheet);
+  if (!pair) return { noSuchSheet: true };
+  const sides = [
+    { on: 'new' as const, sheet: after.sheets.find((x) => x.name === pair.newName) },
+    { on: 'old' as const, sheet: before.sheets.find((x) => x.name === pair.oldName) },
+  ];
+  const q = args.q.toLowerCase();
+  const matches: FoundCell[] = [];
+  let count = 0;
+  let more = false;
+  for (const { on, sheet } of sides) {
+    if (!sheet) continue;
+    const found: Array<{ cell: CellModel; in: FoundCell['in'] }> = [];
+    for (const cell of Object.values(sheet.cells)) {
+      const where = shownText(cell).toLowerCase().includes(q)
+        ? 'value'
+        : cell.formula?.toLowerCase().includes(q)
+          ? 'formula'
+          : null;
+      if (!where) continue;
+      if (count === args.countMost) {
+        more = true;
+        break;
+      }
+      count++;
+      found.push({ cell, in: where });
+    }
+    found.sort((x, y) => x.cell.r - y.cell.r || x.cell.c - y.cell.c);
+    for (const f of found.slice(0, Math.max(0, args.shown - matches.length)))
+      matches.push({ side: on, r: f.cell.r, c: f.cell.c, in: f.in });
+    if (more) break;
+  }
+  return { matches, count, more };
 }

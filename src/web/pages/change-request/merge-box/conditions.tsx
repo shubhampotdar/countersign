@@ -193,8 +193,19 @@ export function RuleCondition({ rule }: { rule: ImpactRule }): ReactElement {
   );
 }
 
+/**
+ * A document merge after Main moved may combine paragraphs both sides changed, and which ones only
+ * the merge page's preview says: it is merged from there, never here first and warned after.
+ */
+export function mergedFromMergePage(data: Pick<ChangeRequestPageData, 'file' | 'merge'>): boolean {
+  return data.file.kind === 'docx' && data.merge.mainMoved && data.merge.conflicts === 0;
+}
+
 /** Whether Main moved under the draft, and what that means for merging. */
-export function mainStatus(merge: ChangeRequestPageData['merge']): {
+export function mainStatus(
+  merge: ChangeRequestPageData['merge'],
+  combinesParagraphs = false,
+): {
   title: string;
   detail: string;
 } {
@@ -203,6 +214,12 @@ export function mainStatus(merge: ChangeRequestPageData['merge']): {
     return {
       title: `${plural(merge.conflicts, 'conflict')} with ${T.main} ${merge.conflicts === 1 ? 'needs' : 'need'} a decision`,
       detail: `${T.main} changed some of the same cells or paragraphs after this draft started (${newer}). Everything else will be combined automatically.`,
+    };
+  }
+  if (merge.mainMoved && combinesParagraphs) {
+    return {
+      title: `No conflicts with ${T.main}`,
+      detail: `${T.main} has ${newer}. Paragraphs both sides changed may be combined: look at the merge, and read them through, before merging.`,
     };
   }
   if (merge.mainMoved) {

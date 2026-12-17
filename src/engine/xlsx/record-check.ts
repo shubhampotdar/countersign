@@ -428,9 +428,14 @@ function checkByKey(
   const same = (x: Map<string, string | undefined>, y: Map<string, string | undefined>) =>
     names.every((name) => x.get(name) === y.get(name));
   for (const [k, b] of base) {
-    if (loose.has(k)) continue;
     const m = mainOf.get(k);
     const d = draftOf.get(k);
+    if (loose.has(k)) {
+      // a record that cannot be held to its cells is still a version's: under the key a side
+      // gave it, it is no record "in none of the three versions" (the nineteenth review, should 3)
+      for (const kept of [m, d]) if (kept) expected.add(kept.key);
+      continue;
+    }
     const label = shown(k);
     if (m && d) {
       const keys = threeWay(k, m.key, d.key).filter((one): one is string => one !== undefined);

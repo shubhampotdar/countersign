@@ -5,13 +5,18 @@ import { cellKey, type CellRange, type Selection } from './addresses';
 import { cellAt } from './axis';
 import { cellStyle, cellTitle, changeClass, inRange, styleOf } from './cell-look';
 
-/** A conflict's place in the merged file's preview: decided, or showing Main's for now. */
-export type DecisionMark = 'decided' | 'undecided';
+/**
+ * A place marked in the merged file's preview: a conflict decided, or showing Main's for now, or
+ * a paragraph combined from both sides' edits.
+ */
+export type DecisionMark = 'decided' | 'undecided' | 'combined';
 
 /** What a decision mark says to a screen reader. */
 export const DECISION_MARK_WORDS: Record<DecisionMark, string> = {
   decided: ' (your decision)',
   undecided: ' (not decided yet: Main’s for now)',
+  // a document's paragraph the merge put both sides' edits in (the merge page lists them)
+  combined: ' (holds both sides’ edits)',
 };
 
 /** How a cell came to be selected; the editor starts typing only after a click. */
@@ -40,6 +45,7 @@ export const GridCell = memo(function GridCell({
   rowTint,
   layers,
   selected,
+  inSelection = false,
   tabbable,
   onSelect,
 }: {
@@ -52,6 +58,8 @@ export const GridCell = memo(function GridCell({
   rowTint: string;
   layers: CellLayers;
   selected: boolean;
+  /** in a range widened from the selected cell (Shift), the selected cell aside */
+  inSelection?: boolean;
   /** the one cell the Tab key reaches */
   tabbable: boolean;
   onSelect?: (selection: Selection, by: SelectedBy) => void;
@@ -80,6 +88,7 @@ export const GridCell = memo(function GridCell({
     columnTint,
     highlightClass,
     selected ? 'sel' : '',
+    inSelection ? 'in-sel' : '',
     !useOld && inRange(layers.runRange, r, c) ? 'in-run' : '',
     ownFill ? 'own-fill' : '',
     cell?.stale ? 'stale' : '',
@@ -91,7 +100,7 @@ export const GridCell = memo(function GridCell({
       data-ri={ri}
       data-ci={ci}
       aria-colindex={ci + 2}
-      aria-selected={selected}
+      aria-selected={selected || inSelection}
       tabIndex={tabbable ? 0 : -1}
       className={classes}
       style={cellStyle(style, Boolean(highlightClass), tinted)}

@@ -62,6 +62,7 @@ function previewOf(conflicts: MergeConflict[], blockers: string[] = []): MergePr
       mainVersionId: 50,
       draftVersionId: 60,
       mainMoved: true,
+      combineWords: null,
       checkingMergedFile: false,
       conflicts,
       unresolved: conflicts.length,

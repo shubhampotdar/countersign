@@ -21,6 +21,8 @@ export interface OutputRow {
 }
 
 export interface ChangeRequestJson {
+  /** the version of Main the draft started from */
+  base: { id: number };
   head: { id: number };
   /** the version of Main the page compares against, which a merge names */
   main: { id: number };

@@ -202,6 +202,12 @@ export type SheetWindow = z.infer<typeof SheetWindow>;
  * A window of one sheet: `rows` rows from `row` and `cols` columns from `col`, at most
  * `WINDOW_ROWS` by `WINDOW_COLS` and `WINDOW_CELLS` cells. With no `sheet`, the first.
  */
+/**
+ * Windows of sheets one person may ask for in a while: a grid scrolled quickly asks for a few a
+ * second. Each may read a workbook in a worker. Past it, 429 with Retry-After.
+ */
+export const SHEET_WINDOWS_PER_PERSON = { max: 600, minutes: 1 };
+
 export const getSheetWindow = endpoint({
   method: 'GET',
   path: '/versions/:id/sheet-window',
@@ -251,6 +257,9 @@ export const TRACE_ENTRIES_SHOWN = ENTRIES_SHOWN;
  * one workbook: `side` is `new` for a cell of `b`, `old` for one of `a`, and `sheet` its
  * sheet's name on that side. `trace` is null when the cell has nothing to follow.
  */
+/** Traces one person may ask for in a while (`traceCell`); each may read two workbooks. Past it, 429. */
+export const TRACES_PER_PERSON = { max: 120, minutes: 1 };
+
 export const traceCell = endpoint({
   method: 'GET',
   path: '/versions/:a/trace/:b',
@@ -273,4 +282,52 @@ export const changesSince = endpoint({
   access: 'user',
   params: z.object({ id: IdParam, vid: IdParam }),
   response: SinceData,
+});
+
+/** At most this many cells a search names (`findInComparison`). */
+export const FIND_SHOWN = 1000;
+
+/** A search counts the cells it finds up to this many; past it, `more`. */
+export const FIND_COUNT_MOST = 10_000;
+
+/** Searches one person may make in a while (`findInComparison`); each may read two workbooks. Past it, 429. */
+export const FINDS_PER_PERSON = { max: 60, minutes: 1 };
+
+/** One cell found: on the later (`new`) or earlier (`old`) side, by that side's own row and column (1-based). */
+export const FoundCell = z.object({
+  side: z.enum(['new', 'old']),
+  r: z.number().int().min(1),
+  c: z.number().int().min(1),
+  /** found in what the cell shows (`value`), or, only when not there, in its formula */
+  in: z.enum(['value', 'formula']),
+});
+export type FoundCell = z.infer<typeof FoundCell>;
+
+export const FindInComparison = z.object({
+  /** the first FIND_SHOWN: the later side first, then the earlier, each row by row */
+  matches: z.array(FoundCell),
+  /** how many cells were found on both sides, counted up to FIND_COUNT_MOST */
+  count: z.number().int().min(0),
+  /** there are more than FIND_COUNT_MOST */
+  more: z.boolean(),
+});
+export type FindInComparison = z.infer<typeof FindInComparison>;
+
+/**
+ * "Find in this sheet" on a comparison of two versions of one workbook (the grid draws only the
+ * part in view, so the browser's find cannot reach the rest): the cells of one compared sheet,
+ * on both sides, whose shown text or formula (without its "=") holds `q` in any letters.
+ * `sheet` is the sheet's name in `b`, or in `a` for a sheet `b` removed; a renamed sheet is
+ * searched under each of its names, as the comparison pairs them. 404 when the comparison has no
+ * such sheet; 400 for documents and for versions of two files. The same search, in any letters,
+ * is answered from what was kept.
+ */
+export const findInComparison = endpoint({
+  method: 'GET',
+  path: '/versions/:a/compare/:b/find',
+  summary: 'Find text or formulas in one sheet of a comparison of two versions',
+  access: 'user',
+  params: z.object({ a: IdParam, b: IdParam }),
+  query: z.object({ sheet: SheetName, q: z.string().min(1).max(200) }),
+  response: FindInComparison,
 });

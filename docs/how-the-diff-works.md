@@ -629,17 +629,20 @@ take it; changed on both sides differently, a conflict (keep Main, use the draft
 final wording); deleted on one side and edited on the other, a conflict; inserted by both sides at the
 same place, both kept with Main's first, and identical insertions collapsed.
 
-Two edits to different words of one paragraph are combined, both kept
-([`docx/word-merge.ts`](../src/engine/docx/word-merge.ts)): Main changed "shall" to "must", the
-draft "monthly" to "quarterly", and the merged paragraph reads "must … quarterly". Only where at
-least one word neither side changed stands between every edit of Main's and every edit of the
-draft's; words side by side, the same words changed differently, or two insertions at one place are
-still a conflict. The draft's formatting, style, list and notes of that paragraph must be as they
+Two edits to different sentences of one paragraph are combined, both kept
+([`docx/word-merge.ts`](../src/engine/docx/word-merge.ts)): Main changed "shall" to "must" in the
+first sentence, the draft "advance" to "arrears" in the second, and the merged paragraph holds both.
+Two edits in one sentence are a conflict, however far apart their words: each side wrote its
+sentence whole, and the two together can say what neither wrote ("may not sublicense … to any
+Affiliate"). A sentence ends at a full stop, question or exclamation mark (not after a title such as
+"Mr." or an initial); a whole sentence inserted or deleted touches no other, and an edit that joins
+or splits sentences touches both. Words side by side, the same words changed differently, or two
+insertions at one place are still a conflict too. The draft's formatting, style, list and notes of that paragraph must be as they
 were, since only its words cross over. Its words are laid on Main's own runs, so Main's bold words,
 note references, bookmarks and comment ranges stay where they were; where an edit would cross a
 tab, a break, a reference or a bookmark, the paragraph is written as its combined text in its first
-run's format instead, its notes and markers kept by their neighbours in the text. Two edits apart in
-one sentence can still clash in meaning, so the merge names every paragraph it combined ("One
+run's format instead, its notes and markers kept by their neighbours in the text. Edits in different
+sentences can still clash in meaning, so the merge names every paragraph it combined ("One
 paragraph holds both Main's edit and the draft's…"), never silently. The self-check holds each such
 paragraph to the three texts' combination. A workspace can turn it off (`combineWords: false` in
 the merge options), and each such paragraph is asked as before.
@@ -728,8 +731,7 @@ after accepting and after rejecting all revisions; it has not been opened in Wor
   diff). Extended (x14) validation and conditional formats are compared but not written when they
   change.
 - **Merges are cell by cell and paragraph by paragraph.** Interacting edits in different cells merge
-  without a conflict (the merge screen shows the interaction); edits to different words of one
-  paragraph combine when a word neither side changed stands between them, and are named; closer
-  edits conflict.
+  without a conflict (the merge screen shows the interaction); edits to different sentences of one
+  paragraph combine and are named; two edits in one sentence conflict.
 - **Tracing stops** at `INDIRECT`, `OFFSET`, whole-column references, external links and defined
   names.

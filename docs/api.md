@@ -87,9 +87,12 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   `side=old` asks of a cell of `a`. Each list shows its first 200 entries, with `movedByCount`
   or `feedsCount` when there are more. `trace` is null when the cell has nothing to follow.
 - A workspace's `combineWords` (`PATCH /api/workspaces/{id}/settings`, on by default) says whether,
-  in a merge of Word documents, two edits to different words of one paragraph are combined, both
-  kept and named in a notice, or each such paragraph is a conflict to decide. Every merge, merge
-  preview, merged-file diff and rebase of the workspace follows it as it stands when asked. The
+  in a merge of Word documents, two edits to different sentences of one paragraph are combined,
+  both kept and named in a notice, or each such paragraph is a conflict to decide (two edits to one
+  sentence always are). Every merge, merge preview, merged-file diff and rebase of the workspace
+  follows it as it stands when asked. A merge preview lists the paragraphs combined (`combined`:
+  where each is in the merged file and its text, the first 200, with `combinedCount` when there
+  are more), and a merged-file diff gives where every one is (`combined`). The
   evidence of a document's merge says which way it went (`merge.combineWords`); it is absent for a
   workbook, and for a merge recorded before it was kept.
 - A merge, a merge preview, a merged-file diff and a rebase take at most 100,000 decisions in `resolutions`: past
@@ -243,7 +246,8 @@ The other writes name nothing, for these reasons:
   done (`request_not_open`, `draft_not_active`), or, to reopen, when another request is open on
   the draft (`already_exists`).
 - Opening a change request: refused while another is open on the draft (`already_exists`).
-- Changing a member's role, removing a member, deleting a webhook, adding or removing a key output:
+- Changing a member's role, removing a member, deleting a webhook, adding or removing a key output,
+  setting or clearing the column a sheet's rows are matched by (`PUT /files/{id}/row-keys`):
   each sets or removes one named thing, so the last one wins and nothing is merged away.
 - Comments and replies add to what is there; resolving a thread twice is the same as once.
 - Placing a copy only stores a candidate, which housekeeping removes if nothing uses it.
@@ -302,7 +306,11 @@ demo, whose visitors share its sample people, each is kept for the visitor's add
 - Evidence packs (`GET /api/change-requests/{id}/evidence`): 60 a minute.
 - Merged-file diffs (`POST /api/change-requests/{id}/merged-diff`): 60 a minute.
 - Pages of an evidence pack's lists (`GET /api/change-requests/{id}/evidence/list`): 300 a minute.
-- Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON`.
+- Parts of a sheet (`GET /api/versions/{id}/sheet-window`): 600 a minute.
+- Traces of a cell (`GET /api/versions/{a}/trace/{b}`): 120 a minute.
+- Searches of a sheet in a comparison (`GET /api/versions/{a}/compare/{b}/find`): 60 a minute.
+- Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON`, answered `Retry-After: 2`. An
+  answer already worked out (the same window or search asked again) takes none.
 
 Past any of them the answer is 429 with `Retry-After`; wait that many seconds and try again. When
 the whole server is busy, the answer is 503 with `Retry-After`. [Security](security.md#limits-on-attempts)

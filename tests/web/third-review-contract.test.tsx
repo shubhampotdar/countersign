@@ -54,6 +54,7 @@ function previewOf(over: Partial<PreviewParts>): MergePreview {
       mainVersionId: 50,
       draftVersionId: 60,
       mainMoved: false,
+      combineWords: null,
       checkingMergedFile: false,
       conflicts: [],
       unresolved: 0,

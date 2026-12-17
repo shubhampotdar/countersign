@@ -1684,6 +1684,10 @@ export function mergeWorkbooks(
         extents,
       ),
       styleFrom: {},
+      lengths: {
+        rows: { base: baseSheet.rowCount, main: mainSheet.rowCount, branch: branchSheet.rowCount },
+        cols: { base: baseSheet.colCount, main: mainSheet.colCount, branch: branchSheet.colCount },
+      },
     });
   }
 

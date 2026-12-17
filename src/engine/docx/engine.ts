@@ -7,6 +7,7 @@ import { alignBlocks, diffDocs, normText } from './diff';
 import { mergeDocs } from './merge';
 import { parseDocx, type DocModel } from './parse';
 import { oneAtATime } from '../common/one-at-a-time';
+import { WrittenVerdicts } from '../common/written-faults';
 import { selfCheckDocx } from './selfcheck';
 import { writeMergedDocx } from './write';
 
@@ -39,7 +40,7 @@ function combinedNotice(combined: string[] | undefined): string | undefined {
   if (!combined?.length) return undefined;
   const named = combined.slice(0, COMBINED_NAMED).join(', ');
   const more = combined.length - COMBINED_NAMED;
-  return `${combined.length === 1 ? 'One paragraph holds' : `${combined.length} paragraphs hold`} both Main’s edit and the draft’s, which changed different words: ${named}${more > 0 ? ` and ${more} more` : ''}. Read ${combined.length === 1 ? 'it' : 'them'} through before merging.`;
+  return `${combined.length === 1 ? 'One paragraph holds' : `${combined.length} paragraphs hold`} both Main’s edit and the draft’s, which changed different sentences: ${named}${more > 0 ? ` and ${more} more` : ''}. Read ${combined.length === 1 ? 'it' : 'them'} through before merging.`;
 }
 
 export const docxEngine: FileEngine<'docx'> = {
@@ -53,9 +54,11 @@ export const docxEngine: FileEngine<'docx'> = {
       combineWords: mergeOptions?.combineWords,
     });
     // the paragraphs that hold both sides' edits are said, never silent (diff plan E7)
-    const combined = combinedNotice(result.combined);
+    const combined = combinedNotice(result.combinedQuoted);
     const notices = [...(result.notices ?? []), ...(combined ? [combined] : [])];
-    const merged: EngineMergeResult<DocModel> & Pick<typeof result, 'placed'> = {
+    // this merge's verdicts on the files it writes: its own, never another merge's
+    const verdicts = new WrittenVerdicts();
+    const merged: EngineMergeResult<DocModel> & Pick<typeof result, 'placed' | 'combined'> = {
       model: result.model,
       conflicts: result.conflicts,
       unresolved: result.unresolved,
@@ -63,10 +66,13 @@ export const docxEngine: FileEngine<'docx'> = {
       // for each conflict, the merged blocks its outcome occupies (DocMergeResult.placed); not in
       // EngineMergeResult yet, so an extra property here
       placed: result.placed,
+      // every combined paragraph with its merged block (DocMergeResult.combined); absent when none
+      ...(result.combined ? { combined: result.combined } : {}),
       write: (sources, options) =>
         oneAtATime(async () => {
           const written: string[] = [];
           const lost: string[] = [...(result.lost ?? [])];
+          const faults: string[] = [];
           const buffer = await writeMergedDocx(
             result.origins,
             sources,
@@ -74,7 +80,9 @@ export const docxEngine: FileEngine<'docx'> = {
             result.items,
             written,
             lost,
+            faults,
           );
+          verdicts.record(buffer, { unmerged: [], faults });
           // the merge's own simplifications, as the contract asks, and what the writer could not carry
           return {
             buffer,
@@ -83,7 +91,13 @@ export const docxEngine: FileEngine<'docx'> = {
             ...(lost.length ? { lost } : {}),
           };
         }),
-      selfCheck: (written) => selfCheckDocx(base, main, branch, written, result.conflicts),
+      selfCheck: (written) => {
+        // this merge's verdict on the file it wrote, set on the model read back (none for any other file)
+        const { faults } = verdicts.of(written);
+        if (faults.length) written.faults = [...faults];
+        else delete written.faults;
+        return selfCheckDocx(base, main, branch, written, result.conflicts);
+      },
       ...(notices.length ? { notices } : {}),
     };
     return merged;

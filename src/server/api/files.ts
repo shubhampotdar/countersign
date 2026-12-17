@@ -172,6 +172,28 @@ export function fileRoutes(wf: Workflow): Route[] {
       wf.startDraft(params.id, body.name, actor()),
     ),
 
+    route(api.getRowKeys, inWorkspace('read', fileAt()), ({ params }) => ({
+      rowKeys: db.rowKeys.of(params.id),
+    })),
+
+    // "Match rows by…" (R3): changes what every reviewer's comparison matches, so it is audited
+    route(api.setRowKey, inWorkspace('contribute', fileAt()), (ctx) => {
+      const { sheet, column } = ctx.body;
+      const rowKeys = wf.setRowKey(ctx.params.id, sheet, column, ctx.actor());
+      const file = wf.file(ctx.params.id);
+      ctx.audit({
+        action: 'workspace-settings-changed',
+        target: {
+          type: 'workspace',
+          id: file.workspaceId,
+          label: wf.workspace(file.workspaceId).name,
+        },
+        workspaceId: file.workspaceId,
+        detail: { file: file.name, sheet, rowKeyColumn: column },
+      });
+      return { rowKeys };
+    }),
+
     // a review rule (D21): owners set it, and it is audited
     route(api.setDefaultReviewers, inWorkspace('manage', fileAt()), (ctx) => {
       const reviewers = wf.setDefaultReviewers(

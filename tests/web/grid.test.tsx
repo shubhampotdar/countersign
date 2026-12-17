@@ -10,6 +10,7 @@ import type { AxisEntry } from '../../src/engine/browser';
 import type { Selection } from '../../src/web/components/sheet-grid/addresses';
 import { Grid } from '../../src/web/components/sheet-grid/Grid';
 import { drawnCell, layOutGrids } from './grid-layout';
+import { settle } from './page-clock';
 
 const VIEW_PX = 400;
 const ROWS = 200;
@@ -97,8 +98,8 @@ async function scrollView(top: number): Promise<void> {
   await act(async () => {
     view.scrollTop = top;
     view.dispatchEvent(new Event('scroll'));
-    await new Promise((done) => setTimeout(done, 20));
   });
+  await settle();
 }
 
 /** A workbook's sheets, reduced to a wide one and a narrow one. */
@@ -190,8 +191,8 @@ describe('a wide sheet (R5)', () => {
     await act(async () => {
       view.scrollLeft = 20000;
       view.dispatchEvent(new Event('scroll'));
-      await new Promise((done) => setTimeout(done, 20));
     });
+    await settle();
     expect(document.activeElement).toBe(cell(1, 1));
   });
 });

@@ -80,6 +80,17 @@ function structuralKey(change: EvidenceStructuralChange): string {
   return `${change.kind}|${change.sheet}|${change.index ?? change.from ?? ''}`;
 }
 
+/** The sheets whose rows were matched by a chosen column, and by which: one sentence. */
+function keyedSheets(rowKeys: { sheet: string; column: number }[]): string {
+  return rowKeys
+    .map(({ sheet, column }, i) =>
+      i === 0
+        ? `${sheet} were matched by column ${colLetters(column)}`
+        : `of ${sheet} by column ${colLetters(column)}`,
+    )
+    .join(' and ');
+}
+
 export function WhatChanged({
   changed,
   cut,
@@ -213,6 +224,12 @@ export function WhatChanged({
           <b>Not recalculated.</b> The app could not compute these formulas, so their values are the
           ones Excel last stored and may be out of date:{' '}
           <span className="mono">{changed.notRecalculated.join(', ')}</span>.
+        </p>
+      ) : null}
+      {changed.rowKeys?.length ? (
+        <p className="ev-p" data-testid="evidence-row-keys">
+          <b>Rows matched by a chosen column.</b> Rather than by what they hold, the rows of{' '}
+          {keyedSheets(changed.rowKeys)}.
         </p>
       ) : null}
     </>

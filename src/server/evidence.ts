@@ -315,6 +315,7 @@ async function assemble(
     wanted.section.startsWith(`${where}[`);
   const cr = wf.cr(crId);
   const file = wf.file(cr.fileId);
+  const rowKeys = wf.db.rowKeys.of(file.id);
   const workspace = wf.workspace(cr.workspaceId);
   const draft = wf.draft(cr.draftId);
   const person = (userId: string | null | undefined) => personOf(wf, userId);
@@ -540,6 +541,8 @@ async function assemble(
       notRecalculated: shown('whatChanged.notRecalculated', [
         ...new Set([...changes.notRecalculated, ...JSON.parse(head.notRecalculated ?? '[]')]),
       ]),
+      // the keys the comparison above was made with (R3)
+      ...(rowKeys.length ? { rowKeys } : {}),
     },
     keyOutputImpact: outputImpactSection(impact),
     rules: {
@@ -579,7 +582,7 @@ async function assemble(
               summary: c.summary,
             })),
             selfCheck: shownSelfCheck(selfCheckOf(merge.selfCheck)),
-            // a document's: whether edits to different words of a paragraph were combined;
+            // a document's: whether edits to different sentences of a paragraph were combined;
             // absent for a workbook and a merge recorded before it was kept
             ...(merge.combineWords === null ? {} : { combineWords: merge.combineWords === 1 }),
             refusedAttempts: failedMerges.map((m, i) => {

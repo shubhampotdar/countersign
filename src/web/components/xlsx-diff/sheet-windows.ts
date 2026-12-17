@@ -72,3 +72,8 @@ export function withWindow(sheet: SheetModel | undefined, answer: SheetWindow): 
     noteAuthors: { ...sheet?.noteAuthors, ...answer.noteAuthors },
   };
 }
+
+/** The tile a cell falls in. */
+export function tileOf(r: number, c: number): Tile {
+  return { row: tileStart(r, TILE_ROWS), col: tileStart(c, TILE_COLS) };
+}

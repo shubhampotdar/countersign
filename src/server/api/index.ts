@@ -13,6 +13,7 @@ import { ERROR_STATUS, type ErrorBody } from '../../shared/api/common';
 import * as crApi from '../../shared/api/change-requests';
 import * as draftsApi from '../../shared/api/drafts';
 import * as evidenceApi from '../../shared/api/evidence';
+import * as versionsApi from '../../shared/api/versions';
 import * as workspacesApi from '../../shared/api/workspaces';
 import type { IdentityCore, LimitName } from '../auth/core';
 import { addressKey } from '../auth/rate-limit';
@@ -165,6 +166,9 @@ const READS: ReadonlyMap<EndpointSpec, LimitName> = new Map<EndpointSpec, LimitN
   [evidenceApi.getEvidence, 'evidencePacks'],
   [evidenceApi.getEvidenceList, 'evidencePages'],
   [crApi.getMergedDiff, 'mergedDiffs'],
+  [versionsApi.getSheetWindow, 'sheetWindows'],
+  [versionsApi.traceCell, 'traces'],
+  [versionsApi.findInComparison, 'finds'],
 ]);
 
 export function apiRouter(

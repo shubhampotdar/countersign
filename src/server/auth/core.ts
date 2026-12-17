@@ -1,4 +1,9 @@
 /** What every part of identity shares: the database, settings, password hashing and rate limits. */
+import {
+  FINDS_PER_PERSON,
+  SHEET_WINDOWS_PER_PERSON,
+  TRACES_PER_PERSON,
+} from '../../shared/api/versions';
 import type { Db } from '../db';
 import { HttpError } from '../errors';
 import type { Passwords } from './passwords';
@@ -85,6 +90,13 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
       MERGED_DIFFS_PER_PERSON.minutes,
       'Too many merged-file comparisons asked for',
     ),
+    sheetWindows: make(
+      SHEET_WINDOWS_PER_PERSON.max,
+      SHEET_WINDOWS_PER_PERSON.minutes,
+      'Too many parts of sheets asked for',
+    ),
+    traces: make(TRACES_PER_PERSON.max, TRACES_PER_PERSON.minutes, 'Too many traces asked for'),
+    finds: make(FINDS_PER_PERSON.max, FINDS_PER_PERSON.minutes, 'Too many searches'),
     // each writes a workspace and an audit row: per person
     createWorkspace: make(20, 60, 'Too many workspaces created'),
   };
@@ -109,6 +121,9 @@ export type LimitName =
   | 'evidencePacks'
   | 'evidencePages'
   | 'mergedDiffs'
+  | 'sheetWindows'
+  | 'traces'
+  | 'finds'
   | 'createWorkspace';
 
 export interface IdentityCore {

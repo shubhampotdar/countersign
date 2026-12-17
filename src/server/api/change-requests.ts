@@ -3,6 +3,7 @@
  * the evidence pack, comments, reviews, reviewers, checks, the merge preview
  * and the merge itself, closing and reopening.
  */
+import { combinesWords } from '../workflow/merge-plan';
 import type { VersionRow } from '../db/tables/versions';
 import * as api from '../../shared/api/change-requests';
 import { modelRef } from '../work/model-ref';
@@ -28,7 +29,7 @@ import {
 import { FileReply, OK, RawJson, type Route, route } from './route';
 import { selfCheckOf, storedNotCarried } from '../not-carried';
 import { CONFLICTS_PAGE, GONE_SHOWN, UNPLACED_SHOWN } from '../../shared/api/bounds';
-import { clipDeep, clipText, shownConflict, unmarked } from '../bounds';
+import { clipDeep, clipText, shownCombined, shownConflict, unmarked } from '../bounds';
 import { decidedConflictOf } from '../evidence';
 import {
   commentView,
@@ -516,7 +517,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const crId = params.id;
         const chosen = body.resolutions;
         const plan = await wf.computeMerge(crId, chosen);
-        const isWorkbook = wf.file(wf.cr(crId).fileId).kind === 'xlsx';
+        const kind = wf.file(wf.cr(crId).fileId).kind;
+        const isWorkbook = kind === 'xlsx';
         // everything below is of this one merge: never worked out again, onto a Main that moved since
         const impact = await wf.crImpact(crId, chosen, undefined, plan);
         const interactions = isWorkbook ? await wf.interactionsOf(crId, plan) : null;
@@ -544,6 +546,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           // the merged file is checked for these decisions only once every conflict is decided
           ready: plan.unresolved.length === 0 && blockers.length === 0 && !checkingMergedFile,
           mainMoved: plan.mainMoved,
+          combineWords: combinesWords(plan, kind),
+          ...shownCombined(plan.combined),
           // a page of them, clipped: every decision still counts, in `decisions` and `decided`
           conflicts: plan.conflicts
             .slice(body.conflictsFrom, body.conflictsFrom + CONFLICTS_PAGE)
@@ -639,7 +643,14 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           unplacedCount: parts.unplaced.length,
           notRecalculated: parts.notRecalculated,
         };
-        if (file.kind === 'docx') return { kind: 'docx' as const, ...shown, outputs: null };
+        if (file.kind === 'docx')
+          return {
+            kind: 'docx' as const,
+            ...shown,
+            // the paragraphs the merge combined, where they are in the merged file
+            ...(plan.combined?.length ? { combined: plan.combined.map((c) => c.block) } : {}),
+            outputs: null,
+          };
         // the key outputs on the sheet shown; the diff shows without them
         const placed = await attempt(log, 'Placing the key outputs', CHANGES_NOT_CHECKED, () =>
           Promise.all([
@@ -710,6 +721,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           await wf.merge(ctx.params.id, ctx.body.resolutions, ctx.actor(), {
             mainVersionId: ctx.body.mainVersionId,
             draftVersionId: ctx.body.draftVersionId,
+            combineWords: ctx.body.combineWords,
           });
         } catch (error) {
           // whatever the merge refuses with, after someone asked for it, is on the record

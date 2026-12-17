@@ -43,7 +43,7 @@ import { patchKeepsItems, writeItems } from './items-write';
 import { modelOf, readWorkbook } from './parse';
 import { inventory, listText, lostParts } from './parts';
 import { patchXlsx, requestFullCalculation } from './patch';
-import { mergeUnmodelled, remember, textOf, unmergedOf } from './unmodelled';
+import { mergeUnmodelled, textOf } from './unmodelled';
 import { workbookParts } from './items-read';
 import {
   axisMapFromOrigins,
@@ -70,7 +70,7 @@ import { parseUserInput, typedFormat } from './values';
 import { oneAtATime } from '../common/one-at-a-time';
 import type { Package } from '../common/archive';
 import { validatePackage, type PackageProblem } from '../common/validate';
-import { cannotMergeYet, rememberFaults } from '../common/written-faults';
+import { cannotMergeYet, type WrittenVerdict } from '../common/written-faults';
 import { UnsafeOutputError } from '../common/errors';
 
 /**
@@ -163,12 +163,14 @@ function writtenProblems(
 
 /**
  * Holds a written file to the validator: a fault none of the files it was
- * written from had fails a merge's self-check, and refuses an edit.
+ * written from had fails a merge's self-check (it goes into `found`, the
+ * merge's verdict on the file), and refuses an edit.
  */
 function checked(
   read: ReadSources,
   buffer: Buffer,
   limits: Limits,
+  found: WrittenVerdict | undefined,
   /** the change that sent a merge to the rebuild, for the words of a refusal */
   change?: string,
   /** why the patch writer could not write it, for an edit's refusal */
@@ -180,7 +182,10 @@ function checked(
   const { notices, faults } = writtenProblems(inputs, buffer, limits);
   if (faults.length) {
     if (!read.base || !read.branch) throw new UnsafeOutputError(faults, undefined, reason);
-    rememberFaults(buffer, faults, change && cannotMergeYet(change));
+    if (found) {
+      found.faults.push(...faults);
+      if (change) found.wayThrough = cannotMergeYet(change);
+    }
   }
   return notices;
 }
@@ -314,16 +319,13 @@ async function visibilityFed(
   return out;
 }
 
-/** The written file asking Excel to recalculate on opening, what it could not merge still known for it. */
+/** The written file asking Excel to recalculate on opening. */
 async function withFullCalculation(written: Buffer, limits: Limits): Promise<Buffer> {
   const pkg = await openPackage(written, limits);
   if (!pkg) return written;
   const xml = await partText(pkg.zip, pkg.workbookPath);
   pkg.zip.file(pkg.workbookPath, requestFullCalculation(xml, limits.depth));
-  const out = await pkg.verified.write(pkg.zip);
-  const unmerged = unmergedOf(written);
-  if (unmerged.length) remember(out, unmerged);
-  return out;
+  return pkg.verified.write(pkg.zip);
 }
 
 /** After the parts it lost are named (or found to be none): what a rebuild can still change. */
@@ -343,6 +345,11 @@ export async function writeXlsxTiered(
   source = 'Main’s file',
   /** the draft as a model: the patch writer brings in a sheet it added only with it */
   branchModel?: WorkbookModel,
+  /**
+   * a merge's verdict on the file it writes, filled in here: what it could not
+   * merge, and faults Excel would repair (the merge result keeps it with the file)
+   */
+  found?: WrittenVerdict,
 ): Promise<WriteOutcome> {
   // never write a file this app would refuse to read: a merge's output stays within the limits its inputs met
   checkLimit(
@@ -403,6 +410,7 @@ export async function writeXlsxTiered(
         ? { buffer: patched.buffer, notices: [] }
         : await writeItems(patched.buffer, model, limits);
     const whole = await unmodelled(read, items.buffer, 'patch', patched.touched, plan, limits);
+    found?.unmerged.push(...whole.unmerged);
     const { buffer, ...notRecalculated } = await settled(whole.buffer, whole.calculationChanged);
     return {
       buffer,
@@ -411,7 +419,7 @@ export async function writeXlsxTiered(
         ...patched.notices,
         ...items.notices,
         ...whole.notices,
-        ...checked(read, whole.buffer, limits),
+        ...checked(read, whole.buffer, limits, found),
       ],
       restructured: patched.restructured,
       touched: [...new Set([...patched.touched, ...whole.touched])],
@@ -424,6 +432,7 @@ export async function writeXlsxTiered(
   // the rebuild writes items its own way: put them right
   const items = await writeItems(await writeMergedXlsx(model, plan, read, limits), model, limits);
   const whole = await unmodelled(read, items.buffer, 'rebuild', [], plan, limits);
+  found?.unmerged.push(...whole.unmerged);
   const { buffer, ...notRecalculated } = await settled(whole.buffer, whole.calculationChanged);
   // the rebuild keeps only what ExcelJS models: name every part it dropped
   // a sheet the merge or edit deleted takes what only it holds with it: that is not lost
@@ -449,7 +458,7 @@ export async function writeXlsxTiered(
       ...strictNotice(read.main, readWorkbook(buffer, limits), source),
       ...items.notices,
       ...whole.notices,
-      ...checked(read, buffer, limits, patched.change, patched.reason),
+      ...checked(read, buffer, limits, found, patched.change, patched.reason),
     ],
     ...(lost.length || whole.unmerged.length ? { lost: [...lost, ...whole.unmerged] } : {}),
     ...notRecalculated,

@@ -31,6 +31,7 @@ export const TASKS = {
   mapAnchor: comparing.mapAnchor,
   blame: comparing.blame,
   traceCell: comparing.traceCell,
+  findInComparison: comparing.findInComparison,
   checkList: comparing.checkList,
   checks: comparing.checks,
   evidenceChanges: comparing.evidenceChanges,

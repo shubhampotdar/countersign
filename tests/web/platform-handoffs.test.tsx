@@ -135,6 +135,7 @@ describe('notices from the engine', () => {
         mainVersionId: 50,
         draftVersionId: 60,
         mainMoved: true,
+        combineWords: null,
         checkingMergedFile: false,
         conflicts: [],
         unresolved: 0,

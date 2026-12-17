@@ -9,6 +9,7 @@ import { getFile } from '../../shared/api/files';
 import { changesSince, type MergedSince } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
+import { useRowKeyChoice } from '../components/xlsx-diff/useRowKeyChoice';
 import { ComparisonView } from '../components/ComparisonView';
 import { ImpactPanel } from '../components/Impact';
 import { KindChips } from '../components/Kinds';
@@ -38,6 +39,7 @@ export function SincePage(): ReactElement {
   const { id, vid } = useParams();
   const { data: file } = useApi(getFile, id ? { params: { id } } : null);
   const { data, error, reload } = useApi(changesSince, id && vid ? { params: { id, vid } } : null);
+  const pickRowKey = useRowKeyChoice(file?.file.id, file?.access, reload);
   const [focus, setFocus] = useState<Place | null>(null);
   const name = data ? (data.from.tag ?? `version ${data.from.number}`) : '';
   useCrumbs(
@@ -109,6 +111,7 @@ export function SincePage(): ReactElement {
           initialFocus={focus}
           outputs={placements(impact?.rows ?? [])}
           versions={{ before: data.from.id, after: data.to.id }}
+          onPickRowKey={pickRowKey}
         />
       </div>
     </KnownPeople>

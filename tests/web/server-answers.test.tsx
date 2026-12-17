@@ -94,7 +94,7 @@ describe('merging when Main has changed', () => {
     });
     const data = {
       ...crFixture,
-      merge: { ...crFixture.merge, conflicts: 0 },
+      merge: { ...crFixture.merge, mainMoved: false, conflicts: 0 }, // merged from the box itself
       blockers: [],
       access: OWNER,
     } as unknown as ChangeRequestPageData;
@@ -124,6 +124,7 @@ async function mergeRefused(answer: () => Response): Promise<FakeCall[]> {
       mainVersionId: 50,
       draftVersionId: 60,
       mainMoved: true,
+      combineWords: null,
       checkingMergedFile: false,
       conflicts: [],
       unresolved: 0,

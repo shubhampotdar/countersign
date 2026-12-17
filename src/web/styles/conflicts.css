@@ -189,3 +189,14 @@ html:has(.merge-footer) {
   font-family: var(--font-doc);
   overflow-wrap: anywhere;
 }
+
+/* the paragraphs a document merge combined, each beside the way to it in the merged file */
+.combined-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+.combined-list li {
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}

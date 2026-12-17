@@ -35,8 +35,7 @@ import { inventory } from './parts';
 import { attachFormatsWhenAsked } from './cell-format';
 import { attachResidueWhenAsked, formatSource, residueOf } from './residue';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
-import { unmergedOf } from './unmodelled';
-import { faultsOf, wayThroughOf } from '../common/written-faults';
+import { noteReadFrom } from '../common/written-faults';
 import { addDataTables } from './data-tables';
 import { tablesOf } from './tables';
 import { runsOf } from './rich-text';
@@ -513,14 +512,8 @@ export async function parseXlsx(
   return oneAtATime(async () => {
     const limits = limitsOf(options);
     const model = await modelOf(readWorkbook(buf, limits), limits);
-    // a merge's output: what it could not merge outside the cells
-    const unmerged = unmergedOf(buf);
-    if (unmerged.length) model.unmerged = unmerged;
-    // a file the engine wrote: what Excel would repair in it
-    const faults = faultsOf(buf);
-    if (faults.length) model.faults = faults;
-    const way = faults.length ? wayThroughOf(buf) : undefined;
-    if (way) model.wayThrough = way;
+    // a merge that wrote these bytes finds its verdict on them by them (its self-check)
+    noteReadFrom(model, buf);
     return model;
   });
 }

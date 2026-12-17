@@ -513,7 +513,8 @@ export async function seedHarborWay(
         ],
       },
       { find: 'Early access.', delete: true },
-      // different words of a paragraph Ten-year term also edits: combined, and said so
+      // the one sentence Ten-year term also edits (two options; this, full market rent): a
+      // conflict with Ten-year term, as the Term is
       {
         find: 'Renewal option.',
         replace: ['95% of the then fair market rent', '100% of the then fair market rent'],

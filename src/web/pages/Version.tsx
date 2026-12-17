@@ -12,6 +12,7 @@ import type { VersionView } from '../../shared/api/records';
 import { compareVersions, getVersion, viewVersion } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
+import { useRowKeyChoice } from '../components/xlsx-diff/useRowKeyChoice';
 import { Notices } from '../components/Notices';
 import { ComparisonView } from '../components/ComparisonView';
 import { Person, Time } from '../components/ui';
@@ -30,7 +31,7 @@ export function VersionPage(): ReactElement {
   const compare = params.get('compare');
   const { data: version, error, reload } = useApi(getVersion, id ? { params: { id } } : null);
   const { data: file } = useApi(getFile, version ? { params: { id: version.fileId } } : null);
-  const { data: diff } = useApi(
+  const { data: diff, reload: compareAgain } = useApi(
     compareVersions,
     compare && id ? { params: { a: compare, b: id } } : null,
   );
@@ -42,6 +43,7 @@ export function VersionPage(): ReactElement {
     viewVersion,
     wholeDocs && compare ? { params: { id: compare } } : null,
   );
+  const pickRowKey = useRowKeyChoice(file?.file.id, file?.access, compareAgain);
   useCrumbs(
     file && version
       ? [
@@ -64,6 +66,7 @@ export function VersionPage(): ReactElement {
         before={beforeDoc?.model}
         after={afterDoc?.model}
         versions={{ before: before.id, after: version.id }}
+        onPickRowKey={pickRowKey}
       />
     );
   }

@@ -39,7 +39,7 @@ export interface MergeRow {
   /** JSON: each review's verdict when the merge was recorded (ReviewVerdict[]); null before migration 10 */
   approvals: string | null;
   /**
-   * a document's merge: 1 when two edits to different words of one paragraph were combined, 0
+   * a document's merge: 1 when two edits to different sentences of one paragraph were combined, 0
    * when each such paragraph was asked about (the workspace's choice, migration 20); null for a
    * workbook, and for a merge recorded before
    */

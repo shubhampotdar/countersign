@@ -42,6 +42,8 @@ export interface ChangeNavigation {
   showSheet: (sheetIndex: number) => void;
   /** a cell named elsewhere (an item change's place), on the later version */
   goTo: (place: Place) => void;
+  /** a cell of the sheet shown, selected and scrolled to, whatever change list entry is current */
+  reveal: (selection: Selection) => void;
   clearCurrent: () => void;
 }
 
@@ -78,6 +80,19 @@ export function useChangeNavigation({
     setCurrent(item);
     jumpTo(item.sheetIndex, selectionFor(item, sheets));
   };
+  /**
+   * Opens the entry holding a cell asked for by name (a link, a comment, a driver). A run of
+   * changes stays the list's current entry, but the cell selected is the one asked for, not the
+   * run's first: on a wide sheet that can be a hundred columns away.
+   */
+  const openAt = (item: ChangeItem, place: Place): void => {
+    if (item.type !== 'run') {
+      open(item);
+      return;
+    }
+    setCurrent(item);
+    jumpTo(item.sheetIndex, { r: place.r, c: place.c, side: 'new' });
+  };
   const step = (direction: 1 | -1): void => {
     if (!steps.length) return;
     open(steps[stepIndex(position, direction, steps.length)]);
@@ -85,7 +100,7 @@ export function useChangeNavigation({
   const openDriver = (driver: DriverRef): void => {
     if (!driver.focus) return;
     const item = itemAt(items, sheets, driver.focus);
-    if (item) open(item);
+    if (item) openAt(item, driver.focus);
   };
 
   // the key handler is attached once and always calls the latest `step`
@@ -125,7 +140,7 @@ export function useChangeNavigation({
     if (index < 0) return;
     const item = itemAt(items, sheets, place);
     if (item) {
-      open(item);
+      openAt(item, place);
       return;
     }
     // a cell that did not change: show it, with no entry of the list current
@@ -153,5 +168,6 @@ export function useChangeNavigation({
     },
     clearCurrent: () => setCurrent(null),
     goTo: (place) => arrive({ ...place, side: place.side ?? 'new' }),
+    reveal: (selection) => jumpTo(sheetIndex, selection),
   };
 }

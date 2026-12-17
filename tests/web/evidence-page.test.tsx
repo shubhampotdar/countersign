@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** The evidence pack page, rendered in the app shell against a fake server. */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { App } from '../../src/web/App';
@@ -23,6 +23,11 @@ function openEvidence(instance: typeof DEMO_INSTANCE, pack: unknown = evidence):
     </MemoryRouter>,
   );
 }
+
+const withSetting = (combineWords: boolean): unknown => ({
+  ...evidence,
+  merge: { ...evidence.merge, combineWords },
+});
 
 describe('the evidence page', () => {
   it('opened by its address, asks for the pack only once the tab knows its person', async () => {
@@ -108,6 +113,46 @@ describe('the evidence page', () => {
     expect(items.textContent).not.toContain('definedName');
     expect(screen.getByTestId('evidence-notices').textContent).toContain(NOTICE);
     expect(screen.getByTestId('evidence-not-recalculated').textContent).toContain("'Rent Roll'!C4");
+  });
+
+  it('says which sheets had their rows matched by a chosen column, and which column', async () => {
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        rowKeys: [
+          { sheet: 'Invoices', column: 1 },
+          { sheet: 'Rent Roll', column: 3 },
+        ],
+      },
+    });
+    const said = await screen.findByTestId('evidence-row-keys');
+    expect(said.textContent).toBe(
+      'Rows matched by a chosen column. Rather than by what they hold, the rows of Invoices were matched by column A and of Rent Roll by column C.',
+    );
+  });
+
+  it('says how a document merge treated edits to different sentences of one paragraph (fifteenth look, should 5)', async () => {
+    openEvidence(DEMO_INSTANCE, withSetting(true));
+    expect((await screen.findByTestId('evidence-combine-words')).textContent).toBe(
+      'Edits to different sentences of one paragraph were combined, as the workspace was set when merging.',
+    );
+    cleanup();
+    openEvidence(DEMO_INSTANCE, withSetting(false));
+    expect((await screen.findByTestId('evidence-combine-words')).textContent).toBe(
+      'Edits to different sentences of one paragraph were asked about, not combined, as the workspace was set when merging.',
+    );
+    cleanup();
+    // a workbook, or a merge recorded before the setting was kept: nothing is said
+    openEvidence(DEMO_INSTANCE);
+    await screen.findByTestId('evidence-selfcheck');
+    expect(screen.queryByTestId('evidence-combine-words')).toBeNull();
+  });
+
+  it('says nothing of row keys where the rows were matched by what they hold', async () => {
+    openEvidence(DEMO_INSTANCE);
+    await screen.findByTestId('evidence');
+    expect(screen.queryByTestId('evidence-row-keys')).toBeNull();
   });
 
   it('names rows, columns and sheets in the pages’ words, “added at the end” included', async () => {

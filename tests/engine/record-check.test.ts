@@ -352,3 +352,41 @@ describe('a sheet keyed by no one column, every third cell rewritten on both sid
     }
   });
 });
+
+describe('a kept record whose only unique cell one side edited (the nineteenth review, should 3)', () => {
+  // the amount is the only column no two records share: Main deletes Alice South 300 and adds
+  // Alice North and Carol, which look enough like it that the check cannot follow it; the draft
+  // edits its amount to 312. Kept, it is the draft's record, not one "in none of the three versions".
+  const start: Rec[] = [
+    ['Bob', 'East', 100],
+    ['Alice', 'South', 200],
+    ['Alice', 'South', 300],
+    ['Bob', 'North', 400],
+  ];
+  const main: Rec[] = [
+    ['Bob', 'East', 100],
+    ['Alice', 'South', 200],
+    ['Bob', 'North', 400],
+    ['Alice', 'North', 5042],
+    ['Carol', 'East', 5049],
+  ];
+  const draft: Rec[] = [
+    ['Bob', 'East', 100],
+    ['Alice', 'South', 200],
+    ['Alice', 'South', 312],
+    ['Bob', 'North', 400],
+  ];
+
+  it.each(['keep', 'delete'])(
+    'decided “%s”, the merged file passes both checks',
+    async (choice) => {
+      const asked = await merged(start, main, draft);
+      const conflict = asked.conflicts.find((one) => one.kind === 'row-delete-edit');
+      expect(conflict).toBeDefined();
+      const out = await merged(start, main, draft, { [conflict?.id ?? '']: choice });
+      expect(out.check.residue).toEqual([]);
+      expect(out.records.some(([, , amount]) => amount === 312)).toBe(choice === 'keep');
+      expect(out.records.filter(([, , amount]) => amount === 300)).toEqual([]);
+    },
+  );
+});

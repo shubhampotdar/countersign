@@ -15,6 +15,8 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { must } from '../../src/engine/common/must';
+import { pivotBook } from './builders/pivot-book';
+import { applyEditsDetailed } from '../../src/engine/xlsx/write';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { tableBook } from './builders/table-book';
 import { buildZip } from './builders/zip';
@@ -254,6 +256,60 @@ describe('each range inside a formula covers the records (must 2)', () => {
     expect(out.check?.residue).toEqual([]);
   });
 
+  // the nineteenth review, minor 1: a record inserted at the end a side moved, between a record its
+  // range keeps and one it let go, may belong on either side of that end: asked, each answer checked
+  it.each([
+    [
+      'Main ends the total at Carol; the draft inserts Zed before Dave',
+      'B2:B4',
+      3,
+      'SUM(B2:B4)',
+      600,
+    ],
+    [
+      'Main starts the total at Bob; the draft inserts Zed before Bob',
+      'B3:B5',
+      1,
+      'SUM(B4:B6)',
+      900,
+    ],
+  ])('%s: asked', async (_what, range, after, mainFormula, mainValue) => {
+    const short = PEOPLE.filter((_, k) => k + 2 >= Number(range[1]) && k + 2 <= Number(range[4]));
+    const mainTotal = short.reduce((total, [, a]) => total + a, 0);
+    const files = [
+      one(block(PEOPLE, sum)),
+      one([...block(PEOPLE).slice(0, 5), [], ['Total', { f: `SUM(${range})`, v: mainTotal }]]),
+      one(block([...PEOPLE.slice(0, after), ZED, ...PEOPLE.slice(after)], sum)),
+    ] as const;
+    const asked = await merge(...files);
+    expect(asked.result.conflicts.map((c) => c.kind)).toEqual(['cell']);
+    const id = asked.result.conflicts[0].id;
+    for (const [choice, formula, value] of [
+      ['main', mainFormula, mainValue],
+      ['branch', 'SUM(B2:B6)', 6000],
+    ] as const) {
+      const out = await merge(...files, { [id]: choice });
+      expect(await at(must(out.written, 'a written file').buffer, 1, 'B8')).toEqual({
+        formula,
+        value,
+      });
+      expect(out.check?.residue).toEqual([]);
+    }
+  });
+
+  it('a record inserted between two a shortened range keeps is taken in unasked', async () => {
+    const out = await merge(
+      one(block(PEOPLE, sum)),
+      one([...block(PEOPLE).slice(0, 5), [], ['Total', { f: 'SUM(B2:B4)', v: 600 }]]),
+      one(block([PEOPLE[0], ZED, ...PEOPLE.slice(1)], sum)),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    expect(await at(must(out.written, 'a written file').buffer, 1, 'B8')).toEqual({
+      formula: 'SUM(B2:B5)',
+      value: 5600,
+    });
+  });
+
   it('a total on another sheet over a sorted block follows the records (should 4)', async () => {
     const book = (records: Rec[]) =>
       xlsx([
@@ -352,6 +408,85 @@ describe('every place a range is stored follows the records (must 3)', () => {
     const buffer = must(out.written, 'a written file').buffer;
     expect(await part(buffer, 'xl/tables/table1.xml')).toMatch(/ ref="A1:B6"/);
     expect(await at(buffer, 1, 'E1')).toEqual({ formula: 'SUM(Table1[Amt])', value: 60 });
+    expect(out.check?.residue).toEqual([]);
+  });
+});
+
+/**
+ * `rangedBook` with a total under the records, over the same range; the
+ * chart's anchor moved up by the records the version deleted, as Excel moves it.
+ */
+const totalledBook = async (records: Rec[], deleted = PEOPLE.length - records.length) => {
+  const end = records.length + 1;
+  const range = `S!$B$2:$B$${end}`;
+  const zip = await JSZip.loadAsync(one(block(records, sum), tail(end), { Amounts: range }, range));
+  const drawing = await must(zip.file('xl/drawings/drawing1.xml'), 'the drawing').async('string');
+  const to = 15 - deleted;
+  zip.file(
+    'xl/drawings/drawing1.xml',
+    drawing.replace('<xdr:row>15</xdr:row>', `<xdr:row>${to}</xdr:row>`),
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+};
+
+describe('a sort on one side against an edge record deleted on the other (the nineteenth review, must 1)', () => {
+  const cases: Array<[string, Rec[], Rec[]]> = [
+    ['the draft sorts, Main deletes the last record', PEOPLE.slice(0, 3), desc(PEOPLE)],
+    ['Main sorts, the draft deletes the last record', desc(PEOPLE), PEOPLE.slice(0, 3)],
+    ['the draft sorts, Main deletes the first record', PEOPLE.slice(1), desc(PEOPLE)],
+    [
+      'the draft moves the first record to the end, Main deletes it',
+      PEOPLE.slice(1),
+      [...PEOPLE.slice(1), PEOPLE[0]],
+    ],
+    [
+      'the draft moves the last record to the top, Main deletes it',
+      PEOPLE.slice(0, 3),
+      [PEOPLE[3], ...PEOPLE.slice(0, 3)],
+    ],
+  ];
+  it.each(cases)(
+    '%s: no question, and every range covers the records left',
+    async (_, main, draft) => {
+      const out = await merge(
+        await totalledBook(PEOPLE),
+        await totalledBook(main),
+        await totalledBook(draft),
+      );
+      expect(out.result.conflicts).toEqual([]);
+      const written = must(out.written, 'a written file');
+      expect(written.lost, JSON.stringify(written.lost)).toBeUndefined();
+      const buffer = written.buffer;
+      const left = PEOPLE.filter(
+        ([name]) => main.some(([kept]) => kept === name) && draft.some(([kept]) => kept === name),
+      );
+      expect(await at(buffer, 1, 'B6')).toEqual({
+        formula: 'SUM(B2:B4)',
+        value: left.reduce((total, [, amount]) => total + amount, 0),
+      });
+      expect(await part(buffer, 'xl/workbook.xml')).toContain('S!$B$2:$B$4');
+      const sheet = await part(buffer, 'xl/worksheets/sheet1.xml');
+      expect(sheet).toContain('<conditionalFormatting sqref="B2:B4">');
+      expect(sheet).toMatch(/<dataValidation [^>]*sqref="B2:B4"/);
+      expect(await part(buffer, 'xl/charts/chart1.xml')).toContain('<c:f>S!$B$2:$B$4</c:f>');
+      expect(out.check?.residue).toEqual([]);
+    },
+  );
+
+  it('the draft sorts, Main deletes the last record and adds one at the end: every range over every record', async () => {
+    const out = await merge(
+      await totalledBook(PEOPLE),
+      await totalledBook([...PEOPLE.slice(0, 3), ZED], 1),
+      await totalledBook(desc(PEOPLE)),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    const written = must(out.written, 'a written file');
+    // nothing about the ranges is named lost (the chart's anchor, on a record's row the draft
+    // sorted, is a separate question: drawings stay where a sort leaves them)
+    expect((written.lost ?? []).filter((line) => !line.includes('drawing'))).toEqual([]);
+    expect(await at(written.buffer, 1, 'B7')).toEqual({ formula: 'SUM(B2:B5)', value: 5600 });
+    expect(await part(written.buffer, 'xl/workbook.xml')).toContain('S!$B$2:$B$5');
+    expect(await part(written.buffer, 'xl/worksheets/sheet1.xml')).toContain('sqref="B2:B5"');
     expect(out.check?.residue).toEqual([]);
   });
 });
@@ -456,5 +591,87 @@ describe('dates are numbers in order (should 9)', () => {
     expect(await at(must(out.written, 'a written file').buffer, 1, 'E2')).toMatchObject({
       value: 0.4,
     });
+  });
+});
+
+/** The records with a filter, a name, a rule, a validation and a chart over them. */
+const filtered = (records: Rec[]) => {
+  const end = records.length + 1;
+  return one(
+    block(records),
+    `<autoFilter ref="A1:B${end}"/>${tail(end)}`,
+    { Amounts: `S!$B$2:$B$${end}` },
+    `S!$B$2:$B$${end}`,
+  );
+};
+
+describe('a sort alone, filters, and pivot tables over moved records (the nineteenth review)', () => {
+  it('a sort alone changes no name, rule, validation, filter or chart range (should 1)', async () => {
+    const [b, d] = await Promise.all(
+      [filtered(PEOPLE), filtered(desc(PEOPLE))].map((file) => xlsxEngine.parse(file)),
+    );
+    const diff = xlsxEngine.diff(b, d);
+    expect(diff.counts.items).toBe(0);
+    // the chart's drawing is named: whether Excel moves a picture with the records it sorts
+    // depends on how the picture is anchored (a follow-up)
+    expect(diff.alsoDifferent?.filter((place) => !place.startsWith('the drawing'))).toEqual([]);
+  });
+
+  it.each([
+    ['Main deletes the first record; the draft sorts', PEOPLE.slice(1), desc(PEOPLE)],
+    [
+      'Main deletes the first record; the draft moves it to the end',
+      PEOPLE.slice(1),
+      [...PEOPLE.slice(1), PEOPLE[0]],
+    ],
+    ['Main deletes the last record; the draft sorts', PEOPLE.slice(0, 3), desc(PEOPLE)],
+  ])(
+    '%s: the filter covers the records left, and the self-check holds filters (minor 3)',
+    async (_what, main, draft) => {
+      const out = await merge(filtered(PEOPLE), filtered(main), filtered(draft));
+      expect(out.result.conflicts).toEqual([]);
+      const buffer = must(out.written, 'a written file').buffer;
+      expect(
+        /<autoFilter ref="([^"]+)"/.exec(await part(buffer, 'xl/worksheets/sheet1.xml'))?.[1],
+      ).toBe('A1:B4');
+      expect(out.check?.residue).toEqual([]);
+      expect(out.check?.notCarried ?? []).toEqual([]);
+    },
+  );
+
+  it('a pivot table reading records one side shortened and the other lengthened reads the merged block', async () => {
+    // the pivot table's output below the records, so row edits beside them are not inside it
+    const built = await JSZip.loadAsync(pivotBook());
+    const table = await must(built.file('xl/pivotTables/pivotTable1.xml'), 'the pivot table').async(
+      'string',
+    );
+    built.file(
+      'xl/pivotTables/pivotTable1.xml',
+      table.replace(/<location ref="[^"]+"/, '<location ref="F20:G23"'),
+    );
+    const base = await built.generateAsync({ type: 'nodebuffer' });
+    const main = (await applyEditsDetailed(base, [{ kind: 'deleteRow', sheet: 'S1', row: 4 }]))
+      .buffer;
+    const draft = (
+      await applyEditsDetailed(base, [
+        { kind: 'insertRow', sheet: 'S1', row: 3 },
+        { kind: 'set', sheet: 'S1', addr: 'A3', input: 'East' },
+        { kind: 'set', sheet: 'S1', addr: 'B3', input: 'Pads' },
+        { kind: 'set', sheet: 'S1', addr: 'C3', input: '5' },
+      ])
+    ).buffer;
+    const out = await merge(base, main, draft);
+    expect(out.result.conflicts).toEqual([]);
+    const buffer = must(out.written, 'a written file').buffer;
+    expect(out.written?.lost).toBeUndefined();
+    expect(
+      /<worksheetSource ref="([^"]+)"/.exec(
+        await part(buffer, 'xl/pivotCache/pivotCacheDefinition1.xml'),
+      )?.[1],
+    ).toBe('A1:C4');
+    expect(
+      /<location ref="([^"]+)"/.exec(await part(buffer, 'xl/pivotTables/pivotTable1.xml'))?.[1],
+    ).toBe('F20:G23');
+    expect(out.check?.residue).toEqual([]);
   });
 });

@@ -95,6 +95,13 @@
 .btn.ghost:hover {
   background: var(--surface-hover);
 }
+/* a toggle that is on (Show changes) looks on, a ghost one too: after the ghost rules above */
+.btn[aria-pressed='true'],
+.btn.ghost[aria-pressed='true'] {
+  background: var(--brand-soft);
+  border-color: var(--brand-line);
+  color: var(--brand);
+}
 /* after the rule above that takes a ghost's shadow away: the ring is its focus */
 .btn.ghost:focus-visible {
   box-shadow: var(--focus-ring);

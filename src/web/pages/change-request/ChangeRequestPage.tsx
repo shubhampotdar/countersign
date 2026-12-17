@@ -6,7 +6,7 @@
 import { useState, type ReactElement } from 'react';
 import { MentionScope } from '../../components/mentions/MentionScope';
 import { Link, useParams } from 'react-router-dom';
-import { Download, FileCheck2, FileDiff, GitBranch, MessageSquare } from 'lucide-react';
+import { Download, FileCheck2, FileDiff, GitBranch, MessageSquare, Info } from 'lucide-react';
 import {
   downloadRedline,
   getChangeRequest,
@@ -36,6 +36,7 @@ import { ReviewModal, type ReviewState } from './ReviewModal';
 import { download } from '../../api/call';
 import { DownloadButton } from '../../components/DownloadButton';
 import { KnownPeople } from '../../people';
+import { useNewerVersion } from './useNewerVersion';
 
 export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }): ReactElement {
   const { id } = useParams();
@@ -67,6 +68,11 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
   );
   // while the merged file is still being checked, Merge is held and the request asked for again
   useAskAgain(data, data?.checkingMergedFile === true, reload);
+  // only an open request's draft gets new versions to review
+  const newer = useNewerVersion(
+    data?.cr.status === 'open' ? data.draft.id : null,
+    data?.head.id ?? 0,
+  );
   if (!data) return <PageState error={error} onRetry={reload} slowly={MERGE_WORKED_OUT} />;
   const { cr } = data;
   const isAuthor = cr.authorId === userId;
@@ -85,6 +91,17 @@ export function ChangeRequestPage({ tab }: { tab: 'conversation' | 'changes' }):
       <MentionScope workspaceId={data.workspace.id}>
         <div className={`page ${tab === 'changes' ? 'wide' : ''}`}>
           <ReloadFailed error={error} onRetry={reload} />
+          {newer ? (
+            <div className="banner info mb" data-testid="newer-version">
+              <Info size={16} />
+              <span className="grow">
+                Version {newer.number} of the draft was saved since this page was loaded.
+              </span>
+              <button type="button" className="btn sm" onClick={reload}>
+                Show it
+              </button>
+            </div>
+          ) : null}
           <div className="ph" style={{ marginBottom: 12 }}>
             <Header data={data} />
             <div className="actions">

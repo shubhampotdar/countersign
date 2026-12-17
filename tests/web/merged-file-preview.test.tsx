@@ -286,6 +286,51 @@ describe('the merged file as a diff, before merging', () => {
   });
 });
 
+describe('paragraphs the merge combined (fifteenth look, should 4)', () => {
+  const before: DocModel = {
+    blocks: [
+      { index: 0, kind: 'p', text: 'The rent is 100.' },
+      { index: 1, kind: 'p', text: 'Pay monthly in advance.' },
+    ],
+  };
+  const after: DocModel = {
+    blocks: [
+      { index: 0, kind: 'p', text: 'The rent is 120.' },
+      { index: 1, kind: 'p', text: 'Pay quarterly in arrears.' },
+    ],
+  };
+  const docAnswer = (call: FakeCall): unknown => ({
+    kind: 'docx',
+    diff: diffDocs(before, after),
+    before,
+    after,
+    mainVersionId: 30,
+    draftVersionId: 31,
+    against: 'main',
+    decisions: decisionsToken((call.body as Ask).resolutions),
+    unresolved: 0,
+    sheets: [],
+    sheet: null,
+    decided: [],
+    undecided: [],
+    combined: [1],
+    unplaced: [],
+    unplacedCount: 0,
+    outputs: null,
+    notRecalculated: [],
+  });
+
+  it('asked to show one, opens itself on that paragraph, marked as combined', async () => {
+    fakeApi({ [PATH]: docAnswer });
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} show={{ block: 1 }} />);
+    await until(() => document.querySelector('.blk.combined') !== null);
+    const marked = document.querySelector('.blk.combined') as HTMLElement;
+    expect(marked.textContent).toContain('quarterly');
+    expect(marked.textContent).toContain('(holds both sides’ edits)');
+    expect(marked.classList.contains('sel')).toBe(true);
+  });
+});
+
 describe('kept to what the page shows (fourteenth web look)', () => {
   it('a conflict decided as Main’s is said to leave Main’s as it was, not to be lost (minor 10)', async () => {
     fakeApi({
@@ -382,6 +427,7 @@ describe('on the merge page', () => {
     mainVersionId: 50,
     draftVersionId: 60,
     mainMoved: true,
+    combineWords: null,
     checkingMergedFile: false,
     conflicts: [NOTE],
     unresolved: 1,
@@ -398,13 +444,13 @@ describe('on the merge page', () => {
   };
   const MAY = ['read', 'comment', 'review', 'contribute', 'merge', 'manage', 'administer'];
 
-  function openPage(access: object): FakeCall[] {
+  function openPage(access: object, parts: PreviewParts = PARTS): FakeCall[] {
     const api = fakeApi({
       '/instance': INSTANCE,
       '/me': PRIYA,
       '/bootstrap': bootstrap,
       '/change-requests/5': { ...crFixture, access },
-      '/change-requests/5/merge-preview': forDecisions(PARTS, {}),
+      '/change-requests/5/merge-preview': forDecisions(parts, {}),
       '/change-requests/5/merged-diff': (call: FakeCall) =>
         workbookAnswer({ ...(call.body as Ask), resolutions: (call.body as Ask).resolutions }),
     });
@@ -437,5 +483,29 @@ describe('on the merge page', () => {
     await until(() => screen.queryByTestId('complete-merge') !== null);
     expect(screen.queryByTestId('merged-preview')).toBeNull();
     expect(calls.some((c) => c.path === '/change-requests/5/merged-diff')).toBe(false);
+  });
+
+  it('lists every paragraph the merge combined, each shown in the merged file on asking (fifteenth look, should 4)', async () => {
+    const calls = openPage(
+      { role: 'owner', actions: MAY, refusals: {} },
+      {
+        ...PARTS,
+        combineWords: true,
+        combined: [
+          { block: 3, text: 'The rent is 120, paid quarterly.' },
+          { block: 7, text: 'Notice of three months', clipped: true },
+        ],
+        combinedCount: 9,
+      },
+    );
+    const list = await screen.findByTestId('combined-paragraphs');
+    expect(list.textContent).toContain('9 paragraphs hold both Main’s edit and the draft’s');
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[1].textContent).toContain('Notice of three months…');
+    expect(list.textContent).toContain('and 7 more, marked in the merged file');
+    fireEvent.click(within(items[1]).getByRole('button', { name: 'Show it in the merged file' }));
+    await until(() => calls.some((c) => c.path === '/change-requests/5/merged-diff'));
+    expect(screen.getByTestId('merged-preview-open').getAttribute('aria-expanded')).toBe('true');
   });
 });

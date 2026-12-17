@@ -343,6 +343,21 @@ table.sheet td.in-run {
   background: var(--warn-soft);
   color: var(--warn-text);
 }
+/* E5: the column chosen to key the rows, beside the line that says how they were matched */
+.row-matching .row-key-picker {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 10px;
+}
+.row-matching .row-key-picker select {
+  font-size: var(--text-xs);
+  max-width: 100%;
+}
+.row-matching .row-key-failure {
+  color: var(--bad-text);
+}
 table.sheet th.rh.uncertain {
   box-shadow: inset 3px 0 0 var(--warn-solid);
 }
@@ -350,4 +365,20 @@ table.sheet .axis-uncertain {
   margin-left: 2px;
   color: var(--warn-text);
   font-weight: var(--weight-bold);
+}
+
+/* Find in this sheet: a line above the grid, its box taking the room its count and buttons leave */
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.find-bar input {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+.find-bar output {
+  white-space: nowrap;
 }

@@ -20,7 +20,8 @@
  * Then the written file is compared with what this rule expects, so a
  * difference nobody decided is named too. What is named goes into the
  * write's `lost` list and its notices, and the "Nothing is lost in writing"
- * check fails on the merged file for it (`unmergedOf`).
+ * check fails on the merged file for it (the merge result keeps it with the
+ * file it wrote: common/written-faults.ts, `WrittenVerdicts`).
  *
  * Packages are compared as XML in a canonical form (attributes sorted,
  * namespace declarations, revision ids and whitespace between tags left
@@ -74,6 +75,7 @@ import {
 import {
   extensionSplices,
   objectAnchorSplices,
+  shiftComments,
   shiftPivotCache,
   shiftPivotTable,
   shiftTable,
@@ -684,26 +686,8 @@ function relinked(
   return failed ? null : out;
 }
 
-/** A content hash, the key the merged file's verdicts are kept under until it is read. */
+/** A part's content hash, to compare parts that are not XML. */
 const hashOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-
-/** The latest merged files' unmerged changes, by content hash (a few: the check reads each soon after the write). */
-const unmergedByFile = new Map<string, string[]>();
-const KEPT_FILES = 32;
-
-/** What the merge that wrote `bytes` named as not merged; empty for any other file. */
-export function unmergedOf(bytes: Uint8Array): string[] {
-  if (!unmergedByFile.size) return [];
-  return unmergedByFile.get(hashOf(bytes)) ?? [];
-}
-
-export function remember(bytes: Uint8Array, unmerged: string[]): void {
-  const key = hashOf(bytes);
-  unmergedByFile.delete(key);
-  unmergedByFile.set(key, unmerged);
-  while (unmergedByFile.size > KEPT_FILES)
-    unmergedByFile.delete(unmergedByFile.keys().next().value as string);
-}
 
 /** The part's relationships in a canonical form ('' when it has none); `only` picks those to web addresses or to parts. */
 export function relsKey(pkg: Package, part: string, only?: 'external' | 'internal'): string {
@@ -1519,7 +1503,6 @@ export async function mergeUnmodelled(input: UnmodelledInput): Promise<Unmodelle
           );
     }
   }
-  if (unmerged.length) remember(buffer, unmerged);
   return {
     buffer,
     unmerged,
@@ -1721,15 +1704,19 @@ export class Moves {
       const name =
         side === 'base' ? sheet.baseName : side === 'main' ? sheet.mainName : sheet.branchName;
       if (!name) continue;
-      const rowsKept = keepsPositions(sheet.rows, side);
-      const colsKept = keepsPositions(sheet.cols, side);
+      // the version's own length too: its lines past the last the result keeps are gone, not
+      // shifted (a record the other side deleted, moved to the end on this side: must 1)
+      const last = (origins: MergePlan['sheets'][number]['rows']): number =>
+        origins.reduce((most, origin) => Math.max(most, origin[side] ?? 0), 0);
+      const rowsLength = Math.max(last(sheet.rows), sheet.lengths?.rows[side] ?? 0);
+      const colsLength = Math.max(last(sheet.cols), sheet.lengths?.cols[side] ?? 0);
+      const rowsKept = keepsPositions(sheet.rows, side) && rowsLength === last(sheet.rows);
+      const colsKept = keepsPositions(sheet.cols, side) && colsLength === last(sheet.cols);
       if (rowsKept && colsKept && name === sheet.name) continue;
-      const length = (origins: MergePlan['sheets'][number]['rows']): number =>
-        origins.reduce((last, origin) => Math.max(last, origin[side] ?? 0), 0);
       this.transforms.set(name.toLowerCase(), {
         newName: sheet.name,
-        rows: axisMapFromOrigins(sheet.rows, side, length(sheet.rows)),
-        cols: axisMapFromOrigins(sheet.cols, side, length(sheet.cols)),
+        rows: axisMapFromOrigins(sheet.rows, side, rowsLength),
+        cols: axisMapFromOrigins(sheet.cols, side, colsLength),
       });
       if (!colsKept) this.colsMoved.add(name.toLowerCase());
       const sides = tables?.get(sheet);
@@ -1806,6 +1793,14 @@ export class Moves {
         out = shifted.xml;
       }
       return { text: out, exact: true };
+    }
+    // threaded comments: each to its cell's new row, as the writer moves them (the nineteenth
+    // review, should 2); one on a row deleted goes, as its cell does
+    if (/^xl\/threadedComments\/[^/]+\.xml$/i.test(name)) {
+      const sheet = own();
+      return sheet
+        ? { text: shiftComments(text, sheet, this.shift, this.maxDepth), exact: true }
+        : { text, exact: false };
     }
     // a part the engine does not know the positions of
     return { text, exact: false };

@@ -4,6 +4,7 @@
  * in `diff_summaries`, so lists of change requests and versions do not have
  * to parse every file to say what changed.
  */
+import { createHash } from 'node:crypto';
 import type { Anchor, FileKind } from '../../engine';
 import { modelRef } from '../work/model-ref';
 import { DOCX_KINDS, kindCounts, XLSX_KINDS } from '../../shared/kinds';
@@ -13,6 +14,8 @@ import type { KindExample } from '../../shared/api/workspaces';
 import type { DiffCounts } from '../../shared/api/engine';
 import { attempt, CHANGES_NOT_CHECKED, NOT_COMPARED_YET, readRefusal } from './read-refusals';
 import type { WorkflowCore } from './core';
+import { stillAllowed } from '../work/request-context';
+import { MAX_ROW_KEYS, type RowKey } from '../../shared/api/files';
 
 /**
  * Version of the stored diff summaries. Change it when the diff engine starts
@@ -22,7 +25,59 @@ import type { WorkflowCore } from './core';
 // diff-5: `changes` is the engine's count of what its comparison lists (tables, sheets, also different)
 // diff-6: every count the engine's, each required (lines added at the end, edits, items, also different)
 // diff-7: each sheet says how its rows were matched (rowMatching); summaries recomputed with it
-const DIFF_SUMMARY_VERSION = 'diff-7';
+// tests/server/diff-summary-version.test.ts fails when the engine's summaries change and this does not
+export const DIFF_SUMMARY_VERSION = 'diff-7';
+
+/**
+ * What a comparison's stored summary is kept by besides its two files: the engine's counting
+ * and the file's row keys (R3), which change what is matched to what. With no keys, the version
+ * alone, so summaries stored before keys were kept still serve; with keys, the version and a
+ * digest of them, in any letters and order.
+ */
+export function summaryVersion(keys: readonly RowKey[]): string {
+  if (!keys.length) return DIFF_SUMMARY_VERSION;
+  const canonical = keys
+    .map((k) => `${k.sheet.toLowerCase()}\t${k.column}`)
+    .toSorted()
+    .join('\n');
+  return `${DIFF_SUMMARY_VERSION}+${createHash('sha256').update(canonical).digest('hex').slice(0, 16)}`;
+}
+
+/**
+ * Choose the column a sheet's rows are matched by when versions of a workbook are compared, or
+ * with null, clear it. On the file's activity. Returns the file's keys.
+ */
+export function setRowKey(
+  core: WorkflowCore,
+  fileId: number,
+  sheet: string,
+  column: number | null,
+  actor: string,
+): RowKey[] {
+  const { db, records } = core;
+  const file = records.file(fileId);
+  if (file.kind !== 'xlsx')
+    throw new HttpError('invalid_request', 'Rows are matched by a column in workbooks only.');
+  db.tx(() => {
+    stillAllowed();
+    const was = db.rowKeys.for(fileId, sheet);
+    if (column !== null && was === null && db.rowKeys.of(fileId).length >= MAX_ROW_KEYS)
+      throw new HttpError(
+        'invalid_request',
+        `A file keeps the row keys of at most ${MAX_ROW_KEYS} sheets.`,
+        { fields: [{ path: 'sheet', message: 'one sheet too many' }] },
+      );
+    db.rowKeys.set(fileId, sheet, column);
+    if (was !== column)
+      records.event(
+        'file.row_key',
+        actor,
+        { workspace: file.workspaceId, file: fileId },
+        { sheet, column, previousColumn: was },
+      );
+  });
+  return db.rowKeys.of(fileId);
+}
 
 /** When picking an example change request for a kind of change: open ones first... */
 const OPEN_EXAMPLE_BONUS = 100;
@@ -50,12 +105,13 @@ export async function compareVersions(
   if (a.fileId !== b.fileId)
     throw new HttpError('invalid_request', 'Versions belong to different files.');
   const kind = records.file(a.fileId).kind;
+  const kept = summaryVersion(db.rowKeys.of(a.fileId));
   const found = await core.results.of('diff', { kind, a: modelRef(a), b: modelRef(b) });
-  if (!db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION))
+  if (!db.diffSummaries.get(a.blob, b.blob, kept))
     db.diffSummaries.put({
       aBlob: a.blob,
       bBlob: b.blob,
-      engine: DIFF_SUMMARY_VERSION,
+      engine: kept,
       counts: JSON.stringify(found.counts),
       summary: found.summary,
     });
@@ -80,7 +136,7 @@ export async function diffSummary(
   const b = records.version(toId);
   const kind = records.file(a.fileId).kind;
   if (a.blob === b.blob) return { kind, counts: null, summary: 'No changes yet', refusal: null };
-  const stored = db.diffSummaries.get(a.blob, b.blob, DIFF_SUMMARY_VERSION);
+  const stored = db.diffSummaries.get(a.blob, b.blob, summaryVersion(db.rowKeys.of(a.fileId)));
   if (stored)
     return { kind, counts: JSON.parse(stored.counts), summary: stored.summary, refusal: null };
   if (options.wait === false) {
@@ -125,7 +181,10 @@ export async function mapAnchorToVersion(
  * stored summaries, so it never parses a file.
  */
 export function kindExamples(core: WorkflowCore): KindExample[] {
-  const candidates = core.db.changeRequests.withStoredCounts(DIFF_SUMMARY_VERSION);
+  // each change request by the summary its file's row keys keep
+  const candidates = core.db.changeRequests
+    .withStoredCounts(DIFF_SUMMARY_VERSION)
+    .filter((c) => c.engine === summaryVersion(core.db.rowKeys.of(c.fileId)));
   const withCounts = candidates.map((c) => ({ ...c, n: kindCounts(c.kind, JSON.parse(c.counts)) }));
   const examples: KindExample[] = [];
   for (const def of [...XLSX_KINDS, ...DOCX_KINDS]) {

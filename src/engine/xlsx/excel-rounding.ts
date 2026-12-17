@@ -398,6 +398,12 @@ function numbersAsExcelText(): void {
  * months). Excel's pages say "truncated" for CHOOSE, EDATE, EOMONTH, ISEVEN
  * and ISODD; for the rest it is what Excel and LibreOffice give alike
  * (coercion-table.test.ts, realcheck r17 F11). INDEX is ExcelRounding's own.
+ * The engineering functions' number and places (DEC2BIN to HEX2OCT, BASE):
+ * Excel's pages say "truncated", HyperFormula converts the fraction too
+ * (DEC2BIN(5.9) is "101.111…") and pads to the places rounded up (the
+ * nineteenth review, minor 2; the sweep in number-conversion.test.ts).
+ * BITLSHIFT's and BITRSHIFT's shift, which HyperFormula refuses a fraction
+ * for, are left: Excel's page does not say.
  */
 const TRUNCATED: Record<string, number[]> = {
   CHOOSE: [0],
@@ -411,6 +417,16 @@ const TRUNCATED: Record<string, number[]> = {
   ISODD: [0],
   VLOOKUP: [2],
   HLOOKUP: [2],
+  DEC2BIN: [0, 1],
+  DEC2OCT: [0, 1],
+  DEC2HEX: [0, 1],
+  BIN2OCT: [1],
+  BIN2HEX: [1],
+  OCT2BIN: [1],
+  OCT2HEX: [1],
+  HEX2BIN: [1],
+  HEX2OCT: [1],
+  BASE: [0, 2],
 };
 
 /** Marks an argument's metadata as one Excel truncates (read by the coercion `truncatedArguments` puts in place). */

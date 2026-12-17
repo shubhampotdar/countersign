@@ -20,6 +20,7 @@ import { aDarkerTeal } from './017-a-darker-teal';
 import { decisionsByConflict } from './018-decisions-by-conflict';
 import { decidersAsTheyWere } from './019-deciders-as-they-were';
 import { combineWords } from './020-combine-words';
+import { rowKeys } from './021-row-keys';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -42,4 +43,5 @@ export const MIGRATIONS: readonly Migration[] = [
   decisionsByConflict,
   decidersAsTheyWere,
   combineWords,
+  rowKeys,
 ];

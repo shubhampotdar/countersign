@@ -15,6 +15,7 @@ import { ChangeRequests, Reviewers } from './tables/change-requests';
 import { CheckRuns } from './tables/check-runs';
 import { Comments } from './tables/comments';
 import { DefaultReviewers } from './tables/default-reviewers';
+import { RowKeys } from './tables/row-keys';
 import { PlacedCopies } from './tables/placed-copies';
 import { DiffSummaries } from './tables/diff-summaries';
 import { Drafts } from './tables/drafts';
@@ -64,6 +65,7 @@ export class Db {
   readonly instance: Instance;
   readonly audit: AuditEvents;
   readonly defaultReviewers: DefaultReviewers;
+  readonly rowKeys: RowKeys;
   readonly placedCopies: PlacedCopies;
   readonly idempotency: IdempotencyKeys;
   readonly serverLock: ServerLock;
@@ -83,6 +85,7 @@ export class Db {
     this.instance = new Instance(sql);
     this.audit = new AuditEvents(sql);
     this.defaultReviewers = new DefaultReviewers(sql);
+    this.rowKeys = new RowKeys(sql);
     this.placedCopies = new PlacedCopies(sql);
     this.idempotency = new IdempotencyKeys(sql);
     this.serverLock = new ServerLock(sql);

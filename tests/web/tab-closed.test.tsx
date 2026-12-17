@@ -94,6 +94,7 @@ function openMerge(): FakeCall[] {
       mainVersionId: 50,
       draftVersionId: 60,
       mainMoved: true,
+      combineWords: null,
       checkingMergedFile: false,
       conflicts: [CONFLICT],
       unresolved: 1,

@@ -9,10 +9,13 @@
  * uploads, or the merged file's preview, has the whole workbooks instead.
  */
 import { useMemo, useState, type ReactElement } from 'react';
+import { Search } from 'lucide-react';
 import { editsOf, type CellChange, type WorkbookModel } from '../../../engine/browser';
 import type { SheetDiff, WorkbookDiff } from '../../../shared/api/engine';
 import type { CommentThread, KeyOutputPlacement } from '../../../shared/api/change-requests';
 import type { KindKey } from '../../../shared/kinds';
+import { findInComparison } from '../../../shared/api/versions';
+import { call } from '../../api/call';
 import { plural } from '../../format';
 import { a1, cellKey, parseA1, type CellRange, type Selection } from '../sheet-grid/addresses';
 import { AlsoDifferent, listsMore } from '../item-changes/AlsoDifferent';
@@ -22,6 +25,10 @@ import { workbookItemSections, type ItemChange } from '../item-changes/item-kind
 import { Grid, type GridView } from '../sheet-grid/Grid';
 import type { DecisionMark } from '../sheet-grid/GridCell';
 import { CellInspector } from './CellInspector';
+import { findLocally, placeMatches, type FindIn } from './find-in-sheet';
+import { FindInSheet } from './FindInSheet';
+import type { CopyCells } from '../sheet-grid/Grid';
+import { rangeText } from '../sheet-grid/range';
 import { ChangeGroup } from './ChangeList';
 import { Notices } from '../Notices';
 import { OtherChanges } from '../other-changes/OtherChanges';
@@ -31,6 +38,7 @@ import { changeItems, runKind, type Place } from './items';
 import { SheetBanner, SheetStatusTag, SheetTabs, sheetKey } from './SheetChrome';
 import { traceCell } from './trace';
 import { RowMatchingLine } from './RowMatchingLine';
+import type { PickRowKey } from './useRowKeyChoice';
 import { rowMatchingOf } from './row-matching';
 import { useChangeNavigation } from './useChangeNavigation';
 import { useServerTrace, type ComparedVersions } from './useServerTrace';
@@ -59,6 +67,8 @@ interface Props {
    * one sheet of the workbook (the merged file's preview), where a trace would stop at its edge
    */
   traced?: boolean;
+  /** keeps the column a sheet's rows are matched by, named as the earlier version names the sheet; absent where it cannot be chosen */
+  onPickRowKey?: PickRowKey;
 }
 
 function inRange(range: CellRange, selection: Selection): boolean {
@@ -84,6 +94,7 @@ export function XlsxDiffView({
   outputs,
   decisionMarks,
   traced = true,
+  onPickRowKey,
 }: Props): ReactElement {
   const sheets = diff.sheets;
   const items = useMemo(() => changeItems(diff), [diff]);
@@ -122,6 +133,43 @@ export function XlsxDiffView({
     : sheet?.newName
       ? after?.sheets.find((s) => s.name === sheet.newName)
       : undefined;
+  // a range copied from windows: the tiles it reaches on each side are fetched first
+  const copyCells: CopyCells | undefined = windows
+    ? async (cells) => {
+        const on = (side: 'old' | 'new'): Selection[] =>
+          cells.flat().filter((at): at is Selection => at?.side === side);
+        const olds = on('old');
+        const news = on('new');
+        const [copiedBefore, copiedAfter] = await Promise.all([
+          olds.length ? beforeWindows.cellsFor(olds) : undefined,
+          news.length ? afterWindows.cellsFor(news) : undefined,
+        ]);
+        return rangeText(cells, { before: copiedBefore, after: copiedAfter });
+      }
+    : undefined;
+  const [finding, setFinding] = useState(false);
+  // the sheets at hand are searched here; one drawn from windows has only some of its cells,
+  // so the server searches it whole
+  const sheetName = sheet?.newName ?? sheet?.oldName;
+  const find: FindIn | undefined = !sheet
+    ? undefined
+    : windows && sheetName
+      ? (words) =>
+          call(findInComparison, {
+            params: { a: windows.before, b: windows.after },
+            query: { sheet: sheetName, q: words },
+          }).then(({ matches, count, more }) => ({
+            places: placeMatches(sheet, matches),
+            count,
+            more,
+          }))
+      : windows
+        ? undefined
+        : (words) => Promise.resolve(findLocally(sheet, beforeSheet, afterSheet, words));
+  const closeFind = (): void => {
+    setFinding(false);
+    document.querySelector<HTMLElement>('[data-testid="diff-grid"] td.sel')?.focus();
+  };
   const cellsLoading = beforeWindows.loading || afterWindows.loading;
   const cellsError = afterWindows.error ?? beforeWindows.error;
   const uncertainRows = useMemo(() => {
@@ -267,6 +315,18 @@ export function XlsxDiffView({
                 {runRange.range} · {plural(runRange.count, 'cell')}
               </span>
             ) : null}
+            {find ? (
+              <button
+                type="button"
+                className="btn sm ghost"
+                aria-label="Find in this sheet"
+                aria-keyshortcuts="Control+F Meta+F"
+                title="Find in this sheet (Ctrl+F or ⌘F on the grid)"
+                onClick={() => setFinding(true)}
+              >
+                <Search size={14} />
+              </button>
+            ) : null}
             {selected ? (
               <span className="mono muted">
                 {selected.side === 'old' ? 'was ' : ''}
@@ -275,11 +335,27 @@ export function XlsxDiffView({
             ) : null}
           </div>
           <SheetBanner sheet={sheet} />
-          <RowMatchingLine sheet={sheet} />
+          <RowMatchingLine
+            sheet={sheet}
+            onPickKey={
+              onPickRowKey && sheet.oldName !== undefined
+                ? (column) => onPickRowKey(sheet.oldName ?? '', column)
+                : undefined
+            }
+          />
           {cellsError ? (
             <div className="row-matching warn" role="alert" data-testid="cells-error">
               Some cells could not be loaded: {cellsError} Scroll to try again.
             </div>
+          ) : null}
+          {find && finding ? (
+            <FindInSheet
+              // a fresh search per sheet
+              key={`find ${sheetIndex}`}
+              find={find}
+              onGo={nav.reveal}
+              onClose={closeFind}
+            />
           ) : null}
           <Grid
             // a fresh grid per sheet, so scrolling starts at the top-left
@@ -296,6 +372,16 @@ export function XlsxDiffView({
             hideRecalc={!showRecalc}
             scrollTarget={nav.scrollTarget}
             uncertainRows={uncertainRows}
+            copyCells={copyCells}
+            onFind={
+              find
+                ? () => {
+                    setFinding(true);
+                    // already open: back to its box
+                    document.querySelector<HTMLElement>('[data-testid="find-bar"] input')?.focus();
+                  }
+                : undefined
+            }
             onView={windows ? (next) => setView({ sheetIndex, view: next }) : undefined}
             testId="diff-grid"
             highlight={highlight}
@@ -319,6 +405,18 @@ export function XlsxDiffView({
               crId={crId}
               canComment={canComment}
               onThreadsChanged={onThreadsChanged}
+              tiles={
+                windows
+                  ? {
+                      before: beforeWindows.stateOf,
+                      after: afterWindows.stateOf,
+                      retry: () => {
+                        beforeWindows.retry();
+                        afterWindows.retry();
+                      },
+                    }
+                  : undefined
+              }
             />
           </div>
         </div>

@@ -11,7 +11,7 @@ import { App } from '../../src/web/App';
 import { fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import workspace from './fixtures/workspaces-1.json';
-import { until } from './page-clock';
+import { settle, until } from './page-clock';
 import { ADA, INSTANCE } from './instances';
 
 const FOUND = { ...workspace.requests[0], workspace: { id: 1, name: 'Harbor Way' } };
@@ -102,10 +102,12 @@ describe('finding change requests', () => {
 
   it('shows the answer to the newest words, though an older answer comes after it', async () => {
     const OLDER = { ...FOUND, id: 99, title: 'Answer to the older words' };
+    // the older words' answer is held until the newer words' answer is on the page
+    const older: { answer?: () => void } = {};
     const calls = openAt('/search', {
       '/change-requests?q=le': () =>
         new Promise((resolve) => {
-          setTimeout(() => resolve({ items: [OLDER], nextCursor: null, users: {} }), 50);
+          older.answer = () => resolve({ items: [OLDER], nextCursor: null, users: {} });
         }),
     });
     const box = await screen.findByLabelText('Words in the title');
@@ -118,6 +120,9 @@ describe('finding change requests', () => {
         calls.some((c) => c.path === '/change-requests?q=le') &&
         (screen.queryAllByTestId('request-row')[0]?.textContent ?? '').includes(FOUND.title),
     );
+    if (!older.answer) throw new Error('the older words were not asked about');
+    older.answer();
+    await settle();
     expect(calls.map((c) => c.path)).toContain('/change-requests?q=le');
     const rows = screen.getAllByTestId('request-row');
     expect(rows.map((row) => row.textContent).join()).not.toContain(OLDER.title);

@@ -23,7 +23,6 @@ import { DOMParser } from '@xmldom/xmldom';
 import type JSZip from 'jszip';
 import type { Package } from '../common/archive';
 import { validatePackage, type PackageProblem } from '../common/validate';
-import { rememberFaults } from '../common/written-faults';
 import { mergeDocxParts } from './unmodelled';
 import { LIST_USERS, listRenumbering, renumbered } from './keyed-parts';
 import { PartCarrier, relativeTarget } from './carry';
@@ -127,6 +126,8 @@ export async function writeMergedDocx(
   notices: string[] = [],
   /** the draft's changes the document does not hold (docx/unmodelled.ts), added to as it writes */
   lost: string[] = [],
+  /** faults Word would repair in the written document that none of the inputs had: the merge's self-check fails on them */
+  faults: string[] = [],
 ): Promise<Buffer> {
   // the draft's new lists under numbers Main used for new lists of its own: renumbered first
   sources = { ...sources, branch: await withDraftListsRenumbered(sources, limits) };
@@ -268,6 +269,7 @@ export async function writeMergedDocx(
       [mainPackage, readDocument(sources.branch, limits), readDocument(sources.base, limits)],
       written,
       limits,
+      faults,
     ),
   );
   return written;
@@ -313,7 +315,12 @@ const problemKey = (problem: PackageProblem): string => `${problem.where}\u0000$
  * Main's: a relationship or content type missing, a note or comment referred
  * to and not there, a section's header that is not one (common/validate.ts).
  */
-function repairNotices(inputs: Package[], written: Buffer, limits: Limits): string[] {
+function repairNotices(
+  inputs: Package[],
+  written: Buffer,
+  limits: Limits,
+  faults: string[],
+): string[] {
   const before = new Set(inputs.flatMap((input) => validatePackage(input).map(problemKey)));
   // read as Main was read: the parts it verifies and the ones it carries as bytes
   const found = validatePackage(readDocument(written, limits)).filter(
@@ -321,10 +328,7 @@ function repairNotices(inputs: Package[], written: Buffer, limits: Limits): stri
   );
   if (!found.length) return [];
   // the merge's self-check fails on them: the document is not written
-  rememberFaults(
-    written,
-    found.map((problem) => `${problem.where}: ${problem.message}`),
-  );
+  faults.push(...found.map((problem) => `${problem.where}: ${problem.message}`));
   return [
     `Word may repair this document on opening: ${found.map((problem) => `${problem.where}: ${problem.message}`).join('; ')}.`,
   ];

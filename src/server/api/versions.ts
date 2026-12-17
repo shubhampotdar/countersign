@@ -6,8 +6,9 @@ import * as api from '../../shared/api/versions';
 import { modelRef } from '../work/model-ref';
 import { extensionFor, mimeOf } from '../file-kinds';
 import type { Pos } from '../../engine';
-import { clipDeep } from '../bounds';
+import { clipDeep, clipText } from '../bounds';
 import { HttpError } from '../errors';
+import { attempt, OUTPUTS_NOT_CHECKED } from '../workflow/read-refusals';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { FileReply, OK, RawJson, type Route, route } from './route';
@@ -79,22 +80,30 @@ export function versionRoutes(wf: Workflow): Route[] {
           'A document has no formulas: this is for workbooks.',
         );
       // the key outputs in both versions, as the change request's diff places them. Where they
-      // cannot be placed (a limit lowered since), the diff shows none, and the trace follows none
-      let outputs: Array<{ id: number; label: string; before: Pos | null; after: Pos | null }> = [];
-      try {
-        const [inBefore, inAfter] = await Promise.all([
-          wf.outputPositions(file.id, { blob: modelRef(a) }),
-          wf.outputPositions(file.id, { blob: modelRef(b) }),
-        ]);
-        outputs = inAfter.map((o, i) => ({
-          id: o.id,
-          label: o.label,
-          after: o.pos,
-          before: inBefore[i]?.pos ?? null,
-        }));
-      } catch {
-        outputs = [];
-      }
+      // cannot be placed (a limit lowered since, a worker that stopped), the trace follows none
+      // and says so: never "nothing to follow" for what was not worked out
+      const placed = await attempt(
+        wf.log,
+        'Placing key outputs for a trace',
+        OUTPUTS_NOT_CHECKED,
+        async () => {
+          const [inBefore, inAfter] = await Promise.all([
+            wf.outputPositions(file.id, { blob: modelRef(a) }),
+            wf.outputPositions(file.id, { blob: modelRef(b) }),
+          ]);
+          return inAfter.map((o, i) => ({
+            id: o.id,
+            label: o.label,
+            after: o.pos,
+            before: inBefore[i]?.pos ?? null,
+          }));
+        },
+      );
+      const outputs: Array<{ id: number; label: string; before: Pos | null; after: Pos | null }> =
+        placed.ok ? placed.value : [];
+      const unplaced = placed.ok
+        ? undefined
+        : `Which key outputs this cell feeds could not be worked out. ${placed.refusal.message}`;
       const part = await wf.traceCell({
         a: modelRef(a),
         b: modelRef(b),
@@ -103,12 +112,13 @@ export function versionRoutes(wf: Workflow): Route[] {
       });
       if (part.noSuchSheet)
         throw new HttpError('not_found', 'The comparison has no sheet of that name on that side.');
-      if (!part.trace) return { trace: null };
+      if (!part.trace) return { trace: unplaced ? { notice: clipText(unplaced) } : null };
       let clipped = false;
       const cut = () => {
         clipped = true;
       };
-      const { movedBy, feeds, notice } = part.trace;
+      const { movedBy, feeds } = part.trace;
+      const notice = [part.trace.notice, unplaced].filter(Boolean).join(' ') || undefined;
       return {
         trace: {
           ...(movedBy
@@ -130,6 +140,35 @@ export function versionRoutes(wf: Workflow): Route[] {
         },
       };
     }),
+
+    route(
+      api.findInComparison,
+      inWorkspace('read', versionAt('a', 'b')),
+      async ({ params, query }) => {
+        const a = wf.version(params.a);
+        const b = wf.version(params.b);
+        if (a.fileId !== b.fileId)
+          throw new HttpError('invalid_request', 'Versions belong to different files.');
+        if (wf.file(a.fileId).kind !== 'xlsx')
+          throw new HttpError(
+            'invalid_request',
+            'A document has no sheets: this is for workbooks.',
+          );
+        // the same search in any letters is the same search, and is kept once
+        const part = await wf.findInComparison({
+          a: modelRef(a),
+          b: modelRef(b),
+          sheet: query.sheet,
+          q: query.q.toLowerCase(),
+          shown: api.FIND_SHOWN,
+          countMost: api.FIND_COUNT_MOST,
+        });
+        if (part.noSuchSheet)
+          throw new HttpError('not_found', 'The comparison has no sheet of that name.');
+        const { matches, count, more } = part;
+        return { matches, count, more };
+      },
+    ),
 
     route(
       api.compareVersions,

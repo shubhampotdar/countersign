@@ -283,6 +283,59 @@ export const removeKeyOutput = endpoint({
   response: Ok,
 });
 
+/** As many row keys as a workbook may have sheets kept (COUNTERSIGN_LIMIT_SHEETS' default). */
+export const MAX_ROW_KEYS = 500;
+
+/**
+ * "Match rows by…" (R3): the column whose values say which row of a sheet is which (an invoice
+ * number, a property id), so a comparison matches rows by it rather than by their content.
+ */
+export const RowKey = z.object({
+  /** the sheet as it was named when the key was set; matched in any letters, as Excel does */
+  sheet: z.string(),
+  /** 1-based: column A is 1 */
+  column: z.number().int(),
+});
+export type RowKey = z.infer<typeof RowKey>;
+
+/** A file's row keys, one per sheet, in the order of the sheets' names. */
+export const RowKeys = z.object({ rowKeys: z.array(RowKey) });
+export type RowKeys = z.infer<typeof RowKeys>;
+
+export const getRowKeys = endpoint({
+  method: 'GET',
+  path: '/files/:id/row-keys',
+  summary: 'The columns rows are matched by when versions of a workbook are compared',
+  access: 'user',
+  params: FileParams,
+  response: RowKeys,
+});
+
+/**
+ * One sheet's key: set, changed, or with `column: null` cleared; the other sheets' keys stay.
+ * A sheet is not checked against the workbook, as it may be in an earlier version only; a key a
+ * comparison cannot use is said with that comparison. A workbook only (400 otherwise); at most
+ * MAX_ROW_KEYS sheets. Owners and editors; audited, and on the file's activity (`file.row_key`: sheet,
+ * column, previousColumn).
+ */
+export const setRowKey = endpoint({
+  method: 'PUT',
+  path: '/files/:id/row-keys',
+  summary: 'Choose the column the rows of a sheet are matched by, or clear it',
+  access: 'user',
+  params: FileParams,
+  body: z.strictObject({
+    // a sheet name Excel allows: 1 to 31 characters, none of : \ / ? * [ ]
+    sheet: z
+      .string()
+      .min(1)
+      .max(31)
+      .regex(/^[^:\\/?*[\]]+$/, 'A sheet name cannot contain : \\ / ? * [ or ].'),
+    column: ColumnNumber.nullable(),
+  }),
+  response: RowKeys,
+});
+
 /** Read by its stamp when it has one, otherwise by the closest content. Stores the upload. */
 export const placeCopy = endpoint({
   method: 'POST',

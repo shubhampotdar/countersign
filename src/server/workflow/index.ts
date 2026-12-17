@@ -21,7 +21,7 @@ import type { WorkspaceRow } from '../db/tables/workspaces';
 import { errorFields, type Logger } from '../log';
 import type { EngineWork } from '../work/engine-work';
 import type { SheetWindowPart } from '../work/tasks/files';
-import type { TracePart } from '../work/tasks/comparing';
+import type { FindPart, TracePart } from '../work/tasks/comparing';
 import * as changeRequests from './change-requests';
 import * as approvals from './approvals';
 import * as checks from './checks';
@@ -90,16 +90,20 @@ export class Workflow {
     return this.results.of('modelJson', { kind, blob });
   }
 
-  /** Some rows and columns of one sheet of a stored workbook (not cached: the worker keeps the model). */
+  /**
+   * Some rows and columns of one sheet of a stored workbook: kept, shared while it is worked out,
+   * and a failure remembered, as every read the engine works out (a grid asks for the same
+   * windows again as it scrolls back)
+   */
   sheetWindow(
     kind: FileKind,
     blob: string,
     at: { sheet?: string; row: number; rows: number; col: number; cols: number },
   ): Promise<SheetWindowPart> {
-    return this.engine.run('sheetWindow', { kind, blob, ...at });
+    return this.results.of('sheetWindow', { kind, blob, ...at });
   }
 
-  /** Following formulas from one cell of a comparison of two stored workbooks. */
+  /** Following formulas from one cell of a comparison of two stored workbooks: kept, as above. */
   traceCell(args: {
     a: string;
     b: string;
@@ -109,7 +113,19 @@ export class Workflow {
     c: number;
     outputs: Array<{ id: number; label: string; before: Pos | null; after: Pos | null }>;
   }): Promise<TracePart> {
-    return this.engine.run('traceCell', args);
+    return this.results.of('traceCell', args);
+  }
+
+  /** "Find in this sheet" on a comparison of two stored workbooks: kept, as above. */
+  findInComparison(args: {
+    a: string;
+    b: string;
+    sheet: string;
+    q: string;
+    shown: number;
+    countMost: number;
+  }): Promise<FindPart> {
+    return this.results.of('findInComparison', args);
   }
 
   // workspaces and files
@@ -132,6 +148,7 @@ export class Workflow {
   readonly diffSummary = this.op(comparisons.diffSummary);
   readonly mapAnchorToVersion = this.op(comparisons.mapAnchorToVersion);
   readonly kindExamples = this.op(comparisons.kindExamples);
+  readonly setRowKey = this.op(comparisons.setRowKey);
 
   // key outputs
   readonly keyOutputs = this.op(keyOutputs.keyOutputs);

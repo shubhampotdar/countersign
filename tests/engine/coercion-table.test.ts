@@ -6,7 +6,9 @@
  * and where it is written down (realcheck r17, F10 and F11):
  *
  * - `documented`: Microsoft's page for the function says it (REPT, CHOOSE,
- *   EDATE, EOMONTH, WORKDAY, FACT, COMBIN, PERMUT, ISEVEN, ISODD: "truncated";
+ *   EDATE, EOMONTH, WORKDAY, FACT, COMBIN, PERMUT, ISEVEN, ISODD, and the
+ *   engineering conversions' number and places (DEC2BIN to HEX2OCT, BASE):
+ *   "truncated";
  *   SUM, COUNT, AVERAGE, MAX, MIN: logical values and text numbers typed as
  *   arguments are counted, in a reference they are not; N; INDEX: one row or
  *   column needs one index, outside the array is #REF!);
@@ -105,6 +107,25 @@ const ROWS: Row[] = [
   },
   { formula: 'ISEVEN(2.9)', kind: 'fraction', excel: true, source: 'documented' },
   { formula: 'ISODD(3.9)', kind: 'fraction', excel: true, source: 'documented' },
+  // the engineering conversions (the nineteenth review, minor 2): HyperFormula wrote the fraction
+  // in the base ("101.111…") and padded to the places rounded up
+  { formula: 'DEC2BIN(5.9)', kind: 'fraction', excel: '101', source: 'documented' },
+  { formula: 'DEC2BIN(5,4.7)', kind: 'fraction', excel: '0101', source: 'documented' },
+  { formula: 'DEC2BIN(-1.5)', kind: 'fraction', excel: '1111111111', source: 'documented' },
+  { formula: 'DEC2OCT(9.9)', kind: 'fraction', excel: '11', source: 'documented' },
+  { formula: 'DEC2OCT(9,3.5)', kind: 'fraction', excel: '011', source: 'documented' },
+  { formula: 'DEC2HEX(255.9)', kind: 'fraction', excel: 'FF', source: 'documented' },
+  { formula: 'DEC2HEX(255,4.2)', kind: 'fraction', excel: '00FF', source: 'documented' },
+  { formula: 'BIN2OCT("101",3.9)', kind: 'fraction', excel: '005', source: 'documented' },
+  { formula: 'BIN2HEX("101",3.9)', kind: 'fraction', excel: '005', source: 'documented' },
+  { formula: 'OCT2BIN("7",4.9)', kind: 'fraction', excel: '0111', source: 'documented' },
+  { formula: 'OCT2HEX("17",3.9)', kind: 'fraction', excel: '00F', source: 'documented' },
+  { formula: 'HEX2BIN("F",5.9)', kind: 'fraction', excel: '01111', source: 'documented' },
+  { formula: 'HEX2OCT("F",3.9)', kind: 'fraction', excel: '017', source: 'documented' },
+  { formula: 'BASE(10.9,2)', kind: 'fraction', excel: '1010', source: 'documented' },
+  { formula: 'BASE(10,2,5.9)', kind: 'fraction', excel: '01010', source: 'documented' },
+  // the Bessel functions' order: HyperFormula truncates it already
+  { formula: 'BESSELJ(1,1.9)', kind: 'fraction', excel: 0.44005058567713, source: 'documented' },
   // outside the array, and one row given one index
   { formula: 'INDEX(A1:A3,4)', kind: 'fraction', excel: err('#REF!'), source: 'documented' },
   { formula: 'INDEX(E1:I1,5)', kind: 'fraction', excel: 't', source: 'documented' },

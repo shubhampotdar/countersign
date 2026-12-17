@@ -51,8 +51,11 @@ export interface PoolSettings extends WorkerSettings {
 
 /** How long a client is asked to wait when the queue is full. */
 const RETRY_AFTER_SECONDS = 10;
-/** How long one person is asked to wait when they have too many tasks running. */
-const PERSON_RETRY_AFTER_SECONDS = 5;
+/**
+ * How long one person is asked to wait when they have too many tasks running: about what one
+ * task takes, so a page asking for several windows at once tries again soon.
+ */
+const PERSON_RETRY_AFTER_SECONDS = 2;
 
 /** The worker's module: built JavaScript in production, TypeScript through tsx in development. */
 function workerFile(): { filename: string; execArgv: string[] } {

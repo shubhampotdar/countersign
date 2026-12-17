@@ -13,6 +13,8 @@ import {
 } from '../../../shared/api/change-requests';
 import { can } from '../../access';
 import { useApi } from '../../api/hooks';
+import { useRowKeyChoice } from '../../components/xlsx-diff/useRowKeyChoice';
+import { getFile } from '../../../shared/api/files';
 import { useRest } from '../../api/useRest';
 import { MoreButton } from '../../components/MoreButton';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
@@ -50,6 +52,13 @@ export function ChangesTab({
     askAgain,
   } = useApi(getChangeRequestDiff, { params: { id: crId } });
   const focus = useMemo(() => focusFromParams(params), [params]);
+  // a sheet's key column is the file's, chosen by who may contribute to its workspace, not only
+  // by this request's author: the file's own page says who that is
+  const { data: file } = useApi(
+    getFile,
+    diff && diff.kind === 'xlsx' ? { params: { id: diff.from.fileId } } : null,
+  );
+  const pickRowKey = useRowKeyChoice(file?.file.id, file?.access, reloadDiff);
   const threads = useRest(
     listThreads,
     { params: { id: crId } },
@@ -131,6 +140,7 @@ export function ChangesTab({
         initialFocus={focus}
         outputs={diff.outputs}
         versions={{ before: diff.from.id, after: diff.to.id }}
+        onPickRowKey={pickRowKey}
       />
       {moreThreads}
     </KnownPeople>

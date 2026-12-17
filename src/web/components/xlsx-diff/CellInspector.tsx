@@ -22,6 +22,7 @@ import { NewComment, ThreadCard } from '../Comments';
 import { a1, cellKey, type Selection } from '../sheet-grid/addresses';
 import { STALE_REASON } from '../sheet-grid/cell-look';
 import type { CellTrace } from './trace';
+import type { TileState } from './tile-queue';
 import { TraceDetails } from './TraceDetails';
 
 const TYPE_LABEL: Record<CellChange['type'], string> = {
@@ -110,20 +111,49 @@ function StateBadge({
   return <span className="type-badge none">Unchanged</span>;
 }
 
+/**
+ * Where the cells of a comparison of stored versions come a tile at a time: whether the tile
+ * holding a cell is in, and a way to ask again for those that failed. Absent when the whole
+ * workbooks are at hand.
+ */
+export interface CellTiles {
+  before: (r: number, c: number) => TileState;
+  after: (r: number, c: number) => TileState;
+  retry: () => void;
+}
+
 function CellValue({
   title,
   side,
   cell,
+  state = 'loaded',
+  onRetry,
 }: {
   title: string;
   side: 'before' | 'after';
   cell: CellModel | undefined;
+  /** a cell not in a loaded tile is not known to be empty: said as loading, or not loaded */
+  state?: TileState;
+  onRetry?: () => void;
 }): ReactElement {
   return (
-    <div className={`valbox ${side}`}>
+    <div className={`valbox ${side}`} data-testid={`cell-${side}`}>
       <div className="tiny muted bold">{title}</div>
-      <div className="v">{cell?.text || '(empty)'}</div>
-      {cell?.formula ? <div className="f">={cell.formula}</div> : null}
+      {state === 'loading' && !cell ? (
+        <div className="v muted">Loading…</div>
+      ) : state === 'failed' && !cell ? (
+        <div className="v muted">
+          This cell could not be loaded.{' '}
+          <button type="button" className="btn sm" onClick={onRetry}>
+            Try again
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="v">{cell?.text || '(empty)'}</div>
+          {cell?.formula ? <div className="f">={cell.formula}</div> : null}
+        </>
+      )}
     </div>
   );
 }
@@ -141,6 +171,7 @@ export function CellInspector({
   crId,
   canComment,
   onThreadsChanged,
+  tiles,
 }: {
   sheet: SheetDiff;
   selected: Selection | null;
@@ -155,6 +186,7 @@ export function CellInspector({
   crId?: number;
   canComment?: boolean;
   onThreadsChanged?: () => void;
+  tiles?: CellTiles;
 }): ReactElement {
   if (!selected) return <KindLegend />;
   const onNewSide = selected.side === 'new';
@@ -204,13 +236,21 @@ export function CellInspector({
         </div>
       ) : null}
       {(beforeCell || change?.before) && !inserted ? (
-        <CellValue title="BEFORE" side="before" cell={beforeCell} />
+        <CellValue
+          title="BEFORE"
+          side="before"
+          cell={beforeCell}
+          state={oldR && oldC ? tiles?.before(oldR, oldC) : undefined}
+          onRetry={tiles?.retry}
+        />
       ) : null}
       {onNewSide ? (
         <CellValue
           title={inserted || sheet.status === 'added' ? 'NEW' : 'AFTER'}
           side="after"
           cell={afterCell}
+          state={tiles?.after(selected.r, selected.c)}
+          onRetry={tiles?.retry}
         />
       ) : null}
       {change?.type === 'recalc' ? (

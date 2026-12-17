@@ -389,6 +389,8 @@ function typeSlowly(text: string): void {
   }
 }
 
+const box = (): HTMLInputElement => screen.getByTestId('custom-input') as HTMLInputElement;
+
 describe('a final value typed in a clash (fourteenth web look, must 1)', () => {
   it('asks for one preview once the typing pauses, not one per key', async () => {
     const { calls } = openEditor('xlsx');
@@ -445,6 +447,14 @@ describe('a clash cut short in the preview', () => {
     ...previewFor(CELL_CLASH, call.body as Body),
     conflicts: [CLIPPED],
   });
+  // as the server answers: the clash cut short, carrying the decision sent for it
+  const decidedPreview = (call: FakeCall): object => {
+    const chosen = (call.body as Body).resolutions[CELL_CLASH.id];
+    return {
+      ...previewFor(CELL_CLASH, call.body as Body),
+      conflicts: [chosen === undefined ? CLIPPED : { ...CLIPPED, resolution: chosen }],
+    };
+  };
   it('cannot be decided as shown; fetched whole by the same rebase, then decided and saved', async () => {
     const { calls } = openEditor('xlsx', () => MERGED, {
       [`/drafts/${DRAFT_ID}/rebase-preview`]: clippedPreview,
@@ -477,6 +487,43 @@ describe('a clash cut short in the preview', () => {
     fireEvent.click(screen.getByTestId('put-on-newer-save'));
     await until(() => sent(calls, '/rebase').length === 1);
     expect(sent(calls, '/rebase')[0].resolutions).toEqual({ [CELL_CLASH.id]: 'branch' });
+  });
+
+  it('stays whole while it is decided: typed, paused, typed on, saved as typed (fifteenth look, must 1)', async () => {
+    const { calls } = openEditor('xlsx', () => MERGED, {
+      [`/drafts/${DRAFT_ID}/rebase-preview`]: decidedPreview,
+      [`/drafts/${DRAFT_ID}/rebase-conflict`]: () => ({
+        editedOn: OLD.id,
+        onto: NEWER.id,
+        conflict: { ...CELL_CLASH, branch: { exists: true, text: LONG } },
+      }),
+    });
+    await editCellsAndSave();
+    await askToPutOn();
+    fireEvent.click(screen.getByTestId('show-whole'));
+    await until(() => screen.queryByTestId('conflict-cut-short') === null);
+    const askedAbout = (text: string): boolean =>
+      sent(calls, '/rebase-preview').some(
+        (body) => body.resolutions[CELL_CLASH.id] === `custom:${text}`,
+      );
+    fireEvent.change(box(), { target: { value: 'ab' } });
+    await until(() => askedAbout('ab'));
+    await settle();
+    expect(screen.queryByTestId('conflict-cut-short')).toBeNull();
+    expect(box().readOnly).toBe(false);
+    fireEvent.change(box(), { target: { value: 'abcd' } });
+    await until(() => askedAbout('abcd'));
+    await settle();
+    expect(box().value).toBe('abcd');
+    // a choice after it keeps the clash whole as well
+    fireEvent.click(screen.getByTestId('choose-branch'));
+    await until(
+      () => sent(calls, '/rebase-preview').at(-1)?.resolutions[CELL_CLASH.id] === 'branch',
+    );
+    await settle();
+    expect(screen.queryByTestId('conflict-cut-short')).toBeNull();
+    expect(unavailable(screen.getByTestId('choose-main'))).toBe(false);
+    expect(wholeAsks(calls)).toHaveLength(1);
   });
 
   it('a clash the server no longer has: said, and the clashes compared again', async () => {

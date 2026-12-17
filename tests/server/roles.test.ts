@@ -158,6 +158,8 @@ const NEEDS: Record<string, Need> = {
   'GET /files/:id/versions': 'viewer',
   'GET /files/:id/drafts': 'viewer',
   'GET /files/:id/blame': 'viewer',
+  'GET /files/:id/row-keys': 'viewer',
+  'PUT /files/:id/row-keys': 'editor',
   'GET /files/:id/since/:vid': 'viewer',
   'POST /files/:id/drafts': 'editor',
   'POST /files/:id/place': 'editor',
@@ -171,6 +173,7 @@ const NEEDS: Record<string, Need> = {
   'GET /versions/:id/download': 'viewer',
   'GET /versions/:a/compare/:b': 'viewer',
   'GET /versions/:a/trace/:b': 'viewer',
+  'GET /versions/:a/compare/:b/find': 'viewer',
   'POST /versions/:id/lock': 'owner',
   'POST /versions/:id/tag': 'owner',
 

@@ -1,46 +1,69 @@
 /**
- * What the package validator found in a file the engine wrote that none of
- * the files it was written from had: a fault Excel or Word would repair on
- * opening. Such a file must not leave the engine: an edit that would write
- * one is refused, and a merge's self-check fails on its output (each engine's
- * parse attaches what is kept here to the model it reads, by the file's
- * content hash).
+ * What a merge found in a file it wrote: the package validator's faults (a
+ * fault Excel or Word would repair on opening that none of the files it was
+ * written from had), and what it could not merge outside the cells
+ * (xlsx/unmodelled.ts). A merge's self-check fails on them.
+ *
+ * A verdict belongs to one merge, not to the bytes: two merges of different
+ * inputs can write the same file, and only one of them may have failed to
+ * carry a change. So each merge keeps its own (`WrittenVerdicts`, held by
+ * the merge result), and its self-check reads the verdict of the file it is
+ * given: never from a store shared by every merge in the process.
  */
 import { createHash } from 'node:crypto';
 import type { Package } from './archive';
 import { UnsafeOutputError } from './errors';
 import { validatePackage, type PackageProblem } from './validate';
 
+/** What one merge found in a file it wrote; empty lists when it found nothing. */
+export interface WrittenVerdict {
+  /** what the merge could not merge outside the cells, one sentence each (workbooks) */
+  unmerged: string[];
+  /** faults the application would repair on opening that none of the inputs had */
+  faults: string[];
+  /** with `faults`: what a person can do instead (`cannotMergeYet`) */
+  wayThrough?: string;
+}
+
+export const NO_VERDICT: WrittenVerdict = Object.freeze({
+  unmerged: [],
+  faults: [],
+}) as WrittenVerdict;
+
 const hashOf = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-/** The latest written files' faults (a few: the check reads each soon after the write). */
-const faultsByFile = new Map<string, { faults: string[]; way?: string }>();
-const KEPT_FILES = 32;
+/** The bytes each model was read from (a parse notes them): how a self-check knows which written file it holds. */
+const readFrom = new WeakMap<object, Uint8Array>();
 
-/** Keep what the validator found in `bytes`, a file the engine wrote. */
-export function rememberFaults(
-  bytes: Uint8Array,
-  faults: string[],
-  /** what a person can do instead, when the change that led to the faults is one the engine cannot merge yet */
-  way?: string,
-): void {
-  const key = hashOf(bytes);
-  faultsByFile.delete(key);
-  faultsByFile.set(key, way ? { faults, way } : { faults });
-  while (faultsByFile.size > KEPT_FILES)
-    faultsByFile.delete(faultsByFile.keys().next().value as string);
+/** Note the bytes `model` was read from. */
+export function noteReadFrom(model: object, bytes: Uint8Array): void {
+  readFrom.set(model, bytes);
 }
 
-/** What the validator found in a file the engine wrote; empty for any other file. */
-export function faultsOf(bytes: Uint8Array): string[] {
-  if (!faultsByFile.size) return [];
-  return faultsByFile.get(hashOf(bytes))?.faults ?? [];
-}
+/**
+ * The verdicts of the files one merge wrote, by their content. Each merge
+ * result holds its own: the merge's inputs are fixed, so the same bytes
+ * written again by it carry the same verdict.
+ */
+export class WrittenVerdicts {
+  private readonly byFile = new Map<string, WrittenVerdict>();
 
-/** What a person can do instead, kept with a written file's faults (`rememberFaults`). */
-export function wayThroughOf(bytes: Uint8Array): string | undefined {
-  if (!faultsByFile.size) return undefined;
-  return faultsByFile.get(hashOf(bytes))?.way;
+  /** Keep the verdict on `bytes`, a file this merge wrote (nothing is kept for a clean one). */
+  record(bytes: Uint8Array, verdict: WrittenVerdict): void {
+    if (!verdict.unmerged.length && !verdict.faults.length) return;
+    const key = hashOf(bytes);
+    this.byFile.delete(key);
+    this.byFile.set(key, verdict);
+    // a merge writes its file a few times at most (preview, merge); a long-held result stays small
+    while (this.byFile.size > 8) this.byFile.delete(this.byFile.keys().next().value as string);
+  }
+
+  /** This merge's verdict on the file `model` was read from: none for a file it did not write, or wrote clean. */
+  of(model: object): WrittenVerdict {
+    if (!this.byFile.size) return NO_VERDICT;
+    const bytes = readFrom.get(model);
+    return (bytes && this.byFile.get(hashOf(bytes))) || NO_VERDICT;
+  }
 }
 
 /**

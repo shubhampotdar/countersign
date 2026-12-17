@@ -14,6 +14,7 @@ import { ErrorState } from './states';
 import type { Place } from './xlsx-diff/items';
 import { XlsxDiffView } from './xlsx-diff/XlsxDiffView';
 import type { ComparedVersions } from './xlsx-diff/useServerTrace';
+import type { PickRowKey } from './xlsx-diff/useRowKeyChoice';
 
 export function ComparisonView({
   diff,
@@ -22,6 +23,7 @@ export function ComparisonView({
   initialFocus,
   outputs,
   versions,
+  onPickRowKey,
 }: {
   diff: WorkbookDiff | DocDiff;
   /** whole models: always for a document; for a workbook only without `versions` */
@@ -33,6 +35,8 @@ export function ComparisonView({
   outputs?: KeyOutputPlacement[] | null;
   /** for a workbook: the stored versions compared, so its sheets are drawn from windows */
   versions?: ComparedVersions;
+  /** for a workbook: keeps the column a sheet's rows are matched by, where it may be chosen */
+  onPickRowKey?: PickRowKey;
 }): ReactElement {
   const workbooks = before && after && 'sheets' in before && 'sheets' in after;
   if ('sheets' in diff && (versions || workbooks)) {
@@ -44,6 +48,7 @@ export function ComparisonView({
         initialFocus={initialFocus}
         outputs={outputs}
         versions={versions}
+        onPickRowKey={onPickRowKey}
       />
     );
   }

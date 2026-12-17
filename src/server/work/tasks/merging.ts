@@ -4,6 +4,7 @@
  * The merge itself is kept in the worker's cache, so each of these computes it
  * once; only plain results go back to the request thread.
  */
+import type { CombinedParagraph } from '../../bounds';
 import { createHash } from 'node:crypto';
 import {
   type AnyModel,
@@ -53,6 +54,11 @@ export interface MergeSummary {
   stats: MergeStats;
   /** what to know when a work budget made the merge coarser than usual (D14) */
   notices: string[];
+  /**
+   * a document merge's: the paragraphs it combined from both sides' edits, where each is in the
+   * merged file and its whole text; absent when it combined none
+   */
+  combined?: CombinedParagraph[];
 }
 
 /**
@@ -73,12 +79,25 @@ export async function merge(ctx: WorkContext, args: MergeKey): Promise<MergeSumm
     unresolved: result.unresolved,
     stats: statsOf(args.kind, result.stats),
     notices: result.notices ?? [],
+    ...combinedBy(result),
   };
 }
 
-/** Write the merged file for a merge whose conflicts are all decided; kept by `readBack`. */
-async function write(ctx: WorkContext, key: MergeKey): Promise<WriteOutcome> {
-  const result = await ctx.models.merged(key);
+/** The paragraphs a document merge combined (DocMergeResult.combined), when it combined any. */
+function combinedBy(merged: EngineMergeResult<AnyModel>): { combined?: CombinedParagraph[] } {
+  const { combined } = merged as EngineMergeResult<AnyModel> & { combined?: CombinedParagraph[] };
+  return combined?.length ? { combined: combined.map(({ block, text }) => ({ block, text })) } : {};
+}
+
+/**
+ * Write the merged file for a merge whose conflicts are all decided, by `result`: the merge
+ * that writes it keeps its verdict on the file, for its own self-check (`readBack`).
+ */
+async function write(
+  ctx: WorkContext,
+  key: MergeKey,
+  result: EngineMergeResult<AnyModel>,
+): Promise<WriteOutcome> {
   const [base, main, branch] = await Promise.all([
     ctx.blobs.get(blobOf(key.base)),
     ctx.blobs.get(blobOf(key.main)),
@@ -99,8 +118,10 @@ async function readBack(
   key: MergeKey,
 ): Promise<{ out: WriteOutcome; model: AnyModel; check: SelfCheckResult }> {
   return ctx.models.memo(`write:${mergeId(key)}:read`, async () => {
-    const out = await write(ctx, key);
+    // one merge result writes the file and checks it: only the result that wrote a file holds its
+    // verdict, and one asked for again (dropped from the cache meanwhile) would hold none
     const result = await ctx.models.merged(key);
+    const out = await write(ctx, key, result);
     // check the bytes that will be stored, not the merge held in memory
     const model = await engineFor(key.kind).parse(out.buffer, { limits: ctx.limits });
     return { out, model, check: result.selfCheck(model) };
@@ -140,7 +161,11 @@ export async function writeMerge(
 }> {
   const { out, model, check } = await readBack(ctx, args);
   const blob = check.ok ? await ctx.blobs.put(out.buffer) : null;
-  if (blob) await ctx.models.memo(`model:${args.kind}:${blob}`, () => Promise.resolve(model));
+  // kept as the stored file's model only when it carries no verdict of this merge: the engine sets
+  // that on the model itself, and the same bytes read later as a plain file, or written by
+  // another merge, are not this merge
+  if (blob && !carriesVerdict(model))
+    await ctx.models.memo(`model:${args.kind}:${blob}`, () => Promise.resolve(model));
   return {
     blob,
     size: out.buffer.length,
@@ -150,6 +175,11 @@ export async function writeMerge(
     notRecalculated: out.notRecalculated ?? [],
     check,
   };
+}
+
+/** Whether a model read back from a merge's file holds that merge's verdict on it. */
+function carriesVerdict(model: AnyModel): boolean {
+  return ['unmerged', 'faults', 'wayThrough'].some((field) => field in model);
 }
 
 /**
@@ -482,7 +512,7 @@ export async function rebaseMerge(
     edits: CellEdit[];
     blocks: ParagraphEdit[];
     resolutions: Resolutions;
-    /** documents: `false` asks about two edits to different words of one paragraph (MergeKey) */
+    /** documents: `false` asks about two edits to different sentences of one paragraph (MergeKey) */
     combineWords?: false;
   },
 ): Promise<RebaseWorked> {

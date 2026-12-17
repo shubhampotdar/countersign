@@ -277,6 +277,14 @@ describe('every route', () => {
     ).toEqual({ reviewers: ['pt'] });
   });
 
+  it('matches a sheet’s rows by a column, and says so', async () => {
+    const set = { json: { sheet: 'Model', column: 1 } };
+    const keys = { rowKeys: [{ sheet: 'Model', column: 1 }] };
+    expect(await ok('PUT', `/files/${model.id}/row-keys`, set)).toEqual(keys);
+    expect(await ok('GET', `/files/${model.id}/row-keys`)).toEqual(keys);
+    await ok('PUT', `/files/${model.id}/row-keys`, { json: { sheet: 'Model', column: null } });
+  });
+
   it('looks back through the history of Main', async () => {
     const first = model.mainVersionId;
     await ok('GET', `/versions/${merged.id}`);
@@ -284,6 +292,7 @@ describe('every route', () => {
     await ok('GET', `/versions/${merged.id}/sheet-window?rows=20&cols=10`);
     await ok('GET', `/versions/${first}/compare/${merged.id}`);
     await ok('GET', `/versions/${first}/trace/${merged.id}?side=new&sheet=Returns&r=1&c=1`);
+    await ok('GET', `/versions/${first}/compare/${merged.id}/find?sheet=Returns&q=1`);
     await ok('POST', `/versions/${first}/tag`, { json: { tag: 'As sent' } });
     const locked = await ok<VersionView>('POST', `/versions/${first}/lock`, {
       json: { name: 'Sent to lender' },

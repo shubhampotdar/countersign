@@ -19,10 +19,10 @@
  */
 import {
   lookupAnyCase,
+  movedRefText,
   refText,
   rewriteRefs,
   scanRefs,
-  transformFormula,
   transformRef,
   type AxisMap,
   type RefToken,
@@ -213,6 +213,13 @@ export interface RecordRangesInput {
 export interface RecordRanges {
   formula: string;
   edited: SideName[];
+  /**
+   * A record the other side inserted at an end a side moved (between a
+   * record its range keeps and one it let go): whether the range takes it in
+   * is the person's to say (the nineteenth review, minor 1). The formula is
+   * the reading that takes it in.
+   */
+  ambiguous?: true;
 }
 
 /**
@@ -257,10 +264,12 @@ export function recordRangesDetailed(input: RecordRangesInput): RecordRanges | u
   if (edited.length === 2 && shape.main !== shape.branch) return undefined;
   const textFrom: SideName = edited.length === 1 ? edited[0] : 'main';
   const placed: string[] = [];
+  let ambiguous = false;
   for (const [i, was] of refs.base.entries()) {
     const one = placeRef(input, i, was, refs.main[i], refs.branch[i], refs[textFrom][i], textFrom);
     if (one === undefined) return undefined;
     if (one.edited) for (const side of one.edited) if (!edited.includes(side)) edited.push(side);
+    if (one.ambiguous) ambiguous = true;
     placed.push(one.text);
   }
   const own = formulas[textFrom].formula;
@@ -270,7 +279,11 @@ export function recordRangesDetailed(input: RecordRangesInput): RecordRanges | u
     out += own.slice(pos, ref.start) + placed[i];
     pos = ref.end;
   }
-  return { formula: out + own.slice(pos), edited };
+  return {
+    formula: out + own.slice(pos),
+    edited,
+    ...(ambiguous ? { ambiguous: true as const } : {}),
+  };
 }
 
 /** A version's reference in the merged file, and the transform that put it there. */
@@ -311,7 +324,7 @@ function placeRef(
   theirs: RefToken,
   shown: RefToken,
   textFrom: SideName,
-): { text: string; edited?: SideName[] } | undefined {
+): { text: string; edited?: SideName[]; ambiguous?: boolean } | undefined {
   const own = { main: mine, branch: theirs };
   const moved = {
     main: movedOnly(was, mine, input.base.sheet, input.fromBase.main),
@@ -338,9 +351,13 @@ function placeRef(
     // both moved it by their rows only: every record any version's range covers
     const placedHere = intoMerged(input, 'main', mine);
     if (!placedHere) return { text: input.main.formula.slice(mine.start, mine.end) };
-    if (!placedHere.moved || placedHere.transform.newName === null) return { text: '#REF!' };
-    let least = Math.min(placedHere.moved.r1, placedHere.moved.r2);
-    let most = Math.max(placedHere.moved.r1, placedHere.moved.r2);
+    if (placedHere.transform.newName === null) return { text: '#REF!' };
+    // Main's own ends may be records the other side moved (a sort): then its range is where the
+    // records went, the hulls below; #REF! only when no record of any version's range survives
+    const placed = placedHere.moved ?? columnsOnly(mine, placedHere.transform);
+    if (!placed) return { text: '#REF!' };
+    let least = placedHere.moved ? Math.min(placed.r1, placed.r2) : Infinity;
+    let most = placedHere.moved ? Math.max(placed.r1, placed.r2) : -Infinity;
     for (const [version, ref] of [
       ['base', was],
       ['main', mine],
@@ -351,7 +368,8 @@ function placeRef(
       least = Math.min(least, hull[0]);
       most = Math.max(most, hull[1]);
     }
-    return { text: write({ ...placedHere.moved, r1: least, r2: most }, placedHere.transform) };
+    if (!Number.isFinite(least)) return { text: '#REF!' };
+    return { text: write({ ...placed, r1: least, r2: most }, placedHere.transform) };
   }
   // a side made the range longer or shorter: its records, with the other side's inserted next to them
   const results = reshaped.map((side) =>
@@ -360,7 +378,11 @@ function placeRef(
   if (results.some((one) => one === undefined)) return undefined;
   const texts = results.map((one) => one && write(one.ref, one.transform));
   if (texts.length === 2 && texts[0] !== texts[1]) return undefined;
-  return { text: must(texts[0], 'a reshaped range is placed'), edited: reshaped };
+  return {
+    text: must(texts[0], 'a reshaped range is placed'),
+    edited: reshaped,
+    ambiguous: results.some((one) => one?.ambiguous),
+  };
 }
 
 const otherOf = (side: SideName): SideName => (side === 'main' ? 'branch' : 'main');
@@ -378,16 +400,20 @@ function reshapedRange(
   otherRef: RefToken,
   was: RefToken,
   otherMovedOnly: boolean,
-): { ref: RefToken; transform: SheetTransform } | undefined {
+): { ref: RefToken; transform: SheetTransform; ambiguous?: boolean } | undefined {
   const placedHere = intoMerged(input, side, ref);
-  if (!placedHere?.moved || placedHere.transform.newName === null) return undefined;
+  let ambiguous = false;
+  if (!placedHere || placedHere.transform.newName === null) return undefined;
+  // the side's ends may be records the other side moved (a sort): its records' hull places it
+  const placed = placedHere.moved ?? columnsOnly(ref, placedHere.transform);
+  if (!placed) return undefined;
   const hull = mergedHull(input, side, ref);
   if (!hull) return undefined;
   let [least, most] = hull;
   // a range the side stretched over its own lines added past the end reads "through the last
   // record", so it reaches the other side's added past it too (formula.ts `AppendedRun`): the
   // end as the side's map places it, never short of the records' hull
-  most = Math.max(most, span(placedHere.moved)[1]);
+  if (placedHere.moved) most = Math.max(most, span(placedHere.moved)[1]);
   const other = otherOf(side);
   const fromBaseSide = lookupAnyCase(input.fromBase[side], was.sheet ?? input.base.sheet);
   const fromBaseOther = lookupAnyCase(input.fromBase[other], was.sheet ?? input.base.sheet);
@@ -415,6 +441,8 @@ function reshapedRange(
         const strictlyInside =
           before !== undefined && after !== undefined && before >= baseLo && after <= baseHi;
         if (!strictlyInside || !(keeps(before) || keeps(after))) continue;
+        // next to a record the range keeps and one it let go: at the end the side moved
+        if (keeps(before) !== keeps(after)) ambiguous = true;
         const into = otherInto.rows.record(y);
         if (into === null) continue;
         least = Math.min(least, into);
@@ -422,7 +450,18 @@ function reshapedRange(
       }
     }
   }
-  return { ref: { ...placedHere.moved, r1: least, r2: most }, transform: placedHere.transform };
+  return { ref: { ...placed, r1: least, r2: most }, transform: placedHere.transform, ambiguous };
+}
+
+/**
+ * A range with only its columns placed in the merged file (its rows to be
+ * set from where its records went); null when none of its columns survives.
+ */
+function columnsOnly(ref: RefToken, transform: SheetTransform): RefToken | null {
+  if (ref.kind === 'rows') return { ...ref };
+  const first = transform.cols.rangeStart(ref.c1, ref.c2);
+  const last = transform.cols.rangeEnd(ref.c1, ref.c2);
+  return first === null || last === null ? null : { ...ref, c1: first, c2: last };
 }
 
 /** A range's rows, least first. */
@@ -676,23 +715,26 @@ export function recordRows(
  * defined names, print areas, and the thresholds and formulas of rules.
  */
 export function recordsFormula(formula: string, ownSheet: string, lookup: TransformLookup): string {
-  const moved = transformFormula(formula, ownSheet, lookup);
-  const before = scanRefs(formula);
-  const after = scanRefs(moved);
-  if (before.length !== after.length) return moved;
-  let i = -1;
-  return rewriteRefs(moved, (ref) => {
-    i++;
-    const was = before[i];
-    if (!multiRow(was) || was.sheet?.includes(':') || ref.kind !== was.kind) return null;
-    const transform = lookupAnyCase(lookup, was.sheet ?? ownSheet);
-    if (!transform?.newName) return null;
-    const rows = recordRows(transform.rows, was.r1, was.r2, [
-      Math.min(ref.r1, ref.r2),
-      Math.max(ref.r1, ref.r2),
-    ]);
-    if (!rows || (rows[0] === Math.min(ref.r1, ref.r2) && rows[1] === Math.max(ref.r1, ref.r2)))
-      return null;
-    return refText({ ...ref, r1: rows[0], r2: rows[1] }, ref.sheet);
+  return rewriteRefs(formula, (ref) => {
+    const plain = (): string | null => movedRefText(ref, ownSheet, lookup);
+    if (!multiRow(ref) || ref.sheet?.includes(':')) return plain();
+    const transform = lookupAnyCase(lookup, ref.sheet ?? ownSheet);
+    if (!transform?.newName) return plain();
+    const moved = transformRef(ref, transform);
+    // its ends may be records moved elsewhere (a sort): its columns placed, its rows where its records went
+    const placed = moved ?? columnsOnly(ref, transform);
+    if (!placed) return '#REF!';
+    const rows = recordRows(transform.rows, ref.r1, ref.r2, moved ? span(moved) : null);
+    if (!rows) return '#REF!';
+    const out = { ...placed, r1: rows[0], r2: rows[1] };
+    const [lo, hi] = span(ref);
+    const unmoved =
+      rows[0] === lo &&
+      rows[1] === hi &&
+      out.c1 === ref.c1 &&
+      out.c2 === ref.c2 &&
+      (ref.sheet === undefined || transform.newName === ref.sheet);
+    if (unmoved) return null;
+    return refText(out, ref.sheet !== undefined ? transform.newName : undefined);
   });
 }

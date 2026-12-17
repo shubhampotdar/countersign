@@ -10,6 +10,7 @@ import { App } from '../../src/web/App';
 import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import { TEST_EVIDENCE_KEY } from './instances';
+import { settle, until } from './page-clock';
 import workspace from './fixtures/workspaces-1.json';
 
 const INSTANCE: InstanceInfo = {
@@ -77,7 +78,8 @@ describe('P12 joining a workspace while signed in', () => {
     openAt('/invite#tok-1');
     fireEvent.click(await screen.findByTestId('join'));
     await screen.findByRole('heading', { name: workspace.workspace.name });
-    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    await until(() => api.calls.filter((c) => c.path === '/bootstrap').length >= 2);
+    await settle();
     expect(api.calls.filter((c) => c.path === '/bootstrap')).toHaveLength(2);
   });
 });

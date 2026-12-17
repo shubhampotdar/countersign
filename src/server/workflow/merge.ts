@@ -20,7 +20,14 @@ import { plural } from '../text';
 import { type Comparison, compareVersions } from './comparisons';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
-import { computeMerge, interactions, mergeChecks, type MergePlan, wordsApart } from './merge-plan';
+import {
+  combinesWords,
+  computeMerge,
+  interactions,
+  mergeChecks,
+  type MergePlan,
+} from './merge-plan';
+import { changedSinceShown } from './files';
 import { allBlockers, mergeBlockers } from './merge-rules';
 import { selfCheckRefusal } from './refusals';
 import { storeNotCarried, withoutNotCarried } from '../not-carried';
@@ -144,7 +151,7 @@ export async function merge(
    * requires them): the merge is of those or of nothing. Without them, of
    * the newest when it starts.
    */
-  shown?: { mainVersionId: number; draftVersionId: number },
+  shown?: { mainVersionId: number; draftVersionId: number; combineWords?: boolean | null },
 ): Promise<VersionRow> {
   const { db, records } = core;
   const cr = records.cr(crId);
@@ -175,6 +182,11 @@ export async function merge(
   const plan = await computeMerge(core, crId, resolutions);
   if (plan.head.id !== startHead) headMoved();
   if (plan.main.id !== startMain) mainMoved();
+  const kind = records.file(cr.fileId).kind;
+  // nor a merge worked out with another setting than the preview's: its decisions were of those conflicts
+  if (shown?.combineWords !== undefined && combinesWords(plan, kind) !== shown.combineWords)
+    wordsSettingChanged();
+  refuseGone(plan, resolutions);
   if (plan.unresolved.length)
     throw new HttpError(
       'conflict',
@@ -257,9 +269,9 @@ export async function merge(
       mergeChecks: JSON.stringify(checkedAtMerge),
       // which approvals counted, as they stood when the merge was made: the evidence keeps this
       approvals: versionId === null ? null : JSON.stringify(reviewVerdicts(core, crId)),
-      // a document's: whether edits to different words of one paragraph were combined, as the
-      // merge was made (its key), or as the workspace says when Main had not moved
-      combineWords: combinedWords(core, file, plan),
+      // a document's: whether edits to different sentences of one paragraph were combined, as the
+      // merge was made (its key); none when Main had not moved and nothing was combined
+      combineWords: combinedWords(file, plan),
     });
   };
   const scope = { workspace: file.workspaceId, file: file.id, cr: crId };
@@ -293,6 +305,10 @@ export async function merge(
     // the merge was computed against the Main it saw: between then and now another merge into
     // this file, or of this change request, may have landed, and writing would undo it
     if (records.file(file.id).mainVersionId !== plan.main.id) mainMoved();
+    // nor the workspace's setting changed while it was written: its conflicts were not these
+    const planned = combinesWords(plan, file.kind);
+    if (planned !== null && planned !== records.workspace(file.workspaceId).combineWords)
+      wordsSettingChanged();
     if (records.cr(crId).status !== 'open')
       throw new HttpError('conflict', 'This change request is no longer open.', {
         reason: 'request_not_open',
@@ -397,13 +413,37 @@ function decisionsDigest(conflicts: readonly MergeConflict[]): {
   return { choices, decisionsDigest: createHash('sha256').update(token).digest('hex') };
 }
 
-/** 1 or 0 for a merge of documents (were edits to different words of a paragraph combined?), null for a workbook. */
-function combinedWords(
-  core: WorkflowCore,
-  file: { kind: FileKind; workspaceId: number },
-  plan: MergePlan,
-): number | null {
-  if (file.kind !== 'docx') return null;
-  const asked = plan.key ? plan.key.combineWords : wordsApart(core, file).combineWords;
-  return asked === false ? 0 : 1;
+/** 1 or 0 for a merge of documents (were edits to different sentences of a paragraph combined?), null for a workbook. */
+function combinedWords(file: { kind: FileKind }, plan: MergePlan): number | null {
+  const combined = combinesWords(plan, file.kind);
+  return combined === null ? null : Number(combined);
+}
+
+function wordsSettingChanged(): never {
+  changedSinceShown(
+    'The workspace’s setting for combining edits to different sentences of a paragraph',
+  );
+}
+
+/**
+ * Each decision must be for a conflict this merge has: one for a conflict that went away (the
+ * setting or the files changed since the preview) was made about something no longer there,
+ * and merging past it would do what nobody decided. Refused, never dropped.
+ */
+function refuseGone(plan: MergePlan, resolutions: Resolutions): void {
+  const present = new Set(plan.conflicts.map((c) => c.id));
+  const gone = Object.keys(resolutions).filter((id) => !present.has(id));
+  if (!gone.length) return;
+  throw new HttpError(
+    'conflict',
+    `${plural(gone.length, 'decision')} ${gone.length === 1 ? 'is' : 'are'} for a conflict this merge no longer has, so nothing was merged. Look at the merge again and decide what it has now.`,
+    {
+      reason: 'changed_since_shown',
+      fields: gone.slice(0, CONFLICTS_PAGE).map((id) => ({
+        path: clipText(`resolutions.${id}`),
+        message: 'is not a conflict of this merge',
+      })),
+      fieldCount: gone.length,
+    },
+  );
 }

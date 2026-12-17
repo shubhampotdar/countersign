@@ -52,14 +52,14 @@ describe('the merge rules', () => {
     expect(sent).toMatchObject({ dismissStaleApprovals: !workspace.dismissStaleApprovals });
   });
 
-  it('turns off combining edits to different words of one paragraph, and says what that means', async () => {
+  it('turns off combining edits to different sentences of one paragraph, and says what that means', async () => {
     const api = fakeApi({
       '/bootstrap': bootstrap,
       [SETTINGS]: { ...workspace, combineWords: false },
       [REVIEWERS]: REVIEWER_PAGE,
     });
     renderRules();
-    const toggle = screen.getByRole('checkbox', { name: /Combine edits to different words/ });
+    const toggle = screen.getByRole('checkbox', { name: /Combine edits to different sentences/ });
     expect((toggle as HTMLInputElement).checked).toBe(true);
     expect(toggle.getAttribute('aria-describedby')).not.toBeNull();
     const hint = document.getElementById(toggle.getAttribute('aria-describedby') ?? '');

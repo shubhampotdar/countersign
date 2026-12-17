@@ -5,6 +5,7 @@
  * content hashes involved, so the change request page, the merge preview and
  * the merge itself compute each one once.
  */
+import type { CombinedParagraph } from '../bounds';
 import type { FileKind, MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { modelRef } from '../work/model-ref';
 import type { Interactions, MergeTimeCheck, WriterPlan } from '../../shared/api/change-requests';
@@ -32,6 +33,8 @@ export interface MergePlan {
   notices: string[];
   /** what names the merge for the engine tasks; null when Main has not moved */
   key: MergeKey | null;
+  /** a document merge's: the paragraphs it combined, where they are in the merged file */
+  combined?: CombinedParagraph[];
 }
 
 /** Three-way merge of the draft into Main, as a dry run. */
@@ -74,7 +77,7 @@ export async function computeMerge(
 
 /**
  * The workspace's choice for a merge of documents: `{ combineWords: false }` when it asks about
- * two edits to different words of one paragraph, nothing when it combines them (the engine's
+ * two edits to different sentences of one paragraph, nothing when it combines them (the engine's
  * default) or the file is a workbook.
  */
 export function wordsApart(
@@ -83,6 +86,16 @@ export function wordsApart(
 ): { combineWords?: false } {
   if (file.kind !== 'docx') return {};
   return core.records.workspace(file.workspaceId).combineWords ? {} : { combineWords: false };
+}
+
+/**
+ * Whether a planned merge combines edits to different sentences of one paragraph (true) or asks
+ * about them (false), as it was worked out; null when the setting plays no part (a workbook, or
+ * Main has not moved, so nothing is merged).
+ */
+export function combinesWords(plan: MergePlan, kind: FileKind): boolean | null {
+  if (kind !== 'docx' || !plan.key) return null;
+  return plan.key.combineWords !== false;
 }
 
 /**

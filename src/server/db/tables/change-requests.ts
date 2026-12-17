@@ -31,8 +31,11 @@ export interface ChangeRequestWithCounts {
   status: ChangeRequestStatus;
   workspaceId: number;
   kind: FileKind;
+  fileId: number;
   /** JSON diff counts */
   counts: string;
+  /** what the summary was stored by: the engine's counting, with the file's row keys if any */
+  engine: string;
 }
 
 /** Which change requests a search wants; every field left out matches all. */
@@ -225,13 +228,16 @@ export class ChangeRequests {
   }
 
   /** Change requests that are not closed and whose diff summary is stored under `engine`. */
+  /** With summaries stored by `engine`, alone or with any row keys (`engine+…`). */
   withStoredCounts(engine: string): ChangeRequestWithCounts[] {
     return this.sql.all<ChangeRequestWithCounts>(
-      `SELECT cr.id, cr.number, cr.title, cr.status, cr.workspace_id, f.kind, s.counts
+      `SELECT cr.id, cr.number, cr.title, cr.status, cr.workspace_id, f.kind, cr.file_id, s.counts, s.engine
        FROM change_requests cr JOIN drafts d ON d.id = cr.draft_id JOIN files f ON f.id = cr.file_id
        JOIN versions b ON b.id = d.base_version_id JOIN versions h ON h.id = d.head_version_id
-       JOIN diff_summaries s ON s.a_blob = b.blob AND s.b_blob = h.blob AND s.engine = ?
+       JOIN diff_summaries s ON s.a_blob = b.blob AND s.b_blob = h.blob
+         AND (s.engine = ? OR s.engine LIKE ? || '+%')
        WHERE cr.status != 'closed'`,
+      engine,
       engine,
     );
   }

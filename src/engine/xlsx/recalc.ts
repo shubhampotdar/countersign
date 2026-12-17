@@ -28,7 +28,6 @@ import {
   HyperFormula,
   type ConfigParams,
   type RawCellContent,
-  type Sheets,
   type SimpleCellAddress,
   type SimpleCellRange,
 } from 'hyperformula';
@@ -73,7 +72,9 @@ import {
 } from './types';
 import { dateToSerial, formatValue, isError } from './values';
 import { asExcelText, excelDigits, installExcelRounding } from './excel-rounding';
+import { textConverters } from './text-readers';
 import { GRAPH_COMPLETE } from './graph-trust';
+import { engineHolding, releaseEngine } from './kept-engine';
 import { displayFormula } from './stored-form';
 import { skippingNestedSubtotals } from './nested-subtotals';
 import {
@@ -201,10 +202,12 @@ export function unsureNumberText(model: WorkbookModel): Pos[] {
     }
   if (!texts.size) return [];
   const distinct = [...texts.keys()];
-  const probe = HyperFormula.buildFromArray(
-    distinct.map((text, i) => ["'" + text, `=A${i + 1}*1`]),
-    config(!!model.date1904),
-  );
+  const probe = engineHolding(`probe ${!!model.date1904}`, config(!!model.date1904), {
+    sheets: [['Probe', distinct.map((text, i) => ["'" + text, `=A${i + 1}*1`])]],
+    namesKey: '',
+    addNames: () => undefined,
+  });
+  let healthy = false;
   try {
     const sheet = must(probe.getSheetId(probe.getSheetNames()[0]), 'the probe sheet');
     const found: Pos[] = [];
@@ -218,9 +221,10 @@ export function unsureNumberText(model: WorkbookModel): Pos[] {
           : excel === null);
       if (!alike) for (const item of texts.get(text) ?? []) found.push(item);
     }
+    healthy = true;
     return found;
   } finally {
-    probe.destroy();
+    releaseEngine(probe, healthy);
   }
 }
 
@@ -1135,20 +1139,27 @@ function countRecalcWork(written: WorkbookModel): FormulaWork | null {
   if (tally.references > limit) return BEYOND;
   let hf: HyperFormula;
   try {
-    hf = HyperFormula.buildFromSheets(
-      Object.fromEntries(model.sheets.map((sheet) => [sheet.name, []])),
-      config(!!model.date1904),
-    );
+    // an engine holding the sheets' names only, for its parser
+    hf = engineHolding(`count ${!!model.date1904}`, config(!!model.date1904), {
+      sheets: model.sheets.map((sheet) => [sheet.name, []] as const),
+      namesKey: '',
+      addNames: () => undefined,
+    });
   } catch {
     return null;
   }
+  let healthy = false;
   try {
-    return countFormulas(model, hf, extents, tally);
+    // what the parser cached for another workbook's sheets is not this one's
+    internalsOf(hf).parser.cache.cache.clear();
+    const work = countFormulas(model, hf, extents, tally);
+    healthy = true;
+    return work;
   } catch {
     // a formula the parser cannot take: the calculation engine could not either
     return null;
   } finally {
-    hf.destroy();
+    releaseEngine(hf, healthy);
   }
 }
 
@@ -1866,6 +1877,7 @@ function calibrate(
   }
   if (!starts.length && !wholeFile) return undefined;
   const hf = buildEngine(original);
+  let healthy = false;
   try {
     const reader = new FormulaReader(original);
     const graph = graphOf(hf);
@@ -1895,9 +1907,12 @@ function calibrate(
         if (cone.has(key)) (same ? verdicts.reproduced : verdicts.failed).add(key);
       }
     }
+    healthy = true;
     return verdicts;
   } finally {
-    hf.destroy();
+    // the model is given to the same engine next, as an update of this version
+    textLeft = null;
+    releaseEngine(hf, healthy, true);
   }
 }
 
@@ -1924,19 +1939,29 @@ function givenToEngine(model: WorkbookModel): { model: WorkbookModel; unclear: S
 /** How many calculation engines were built since the count was started: read by tests. */
 export const engineBuilds = { count: 0 };
 
+/**
+ * The calculation engine holding the model: the one kept, updated where it
+ * held the same sheets (a version calibrated against, then the model made
+ * from it), else reloaded or built (kept-engine.ts). Release it with
+ * `releaseEngine`.
+ */
 function buildEngine(written: WorkbookModel): HyperFormula {
   engineBuilds.count++;
   const model = readableByHyperFormula(givenToEngine(written).model);
   countText();
   textLeft = { chars: TEXT_BUDGET - textHeld(model) };
-  const sheets: Sheets = {};
   const quoted = new Map<string, string>();
   const extent = extentOf(model);
-  for (const sheet of model.sheets)
-    sheets[sheet.name] = sheetGrid(sheet, quoted, !!model.date1904, extent);
-  const hf = HyperFormula.buildFromSheets(sheets, config(!!model.date1904));
-  addNames(hf, model);
-  return hf;
+  const sheets = model.sheets.map(
+    (sheet) => [sheet.name, sheetGrid(sheet, quoted, !!model.date1904, extent)] as const,
+  );
+  return engineHolding(`calc ${!!model.date1904}`, config(!!model.date1904), {
+    sheets,
+    namesKey: JSON.stringify(
+      (model.names ?? []).map((name) => [name.name, name.scope ?? null, name.formula]),
+    ),
+    addNames: (hf) => addNames(hf, model),
+  });
 }
 
 /**
@@ -1946,11 +1971,14 @@ function buildEngine(written: WorkbookModel): HyperFormula {
  */
 export function graphFeeds(model: WorkbookModel, starts: Pos[]): Set<string> {
   const hf = buildEngine(model);
+  let healthy = false;
   try {
-    return fedBy(hf, starts);
+    const fed = fedBy(hf, starts);
+    healthy = true;
+    return fed;
   } finally {
     textLeft = null;
-    hf.destroy();
+    releaseEngine(hf, healthy);
   }
 }
 
@@ -2099,6 +2127,34 @@ function unseenChanges(
  * budget, or when the calculation engine fails, nothing is recalculated: a
  * notice says so, and what the changes reach is marked (`refused`).
  */
+/** Why a formula starts a marking: what kept the engine from computing it. */
+export type MarkReason =
+  | 'unclear'
+  | 'failed'
+  | 'precision'
+  | 'cannot-compute'
+  | 'blank-by-position'
+  | 'unsure-inputs'
+  | 'date-text'
+  | 'unseen';
+
+/** One recalculation's marking, for probes: what a change fed, and where each marking started. */
+export interface RecalcReport {
+  fed: number | null;
+  stale: Pos[];
+  roots: Array<{ pos: Pos; reason: MarkReason; formula?: string }>;
+  /** the formulas the given cells feed, by position key */
+  reachOf: (starts: Pos[]) => Set<string>;
+}
+
+/**
+ * A listener told of every recalculation's marking (E3: why cells come back
+ * marked). Off unless a probe sets it; the reasons are worked out only then.
+ */
+export const recalcDiagnostics: { listener: ((report: RecalcReport) => void) | null } = {
+  listener: null,
+};
+
 export function recalcModel(model: Workbook, options: RecalcOptions = {}): RecalcResult {
   // every version is read, and the result made of new records: each sheet's cells listed once
   return listingCells(() => recalcModelOnce(model, options));
@@ -2129,6 +2185,9 @@ function recalcAttempt(
   const notice = recalcNotice(model, 1 + (given?.length ? calibrations.length : 0));
   if (notice) return refused(model, notice, options.changed);
   let hf: HyperFormula | undefined;
+  // whether the engine is left as it should be, and whether the same workbook is recalculated again at once
+  let healthy = false;
+  let again = false;
   try {
     // first, and alone: each unchanged version, calibrated, one engine at a time
     const verdicts =
@@ -2231,13 +2290,23 @@ function recalcAttempt(
     // no version was compared whole: compare them, and start again (unless that is past the budget,
     // when they keep Excel's values, marked)
     if (unseen.marked.length && !verdicts.some(({ found }) => found) && !wholeFile)
-      if (!recalcNotice(model, 1 + calibrations.length)) return WHOLE_FILE;
+      if (!recalcNotice(model, 1 + calibrations.length)) {
+        healthy = true;
+        again = true;
+        return WHOLE_FILE;
+      }
     for (const key of unseen.computed) unseenFed.add(key);
+    const listening = recalcDiagnostics.listener !== null;
+    const roots: RecalcReport['roots'] = [];
+    const root = (pos: Pos, reason: MarkReason, formula?: string) => {
+      if (listening) roots.push({ pos, reason, ...(formula ? { formula } : {}) });
+    };
     for (const sheet of model.sheets)
       for (const cell of cellList(sheet)) {
         if (!cell.formula || !isFed(sheet.name, cell)) continue;
         if (unclear.has(positionKey(sheet.name, cell.r, cell.c))) {
           blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+          root({ sheet: sheet.name, r: cell.r, c: cell.c }, 'unclear', cell.formula);
           continue;
         }
         const verdict = unseenFed.has(positionKey(sheet.name, cell.r, cell.c))
@@ -2265,6 +2334,20 @@ function recalcAttempt(
         )
           continue;
         blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+        if (listening)
+          root(
+            { sheet: sheet.name, r: cell.r, c: cell.c },
+            verdict === 'failed'
+              ? 'failed'
+              : model.precisionAsDisplayed
+                ? 'precision'
+                : cannotCompute(valueOf(sheet, cell), cell, reading, verdict === 'reproduced')
+                  ? 'cannot-compute'
+                  : blankByPosition(model, reading)
+                    ? 'blank-by-position'
+                    : 'unsure-inputs',
+            cell.formula,
+          );
         if (!cell.spill) continue;
         const range = parseRange(cell.spill);
         for (let r = range.r1; r <= range.r2; r++)
@@ -2276,17 +2359,28 @@ function recalcAttempt(
     // read as a number otherwise than Excel (a number beside a no-break space)
     const dateText = [...localeDateText(model), ...unsureNumberText(model)];
     if (dateText.length) {
-      const readers = reach(model, dateText, graph, reader);
+      const reached = reach(model, dateText, graph, reader);
+      // only the formulas that make a number of the text, and what they feed (text-readers.ts)
+      const readers =
+        textConverters(model, dateText, reached, reader, (sheetName, cell) => {
+          const sheet = sheetsByName.get(sheetName.toLowerCase());
+          if (!sheet) return undefined;
+          const value = valueOf(sheet, cell);
+          return value instanceof DetailedCellError ? undefined : value;
+        }) ?? reached;
       for (const sheet of model.sheets)
         for (const cell of cellList(sheet))
           if (
             cell.formula &&
             readers.has(positionKey(sheet.name, cell.r, cell.c)) &&
             isFed(sheet.name, cell)
-          )
+          ) {
             blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+            root({ sheet: sheet.name, r: cell.r, c: cell.c }, 'date-text', cell.formula);
+          }
     }
     blockedFrom.push(...unseen.marked);
+    for (const pos of unseen.marked) root(pos, 'unseen');
     // what those feed is computed from values that may be out of date: it keeps Excel's, marked, too
     const blocked = blockedFrom.length
       ? reach(model, blockedFrom, graph, reader)
@@ -2318,6 +2412,13 @@ function recalcAttempt(
       }
       out.sheets.push({ ...sheet, cells });
     }
+    healthy = true;
+    recalcDiagnostics.listener?.({
+      fed: fed?.size ?? null,
+      stale,
+      roots,
+      reachOf: (starts) => reach(model, starts, graph, reader),
+    });
     return {
       model: out,
       changed,
@@ -2329,6 +2430,6 @@ function recalcAttempt(
     return refused(model, failed, options.changed);
   } finally {
     textLeft = null;
-    hf?.destroy();
+    if (hf) releaseEngine(hf, healthy, again);
   }
 }

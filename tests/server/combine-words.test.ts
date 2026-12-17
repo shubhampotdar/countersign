@@ -1,5 +1,5 @@
 /**
- * A workspace's choice whether two edits to different words of one Word paragraph are combined
+ * A workspace's choice whether two edits to different sentences of one Word paragraph are combined
  * (the engine's way, on by default) or asked about as a conflict. Every document merge, merge
  * preview, merged-file diff and rebase of the workspace follows it, and the evidence of a merge
  * says which it used.
@@ -7,6 +7,8 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseDocx } from '../../src/engine/docx/parse';
+import { shownCombined } from '../../src/server/bounds';
+import { ENTRIES_SHOWN, TEXT_SHOWN } from '../../src/shared/api/bounds';
 import {
   ApiClient,
   openTestServices,
@@ -61,7 +63,7 @@ interface Workspace {
   settingsRevision: number;
 }
 
-/** A workspace with the lease, and a change request whose draft and Main changed different words of one paragraph. */
+/** A workspace with the lease, and a change request whose draft and Main changed different sentences of one paragraph. */
 async function wordsApart(combineWords?: boolean) {
   const ws = s.wf.createWorkspace(`W${Math.random()}`, '', {
     members: { ana: 'owner', una: 'owner' },
@@ -76,7 +78,11 @@ async function wordsApart(combineWords?: boolean) {
   }
   const file = await s.wf.addFile(ws, 'Lease.docx', LEASE, 'ana');
   const blocks = (await parseDocx(LEASE)).blocks;
-  const at = blocks.findIndex((b) => b.kind === 'p' && b.text.split(' ').length >= 12);
+  // a paragraph of two sentences or more: the first word and the last are edits to different
+  // sentences, which the engine combines (one sentence edited twice is asked about)
+  const at = blocks.findIndex(
+    (b) => b.kind === 'p' && b.text.split(' ').length >= 12 && b.text.includes('. '),
+  );
   const words = blocks[at].text.split(' ');
   const mainText = ['Firstly', ...words.slice(1)].join(' ');
   const draftText = [...words.slice(0, -1), 'lastly.'].join(' ');
@@ -123,7 +129,7 @@ const textOfMain = async (fileId: number, index: number) =>
     index
   ].text;
 
-describe('combining edits to different words of one paragraph', () => {
+describe('combining edits to different sentences of one paragraph', () => {
   it('is on in a new workspace', async () => {
     const ws = s.wf.createWorkspace('Fresh', '', { members: { ana: 'owner' } }).id;
     const shown = (await ana.call('GET', `/workspaces/${ws}`)).json as { workspace: Workspace };
@@ -190,5 +196,154 @@ describe('combining edits to different words of one paragraph', () => {
       .filter((e) => e.workspaceId === ws)
       .map((e) => JSON.parse(e.detail) as Record<string, unknown>);
     expect(event).toContainEqual(expect.objectContaining({ combineWords: false }));
+  });
+});
+
+/** Turn the workspace's setting `combineWords`, as an owner does on its page. */
+async function setWords(ws: number, combineWords: boolean): Promise<void> {
+  const shown = (await ana.call('GET', `/workspaces/${ws}`)).json as { workspace: Workspace };
+  const set = await ana.call('PATCH', `/workspaces/${ws}/settings`, {
+    json: { combineWords, settingsRevision: shown.workspace.settingsRevision },
+  });
+  expect(set.status).toBe(200);
+}
+
+describe('a merge is of what its preview was worked out on', () => {
+  interface Preview {
+    mainVersionId: number;
+    draftVersionId: number;
+    combineWords: boolean | null;
+    conflicts: { id: string }[];
+  }
+  const previewOf = async (crId: number, resolutions: Record<string, string> = {}) =>
+    (await una.call('POST', `/change-requests/${crId}/merge-preview`, { json: { resolutions } }))
+      .json as Preview;
+  const send = (crId: number, preview: Preview, resolutions: Record<string, string>, pin = true) =>
+    una.call('POST', `/change-requests/${crId}/merge`, {
+      json: {
+        resolutions,
+        mainVersionId: preview.mainVersionId,
+        draftVersionId: preview.draftVersionId,
+        ...(pin ? { combineWords: preview.combineWords } : {}),
+      },
+    });
+
+  it('says the setting a document merge was worked out with', async () => {
+    const off = await wordsApart(false);
+    expect((await previewOf(off.cr.id)).combineWords).toBe(false);
+    const on = await wordsApart(true);
+    expect((await previewOf(on.cr.id)).combineWords).toBe(true);
+  });
+
+  it('is refused when the setting changed since, and the decisions are not overridden', async () => {
+    const { ws, cr, file, at } = await wordsApart(false);
+    const preview = await previewOf(cr.id);
+    // the decider keeps Main's paragraph
+    const decided = Object.fromEntries(preview.conflicts.map((c) => [c.id, 'main']));
+    const shown = await previewOf(cr.id, decided);
+    const mainBefore = s.wf.file(file.id).mainVersionId;
+    await setWords(ws, true);
+    const refused = await send(cr.id, shown, decided);
+    expect(refused.status, JSON.stringify(refused.json)).toBe(409);
+    expect(refused.json).toMatchObject({ reason: 'changed_since_shown' });
+    expect(s.wf.file(file.id).mainVersionId).toBe(mainBefore);
+    // asked again, the preview has no conflict left, and the old decisions are named as gone
+    const again = await previewOf(cr.id, decided);
+    expect(again.combineWords).toBe(true);
+    expect(again.conflicts).toEqual([]);
+    expect(await textOfMain(file.id, at)).not.toContain('lastly.');
+  });
+
+  it('refuses decisions for conflicts it no longer has, whether or not it names the setting', async () => {
+    const { ws, cr, file } = await wordsApart(false);
+    const decided = Object.fromEntries(
+      (await previewOf(cr.id)).conflicts.map((c) => [c.id, 'main']),
+    );
+    const shown = await previewOf(cr.id, decided);
+    await setWords(ws, true);
+    // a client that sends no setting is still not merged past the decisions it was given
+    const refused = await send(cr.id, shown, decided, false);
+    expect(refused.status, JSON.stringify(refused.json)).toBe(409);
+    expect(refused.json).toMatchObject({
+      reason: 'changed_since_shown',
+      fields: [{ path: `resolutions.${Object.keys(decided)[0]}` }],
+    });
+    expect(s.wf.cr(cr.id).status).toBe('open');
+    expect(s.wf.file(file.id).mainVersionId).toBe(shown.mainVersionId);
+  });
+
+  it('merges as before when nothing changed since', async () => {
+    const { cr, file, at, words } = await wordsApart(false);
+    const conflict = (await previewOf(cr.id)).conflicts[0].id;
+    const decided = { [conflict]: 'branch' };
+    const reply = await send(cr.id, await previewOf(cr.id, decided), decided);
+    expect(reply.status, JSON.stringify(reply.json).slice(0, 300)).toBe(200);
+    expect(await textOfMain(file.id, at)).toBe([...words.slice(0, -1), 'lastly.'].join(' '));
+  });
+});
+
+describe('the evidence of a document merge', () => {
+  it('says whether words were combined only when the merge combined anything', async () => {
+    const ws = s.wf.createWorkspace(`W${Math.random()}`, '', {
+      members: { ana: 'owner', una: 'owner' },
+    }).id;
+    const file = await s.wf.addFile(ws, 'Lease.docx', LEASE, 'ana');
+    const draft = s.wf.startDraft(file.id, 'only', 'ana');
+    await s.wf.editDocDraft(draft.id, [{ index: 0, text: 'A new first line.' }], 'One', 'ana');
+    const cr = await s.wf.openChangeRequest(draft.id, 'only', '', ['una'], 'ana');
+    s.wf.review(cr.id, 'approved', '', 'una', s.wf.draft(draft.id).headVersionId);
+    // Main has not moved: the draft becomes Main, nothing is combined
+    await merged(cr.id, {});
+    expect(await evidenceOf(cr.id)).not.toHaveProperty('combineWords');
+  });
+});
+
+describe('the paragraphs a merge combined', () => {
+  interface Combined {
+    combined?: Array<{ block: number; text: string; clipped?: true }>;
+    combinedCount?: number;
+  }
+
+  it('are listed by the preview and the merged-file diff, where they are in the merged file', async () => {
+    const { cr, at, both } = await wordsApart();
+    const preview = (
+      await una.call('POST', `/change-requests/${cr.id}/merge-preview`, { json: {} })
+    ).json as Combined;
+    expect(preview.combined).toEqual([{ block: at, text: both }]);
+    expect(preview).not.toHaveProperty('combinedCount');
+    const diff = await una.call('POST', `/change-requests/${cr.id}/merged-diff`, {
+      json: { resolutions: {} },
+    });
+    expect(diff.status, JSON.stringify(diff.json).slice(0, 300)).toBe(200);
+    expect((diff.json as { combined?: number[] }).combined).toEqual([at]);
+  });
+
+  it('are not there when the workspace asks instead', async () => {
+    const { cr } = await wordsApart(false);
+    const preview = (
+      await una.call('POST', `/change-requests/${cr.id}/merge-preview`, { json: {} })
+    ).json as Combined;
+    expect(preview).not.toHaveProperty('combined');
+    const diff = (
+      await una.call('POST', `/change-requests/${cr.id}/merged-diff`, {
+        json: { resolutions: {} },
+      })
+    ).json as { combined?: number[] };
+    expect(diff).not.toHaveProperty('combined');
+  });
+
+  it('are shown a page at a time, each clipped, with how many there are', () => {
+    const many = Array.from({ length: ENTRIES_SHOWN + 5 }, (_, i) => ({
+      block: i,
+      text: i === 0 ? 'x'.repeat(TEXT_SHOWN + 10) : `Paragraph ${i}`,
+    }));
+    const shown = shownCombined(many);
+    expect(shown.combined).toHaveLength(ENTRIES_SHOWN);
+    expect(shown.combined?.[0]).toMatchObject({ block: 0, clipped: true });
+    expect(shown.combined?.[0].text.length).toBeLessThanOrEqual(TEXT_SHOWN);
+    expect(shown.combined?.[1]).toEqual({ block: 1, text: 'Paragraph 1' });
+    expect(shown.combinedCount).toBe(ENTRIES_SHOWN + 5);
+    expect(shownCombined(undefined)).toEqual({});
+    expect(shownCombined([])).toEqual({});
   });
 });

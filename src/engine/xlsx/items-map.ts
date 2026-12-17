@@ -7,7 +7,7 @@
  */
 import { escapeXml } from '../common/xml';
 import { XmlText } from '../common/xml-edit';
-import { colToLetters, parseRange, quoteSheetName, toA1 } from './a1';
+import { colToLetters, MAX_COL, MAX_ROW, parseRange, quoteSheetName, toA1 } from './a1';
 import { ruleSig } from './items-read';
 import { AxisMap, transformFormula, type SheetTransform } from './formula';
 import {
@@ -73,6 +73,8 @@ export interface MappedItems {
   conditionalFormats: Map<string, MappedRule>;
   /** target sheet name -> "Visible" | "Hidden" | "Very hidden" */
   states: Map<string, string>;
+  /** target sheet name -> its filter's range there ("#REF!" when none of it survives) */
+  filters: Map<string, string>;
   /** the version's sheets that are in the target layout, by their names there, in the version's order */
   order: string[];
 }
@@ -131,8 +133,13 @@ function mapRange(range: string, transform: SheetTransform): string | null {
       ? plainC2
       : transform.cols.rangeEnd(bounds.c1, bounds.c2, [r1, plainR2]);
   if (r1 === null || r2 === null || c1 === null || c2 === null) return null;
+  // held to Excel's grid (the nineteenth review, must 2): a range to the last row or column
+  // stays there, an end pushed past is clipped, a start pushed off leaves nothing
+  r2 = bounds.r2 >= MAX_ROW ? MAX_ROW : Math.min(r2, MAX_ROW);
+  const c2Held = bounds.c2 >= MAX_COL ? MAX_COL : Math.min(c2, MAX_COL);
+  if (r1 > MAX_ROW || c1 > MAX_COL) return null;
   const start = toA1(r1, c1);
-  const end = toA1(r2, c2);
+  const end = toA1(r2, c2Held);
   return start === end ? start : `${start}:${end}`;
 }
 
@@ -246,6 +253,7 @@ export function mapItems(
     validations: new Map(),
     conditionalFormats: new Map(),
     states: new Map(),
+    filters: new Map(),
     order: [],
   };
   for (const name of model.names ?? []) {
@@ -275,6 +283,11 @@ export function mapItems(
     if (!transform || !target) continue;
     out.order.push(target);
     out.states.set(target, stateText(sheet));
+    // the sheet's filter, as the package holds it, over the records it covered (minor 3)
+    const filter = /<(?:\w+:)?autoFilter\b[^>]*\bref="([^"]+)"/.exec(
+      model.residue?.sheets[sheet.name]?.shell ?? '',
+    )?.[1];
+    if (filter) out.filters.set(target, mapRange(filter, transform) ?? '#REF!');
     for (const [cell, text] of Object.entries(sheet.notes ?? {})) {
       const [r, c] = cell.split(':').map(Number);
       const row = transform.rows.get(r);

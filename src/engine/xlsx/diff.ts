@@ -29,6 +29,7 @@ import { notRecalculatedNotice, staleCells } from './recalc';
 import { alsoDifferent } from './also-different';
 import { DEFAULT_LIMITS } from '../common/limits';
 import { residueDifferences } from './residue';
+import { sideMoves } from './moves';
 
 /** Each listing phrase of a diff's `alsoDifferent` with every place it lists (it shows three). */
 const placesSaid = new WeakMap<WorkbookDiff, Map<string, string[]>>();
@@ -342,6 +343,29 @@ export function buildDiffContext(
   return { match, alignments, transforms };
 }
 
+/** The context's transforms with each row a record moved to (moves.ts), as the self-check reads them. */
+function withRecordMoves(
+  a: WorkbookModel,
+  b: WorkbookModel,
+  ctx: DiffContext,
+): Map<string, SheetTransform> {
+  const out = new Map(ctx.transforms);
+  for (const [index, alignment] of ctx.alignments) {
+    const sheet = a.sheets[index];
+    const pair = ctx.match.pairs.find((one) => one.a === index);
+    const target = pair?.b === null || pair?.b === undefined ? undefined : b.sheets[pair.b];
+    const transform = out.get(sheet.name.toLowerCase());
+    if (!target || !transform) continue;
+    const moves = sideMoves(sheet, target, alignment.rows, alignment.cols);
+    if (!moves.size) continue;
+    out.set(sheet.name.toLowerCase(), {
+      ...transform,
+      rows: transform.rows.withRecords(new Map([...moves].map(([row, move]) => [row, move.row]))),
+    });
+  }
+  return out;
+}
+
 export function diffWorkbooks(
   a: WorkbookModel,
   b: WorkbookModel,
@@ -391,7 +415,11 @@ export function diffWorkbooks(
     if (hasChanges(sheet.counts)) counts.sheetsChanged++;
     addCounts(counts, sheet.counts);
   }
-  const items = diffItems(a, b, lookup);
+  // what the workbook holds besides its cells (names, rules, filters, parts) is read over records:
+  // a record a sort moved takes its row's ranges with it, so a sort alone changes none of them
+  // (the nineteenth review, should 1); cells and formulas are compared by the rows as aligned
+  const byRecords = withRecordMoves(a, b, ctx);
+  const items = diffItems(a, b, (name) => byRecords.get(name.toLowerCase()));
   // what the packages hold differently beyond the models (residue.ts)
   const places = new Map<string, string[]>();
   const packages = residueDifferences(
@@ -409,7 +437,7 @@ export function diffWorkbooks(
             },
           ],
     ),
-    ctx.transforms,
+    byRecords,
     DEFAULT_LIMITS.depth,
     places,
   );

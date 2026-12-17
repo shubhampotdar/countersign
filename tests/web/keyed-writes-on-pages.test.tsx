@@ -86,7 +86,7 @@ const WRITES: Write[] = [
     open: async (done) => {
       const data = {
         ...crFixture,
-        merge: { ...crFixture.merge, conflicts: 0 },
+        merge: { ...crFixture.merge, mainMoved: false, conflicts: 0 }, // merged from the box itself
         blockers: [],
         access: OWNER,
       } as unknown as ChangeRequestPageData;

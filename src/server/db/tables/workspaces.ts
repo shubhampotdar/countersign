@@ -16,7 +16,7 @@ export interface WorkspaceRow {
   impactApprover: string | null;
   /** only owners may merge, not editors (D8) */
   onlyOwnersMerge: boolean;
-  /** two edits to different words of one Word paragraph are combined, not asked about */
+  /** two edits to different sentences of one Word paragraph are combined, not asked about */
   combineWords: boolean;
   /** reported checks, by name, that must have passed before merging (D20) */
   requiredChecks: string[];

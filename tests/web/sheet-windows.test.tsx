@@ -3,8 +3,8 @@
  * R5: a comparison of two stored versions draws its sheet from windows the server sends as the
  * view moves, and follows formulas on the server, so the page never needs either whole workbook.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import type { AxisEntry, CellModel } from '../../src/engine/browser';
 import type { SheetDiff, WorkbookDiff } from '../../src/shared/api/engine';
 import type { SheetWindow } from '../../src/shared/api/versions';
@@ -18,7 +18,7 @@ import {
 import { sideSpan } from '../../src/web/components/xlsx-diff/view-spans';
 import { failing, fakeApi } from './fake-api';
 import version from './fixtures/versions-14-view.json';
-import { drawnCell, layOutGrids } from './grid-layout';
+import { drawnCell, layOutGrids, ROW_PX } from './grid-layout';
 
 const ROWS = 300;
 const same = (n: number): AxisEntry => ({ old: n, new: n, status: 'same' });
@@ -194,5 +194,167 @@ describe('a comparison of stored versions', () => {
       expect(screen.getByTestId('trace-notice').textContent).toContain('could not be followed'),
     );
     expect(screen.queryByTestId('cell-drivers-none')).toBeNull();
+  });
+
+  it('cell details say a side is loading, not that the cell was empty (fifteenth look, should 7)', async () => {
+    fakeApi({
+      [windowOf(7)]: () => new Promise(() => undefined),
+      [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, '1,100')]),
+    });
+    show();
+    await waitFor(() => drawnCell(2, 2));
+    fireEvent.click(drawnCell(2, 2));
+    const before = await screen.findByTestId('cell-before');
+    expect(before.textContent).toContain('Loading…');
+    expect(before.textContent).not.toContain('(empty)');
+    expect(screen.getByTestId('cell-after').textContent).toContain('1,100');
+  });
+
+  it('cell details say a side could not be loaded, and Try again asks for it again', async () => {
+    let fails = true;
+    const api = fakeApi({
+      [windowOf(7)]: () =>
+        fails
+          ? failing(500, 'Something went wrong.')()
+          : answer([1, 100], [1, 3], [cell(2, 2, '1,000')]),
+      [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, '1,100')]),
+    });
+    show();
+    await waitFor(() => drawnCell(2, 2));
+    fireEvent.click(drawnCell(2, 2));
+    await waitFor(() =>
+      expect(screen.getByTestId('cell-before').textContent).toContain('could not be loaded'),
+    );
+    fails = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getByTestId('cell-before').textContent).toContain('1,000'));
+    expect(api.calls.filter((c) => c.path === windowOf(7))).toHaveLength(2);
+  });
+
+  it('follows a trace to a cell in a tile not loaded yet: that tile is asked for, and the cell shown', async () => {
+    const INPUT = {
+      type: 'input',
+      oldR: 250,
+      oldC: 3,
+      newR: 250,
+      newC: 3,
+      oldAddr: 'C250',
+      newAddr: 'C250',
+      before: { text: '5' },
+      after: { text: '6' },
+    };
+    // each change in a run of its own, as the engine lists them
+    const far = {
+      ...SHEET,
+      changes: [...SHEET.changes, INPUT],
+      runs: [
+        { type: 'recalc', r1: 2, c1: 2, r2: 2, c2: 2, range: 'B2', count: 1, first: 0 },
+        { type: 'input', r1: 250, c1: 3, r2: 250, c2: 3, range: 'C250', count: 1, first: 1 },
+      ],
+    } as unknown as SheetDiff;
+    const api = fakeApi({
+      [windowOf(7)]: answer([1, 100], [1, 3], [cell(2, 2, '1,000')]),
+      [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, '1,100')]),
+      [windowOf(7, 201)]: answer([201, 100], [1, 3], [cell(250, 3, '5')]),
+      [windowOf(8, 201)]: answer([201, 100], [1, 3], [cell(250, 3, '6')]),
+      [TRACE]: {
+        trace: {
+          movedBy: [
+            {
+              kind: 'input',
+              sheet: 'Model',
+              range: 'C250',
+              count: 1,
+              focus: { sheet: 'Model', r: 250, c: 3, side: 'new' },
+            },
+          ],
+        },
+      },
+    });
+    render(<XlsxDiffView diff={{ ...DIFF, sheets: [far] }} versions={{ before: 7, after: 8 }} />);
+    await waitFor(() => drawnCell(2, 2));
+    fireEvent.click(drawnCell(2, 2));
+    expect(api.calls.some((c) => c.path === windowOf(8, 201))).toBe(false);
+    fireEvent.click(await screen.findByTestId('cell-driver'));
+    // the cell is selected and drawn; a browser then scrolls to it, which jsdom (no layout) cannot
+    await waitFor(() => expect(drawnCell(250, 3).getAttribute('aria-selected')).toBe('true'));
+    const wrap = drawnCell(250, 3).closest<HTMLElement>('.grid-wrap');
+    if (!wrap) throw new Error('no grid');
+    wrap.scrollTop = 240 * ROW_PX;
+    fireEvent.scroll(wrap);
+    await waitFor(() => expect(drawnCell(250, 3).textContent).toContain('6'));
+    expect(screen.getByTestId('cell-after').textContent).toContain('6');
+    expect(screen.getByTestId('cell-before').textContent).toContain('5');
+  });
+
+  it('copies a range reaching rows not loaded: their tiles are fetched first, then the whole range is copied', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      const api = fakeApi({
+        [windowOf(7)]: answer([1, 100], [1, 3], [cell(2, 2, '1,000')]),
+        [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, '1,100')]),
+        [windowOf(8, 101)]: answer([101, 100], [1, 3], []),
+        [windowOf(8, 201)]: answer([201, 100], [1, 3], [cell(300, 3, 'Total')]),
+      });
+      show();
+      await waitFor(() => expect(drawnCell(2, 2).textContent).toContain('1,100'));
+      fireEvent.click(drawnCell(2, 2));
+      act(() => drawnCell(2, 2).focus());
+      // from B2 to the last cell of the sheet: C300
+      fireEvent.keyDown(drawnCell(2, 2), { key: 'End', ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(document.activeElement).toBe(drawnCell(300, 3)));
+      const event = new Event('copy', { bubbles: true, cancelable: true });
+      Object.assign(event, { clipboardData: { setData: vi.fn() } });
+      act(() => {
+        drawnCell(300, 3).dispatchEvent(event);
+      });
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      const lines = (writeText.mock.calls[0] as unknown as [string])[0].split('\n');
+      expect(lines).toHaveLength(299);
+      expect(lines[0]).toBe('1,100\t');
+      expect(lines.at(-1)).toBe('\tTotal');
+      expect(api.calls.some((c) => c.path === windowOf(8, 101))).toBe(true);
+      expect(screen.getByTestId('copy-note').textContent).toBe('Copied 598 cells.');
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('finds in the whole sheet on the server, steps to a match in a tile not loaded, and says a refusal', async () => {
+    const FIND = '/versions/7/compare/8/find?sheet=Model&q=total';
+    const api = fakeApi({
+      [windowOf(7)]: answer([1, 100], [1, 3], [cell(2, 2, '1,000')]),
+      [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, '1,100')]),
+      [windowOf(7, 201)]: answer([201, 100], [1, 3], []),
+      [windowOf(8, 201)]: answer([201, 100], [1, 3], [cell(300, 3, 'Total')]),
+      // the server's order (the later side first); the page puts them in the grid's
+      [`${FIND}s`]: failing(429, 'Too many searches. Try again in 20 seconds.'),
+      [FIND]: {
+        matches: [
+          { side: 'new', r: 300, c: 3, in: 'value' },
+          { side: 'old', r: 2, c: 2, in: 'formula' },
+        ],
+        count: 2,
+        more: false,
+      },
+    });
+    show();
+    await waitFor(() => expect(drawnCell(2, 2).textContent).toContain('1,100'));
+    fireEvent.click(screen.getByRole('button', { name: 'Find in this sheet' }));
+    const box = await screen.findByRole('searchbox', { name: 'Find in this sheet' });
+    fireEvent.change(box, { target: { value: 'total' } });
+    await waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 2'));
+    expect(drawnCell(2, 2).getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('2 of 2'));
+    await waitFor(() => expect(drawnCell(300, 3).getAttribute('aria-selected')).toBe('true'));
+    expect(api.calls.filter((c) => c.path === FIND)).toHaveLength(1);
+    fireEvent.change(box, { target: { value: 'totals' } });
+    await waitFor(() =>
+      expect(screen.getByTestId('find-count').textContent).toBe(
+        'Could not search: Too many searches. Try again in 20 seconds.',
+      ),
+    );
   });
 });

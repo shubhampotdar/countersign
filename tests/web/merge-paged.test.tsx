@@ -46,6 +46,7 @@ const BASE: Omit<PreviewParts, 'conflicts'> = {
   mainVersionId: 50,
   draftVersionId: 60,
   mainMoved: true,
+  combineWords: null,
   checkingMergedFile: false,
   unresolved: 0,
   stats: null,

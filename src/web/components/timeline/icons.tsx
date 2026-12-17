@@ -10,6 +10,7 @@ import {
   Gauge,
   GitBranch,
   GitMerge,
+  KeyRound,
   Lock,
   MessageSquare,
   PencilLine,
@@ -55,6 +56,7 @@ const EVENT_ICONS: Record<string, EventIcon> = {
   'cr.merge_check_failed': { node: <ShieldAlert size={ICON_SIZE} />, tone: 'bad' },
   'file.key_output_added': { node: <Gauge size={ICON_SIZE} /> },
   'file.key_output_removed': { node: <Gauge size={ICON_SIZE} /> },
+  'file.row_key': { node: <KeyRound size={ICON_SIZE} /> },
   'workspace.rules_changed': { node: <Scale size={ICON_SIZE} /> },
   'draft.from_copy': { node: <FileInput size={ICON_SIZE} />, tone: 'brand' },
 };

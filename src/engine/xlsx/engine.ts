@@ -9,9 +9,27 @@ import { buildDiffContext, diffWorkbooks } from './diff';
 import { mergeWorkbooks } from './merge';
 import { parseXlsx } from './parse';
 import { oneAtATime } from '../common/one-at-a-time';
+import { WrittenVerdicts, type WrittenVerdict } from '../common/written-faults';
 import { selfCheckXlsx } from './selfcheck';
 import type { WorkbookModel } from './types';
 import { writeXlsxTiered } from './write';
+
+/**
+ * The file a merge wrote, read back, with the merge's verdict on it: what it
+ * could not merge and what Excel would repair, for the self-check and the
+ * merge-time checks that read the same model ("Nothing is lost in writing").
+ * Set on the model itself, so a caller holding it sees what this merge found;
+ * a file it did not write, or wrote clean, holds none.
+ */
+function withVerdict(model: WorkbookModel, verdict: WrittenVerdict): WorkbookModel {
+  delete model.unmerged;
+  delete model.faults;
+  delete model.wayThrough;
+  if (verdict.unmerged.length) model.unmerged = [...verdict.unmerged];
+  if (verdict.faults.length) model.faults = [...verdict.faults];
+  if (verdict.faults.length && verdict.wayThrough) model.wayThrough = verdict.wayThrough;
+  return model;
+}
 
 /** How each sheet's rows and columns moved between two versions, kept for the next anchor on the same pair. */
 const transformsOf = lastPair(
@@ -28,6 +46,8 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
     // a merge too large to finish within the bar is refused before any work
     checkMergeBudget([base, main, branch], limitsOf(mergeOptions));
     const result = mergeWorkbooks(base, main, branch, resolutions);
+    // this merge's verdicts on the files it writes: its own, never another merge's
+    const verdicts = new WrittenVerdicts();
     return {
       model: result.model,
       conflicts: result.conflicts,
@@ -35,6 +55,7 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
       stats: result.stats,
       write: (sources, options) =>
         oneAtATime(async () => {
+          const found: WrittenVerdict = { unmerged: [], faults: [] };
           const written = await writeXlsxTiered(
             result.model,
             result.plan,
@@ -43,7 +64,9 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
             main,
             undefined,
             branch,
+            found,
           );
+          verdicts.record(written.buffer, found);
           // the file holds the values the merge holds: say when they were not recalculated
           return result.notices
             ? { ...written, notices: [...written.notices, ...result.notices] }
@@ -55,7 +78,7 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
           base,
           result.inputs?.main ?? main,
           result.inputs?.branch ?? branch,
-          written,
+          withVerdict(written, verdicts.of(written)),
           result.conflicts,
           {
             baseToMain: result.diffMain,

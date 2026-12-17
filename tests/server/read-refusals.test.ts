@@ -64,6 +64,7 @@ const NOT_THE_REQUEST: Record<string, string> = {
   '/webhook-deliveries/:id': 'webhooks',
   // a file's own history and its versions, read whole: the file, not the request
   '/files/:id/blame': "Main's history of a cell",
+  '/files/:id/row-keys': "a file's settings, read from the database",
   '/files/:id/since/:vid': "Main's history",
   '/versions/:id': 'one version’s details',
   '/versions/:id/view': 'one version, read whole',
@@ -71,6 +72,7 @@ const NOT_THE_REQUEST: Record<string, string> = {
   '/versions/:a/compare/:b': 'two versions, compared whole',
   '/versions/:id/sheet-window': 'one version, a window of one sheet',
   '/versions/:a/trace/:b': 'two versions, formulas followed from one cell',
+  '/versions/:a/compare/:b/find': 'two versions, one sheet searched',
   // a Word redline is a file made on asking, like the preview: workbooks have none
   '/change-requests/:id/redline': 'a Word file made on asking',
   // one conflict whole is worked out as the preview works it out, and refused as it is

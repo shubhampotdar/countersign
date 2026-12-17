@@ -407,6 +407,37 @@ describe('the one reading of a formula', () => {
     expect(areas('S', formula)).toEqual(expect.arrayContaining(expected));
   });
 
+  // another workbook's cells change with no edit here: read as nothing, as a constant is (the
+  // nineteenth review, should 4); before, any one counted as reached by every edit
+  it.each([
+    ['a link to another file', '[1]Sheet1!A1', []],
+    ['a link beside a cell', '[1]Sheet1!A1+B2', ['s!B2:B2']],
+    ['a quoted sheet in another file', "SUM('[2]My data'!A1:B3)*A1", ['s!A1:A1']],
+    ['a name in another file', '[1]!Rate*C3', ['s!C3:C3']],
+  ])('%s: read as nothing', (_what, formula, expected) => {
+    expect(areas('S', formula)).toEqual(expected);
+  });
+
+  it('a link to another file is reached by no edit', () => {
+    const linked = complete({
+      sheets: [
+        {
+          name: 'S',
+          rowCount: 2,
+          colCount: 2,
+          cells: {
+            '1:1': cell(1, 1),
+            '1:2': cell(1, 2, '[1]Sheet1!A1*2'),
+            '2:2': cell(2, 2, 'A1+[1]Sheet1!A1'),
+          },
+        },
+      ],
+    });
+    expect([...reach(linked, [{ sheet: 'S', r: 1, c: 1 }])].toSorted()).toEqual(
+      [key(1, 1), key(2, 2)].toSorted(),
+    );
+  });
+
   it('a sheet’s own name first', () => {
     expect(areas('T', 'Local+1')).toEqual(["bob's!B2:B2"]);
     expect(areas('S', 'Local+1')).toBeUndefined();
@@ -419,7 +450,6 @@ describe('the one reading of a formula', () => {
     ['a function it does not know', 'MYADDIN(A1)'],
     ['a user function', '_xludf.MINE(A1)'],
     ['an unknown name', 'Nowhere*2'],
-    ['a link to another file', '[1]Sheet1!A1'],
     ['text that does not parse', 'SUM((A1'],
   ])('%s: unknown', (_what, formula) => {
     expect(reader.read('S', formula)).toBeNull();
@@ -451,6 +481,22 @@ describe('the one reading of a formula', () => {
   });
 });
 
+// E3: only a formula that makes a number of the text is marked, with what it feeds; a lookup
+// over a table holding the text reads it as text in Excel and the engine alike
+const lookupBook = () =>
+  book([
+    ['D1', '3/4/2024'],
+    ['D2', 2],
+    ['E1', 10],
+    ['E2', 20],
+    ['F1', 1],
+    ['C1', 0, 'IFERROR(VLOOKUP(F1,D1:E2,2,0),0)'],
+    ['G1', 0, 'IF(F1=2,D1,0)'],
+    ['H1', 1, 'G1+1'],
+    ['I1', 0, 'IF(F1=2,LEN(D1),0)'],
+    ['J1', 1, 'I1+1'],
+  ]);
+
 describe('item 8: text a locale reads as a date is not guessed', () => {
   // 2024-03-04 is day 45,355 of the 1900 system
   it.each([
@@ -473,6 +519,20 @@ describe('item 8: text a locale reads as a date is not guessed', () => {
     const out = await set(buffer, 'B1', '5');
     expect(await written(out, 'D1')).toBe(6);
     expect(out.notRecalculated ?? []).not.toContain(`${S1}!C1`);
+  });
+  it('a lookup over a table holding the text is computed', async () => {
+    expect(await written(await set(lookupBook(), 'F1', '2'), 'C1')).toBe(20);
+  });
+
+  it('a formula passing the text on is followed: what makes a number of it is marked', async () => {
+    const out = await set(lookupBook(), 'F1', '2');
+    expect(await written(out, 'H1')).toBe('marked');
+  });
+
+  it('a formula whose value is a number passes no text on', async () => {
+    const out = await set(lookupBook(), 'F1', '2');
+    expect(await written(out, 'I1')).toBe(8);
+    expect(await written(out, 'J1')).toBe(9);
   });
 });
 

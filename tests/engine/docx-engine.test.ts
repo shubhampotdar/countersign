@@ -178,13 +178,10 @@ describe('document three-way merge', () => {
     const baseModel = await parseDocx(base);
     const mainModel = await parseDocx(main);
     const branchModel = await parseDocx(branch);
-    // with edits to different words combined (the default), no question: both edits kept
+    // two edits in one sentence are asked, combining on or off (the nineteenth review, should 5)
     const combined = mergeDocs(baseModel, mainModel, branchModel);
-    expect(combined.conflicts).toHaveLength(0);
-    expect(combined.model.blocks[1].text).toBe(
-      'The term begins on the later of January 1, 2027 and delivery and ends on December 31, 2036.',
-    );
-    // with that turned off, as a workspace may, asked
+    expect(combined.conflicts).toHaveLength(1);
+    // and with combining turned off, as a workspace may, asked the same
     const off = { combineWords: false };
     const r = mergeDocs(baseModel, mainModel, branchModel, {}, off);
     expect(r.conflicts).toHaveLength(1);

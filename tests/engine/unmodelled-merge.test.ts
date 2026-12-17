@@ -28,8 +28,10 @@ async function merged(base: Buffer, main: Buffer, draft: Buffer) {
   expect(result.unresolved).toEqual([]);
   const written = await result.write({ base, main, branch: draft });
   const head = await xlsxEngine.parse(written.buffer);
+  // the self-check sets the merge's verdict on the file it wrote, which the merge-time check reads
+  const selfCheck = result.selfCheck(head);
   const check = nothingLost.run({ kind: 'xlsx', base: m, head, diff: xlsxEngine.diff(m, head) });
-  return { written, head, check, selfCheck: result.selfCheck(head) };
+  return { written, head, check, selfCheck };
 }
 
 async function part(file: Buffer, name: string): Promise<string> {

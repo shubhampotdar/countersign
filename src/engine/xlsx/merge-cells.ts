@@ -715,7 +715,15 @@ class CellMerger {
     const mainSame = sameContent(mainContent, baseContent);
     const branchSame = sameContent(branchContent, baseContent);
     // a formula whose ranges each side changed only by its own rows: its ranges cover every record
-    const recorded = this.recordRanges(base, main, branch);
+    const found = this.recordRanges(base, main, branch);
+    // a record inserted at an end a side moved: asked (the nineteenth review, minor 1)
+    let asked: Side | undefined;
+    if (found?.ambiguous) {
+      const decided = this.decideCell(at, base, main, branch);
+      if (decided === 'done') return;
+      asked = decided;
+    }
+    const recorded = found?.ambiguous ? undefined : found;
     const records = recorded?.formula;
     const position0: Pos = { sheet: at.planSheet.name, r: at.r, c: at.c };
     // a side's own edit of the formula's text (a wrapper, a constant) is that side's change
@@ -736,7 +744,8 @@ class CellMerger {
       this.movedOnly(base, 'branch', branch);
     const position: Pos = { sheet: at.planSheet.name, r: at.r, c: at.c };
     let take: Side = 'main';
-    if (records !== undefined && recorded?.edited.length === 1)
+    if (asked) take = asked;
+    else if (records !== undefined && recorded?.edited.length === 1)
       // one side edited the formula's text (a wrapper, a constant): its cell, with its value
       take = recorded.edited[0];
     else if (mainUnchanged && branchUnchanged)

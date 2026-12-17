@@ -59,6 +59,7 @@ const NO_CONFLICTS: MergePreview = forDecisions(
     mainVersionId: 50,
     draftVersionId: 60,
     mainMoved: false,
+    combineWords: null,
     checkingMergedFile: false,
     conflicts: [],
     unresolved: 0,
@@ -76,13 +77,14 @@ const NO_CONFLICTS: MergePreview = forDecisions(
   {},
 );
 
-/** A refusal that says the request or its draft is no longer open: the page, loaded again, shows it closed. */
-/** refusals the merge page answers by comparing again, saying what moved */
+/** refusals the merge page answers by comparing again, saying what changed */
 const COMPARED_AGAIN: ReadonlySet<ConflictReason> = new Set([
   'head_moved',
   'main_moved',
   'unresolved_conflicts',
+  'changed_since_shown',
 ]);
+/** A refusal that says the request or its draft is no longer open: the page, loaded again, shows it closed. */
 const closes = (reason: ConflictReason): boolean =>
   reason === 'request_not_open' || reason === 'draft_not_active';
 
@@ -243,7 +245,7 @@ const PAGES: Page[] = [
         data={
           {
             ...crFixture,
-            merge: { ...crFixture.merge, conflicts: 0 },
+            merge: { ...crFixture.merge, mainMoved: false, conflicts: 0 }, // merged from the box itself
             blockers: [],
             access: OWNER,
           } as unknown as ChangeRequestPageData
@@ -270,7 +272,7 @@ const PAGES: Page[] = [
         data={
           {
             ...crFixture,
-            merge: { ...crFixture.merge, conflicts: 0 },
+            merge: { ...crFixture.merge, mainMoved: false, conflicts: 0 }, // merged from the box itself
             blockers: [],
             access: OWNER,
           } as unknown as ChangeRequestPageData

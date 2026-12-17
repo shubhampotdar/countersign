@@ -51,6 +51,11 @@
   outline: 2px dashed var(--brand-2);
   outline-offset: -2px;
 }
+/* a paragraph the merge combined from both sides' edits: to be read through before merging */
+.blk.combined {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
 .blk.undecided {
   outline: 2px dotted var(--warn-text);
   outline-offset: -2px;

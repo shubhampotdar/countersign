@@ -40,6 +40,14 @@ export function MergeDetails({ merge }: { merge: MergeFacts }): ReactElement {
         Merged {absTime(merge.at)} by {who(merge.by)}; writer: {merge.writer}.
         {merge.notices.length ? ` ${merge.notices.join(' ')}` : ''}
       </p>
+      {merge.combineWords === undefined ? null : (
+        // the setting decides what the merge combined without asking, so it is part of the record
+        <p className="ev-p small" data-testid="evidence-combine-words">
+          Edits to different sentences of one paragraph were{' '}
+          {merge.combineWords ? 'combined' : 'asked about, not combined'}, as the workspace was set
+          when merging.
+        </p>
+      )}
       <MergeLosses
         lost={merge.lost}
         notCarried={merge.notCarried}

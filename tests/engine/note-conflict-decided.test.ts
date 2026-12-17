@@ -83,11 +83,12 @@ describe('a cell note both sides changed, decided', () => {
     expect(result.unresolved).toEqual([]);
     const written = await result.write({ base, main, branch: draft });
     expect(written.lost ?? []).toEqual([]);
-    const check = result.selfCheck(await xlsxEngine.parse(written.buffer));
+    const head = await xlsxEngine.parse(written.buffer);
+    const check = result.selfCheck(head);
     expect(check.ok).toBe(true);
     expect(check.notCarried ?? []).toEqual([]);
-    // what the merge-time check "Nothing is lost in writing" fails on
-    expect((await xlsxEngine.parse(written.buffer)).unmerged ?? []).toEqual([]);
+    // what the merge-time check "Nothing is lost in writing" fails on: the merge's verdict, set by its self-check
+    expect(head.unmerged ?? []).toEqual([]);
   });
 });
 
@@ -99,9 +100,9 @@ describe('when the file was first saved, changed by both sides', () => {
     const models = await Promise.all([base, main, draft].map((file) => xlsxEngine.parse(file)));
     const result = xlsxEngine.merge(models[0], models[1], models[2], {});
     const written = await result.write({ base, main, branch: draft });
-    expect((await xlsxEngine.parse(written.buffer)).unmerged?.join(' ')).toContain(
-      'docProps/core.xml',
-    );
+    const head = await xlsxEngine.parse(written.buffer);
+    result.selfCheck(head);
+    expect(head.unmerged?.join(' ')).toContain('docProps/core.xml');
   });
 });
 

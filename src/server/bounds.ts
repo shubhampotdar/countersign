@@ -5,7 +5,7 @@
  * built through these stays under a fixed size.
  */
 import type { ConflictVersion, MergeConflict } from '../engine';
-import { EVENT_ENTRIES_SHOWN, LINES_SHOWN, TEXT_SHOWN } from '../shared/api/bounds';
+import { ENTRIES_SHOWN, EVENT_ENTRIES_SHOWN, LINES_SHOWN, TEXT_SHOWN } from '../shared/api/bounds';
 import type { EventData } from '../shared/api/records';
 
 /** A conflict as an answer shows it: `clipped` when any of its values or lines was cut. */
@@ -92,4 +92,28 @@ export function shownEventData(stored: string | null): EventData {
   for (const text of ['wayThrough', 'note'] as const)
     if (typeof data[text] === 'string') data[text] = clipText(data[text]);
   return data;
+}
+
+/** A paragraph a document merge combined: where it is in the merged file, and its text. */
+export interface CombinedParagraph {
+  block: number;
+  text: string;
+}
+
+/**
+ * The paragraphs a merge combined, as a preview shows them: the first ENTRIES_SHOWN, each text
+ * clipped (`clipped` on one cut), and `combinedCount` when there are more. Nothing when none.
+ */
+export function shownCombined(combined: readonly CombinedParagraph[] | undefined): {
+  combined?: Array<CombinedParagraph & { clipped?: true }>;
+  combinedCount?: number;
+} {
+  if (!combined?.length) return {};
+  return {
+    combined: combined.slice(0, ENTRIES_SHOWN).map(({ block, text }) => {
+      const shown = clipText(text);
+      return shown === text ? { block, text } : { block, text: shown, clipped: true as const };
+    }),
+    ...(combined.length > ENTRIES_SHOWN ? { combinedCount: combined.length } : {}),
+  };
 }

@@ -41,6 +41,7 @@ const PARTS: PreviewParts = {
   mainVersionId: 50,
   draftVersionId: 60,
   mainMoved: true,
+  combineWords: null,
   checkingMergedFile: false,
   conflicts: [RATE],
   unresolved: 1,

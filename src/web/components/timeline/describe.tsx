@@ -4,6 +4,7 @@ import { Lock, Tag } from 'lucide-react';
 import type { ActivityEvent, EventData, MergeWriter } from '../../../shared/api/records';
 import { T } from '../../../shared/glossary';
 import { plural } from '../../format';
+import { colLetters } from '../sheet-grid/addresses';
 import { mentionsAsText } from '../mentions/MentionText';
 import { failureText } from '../self-check-problems';
 import { choicesText } from './resolutions';
@@ -78,6 +79,30 @@ function MergeVerified({ data }: { data: EventData }): ReactElement {
         </>
       )}
       {writerNote}
+    </>
+  );
+}
+
+/** A column of a sheet, as the person knows it from the sheet's own letters. */
+const columnText = (column: number): string => `column ${colLetters(column)}`;
+
+/** A sheet's key column chosen, changed or cleared: how its rows are matched from now on. */
+function rowKeyText(data: EventData): ReactNode {
+  const before =
+    data.previousColumn === null || data.previousColumn === undefined
+      ? ''
+      : `, not ${columnText(data.previousColumn)}`;
+  if (data.column === null || data.column === undefined) {
+    return (
+      <>
+        went back to matching the rows of <b>{data.sheet}</b> by what they hold{before}
+      </>
+    );
+  }
+  return (
+    <>
+      chose to match the rows of <b>{data.sheet}</b> by {columnText(data.column)}
+      {before}
     </>
   );
 }
@@ -245,6 +270,12 @@ export function describe(event: ActivityEvent, context: EventContext = {}): Reac
       return (
         <>
           {who} removed the key output <b>{data.label}</b>
+        </>
+      );
+    case 'file.row_key':
+      return (
+        <>
+          {who} {rowKeyText(data)}
         </>
       );
     case 'workspace.rules_changed':

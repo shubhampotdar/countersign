@@ -460,6 +460,33 @@ export function lookupAnyCase(lookup: TransformLookup, name: string): SheetTrans
 
 /** A reference moved by a transform; null when what it pointed at was deleted. */
 export function transformRef(ref: RefToken, transform: SheetTransform): RefToken | null {
+  const moved = transformRefUnclamped(ref, transform);
+  return moved && withinGrid(ref, moved);
+}
+
+/**
+ * A reference moved, held to Excel's grid as Excel holds it (the nineteenth
+ * review, must 2): a range that ran to the last row or column still does,
+ * an insert neither pushing it past nor a delete pulling it short; a range's
+ * end pushed past is clipped there; a cell or a range's start pushed off the
+ * grid is #REF! (null).
+ */
+function withinGrid(ref: RefToken, moved: RefToken): RefToken | null {
+  const out = { ...moved };
+  if (ref.kind !== 'cols') {
+    if (ref.r2 >= MAX_ROW && ref.kind !== 'cell') out.r2 = MAX_ROW;
+    else if (ref.kind !== 'cell') out.r2 = Math.min(out.r2, MAX_ROW);
+    if (out.r1 > MAX_ROW || out.r2 > MAX_ROW) return null;
+  }
+  if (ref.kind !== 'rows') {
+    if (ref.c2 >= MAX_COL && ref.kind !== 'cell') out.c2 = MAX_COL;
+    else if (ref.kind !== 'cell') out.c2 = Math.min(out.c2, MAX_COL);
+    if (out.c1 > MAX_COL || out.c2 > MAX_COL) return null;
+  }
+  return out;
+}
+
+function transformRefUnclamped(ref: RefToken, transform: SheetTransform): RefToken | null {
   if (ref.kind === 'cell') {
     const r = transform.rows.record(ref.r1);
     const c = transform.cols.record(ref.c1);
@@ -511,35 +538,45 @@ export function transformFormula(
   ownSheet: string,
   lookup: TransformLookup,
 ): string {
-  return rewriteRefs(formula, (ref) => {
-    // a 3-D reference (its sheet "Jan:Mar"): rows and columns moved on one sheet do not move it,
-    // as Excel keeps it; its end sheets renamed are renamed in it, and one gone is #REF!
-    if (ref.sheet?.includes(':')) {
-      const ends = ref.sheet.split(':').map((name) => {
-        const transform = lookupAnyCase(lookup, name);
-        return transform ? transform.newName : name;
-      });
-      if (ends.includes(null)) return '#REF!';
-      const renamed = ends.join(':');
-      return renamed === ref.sheet ? null : refText(ref, renamed);
-    }
-    const transform = lookupAnyCase(lookup, ref.sheet ?? ownSheet);
-    if (!transform) return null;
-    if (transform.newName === null) return '#REF!';
-    const moved = transformRef(ref, transform);
-    if (!moved) return '#REF!';
-    // a reference nothing moved or renamed keeps its text as written (quotes and all): a
-    // formula the change did not touch is written as it was, so what is known of it, a
-    // "not recalculated" mark for one, still finds it the same
-    const unmoved =
-      moved.r1 === ref.r1 &&
-      moved.r2 === ref.r2 &&
-      moved.c1 === ref.c1 &&
-      moved.c2 === ref.c2 &&
-      (ref.sheet === undefined || transform.newName === ref.sheet);
-    if (unmoved) return null;
-    return refText(moved, ref.sheet !== undefined ? transform.newName : undefined);
-  });
+  return rewriteRefs(formula, (ref) => movedRefText(ref, ownSheet, lookup));
+}
+
+/**
+ * One reference rewritten for a structural change, as `transformFormula`
+ * rewrites each: its new text, '#REF!', or null when it is written as it was.
+ */
+export function movedRefText(
+  ref: RefToken,
+  ownSheet: string,
+  lookup: TransformLookup,
+): string | null {
+  // a 3-D reference (its sheet "Jan:Mar"): rows and columns moved on one sheet do not move it,
+  // as Excel keeps it; its end sheets renamed are renamed in it, and one gone is #REF!
+  if (ref.sheet?.includes(':')) {
+    const ends = ref.sheet.split(':').map((name) => {
+      const transform = lookupAnyCase(lookup, name);
+      return transform ? transform.newName : name;
+    });
+    if (ends.includes(null)) return '#REF!';
+    const renamed = ends.join(':');
+    return renamed === ref.sheet ? null : refText(ref, renamed);
+  }
+  const transform = lookupAnyCase(lookup, ref.sheet ?? ownSheet);
+  if (!transform) return null;
+  if (transform.newName === null) return '#REF!';
+  const moved = transformRef(ref, transform);
+  if (!moved) return '#REF!';
+  // a reference nothing moved or renamed keeps its text as written (quotes and all): a
+  // formula the change did not touch is written as it was, so what is known of it, a
+  // "not recalculated" mark for one, still finds it the same
+  const unmoved =
+    moved.r1 === ref.r1 &&
+    moved.r2 === ref.r2 &&
+    moved.c1 === ref.c1 &&
+    moved.c2 === ref.c2 &&
+    (ref.sheet === undefined || transform.newName === ref.sheet);
+  if (unmoved) return null;
+  return refText(moved, ref.sheet !== undefined ? transform.newName : undefined);
 }
 
 /**

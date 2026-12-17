@@ -50,6 +50,9 @@ function entries(items: MappedItems): Map<string, Entry> {
       });
   for (const [sheet, state] of items.states)
     out.set(`state|${sheet.toLowerCase()}`, { label: `whether “${sheet}” is shown`, value: state });
+  // a filter's range, moved by the records it covers (the nineteenth review, minor 3)
+  for (const [sheet, range] of items.filters)
+    out.set(`filter|${sheet.toLowerCase()}`, { label: `the filter on “${sheet}”`, value: range });
   return out;
 }
 

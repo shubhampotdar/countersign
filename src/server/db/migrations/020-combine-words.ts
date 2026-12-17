@@ -1,5 +1,5 @@
 /**
- * Whether a workspace combines two edits to different words of one Word paragraph, keeping
+ * Whether a workspace combines two edits to different sentences of one Word paragraph, keeping
  * both (the engine's way, so on for every workspace there is), or asks about each such
  * paragraph as a conflict. Each merge of a document keeps the choice it was made with, for its
  * evidence; null for a workbook, and for a merge recorded before this.

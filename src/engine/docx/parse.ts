@@ -6,7 +6,7 @@
 import { bookmarkNames } from './bookmarks';
 import { createHash } from 'node:crypto';
 import type JSZip from 'jszip';
-import { faultsOf } from '../common/written-faults';
+import { noteReadFrom } from '../common/written-faults';
 import { DOMParser, type Document, type Element } from '@xmldom/xmldom';
 import { Package, readPackage } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
@@ -894,8 +894,8 @@ export async function parseDocx(
     const limits = limitsOf(options);
     const { body, verified } = await loadDocx(buf, limits);
     const model = modelFromBody(body, limits, verified);
-    const faults = faultsOf(buf);
-    if (faults.length) model.faults = faults;
+    // a merge that wrote these bytes finds its verdict on them by them (its self-check)
+    noteReadFrom(model, buf);
     return model;
   });
 }

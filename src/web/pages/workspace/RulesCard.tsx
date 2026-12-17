@@ -197,11 +197,11 @@ export function RulesCard({
               onChange={(e) => update({ combineWords: e.target.checked })}
               aria-describedby={combineWordsHint}
             />{' '}
-            Combine edits to different words in one paragraph
+            Combine edits to different sentences in one paragraph
           </label>
           <span id={combineWordsHint} className="small muted">
             In Word documents. When off, a paragraph Main and the draft both edited, even in
-            different words, is a conflict to decide before merging.
+            different sentences, is a conflict to decide before merging.
           </span>
         </div>
         <div className="col" style={{ gap: 4 }}>

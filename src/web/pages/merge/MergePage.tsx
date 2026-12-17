@@ -57,6 +57,7 @@ import {
 import { MergeFooter, NOT_CARRIED_ID, NOTICES_ID } from './MergeFooter';
 import { MergeLosses } from '../../components/MergeLosses';
 import { MergedFilePreview } from './MergedFilePreview';
+import { CombinedParagraphs } from './CombinedParagraphs';
 import { useMergePreview } from './useMergePreview';
 import { decideWords } from './typed-value';
 import { readAbout, sameAs, useKeyedAttempt } from '../../api/keyed-attempt';
@@ -96,7 +97,8 @@ const ON_CONFLICT: ConflictPlan<'compare-again' | 'load-again'> = {
   already_exists: 'load-again',
   unchanged: 'load-again',
   webhook_inactive: 'load-again',
-  changed_since_shown: 'load-again',
+  // the workspace's combine-words setting, or the conflicts, are not what the preview showed
+  changed_since_shown: 'compare-again',
   in_progress: 'load-again',
   other: 'load-again',
 };
@@ -142,6 +144,7 @@ function movedWords(reason: ConflictReason | null): string {
 function changedWords(reason: ConflictReason | null): string {
   if (reason === 'head_moved') return 'the draft changed';
   if (reason === 'main_moved') return `${T.main} changed`;
+  if (reason === 'changed_since_shown') return 'the merge rules or the files changed';
   return `${T.main} or the draft changed`;
 }
 
@@ -184,13 +187,13 @@ export function MergePage(): ReactElement {
     {},
   );
   /**
-   * A merge refused because Main or the draft moved since the preview it named: the server's
-   * words, and the versions that preview was worked out on. Until a preview of newer versions
-   * comes, Merge is held.
+   * A merge refused because something changed since the preview it named (Main or the draft moved,
+   * the merge rules changed, a conflict went away): the server's words, and that preview. Until
+   * the preview asked for again comes, Merge is held.
    */
   const [moved, setMoved] = useState<{
     words: string;
-    on: PreviewVersions;
+    shown: MergePreview;
     /** what moved: said in the words for the decisions it dropped */
     reason: ConflictReason | null;
   } | null>(null);
@@ -208,8 +211,18 @@ export function MergePage(): ReactElement {
   // against its page (kept, set aside or dropped), and a page past the last conflicts (Main moved
   // and took some away) turns back to the last
   const [checkedWith, setCheckedWith] = useState<MergePreview | null>(null);
+  // the workspace's combine-words setting as the newest preview found it, once it differs from
+  // the one before: conflicts that come or go with it are said to, never left unexplained
+  const [combineChanged, setCombineChanged] = useState<boolean | null>(null);
+  // a combined paragraph to show in the merged file's preview: a new object each time
+  const [showBlock, setShowBlock] = useState<{ block: number } | null>(null);
   if (preview && preview !== checkedWith) {
     setCheckedWith(preview);
+    const before = checkedWith?.combineWords;
+    const now = preview.combineWords;
+    if (typeof before === 'boolean' && typeof now === 'boolean' && before !== now) {
+      setCombineChanged(now);
+    }
     setHeld((was) => heldDecisions(was, preview));
     if (preview.conflictsFrom === from && from > 0 && from >= preview.conflictCount) {
       setFrom(
@@ -222,7 +235,8 @@ export function MergePage(): ReactElement {
     turned.current = false;
     pageRef.current?.querySelector<HTMLElement>('[data-testid="conflicts-shown"]')?.focus();
   }, [preview, from]);
-  const stale = moved !== null && preview !== null && sameVersions(preview, moved.on);
+  // any answer after the refused one is the comparison made again: the versions may be the same
+  const stale = moved !== null && preview === moved.shown;
   // a refusal of the merge stays beside the button, and holds it while the same would be refused
   const refusedHere = useRefusedHere(
     JSON.stringify({ resolutions: held.resolutions, on: preview ? versionsOf(preview) : null }),
@@ -377,6 +391,8 @@ export function MergePage(): ReactElement {
             resolutions: standing,
             mainVersionId: preview.mainVersionId,
             draftVersionId: preview.draftVersionId,
+            // and the setting its conflicts were found with: refused if the workspace's changed
+            combineWords: preview.combineWords ?? null,
           },
           // a merge rebuilds a workbook, which can take a while on a large one
           timeLimitMs: LONG_TIME_LIMIT_MS,
@@ -414,7 +430,7 @@ export function MergePage(): ReactElement {
         const way = wayOut(ON_CONFLICT, e);
         if (way === 'compare-again') {
           // compared again at once: decisions on unchanged sides stand, the rest are named
-          setMoved({ words: e.message, on: versionsOf(preview), reason: conflictReason(e) });
+          setMoved({ words: e.message, shown: preview, reason: conflictReason(e) });
           landing.current = true;
           reload();
           retry();
@@ -503,6 +519,16 @@ export function MergePage(): ReactElement {
         </div>
       </div>
       <Notices notices={preview.notices} className="mb" id={NOTICES_ID} />
+      {combineChanged !== null && combineChanged === preview.combineWords ? (
+        <output className="banner info mb" data-testid="combine-words-changed">
+          <Info size={16} />
+          <span>
+            {combineChanged
+              ? 'The workspace now combines edits to different sentences of one paragraph, so the merge was worked out again: such paragraphs are combined, not asked about.'
+              : 'The workspace no longer combines edits to different sentences of one paragraph, so the merge was worked out again: such paragraphs are now conflicts to decide.'}
+          </span>
+        </output>
+      ) : null}
       <div className="banner info mb">
         <Info size={16} />
         <div>
@@ -511,6 +537,13 @@ export function MergePage(): ReactElement {
           {combinedText(preview.stats, isDoc)}.{total > 0 ? ` ${decideWords(conflicts)}` : ''}
         </div>
       </div>
+      {preview.combined?.length ? (
+        <CombinedParagraphs
+          combined={preview.combined}
+          count={preview.combinedCount}
+          onShow={refused ? undefined : (block) => setShowBlock({ block })}
+        />
+      ) : null}
       {preview.impact ? (
         <div className="mb">
           <ImpactPanel
@@ -665,6 +698,7 @@ export function MergePage(): ReactElement {
           crId={Number(id)}
           versions={{ main: preview.mainVersionId, draft: preview.draftVersionId }}
           resolutions={standing}
+          show={showBlock}
         />
       )}
       {preview.notCarried?.length ? (

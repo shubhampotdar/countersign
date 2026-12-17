@@ -195,6 +195,11 @@ export const EvidencePack = z.object({
     notices: z.array(z.string()),
     /** cells whose formulas could not be recalculated, so their values may be out of date */
     notRecalculated: z.array(z.string()),
+    /**
+     * the columns rows were matched by, per sheet, when the file has any ("Match rows by…");
+     * absent when rows were matched by their content, and from packs made before keys were kept
+     */
+    rowKeys: z.array(z.object({ sheet: z.string(), column: z.number().int() })).optional(),
   }),
   keyOutputImpact: z
     .object({
@@ -296,7 +301,7 @@ export const EvidencePack = z.object({
         .optional(),
       selfCheck: SelfCheck.nullable(),
       /**
-       * a merge of documents: true when two edits to different words of one paragraph were
+       * a merge of documents: true when two edits to different sentences of one paragraph were
        * combined, false when each such paragraph was asked about (the workspace's setting as the
        * merge was made); absent for a workbook, and for a merge recorded before it was kept
        */

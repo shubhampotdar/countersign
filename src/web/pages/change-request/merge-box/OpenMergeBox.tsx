@@ -27,6 +27,7 @@ import {
   ReviewCondition,
   RuleCondition,
   mainStatus,
+  mergedFromMergePage,
 } from './conditions';
 import { BusyButton } from '../../../components/BusyButton';
 import { MergeLosses } from '../../../components/MergeLosses';
@@ -96,7 +97,8 @@ export function OpenMergeBox({
   const cannot = data.mergeRefusal;
   const blockers = cannot ? data.blockers.filter((b) => b !== cannot.message) : data.blockers;
   const otherBlockers = blockers.length > 0;
-  const status = mainStatus(mergeState);
+  const fromMergePage = mergedFromMergePage(data);
+  const status = mainStatus(mergeState, fromMergePage);
   // a refused merge or close stays in the box, beside its button, held while it would be again
   const mergeRefused = useRefusedHere(
     JSON.stringify({ main: data.main.id, head: data.head.id }),
@@ -229,6 +231,10 @@ export function OpenMergeBox({
         {cannot ? null : conflicts && !refused ? (
           <Link className="btn merge" to={`/cr/${cr.id}/merge`} data-testid="resolve-conflicts">
             <GitMerge size={15} /> Resolve conflicts{otherBlockers ? '' : ' and merge'}
+          </Link>
+        ) : fromMergePage && !refused ? (
+          <Link className="btn merge" to={`/cr/${cr.id}/merge`} data-testid="review-merge">
+            <GitMerge size={15} /> Look at the merge
           </Link>
         ) : (
           <BusyButton

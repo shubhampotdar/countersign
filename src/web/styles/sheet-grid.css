@@ -169,6 +169,13 @@ table.sheet td.sel {
   outline-offset: -2px;
   z-index: 1;
 }
+/* the rest of a range widened with Shift: a tint over the cell's own look, the selected cell outlined */
+table.sheet td.in-sel {
+  box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--brand-2) 14%, transparent);
+}
+.copy-note:empty {
+  display: none;
+}
 table.sheet tr.sel-row th.rh,
 table.sheet th.sel-col {
   background: var(--grid-select);

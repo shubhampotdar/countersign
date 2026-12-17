@@ -11,6 +11,7 @@ import { App } from '../../src/web/App';
 import { request } from '../../src/web/api/client';
 import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
+import { settle } from './page-clock';
 import { ADA, INSTANCE } from './instances';
 
 const GRACE: Me = { ...ADA, id: 'grace', name: 'Grace Hopper', email: 'grace@example.com' };
@@ -47,8 +48,8 @@ describe('P3 the session-ended dialog', () => {
     const escape = new Event('cancel', { cancelable: true });
     await act(async () => {
       dialog.dispatchEvent(escape);
-      await new Promise((done) => setTimeout(done, 50));
     });
+    await settle();
     expect({
       signedOut: posted(api.calls, '/auth/sign-out').length,
       pageStillThere: screen.queryByRole('heading', { name: 'Workspaces' }) !== null,
@@ -69,8 +70,8 @@ describe('P3 the session-ended dialog', () => {
     const dialog = await endSession();
     await act(async () => {
       fireEvent.mouseDown(dialog);
-      await new Promise((done) => setTimeout(done, 50));
     });
+    await settle();
     expect({
       signedOut: posted(api.calls, '/auth/sign-out').length,
       pageStillThere: screen.queryByRole('heading', { name: 'Workspaces' }) !== null,
@@ -109,7 +110,7 @@ describe('P4 signing in again as a different person', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Sign in' }));
     await screen.findByRole('button', { name: /Grace Hopper/ });
     await waitFor(() => expect(boots).toBe(2));
-    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    await settle();
     expect({
       signedInAs: screen.getByTestId('person-menu').textContent,
       adasWorkspaceShown: screen.queryByText('Ada’s private workspace') !== null,
@@ -181,7 +182,7 @@ describe('P8 a ?next= that passes nextPath but names another site', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       openAt('/sign-in?next=/%09/evil.invalid/x');
-      await act(async () => new Promise((done) => setTimeout(done, 100)));
+      await screen.findByRole('heading', { name: 'Workspaces' });
     } catch (e) {
       thrown = e;
     }

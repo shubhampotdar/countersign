@@ -392,7 +392,17 @@ export const PreviewBody = Decided.extend({
  * longer the newest, the merge is refused with 409 (`main_moved` or
  * `head_moved`) and nothing changes: ask for the preview again.
  */
-export const MergeBody = Decided.extend({ mainVersionId: Id, draftVersionId: Id });
+export const MergeBody = Decided.extend({
+  mainVersionId: Id,
+  draftVersionId: Id,
+  /**
+   * the preview's `combineWords`, the setting its conflicts were found with: if the workspace's
+   * setting now gives another, 409 `changed_since_shown` and nothing changes. Optional for
+   * clients made before it; either way a decision for a conflict the merge no longer has (the
+   * setting or the files changed since) is refused the same way, never dropped
+   */
+  combineWords: z.boolean().nullable().optional(),
+});
 
 /** A set of decisions (conflict id to decision) as one text: the same decisions, in any order, give the same. */
 export function decisionsText(resolutions: Readonly<Record<string, string>>): string {
@@ -443,6 +453,29 @@ export const MergePreview = z.object({
    */
   ready: z.boolean(),
   mainMoved: z.boolean(),
+  /**
+   * a document merge's: whether edits to different sentences of one paragraph were combined (true)
+   * or asked about (false) in working this out, as the workspace said; null when it plays no
+   * part (a workbook, or Main has not moved). Send it with the merge. Always sent; optional
+   * only so that previews made up before it still read
+   */
+  combineWords: z.boolean().nullable().optional(),
+  /**
+   * a document merge's: the paragraphs it combined from both sides' edits to different parts of
+   * one paragraph, in merged-file order: where each is in the merged file (`block`, as
+   * DecidedPlace.block) and its text, clipped (`clipped` on one cut). The first ENTRIES_SHOWN;
+   * `combinedCount` gives how many when there are more. Absent when none was combined
+   */
+  combined: z
+    .array(
+      z.object({
+        block: z.number().int().min(0),
+        text: z.string(),
+        clipped: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
+  combinedCount: z.number().int().min(0).optional(),
   /**
    * a page of the conflicts: `CONFLICTS_PAGE` of them from `conflictsFrom`, each clipped
    * (`clipped`, shared/api/bounds.ts); the whole of one is `GET /change-requests/:id/conflicts/:conflictId`
@@ -709,6 +742,11 @@ const MergedDiffExtra = {
   sheet: z.string().nullable(),
   /** where the decisions wrote, on the sheet shown */
   decided: z.array(DecidedPlace),
+  /**
+   * a document's: where in the merged file the paragraphs the merge combined from both sides'
+   * edits are (as DecidedPlace.block), every one; absent when none was, and for a workbook
+   */
+  combined: z.array(z.number().int().min(0)).optional(),
   /**
    * where the conflicts not decided yet are, on the sheet shown: they show Main's for now, and
    * are placed where a decision other than Main's would write

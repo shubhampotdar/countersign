@@ -274,6 +274,11 @@ describe('each number shown is the engine’s field', () => {
     // an answer without a count the contract requires: said not known, never 0
     const partial = { fromBranch: 3 } as unknown as MergePreview['stats'];
     expect(combinedText(partial, true)).toContain('paragraphs (how many not known)');
+    // paragraphs both sides changed, combined: counted, never "0 and 0" (fifteenth look, should 3)
+    const doc = { fromMain: 0, fromBranch: 0, both: 7, inserted: 0, deleted: 0 };
+    expect(combinedText(doc, true)).toBe(
+      ' (0 paragraphs from Main, 0 paragraphs from the draft, 7 paragraphs both changed)',
+    );
     // Main has not moved: no merge ran, so nothing is said
     expect(combinedText(null, false)).toBe('');
   });

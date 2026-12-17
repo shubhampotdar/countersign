@@ -484,6 +484,8 @@ beforeAll(async () => {
       // a cell to ask about
       if (unfilled) return null;
       if (route.endsWith('/blame')) return `${filled}?sheet=S&r=1&c=2`;
+      // a search of a sheet
+      if (route.endsWith('/find')) return `${filled}?sheet=S&q=1`;
       return route.endsWith('/trace/:b') ? `${filled}?side=new&sheet=S&r=1&c=2` : filled;
     };
     const made = new ApiClient(server);
