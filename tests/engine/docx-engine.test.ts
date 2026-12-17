@@ -178,21 +178,33 @@ describe('document three-way merge', () => {
     const baseModel = await parseDocx(base);
     const mainModel = await parseDocx(main);
     const branchModel = await parseDocx(branch);
-    const r = mergeDocs(baseModel, mainModel, branchModel);
+    // with edits to different words combined (the default), no question: both edits kept
+    const combined = mergeDocs(baseModel, mainModel, branchModel);
+    expect(combined.conflicts).toHaveLength(0);
+    expect(combined.model.blocks[1].text).toBe(
+      'The term begins on the later of January 1, 2027 and delivery and ends on December 31, 2036.',
+    );
+    // with that turned off, as a workspace may, asked
+    const off = { combineWords: false };
+    const r = mergeDocs(baseModel, mainModel, branchModel, {}, off);
     expect(r.conflicts).toHaveLength(1);
     expect(r.conflicts[0]).toMatchObject({ kind: 'paragraph', label: '1. Term' });
     expect(r.unresolved).toHaveLength(1);
     const typed =
       'The term begins on the later of January 1, 2027 and delivery and ends on December 31, 2036.';
-    const r2 = mergeDocs(baseModel, mainModel, branchModel, {
-      [r.conflicts[0].id]: `custom:${typed}`,
-    });
+    const r2 = mergeDocs(
+      baseModel,
+      mainModel,
+      branchModel,
+      { [r.conflicts[0].id]: `custom:${typed}` },
+      off,
+    );
     expect(r2.unresolved).toHaveLength(0);
     const out = await parseDocx(
       await writeMergedDocx(r2.origins, { base, main, branch }, DEFAULT_LIMITS),
     );
     expect(out.blocks[1].text).toBe(typed);
-    const r3 = mergeDocs(baseModel, mainModel, branchModel, { [r.conflicts[0].id]: 'branch' });
+    const r3 = mergeDocs(baseModel, mainModel, branchModel, { [r.conflicts[0].id]: 'branch' }, off);
     expect(r3.model.blocks[1].text).toContain('2036');
   });
 

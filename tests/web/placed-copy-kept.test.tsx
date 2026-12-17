@@ -6,7 +6,7 @@
  * the page says so in words that are true, keeps the note, and asks for the file again. It is kept
  * for the person who read it only, and cancelling throws it away.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { COPY_TOKEN_MINUTES } from '../../src/shared/api/files';
@@ -18,6 +18,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import filePage from './fixtures/files-1.json';
 import { ADA, INSTANCE, PRIYA } from './instances';
 import { PLACED } from './placed';
+import { until } from './page-clock';
 import { freshTab } from './storage-modes';
 
 const FILE = filePage.file.id;
@@ -32,17 +33,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
 });
-
-const realSetTimeout = globalThis.setTimeout;
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, 10);
-      });
-    });
-  }
-}
 
 function openFile(answers: Record<string, unknown> = {}): {
   calls: FakeCall[];
@@ -101,7 +91,6 @@ describe('a returned copy read, then the page loaded again', () => {
     await readCopyAndType();
     first.unmount();
     vi.useFakeTimers({
-      shouldAdvanceTime: true,
       now: Date.now() + (COPY_TOKEN_MINUTES + 1) * MINUTE_MS,
     });
     openFile();

@@ -250,6 +250,7 @@ export function updateWorkspaceSettings(
           ? current.impactApprover
           : settings.impactApprover || null,
       onlyOwnersMerge: settings.onlyOwnersMerge ?? current.onlyOwnersMerge,
+      combineWords: settings.combineWords ?? current.combineWords,
       requiredChecks,
       requiredCheckReporters: reporters,
     },

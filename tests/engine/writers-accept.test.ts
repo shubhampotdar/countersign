@@ -13,6 +13,8 @@ import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
+import { buildDiffContext } from '../../src/engine/xlsx/diff';
+import { diffItems } from '../../src/engine/xlsx/items-diff';
 import { applyEditsDetailed, writeXlsxTiered, type CellEdit } from '../../src/engine/xlsx/write';
 import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { must } from '../helpers';
@@ -179,25 +181,29 @@ describe.each(FILES)('%s', (name) => {
   }, 120_000);
 
   it('accepts what a merge of changes on both sides writes, and checks it clean', async () => {
-    const model = await parseXlsx(buf);
+    // the starting point, read once: a merge reads it and leaves it as it was
+    const base = await parseXlsx(buf);
+    // a side whose edit is refused (it deletes a table's header row) is not a version to merge
+    const refusedOr = (edit: CellEdit) =>
+      writtenOrRefused(applyEditsDetailed(buf, [edit]), /header row of the table/);
+    // each edit written once, the same edit drawn for both sides (or again) taking that file
+    const writes = new Map<string, ReturnType<typeof refusedOr>>();
+    const written = (edit: CellEdit) => {
+      const key = JSON.stringify(edit);
+      if (!writes.has(key)) writes.set(key, refusedOr(edit));
+      return must(writes.get(key), key);
+    };
     await fc.assert(
-      fc.asyncProperty(fileEdit(model, buf), fileEdit(model, buf), async (mainEdit, branchEdit) => {
-        // a side whose edit is refused (it deletes a table's header row) is not a version to merge
-        const refusedOr = (edit: CellEdit) =>
-          writtenOrRefused(applyEditsDetailed(buf, [edit]), /header row of the table/);
-        const [mainOut, branchOut] = [await refusedOr(mainEdit), await refusedOr(branchEdit)];
+      fc.asyncProperty(fileEdit(base, buf), fileEdit(base, buf), async (mainEdit, branchEdit) => {
+        const [mainOut, branchOut] = [await written(mainEdit), await written(branchEdit)];
         if (!mainOut || !branchOut) return;
         const files = { base: buf, main: mainOut.buffer, branch: branchOut.buffer };
-        const [base, main, branch] = await Promise.all([
-          parseXlsx(files.base),
-          parseXlsx(files.main),
-          parseXlsx(files.branch),
-        ]);
+        const [main, branch] = await Promise.all([parseXlsx(files.main), parseXlsx(files.branch)]);
         const merged = xlsxEngine.merge(base, main, branch, {});
         const out = await merged.write(files);
-        const written = await accepted(out, files.base, files.main, files.branch);
+        const read = await accepted(out, files.base, files.main, files.branch);
         // an undecided conflict leaves Main's side, which the check reports; decided or none, it is clean
-        if (!merged.unresolved.length) expect(merged.selfCheck(written).residue).toEqual([]);
+        if (!merged.unresolved.length) expect(merged.selfCheck(read).residue).toEqual([]);
       }),
       { numRuns: 3 },
     );
@@ -245,8 +251,7 @@ async function tableSheets(zip: JSZip): Promise<Map<string, string>> {
 }
 
 /** Each sheet part's notes by cell, and the cells their boxes in the legacy drawing show. */
-async function notesAndBoxes(buffer: Buffer): Promise<Array<[string[], string[]]>> {
-  const zip = await JSZip.loadAsync(buffer);
+async function notesAndBoxes(zip: JSZip): Promise<Array<[string[], string[]]>> {
   const out: Array<[string[], string[]]> = [];
   for (const rels of zip.file(/^xl\/worksheets\/_rels\/[^/]+\.rels$/)) {
     const text = await rels.async('string');
@@ -314,15 +319,20 @@ describe.each(FILES)('%s: a row edit keeps its parts, pointing at the right rows
           continue;
         }
         const after = await parseXlsx(out.buffer);
-        // the items only moved with their rows: inserting changes none; deleting removes what was on the row
-        const diff = xlsxEngine.diff(before, after);
+        // the items only moved with their rows: inserting changes none; deleting removes what was on the row.
+        // The diff's item lists, as the diff makes them (diffWorkbooks spreads these in whole), without the
+        // cells, column settings and package residue it also compares, which nothing here reads
+        const { transforms } = buildDiffContext(before, after);
+        const diff = diffItems(before, after, (sheetName) =>
+          transforms.get(sheetName.toLowerCase()),
+        );
         for (const list of [
           'definedNames',
           'cellNotes',
           'dataValidations',
           'conditionalFormats',
         ] as const)
-          for (const change of diff[list] ?? [])
+          for (const change of diff[list])
             if (kind === 'insertRow') expect.fail(`${list}: ${JSON.stringify(change)}`);
             else
               expect(
@@ -344,7 +354,7 @@ describe.each(FILES)('%s: a row edit keeps its parts, pointing at the right rows
             onSheet ? movedRows(ref, edit) : [...ref.matchAll(/\d+/g)].map((m) => Number(m[0])),
           );
         }
-        for (const [notes, boxes] of await notesAndBoxes(out.buffer)) expect(boxes).toEqual(notes);
+        for (const [notes, boxes] of await notesAndBoxes(zipAfter)) expect(boxes).toEqual(notes);
       }
     },
     120_000,

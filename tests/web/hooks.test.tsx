@@ -82,7 +82,7 @@ describe('useAction', () => {
       },
       '/drafts/1/close': () => new Promise<object>(() => undefined),
     });
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const { result } = renderHook(
       () => ({ page: useApi(getWorkspace, { params: { id: 1 } }), action: useAction() }),
       {

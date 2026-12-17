@@ -5,12 +5,18 @@
  */
 import ExcelJS from 'exceljs';
 import { isInternalTarget } from '../common/relationships';
+import { attributesOf } from '../common/xml';
 import { Package, XML_PART } from '../common/archive';
 import { InvalidFileError } from '../common/errors';
 import { DEFAULT_LIMITS, limitsOf, type Limits, type ReadOptions } from '../common/limits';
 import { TextCount } from '../common/text-count';
-import { WORKBOOK_PART } from './size-check';
-import { isWorkbookPackage, readWorkbook, writtenCellsOf } from './workbook-package';
+import { type ExcelJsSpans, WORKBOOK_PART, withoutSpans } from './size-check';
+import {
+  excelJsSpansOf,
+  isWorkbookPackage,
+  readWorkbook,
+  writtenCellsOf,
+} from './workbook-package';
 import {
   cellKey,
   complete,
@@ -23,6 +29,7 @@ import {
 import { addItems, workbookParts } from './items-read';
 import { keepWidthRuns, widthRunsOf } from './column-widths';
 import { formatValue } from './values';
+import { offsetFormula } from './formula';
 import { oneAtATime } from '../common/one-at-a-time';
 import { inventory } from './parts';
 import { attachFormatsWhenAsked } from './cell-format';
@@ -33,6 +40,7 @@ import { faultsOf, wayThroughOf } from '../common/written-faults';
 import { addDataTables } from './data-tables';
 import { tablesOf } from './tables';
 import { runsOf } from './rich-text';
+import { WorksheetText, type XmlCell } from './sheet-xml';
 
 export { readWorkbook };
 
@@ -75,9 +83,148 @@ function refuseUnreadSheetParts(pkg: Package): void {
 }
 
 /**
+ * The parts ExcelJS reads one by one, apart from the sheets: tables,
+ * drawings, legacy VML and comments, at the paths it reads them from
+ * (size-check.ts `EXCELJS_PART_PATTERNS`; one elsewhere is refused). A file
+ * Excel opens can hold one ExcelJS cannot read: a table whose filter buttons
+ * are hidden and whose columns have calculated formulas (its table reader
+ * then finds fewer columns than filter settings), a chart's own drawing
+ * (`c:userShapes`, which it reads as no drawing at all), VML with Excel's
+ * unclosed `<br>`. Without one of them it still reads the cells.
+ */
+const ONE_BY_ONE =
+  /^xl\/(?:tables\/table\d+\.xml|drawings\/[a-zA-Z0-9]+\.(?:xml|vml)|comments\d+\.xml)$/;
+
+/** Each package's parts ExcelJS cannot read, found the first time it failed on one. */
+const unreadByExcelJs = new WeakMap<Package, ReadonlySet<string>>();
+
+/** The part a relationships part belongs to: `xl/worksheets/_rels/sheet1.xml.rels` is sheet1's. */
+function sourceOf(rels: string): string | undefined {
+  const match = /^(.*?)_rels\/([^/]+)\.rels$/.exec(rels);
+  return match ? `${match[1]}${match[2]}` : undefined;
+}
+
+/** A relationship element, empty or not. */
+const RELATIONSHIP =
+  /<(?:[\w.-]+:)?Relationship\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:[\w.-]+:)?Relationship>)/g;
+/** A sheet's element that points at a part ExcelJS reads, by its relationship's id. */
+const POINTER =
+  /<(?:[\w.-]+:)?(?:tablePart|drawing|legacyDrawing|legacyDrawingHF)\b[^>]*?\s[\w.-]+:id\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*?\/>/g;
+
+/**
+ * For each part, the ids of its relationships to a part ExcelJS is not
+ * given (`withheld`): those relationships are left out of ExcelJS's copy of
+ * the relationships part, and the elements using them out of its copy of
+ * the part, or ExcelJS would look for what it was not given.
+ */
+function pointersTo(
+  pkg: Package,
+  withheld: ReadonlySet<string>,
+  depth: number,
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  if (!withheld.size) return out;
+  for (const rels of pkg.names) {
+    const source = sourceOf(rels);
+    if (source === undefined || !pkg.parsable(rels) || withheld.has(source)) continue;
+    const ids = new Set<string>();
+    for (const rel of parseRelationships(pkg.text(rels) ?? '', depth))
+      if (
+        isInternalTarget(rel.mode) &&
+        withheld.has(pkg.nameOf(resolveTarget(folderOf(source), rel.target)))
+      )
+        ids.add(rel.id);
+    if (!ids.size) continue;
+    out.set(rels, ids);
+    out.set(source, ids);
+  }
+  return out;
+}
+
+/**
+ * ExcelJS's own copy of each part that needs one: without the spans it is
+ * not given (size-check.ts `ExcelJsSpans`), and without the relationships
+ * to parts it is not given and the elements that use them (`pointersTo`).
+ */
+function excelJsCopy(
+  spans: ExcelJsSpans | undefined,
+  pointers: Map<string, Set<string>>,
+): (name: string, content: Buffer) => Buffer | undefined {
+  return (name, content) => {
+    const cut = spans?.get(name);
+    const ids = pointers.get(name);
+    if (!cut && !ids) return undefined;
+    const kept = cut ? withoutSpans(content, cut) : content;
+    if (!ids) return kept;
+    const text = kept.toString('utf8');
+    const out = name.endsWith('.rels')
+      ? text.replace(RELATIONSHIP, (tag) => (ids.has(attributesOf(tag).Id ?? '') ? '' : tag))
+      : text.replace(POINTER, (tag, double?: string, single?: string) =>
+          ids.has(double ?? single ?? '') ? '' : tag,
+        );
+    return Buffer.from(out, 'utf8');
+  };
+}
+
+/** ExcelJS's reading of the package, without the parts in `withheld` and their relationships. */
+async function excelJsLoad(
+  pkg: Package,
+  given: (name: string) => boolean,
+  withheld: ReadonlySet<string>,
+  depth: number,
+): Promise<ExcelJS.Workbook> {
+  const keep = (name: string): boolean => {
+    if (!given(name) || withheld.has(name)) return false;
+    const source = sourceOf(name);
+    return source === undefined || !withheld.has(source);
+  };
+  const copy = excelJsCopy(excelJsSpansOf(pkg), pointersTo(pkg, withheld, depth));
+  const workbook = new ExcelJS.Workbook();
+  // ExcelJS declares its own Buffer type, narrower than Node's
+  await workbook.xlsx.load(pkg.archive(keep, copy) as unknown as ExcelJS.Buffer);
+  return workbook;
+}
+
+/** Whether ExcelJS reads the part, given alone with its relationships. */
+async function excelJsReads(pkg: Package, part: string): Promise<boolean> {
+  const rels = relsPathFor(part);
+  try {
+    await new ExcelJS.Workbook().xlsx.load(
+      pkg.archive((name) => name === part || name === rels) as unknown as ExcelJS.Buffer,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The parts ExcelJS reads one by one (`ONE_BY_ONE`) that it cannot read: one
+ * the scan carried unread (not well-formed VML), and each it fails on alone.
+ */
+async function unreadParts(pkg: Package, given: (name: string) => boolean): Promise<Set<string>> {
+  const unread = new Set<string>();
+  for (const name of pkg.names) {
+    if (!ONE_BY_ONE.test(name) || !given(name)) continue;
+    if (!pkg.parsable(name) || !(await excelJsReads(pkg, name))) unread.add(name);
+  }
+  return unread;
+}
+
+const unreadable = (): InvalidFileError =>
+  // ExcelJS's own message can quote the file, so it is not passed on
+  new InvalidFileError(
+    'damaged',
+    'The workbook cannot be read. It may be damaged, or written by a program that does not follow the format.',
+  );
+
+/**
  * Load a workbook with ExcelJS from its verified package (or from bytes, read
  * here). ExcelJS is given a stored archive written from the verified parts,
- * never the uploaded bytes.
+ * never the uploaded bytes, without what it is not given (size-check.ts
+ * `ExcelJsSpans`). A part of its own it cannot read (`ONE_BY_ONE`) is left
+ * out of what it is given, with what points at it, and carried as it is:
+ * the writers copy it from the package, which holds every part.
  */
 export async function loadExcel(
   source: Uint8Array | Package,
@@ -87,18 +234,24 @@ export async function loadExcel(
   const pkg = source instanceof Package ? source : readWorkbook(source, limits);
   if (!isWorkbookPackage(pkg)) throw new Error('loadExcel needs a package read by readWorkbook');
   refuseUnreadSheetParts(pkg);
-  const workbook = new ExcelJS.Workbook();
+  const given = givenToExcelJs(purpose);
+  const known = unreadByExcelJs.get(pkg);
+  // parts the scan carried unread are not in the archive; what points at them must not be either
+  const unscanned =
+    known ?? new Set(pkg.names.filter((name) => ONE_BY_ONE.test(name) && !pkg.parsable(name)));
   try {
-    // ExcelJS declares its own Buffer type, narrower than Node's
-    await workbook.xlsx.load(pkg.archive(givenToExcelJs(purpose)) as unknown as ExcelJS.Buffer);
+    return await excelJsLoad(pkg, given, unscanned, limits.depth);
   } catch {
-    // ExcelJS's own message can quote the file, so it is not passed on
-    throw new InvalidFileError(
-      'damaged',
-      'The workbook cannot be read. It may be damaged, or written by a program that does not follow the format.',
-    );
+    if (known) throw unreadable();
   }
-  return workbook;
+  const unread = await unreadParts(pkg, given);
+  unreadByExcelJs.set(pkg, unread);
+  if (unread.size === unscanned.size) throw unreadable();
+  try {
+    return await excelJsLoad(pkg, given, unread, limits.depth);
+  } catch {
+    throw unreadable();
+  }
 }
 
 /** Rich text joined once per shared string, not once per cell that shows it. */
@@ -113,17 +266,71 @@ function richTextOf(runs: { text: string }[]): string {
   return text;
 }
 
-function toCellValue(raw: unknown): CellValue {
+/**
+ * The value a sheet's part stores in a cell, read from the part: for a cell
+ * whose value ExcelJS read as a date no date can hold. ExcelJS makes a date
+ * of every value in a date format, so a formula's cached text or error
+ * (`=IF(C2="Summer",#REF!,#REF!)` formatted mm-dd-yy), or a number past the
+ * last date, comes out as an invalid date; the stored value is kept instead.
+ */
+type StoredValue = (r: number, c: number) => CellValue | undefined;
+
+const noStoredValue: StoredValue = () => undefined;
+
+/** A cell's cached value as its part writes it: its type attribute and its `<v>` text. */
+function storedValueOf(cell: XmlCell): CellValue | undefined {
+  const { type, text } = cell.cached;
+  switch (type) {
+    case 'str':
+      return text;
+    case 'e':
+      return { error: text };
+    case 'b':
+      return text !== '0' && text !== 'false';
+    case null:
+    case 'n': {
+      const n = Number(text);
+      return text === '' || !Number.isFinite(n) ? undefined : n;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Each sheet's stored values (`StoredValue`), its part read only when a cell first asks. */
+function storedValues(
+  pkg: Package,
+  paths: Map<string, string> | undefined,
+  limits: Limits,
+): (sheet: string) => StoredValue {
+  const read = new Map<string, Map<string, XmlCell>>();
+  return (sheet) => (r, c) => {
+    let cells = read.get(sheet);
+    if (!cells) {
+      cells = new Map();
+      const path = paths?.get(sheet);
+      const xml = path === undefined ? undefined : pkg.text(path);
+      for (const row of (xml && new WorksheetText(xml, limits.depth).rows()) || [])
+        for (const cell of row.cells) cells.set(cellKey(cell.r, cell.c), cell);
+      read.set(sheet, cells);
+    }
+    const cell = cells.get(cellKey(r, c));
+    return cell && storedValueOf(cell);
+  };
+}
+
+function toCellValue(raw: unknown, r: number, c: number, stored: StoredValue): CellValue {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === 'number' || typeof raw === 'string' || typeof raw === 'boolean') return raw;
-  if (raw instanceof Date) return { date: raw.toISOString() };
+  if (raw instanceof Date)
+    return Number.isNaN(raw.getTime()) ? (stored(r, c) ?? null) : { date: raw.toISOString() };
   if (typeof raw === 'object') {
     const value = raw as Record<string, unknown>;
     if ('error' in value) return { error: String(value.error) };
     if ('richText' in value && Array.isArray(value.richText))
       return richTextOf(value.richText as { text: string }[]);
     if ('text' in value && typeof value.text === 'string') return value.text;
-    if ('result' in value) return toCellValue(value.result);
+    if ('result' in value) return toCellValue(value.result, r, c, stored);
   }
   return String(raw);
 }
@@ -140,7 +347,30 @@ function styleKeyOf(cell: ExcelJS.Cell): string | undefined {
   return parts.length ? parts.join('|') : undefined;
 }
 
-function sheetFromWorksheet(ws: ExcelJS.Worksheet, text: TextCount): SheetModel {
+/**
+ * A shared formula's child cell, filled from its master as Excel fills it, by
+ * the engine's own reference scan (formula.ts `offsetFormula`): only real
+ * references move, never text in a string literal, a quoted sheet's name, a
+ * structured reference or a defined name. ExcelJS's own fill moved any
+ * cell-like text, so =IF(C$17="WD1",…) read as "WD2" one row down (the
+ * real-file run, 17 December). Undefined for any other cell.
+ */
+function sharedChild(ws: ExcelJS.Worksheet, cell: ExcelJS.Cell): string | undefined {
+  const masterAt = (cell.model as { sharedFormula?: string }).sharedFormula;
+  if (!masterAt) return undefined;
+  const master = ws.getCell(masterAt);
+  const own = (master.model as { formula?: string }).formula;
+  if (!own) return undefined;
+  const from = { r: Number(master.row), c: Number(master.col) };
+  const text = own.startsWith('=') ? own.slice(1) : own;
+  return offsetFormula(text, Number(cell.row) - from.r, Number(cell.col) - from.c);
+}
+
+function sheetFromWorksheet(
+  ws: ExcelJS.Worksheet,
+  text: TextCount,
+  stored: StoredValue,
+): SheetModel {
   const cells: Record<string, CellModel> = {};
   let rowCount = 0;
   let colCount = 0;
@@ -150,10 +380,10 @@ function sheetFromWorksheet(ws: ExcelJS.Worksheet, text: TextCount): SheetModel 
       const numFmt = cell.numFmt || undefined;
       let model: CellModel;
       if (cell.type === ExcelJS.ValueType.Formula) {
-        let formula = cell.formula;
+        let formula = sharedChild(ws, cell) ?? cell.formula;
         if (!formula) return;
         if (formula.startsWith('=')) formula = formula.slice(1);
-        model = { r, c, formula, value: toCellValue(cell.result), numFmt };
+        model = { r, c, formula, value: toCellValue(cell.result, r, c, stored), numFmt };
         const shared = cell.model as { shareType?: string; ref?: string };
         if (shared.shareType === 'array') {
           model.array = true;
@@ -161,7 +391,7 @@ function sheetFromWorksheet(ws: ExcelJS.Worksheet, text: TextCount): SheetModel 
             model.spill = shared.ref;
         }
       } else {
-        const value = toCellValue(cell.value);
+        const value = toCellValue(cell.value, r, c, stored);
         // styled but empty cells stay out of the model
         if (value === null || value === '') return;
         model = { r, c, value, numFmt };
@@ -193,13 +423,18 @@ function sheetFromWorksheet(ws: ExcelJS.Worksheet, text: TextCount): SheetModel 
   };
 }
 
-/** The model of a loaded workbook; throws `EngineLimitError` once its text passes `limits.text`. */
+/**
+ * The model of a loaded workbook; throws `EngineLimitError` once its text
+ * passes `limits.text`. `stored` gives a sheet's stored values, for cells
+ * ExcelJS read as invalid dates (`StoredValue`); without it they are empty.
+ */
 export function modelFromWorkbook(
   workbook: ExcelJS.Workbook,
   limits: Limits = DEFAULT_LIMITS,
   text: TextCount = new TextCount(limits),
+  stored: (sheet: string) => StoredValue = () => noStoredValue,
 ): WorkbookModel {
-  return { sheets: workbook.worksheets.map((ws) => sheetFromWorksheet(ws, text)) };
+  return { sheets: workbook.worksheets.map((ws) => sheetFromWorksheet(ws, text, stored(ws.name))) };
 }
 
 /** The model of a workbook's verified package: its cells, and its names, notes, rules and sheet states. */
@@ -215,10 +450,17 @@ function headOf(pkg: Package, path: string): string | undefined {
 
 export async function modelOf(pkg: Package, limits: Limits): Promise<Workbook> {
   const text = new TextCount(limits);
-  const model = complete(modelFromWorkbook(await loadExcel(pkg, limits, 'model'), limits, text));
+  const sheetParts = workbookParts(pkg, limits)?.sheets;
+  const model = complete(
+    modelFromWorkbook(
+      await loadExcel(pkg, limits, 'model'),
+      limits,
+      text,
+      storedValues(pkg, sheetParts, limits),
+    ),
+  );
   addDataTables(model, pkg, limits);
   // the widths as the parts write them: ExcelJS's copy has its column spans clipped (column-widths.ts)
-  const sheetParts = workbookParts(pkg, limits)?.sheets;
   for (const sheet of model.sheets) {
     const path = sheetParts?.get(sheet.name);
     // the part as written, not the copy ExcelJS is given; only what comes before the cells

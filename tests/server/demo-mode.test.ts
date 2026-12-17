@@ -14,6 +14,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -30,12 +31,12 @@ beforeAll(async () => {
     members: { priya: 'owner', marcus: 'owner' },
   }).id;
   server = await startTestServer(services);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 async function me(client: ApiClient): Promise<Me> {
   const reply = await client.call('GET', '/me');

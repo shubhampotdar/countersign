@@ -11,6 +11,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { workbookParts, worksheet } from './builders/packages';
 import { buildZip } from './builders/zip';
 
@@ -109,9 +110,24 @@ function apply(
 
 const NAMES = ['Alice', 'Bob', 'Carol', 'Dave', 'Erin', 'Frank', 'Grace', 'Heidi', 'Ivan'];
 
+/** A starting point, built and read once: the generated cases share five. */
+const bases = new Map<string, Promise<{ file: Buffer; model: WorkbookModel }>>();
+function baseOf(recs: readonly Rec[]) {
+  const key = JSON.stringify(recs);
+  let out = bases.get(key);
+  if (!out) {
+    const file = book(recs);
+    out = xlsxEngine.parse(file).then((model) => ({ file, model }));
+    bases.set(key, out);
+  }
+  return out;
+}
+
 async function merged(base: readonly Rec[], main: readonly Rec[], draft: readonly Rec[]) {
-  const files = [book(base), book(main), book(draft)];
-  const [b, m, d] = await Promise.all(files.map((file) => xlsxEngine.parse(file)));
+  const start = await baseOf(base);
+  const files = [start.file, book(main), book(draft)];
+  const [m, d] = await Promise.all(files.slice(1).map((file) => xlsxEngine.parse(file)));
+  const b = start.model;
   const result = xlsxEngine.merge(b, m, d, {});
   if (result.unresolved.length) return { conflicts: result.conflicts.map((c) => c.id) };
   const written = await result.write({ base: files[0], main: files[1], branch: files[2] });
@@ -130,31 +146,34 @@ async function merged(base: readonly Rec[], main: readonly Rec[], draft: readonl
 }
 
 describe('footer totals over records both sides changed', () => {
-  it('cover every merged record, over 250 generated pairs of changes', async () => {
+  // every ordered pair of changes, once each: 144 merges. It drew 250 pairs from a seed each, which
+  // repeated pairs and reached only 115 of the 144, and each merge recalculates and writes its file,
+  // so it ran past its time. The starting point cycles through 4 to 8 records, so each change on
+  // either side meets every size; where a change picks a place or an amount, the seed picks it.
+  it('cover every merged record, over every pair of changes', async () => {
     const failures: string[] = [];
     let merges = 0;
-    for (let seed = 1; seed <= 250; seed++) {
-      const pick = random(seed);
-      const base: Rec[] = NAMES.slice(0, 4 + pick(5)).map((name, k) => [name, (k + 1) * 100]);
-      const [mainOp, draftOp] = [
-        OPERATIONS[pick(OPERATIONS.length)],
-        OPERATIONS[pick(OPERATIONS.length)],
-      ];
-      const main = apply(base, mainOp, pick, 'M');
-      const draft = apply(base, draftOp, pick, 'D');
-      const out = await merged(base, main, draft);
-      const label = `seed ${seed}: Main ${mainOp}, draft ${draftOp}`;
-      if ('conflicts' in out) continue;
-      merges++;
-      const { records, total, check } = out;
-      if (!check.ok) failures.push(`${label}: self-check ${JSON.stringify(check.residue)}`);
-      const range = /^SUM\(B(\d+):B(\d+)\)$/.exec(total?.formula ?? '');
-      const [first, last] = [Math.min(...records), Math.max(...records)];
-      if (!range || Number(range[1]) !== first || Number(range[2]) !== last)
-        failures.push(`${label}: records ${first}..${last}, total =${total?.formula}`);
-    }
+    for (const [m, mainOp] of OPERATIONS.entries())
+      for (const [d, draftOp] of OPERATIONS.entries()) {
+        const seed = m * OPERATIONS.length + d + 1;
+        const pick = random(seed);
+        const base: Rec[] = NAMES.slice(0, 4 + (seed % 5)).map((name, k) => [name, (k + 1) * 100]);
+        const main = apply(base, mainOp, pick, 'M');
+        const draft = apply(base, draftOp, pick, 'D');
+        const out = await merged(base, main, draft);
+        const label = `seed ${seed}: ${base.length} records, Main ${mainOp}, draft ${draftOp}`;
+        if ('conflicts' in out) continue;
+        merges++;
+        const { records, total, check } = out;
+        if (!check.ok) failures.push(`${label}: self-check ${JSON.stringify(check.residue)}`);
+        const range = /^SUM\(B(\d+):B(\d+)\)$/.exec(total?.formula ?? '');
+        const [first, last] = [Math.min(...records), Math.max(...records)];
+        if (!range || Number(range[1]) !== first || Number(range[2]) !== last)
+          failures.push(`${label}: records ${first}..${last}, total =${total?.formula}`);
+      }
     expect(failures).toEqual([]);
-    expect(merges).toBeGreaterThan(180);
+    // 139 of the 144 merge without asking
+    expect(merges).toBeGreaterThan(130);
   }, 60_000);
 
   it('names a total that leaves out a record, whatever the merge wrote', async () => {

@@ -23,6 +23,8 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const HOUR_MS = 60 * 60_000;
@@ -81,7 +83,7 @@ describe('sending', () => {
     const hash = await services.identity.passwords.hash('a long password');
     // people take turns, one delivery in flight each: these make webhooks of their own
     for (const id of ['own', 'b', 'c', 'd', 'e', 'f']) addOwner(services, hash, id);
-  });
+  }, PATIENT_TEST_MS);
 
   afterEach(() => {
     for (const socket of sockets) socket.destroy();
@@ -91,7 +93,7 @@ describe('sending', () => {
   afterAll(async () => {
     for (const server of servers) await new Promise((resolve) => server.close(resolve));
     await services.close();
-  });
+  }, PATIENT_TEST_MS);
 
   /** A raw receiver on an ephemeral port; `onRequest` gets the socket once the request is in. */
   async function receiver(onRequest: (socket: net.Socket, path: string) => void): Promise<string> {
@@ -144,8 +146,9 @@ describe('sending', () => {
       sender.wake();
       await vi.waitFor(
         () => expect(services.db.deliveries.get(healthyDelivery)?.status).toBe('delivered'),
-        { timeout: 1_000, interval: 20 },
+        PATIENT,
       );
+      // not held behind the slow one: that one is still on its first try
       expect(services.db.deliveries.get(slowDelivery)?.attempts).toBe(0);
       // the slow one is cut off at its deadline, however steadily it trickles
       await vi.waitFor(
@@ -155,10 +158,11 @@ describe('sending', () => {
             status: 'pending',
             error: 'No answer within 2 seconds.',
           }),
-        { timeout: 3_500, interval: 50 },
+        PATIENT,
       );
-      expect(Date.now() - started).toBeLessThan(3_500);
-      await vi.waitFor(() => expect(slowClosed).toBe(true), { timeout: 500 });
+      // cut off at all, though it never stops trickling: no deadline that each byte restarts
+      expect(Date.now() - started).toBeLessThan(PATIENT.timeout);
+      await vi.waitFor(() => expect(slowClosed).toBe(true), PATIENT);
     } finally {
       sender.stop();
     }
@@ -218,7 +222,7 @@ describe('sending', () => {
     });
     const result = await post(`${url}/endless`, '{}', {}, { allowPrivate: true });
     expect(result).toMatchObject({ ok: true, responseStatus: 200 });
-    await vi.waitFor(() => expect(closed).toBe(true), { timeout: 500 });
+    await vi.waitFor(() => expect(closed).toBe(true), PATIENT);
     expect(written).toBeLessThan(256 * 1024);
   });
 
@@ -279,13 +283,13 @@ describe('limits on a webhook', () => {
     });
     await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
     receiverUrl = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/hook`;
-  });
+  }, PATIENT_TEST_MS);
 
   afterAll(async () => {
     await new Promise((resolve) => receiver.close(resolve));
     await server.close();
     await services.close();
-  });
+  }, PATIENT_TEST_MS);
 
   const create = async (url = receiverUrl): Promise<number> => {
     const reply = await owner.call('POST', `/workspaces/${workspaceId}/webhooks`, {

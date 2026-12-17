@@ -13,6 +13,7 @@ import {
   FunctionArgumentType,
   FunctionPlugin,
   HyperFormula,
+  type SimpleRangeValue,
 } from 'hyperformula';
 import type { ImplementedFunctions } from 'hyperformula';
 import SSF from 'ssf';
@@ -125,6 +126,29 @@ export function excelFv(
   return -(present * term + ((payment * (1 + rate * (type ? 1 : 0))) / rate) * (term - 1));
 }
 
+/**
+ * INDEX(range, row, column) as Excel gives it (realcheck r17, F11): a
+ * fraction truncated (INDEX(A:A,97.7) is A97; HyperFormula read past the
+ * row and gave the range's first cell); a range of one row given one index
+ * takes it as the column, as Excel's page says; past the range #REF!, as it
+ * says (HyperFormula #NUM!). A row or column of 0 (a whole column or row)
+ * stays HyperFormula's #VALUE!, which keeps Excel's value, marked
+ * (recalc.ts `wholeLine` reads the written-out case).
+ */
+export function excelIndex(
+  range: SimpleRangeValue,
+  rowGiven: number,
+  columnGiven?: number,
+): unknown {
+  let row = Math.trunc(rowGiven);
+  let column = columnGiven === undefined ? 1 : Math.trunc(columnGiven);
+  if (columnGiven === undefined && range.height() === 1 && range.width() > 1)
+    [row, column] = [1, row];
+  if (row < 1 || column < 1) return new CellError(ErrorType.VALUE);
+  if (row > range.height() || column > range.width()) return new CellError(ErrorType.REF);
+  return range.data[row - 1][column - 1];
+}
+
 type Ast = { args: unknown[] };
 type Run = (
   args: unknown,
@@ -145,6 +169,14 @@ class ExcelRounding extends FunctionPlugin {
     MOD: { method: 'mod', parameters: [NUMBER, NUMBER] },
     TEXT: { method: 'text', parameters: [SCALAR, STRING] },
     FV: { method: 'fv', parameters: [NUMBER, NUMBER, NUMBER, OPTIONAL, OPTIONAL] },
+    INDEX: {
+      method: 'index',
+      parameters: [
+        { argumentType: FunctionArgumentType.RANGE },
+        NUMBER,
+        { argumentType: FunctionArgumentType.NUMBER, optionalArg: true },
+      ],
+    },
   };
 
   private call(name: string, ast: Ast, state: unknown, fn: (...args: number[]) => unknown) {
@@ -195,6 +227,14 @@ class ExcelRounding extends FunctionPlugin {
 
   fv(ast: Ast, state: unknown) {
     return this.call('FV', ast, state, excelFv);
+  }
+
+  index(ast: Ast, state: unknown) {
+    return this.call('INDEX', ast, state, ((
+      range: SimpleRangeValue,
+      row: number,
+      column?: number,
+    ) => excelIndex(range, row, column)) as unknown as (...args: number[]) => unknown);
   }
 
   ceiling(ast: Ast, state: unknown) {
@@ -348,12 +388,81 @@ function numbersAsExcelText(): void {
   };
 }
 
+/**
+ * The arguments, by function and place from 0, where Excel takes a whole
+ * number and truncates a fraction (an index, a count, a position, a number
+ * of months), which HyperFormula takes otherwise: as given (MID's start and
+ * count, FIND's and SEARCH's start, ADDRESS's row and column, ISEVEN and
+ * ISODD), as an index past the range (VLOOKUP's and HLOOKUP's column or row:
+ * #REF!), or as an error (CHOOSE's index: #NUM!; EDATE's and EOMONTH's
+ * months). Excel's pages say "truncated" for CHOOSE, EDATE, EOMONTH, ISEVEN
+ * and ISODD; for the rest it is what Excel and LibreOffice give alike
+ * (coercion-table.test.ts, realcheck r17 F11). INDEX is ExcelRounding's own.
+ */
+const TRUNCATED: Record<string, number[]> = {
+  CHOOSE: [0],
+  MID: [1, 2],
+  FIND: [2],
+  SEARCH: [2],
+  ADDRESS: [0, 1, 2],
+  EDATE: [0, 1],
+  EOMONTH: [0, 1],
+  ISEVEN: [0],
+  ISODD: [0],
+  VLOOKUP: [2],
+  HLOOKUP: [2],
+};
+
+/** Marks an argument's metadata as one Excel truncates (read by the coercion `truncatedArguments` puts in place). */
+const TRUNCATE = Symbol('truncated to a whole number');
+
+type Parameter = { argumentType: FunctionArgumentType; [TRUNCATE]?: true };
+
+/**
+ * Each argument of TRUNCATED taken as a number and truncated, after
+ * HyperFormula's own coercion (text "2" and TRUE read as numbers as before):
+ * its metadata marked, an INTEGER one (which HyperFormula refuses a fraction
+ * for) made NUMBER, and the one coercion method every argument goes through
+ * wrapped, on the prototype; installing throws if HyperFormula no longer has either.
+ */
+function truncatedArguments(): void {
+  for (const [name, places] of Object.entries(TRUNCATED)) {
+    const plugin = HyperFormula.getFunctionPlugin(name) as
+      { implementedFunctions?: Record<string, { parameters?: Parameter[] }> } | undefined;
+    const parameters = plugin?.implementedFunctions?.[name]?.parameters;
+    if (!parameters) throw new Error(`HyperFormula changed: no parameters for ${name}`);
+    for (const place of places) {
+      const parameter = parameters[place];
+      if (!parameter) throw new Error(`HyperFormula changed: ${name} has no argument ${place + 1}`);
+      parameters[place] = {
+        ...parameter,
+        argumentType:
+          parameter.argumentType === FunctionArgumentType.INTEGER
+            ? FunctionArgumentType.NUMBER
+            : parameter.argumentType,
+        [TRUNCATE]: true,
+      };
+    }
+  }
+  const plugin = FunctionPlugin.prototype as unknown as Record<string, Coerce>;
+  const coerce = plugin['coerceToType'];
+  if (typeof coerce !== 'function') throw new Error('HyperFormula changed: no coerceToType');
+  plugin['coerceToType'] = function (this: unknown, arg: unknown, type: unknown, state: unknown) {
+    const value = coerce.call(this, arg, type, state);
+    if (!(type as Parameter)[TRUNCATE]) return value;
+    if (typeof value === 'number') return Math.trunc(value);
+    const raw = value instanceof Object ? (value as { val?: unknown }).val : undefined;
+    return typeof raw === 'number' && !(value instanceof CellError) ? Math.trunc(raw) : value;
+  };
+}
+
 /** Put Excel's rounding in place of HyperFormula's, before the first workbook is built. */
 export function installExcelRounding(): void {
   if (registered) return;
   HyperFormula.registerFunctionPlugin(ExcelRounding);
   emptyTextIsNoNumber();
   numbersAsExcelText();
+  truncatedArguments();
   fifteenDigitsAtAnyMagnitude();
   registered = true;
 }

@@ -15,6 +15,8 @@ import {
   addPeople,
   ApiClient,
   openTestServices,
+  PATIENT,
+  PATIENT_TEST_MS,
   startTestServer,
   type TestServer,
   type TestServices,
@@ -24,9 +26,8 @@ let services: TestServices;
 let server: TestServer;
 let ana: ApiClient;
 
-/** how long a page waits here for the merged file, against the self-check's own time */
+/** how long a page waits here for the merged file; the self-check is held past it */
 const DEADLINE_MS = 300;
-const SELF_CHECK_MS = 3_000;
 
 beforeAll(async () => {
   services = openTestServices();
@@ -47,7 +48,7 @@ beforeAll(async () => {
   await ana.call('POST', '/auth/sign-in', {
     json: { email: 'ana@example.com', password: 'a long password' },
   });
-});
+}, PATIENT_TEST_MS);
 
 /** An answer from the server, and how long it took. */
 async function asked(method: string, url: string, json?: unknown) {
@@ -56,6 +57,24 @@ async function asked(method: string, url: string, json?: unknown) {
   expect(reply.status, JSON.stringify(reply.json)).toBe(200);
   return { took: Date.now() - started, json: reply.json as Record<string, unknown> };
 }
+
+/** Held until let go, or refused at once if `signal` aborts: a self-check nobody waits for. */
+function heldUnlessDropped(held: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  return Promise.race([
+    held,
+    new Promise<never>((_, reject) =>
+      signal?.addEventListener('abort', () => reject(new Error('dropped'))),
+    ),
+  ]);
+}
+
+/**
+ * A workbook no other test here starts from. What the merged-file check found is kept by what is
+ * merged (the files' bytes and the decisions), so tests built from the same bytes would share one
+ * check: a later test's first ask would find an earlier test's pass, its own check never run.
+ */
+let books = 0;
+const ownBook = (): ReturnType<typeof makeXlsx> => makeXlsx({ S: [[++books * 1000, 2]] });
 
 /** A promise to hold work on, and what lets it go. */
 class Gate {
@@ -69,15 +88,15 @@ afterAll(async () => {
   vi.restoreAllMocks();
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 it(
   'answers by its deadline while the merged file is checked, holds the merge, and finds the answer on the next ask',
-  { timeout: 20_000 },
+  { timeout: PATIENT_TEST_MS },
   async () => {
     const { wf } = services;
     const ws = wf.createWorkspace('Deals', '', { members: { ana: 'owner', vp: 'owner' } });
-    const file = await wf.addFile(ws.id, 'Book.xlsx', await makeXlsx({ S: [[1, 2]] }), 'ana');
+    const file = await wf.addFile(ws.id, 'Book.xlsx', await ownBook(), 'ana');
     const crs = [];
     for (const [addr, input] of [
       ['A1', '10'],
@@ -92,13 +111,15 @@ it(
     await wf.merge(crs[0].id, {}, 'vp');
     const crId = crs[1].id;
 
-    // the self-check of the written file takes longer than the deadline, as at the cell limit
+    // the self-check of the written file is held until let go: longer than any deadline, as at
+    // the cell limit
     const run = services.engine.run.bind(services.engine);
+    const { held, letGo } = new Gate();
     let checks = 0;
     vi.spyOn(services.engine, 'run').mockImplementation((async (name: string, args: unknown) => {
       if (name === 'selfCheck') {
         checks++;
-        await new Promise((resolve) => setTimeout(resolve, SELF_CHECK_MS));
+        await held;
       }
       return run(name as never, args as never);
     }) as typeof services.engine.run);
@@ -108,20 +129,21 @@ it(
       asked('POST', `/change-requests/${crId}/merge-preview`, { resolutions: {} });
     const page = () => asked('GET', `/change-requests/${crId}`);
 
-    // both answer by the deadline, saying the merged file is being checked: merging is held
+    // both answer while the check is still held (by their deadline, not the check's end), saying
+    // the merged file is being checked: merging is held
     for (const ask of [preview, page]) {
-      const { took, json } = await ask();
-      expect(took).toBeLessThan(DEADLINE_MS + 1_000);
+      const { json } = await ask();
       expect(json).toMatchObject({ checkingMergedFile: true, blockers: [CHECKING_MERGED_FILE] });
     }
     // the next ask shares the check already running: it is not started again
     expect(checks).toBe(1);
 
     // once it is done, the next ask has the answer
+    letGo();
     await vi.waitFor(
       async () =>
         expect((await preview()).json).toMatchObject({ checkingMergedFile: false, blockers: [] }),
-      { timeout: SELF_CHECK_MS * 2, interval: 200 },
+      PATIENT,
     );
     expect((await page()).json).toMatchObject({ checkingMergedFile: false, blockers: [] });
     expect(checks).toBe(1);
@@ -130,12 +152,12 @@ it(
 
 it(
   'lets the merge itself wait for the check, whatever the deadline',
-  { timeout: 20_000 },
+  { timeout: PATIENT_TEST_MS },
   async () => {
     const { wf } = services;
     wf.answerWithinMs = DEADLINE_MS;
     const ws = wf.createWorkspace('Later', '', { members: { ana: 'owner', vp: 'owner' } });
-    const file = await wf.addFile(ws.id, 'Two.xlsx', await makeXlsx({ S: [[1, 2]] }), 'ana');
+    const file = await wf.addFile(ws.id, 'Two.xlsx', await ownBook(), 'ana');
     const crs = [];
     for (const [addr, input] of [
       ['A1', '10'],
@@ -161,13 +183,13 @@ it(
 
 it(
   'starts the check again after a worker dies in it, and never reports a pass it did not reach',
-  { timeout: 20_000 },
+  { timeout: PATIENT_TEST_MS },
   async () => {
     const { wf } = services;
     vi.restoreAllMocks();
     wf.answerWithinMs = DEADLINE_MS;
     const ws = wf.createWorkspace('Killed', '', { members: { ana: 'owner', vp: 'owner' } });
-    const file = await wf.addFile(ws.id, 'Three.xlsx', await makeXlsx({ S: [[1, 2]] }), 'ana');
+    const file = await wf.addFile(ws.id, 'Three.xlsx', await ownBook(), 'ana');
     // two requests, the first merged: the second's merge writes a new file, which is self-checked
     const crs = [];
     for (const [addr, input] of [
@@ -183,17 +205,23 @@ it(
     await wf.merge(crs[0].id, {}, 'vp');
     const cr = crs[1];
 
-    // the first self-check's worker dies after the page has answered; the second, before it does
+    // the first self-check's worker dies after the page has answered (when let go); the second,
+    // before it does
     const run = services.engine.run.bind(services.engine);
+    const { held, letGo } = new Gate();
+    let firstDied: Promise<unknown> | undefined;
     let checks = 0;
-    vi.spyOn(services.engine, 'run').mockImplementation((async (name: string, args: unknown) => {
+    vi.spyOn(services.engine, 'run').mockImplementation(((name: string, args: unknown) => {
       if (name === 'selfCheck') {
         checks++;
         if (checks === 1) {
-          await new Promise((resolve) => setTimeout(resolve, DEADLINE_MS * 3));
-          throw new Error('Terminating worker thread');
+          const dying = held.then(() => {
+            throw new Error('Terminating worker thread');
+          });
+          firstDied = dying.catch(() => undefined);
+          return dying;
         }
-        if (checks === 2) throw new Error('Terminating worker thread');
+        if (checks === 2) return Promise.reject(new Error('Terminating worker thread'));
       }
       return run(name as never, args as never);
     }) as typeof services.engine.run);
@@ -202,8 +230,11 @@ it(
 
     const first = await preview();
     expect(first.json, JSON.stringify(first.json)).toMatchObject({ checkingMergedFile: true });
-    await vi.waitFor(() => expect(checks).toBe(1));
-    await new Promise((resolve) => setTimeout(resolve, DEADLINE_MS * 3));
+    await vi.waitFor(() => expect(checks).toBe(1), PATIENT);
+    // it dies, and what waited on it has heard (the turn after every reaction to the death)
+    letGo();
+    await firstDied;
+    await new Promise((resolve) => setImmediate(resolve));
     // the check that died is not taken as a pass: the next ask starts it again, and that one dies too
     const died = await preview();
     expect(checks).toBe(2);
@@ -215,7 +246,7 @@ it(
     await vi.waitFor(
       async () =>
         expect((await preview()).json).toMatchObject({ checkingMergedFile: false, blockers: [] }),
-      { timeout: 5_000, interval: 200 },
+      PATIENT,
     );
     expect(checks).toBe(3);
     // the merge does not take a dead check for a pass either: it runs its own
@@ -225,13 +256,13 @@ it(
 
 it(
   'keeps only the newest decisions’ merged-file work running when someone flips through several',
-  { timeout: 20_000 },
+  { timeout: PATIENT_TEST_MS },
   async () => {
     const { wf } = services;
     vi.restoreAllMocks();
     wf.answerWithinMs = DEADLINE_MS;
     const ws = wf.createWorkspace('Flips', '', { members: { ana: 'owner', vp: 'owner' } });
-    const file = await wf.addFile(ws.id, 'Four.xlsx', await makeXlsx({ S: [[1, 2]] }), 'ana');
+    const file = await wf.addFile(ws.id, 'Four.xlsx', await ownBook(), 'ana');
     // both change A1: the second has a conflict to decide
     const crs = [];
     for (const input of ['10', '20']) {
@@ -246,20 +277,16 @@ it(
     const [conflict] = (await wf.computeMerge(cr.id, {})).conflicts;
     expect(conflict).toBeDefined();
 
-    // each self-check takes longer than the page waits, and stops when nobody waits for it
+    // each self-check is held until let go (longer than the page waits), and stops when nobody
+    // waits for it
     const run = services.engine.run.bind(services.engine);
+    const { held, letGo } = new Gate();
     const checks: AbortSignal[] = [];
     vi.spyOn(services.engine, 'run').mockImplementation((async (name: string, args: unknown) => {
       if (name === 'selfCheck') {
         const signal = currentRequest()?.signal;
         if (signal) checks.push(signal);
-        await new Promise<void>((resolve, reject) => {
-          const done = setTimeout(resolve, SELF_CHECK_MS);
-          signal?.addEventListener('abort', () => {
-            clearTimeout(done);
-            reject(new Error('dropped'));
-          });
-        });
+        await heldUnlessDropped(held, signal);
       }
       return run(name as never, args as never);
     }) as typeof services.engine.run);
@@ -268,7 +295,11 @@ it(
         resolutions: { [conflict.id]: `custom:${value}` },
       });
 
-    for (const value of ['1', '2', '3']) await preview(value);
+    // each set is flipped to while its check runs: its check has started before the next
+    for (const [i, value] of ['1', '2', '3'].entries()) {
+      await preview(value);
+      await vi.waitFor(() => expect(checks).toHaveLength(i + 1), PATIENT);
+    }
     // the page itself asks with no decisions: it drops nothing
     await asked('GET', `/change-requests/${cr.id}`);
     expect(checks).toHaveLength(3);
@@ -278,22 +309,23 @@ it(
     await preview('3');
     expect(checks).toHaveLength(3);
     expect(checks[2].aborted).toBe(false);
+    letGo();
     await vi.waitFor(
       async () => expect((await preview('3')).json).toMatchObject({ checkingMergedFile: false }),
-      { timeout: SELF_CHECK_MS * 2, interval: 200 },
+      PATIENT,
     );
   },
 );
 
 it(
   'never cancels a merge in flight when a newer preview asks with other decisions',
-  { timeout: 20_000 },
+  { timeout: PATIENT_TEST_MS },
   async () => {
     const { wf } = services;
     vi.restoreAllMocks();
     wf.answerWithinMs = DEADLINE_MS;
     const ws = wf.createWorkspace('In flight', '', { members: { ana: 'owner', vp: 'owner' } });
-    const file = await wf.addFile(ws.id, 'Five.xlsx', await makeXlsx({ S: [[1, 2]] }), 'ana');
+    const file = await wf.addFile(ws.id, 'Five.xlsx', await ownBook(), 'ana');
     const crs = [];
     for (const input of ['10', '20']) {
       const draft = wf.startDraft(file.id, input, 'ana');
@@ -328,6 +360,13 @@ it(
       return run(name as never, args as never);
     }) as typeof services.engine.run);
 
+    const merge = wf.merge.bind(wf);
+    let merges = 0;
+    vi.spyOn(wf, 'merge').mockImplementation((...args) => {
+      merges++;
+      return merge(...args);
+    });
+
     // the page shows decision 7, and the merge goes ahead with it, sharing the page's work
     await asked('POST', `/change-requests/${cr.id}/merge-preview`, { resolutions: decide('7') });
     const shownIds = {
@@ -337,7 +376,8 @@ it(
     const merging = ana.call('POST', `/change-requests/${cr.id}/merge`, {
       json: { resolutions: decide('7'), ...shownIds },
     });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // the merge is under way, waiting on the held check, before the newer preview
+    await vi.waitFor(() => expect(merges).toBe(1), PATIENT);
     // meanwhile, in another tab, someone previews decision 8: the newest decisions now
     await asked('POST', `/change-requests/${cr.id}/merge-preview`, { resolutions: decide('8') });
     letGo();
@@ -355,7 +395,7 @@ it(
 
 it(
   'lets two people deciding at once each have their own preview checked',
-  { timeout: 20_000 },
+  { timeout: PATIENT_TEST_MS },
   async () => {
     const { wf } = services;
     vi.restoreAllMocks();
@@ -378,7 +418,7 @@ it(
     const ws = wf.createWorkspace('Together', '', {
       members: { ana: 'owner', vp: 'owner', bo: 'owner' },
     });
-    const file = await wf.addFile(ws.id, 'Six.xlsx', await makeXlsx({ S: [[1, 2]] }), 'ana');
+    const file = await wf.addFile(ws.id, 'Six.xlsx', await ownBook(), 'ana');
     const crs = [];
     for (const input of ['10', '20']) {
       const draft = wf.startDraft(file.id, input, 'ana');
@@ -391,20 +431,16 @@ it(
     const cr = crs[1];
     const [conflict] = (await wf.computeMerge(cr.id, {})).conflicts;
 
-    // each self-check takes longer than the page waits, and stops when nobody waits for it
+    // each self-check is held until let go (longer than the page waits), and stops when nobody
+    // waits for it
     const run = services.engine.run.bind(services.engine);
+    const { held, letGo } = new Gate();
     const checks: AbortSignal[] = [];
     vi.spyOn(services.engine, 'run').mockImplementation((async (name: string, args: unknown) => {
       if (name === 'selfCheck') {
         const signal = currentRequest()?.signal;
         if (signal) checks.push(signal);
-        await new Promise<void>((resolve, reject) => {
-          const done = setTimeout(resolve, SELF_CHECK_MS);
-          signal?.addEventListener('abort', () => {
-            clearTimeout(done);
-            reject(new Error('dropped'));
-          });
-        });
+        await heldUnlessDropped(held, signal);
       }
       return run(name as never, args as never);
     }) as typeof services.engine.run);
@@ -416,10 +452,12 @@ it(
     // Ana and Bo each decide differently, at the same moment
     const [first, second] = await Promise.all([preview(ana, '11'), preview(bo, '22')]);
     expect([first.status, second.status]).toEqual([200, 200]);
-    expect(checks).toHaveLength(2);
+    // both checks start (under load, after the answers at the deadline)
+    await vi.waitFor(() => expect(checks).toHaveLength(2), PATIENT);
     // neither one's check is dropped for the other's
     expect(checks.map((signal) => signal.aborted)).toEqual([false, false]);
     // and each finds their own answer ready
+    letGo();
     for (const [who, value] of [
       [ana, '11'],
       [bo, '22'],
@@ -430,7 +468,7 @@ it(
             checkingMergedFile: false,
             blockers: [],
           }),
-        { timeout: SELF_CHECK_MS * 2, interval: 200 },
+        PATIENT,
       );
     expect(checks.map((signal) => signal.aborted)).toEqual([false, false]);
   },

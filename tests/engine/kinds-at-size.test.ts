@@ -16,6 +16,7 @@ import { diffWorkbooks, type SheetDiff, type WorkbookDiff } from '../../src/engi
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { must } from '../helpers';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 const models = new Map<string, WorkbookModel>();
 const buffers = new Map<string, Buffer>();
@@ -217,10 +218,10 @@ describe('change kinds on a 3,400-formula workbook', () => {
 
   it('diffs a real-size workbook quickly', async () => {
     const [a, b] = [await build('m3', m3), await build('all', bayview.everything(m3))];
-    const t0 = performance.now();
+    const t0 = cpuStart();
     diffWorkbooks(a, b);
     // about 150 ms under plain node; vitest instrumentation makes it several times slower
-    expect(performance.now() - t0).toBeLessThan(3000);
+    expect(cpuMsSince(t0)).toBeLessThan(3000);
   });
 });
 

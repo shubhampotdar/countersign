@@ -2,7 +2,7 @@
 import { docxChecks } from '../checks/docx-checks';
 import { lastPair } from '../common/last-pair';
 import { checkLimit, limitsOf, type Limits } from '../common/limits';
-import type { FileEngine } from '../types';
+import type { EngineMergeResult, FileEngine } from '../types';
 import { alignBlocks, diffDocs, normText } from './diff';
 import { mergeDocs } from './merge';
 import { parseDocx, type DocModel } from './parse';
@@ -31,19 +31,38 @@ function writableLimits(
   return limits;
 }
 
+/** Most paragraphs the notice of combined edits quotes before it counts the rest. */
+const COMBINED_NAMED = 5;
+
+/** The sentence naming the paragraphs that hold both sides' edits; undefined when none. */
+function combinedNotice(combined: string[] | undefined): string | undefined {
+  if (!combined?.length) return undefined;
+  const named = combined.slice(0, COMBINED_NAMED).join(', ');
+  const more = combined.length - COMBINED_NAMED;
+  return `${combined.length === 1 ? 'One paragraph holds' : `${combined.length} paragraphs hold`} both Main’s edit and the draft’s, which changed different words: ${named}${more > 0 ? ` and ${more} more` : ''}. Read ${combined.length === 1 ? 'it' : 'them'} through before merging.`;
+}
+
 export const docxEngine: FileEngine<'docx'> = {
   kind: 'docx',
   label: 'Word document',
   mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   parse: parseDocx,
   diff: diffDocs,
-  merge(base, main, branch, resolutions) {
-    const result = mergeDocs(base, main, branch, resolutions);
-    return {
+  merge(base, main, branch, resolutions, mergeOptions) {
+    const result = mergeDocs(base, main, branch, resolutions, {
+      combineWords: mergeOptions?.combineWords,
+    });
+    // the paragraphs that hold both sides' edits are said, never silent (diff plan E7)
+    const combined = combinedNotice(result.combined);
+    const notices = [...(result.notices ?? []), ...(combined ? [combined] : [])];
+    const merged: EngineMergeResult<DocModel> & Pick<typeof result, 'placed'> = {
       model: result.model,
       conflicts: result.conflicts,
       unresolved: result.unresolved,
       stats: result.stats,
+      // for each conflict, the merged blocks its outcome occupies (DocMergeResult.placed); not in
+      // EngineMergeResult yet, so an extra property here
+      placed: result.placed,
       write: (sources, options) =>
         oneAtATime(async () => {
           const written: string[] = [];
@@ -60,13 +79,14 @@ export const docxEngine: FileEngine<'docx'> = {
           return {
             buffer,
             writer: 'patch' as const,
-            notices: [...(result.notices ?? []), ...written],
+            notices: [...notices, ...written],
             ...(lost.length ? { lost } : {}),
           };
         }),
       selfCheck: (written) => selfCheckDocx(base, main, branch, written, result.conflicts),
-      ...(result.notices ? { notices: result.notices } : {}),
+      ...(notices.length ? { notices } : {}),
     };
+    return merged;
   },
   checks: docxChecks,
   mapAnchor(from, to, anchor) {

@@ -13,6 +13,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -27,12 +28,12 @@ beforeAll(async () => {
     json: { name: 'Ada Admin', email: 'ada@example.com', password: 'correct horse battery' },
   });
   expect(setup.status).toBe(200);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 const create = (client: ApiClient, json: unknown): Promise<Reply> =>
   client.call('POST', '/workspaces', { json });

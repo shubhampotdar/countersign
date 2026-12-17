@@ -32,6 +32,7 @@ const ANSWERS = {
   '/workspaces/1': workspace1,
   '/files/1': file1,
   '/files/1/since/1': since,
+  '/versions/14': version14.version,
   '/versions/14/view': version14,
   '/drafts/5': draft5,
   '/change-requests/5': cr5,
@@ -59,11 +60,9 @@ describe('names on every page', () => {
         <App />
       </MemoryRouter>,
     );
-    await screen.findAllByText(loaded, { exact: false }, { timeout: 5000 });
-    // names inside the page load with it; give lazy parts a moment
-    await waitFor(() => expect(document.body.textContent).not.toContain('Loading'), {
-      timeout: 3000,
-    }).catch(() => undefined);
+    await screen.findAllByText(loaded, { exact: false });
+    // names inside the page load with it, lazy parts too
+    await waitFor(() => expect(document.body.textContent).not.toContain('Loading'));
     expect(document.body.textContent).not.toContain(UNKNOWN_PERSON);
   });
 });

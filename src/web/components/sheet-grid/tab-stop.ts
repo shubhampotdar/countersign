@@ -1,6 +1,6 @@
 /**
- * Which cell of the grid is in the Tab order, and which rows must stay drawn so that cell (and
- * the one with the focus) is never dropped when the view scrolls away from it.
+ * Which cell of the grid is in the Tab order, and which rows and columns must stay drawn so that
+ * cell (and the one with the focus) is never dropped when the view scrolls away from it.
  */
 import { defaultRangeExtractor, type Range } from '@tanstack/react-virtual';
 import type { AxisEntry } from '../../../engine/browser';
@@ -30,8 +30,8 @@ export function firstCellFrom(
   return null;
 }
 
-/** The rows the virtualiser would draw, and also `keep`, in order. */
-export function rowsToDraw(range: Range, keep: (number | undefined)[]): number[] {
+/** The rows (or columns) the virtualiser would draw, and also `keep`, in order. */
+export function toDraw(range: Range, keep: (number | undefined)[]): number[] {
   const indexes = new Set(defaultRangeExtractor(range));
   for (const ri of keep) {
     if (ri !== undefined && ri >= 0 && ri < range.count) indexes.add(ri);
@@ -39,25 +39,25 @@ export function rowsToDraw(range: Range, keep: (number | undefined)[]): number[]
   return [...indexes].toSorted((a, b) => a - b);
 }
 
-/** One drawn row, or the empty space standing for rows that are not drawn. */
+/** One drawn row (or column), or the empty space standing for those that are not drawn. */
 export type DrawnPart =
-  | { kind: 'row'; index: number; key: string | number | bigint }
-  | { kind: 'space'; key: string; height: number };
+  | { kind: 'drawn'; index: number; key: string | number | bigint }
+  | { kind: 'space'; key: string; size: number };
 
-/** The drawn rows with the space for the undrawn ones between and around them. */
+/** The drawn rows (or columns) with the space for the undrawn ones between and around them. */
 export function withSpaces(
   drawn: { index: number; key: string | number | bigint; start: number; end: number }[],
-  top: number,
+  from: number,
   total: number,
 ): DrawnPart[] {
   const parts: DrawnPart[] = [];
-  let end = top;
+  let end = from;
   for (const item of drawn) {
     if (item.start > end)
-      parts.push({ kind: 'space', key: `space-${item.index}`, height: item.start - end });
-    parts.push({ kind: 'row', index: item.index, key: item.key });
+      parts.push({ kind: 'space', key: `space-${item.index}`, size: item.start - end });
+    parts.push({ kind: 'drawn', index: item.index, key: item.key });
     end = item.end;
   }
-  if (total > end) parts.push({ kind: 'space', key: 'space-end', height: total - end });
+  if (total > end) parts.push({ kind: 'space', key: 'space-end', size: total - end });
   return parts;
 }

@@ -50,6 +50,15 @@ export interface ScanProfile {
    * differ from the verified content; the writers always get the verified one.
    */
   parserCopy?(name: string, content: Buffer): Buffer | undefined;
+  /**
+   * Whether a part the scan finds is not well-formed XML may be carried as
+   * verified bytes, never given to a parser, instead of the file being
+   * refused: a part the reader can do without, which the program that wrote
+   * it does not write as XML (legacy VML, where Excel leaves HTML's `<br>`
+   * unclosed). A part refused for any other reason (a document type
+   * declaration, a limit) is still refused.
+   */
+  carriedUnscanned?(name: string): boolean;
 }
 
 /** Parts that are XML; every other part (images, binaries) is never parsed as XML. */
@@ -359,26 +368,35 @@ export class Package {
 
   /**
    * A stored zip, for a parser, of the parts `keep` accepts (all of them by
-   * default) that a parser may be given, with the parsers' copies.
+   * default) that a parser may be given, with the parsers' copies. `copy`
+   * may give one parser a copy of its own of a part, made from what the
+   * parsers get; undefined keeps that.
    */
-  archive(keep: (name: string) => boolean = () => true): Buffer {
+  archive(
+    keep: (name: string) => boolean = () => true,
+    copy?: (name: string, content: Buffer) => Buffer | undefined,
+  ): Buffer {
     const kept = this.parts.filter((part) => keep(part.name) && this.parsable(part.name));
-    if (kept.length === this.parts.length && !this.parserCopies.size) return this.bytes;
-    const contents = kept.map(
-      (part) =>
+    const fresh = new Set<string>(this.parserCopies.keys());
+    const contents = kept.map((part) => {
+      const given =
         this.parserCopies.get(part.name) ??
-        this.bytes.subarray(part.dataAt, part.dataAt + part.size),
-    );
+        this.bytes.subarray(part.dataAt, part.dataAt + part.size);
+      const own = copy?.(part.name, given);
+      if (own) fresh.add(part.name);
+      return own ?? given;
+    });
+    if (kept.length === this.parts.length && !fresh.size) return this.bytes;
     const copies = kept.map((part, i) =>
-      this.parserCopies.has(part.name)
+      fresh.has(part.name)
         ? { ...part, size: contents[i].length, crc32: crc32(contents[i]) }
         : { ...part },
     );
     const { size, directoryAt } = layout(copies);
     const out = Buffer.allocUnsafe(size);
-    copies.forEach((copy, i) => {
-      writeLocalHeader(out, copy);
-      contents[i].copy(out, copy.dataAt);
+    copies.forEach((entry, i) => {
+      writeLocalHeader(out, entry);
+      contents[i].copy(out, entry.dataAt);
     });
     writeDirectory(out, copies, directoryAt);
     return out;
@@ -507,7 +525,19 @@ export function readPackage(bytes: Uint8Array, limits: Limits, profile?: ScanPro
     // a part no parser reads is carried as verified bytes
     if (profile?.reads && !profile.reads(part.name)) return;
     const content = out.subarray(part.dataAt, part.dataAt + part.size);
-    const count = scanXml(content, profile?.handlerFor?.(part.name), limits.depth);
+    let count: number;
+    try {
+      count = scanXml(content, profile?.handlerFor?.(part.name), limits.depth);
+    } catch (error) {
+      // carried as verified bytes, never given to a parser (`parsable`)
+      if (
+        error instanceof InvalidFileError &&
+        error.code === 'damaged' &&
+        profile?.carriedUnscanned?.(part.name)
+      )
+        return;
+      throw error;
+    }
     scanned.add(part.name);
     elements += count;
     checkLimit(limits, 'elements', elements);

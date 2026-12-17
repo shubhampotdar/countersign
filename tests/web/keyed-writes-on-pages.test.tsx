@@ -27,6 +27,7 @@ import crFixture from './fixtures/change-requests-5.json';
 import filePage from './fixtures/files-1.json';
 import { INSTANCE, PRIYA } from './instances';
 import { PLACED } from './placed';
+import { until, passUntil } from './page-clock';
 import { freshTab } from './storage-modes';
 
 const OWNER = {
@@ -151,9 +152,9 @@ const WRITES: Write[] = [
           </ToastProvider>
         </MemoryRouter>,
       );
-      fireEvent.click(await screen.findByTestId('place-copy', undefined, { timeout: 5000 }));
+      fireEvent.click(await screen.findByTestId('place-copy'));
       choose('place-input', 'Model - lender.xlsx');
-      await screen.findByTestId('place-open', undefined, { timeout: 5000 });
+      await screen.findByTestId('place-open');
     },
     send: () => fireEvent.click(screen.getByTestId('place-open')),
     showsMade: () => said().includes('Opened as a draft'),
@@ -196,16 +197,6 @@ function serve(write: Write, bad: () => Promise<Response> | null): Server {
   return server;
 }
 
-const realSetTimeout = globalThis.setTimeout;
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, 10);
-      });
-    });
-  }
-}
 /** Long enough for the app to ask every time it will, and give up: a long write waits 10 minutes, then asks for twice that. */
 async function giveUp(): Promise<void> {
   await act(async () => {
@@ -213,21 +204,15 @@ async function giveUp(): Promise<void> {
   });
 }
 
-/** Time passes in small steps until `seen`, for at most as long as `giveUp`. */
-async function passUntil(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 1200 && !seen(); step += 1) {
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-    });
-  }
-}
+/** Half a second at a time, for at most as long as `giveUp`. */
+const LONG_STEPS = { stepMs: 500, steps: 1200 };
 
 beforeEach(() => {
   freshTab();
   keepFor(PRIYA.id);
   doneCalls = 0;
   vi.spyOn(crypto, 'randomUUID').mockReturnValue(KEY);
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -260,10 +245,10 @@ describe.each(ROWS)('$label: $answer, made $made', ({ write, bad, made }) => {
     server.status = made ? 'done' : 'none';
     fireEvent.click(screen.getByTestId(`${write.notice}-check-again`));
     if (made) {
-      await passUntil(write.showsMade);
+      await passUntil(write.showsMade, LONG_STEPS);
       expect(write.showsMade()).toBe(true);
     } else {
-      await passUntil(() => screen.queryByTestId(`${write.notice}-not-made`) !== null);
+      await passUntil(() => screen.queryByTestId(`${write.notice}-not-made`) !== null, LONG_STEPS);
       expect(screen.getByTestId(`${write.notice}-not-made`).textContent).toContain(
         'has not gone through so far',
       );

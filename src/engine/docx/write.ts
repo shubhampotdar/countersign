@@ -5,6 +5,7 @@
  * typed during conflict resolution get new runs (copying the first run's format).
  */
 import { uniqueBookmarkIds, withoutBookmarks } from './bookmarks';
+import { applyEdits } from './word-merge';
 import type { Document, Element, Node } from '@xmldom/xmldom';
 import { InvalidEditError } from '../common/errors';
 import { limitsOf, type Limits, type ReadOptions } from '../common/limits';
@@ -53,6 +54,7 @@ import {
   childElements,
   wordElement,
   contentBeyondText,
+  withEdits,
   firstRunProperties,
   rebuildChildren,
   serialize,
@@ -522,6 +524,12 @@ interface TakenBlock {
 function placed(doc: Document, origin: DocOrigin, groups: Element[][]): Element[] {
   const group = must(groups[origin.index], 'a merged block is in its version');
   const element = group[group.length - 1];
+  if (origin.wordEdits && element.nodeName === 'w:p') {
+    const { on, edits } = origin.wordEdits;
+    // the draft's words laid on Main's runs; where the paragraph's XML will not take them
+    // there, the combined text whole, in the first run's format
+    return [withEdits(element, on, edits) ?? withText(doc, element, applyEdits(on, edits))];
+  }
   return origin.customText !== undefined && element.nodeName === 'w:p'
     ? [withText(doc, element, origin.customText)]
     : group;

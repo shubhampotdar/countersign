@@ -8,11 +8,11 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as fc from 'fast-check';
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { diffWorkbooks } from '../../src/engine/xlsx/diff';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { cellKey, type WorkbookModel } from '../../src/engine/xlsx/types';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
@@ -93,35 +93,35 @@ describe('a value typed in a dynamic array’s spill range', () => {
     expect((merged.notices ?? []).some((notice) => /#SPILL!/.test(notice))).toBe(false);
   });
 
-  it('keeps properties law 3 on xlookup.xlsx over a fixed range of seeds', async () => {
+  // every cell of the first sheet given a value, against every other side's edit: 117 cases, each
+  // run once (it drew 200 at random from these, repeating some and missing others, and each cost
+  // two merges with four recalculations each, which the comparison then left out, so it ran past
+  // its time)
+  it('keeps properties law 3 on xlookup.xlsx for every cell against every other side’s edit', async () => {
     const base = await parseXlsx(file);
-    const sheet = base.sheets[0];
-    // every cell of the first sheet given a value, against each structural edit of the other side
-    const places = Object.values(sheet.cells).map((cell) => ({ r: cell.r, c: cell.c }));
+    const places = Object.values(base.sheets[0].cells).map((cell) => ({ r: cell.r, c: cell.c }));
     const others: Edit[] = [
       { kind: 'deleteSheet', sheet: 1 },
       { kind: 'deleteSheet', sheet: 2 },
       { kind: 'value', sheet: 0, r: 2, c: 2, value: 4390 },
     ];
-    const cases = fc.tuple(
-      fc.constantFrom(...places),
-      fc.integer({ min: -5, max: 5 }),
-      fc.constantFrom(...others),
-    );
-    for (let seed = 1; seed <= 40; seed++)
-      fc.assert(
-        fc.property(cases, ([place, value, edit]) => {
-          const main = applyEdit(base, { kind: 'value', sheet: 0, r: place.r, c: place.c, value });
-          const draft = applyEdit(base, edit);
-          const one = xlsxEngine.merge(base, main, draft, {});
-          const swapped = xlsxEngine.merge(base, draft, main, {});
-          fc.pre(!one.conflicts.length && !swapped.conflicts.length);
-          const changes = diffWorkbooks(one.model, swapped.model).sheets.flatMap((s) =>
-            s.changes.filter((change) => change.type !== 'recalc'),
-          );
-          expect(changes).toEqual([]);
-        }),
-        { seed, numRuns: 5 },
-      );
+    const drafts = others.map((edit) => applyEdit(base, edit));
+    let checked = 0;
+    for (const [p, place] of places.entries())
+      for (const [e, draft] of drafts.entries()) {
+        // the value typed runs over -5..5 across the cases, as the drawn values did
+        const value = ((p * others.length + e) % 11) - 5;
+        const main = applyEdit(base, { kind: 'value', sheet: 0, r: place.r, c: place.c, value });
+        // what recalculation gives is left out of the comparison, so it is not run
+        const one = mergeWorkbooks(base, main, draft, {}, { recalc: false });
+        const swapped = mergeWorkbooks(base, draft, main, {}, { recalc: false });
+        if (one.conflicts.length || swapped.conflicts.length) continue;
+        checked++;
+        const changes = diffWorkbooks(one.model, swapped.model).sheets.flatMap((s) =>
+          s.changes.filter((change) => change.type !== 'recalc'),
+        );
+        expect(changes, `${place.r},${place.c} = ${value} against edit ${e}`).toEqual([]);
+      }
+    expect(checked).toBeGreaterThan(places.length);
   });
 });

@@ -95,6 +95,8 @@
   border: 1px solid var(--border);
   padding: 4px 8px;
   vertical-align: top;
+  /* a cell's paragraphs (and a nested table's rows) come joined by line breaks: one per line */
+  white-space: pre-line;
 }
 .blk .centered {
   text-align: center;

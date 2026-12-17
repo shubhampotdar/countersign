@@ -19,6 +19,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices | undefined;
@@ -28,7 +29,7 @@ afterEach(async () => {
   await s?.close();
   server = undefined;
   s = undefined;
-});
+}, PATIENT_TEST_MS);
 
 /** A merge-time check that fails on the merged file, as one did in the browser flow. */
 const FAILED = {

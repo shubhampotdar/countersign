@@ -10,14 +10,24 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildEvidence } from '../../src/server/evidence';
 import { makeXlsx } from '../helpers';
-import { openTestServices, type TestServices } from './harness';
+import { openTestServices, type TestServices, PATIENT_TEST_MS } from './harness';
 
 let s: TestServices;
 let workspaceId = 0;
+/** every file starts as the same one-cell workbook: built once, not once a file */
+let oneCell: Buffer;
+/**
+ * What a version holds is not what these tests are about, only who added it: each is uploaded
+ * from a few workbooks built once (never the starting one, and never the one before it), not
+ * written by the cell editor, which costs far more per version.
+ */
+const CONTENTS: Buffer[] = [];
 
 const PEOPLE = { olga: 'owner', marcus: 'editor', elena: 'reviewer', rafa: 'reviewer' } as const;
 
-beforeAll(() => {
+beforeAll(async () => {
+  oneCell = await makeXlsx({ S: [[1]] });
+  for (let n = 2; n < 6; n++) CONTENTS.push(await makeXlsx({ S: [[n]] }));
   s = openTestServices();
   for (const id of Object.keys(PEOPLE))
     s.db.users.insertAccount({
@@ -32,28 +42,23 @@ beforeAll(() => {
       passwordHash: null,
     });
   workspaceId = s.wf.createWorkspace('Deals', '', { requireChecks: false, members: PEOPLE }).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(() => s.close());
 
 let book = 0;
 async function changeRequest(author = 'marcus', opener = author) {
-  const file = await s.wf.addFile(
-    workspaceId,
-    `Book ${++book}.xlsx`,
-    await makeXlsx({ S: [[1]] }),
-    'olga',
-  );
+  const file = await s.wf.addFile(workspaceId, `Book ${++book}.xlsx`, oneCell, 'olga');
   const draft = s.wf.startDraft(file.id, 'edit', author);
   await edit(draft.id, author);
   const cr = await s.wf.openChangeRequest(draft.id, 'edit', '', [], opener);
   return { fileId: file.id, draftId: draft.id, crId: cr.id };
 }
 
-let value = 1;
+let uploads = 0;
 async function edit(draftId: number, who: string): Promise<number> {
-  const set = [{ kind: 'set' as const, sheet: 'S', addr: 'A1', input: String(++value) }];
-  return (await s.wf.editDraft(draftId, set, 'edit', who)).id;
+  const content = CONTENTS[uploads++ % CONTENTS.length];
+  return (await s.wf.addDraftVersion(draftId, content, 'edit', who, 'upload', 'Book.xlsx')).id;
 }
 
 const head = (draftId: number): number => s.wf.draft(draftId).headVersionId;

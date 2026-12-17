@@ -34,10 +34,11 @@
  * request that Excel recalculate on opening kept.
  */
 import { createHash } from 'node:crypto';
+import { recordsFormula } from './range-records';
 import { isInternalTarget } from '../common/relationships';
 import type { Package } from '../common/archive';
 import type { Limits } from '../common/limits';
-import { attributesOf, setAttribute } from '../common/xml';
+import { attributesOf, escapeXml, setAttribute, unescapeXml } from '../common/xml';
 import { canonicalXml } from '../common/canonical-xml';
 import { withoutSavedNoise } from '../common/saved-noise';
 import { isOnlyStamp, withoutStamp, withoutStampProperties } from './stamp-noise';
@@ -54,7 +55,7 @@ import { movedRowSettings, rowSettings, withRowSettings } from './row-attributes
 import { columnSettings, movedColumnAttributes, withColumnAttributes } from './col-attributes';
 import { cellFormatsOf } from './style-formats';
 import { namedStylesChange, StyleImporter } from './styles';
-import { transformFormula, type SheetTransform } from './formula';
+import type { SheetTransform } from './formula';
 import {
   axisMapFromOrigins,
   isIdentityAxis,
@@ -127,7 +128,8 @@ export function noteShapes(pkg: Package, name: string): Set<string> | undefined 
       .replace(/\sauthorId="(\d+)"/g, (_, id: string) => {
         const author = authors[Number(id)] ?? `#${id}`;
         named.add(author);
-        return ` author="${author}"`;
+        // the name is element text as written, which may hold a quote: escaped as an attribute
+        return ` author="${escapeXml(unescapeXml(author))}"`;
       })
       // a text's spacing rule says something only of a text with spaces it could drop
       .replace(
@@ -613,18 +615,23 @@ function withoutWriterState(local: string, text: string): string {
 /** Relationship ids in a block, each replaced by what it points at. */
 const LINK_ID = /\b(r:(?:id|embed|link|pict))="([^"]*)"/g;
 
+/**
+ * XML text with each relationship id replaced by what it points at (`linksOf`), escaped
+ * as an attribute value: a web address holds `&` and may hold `<` or `"`, and the text is
+ * read as XML again (the real-file check, r17, F4: the diff could not read the sheet it built
+ * from a hyperlink to `…%3D%3D&sdata=…`). An id with no relationship stays as written.
+ */
+export function linksResolved(text: string, links: Map<string, string>): string {
+  return text.replace(LINK_ID, (whole, name: string, id: string) => {
+    const target = links.get(unescapeXml(id));
+    return target === undefined ? whole : `${name}="${escapeXml(target)}"`;
+  });
+}
+
 export const canonicalBlock = (block: Block | undefined, links?: Map<string, string>): string =>
   block
     ? canonicalXml(
-        withoutWriterState(
-          block.local,
-          links
-            ? block.text.replace(
-                LINK_ID,
-                (_, name: string, id: string) => `${name}="${links.get(id) ?? id}"`,
-              )
-            : block.text,
-        ),
+        withoutWriterState(block.local, links ? linksResolved(block.text, links) : block.text),
       )
     : '';
 
@@ -1729,8 +1736,9 @@ export class Moves {
       if (!colsKept && sides)
         this.inserted.set(name.toLowerCase(), columnSource(sheet, sides, side));
     }
+    // ranges cover the records they covered, as the merge read them (range-records.ts, must 3)
     this.shift = (text, own) =>
-      transformFormula(text, own, (name) => this.transforms.get(name.toLowerCase()));
+      recordsFormula(text, own, (name) => this.transforms.get(name.toLowerCase()));
   }
 
   get none(): boolean {

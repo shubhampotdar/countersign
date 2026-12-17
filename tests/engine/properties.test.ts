@@ -26,6 +26,7 @@ import { applyParagraphEdits, type ParagraphEdit } from '../../src/engine/docx/w
 import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { diffWorkbooks, type WorkbookDiff } from '../../src/engine/xlsx/diff';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import { openPackage } from '../../src/engine/xlsx/package';
 import { parseXlsx, readWorkbook } from '../../src/engine/xlsx/parse';
 import { cutByRowEdit, spanRanges } from '../../src/engine/xlsx/spans';
@@ -220,6 +221,15 @@ async function entries(buffer: Buffer): Promise<Map<string, Buffer>> {
   return out;
 }
 
+/**
+ * The merge for laws 2 and 3, which compare models by `workbookEdits`: that leaves out every value
+ * Excel recalculates (and the cells marked not recalculated), so the recalculation the engine runs
+ * after merging is not run here. It was more than half of each merge on Tables.xlsx (12 sheets),
+ * and laws 2 and 3 there ran near their time.
+ */
+const mergeUnrecalculated = (base: WorkbookModel, main: WorkbookModel, draft: WorkbookModel) =>
+  mergeWorkbooks(base, main, draft, {}, { recalc: false });
+
 /** Parts a write may touch whatever it changes: the recalc flag, the strings, the calculation chain. */
 const BOOKKEEPING =
   /^(xl\/workbook\.xml|xl\/sharedStrings\.xml|xl\/calcChain\.xml|\[Content_Types\]\.xml|xl\/_rels\/workbook\.xml\.rels|docProps\/.*)$/;
@@ -227,6 +237,9 @@ const BOOKKEEPING =
 describe.each(WORKBOOKS)('the laws on %s', (name) => {
   const file = real(name);
   const loaded = parseXlsx(file);
+  // read once for the file, not once for each generator that needs it
+  let tableHeaderCells: Set<string> | undefined;
+  const headers = () => (tableHeaderCells ??= tableHeaders(file));
 
   it('1. a workbook compared with itself, edited or not, shows no change', async () => {
     const model = await loaded;
@@ -244,7 +257,7 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
     fc.assert(
       fc.property(modelEdit(model), (edit) => {
         const draft = applyEdit(model, edit);
-        const merged = xlsxEngine.merge(model, model, draft, {});
+        const merged = mergeUnrecalculated(model, model, draft);
         expect(merged.conflicts).toEqual([]);
         expect(inCells(workbookEdits(diffWorkbooks(draft, merged.model)))).toEqual([]);
       }),
@@ -258,9 +271,10 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
       fc.property(valueEdit(model), modelEdit(model), (mainEdit, draftEdit) => {
         const main = applyEdit(model, mainEdit);
         const draft = applyEdit(model, draftEdit);
-        const one = xlsxEngine.merge(model, main, draft, {});
-        const other = xlsxEngine.merge(model, draft, main, {});
-        fc.pre(!one.conflicts.length && !other.conflicts.length);
+        const one = mergeUnrecalculated(model, main, draft);
+        fc.pre(!one.conflicts.length);
+        const other = mergeUnrecalculated(model, draft, main);
+        fc.pre(!other.conflicts.length);
         expect(inCells(workbookEdits(diffWorkbooks(one.model, other.model)))).toEqual([]);
       }),
       RUNS,
@@ -271,8 +285,8 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
     const model = await loaded;
     await fc.assert(
       fc.asyncProperty(
-        fileEdit(model, ['set', 'insertRow', 'deleteRow'], tableHeaders(file)),
-        fileEdit(model, ['set'], tableHeaders(file)),
+        fileEdit(model, ['set', 'insertRow', 'deleteRow'], headers()),
+        fileEdit(model, ['set'], headers()),
         async (mainEdit, draftEdit) => {
           const [mainFile, draftFile] = await Promise.all(
             [mainEdit, draftEdit].map(
@@ -298,7 +312,7 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
     const pathOf = new Map([...pkg.sheetPaths].map(([sheet, path]) => [path, sheet]));
     const before = await entries(file);
     await fc.assert(
-      fc.asyncProperty(fileEdit(model, ['set'], tableHeaders(file)), async (edit) => {
+      fc.asyncProperty(fileEdit(model, ['set'], headers()), async (edit) => {
         const out = await applyEditsDetailed(file, [edit]);
         fc.pre(out.writer === 'patch');
         // the sheet typed into is planned even when the value typed is the one it had
@@ -324,8 +338,8 @@ describe.each(WORKBOOKS)('the laws on %s', (name) => {
     const pathOf = new Map([...pkg.sheetPaths].map(([sheet, path]) => [path, sheet]));
     await fc.assert(
       fc.asyncProperty(
-        fileEdit(model, ['set'], tableHeaders(file)),
-        fileEdit(model, ['set'], tableHeaders(file)),
+        fileEdit(model, ['set'], headers()),
+        fileEdit(model, ['set'], headers()),
         async (mainEdit, draftEdit) => {
           const [mainFile, draftFile] = await Promise.all(
             [mainEdit, draftEdit].map(

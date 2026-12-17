@@ -13,6 +13,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 import { meanwhile } from './race';
 
@@ -37,7 +38,7 @@ beforeEach(async () => {
     ],
   });
   fileId = (await s.wf.addFile(ws.id, 'Model.xlsx', book, 'own')).id;
-});
+}, PATIENT_TEST_MS);
 afterEach(() => s.close());
 
 const set = (addr: string, input: string) => [
@@ -189,7 +190,7 @@ describe('a person removed from the workspace while the engine works for them', 
     demoFile = (await s.wf.addFile(wsId, 'Model.xlsx', book, 'ana')).id;
     server = await startTestServer(s);
     client = await new ApiClient(server).demoSignIn('ana');
-  });
+  }, PATIENT_TEST_MS);
   afterEach(() => server.close());
 
   it('saves nothing for them', async () => {

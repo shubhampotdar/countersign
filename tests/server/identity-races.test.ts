@@ -15,6 +15,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -23,12 +24,12 @@ let server: TestServer;
 beforeEach(async () => {
   services = openTestServices();
   server = await startTestServer(services);
-});
+}, PATIENT_TEST_MS);
 
 afterEach(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 /**
  * Hold each password hash until `n` are waiting (or a moment has passed), so

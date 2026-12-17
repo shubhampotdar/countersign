@@ -10,7 +10,7 @@ import { collectBlobs, BLOB_GRACE_MS } from '../../src/server/blobs/collect';
 import { COPY_TOKEN_MINUTES } from '../../src/shared/api/files';
 import { applyEdits } from '../../src/engine/xlsx/write';
 import { makeXlsx } from '../helpers';
-import { addPeople, openTestServices, type TestServices } from './harness';
+import { addPeople, openTestServices, type TestServices, PATIENT_TEST_MS } from './harness';
 
 let s: TestServices;
 let mine = 0;
@@ -31,7 +31,7 @@ beforeEach(async () => {
   const other = await s.wf.addFile(ws2.id, 'Model.xlsx', book, 'eve');
   theirs = other.id;
   theirsV = other.mainVersionId;
-});
+}, PATIENT_TEST_MS);
 afterEach(() => s.close());
 
 const edited = () => applyEdits(book, [{ kind: 'set', sheet: 'Sheet1', addr: 'B1', input: '120' }]);

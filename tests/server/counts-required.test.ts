@@ -19,6 +19,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 import { createAccount } from '../../src/server/auth/accounts';
 
@@ -51,12 +52,12 @@ beforeAll(async () => {
     json: { email: 'ana@example.com', password: PASSWORD },
   });
   ws = s.wf.createWorkspace('Deals', '', { members: { [anaId]: 'owner', [vpId]: 'owner' } }).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await s.close();
-});
+}, PATIENT_TEST_MS);
 
 afterEach(() => vi.restoreAllMocks());
 

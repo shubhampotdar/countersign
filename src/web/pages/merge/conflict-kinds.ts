@@ -27,6 +27,12 @@ function isConflictKind(kind: string): kind is MergeConflict['kind'] {
 /** A formula that points at something the other side deleted, by its conflict's id. */
 export const DANGLING_REFERENCE_PREFIX = 'ref|';
 
+/**
+ * A paragraph one side rewrote where it stands: its wording against the starting point is mostly
+ * struck and put in, unreadable as a redline, so each wording is shown plain first.
+ */
+export const REWRITE_PREFIX = 'pararewrite|';
+
 /** A paragraph both sides moved to different places, by its conflict's id: decided by where. */
 export const BOTH_MOVED_PREFIX = 'paramove|';
 

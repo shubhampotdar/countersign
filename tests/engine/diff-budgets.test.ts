@@ -11,10 +11,14 @@
  * other test files share the machine: an input whose timed part takes a tenth
  * of its limit alone or more keeps only what is decided (the result, and the
  * notices saying the work stopped at its budget, or that it did not), and its
- * time is the bar case named beside it.
+ * time is the bar case named beside it. Such an input is no larger than what
+ * is decided needs: the redlines run at limits a tenth of the defaults (the
+ * bar runs them at the defaults), and an untimed input past a work budget has
+ * a third or more again the gaps the budget covers (the bar has the larger
+ * input).
  */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
+import { DEFAULT_LIMITS, type Limits } from '../../src/engine/common/limits';
 import { diffDocs, type DocDiff } from '../../src/engine/docx/diff';
 import { docxEngine } from '../../src/engine/docx/engine';
 import { mergeDocs } from '../../src/engine/docx/merge';
@@ -30,6 +34,7 @@ import {
 } from '../../src/engine/xlsx/types';
 import { documentParts } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 /**
  * Fast enough to mean "not the square of the paragraphs, rows, sheets or
@@ -40,9 +45,9 @@ import { buildZip } from './builders/zip';
 const QUICKLY_MS = 10_000;
 
 function timed<T>(run: () => T): { value: T; ms: number } {
-  const started = performance.now();
+  const started = cpuStart();
   const value = run();
-  return { value, ms: performance.now() - started };
+  return { value, ms: cpuMsSince(started) };
 }
 
 const paragraph = (text: string): string => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
@@ -58,6 +63,18 @@ const doc = (paragraphs: string[]): Promise<DocModel> => parseDocx(documentOf(pa
 function between(middle: string): Buffer {
   return buildZip(documentParts(`${paragraph('first')}${middle}${paragraph('last')}${SECTION}`));
 }
+
+/**
+ * The default limits with a tenth of the paragraphs and of the document's
+ * nodes, the two a redline's input reaches: in the same proportion, so a
+ * document at one limit is within the other and its redline is past the node
+ * limit (not read back, still returned), as at the defaults.
+ */
+const TENTH: Limits = {
+  ...DEFAULT_LIMITS,
+  paragraphs: DEFAULT_LIMITS.paragraphs / 10,
+  documentNodes: DEFAULT_LIMITS.documentNodes / 10,
+};
 
 /** A redline holds more elements than either version: read it with room for them. */
 const readRedline = (file: Buffer): Promise<DocModel> =>
@@ -84,6 +101,25 @@ function sheetOf(name: string, cells: Array<[number, number, CellModel['value']]
 }
 
 const book = (...sheets: SheetModel[]): WorkbookModel => ({ sheets });
+
+/**
+ * Rows of ten cells, one of them changed in every row but every 500th: each
+ * gap of 499 changed rows takes a table of 499 x 499 row comparisons to pair.
+ * The alignment budget covers 12 such gaps (measured 17 December 2026); these
+ * are 20, so the last are paired by position.
+ */
+const GAP_ROWS = 10_000;
+
+function rowGaps(changed: boolean): SheetModel {
+  const width = 10;
+  const cells: Array<[number, number, number]> = [];
+  for (let r = 1; r <= GAP_ROWS; r++)
+    for (let c = 1; c <= width; c++) {
+      const change = changed && r % 500 !== 0 && c === (r % width) + 1;
+      cells.push([r, c, r * width + c + (change ? 0.5 : 0)]);
+    }
+  return sheetOf('S', cells);
+}
 
 describe('finding moved paragraphs', () => {
   it('pairs a moved paragraph and a moved and reworded one', async () => {
@@ -288,9 +324,9 @@ describe('merging documents', () => {
 });
 
 describe('redlining a document', () => {
-  // time: the bar's redlineDocx-reworded (the same, near the text limit)
+  // time: the bar's redlineDocx-reworded (the same at the default limit, near the text limit)
   it('redlines a document at the paragraph limit', async () => {
-    const count = DEFAULT_LIMITS.paragraphs;
+    const count = TENTH.paragraphs;
     const body = (changed: boolean): string[] =>
       Array.from(
         { length: count },
@@ -298,7 +334,9 @@ describe('redlining a document', () => {
       );
     const base = documentOf(body(false));
     const head = documentOf(body(true));
-    const red = await redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z'));
+    const red = await redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z'), {
+      limits: TENTH,
+    });
     // read with the changes accepted: the draft
     const accepted = await readRedline(red);
     expect(accepted.blocks).toHaveLength(count);
@@ -309,31 +347,29 @@ describe('redlining a document', () => {
     ]);
   });
 
-  // time: the bar's redlineDocx-deleted-runs and redlineDocx-replaced-runs; here only the result,
-  // with room for a busy machine (round 11: the default 30 s timed out under a concurrent server run)
-  it(
-    'redlines a paragraph of as many runs as the limits allow, deleted or replaced',
-    { timeout: 300_000 },
-    async () => {
-      // as many runs as the node limit allows: each is two elements and a run of text
-      const runs = Math.floor(DEFAULT_LIMITS.documentNodes / 3) - 100;
-      const long = `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${'<w:r><w:t>x</w:t></w:r>'.repeat(runs)}</w:p>`;
-      const base = between(long);
-      for (const [head, middle] of [
-        [between(''), undefined],
-        [between(long.replace('<w:t>x</w:t>', '<w:t>y</w:t>')), 'yx'],
-      ] as const) {
-        const red = await redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z'));
-        const accepted = (await readRedline(red)).blocks.map((block) => block.text);
-        if (middle === undefined) expect(accepted).toEqual(['first', 'last']);
-        else {
-          expect(accepted).toHaveLength(3);
-          expect(accepted[1].startsWith(middle)).toBe(true);
-          expect(accepted[1]).toHaveLength(runs);
-        }
+  // time: the bar's redlineDocx-deleted-runs and redlineDocx-replaced-runs (the same at the
+  // default node limit); here only the result
+  it('redlines a paragraph of as many runs as the limits allow, deleted or replaced', async () => {
+    // as many runs as the node limit allows: each is two elements and a run of text
+    const runs = Math.floor(TENTH.documentNodes / 3) - 100;
+    const long = `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${'<w:r><w:t>x</w:t></w:r>'.repeat(runs)}</w:p>`;
+    const base = between(long);
+    for (const [head, middle] of [
+      [between(''), undefined],
+      [between(long.replace('<w:t>x</w:t>', '<w:t>y</w:t>')), 'yx'],
+    ] as const) {
+      const red = await redlineDocx(base, head, 'Test', new Date('2026-12-10T00:00:00Z'), {
+        limits: TENTH,
+      });
+      const accepted = (await readRedline(red)).blocks.map((block) => block.text);
+      if (middle === undefined) expect(accepted).toEqual(['first', 'last']);
+      else {
+        expect(accepted).toHaveLength(3);
+        expect(accepted[1].startsWith(middle)).toBe(true);
+        expect(accepted[1]).toHaveLength(runs);
       }
-    },
-  );
+    }
+  });
 });
 
 describe('aligning rows and columns', () => {
@@ -352,28 +388,15 @@ describe('aligning rows and columns', () => {
     expect(diff.sheets[0].structural).toEqual([]);
   });
 
-  // time: the bar's diffWorkbooks-row-gaps (this input)
+  // time: the bar's diffWorkbooks-row-gaps (the same rows, 25,000 of them)
   it('pairs the rows of large gaps by position past its budget, and says so', () => {
-    // ten cells a row, one of them changed in every row but every 500th: each gap
-    // of 499 changed rows takes a table of 499 x 499 row comparisons to pair
-    const rows = 25_000;
-    const width = 10;
-    const sheet = (changed: boolean): SheetModel => {
-      const cells: Array<[number, number, number]> = [];
-      for (let r = 1; r <= rows; r++)
-        for (let c = 1; c <= width; c++) {
-          const change = changed && r % 500 !== 0 && c === (r % width) + 1;
-          cells.push([r, c, r * width + c + (change ? 0.5 : 0)]);
-        }
-      return sheetOf('S', cells);
-    };
-    const diff = diffWorkbooks(book(sheet(false)), book(sheet(true)));
+    const diff = diffWorkbooks(book(rowGaps(false)), book(rowGaps(true)));
     expect(diff.notices).toEqual([
       'Some rows or columns of one sheet were matched by position rather than by content, because comparing them all would take too long, so a change listed there may compare two rows or columns that do not belong together.',
     ]);
     // by position, every row is paired with the row in its place
     expect(diff.sheets[0].structural).toEqual([]);
-    expect(diff.counts.input).toBe(rows - rows / 500);
+    expect(diff.counts.input).toBe(GAP_ROWS - GAP_ROWS / 500);
   });
 
   // time: the bar's diffWorkbooks-tall-sheets (as many cells as the limits allow)
@@ -464,26 +487,21 @@ describe('labelling changes on a sheet reaching its far corner', () => {
 describe('what a merge simplified reaches its result', () => {
   it('tells a workbook merge whose rows were lined up by position, naming the sheet', () => {
     // the input of 'pairs the rows of large gaps by position past its budget', as Main's change
-    const rows = 25_000;
-    const width = 10;
-    const sheet = (changed: boolean): SheetModel => {
-      const cells: Array<[number, number, number]> = [];
-      for (let r = 1; r <= rows; r++)
-        for (let c = 1; c <= width; c++) {
-          const change = changed && r % 500 !== 0 && c === (r % width) + 1;
-          cells.push([r, c, r * width + c + (change ? 0.5 : 0)]);
-        }
-      return sheetOf('S', cells);
-    };
-    const merged = xlsxEngine.merge(book(sheet(false)), book(sheet(true)), book(sheet(false)), {});
+    const merged = xlsxEngine.merge(
+      book(rowGaps(false)),
+      book(rowGaps(true)),
+      book(rowGaps(false)),
+      {},
+    );
     expect(merged.notices).toContain(
       'Some rows or columns of “S” were lined up by position rather than by content, because comparing them all would take too long, so the merge may have paired rows or columns that do not belong together. Check that sheet in the merged file.',
     );
   });
 
   it('tells a document merge, and its written file, whose paragraphs were lined up by position', async () => {
-    // the input of 'pairs the paragraphs of large gaps by position past its budget', as Main's change
-    const count = 25_000;
+    // the paragraphs of 'pairs the paragraphs of large gaps by position past its budget', as Main's
+    // change, in 30 gaps rather than 50: the budget covers 22 (measured 17 December 2026)
+    const count = 15_000;
     const x = family('xa', 22);
     const body = (tag: string): string[] =>
       Array.from({ length: count }, (_, k) =>

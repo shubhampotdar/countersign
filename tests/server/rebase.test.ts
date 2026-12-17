@@ -18,6 +18,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices;
@@ -52,7 +53,7 @@ beforeAll(async () => {
     await client.call('POST', '/auth/sign-in', {
       json: { email: `${who}@example.com`, password: 'a long password' },
     });
-});
+}, PATIENT_TEST_MS);
 
 /** How many files are stored. */
 async function storedFiles(): Promise<number> {
@@ -64,7 +65,7 @@ async function storedFiles(): Promise<number> {
 afterAll(async () => {
   await server.close();
   await s.close();
-});
+}, PATIENT_TEST_MS);
 
 const ROWS = [
   ['Item', 'Amount'],
@@ -243,6 +244,39 @@ describe('what putting edits on a newer version costs', () => {
         resolutions: {},
       });
     expect((await storedFiles()) - before).toBeLessThanOrEqual(1);
+  });
+
+  it('stores no file for a save it refuses, undecided or decided wrongly', async () => {
+    const { draft, editedOn } = await insertedAbove();
+    await s.wf.editDraft(
+      draft.id,
+      [{ kind: 'set', sheet: 'S', addr: 'B4', input: '30' }],
+      'N+1',
+      'ana',
+    );
+    const onto = s.wf.draft(draft.id).headVersionId;
+    const body = (i: number) => ({
+      editedOn,
+      onto,
+      edits: [
+        { kind: 'set', sheet: 'S', addr: 'B3', input: '25' },
+        { kind: 'set', sheet: 'S', addr: 'D9', input: `v${i}` },
+      ],
+    });
+    const [conflict] = ((await preview(draft.id, body(0))).json as RebasePreview).conflicts;
+    const before = await storedFiles();
+    for (let i = 0; i < 5; i++) {
+      const undecided = await rebase(draft.id, body(i));
+      expect(undecided.json).toMatchObject({ reason: 'unresolved_conflicts', conflictCount: 1 });
+      const wrong = await rebase(draft.id, { ...body(i), resolutions: { [conflict.id]: 'nope' } });
+      expect(wrong.status).toBe(400);
+    }
+    expect(await storedFiles()).toBe(before);
+    expect(s.wf.draft(draft.id).headVersionId).toBe(onto);
+    // decided, it saves: the edited file and the merged one
+    const saved = await rebase(draft.id, { ...body(9), resolutions: { [conflict.id]: 'branch' } });
+    expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+    expect((await storedFiles()) - before).toBe(2);
   });
 
   it('counts each save as a version saved, and limits previews each person asks for', async () => {

@@ -37,6 +37,7 @@ import { admit, type Auth, type Gate } from '../auth/gate';
 import { type Actor, decide } from '../auth/policy';
 import type { Db } from '../db';
 import { HttpError } from '../errors';
+import { sendJson } from '../http/compress';
 import { safeFileName } from '../text';
 import { actorOf, findAll, type Found, type Permission, resourceOf } from './access';
 import { discardUploads, stagingStorage, type UploadedFile, uploadsOf } from './uploads';
@@ -559,13 +560,13 @@ function handlerFor(r: Route, options: MountOptions): RequestHandler {
       return;
     }
     if (r.writes === 'in-transaction' && answered) {
-      res.type('application/json').send(answered);
+      await sendJson(req, res, answered);
       return;
     }
     const body = jsonBody(result);
     // what the client gets is the JSON, so check what it reads
     if (options.checkResponses) checkResponse(endpoint, JSON.parse(body.toString('utf8')));
-    res.type('application/json').send(body);
+    await sendJson(req, res, body);
   };
 }
 

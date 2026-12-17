@@ -12,6 +12,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Resolutions } from '../../src/engine/types';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import { workbookParts, worksheet } from './builders/packages';
 import { buildZip } from './builders/zip';
 
@@ -50,10 +51,22 @@ const edited = (recs: Rec[], name: string, amount: number) =>
   recs.map((rec): Rec => (rec[0] === name ? [rec[0], rec[1], amount] : rec));
 const without = (recs: Rec[], name: string) => recs.filter((rec) => rec[0] !== name);
 
-/** The merge with these decisions, written and read back: its records, its conflicts and its own check. */
-async function merged(base: Rec[], main: Rec[], draft: Rec[], resolutions: Resolutions = {}) {
+/** The three versions as files, and as the engine reads them. */
+async function versions(base: Rec[], main: Rec[], draft: Rec[]) {
   const files = [book(base), book(main), book(draft)];
   const [b, m, d] = await Promise.all(files.map((file) => xlsxEngine.parse(file)));
+  return { files, models: [b, m, d] };
+}
+
+/** The merge with these decisions, written and read back: its records, its conflicts and its own check. */
+async function merged(base: Rec[], main: Rec[], draft: Rec[], resolutions: Resolutions = {}) {
+  return mergedFrom(await versions(base, main, draft), resolutions);
+}
+
+async function mergedFrom(
+  { files, models: [b, m, d] }: Awaited<ReturnType<typeof versions>>,
+  resolutions: Resolutions,
+) {
   const result = xlsxEngine.merge(b, m, d, resolutions);
   const written = await result.write({ base: files[0], main: files[1], branch: files[2] });
   const back = await xlsxEngine.parse(written.buffer);
@@ -229,16 +242,21 @@ describe('generated: sorts, moves, deletions and edits on both sides', () => {
         async (count, mainOps, draftOps, lastOption) => {
           const base = B.slice(0, count);
           const [main, draft] = [applied(base, mainOps), applied(base, draftOps)];
-          // every conflict decided, each by its first option or each by its last
+          // every conflict decided, each by its first option or each by its last. A round reads only
+          // the conflicts a merge leaves undecided, so the rounds read the files once and neither
+          // recalculate nor write; the merge so decided is then made, written and read back
+          const read = await versions(base, main, draft);
+          const [b, m, d] = read.models;
           let resolutions: Resolutions = {};
-          let out = await merged(base, main, draft, resolutions);
-          for (let round = 0; round < 3 && out.unresolved.length; round++) {
+          let round = mergeWorkbooks(b, m, d, resolutions, { recalc: false });
+          for (let k = 0; k < 3 && round.unresolved.length; k++) {
             resolutions = { ...resolutions };
-            for (const conflict of out.conflicts)
+            for (const conflict of round.conflicts)
               resolutions[conflict.id] ??=
                 (lastOption ? conflict.options.at(-1) : conflict.options[0])?.key ?? '';
-            out = await merged(base, main, draft, resolutions);
+            round = mergeWorkbooks(b, m, d, resolutions, { recalc: false });
           }
+          const out = await mergedFrom(read, resolutions);
           const names = out.records.map(([name]) => name);
           const asked = out.conflicts.length > 0;
           // never a record twice

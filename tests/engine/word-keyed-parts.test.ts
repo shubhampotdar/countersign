@@ -15,6 +15,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { docxEngine } from '../../src/engine/docx/engine';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 const fixture = (name: string): Buffer => readFileSync(`tests/fixtures/real/docx/${name}`);
 
@@ -314,7 +315,7 @@ describe('the merge item by item, at size', () => {
     const part = (styleOf: (i: number) => string): string =>
       `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${Array.from({ length: n }, (_, i) => styleOf(i)).join('')}</w:styles>`;
     const main = part((i) => one(i, i % 7 === 0 ? '<w:i/>' : ''));
-    const started = performance.now();
+    const started = cpuStart();
     const out = mergeKeyedPart('word/styles.xml', {
       base: part((i) => one(i)),
       main,
@@ -322,7 +323,7 @@ describe('the merge item by item, at size', () => {
       result: main,
     });
     // one pass takes about a second here; one replace per style took over 20
-    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(cpuMsSince(started)).toBeLessThan(10_000);
     expect(out?.carried.length).toBe(14_286);
     expect(out?.lost.length).toBe(2_381);
     expect(out?.xml).toContain(one(3, '<w:b/>'));

@@ -25,7 +25,8 @@ import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
 import { unavailable } from './unavailable';
-import { freshTab, reloadTab, STORAGE_MODES } from './storage-modes';
+import { passUntil, until } from './page-clock';
+import { freshTab, reloadTab, STORAGE_MODES, storedText } from './storage-modes';
 
 const MAY_EDIT = {
   role: 'owner',
@@ -65,20 +66,6 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-const realSetTimeout = globalThis.setTimeout;
-const realWait = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    realSetTimeout(resolve, ms);
-  });
-
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await realWait(10);
-    });
-  }
-}
 
 interface Opened {
   calls: FakeCall[];
@@ -163,7 +150,7 @@ async function editCell(): Promise<void> {
 
 /** The save is sent; its answer never arrives, and the app asks about it until it gives up. */
 async function saveAnswerLost(testId: string): Promise<void> {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
   fireEvent.click(screen.getByTestId(testId));
   await act(async () => {
     await vi.advanceTimersByTimeAsync(2 * WRITE_TIME_LIMIT_MS + 8 * ASK_AGAIN_MOST_MS);
@@ -253,7 +240,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
         outcome: () => (known ? DONE : { state: 'running' }),
       });
       await editParagraph();
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.useFakeTimers();
       fireEvent.click(screen.getByTestId('save-doc-edits'));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(ASK_AGAIN_MOST_MS);
@@ -264,8 +251,15 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2 * ASK_AGAIN_MOST_MS);
       });
-      await until(() => calls.some((c) => c.path === OUTCOME));
-      await until(() => screen.queryByTestId('save-doc-edits') === null);
+      // the reopened page loads, asks, and is answered as its own time moves on
+      await passUntil(() => calls.some((c) => c.path === OUTCOME));
+      // answered "made": the kept edits are let go, and nothing is left to save
+      await passUntil(
+        () =>
+          screen.queryByText('The rent is 120.', { exact: false }) === null &&
+          screen.queryByText('The rent is 100.') !== null,
+      );
+      expect((screen.getByTestId('save-doc-edits') as HTMLButtonElement).disabled).toBe(true);
       // nothing sent again after the reload: the question was asked instead
       expect(saves(calls)).toHaveLength(0);
     });
@@ -316,9 +310,8 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       await editParagraph();
       fireEvent.click(screen.getByTestId('save-doc-edits'));
       await until(() => first.calls.some((c) => c.path.endsWith('/doc-edits')));
-      await act(async () => {
-        await realWait(20);
-      });
+      // its answer has come back once the edits it saved are no longer kept
+      await until(() => !storedText().includes('The rent is 120.'));
       first.unmount();
       openEditor('docx', { saveAnswers: true });
       await until(() => screen.queryByText('The rent is 100.') !== null);

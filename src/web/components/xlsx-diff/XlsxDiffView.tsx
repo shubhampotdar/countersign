@@ -3,6 +3,10 @@
  * the change list, the sheet grid (with sheet tabs) and the cell details.
  * State and moves live in useChangeNavigation; the list, the details and the
  * pure list logic each have their own module next to this one.
+ *
+ * A comparison of two stored versions draws its sheet from windows the server
+ * sends as the view moves, and follows formulas on the server (R5); one of
+ * uploads, or the merged file's preview, has the whole workbooks instead.
  */
 import { useMemo, useState, type ReactElement } from 'react';
 import { editsOf, type CellChange, type WorkbookModel } from '../../../engine/browser';
@@ -15,7 +19,7 @@ import { AlsoDifferent, listsMore } from '../item-changes/AlsoDifferent';
 import { ItemSections } from '../item-changes/ItemSections';
 import { NotRecalculated } from './NotRecalculated';
 import { workbookItemSections, type ItemChange } from '../item-changes/item-kinds';
-import { Grid } from '../sheet-grid/Grid';
+import { Grid, type GridView } from '../sheet-grid/Grid';
 import type { DecisionMark } from '../sheet-grid/GridCell';
 import { CellInspector } from './CellInspector';
 import { ChangeGroup } from './ChangeList';
@@ -26,12 +30,20 @@ import { DiffToolbar } from './DiffToolbar';
 import { changeItems, runKind, type Place } from './items';
 import { SheetBanner, SheetStatusTag, SheetTabs, sheetKey } from './SheetChrome';
 import { traceCell } from './trace';
+import { RowMatchingLine } from './RowMatchingLine';
+import { rowMatchingOf } from './row-matching';
 import { useChangeNavigation } from './useChangeNavigation';
+import { useServerTrace, type ComparedVersions } from './useServerTrace';
+import { useSheetWindows } from './useSheetWindows';
+import { sideSpan } from './view-spans';
 
 interface Props {
   diff: WorkbookDiff;
-  before: WorkbookModel;
-  after: WorkbookModel;
+  /** the whole workbooks, where the comparison is not of stored versions */
+  before?: WorkbookModel;
+  after?: WorkbookModel;
+  /** the stored versions compared: the sheet is drawn from windows, the whole workbooks unused */
+  versions?: ComparedVersions;
   threads?: CommentThread[];
   crId?: number;
   canComment?: boolean;
@@ -63,6 +75,7 @@ export function XlsxDiffView({
   diff,
   before,
   after,
+  versions,
   threads = [],
   crId,
   canComment,
@@ -83,12 +96,38 @@ export function XlsxDiffView({
   const { sheetIndex, selected, current } = nav;
 
   const sheet: SheetDiff | undefined = sheets[sheetIndex];
-  const beforeSheet = sheet?.oldName
-    ? before.sheets.find((s) => s.name === sheet.oldName)
-    : undefined;
-  const afterSheet = sheet?.newName
-    ? after.sheets.find((s) => s.name === sheet.newName)
-    : undefined;
+  // what the grid shows of the sheet, kept with the sheet it is of
+  const [view, setView] = useState<{ sheetIndex: number; view: GridView } | null>(null);
+  const shown = view?.sheetIndex === sheetIndex ? view.view : null;
+  const windows = versions ?? null;
+  const beforeWindows = useSheetWindows({
+    versionId: windows?.before ?? null,
+    sheetName: sheet?.oldName,
+    rows: sheet && shown ? sideSpan(sheet.rows, shown.rows, 'old') : null,
+    cols: sheet && shown ? sideSpan(sheet.cols, shown.cols, 'old') : null,
+  });
+  const afterWindows = useSheetWindows({
+    versionId: windows?.after ?? null,
+    sheetName: sheet?.newName,
+    rows: sheet && shown ? sideSpan(sheet.rows, shown.rows, 'new') : null,
+    cols: sheet && shown ? sideSpan(sheet.cols, shown.cols, 'new') : null,
+  });
+  const beforeSheet = windows
+    ? beforeWindows.sheet
+    : sheet?.oldName
+      ? before?.sheets.find((s) => s.name === sheet.oldName)
+      : undefined;
+  const afterSheet = windows
+    ? afterWindows.sheet
+    : sheet?.newName
+      ? after?.sheets.find((s) => s.name === sheet.newName)
+      : undefined;
+  const cellsLoading = beforeWindows.loading || afterWindows.loading;
+  const cellsError = afterWindows.error ?? beforeWindows.error;
+  const uncertainRows = useMemo(() => {
+    const matching = sheet ? rowMatchingOf(sheet) : null;
+    return matching?.uncertain.length ? new Set(matching.uncertain) : undefined;
+  }, [sheet]);
   const changeMap = useMemo(
     () => new Map((sheet?.changes ?? []).map((c) => [cellKey(c.newR, c.newC), c])),
     [sheet],
@@ -123,11 +162,22 @@ export function XlsxDiffView({
       : null;
 
   // where a recalculated cell's move came from, and which key outputs an edited cell feeds
-  const edits = useMemo(() => editsOf(before, after, diff), [before, after, diff]);
-  const trace = useMemo(() => {
-    if (!traced || !selected || !sheet) return null;
+  // (in the page only where it has the whole workbooks; else on the server)
+  const edits = useMemo(
+    () => (!windows && before && after ? editsOf(before, after, diff) : null),
+    [windows, before, after, diff],
+  );
+  const pageTrace = useMemo(() => {
+    if (!traced || !selected || !sheet || !edits || !before || !after) return null;
     return traceCell({ selected, sheet, change: selectedChange, edits, before, after, outputs });
   }, [traced, selected, sheet, selectedChange, edits, before, after, outputs]);
+  const serverTrace = useServerTrace({
+    versions: traced ? windows : null,
+    sheet,
+    selected,
+    change: selectedChange,
+  });
+  const trace = windows ? serverTrace : pageTrace;
 
   if (!sheet) {
     return (
@@ -207,6 +257,11 @@ export function XlsxDiffView({
             <span className="ellipsis">{sheet.newName ?? sheet.oldName}</span>
             <SheetStatusTag sheet={sheet} />
             <span className="grow" />
+            {cellsLoading ? (
+              <output className="tiny muted" data-testid="cells-loading">
+                Loading cells…
+              </output>
+            ) : null}
             {runRange ? (
               <span className="tag run-tag" data-testid="run-range">
                 {runRange.range} · {plural(runRange.count, 'cell')}
@@ -220,6 +275,12 @@ export function XlsxDiffView({
             ) : null}
           </div>
           <SheetBanner sheet={sheet} />
+          <RowMatchingLine sheet={sheet} />
+          {cellsError ? (
+            <div className="row-matching warn" role="alert" data-testid="cells-error">
+              Some cells could not be loaded: {cellsError} Scroll to try again.
+            </div>
+          ) : null}
           <Grid
             // a fresh grid per sheet, so scrolling starts at the top-left
             key={sheetIndex}
@@ -234,6 +295,8 @@ export function XlsxDiffView({
             decisionMarks={decisionMarks}
             hideRecalc={!showRecalc}
             scrollTarget={nav.scrollTarget}
+            uncertainRows={uncertainRows}
+            onView={windows ? (next) => setView({ sheetIndex, view: next }) : undefined}
             testId="diff-grid"
             highlight={highlight}
             runRange={runRange}

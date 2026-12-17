@@ -402,3 +402,9 @@ table.sheet td.stale {
   outline: 1px dashed var(--stale-line);
   outline-offset: -3px;
 }
+/* the room kept for columns of a wide sheet that are out of view and not drawn */
+table.sheet .gap {
+  padding: 0;
+  border-right: 0;
+  cursor: default;
+}

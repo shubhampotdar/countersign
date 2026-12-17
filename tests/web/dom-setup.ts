@@ -6,6 +6,12 @@
  * page, so one test's would otherwise be found by the next.
  * Files on Node have no `document` and skip it.
  *
+ * Waiting does not hang on the machine's clock. Testing Library's waits (waitFor, findBy…) keep
+ * watching the page for 10 s, not 1, so a busy machine is not taken for a page that never
+ * answered; and with fake timers on they move the page's time themselves, through the hook
+ * Testing Library has for Jest's fake timers, so they last as long as the page's own work. Timers
+ * a test leaves are cleared after it, so a case cut short leaves nothing for the next.
+ *
  * jsdom also lacks a few browser features the app uses; they get the smallest stand-ins that
  * keep their effect on the page: a modal `<dialog>` opens and closes, scrolling moves, and
  * bringing something into view does nothing.
@@ -26,10 +32,24 @@ function scrollIntoView(): void {}
 /** Scrolling an element: remember where to, and tell listeners, as a browser does. */
 function scrollElementTo(this: Element, options?: ScrollToOptions | number): void {
   if (typeof options === 'object' && options.top !== undefined) this.scrollTop = options.top;
+  if (typeof options === 'object' && options.left !== undefined) this.scrollLeft = options.left;
   this.dispatchEvent(new Event('scroll'));
 }
 
+/**
+ * Testing Library sees fake timers as on when `jest` is there and `setTimeout` has a clock (as
+ * Vitest's fakes do), and then moves them with `jest.advanceTimersByTime`: here, Vitest's.
+ */
+const fakeTimersHook = {
+  advanceTimersByTime: (ms: number): void => {
+    vi.advanceTimersByTime(ms);
+  },
+};
+
 if (typeof document !== 'undefined') {
+  Object.assign(globalThis, { jest: fakeTimersHook });
+  const { configure } = await import('@testing-library/react');
+  configure({ asyncUtilTimeout: 10_000 });
   const dialog = HTMLDialogElement.prototype;
   dialog.showModal ??= openDialog;
   dialog.close ??= closeDialog;
@@ -42,6 +62,8 @@ afterEach(async () => {
   if (typeof document === 'undefined') return;
   const { cleanup } = await import('@testing-library/react');
   cleanup();
+  vi.clearAllTimers();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   const { freshTab } = await import('./storage-modes');
   freshTab();

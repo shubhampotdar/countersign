@@ -358,23 +358,22 @@ const PAGES: Page[] = [
       if (closes(reason)) return 'request-not-open';
       return COMPARED_AGAIN.has(reason) ? 'main-moved' : 'merge-refused-here';
     },
+    // a request found closed replaces the page with its own words and the way back: the server's
+    // were only on screen for the moment the page took to read the request again
+    ownWords: closes,
     path: '/change-requests/5/merge',
     at: '/cr/5/merge',
-    answers: (reason) => {
-      let refused = false;
-      return {
-        '/change-requests/5': () => ({
-          ...crFixture,
-          access: OWNER,
-          blockers: [],
-          cr: { ...crFixture.cr, status: refused && closes(reason) ? 'closed' : 'open' },
-        }),
-        '/change-requests/5/merge-preview': () => {
-          refused = true;
-          return NO_CONFLICTS;
-        },
-      };
-    },
+    // the request reads as closed only once the merge was refused for it: a page that reads it
+    // again before then (as it does while time passes) still finds it open
+    answers: (reason) => ({
+      '/change-requests/5': () => ({
+        ...crFixture,
+        access: OWNER,
+        blockers: [],
+        cr: { ...crFixture.cr, status: refusedYet && closes(reason) ? 'closed' : 'open' },
+      }),
+      '/change-requests/5/merge-preview': NO_CONFLICTS,
+    }),
     draw: () => (
       <Routes>
         <Route
@@ -449,6 +448,9 @@ const askedAgain = (page: Page): boolean => endpointFor('POST', page.path)?.idem
 /** longer than any toast stays up */
 const TOAST_GONE_MS = 8000;
 
+/** Whether the request this case sends has been refused yet: set by its answer, per case. */
+let refusedYet = false;
+
 const CASES = PAGES.flatMap((page) =>
   ConflictReason.options
     .filter((reason) => reason !== 'in_progress' || !askedAgain(page))
@@ -458,16 +460,21 @@ const CASES = PAGES.flatMap((page) =>
 describe('refused with a 409', () => {
   // a clock that runs, and can be moved on past the time a toast stays up
   beforeEach(() => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
   });
   afterEach(() => {
     vi.useRealTimers();
   });
   it.each(CASES)('$label', async ({ page, reason }) => {
+    refusedYet = false;
+    const refusal = failing(409, wordsFor(reason), { code: 'conflict', reason });
     fakeApi({
       '/bootstrap': bootstrap,
       ...(typeof page.answers === 'function' ? page.answers(reason) : page.answers),
-      [page.path]: failing(409, wordsFor(reason), { code: 'conflict', reason }),
+      [page.path]: () => {
+        refusedYet = true;
+        return refusal();
+      },
     });
     const spy = vi.fn();
     render(shell(page.draw(spy), page.at));
@@ -522,7 +529,7 @@ const SIZED: { page: Page; stays: string; held: () => HTMLElement | null }[] = [
 
 describe('refused as too large (413)', () => {
   beforeEach(() => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
   });
   afterEach(() => {
     vi.useRealTimers();

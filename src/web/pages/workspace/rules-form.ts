@@ -15,6 +15,8 @@ export interface RulesForm {
   /** a user id; empty turns the impact rule off */
   impactApprover: string;
   onlyOwnersMerge: boolean;
+  /** in a Word merge, edits to different words of one paragraph are combined, not asked about */
+  combineWords: boolean;
   /** as typed, one name per line */
   requiredChecks: string;
   /** whose reports alone count, by check name; kept for names typed again, sent only for those listed */
@@ -45,6 +47,7 @@ export function rulesForm(workspace: WorkspaceRecord): RulesForm {
     impactBps: workspace.impactBps === null ? '' : String(workspace.impactBps),
     impactApprover: workspace.impactApprover ?? '',
     onlyOwnersMerge: workspace.onlyOwnersMerge,
+    combineWords: workspace.combineWords,
     requiredChecks: workspace.requiredChecks.join('\n'),
     reporters: Object.fromEntries(
       Object.entries(workspace.requiredCheckReporters).flatMap(([check, userId]) =>
@@ -113,6 +116,7 @@ export const RULE_NAMES: Record<SingleRule, string> = {
   impactBps: 'Sign-off by impact: basis points',
   impactApprover: 'Sign-off by impact: approver',
   onlyOwnersMerge: 'Only owners can merge',
+  combineWords: 'Combine edits to different words in one paragraph',
 };
 
 /** A rule's value in words; `nameOf` turns a user id into a name. */

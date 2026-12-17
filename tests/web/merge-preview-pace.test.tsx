@@ -13,7 +13,7 @@ afterEach(() => vi.useRealTimers());
 
 describe('the merge preview while someone types', () => {
   it('is asked for at once, then once per pause in the typing', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const api = fakeApi({ '/change-requests/4/merge-preview': () => new Promise(() => notYet) });
     const { rerender } = renderHook(({ text }) => useMergePreview('4', { c1: `custom:${text}` }), {
       initialProps: { text: '' },

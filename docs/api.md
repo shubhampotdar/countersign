@@ -32,6 +32,10 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
 
 - Bodies are JSON (`content-type: application/json`), except uploads, which are
   `multipart/form-data` with the file in a part named `file`.
+- A JSON answer of 16 KB or more is sent gzip-compressed (`Content-Encoding: gzip`) to a client
+  whose `Accept-Encoding` takes gzip, and as it is to one that does not. A long document's answers
+  are as long as its paragraphs, not its file: thousands of paragraphs pack into a .docx of a few
+  tens of kilobytes and read out to megabytes of JSON, which compress to about the file's size.
 - A body refuses any field it does not declare, with a 400 that names the field. A misspelt field is
   never silently ignored. A 400 `invalid_request` names the first 50 problems in `fields`, each
   field's path clipped to 200 characters, and `fieldCount` says how many there are in all.
@@ -47,7 +51,10 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   merge preview shows 50 conflicts at a time (`conflictsFrom` in the body, with `conflictCount`
   and `decided` in the answer). `GET /api/change-requests/{id}/conflicts/{conflictId}` gives one
   conflict whole: as Main and the draft stand while the request is open (`state: "open"`), or as
-  the merge decided it (`state: "merged"`). The evidence pack shows the first 200 entries of each
+  the merge decided it (`state: "merged"`). A decided conflict, there and in the evidence, names its
+  `decision` (the option's key, or `custom:` and what was typed) and `decisionLabel`, the chosen
+  option's label as the card showed it (absent for a typed value and from merges before it was
+  kept). The evidence pack shows the first 200 entries of each
   list, and `cut` gives how many each cut list has. The rest of a list is read 200 entries at a
   time: `GET /api/change-requests/{id}/evidence/list?section={key of cut}&from=200` answers
   `{ section, from, count, entries, hashes, clipped }`, the entries clipped as the pack's are, so
@@ -62,6 +69,29 @@ for them. A malformed or unknown `Authorization` header gets 401; it is never ig
   its line, and all the lines against the digest (`checkEvidenceList` in
   `src/shared/api/evidence-digest.ts`). The whole text of a clipped entry is not in the page; its
   hash is.
+- A change request's diff (`GET /api/change-requests/{id}/diff`) and what changed since a version
+  (`GET /api/files/{id}/since/{vid}`) send a workbook's diff alone, never the two workbooks; a
+  document's comes with both documents (`before`, `after`). A workbook's comparison is drawn from
+  windows and traces, as below. `GET /api/versions/{id}` gives a version's details alone (its
+  number, tag, author, size), as `/view` gives them, without its contents.
+- A page need not hold a whole workbook. `GET /api/versions/{id}/sheet-window?sheet=&row=&rows=&col=&cols=`
+  answers some rows and columns of one sheet (rows and columns count from 1; at most 500 rows,
+  200 columns and 20,000 cells at once; the first sheet from its top left by default). It gives
+  the cells there in the engine's own shape, their texts clipped, with the notes, column widths
+  and merged ranges that reach into the window. It also gives the sheet's size and every sheet's
+  name and size, for tabs and scroll bars. The window stops at the sheet's end, and `window`
+  says what was given. `GET /api/versions/{a}/trace/{b}?side=new&sheet=&r=&c=` follows formulas
+  from one cell of the comparison of two versions of a workbook, as the diff view's cell details
+  do. For a recalculated cell, it gives the edits that moved it (`movedBy`). For an edited cell,
+  or an inserted or deleted row or column, it gives the key outputs it feeds (`feeds`).
+  `side=old` asks of a cell of `a`. Each list shows its first 200 entries, with `movedByCount`
+  or `feedsCount` when there are more. `trace` is null when the cell has nothing to follow.
+- A workspace's `combineWords` (`PATCH /api/workspaces/{id}/settings`, on by default) says whether,
+  in a merge of Word documents, two edits to different words of one paragraph are combined, both
+  kept and named in a notice, or each such paragraph is a conflict to decide. Every merge, merge
+  preview, merged-file diff and rebase of the workspace follows it as it stands when asked. The
+  evidence of a document's merge says which way it went (`merge.combineWords`); it is absent for a
+  workbook, and for a merge recorded before it was kept.
 - A merge, a merge preview, a merged-file diff and a rebase take at most 100,000 decisions in `resolutions`: past
   that, one problem says how many were sent, before any is read.
 - A merge preview may be sent `held`, up to 100,000 ids of decisions a page holds but does not
@@ -412,7 +442,8 @@ conflicts from `conflictsFrom`, `conflictCount`, `decided`, `unresolved`, `clean
 as a merge's file is checked, and saves it as the draft's next version. It is refused with 409
 `head_moved` when `onto` is no longer the newest, `unresolved_conflicts` while a conflict is
 undecided, and `self_check_failed` when the file fails its check; nothing is saved. A preview
-stores nothing. A conflict the preview shows clipped is read whole with `POST
+stores nothing, and neither does a save refused for its decisions: they are checked, as the
+preview checks them, before the edited file is written. A conflict the preview shows clipped is read whole with `POST
 /api/drafts/1/rebase-conflict`: the same body as the preview, and its `conflictId` (404 when the
 rebase has no such conflict).
 
@@ -422,7 +453,7 @@ with the `resolutions` (undecided conflicts are Main's for now, and `unresolved`
 brings to the draft) and, for a workbook, `sheet`. It needs the right to merge and saves nothing.
 A workbook comes one sheet at a time (the first with changes unless `sheet` names another;
 `sheets` lists them all, and a name not among them is 404), in the shape of the Changes view
-holding that one sheet; a document comes whole. `decided` says where each decision wrote in the merged file, and `undecided` where each conflict not decided yet is (showing Main's for now): cells on the sheet shown, or a paragraph's index. A single cell's conflict is placed by its address, so a decision that keeps Main's is listed too. Any other is placed by one more merge, for at most 20 conflicts: a decision where it changes Main's for now, an undecided conflict where a decision other than Main's would write. Every conflict of the view in neither list, past the 20, a decision keeping Main's, or found nowhere, is named in `unplaced` (the first 1,000; `unplacedCount` gives how many), so a page can say how many it does not mark. `decisions` names the decisions the answer was worked out with, as the preview's does.
+holding that one sheet; a document comes whole. `decided` says where each decision wrote in the merged file, and `undecided` where each conflict not decided yet is (showing Main's for now): cells on the sheet shown, or a paragraph's index. A single cell's conflict is placed by its address, so a decision that keeps Main's is listed too. A document's conflicts are all placed where the merge says each one's outcome sits, a decision keeping Main's included, and an undecided one where Main's stands in for it; one whose outcome is no paragraph (a header, footer or note) or leaves nothing is not. Any other conflict of a workbook is placed by one more merge, for at most 20 conflicts: a decision where it changes Main's for now, an undecided conflict where a decision other than Main's would write. Every conflict of the view in neither list, past the 20, a workbook's decision keeping Main's, or found nowhere, is named in `unplaced` (the first 1,000; `unplacedCount` gives how many), so a page can say how many it does not mark. `decisions` names the decisions the answer was worked out with, as the preview's does.
 
 Open a change request, then read what it changes and what its checks found:
 

@@ -16,6 +16,8 @@ export interface WorkspaceRow {
   impactApprover: string | null;
   /** only owners may merge, not editors (D8) */
   onlyOwnersMerge: boolean;
+  /** two edits to different words of one Word paragraph are combined, not asked about */
+  combineWords: boolean;
   /** reported checks, by name, that must have passed before merging (D20) */
   requiredChecks: string[];
   /** for some of them, the account whose reports alone count */
@@ -33,6 +35,7 @@ export type WorkspaceRules = Pick<
   | 'impactBps'
   | 'impactApprover'
   | 'onlyOwnersMerge'
+  | 'combineWords'
   | 'requiredChecks'
   | 'requiredCheckReporters'
 >;
@@ -40,7 +43,7 @@ export type WorkspaceRules = Pick<
 export class Workspaces {
   private readonly flagged: FlagReader<
     Omit<WorkspaceRow, 'requiredChecks' | 'requiredCheckReporters'> & { requiredChecks: string },
-    'requireChecks' | 'dismissStaleApprovals' | 'onlyOwnersMerge'
+    'requireChecks' | 'dismissStaleApprovals' | 'onlyOwnersMerge' | 'combineWords'
   >;
 
   /** Rows with their flags as booleans and their list of checks parsed. */
@@ -58,6 +61,7 @@ export class Workspaces {
       'requireChecks',
       'dismissStaleApprovals',
       'onlyOwnersMerge',
+      'combineWords',
     ]);
   }
 
@@ -113,7 +117,7 @@ export class Workspaces {
   setRules(id: number, rules: WorkspaceRules, revision?: number): boolean {
     return (
       this.sql.run(
-        `UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ?, only_owners_merge = ?, required_checks = ?,
+        `UPDATE workspaces SET required_approvals = ?, require_checks = ?, dismiss_stale_approvals = ?, impact_bps = ?, impact_approver = ?, only_owners_merge = ?, combine_words = ?, required_checks = ?,
            settings_revision = settings_revision + 1
          WHERE id = ? AND (? IS NULL OR settings_revision = ?)`,
         rules.requiredApprovals,
@@ -122,6 +126,7 @@ export class Workspaces {
         rules.impactBps,
         rules.impactApprover,
         rules.onlyOwnersMerge ? 1 : 0,
+        rules.combineWords ? 1 : 0,
         // each check is its name, or its name and reporter
         JSON.stringify(
           rules.requiredChecks.map((name) => {

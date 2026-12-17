@@ -11,6 +11,7 @@ import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { cellKey } from '../../src/engine/xlsx/types';
 import { applyEdits, type CellEdit } from '../../src/engine/xlsx/write';
 import { makeXlsx } from '../helpers';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 /** Far below what allocating a row per edit up to the requested one would take. */
 const QUICKLY_MS = 1000;
@@ -19,7 +20,7 @@ const workbook = (): Promise<Buffer> =>
   makeXlsx({ Assumptions: [['Rate', 0.05]], Model: [['Value', '=Assumptions!B1*100']] });
 
 async function refusedEdit(apply: () => Promise<unknown>): Promise<InvalidEditError> {
-  const started = performance.now();
+  const started = cpuStart();
   let caught: unknown;
   try {
     await apply();
@@ -27,7 +28,7 @@ async function refusedEdit(apply: () => Promise<unknown>): Promise<InvalidEditEr
     caught = error;
   }
   expect(caught).toBeInstanceOf(InvalidEditError);
-  expect(performance.now() - started).toBeLessThan(QUICKLY_MS);
+  expect(cpuMsSince(started)).toBeLessThan(QUICKLY_MS);
   return caught as InvalidEditError;
 }
 
@@ -102,8 +103,11 @@ describe('document edits outside the document', () => {
 
 describe('recalculation of long sheets', () => {
   it('recalculates a sheet longer than HyperFormula’s default of 40,000 rows', async () => {
+    // a number in every row, so the sheet is 40,001 rows long throughout; the one formula
+    // read is in the last row, past HyperFormula's default
     const rows: (string | number)[][] = [['Amount', 'Doubled']];
-    for (let r = 2; r <= 40_001; r++) rows.push([r, `=A${r}*2`]);
+    for (let r = 2; r <= 40_000; r++) rows.push([r]);
+    rows.push([40_001, '=A40001*2']);
     const file = await makeXlsx({ Data: rows });
     const edited = await applyEdits(file, [
       { kind: 'set', sheet: 'Data', addr: 'A40001', input: '1' },

@@ -16,6 +16,7 @@ import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { cellKey, type WorkbookModel } from '../../src/engine/xlsx/types';
 import { oneSheet } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 /**
  * Fast enough to mean "does not walk the positions": walking them takes hours,
@@ -47,9 +48,9 @@ function workbook(cells: Cells, styled: string[] = []): Buffer {
 }
 
 async function timed<T>(run: () => T | Promise<T>): Promise<{ value: T; ms: number }> {
-  const started = performance.now();
+  const started = cpuStart();
   const value = await run();
-  return { value, ms: performance.now() - started };
+  return { value, ms: cpuMsSince(started) };
 }
 
 const valueAt = (model: WorkbookModel, r: number, c: number): unknown =>

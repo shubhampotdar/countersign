@@ -26,6 +26,11 @@ export interface CellTrace {
   feeds?: string[];
   /** why the trace was cut short, in the engine's words; what it found so far is still listed */
   notice?: string;
+  /** a list the server cut: how many entries it has in all (`movedBy`, `feeds` show the first) */
+  movedByCount?: number;
+  feedsCount?: number;
+  /** the server is still following the formulas */
+  following?: true;
 }
 
 const STRUCTURAL_EDITS: ReadonlySet<Edit['kind']> = new Set([

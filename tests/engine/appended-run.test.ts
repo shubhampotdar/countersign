@@ -13,7 +13,6 @@
  * side extended it, as written otherwise, with Excel's value, no conflict, a
  * notice naming it, and a clean self-check.
  */
-import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
 import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
@@ -97,11 +96,12 @@ const file = (rows: Entry[], end: number): Buffer => {
   );
 };
 
-/** A side’s added records, named from `prefix`. */
-const records = (prefix: string) =>
-  fc
-    .array(fc.integer({ min: 1, max: 99 }), { maxLength: 3 })
-    .map((amounts) => amounts.map((amount, i): Entry => [`${prefix}${i + 1}`, amount]));
+/** A side’s `count` added records, named from `prefix`, their amounts (1..99) from `seed`. */
+const records = (prefix: string, count: number, seed: number): Entry[] =>
+  Array.from({ length: count }, (_, i): Entry => [
+    `${prefix}${i + 1}`,
+    1 + ((seed * 37 + i * 23) % 99),
+  ]);
 
 const sum = (list: Entry[]) => list.reduce((s, [, amount]) => s + amount, 0);
 
@@ -255,37 +255,37 @@ describe('a formula a side wrote in its own added line (the twelfth review, mino
 });
 
 describe('generated: any appends, either side extending the total or not', () => {
+  // every count of records each side adds (none to three), each side extending the total or not: 64
+  // cases, each once (it drew 120 at random from these, repeating many and missing some)
   it('reads through the last record when a side extended it, as written otherwise', () => {
-    fc.assert(
-      fc.property(
-        records('m'),
-        fc.boolean(),
-        records('d'),
-        fc.boolean(),
-        (mine, mainExtends, theirs, draftExtends) => {
-          const what = JSON.stringify({ mine, mainExtends, theirs, draftExtends });
-          const { result, residue, notices } = merged(mine, mainExtends, theirs, draftExtends);
-          expect(result.conflicts, what).toEqual([]);
-          expect(residue, what).toEqual([]);
-          const extended = (mainExtends && mine.length > 0) || (draftExtends && theirs.length > 0);
-          const all = [...BASE, ...mine, ...theirs];
-          const cell = total(result.model);
-          if (extended) {
-            expect(cell, what).toMatchObject({
-              formula: `SUM(B2:B${all.length + 1})`,
-              value: sum(all),
-            });
-            // named when it now reads a record the other side added
-            if (mine.length && theirs.length)
-              expect(notices.join(' '), what).toContain(`S!E1 (=SUM(B2:B${all.length + 1}))`);
-          } else {
-            expect(cell, what).toMatchObject({ formula: 'SUM(B2:B4)', value: sum(BASE) });
-            if (mine.length || theirs.length)
-              expect(notices.join(' '), what).toContain('left as written: S!E1 (=SUM(B2:B4))');
+    let seed = 0;
+    for (const mainExtends of [false, true])
+      for (const draftExtends of [false, true])
+        for (let m = 0; m <= 3; m++)
+          for (let d = 0; d <= 3; d++) {
+            const mine = records('m', m, seed++);
+            const theirs = records('d', d, seed++);
+            const what = JSON.stringify({ mine, mainExtends, theirs, draftExtends });
+            const { result, residue, notices } = merged(mine, mainExtends, theirs, draftExtends);
+            expect(result.conflicts, what).toEqual([]);
+            expect(residue, what).toEqual([]);
+            const extended =
+              (mainExtends && mine.length > 0) || (draftExtends && theirs.length > 0);
+            const all = [...BASE, ...mine, ...theirs];
+            const cell = total(result.model);
+            if (extended) {
+              expect(cell, what).toMatchObject({
+                formula: `SUM(B2:B${all.length + 1})`,
+                value: sum(all),
+              });
+              // named when it now reads a record the other side added
+              if (mine.length && theirs.length)
+                expect(notices.join(' '), what).toContain(`S!E1 (=SUM(B2:B${all.length + 1}))`);
+            } else {
+              expect(cell, what).toMatchObject({ formula: 'SUM(B2:B4)', value: sum(BASE) });
+              if (mine.length || theirs.length)
+                expect(notices.join(' '), what).toContain('left as written: S!E1 (=SUM(B2:B4))');
+            }
           }
-        },
-      ),
-      { numRuns: 120 },
-    );
   });
 });

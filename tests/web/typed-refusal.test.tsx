@@ -5,7 +5,7 @@
  * what was typed there to correct, keeps every other edit, and holds Save until the cell changes.
  * The sentences here are the engine's own (engine/xlsx/edits.ts, values.ts).
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkbookModel } from '../../src/engine/browser';
@@ -19,6 +19,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
+import { until } from './page-clock';
 import { freshTab } from './storage-modes';
 
 const MAY_EDIT = {
@@ -68,17 +69,6 @@ beforeEach(() => {
   keepFor(PRIYA.id);
 });
 afterEach(() => vi.restoreAllMocks());
-
-const realSetTimeout = globalThis.setTimeout;
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, 10);
-      });
-    });
-  }
-}
 
 function openEditor(words: string): FakeCall[] {
   const api = fakeApi({

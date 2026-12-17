@@ -46,6 +46,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const CHEAP_PASSWORDS = { N: 2 ** 10, r: 8, p: 1 };
 
 /**
+ * How long a test waits for something that is sure to happen (`vi.waitFor`,
+ * `expect.poll`): long enough for a loaded machine, so only a real hang fails.
+ * vitest's own default gives up after a second. Tests that wait with it give
+ * themselves PATIENT_TEST_MS.
+ */
+export const PATIENT = { timeout: 20_000, interval: 25 };
+export const PATIENT_TEST_MS = 60_000;
+
+/**
  * `demo`: the demo (D9), as `npm run demo` runs it, on a database marked as
  * the demo's; otherwise an installation with accounts.
  */

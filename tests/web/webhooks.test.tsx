@@ -188,7 +188,7 @@ describe('webhooks', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Send a test' }));
     await within(row).findByTestId('delivery');
     const before = asked;
-    await waitFor(() => expect(asked).toBeGreaterThan(before), { timeout: 4000 });
+    await waitFor(() => expect(asked).toBeGreaterThan(before));
     expect(within(row).getByRole('button', { name: 'Refresh deliveries' })).toBeTruthy();
     expect(calls.some((c) => c.path === '/webhooks/7/ping')).toBe(true);
   });

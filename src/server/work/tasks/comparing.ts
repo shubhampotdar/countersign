@@ -12,8 +12,13 @@ import {
   type CheckOutcome,
   type DocDiff,
   type DocModel,
+  driversOfDetailed,
+  type DriverRef,
+  editsOf,
   engineFor,
   type FileKind,
+  outputsFedDetailed,
+  type Pos,
   type WorkbookDiff,
 } from '../../../engine';
 import type { z } from 'zod';
@@ -310,4 +315,90 @@ function documentChanges(
     notices: changed.notices ?? [],
     notRecalculated: [],
   };
+}
+
+type Edit = ReturnType<typeof editsOf>[number];
+
+const STRUCTURAL_EDITS: ReadonlySet<Edit['kind']> = new Set([
+  'rowsInserted',
+  'rowsDeleted',
+  'colsInserted',
+  'colsDeleted',
+]);
+
+/** What `traceCell` answers: the trace, or that no sheet of that name was compared. */
+export type TracePart =
+  | { noSuchSheet: true }
+  | {
+      noSuchSheet?: undefined;
+      trace: { movedBy?: DriverRef[]; feeds?: string[]; notice?: string } | null;
+    };
+
+/**
+ * Following formulas from one cell of a comparison of two stored workbooks, as the diff view
+ * does in the browser (src/web/components/xlsx-diff/trace.ts), so the page needs neither model
+ * whole: for a recalculated cell, the edits upstream of it; for an edited cell, or an inserted or
+ * deleted row or column, the key outputs downstream of it. `sheet` is the sheet's name on `side`.
+ * The diff and its edits are the worker's, computed once per pair.
+ */
+export async function traceCell(
+  ctx: WorkContext,
+  args: {
+    a: string;
+    b: string;
+    side: 'new' | 'old';
+    sheet: string;
+    r: number;
+    c: number;
+    outputs: Array<{ id: number; label: string; before: Pos | null; after: Pos | null }>;
+  },
+): Promise<TracePart> {
+  const [before, after] = (
+    await Promise.all([ctx.models.model('xlsx', args.a), ctx.models.model('xlsx', args.b)])
+  ).map(asWorkbook);
+  const compared = ctx.models.workbookDiff(before, after);
+  const onOld = args.side === 'old';
+  const sheet = compared.sheets.find((x) => (onOld ? x.oldName : x.newName) === args.sheet);
+  if (!sheet) return { noSuchSheet: true };
+  const edits = await ctx.models.memo(`edits:${args.a}:${args.b}`, () =>
+    Promise.resolve(editsOf(before, after, compared)),
+  );
+  const change = onOld
+    ? undefined
+    : sheet.changes.find((x) => x.newR === args.r && x.newC === args.c);
+  const here: Pos | null =
+    !onOld && sheet.newName ? { sheet: sheet.newName, r: args.r, c: args.c } : null;
+  if (change?.type === 'recalc') {
+    const was = sheet.oldName ? { sheet: sheet.oldName, r: change.oldR, c: change.oldC } : null;
+    const { drivers, notice } = driversOfDetailed(before, after, edits, {
+      after: here,
+      before: was,
+    });
+    // the refs alone: an edit's cells are the engine's, and may be many
+    const movedBy = drivers.map(({ kind, sheet: on, range, label, count, focus }) => ({
+      kind,
+      sheet: on,
+      range,
+      count,
+      ...(label === undefined ? {} : { label }),
+      ...(focus === undefined ? {} : { focus }),
+    }));
+    return { trace: notice ? { movedBy, notice } : { movedBy } };
+  }
+  if (!args.outputs.length) return { trace: null };
+  let cells: { after?: Pos[]; before?: Pos[] } | null = null;
+  if ((change?.type === 'input' || change?.type === 'formula') && here) {
+    cells = { after: [here] };
+  } else {
+    const edit = edits.find((x) => {
+      const { focus } = x;
+      if (!focus || !STRUCTURAL_EDITS.has(x.kind)) return false;
+      if ((focus.side === 'old') !== onOld || focus.sheet !== args.sheet) return false;
+      return x.kind.startsWith('rows') ? focus.r === args.r : focus.c === args.c;
+    });
+    if (edit) cells = { after: edit.after, before: edit.before };
+  }
+  if (!cells) return { trace: null };
+  const { labels, notice } = outputsFedDetailed(before, after, cells, args.outputs);
+  return { trace: notice ? { feeds: labels, notice } : { feeds: labels } };
 }

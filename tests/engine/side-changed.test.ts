@@ -8,11 +8,12 @@
  *
  * Generated: inputs in A2:A6, a shared formula A*2 in B2:B6, a legacy array
  * {=A2:A3*m} in C2:C3, a conditional format over A2:A6 (A2>$K$1+o) and a
- * validation (whole number up to $K$2+e); each side changes a few of them.
+ * validation (whole number up to $K$2+e); each side changes a few of them:
+ * every target of one side against every target of the other.
  */
-import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
 import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { workbookParts, worksheet } from './builders/packages';
 import { buildZip } from './builders/zip';
@@ -44,37 +45,60 @@ type Change =
   | { target: 'dv'; extra: number }
   | { target: 'K1'; value: number };
 
-const change: fc.Arbitrary<Change> = fc.oneof(
-  fc.record({
-    target: fc.constantFrom('A2', 'A3', 'A4', 'A5', 'A6') as fc.Arbitrary<`A${number}`>,
-    value: fc.integer({ min: 1, max: 3 }),
-  }),
-  fc.record({
-    target: fc.constantFrom('B3', 'B4', 'B5', 'B6') as fc.Arbitrary<`B${number}`>,
-    times: fc.integer({ min: 3, max: 4 }),
-  }),
-  fc.record({ target: fc.constant('array' as const), times: fc.constantFrom(20, 30) }),
-  fc.record({ target: fc.constant('cf' as const), offset: fc.constantFrom(1, 2) }),
-  fc.record({ target: fc.constant('dv' as const), extra: fc.constantFrom(5, 6) }),
-  fc.record({ target: fc.constant('K1' as const), value: fc.constantFrom(6, 8) }),
-);
+/** Each target, and the values a side may give it (the starting point's among the inputs': A4 is 2). */
+const TARGETS = ['A2', 'A3', 'A4', 'A5', 'A6', 'B3', 'B4', 'B5', 'B6', 'array', 'cf', 'dv', 'K1'];
+
+/** A change of `target` to the `n`th of its values, counted round. */
+function changeOf(target: string, n: number): Change {
+  const pick = (values: number[]) => values[n % values.length];
+  if (target === 'array') return { target, times: pick([20, 30]) };
+  if (target === 'cf') return { target, offset: pick([1, 2]) };
+  if (target === 'dv') return { target, extra: pick([5, 6]) };
+  if (target === 'K1') return { target, value: pick([6, 8]) };
+  if (target.startsWith('A')) return { target: target as `A${number}`, value: pick([1, 2, 3]) };
+  return { target: target as `B${number}`, times: pick([3, 4]) };
+}
 
 /**
- * A side's changes, one per target; never every cell of one row (its input
- * and its own formula), which the row alignment takes for the row replaced
- * (reported with the tenth review: a row-delete-edit conflict whose "keep"
- * doubles the row; not this test's subject).
+ * The targets in four groups a side changes together, one change per target;
+ * never every cell of one row (its input and its own formula), which the row
+ * alignment takes for the row replaced (reported with the tenth review: a
+ * row-delete-edit conflict whose "keep" doubles the row; not this test's
+ * subject).
  */
-const changes = fc
-  .uniqueArray(change, { maxLength: 4, selector: (one) => one.target })
-  .filter(
-    (list) =>
-      !list.some(
-        (one) =>
-          one.target.startsWith('A') &&
-          list.some((two) => two.target === `B${one.target.slice(1)}`),
-      ),
-  );
+const GROUPS = [
+  ['A2', 'A3', 'B4', 'cf'],
+  ['A4', 'A5', 'B6', 'dv'],
+  ['A6', 'B3', 'array'],
+  ['B5', 'K1'],
+];
+
+/** Group `g`'s changes, the values taken from the `variant`th on. */
+const side = (g: number, variant: number): Change[] =>
+  GROUPS[g].map((target, i) => changeOf(target, variant + i));
+
+/**
+ * Neither side changing; each group on one side alone; and every group of
+ * Main's against every group of the draft's. A group against itself twice:
+ * the same changes on both sides, and each target changed differently (the
+ * draft setting A4 back to 2); against another, the draft's values taken
+ * from the first or the second in turn.
+ */
+const CASES: Array<[Change[], Change[]]> = [
+  [[], []],
+  ...GROUPS.flatMap((_, g): Array<[Change[], Change[]]> => [
+    [side(g, 0), []],
+    [[], side(g, 1)],
+  ]),
+  ...GROUPS.flatMap((_, mine) =>
+    GROUPS.flatMap((__, theirs) =>
+      (mine === theirs ? [0, 1] : [(mine + theirs) % 2]).map((variant): [Change[], Change[]] => [
+        side(mine, 0),
+        side(theirs, variant),
+      ]),
+    ),
+  ),
+];
 
 function apply(state: State, list: Change[]): State {
   const out: State = { ...state, inputs: [...state.inputs], children: { ...state.children } };
@@ -142,13 +166,22 @@ const expected = (state: State) => ({
   k1: state.k1,
 });
 
+/** The starting point, as a file and as read: the same in every case, so built and read once. */
+const BASE_FILE = build(BASE);
+const baseModel = xlsxEngine.parse(BASE_FILE);
+
 /** Merges Main's changes `mine` with the draft's `theirs` and holds the result to the law. */
 async function check(mine: Change[], theirs: Change[]): Promise<void> {
   const mainState = apply(BASE, mine);
   const draftState = apply(BASE, theirs);
-  const files = [build(BASE), build(mainState), build(draftState)];
-  const [base, main, draft] = await Promise.all(files.map((file) => xlsxEngine.parse(file)));
-  const found = xlsxEngine.merge(base, main, draft, {});
+  const files = [BASE_FILE, build(mainState), build(draftState)];
+  const [base, main, draft] = await Promise.all([
+    baseModel,
+    ...files.slice(1).map((file) => xlsxEngine.parse(file)),
+  ]);
+  // the conflicts alone are read from this first merge: they are found before any recalculation,
+  // so it is not run (the merge below, which is written, recalculates)
+  const found = mergeWorkbooks(base, main, draft, {}, { recalc: false });
   // each conflict decided as Main, as a person deciding them would send it
   const result = xlsxEngine.merge(
     base,
@@ -213,7 +246,16 @@ describe('did this side change this cell: shared and array formulas, rule formul
     await check(mine, theirs);
   });
 
+  // every target of Main's against every target of the draft's, the same target both with the same
+  // value and with another: 29 cases, four targets a side (it drew 80 at random, a few targets a
+  // side, no pair of targets sure to meet, and merged each twice, both recalculating)
   it('generated: only the same thing changed differently is a conflict; the rest arrives', async () => {
-    await fc.assert(fc.asyncProperty(changes, changes, check), { numRuns: 80 });
+    // each target in one group, no group holding a row's input with its own formula
+    expect(GROUPS.flat().toSorted()).toEqual(TARGETS.toSorted());
+    for (const group of GROUPS)
+      expect(
+        group.filter((one) => one.startsWith('A') && group.includes(`B${one.slice(1)}`)),
+      ).toEqual([]);
+    for (const [mine, theirs] of CASES) await check(mine, theirs);
   });
 });

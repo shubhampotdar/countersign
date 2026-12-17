@@ -16,6 +16,7 @@ import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import { INSTANCE, PRIYA } from './instances';
+import { settle } from './page-clock';
 import { forDecisions, previewAnswer, type PreviewParts } from './merge-preview-answer';
 
 const OWNER = {
@@ -108,7 +109,7 @@ describe('Complete merge waits for the preview of the decisions on the page', ()
     }));
     fireEvent.click(await screen.findByTestId('option-branch'));
     await waitFor(() => expect(previews(calls).length).toBeGreaterThan(1));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
     expect(held()).toBe(true);
   });
 
@@ -116,7 +117,7 @@ describe('Complete merge waits for the preview of the decisions on the page', ()
     const calls = open(() => forDecisions(PARTS, { [NOTE.id]: 'main' }));
     fireEvent.click(await screen.findByTestId('option-branch'));
     await waitFor(() => expect(previews(calls).length).toBeGreaterThan(1));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
     expect(held()).toBe(true);
   });
 });

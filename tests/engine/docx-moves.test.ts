@@ -185,6 +185,47 @@ describe('a paragraph added beside one both sides rewrote', () => {
   });
 });
 
+describe('a paragraph added beside a rewrite, in words like it (gap 1)', () => {
+  const ours = 'Clause 3: Main wording for the fees, payable monthly.';
+  const theirs = 'Clause 3: draft wording for the fees, payable quarterly.';
+  for (const [name, added] of [
+    [
+      'like the replaced clause',
+      '3A. Late fees. The Customer shall pay interest on fees not paid within thirty days.',
+    ],
+    ['like the draft’s rewrite', 'Clause 3A: Main wording for late fees, payable on demand.'],
+  ]) {
+    it(`${name}: stays whichever rewrite is chosen, and the question says so`, async () => {
+      const main = [...C.slice(0, 2), ours, added, ...C.slice(3)];
+      const draft = edited(C, 2, theirs);
+      const { conflicts } = await merged(main, draft);
+      expect(conflicts.map((c) => c.kind)).toEqual(['paragraph-replace']);
+      expect(conflicts[0].main?.text).toBe(ours);
+      expect(conflicts[0].description).toContain('is added beside it and stays either way.');
+      for (const [pick, text] of [
+        ['main', ours],
+        ['branch', theirs],
+      ]) {
+        const out = await merged(main, draft, pick);
+        expect(out.texts, pick).toEqual([...C.slice(0, 2), text, added, ...C.slice(3)]);
+        expect(out.check.residue, pick).toEqual([]);
+      }
+    });
+  }
+
+  it('a rewrite split in two, mostly the replaced words: both pieces go with Main’s version', async () => {
+    const pieces = [
+      'Clause 3: Main wording for the fees, payable monthly.',
+      'The Customer shall pay within thirty days.',
+    ];
+    const main = [...C.slice(0, 2), ...pieces, ...C.slice(3)];
+    const draft = edited(C, 2, theirs);
+    const out = await merged(main, draft, 'branch');
+    expect(out.texts).toEqual([...C.slice(0, 2), theirs, ...C.slice(3)]);
+    expect(out.check.residue).toEqual([]);
+  });
+});
+
 /** A small seeded generator, so a failure names its seed. */
 function random(seed: number): (n: number) => number {
   let state = seed * 2_654_435_761;

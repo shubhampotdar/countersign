@@ -26,6 +26,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
 import { browserLikeFocus } from './focus';
 import { INSTANCE, PRIYA } from './instances';
+import { passUntil, settle, until } from './page-clock';
 import { freshTab } from './storage-modes';
 
 browserLikeFocus();
@@ -35,21 +36,6 @@ beforeEach(() => {
   keepFor('priya');
 });
 afterEach(() => vi.useRealTimers());
-
-const realSetTimeout = globalThis.setTimeout;
-const realWait = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    realSetTimeout(resolve, ms);
-  });
-
-/** Waits, in real time (lazy pages load in it), until `seen`. */
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await realWait(10);
-    });
-  }
-}
 
 const dropped = (): never => {
   throw new TypeError('Failed to fetch');
@@ -259,7 +245,7 @@ describe('typed input after a failure', () => {
     const first = render(input.draw());
     await until(() => (input.ready ?? (() => input.box() !== null))());
     input.type(openBox(input), text);
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const send = input.send();
     send.focus();
     fireEvent.click(send);
@@ -267,8 +253,9 @@ describe('typed input after a failure', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2 * LONG_TIME_LIMIT_MS + 60_000);
     });
-    vi.useRealTimers();
-    await until(() => !(send as HTMLButtonElement).disabled || !send.isConnected);
+    // every answer is in and every timer has run: what the page does in answer is done once it
+    // settles (a refusal may hold the button, so its coming back is not waited for)
+    await settle();
     const now = input.box();
     if (now) expect(now.value).toBe(text);
     const focused = document.activeElement;
@@ -278,7 +265,7 @@ describe('typed input after a failure', () => {
     // drawn again from scratch, as a reload does: the text is there, for the same thing
     first.unmount();
     render(input.draw());
-    await until(() => (input.ready ?? (() => input.box() !== null))());
+    await passUntil(() => (input.ready ?? (() => input.box() !== null))());
     expect(openBox(input).value).toBe(text);
   });
 });

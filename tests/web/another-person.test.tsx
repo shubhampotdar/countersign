@@ -19,6 +19,7 @@ import { fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crPage from './fixtures/change-requests-5.json';
 import { ADA, INSTANCE, PRIYA } from './instances';
+import { settle, until } from './page-clock';
 import { freshTab, reloadTab } from './storage-modes';
 
 const PEOPLE: Record<string, Me> = { priya: PRIYA, ada: ADA };
@@ -105,11 +106,8 @@ describe.each([
     // the one read that found out, and the one that named Ada; shown again, only who is here now
     const made = calls.length;
     showTab();
-    await act(async () => {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 50);
-      });
-    });
+    await until(() => calls.slice(made).some((c) => c.path === '/me'));
+    await settle();
     expect(calls.slice(made).map((c) => c.path)).toEqual(['/me']);
     // the page loaded again, as Ada: Priya's words are not in her box
     close();
@@ -152,16 +150,14 @@ it('is nothing when the demo acts as someone else in this same tab', async () =>
 });
 
 it('is nothing for the same person in two tabs, each keeping its own words', async () => {
-  serve(false);
+  const calls = serve(false);
   const close = open();
   await typeComment('Priya, in this tab');
   // the other tab is Priya's too: answers for her stop nothing
+  const made = calls.length;
   showTab();
-  await act(async () => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 50);
-    });
-  });
+  await until(() => calls.slice(made).some((c) => c.path === '/me'));
+  await settle();
   expect(screen.queryByTestId('another-person')).toBeNull();
   expect((screen.getByTestId('new-comment') as HTMLTextAreaElement).value).toBe(
     'Priya, in this tab',

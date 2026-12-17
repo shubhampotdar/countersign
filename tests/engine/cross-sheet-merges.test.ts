@@ -143,6 +143,37 @@ function edited(base: Workbook, editor: Editor): Workbook {
   }
 }
 
+/**
+ * `make`, run once for each argument list (the property draws the same
+ * sides again and again; each costs a recalculation), its result frozen so
+ * that no merge can change what a later case reads.
+ */
+function once<A extends unknown[], R>(make: (...args: A) => R): (...args: A) => R {
+  const made = new Map<string, R>();
+  return (...args) => {
+    const key = JSON.stringify(args);
+    if (!made.has(key)) made.set(key, frozen(make(...args)));
+    return made.get(key) as R;
+  };
+}
+
+function frozen<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) frozen(inner);
+  }
+  return value;
+}
+
+/** The starting point as Excel saves it, and each side's version of it, by labels. */
+const savedBase = once((data: boolean, summary: boolean) => saved(baseOf({ data, summary })));
+const movedBy = once((mover: Mover, data: boolean, summary: boolean) =>
+  moved(savedBase(data, summary), mover),
+);
+const editedBy = once((editor: Editor, data: boolean, summary: boolean) =>
+  edited(savedBase(data, summary), editor),
+);
+
 /** S2 line i's formula and value as Excel would hold them after both sides: by row arithmetic. */
 function expected(
   i: number,
@@ -221,10 +252,10 @@ describe('a merge where one side moves what another sheet reads and the other ed
         fc.boolean(),
         fc.boolean(),
         (mover, editor, moverIsMain, data, summary, spelt) => {
-          const base = saved(baseOf({ data, summary }));
+          const base = savedBase(data, summary);
           const spell = (model: Workbook) => (spelt ? bare(model) : model);
-          const byMover = spell(moved(base, mover));
-          const byEditor = spell(edited(base, editor));
+          const byMover = spell(movedBy(mover, data, summary));
+          const byEditor = spell(editedBy(editor, data, summary));
           const [main, draft] = moverIsMain ? [byMover, byEditor] : [byEditor, byMover];
           const result = xlsxEngine.merge(base, main, draft, {});
           const asks = result.conflicts.map((conflict) => conflict.id);
@@ -254,14 +285,17 @@ describe('a merge where one side moves what another sheet reads and the other ed
 
   // the reviewer's cases (q09 1, 2 and 6), with labels and without
   it.each([true, false])('the review’s three cases, labels %s', (labels) => {
-    const base = saved(baseOf({ data: labels, summary: labels }));
+    const base = savedBase(labels, labels);
     const cases: Array<[Mover, Editor, boolean]> = [
       [{ kind: 'delete', axis: 'row', at: 3 }, { kind: 'edit', line: 5 }, false],
       [{ kind: 'delete', axis: 'row', at: 3 }, { kind: 'edit', line: 5 }, true],
       [{ kind: 'delete', axis: 'row', at: 2 }, { kind: 'repoint', line: 6, to: 8 }, true],
     ];
     for (const [mover, editor, moverIsMain] of cases) {
-      const [byMover, byEditor] = [bare(moved(base, mover)), bare(edited(base, editor))];
+      const [byMover, byEditor] = [
+        bare(movedBy(mover, labels, labels)),
+        bare(editedBy(editor, labels, labels)),
+      ];
       const [main, draft] = moverIsMain ? [byMover, byEditor] : [byEditor, byMover];
       const result = xlsxEngine.merge(base, main, draft, {});
       expect(result.conflicts).toEqual([]);

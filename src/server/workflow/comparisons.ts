@@ -21,7 +21,8 @@ import type { WorkflowCore } from './core';
 // diff-4: counts carry `items` and `changes`
 // diff-5: `changes` is the engine's count of what its comparison lists (tables, sheets, also different)
 // diff-6: every count the engine's, each required (lines added at the end, edits, items, also different)
-const DIFF_SUMMARY_VERSION = 'diff-6';
+// diff-7: each sheet says how its rows were matched (rowMatching); summaries recomputed with it
+const DIFF_SUMMARY_VERSION = 'diff-7';
 
 /** When picking an example change request for a kind of change: open ones first... */
 const OPEN_EXAMPLE_BONUS = 100;

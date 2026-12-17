@@ -230,6 +230,10 @@ The table, written from the policy itself:
   probes come by address.
 - Every API answer, downloads included, is `Cache-Control: no-store`: neither the browser nor a
   proxy keeps a copy of private data.
+- JSON answers of 16 KB or more are gzip-compressed for a client that accepts it; smaller ones
+  never are. An answer that holds a secret (a new API token, a session's details) is small, so it
+  is never compressed beside text a visitor chose, which is what a compression attack (BREACH)
+  needs.
 - An error never carries a stack trace or a path: an unexpected one is answered with a generic
   message and the request id.
 

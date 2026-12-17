@@ -13,12 +13,13 @@ import { getRebaseConflict, previewRebase, type RebasePreview } from '../../../s
 import type { CellEdit, ParagraphEdit } from '../../../shared/api/drafts';
 import type { VersionView } from '../../../shared/api/records';
 import { call } from '../../api/call';
-import { conflictReason, toApiError, type ApiError } from '../../api/client';
+import { conflictReason, isCancelled, toApiError, type ApiError } from '../../api/client';
 import { BusyButton } from '../../components/BusyButton';
 import { takeLostFocus } from '../../components/focus-landing';
 import { CUSTOM_CHOICE_PREFIX, plural } from '../../format';
 import { ConflictCard, type SideNames } from '../merge/ConflictCard';
 import { ConflictPager } from '../merge/ConflictPager';
+import { PREVIEW_PAUSE_MS } from '../merge/useMergePreview';
 import type { Resolutions } from '../merge/decisions';
 import { versionName, versionNameInText } from '../../version-names';
 import { asRebaseShown } from './rebase-words';
@@ -50,17 +51,14 @@ export interface PutOnNewer {
 
 /**
  * What the preview is asked for: the decisions and the page. A new object each time it is to be
- * asked, so Try again (and a save refused) asks again with the same decisions.
+ * asked, so Try again (and a save refused) asks again with the same decisions. `now`: asked at
+ * once (the first, Try again, another page); a change of decisions waits for typing to pause.
  */
 interface Asked {
   readonly resolutions: Resolutions;
   readonly from: number;
+  readonly now: boolean;
 }
-
-type Preview =
-  | { state: 'reading' }
-  | { state: 'failed'; words: string }
-  | { state: 'shown'; preview: RebasePreview };
 
 /** What each side is called here: the version the edits were made on, version N, and the edits. */
 export function rebaseSides(editedOn: VersionView, newer: VersionView): SideNames {
@@ -86,13 +84,15 @@ export function PutOnNewerChoice({
   putOn: PutOnNewer;
   onCancel: () => void;
 }): ReactElement {
-  const [asked, setAsked] = useState<Asked>({ resolutions: {}, from: 0 });
+  const [asked, setAsked] = useState<Asked>({ resolutions: {}, from: 0, now: true });
   const { resolutions } = asked;
   const [customText, setCustomText] = useState<Readonly<Record<string, string>>>({});
-  const [shown, setShown] = useState<Preview>({ state: 'reading' });
-  const askAgain = (): void => setAsked((was) => ({ ...was }));
+  // the last preview had, kept through a failed ask so the clashes and their boxes stay
+  const [preview, setPreview] = useState<RebasePreview | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const askAgain = (): void => setAsked((was) => ({ ...was, now: true }));
   const setResolutions = (change: (was: Resolutions) => Resolutions): void =>
-    setAsked((was) => ({ ...was, resolutions: change(was.resolutions) }));
+    setAsked((was) => ({ ...was, resolutions: change(was.resolutions), now: false }));
   const [refusal, setRefusal] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // the editor's edits are read when asked, the newest each time; the preview is asked again when
@@ -111,49 +111,62 @@ export function PutOnNewerChoice({
       }).then((answer) => answer.conflict),
     askAgain,
   );
+  // a newer ask cancels the one in flight, so an older answer never stands for newer decisions;
+  // the server allows each person a few previews a minute, so typing asks once it pauses
   useEffect(() => {
-    let alive = true;
-    call(previewRebase, {
-      params: { id: draftId },
-      body: {
-        editedOn,
-        onto: newer.id,
-        ...edits.current(),
-        resolutions: asked.resolutions,
-        conflictsFrom: asked.from,
-      },
-    }).then(
-      (preview) => {
-        if (alive) setShown({ state: 'shown', preview });
-      },
-      (error: unknown) => {
-        if (alive) setShown({ state: 'failed', words: toApiError(error).message });
-      },
-    );
+    const controller = new AbortController();
+    const ask = (): void => {
+      call(previewRebase, {
+        params: { id: draftId },
+        body: {
+          editedOn,
+          onto: newer.id,
+          ...edits.current(),
+          resolutions: asked.resolutions,
+          conflictsFrom: asked.from,
+        },
+        onlyAsks: true,
+        signal: controller.signal,
+      }).then(
+        (next) => {
+          setPreview(next);
+          setFailed(null);
+        },
+        (error: unknown) => {
+          if (!isCancelled(error)) setFailed(toApiError(error).message);
+        },
+      );
+    };
+    if (asked.now) {
+      ask();
+      return () => controller.abort();
+    }
+    const timer = setTimeout(ask, PREVIEW_PAUSE_MS);
     return () => {
-      alive = false;
+      clearTimeout(timer);
+      controller.abort();
     };
   }, [draftId, editedOn, newer.id, asked]);
 
-  if (shown.state === 'reading') {
+  if (!preview && !failed) {
     return (
       <output className="banner info mb" data-testid="put-on-newer-reading">
         Putting your edits on {versionNameInText(newer)} to see what clashes…
       </output>
     );
   }
-  if (shown.state === 'failed') {
+  if (!preview) {
     return (
       <div className="banner warn mb" role="alert" tabIndex={-1} ref={takeLostFocus}>
         <div className="grow">
           Your edits could not be put on {versionNameInText(newer)} to compare them, so nothing was
-          saved. {shown.words}
+          saved. {failed}
         </div>
         <button
           type="button"
           className="btn sm"
           onClick={() => {
-            setShown({ state: 'reading' });
+            setFailed(null);
             askAgain();
           }}
         >
@@ -162,9 +175,9 @@ export function PutOnNewerChoice({
       </div>
     );
   }
-  const { preview } = shown;
-  // a preview for other decisions than those held now says nothing about them
-  const current = preview.decisions === decisionsToken(resolutions);
+  // a preview for other decisions than those held now says nothing about them, and one that
+  // failed says nothing at all: Save waits for a preview of exactly what is chosen and typed
+  const current = !failed && preview.decisions === decisionsToken(resolutions);
   const ready = current && preview.clean;
   const sides = rebaseSides(putOn.editedOn, newer);
   const choose = (id: string, choice: string): void => {
@@ -230,7 +243,7 @@ export function PutOnNewerChoice({
             shown={preview.conflicts.length}
             total={count}
             turningTo={null}
-            onTurn={(from) => setAsked((was) => ({ ...was, from }))}
+            onTurn={(from) => setAsked((was) => ({ ...was, from, now: true }))}
             place="top"
           />
         ) : null}
@@ -252,6 +265,17 @@ export function PutOnNewerChoice({
             onCustom={(text) => typeCustom(conflict.id, text)}
           />
         ))}
+        {failed ? (
+          <div className="banner warn" role="alert" data-testid="put-on-newer-preview-failed">
+            <div className="grow">
+              Your choices could not be checked just now, so nothing can be saved yet. What you
+              typed is kept. {failed}
+            </div>
+            <button type="button" className="btn sm" onClick={askAgain}>
+              <RefreshCw size={13} /> Try again
+            </button>
+          </div>
+        ) : null}
         {refusal ? (
           <div className="field-error" role="alert" data-testid="put-on-newer-refused">
             {refusal}
@@ -275,9 +299,11 @@ export function PutOnNewerChoice({
           </button>
           {ready ? null : (
             <span className="small muted" id="put-on-newer-left">
-              {current
-                ? `${plural(preview.unresolved, 'place')} left to choose`
-                : 'Checking your choices…'}
+              {failed
+                ? 'Not checked: try again'
+                : current
+                  ? `${plural(preview.unresolved, 'place')} left to choose`
+                  : 'Checking your choices…'}
             </span>
           )}
         </div>

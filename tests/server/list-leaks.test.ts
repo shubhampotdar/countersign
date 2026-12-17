@@ -14,6 +14,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 /** In every name and text of the other workspace's things. */
@@ -120,12 +121,12 @@ beforeAll(async () => {
     json: { email: 'ana@example.com', password: 'a long password' },
   });
   expect(signedIn.status).toBe(200);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await services.close();
-});
+}, PATIENT_TEST_MS);
 
 /** The path with each parameter naming one of ana's things; null when one cannot be filled. */
 function fill(path: string): string | null {

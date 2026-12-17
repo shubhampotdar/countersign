@@ -20,7 +20,13 @@ import {
   type AlignPair,
 } from '../common/align';
 import { parseRange } from './a1';
-import { AxisMap, lineShapeSignature, relativeSignature, shapeSignature } from './formula';
+import {
+  AxisMap,
+  lineShapeSignature,
+  relativeSignature,
+  scanRefs,
+  shapeSignature,
+} from './formula';
 import { bothRead, widthAt } from './column-widths';
 import { isTextCell } from './labels';
 import { rowDisputes, type RowDispute, type RowLook } from './readings';
@@ -104,6 +110,17 @@ const sameColumnsLine = (equalGapThreshold: number): number => equalGapThreshold
  */
 const COLUMN_SHAPE_WEIGHT = 0.8;
 const COLUMN_VALUE_WEIGHT = 0.2;
+
+/**
+ * What two rows gain, at most, for formulas written alike, character for
+ * character: enough to break a tie, never enough to pair two rows. Below a
+ * row put in or taken out, formulas that reach above it keep their text and
+ * change their relative shape, and a column of them all have one loose
+ * shape; without this, the pairing could not tell where the row went, and
+ * paired each row with its neighbour (the real-file run: a row deleted read
+ * as the block's last row gone, with 51 conflicts asked).
+ */
+const WRITTEN_TIE = 0.01;
 
 /** A label cell counts this many times as much as a number when comparing two rows. */
 const ROW_TEXT_WEIGHT = 3;
@@ -431,6 +448,38 @@ function columnSignatures(index: SheetIndex, rowPosition: Position): string[] {
   );
 }
 
+/**
+ * What a row's formulas read on other sheets, each reference by the cells it
+ * points at (the exact signature reads them by shape only): '' for a row
+ * that reads no other sheet. A row moved by a row put in or taken out above
+ * it still reads the same cells there. Worked out as the alignment asks.
+ */
+const elsewhereKept = new WeakMap<SheetIndex, Map<number, string>>();
+
+function elsewhere(index: SheetIndex, column: Position, r: number): string {
+  let kept = elsewhereKept.get(index);
+  if (!kept) {
+    kept = new Map();
+    elsewhereKept.set(index, kept);
+  }
+  let key = kept.get(r);
+  if (key === undefined) {
+    key = '';
+    const own = index.sheet.name.toUpperCase();
+    for (const cell of index.byRow.get(r) ?? NO_LINE) {
+      if (!cell.formula?.includes('!') || column(cell.c) < 0) continue;
+      let read = '';
+      for (const ref of scanRefs(cell.formula))
+        if (ref.sheet && ref.sheet.toUpperCase() !== own)
+          read += `${ref.sheet.toUpperCase()}!${ref.kind}${ref.r1},${ref.c1},${ref.r2},${ref.c2};`;
+      // a cell that reads no other sheet (a #REF! holds a ! too) adds nothing
+      if (read) key += `${column(cell.c)}:${read}${SIGNATURE_SEPARATOR}`;
+    }
+    kept.set(r, key);
+  }
+  return key;
+}
+
 /** Each row's exact signature over the paired columns ('' for an empty row). */
 function rowSignatures(index: SheetIndex, column: Position): string[] {
   const at = (cell: CellModel): number => column(cell.c);
@@ -643,6 +692,8 @@ interface RowCells {
   start: Int32Array;
   at: Int32Array;
   loose: Int32Array;
+  /** the cell as written: a formula's text, or its loose signature for a constant */
+  written: Int32Array;
   text: Uint8Array;
   /** whether the cell is an array formula's output */
   computed: Uint8Array;
@@ -663,10 +714,11 @@ function rowCells(index: SheetIndex, column: Position): RowCells {
     start,
     at: new Int32Array(count),
     loose: new Int32Array(count),
+    written: new Int32Array(count),
     text: new Uint8Array(count),
     computed: new Uint8Array(count),
   };
-  const { at, loose, text, computed } = cells;
+  const { at, loose, written, text, computed } = cells;
   const missing = index.ids.id(MISSING);
   let k = 0;
   for (let r = 1; r <= rows; r++) {
@@ -678,11 +730,13 @@ function rowCells(index: SheetIndex, column: Position): RowCells {
       for (; p > start[r] && at[p - 1] > position; p--) {
         at[p] = at[p - 1];
         loose[p] = loose[p - 1];
+        written[p] = written[p - 1];
         text[p] = text[p - 1];
         computed[p] = computed[p - 1];
       }
       at[p] = position;
       loose[p] = index.loose.get(cell) ?? missing;
+      written[p] = cell.formula ? index.ids.id(`W${cell.formula}`) : loose[p];
       text[p] = isTextCell(cell) ? 1 : 0;
       computed[p] = index.computed.has(cell) ? 1 : 0;
       k++;
@@ -748,6 +802,7 @@ function alignRows(
     if ((p === endA) !== (q === endB)) return emptyLine(ROW_EQUAL_GAP_THRESHOLD);
     let sameColumns = true;
     let differing = 0;
+    let sameWritten = 0;
     while (p < endA || q < endB) {
       const atA = p < endA ? rowsA.at[p] : Infinity;
       const atB = q < endB ? rowsB.at[q] : Infinity;
@@ -759,6 +814,7 @@ function alignRows(
       total += weight;
       if (looseA === looseB) same += weight;
       else differing++;
+      if (atA === atB && rowsA.written[p] === rowsB.written[q]) sameWritten++;
       if (atA <= atB) p++;
       if (atB <= atA) q++;
     }
@@ -773,9 +829,12 @@ function alignRows(
       indexA.loneConstantInRow.get(i + 1),
       indexB.loneConstantInRow.get(j + 1),
     );
-    return sameColumns && formulasA.has(i + 1) && formulasB.has(j + 1)
-      ? Math.max(alike, sameColumnsLine(ROW_EQUAL_GAP_THRESHOLD))
-      : alike;
+    const pairing =
+      sameColumns && formulasA.has(i + 1) && formulasB.has(j + 1)
+        ? Math.max(alike, sameColumnsLine(ROW_EQUAL_GAP_THRESHOLD))
+        : alike;
+    const columns = Math.max(endA - rowsA.start[i + 1], endB - rowsB.start[j + 1]);
+    return pairing + WRITTEN_TIE * (columns ? sameWritten / columns : 0);
   };
   const pairs = alignSequences(rowSignatures(indexA, columnA), rowSignatures(indexB, columnB), {
     similarity,
@@ -785,6 +844,8 @@ function alignRows(
     budget,
     threshold: ROW_THRESHOLD,
     equalGapThreshold: ROW_EQUAL_GAP_THRESHOLD,
+    uncross: true,
+    alike: (i, j) => elsewhere(indexA, columnA, i + 1) === elsewhere(indexB, columnB, j + 1),
   });
   // two rows are one record when their text agrees, column by column: a name is not a number that
   // happened to come out the same

@@ -14,6 +14,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -53,12 +54,12 @@ beforeAll(async () => {
   fileId = (
     await services.wf.addFile(workspaceId, 'Book.xlsx', await makeXlsx({ S: [[1]] }), 'owner')
   ).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 /** A draft with one change, and a change request open on it, written by `author`. */
 async function draftAndRequest(author: string) {

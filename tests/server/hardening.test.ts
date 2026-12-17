@@ -5,7 +5,13 @@
 import { request } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { allowedHosts } from '../../src/server/http/hardening';
-import { openTestServices, startTestServer, type TestServer, type TestServices } from './harness';
+import {
+  openTestServices,
+  startTestServer,
+  type TestServer,
+  type TestServices,
+  PATIENT_TEST_MS,
+} from './harness';
 
 let services: TestServices;
 let server: TestServer;
@@ -30,12 +36,12 @@ function get(
 beforeAll(async () => {
   services = openTestServices();
   server = await startTestServer(services);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await services.close();
-});
+}, PATIENT_TEST_MS);
 
 const forwarded = (value: string) => ({ 'x-forwarded-host': value });
 

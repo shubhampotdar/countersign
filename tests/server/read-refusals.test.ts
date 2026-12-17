@@ -34,6 +34,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 /** GET routes that do not read a change request, and why. */
@@ -64,9 +65,12 @@ const NOT_THE_REQUEST: Record<string, string> = {
   // a file's own history and its versions, read whole: the file, not the request
   '/files/:id/blame': "Main's history of a cell",
   '/files/:id/since/:vid': "Main's history",
+  '/versions/:id': 'one version’s details',
   '/versions/:id/view': 'one version, read whole',
   '/versions/:id/download': 'one version, as a file',
   '/versions/:a/compare/:b': 'two versions, compared whole',
+  '/versions/:id/sheet-window': 'one version, a window of one sheet',
+  '/versions/:a/trace/:b': 'two versions, formulas followed from one cell',
   // a Word redline is a file made on asking, like the preview: workbooks have none
   '/change-requests/:id/redline': 'a Word file made on asking',
   // one conflict whole is worked out as the preview works it out, and refused as it is
@@ -194,7 +198,7 @@ afterEach(async () => {
   await services?.close();
   services = undefined;
   server = undefined;
-});
+}, PATIENT_TEST_MS);
 
 /** A request whose draft is behind Main, with a key output, an impact rule and a comment. */
 async function built() {
@@ -389,9 +393,6 @@ const LISTS = [
   '/workspaces/:id/files',
 ];
 
-/** How long a read may take that waits on no engine work. */
-const QUICK_MS = 1000;
-
 describe('a refused read, remembered', () => {
   it('names lists among the reads', () => {
     expect(LISTS.filter((l) => !READS.includes(l))).toEqual([]);
@@ -425,11 +426,10 @@ describe('a refused read, remembered', () => {
       for (const pattern of READS) {
         await ana.call('GET', urlOf(pattern));
         const before = calls().length;
-        const began = performance.now();
         const again = await ana.call('GET', urlOf(pattern));
         expect(again.status, pattern).toBe(200);
+        // no engine work at all (each task here fails at once, inline: nothing is left running)
         expect(calls().slice(before), pattern).toEqual([]);
-        expect(performance.now() - began, pattern).toBeLessThan(QUICK_MS);
       }
       // and a list now says what the request's page found
       const known = (await entry()).diff;

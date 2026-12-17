@@ -124,14 +124,13 @@ export function ChangesTab({
       ) : null}
       <XlsxDiffView
         diff={diff.diff}
-        before={diff.before}
-        after={diff.after}
         threads={threads.items ?? diff.threads}
         crId={crId}
         canComment={canComment}
         onThreadsChanged={refresh}
         initialFocus={focus}
         outputs={diff.outputs}
+        versions={{ before: diff.from.id, after: diff.to.id }}
       />
       {moreThreads}
     </KnownPeople>

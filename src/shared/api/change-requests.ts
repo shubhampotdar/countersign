@@ -33,7 +33,7 @@ import {
   VersionView,
   WorkspaceRecord,
 } from './records';
-import { DocxComparison, XlsxComparison } from './versions';
+import { DocxComparison, XlsxComparison, XlsxDiffOnly } from './versions';
 import { EvidenceConflict } from './evidence';
 
 export const ReviewerState = z.object({
@@ -356,7 +356,7 @@ export const RefusedComparison = z.object({
   ...DiffExtra,
 });
 export const ChangeRequestDiff = z.discriminatedUnion('kind', [
-  XlsxComparison.extend(DiffExtra),
+  XlsxDiffOnly.extend(DiffExtra),
   DocxComparison.extend(DiffExtra),
   RefusedComparison,
 ]);
@@ -715,9 +715,10 @@ const MergedDiffExtra = {
    */
   undecided: z.array(DecidedPlace),
   /**
-   * conflicts of the view shown, decided or not, marked in neither list: past the conflicts
-   * looked for (20 besides single cells), a decision that keeps Main's other than a single
-   * cell's, or one found nowhere. The first UNPLACED_SHOWN; `unplacedCount` gives how many
+   * conflicts of the view shown, decided or not, marked in neither list: in a workbook, past the
+   * conflicts looked for (20 besides single cells), a decision that keeps Main's other than a
+   * single cell's, or one found nowhere; in a document, one whose outcome is no paragraph (a
+   * header, footer or note) or leaves nothing. The first UNPLACED_SHOWN; `unplacedCount` gives how many
    */
   unplaced: z.array(z.string()),
   unplacedCount: z.number().int(),

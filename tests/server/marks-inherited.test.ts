@@ -11,7 +11,7 @@
 import JSZip from 'jszip';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { makeXlsx } from '../helpers';
-import { addPeople, openTestServices, type TestServices } from './harness';
+import { addPeople, openTestServices, type TestServices, PATIENT } from './harness';
 
 let s: TestServices;
 let wsId = 0;
@@ -80,10 +80,12 @@ it('keeps the marks on a returned copy nobody recalculated, and the block with t
   );
   expect(marks(v2.id)).toEqual(['Rent!B1', 'Rent!C1']);
   s.wf.review(cr.id, 'approved', '', 'ben', v2.id);
-  await vi.waitFor(async () =>
-    expect((await s.wf.allBlockers(cr.id)).blockers.join(' ')).toMatch(
-      /could not run because 2 formulas were not recalculated \(Rent!B1, Rent!C1\)/,
-    ),
+  await vi.waitFor(
+    async () =>
+      expect((await s.wf.allBlockers(cr.id)).blockers.join(' ')).toMatch(
+        /could not run because 2 formulas were not recalculated \(Rent!B1, Rent!C1\)/,
+      ),
+    PATIENT,
   );
   await expect(s.wf.merge(cr.id, {}, 'ana')).rejects.toThrow(/not recalculated/);
 });

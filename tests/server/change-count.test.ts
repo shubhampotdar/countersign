@@ -38,6 +38,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -67,12 +68,12 @@ beforeAll(async () => {
   workspaceId = services.wf.createWorkspace('Counted', '', {
     members: { ana: 'owner', vp: 'owner' },
   }).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await services.close();
-});
+}, PATIENT_TEST_MS);
 
 /** A package with parts rewritten, each edit required to change its part. */
 async function edited(

@@ -43,6 +43,7 @@ import { applyEditsDetailed, recalcXlsx, recalcXlsxDetailed } from '../../src/en
 import { oneSheet, workbookParts, worksheet } from './builders/packages';
 import { buildZip } from './builders/zip';
 import { complete } from '../../src/engine/xlsx/types';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 /** The recalculation, on a model built here completed as absent fields mean (types.ts `complete`). */
 const recalcModel = (
@@ -90,9 +91,9 @@ function model(extra: Cells = {}): WorkbookModel {
 }
 
 async function timed<T>(run: () => T | Promise<T>): Promise<{ value: T; ms: number }> {
-  const started = performance.now();
+  const started = cpuStart();
   const value = await run();
-  return { value, ms: performance.now() - started };
+  return { value, ms: cpuMsSince(started) };
 }
 
 /** A one-sheet workbook file (sheet "S1"); cells are A1 references to numbers or "=formulas". */

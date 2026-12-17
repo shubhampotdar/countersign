@@ -39,6 +39,7 @@ import { reviewRules } from './e2e/flows/review-rules';
 import { signIn } from './e2e/api';
 import { putOnNewer } from './e2e/flows/put-on-newer';
 import { replaceEdit } from './e2e/flows/replace-edit';
+import { docCardKinds } from './e2e/flows/doc-card-kinds';
 import { structuralMerge } from './e2e/flows/structural-merge';
 import {
   RESULTS_FILE,
@@ -69,6 +70,7 @@ const FLOWS = [
   realFiles,
   itemsAndConflicts,
   replaceEdit,
+  docCardKinds,
   putOnNewer,
   collaboration,
   stalePages,

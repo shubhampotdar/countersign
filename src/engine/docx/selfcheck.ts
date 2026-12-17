@@ -13,6 +13,7 @@ import { sideLayout, signature, type SideLayout } from './merge';
 import type { DocBlock, DocModel } from './parse';
 import { keyedNotes, noteLabel } from './items';
 import { movesAlike, paragraphMoves, type ParagraphMove } from './moves';
+import { combineWords } from './word-merge';
 
 /** Messages quote at most this many characters of a paragraph. */
 const QUOTE_LENGTH = 70;
@@ -82,8 +83,11 @@ interface Decisions {
   typed: Map<number, string>;
   /** paragraphs a side put in place of others that a person replaced with the other side's, by side */
   dropped: { main: Set<string>; branch: Set<string> };
-  /** starting-point paragraphs [from, to) both sides replaced, and the side whose version a person dropped */
-  replaced: Array<{ from: number; to: number; loser: 'main' | 'branch' }>;
+  /**
+   * starting-point paragraphs [from, to) both sides replaced (or one joined or split), the side
+   * whose version a person dropped, and the wording of the version kept
+   */
+  replaced: Array<{ from: number; to: number; loser: 'main' | 'branch'; kept: string[] }>;
   /** wording a person chose for a paragraph one side rewrote in place: the starting point's, or typed */
   restored: Set<string>;
 }
@@ -111,6 +115,11 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     if (conflict.resolution === 'delete') decisions.deleted.add(index);
     const typed = typedText(conflict.resolution);
     if (typed !== undefined) decisions.typed.set(index, normText(typed));
+    // a wording a person typed, or the starting point's they chose, is their decision, whatever the
+    // conflict's kind (the fourteenth web look, must 3: every option offered must merge)
+    if (typed !== undefined) decisions.restored.add(normText(typed));
+    if (conflict.resolution === 'base' && conflict.base?.exists && conflict.base.text)
+      for (const line of conflict.base.text.split('\n')) decisions.restored.add(normText(line));
     // a side's new paragraph the decision left out: a rewrite in place not chosen, a move undone,
     // a moved and edited paragraph deleted
     const id = conflict.id.split('|');
@@ -130,6 +139,11 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
     else if (id[0] === 'paramoved') {
       if (conflict.resolution !== 'main') leftOut('main');
       if (conflict.resolution !== 'branch') leftOut('branch');
+      // the starting point's wording, or one typed, where the move put it
+      if (conflict.resolution === 'base')
+        decisions.restored.add(normText(conflict.base?.text ?? ''));
+      const wording = typedText(conflict.resolution);
+      if (wording !== undefined) decisions.restored.add(normText(wording));
     } else if (conflict.kind === 'paragraph-delete-edit' && conflict.resolution === 'delete') {
       leftOut('main');
       leftOut('branch');
@@ -138,8 +152,12 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
       const loser = conflict.resolution === 'branch' ? 'main' : 'branch';
       for (const text of (conflict[loser]?.text ?? '').split('\n'))
         decisions.dropped[loser].add(normText(text));
-      // ids are "parareplace|<from>|<to>"
-      decisions.replaced.push({ from: index, to: Number(conflict.id.split('|')[2]), loser });
+      // ids are "parareplace|<from>|<to>" (or "parajoin", "parasplit"): every paragraph of it decided
+      const to = Number(conflict.id.split('|')[2]);
+      const winner = loserOf(loser);
+      const kept = conflict[winner]?.exists ? (conflict[winner]?.text ?? '').split('\n') : [];
+      decisions.replaced.push({ from: index, to, loser, kept: kept.map(normText) });
+      for (let at = index + 1; at < to; at++) decisions.decided.add(at);
     }
   }
   return decisions;
@@ -251,9 +269,10 @@ function checkSide(
   const keptByDecision = new Set(
     decisions.replaced
       .filter((region) => region.loser === otherKey)
-      .flatMap((region) =>
-        base.blocks.slice(region.from, region.to).map((block) => normText(block.text)),
-      ),
+      .flatMap((region) => [
+        ...base.blocks.slice(region.from, region.to).map((block) => normText(block.text)),
+        ...region.kept,
+      ]),
   );
   const otherLayout = input.layouts.other;
   /** Whether what became of a moved paragraph is the other side's doing or a decision, not the move's to carry. */
@@ -262,6 +281,15 @@ function checkSide(
     if (input.moves.other.some((one) => one.base === move.base)) return true;
     const at = otherLayout.indexOf[move.base];
     return at < 0 || signature(other.blocks[at]) !== signature(base.blocks[move.base]);
+  };
+  /** Whether the paragraph's edit is in the merged document combined with the other side's (E7). */
+  const combinedIn = (baseIndex: number | null, now: DocBlock): boolean => {
+    const at = baseIndex === null ? -1 : otherLayout.indexOf[baseIndex];
+    if (baseIndex === null || at < 0) return false;
+    const [mainText, draftText] =
+      sideKey === 'main' ? [now.text, other.blocks[at].text] : [other.blocks[at].text, now.text];
+    const both = combineWords(base.blocks[baseIndex].text, mainText, draftText);
+    return both !== undefined && mergedTexts.has(normText(both.text));
   };
   let confirmed = 0;
   for (const block of diffDocs(base, side).blocks) {
@@ -285,7 +313,8 @@ function checkSide(
       // a table merged cell by cell: the side's cells are in it
       const carried =
         block.status === 'modified' &&
-        merged.blocks.some((candidate) => cellsCarried(was, now, candidate));
+        (merged.blocks.some((candidate) => cellsCarried(was, now, candidate)) ||
+          combinedIn(block.oldIndex, now));
       if (!carried) {
         residue.push(
           `${sideName}’s paragraph “${quote(text)}” is missing from the merged document.`,
@@ -363,6 +392,15 @@ function checkSide(
       if (sameParagraph) continue;
       // a table merged cell by cell: where it differs from the other side's, it holds this side's cells
       const sideIndex = baseIndex === undefined ? -1 : layouts.side.indexOf[baseIndex];
+      // both sides' edits of the paragraph, in words apart: the three texts' combination (E7)
+      if (baseIndex !== undefined && otherIndex !== null && sideIndex >= 0) {
+        const [mainText, draftText] =
+          sideKey === 'main'
+            ? [side.blocks[sideIndex].text, other.blocks[otherIndex].text]
+            : [other.blocks[otherIndex].text, side.blocks[sideIndex].text];
+        const both = combineWords(base.blocks[baseIndex].text, mainText, draftText);
+        if (both && normText(both.text) === text) continue;
+      }
       if (
         baseIndex !== undefined &&
         otherIndex !== null &&

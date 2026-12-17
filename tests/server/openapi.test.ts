@@ -11,6 +11,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -19,12 +20,12 @@ let server: TestServer;
 beforeAll(async () => {
   services = openTestServices();
   server = await startTestServer(services);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 it('is current in the repository: run npm run openapi after changing the contract', async () => {
   expect(readFileSync(path.join(root(), OPENAPI_PATH), 'utf8') === (await openApiText())).toBe(

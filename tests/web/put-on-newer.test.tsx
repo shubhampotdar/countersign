@@ -8,7 +8,7 @@
  * values of both sides, and decided before anything is saved; then the edits are put on version N
  * and saved together, and the editor shows the merged version, never the old one.
  */
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WorkbookModel } from '../../src/engine/browser';
@@ -26,6 +26,7 @@ import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
 import { freshTab } from './storage-modes';
+import { until, settle } from './page-clock';
 import { unavailable } from './unavailable';
 
 const MAY_EDIT = {
@@ -95,17 +96,6 @@ beforeEach(() => {
   freshTab();
   keepFor(PRIYA.id);
 });
-
-const realSetTimeout = globalThis.setTimeout;
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, 10);
-      });
-    });
-  }
-}
 
 interface Body {
   editedOn: number;
@@ -391,6 +381,58 @@ const wholeAsks = (calls: FakeCall[]): { conflictId: string; editedOn: number; o
   calls
     .filter((c) => c.path.endsWith('/rebase-conflict'))
     .map((c) => c.body as { conflictId: string; editedOn: number; onto: number });
+
+/** Types a final value into the clash's own box, one key at a time, as a person does. */
+function typeSlowly(text: string): void {
+  for (let n = 1; n <= text.length; n += 1) {
+    fireEvent.change(screen.getByTestId('custom-input'), { target: { value: text.slice(0, n) } });
+  }
+}
+
+describe('a final value typed in a clash (fourteenth web look, must 1)', () => {
+  it('asks for one preview once the typing pauses, not one per key', async () => {
+    const { calls } = openEditor('xlsx');
+    await editCellsAndSave();
+    await askToPutOn();
+    const asks = sent(calls, '/rebase-preview').length;
+    typeSlowly('typed final');
+    // asked once the typing pauses, about all that was typed
+    await until(() => sent(calls, '/rebase-preview').length > asks);
+    await settle();
+    const after = sent(calls, '/rebase-preview').slice(asks);
+    expect(after).toHaveLength(1);
+    expect(Object.values(after[0].resolutions)).toEqual(['custom:typed final']);
+  });
+
+  it('a preview refused keeps the box and what is typed in it, holds Save, and asks again', async () => {
+    let refuse = false;
+    const { calls } = openEditor('xlsx', undefined, {
+      [`/drafts/${DRAFT_ID}/rebase-preview`]: (call: FakeCall) =>
+        refuse
+          ? failing(429, 'Too many previews: wait a moment.')()
+          : previewFor(CELL_CLASH, call.body as Body),
+    });
+    await editCellsAndSave();
+    await askToPutOn();
+    refuse = true;
+    typeSlowly('typed f');
+    await until(() => screen.queryByTestId('put-on-newer-preview-failed') !== null);
+    expect(screen.getByTestId('put-on-newer-preview-failed').textContent).toContain('Too many');
+    // the box is still there, and the rest of the typing goes into it
+    typeSlowly('typed final');
+    expect((screen.getByTestId('custom-input') as HTMLInputElement).value).toBe('typed final');
+    expect(unavailable(screen.getByTestId('put-on-newer-save'))).toBe(true);
+    refuse = false;
+    fireEvent.click(screen.getByRole('button', { name: /Try again/ }));
+    await until(() => !unavailable(screen.getByTestId('put-on-newer-save')));
+    expect(Object.values(sent(calls, '/rebase-preview').at(-1)?.resolutions ?? {})).toEqual([
+      'custom:typed final',
+    ]);
+    fireEvent.click(screen.getByTestId('put-on-newer-save'));
+    await until(() => sent(calls, '/rebase').length > 0);
+    expect(Object.values(sent(calls, '/rebase')[0].resolutions)).toEqual(['custom:typed final']);
+  });
+});
 
 describe('a clash cut short in the preview', () => {
   const LONG = `${'4242 '.repeat(4000)}end`;

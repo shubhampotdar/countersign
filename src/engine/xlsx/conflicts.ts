@@ -876,3 +876,47 @@ export function rowOrderConflict(order: {
     allowCustom: false,
   };
 }
+
+/** Both sides added a record of one key, with different values (the eighteenth review, should 10). */
+export interface RowAddAdd {
+  /** the merged sheet's name */
+  sheetName: string;
+  base: SheetModel;
+  main: SheetModel;
+  branch: SheetModel;
+  /** each side's added row (1-based, on that side) */
+  mainLine: number;
+  branchLine: number;
+  /** the key as a person reads it, and as the record check tokens it */
+  keyText: string;
+  keyToken: string;
+}
+
+/**
+ * Both sides added a row under the same key, holding different values.
+ * Decisions: 'main' (Main's row), 'branch' (the draft's), 'both' (both rows,
+ * Main's first: two records that share a key). Each option carries the rows
+ * it writes. Asked under the kind of a replace against an edit, whose three
+ * options these are.
+ */
+export function rowAddAddConflict(line: RowAddAdd): MergeConflict {
+  const mainRow = lineSummary(line.main, 'row', line.mainLine);
+  const branchRow = lineSummary(line.branch, 'row', line.branchLine);
+  return {
+    // the rows and the key are in the id for the self-check and the record check
+    id: `rowaddadd|${line.base.name}|${line.mainLine}|${line.branchLine}|${line.keyToken}`,
+    kind: 'row-replace-edit',
+    sheet: line.sheetName,
+    location: `The record “${line.keyText}” (added by both)`,
+    description: `Main and this draft both added the record “${line.keyText}”, with different values.`,
+    base: { exists: false, text: '' },
+    main: { exists: true, text: mainRow },
+    branch: { exists: true, text: branchRow },
+    options: [
+      { key: 'main', label: 'Use Main’s row', lines: [mainRow] },
+      { key: 'branch', label: 'Use the draft’s row', lines: [branchRow] },
+      { key: 'both', label: 'Keep both rows', lines: [mainRow, branchRow] },
+    ],
+    allowCustom: false,
+  };
+}

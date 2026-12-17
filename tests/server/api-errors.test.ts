@@ -12,6 +12,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -32,12 +33,12 @@ beforeAll(async () => {
   await wf.addDraftVersion(draft.id, edited, 'Rent', 'ana', 'upload', 'Model.xlsx');
   await wf.openChangeRequest(draft.id, 'Rent', '', [], 'ana');
   server = await startTestServer(services);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 async function call(
   method: string,

@@ -352,7 +352,10 @@ describe('migrations', () => {
       decidedByName: 'V. then',
       decidedByTitle: 'then',
     });
-    merge(1, `[${by('a', 'vera')},"text",3,null,${by('b', 'gone')},${frozen}]`);
+    merge(
+      1,
+      `[${by('a', 'vera')},"text",3,null,true,false,2.5,[1,true],${by('b', 'gone')},${frozen}]`,
+    );
     merge(2, 'not json');
     sql.run(
       "INSERT INTO merge_decisions (merge_id, conflict_id, decision) VALUES (1, 'a', ?), (1, 'b', ?), (1, 'f', ?)",
@@ -370,6 +373,11 @@ describe('migrations', () => {
       'text',
       3,
       null,
+      // each entry keeps its type: true and false are not turned into 1 and 0
+      true,
+      false,
+      2.5,
+      [1, true],
       JSON.parse(by('b', 'gone')),
       JSON.parse(frozen),
     ]);

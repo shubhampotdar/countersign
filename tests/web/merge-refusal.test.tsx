@@ -72,7 +72,7 @@ describe('the request’s page when its merge cannot be worked out', () => {
     '$kind: the page loads, the reason is beside where Merge would be, and Merge is not offered',
     async ({ refusal, askAgain }) => {
       openAt('/cr/5', { '/change-requests/5': refusedPage(refusal) });
-      const said = await screen.findByTestId('merge-refusal', undefined, { timeout: 5000 });
+      const said = await screen.findByTestId('merge-refusal');
       expect(said.textContent).toContain(refusal.message);
       expect(screen.getByTestId('summary-card')).toBeTruthy();
       expect(screen.queryByTestId('merge-button')).toBeNull();
@@ -95,7 +95,7 @@ describe('a draft that could not be compared', () => {
 
   it('the request’s page loads with the reason as its summary, and no counts', async () => {
     openAt('/cr/5', { '/change-requests/5': page });
-    const card = await screen.findByTestId('summary-card', undefined, { timeout: 5000 });
+    const card = await screen.findByTestId('summary-card');
     expect(card.textContent).toContain(TOO_LARGE);
     expect(card.querySelector('.stat-grid')).toBeNull();
     expect(screen.getByTestId('tab-changes').querySelector('.count')).toBeNull();
@@ -116,7 +116,7 @@ describe('a draft that could not be compared', () => {
         users: crFixture.users,
       },
     });
-    const said = await screen.findByTestId('changes-refused', undefined, { timeout: 5000 });
+    const said = await screen.findByTestId('changes-refused');
     expect(said.textContent).toContain(TOO_LARGE);
   });
 });
@@ -127,7 +127,7 @@ describe('the merge page for files too large to merge at once', () => {
       '/change-requests/5': { ...crFixture, access: OWNER },
       '/change-requests/5/merge-preview': failing(413, TOO_LARGE, { code: 'too_large' }),
     });
-    const said = await screen.findByTestId('merge-too-large', undefined, { timeout: 5000 });
+    const said = await screen.findByTestId('merge-too-large');
     expect(said.textContent).toContain(TOO_LARGE);
     expect(screen.getByRole('link', { name: /changes/i }).getAttribute('href')).toBe('/cr/5');
     expect(screen.queryByTestId('complete-merge')).toBeNull();
@@ -150,7 +150,7 @@ describe('key outputs that could not be read', () => {
         keyOutputsRefusal: NOT_READ_REFUSAL,
       },
     });
-    const tab = await screen.findByTestId('tab-outputs', undefined, { timeout: 5000 });
+    const tab = await screen.findByTestId('tab-outputs');
     // not “0”: there may be some
     expect(tab.querySelector('.count')).toBeNull();
     fireEvent.click(tab);
@@ -173,7 +173,7 @@ describe('a change that could not be compared, in lists', () => {
         : v,
     );
     openAt('/f/1', { '/files/1': { ...filePage, versions } });
-    fireEvent.click(await screen.findByTestId('tab-history', undefined, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('tab-history'));
     const said = await screen.findByTestId('version-refused');
     expect(said.textContent).toContain(NOT_READ);
   });
@@ -184,7 +184,7 @@ describe('a change that could not be compared, in lists', () => {
       diff: { ...r.diff, counts: null, summary: NOT_READ, refusal: NOT_READ_REFUSAL },
     }));
     openAt('/w/1?status=open', { '/workspaces/1': { ...workspacePage, requests } });
-    const said = await screen.findAllByTestId('row-refused', undefined, { timeout: 5000 });
+    const said = await screen.findAllByTestId('row-refused');
     expect(said[0]?.textContent).toContain(NOT_READ);
   });
 });
@@ -201,7 +201,7 @@ describe.each([
 
   it('on the request’s page, asks the server to try now, not to answer what it remembers', async () => {
     const calls = openAt('/cr/5', { '/change-requests/5': refusedPage(NOT_CHECKED_REFUSAL) });
-    fireEvent.click(await screen.findByTestId('merge-ask-again', undefined, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('merge-ask-again'));
     await waitFor(() =>
       expect(
         calls.filter(
@@ -230,7 +230,7 @@ describe.each([
         users: crFixture.users,
       },
     });
-    fireEvent.click(await screen.findByTestId('changes-ask-again', undefined, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('changes-ask-again'));
     await waitFor(() =>
       expect(
         calls.some(
@@ -260,7 +260,7 @@ describe.each([
           users: crFixture.users,
         },
       });
-      await screen.findByTestId('changes-refused', undefined, { timeout: 5000 });
+      await screen.findByTestId('changes-refused');
       expect(screen.queryByTestId('changes-ask-again')).toBeNull();
     },
   );

@@ -20,6 +20,7 @@ import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
 import { previewAnswer } from './merge-preview-answer';
+import { until } from './page-clock';
 import { closeTab, freshTab } from './storage-modes';
 
 const OWNER = {
@@ -56,17 +57,6 @@ beforeEach(() => {
   freshTab();
   keepFor(PRIYA.id);
 });
-
-const realSetTimeout = globalThis.setTimeout;
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, 10);
-      });
-    });
-  }
-}
 
 /** Whether leaving the page now would ask first, as the browser asks when a page holds it. */
 function leavingAsks(): boolean {

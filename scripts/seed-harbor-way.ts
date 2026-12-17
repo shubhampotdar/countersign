@@ -505,14 +505,21 @@ export async function seedHarborWay(
     [
       {
         find: 'The term of this Lease begins',
+        // a floating start needs a floating end: both sides change the end date, so the Term
+        // stays a conflict with Ten-year term
         replace: [
-          'begins on January 1, 2027 (the “Commencement Date”)',
-          'begins on the later of January 1, 2027 and the date Landlord delivers the Premises with the Landlord Work substantially complete (the “Commencement Date”)',
+          'begins on January 1, 2027 (the “Commencement Date”) and ends on December 31, 2031',
+          'begins on the later of January 1, 2027 and the date Landlord delivers the Premises with the Landlord Work substantially complete (the “Commencement Date”) and ends on the last day of the sixtieth (60th) full calendar month after the Commencement Date',
         ],
       },
       { find: 'Early access.', delete: true },
+      // different words of a paragraph Ten-year term also edits: combined, and said so
+      {
+        find: 'Renewal option.',
+        replace: ['95% of the then fair market rent', '100% of the then fair market rent'],
+      },
     ],
-    'Commencement tied to delivery; early access removed',
+    'Commencement tied to delivery; early access removed; renewal at full market rent',
     'david',
   );
   at('2026-11-21T10:15:00-08:00');

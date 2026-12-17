@@ -9,8 +9,10 @@ import {
   requestTitled,
   workspaceNamed,
   type ChangeRequestJson,
+  api,
   type DiffJson,
   type OutputRow,
+  type VersionModelJson,
 } from '../api';
 import { assert, sleep } from '../harness';
 import type { Ui } from '../ui';
@@ -19,6 +21,12 @@ import type { Ui } from '../ui';
 const SCROLL_SETTLE_MS = 900;
 // the change request and its full diff each load within this on the large Bayview workbook
 const MAX_RESPONSE_MS = 2000;
+/**
+ * A workbook's diff carries no whole workbook (its page reads sheet windows). On this request,
+ * which changes nearly everything, the diff alone is about 0.9 of the workbook read whole; with
+ * both workbooks it was about 2.9. Past this share, a whole workbook is being sent again.
+ */
+const MAX_DIFF_SHARE = 1.5;
 /** The navy and white of the model's header cells, as the browser reports them. */
 const NAVY_RGB = 'rgb(31, 42, 68)';
 const WHITE_RGB = 'rgb(255, 255, 255)';
@@ -127,11 +135,15 @@ export async function outputDrivers(ui: Ui): Promise<void> {
 
   // ---- size and speed of the big workbook
   const started = Date.now();
-  await json<ChangeRequestJson>(`/change-requests/${everything.id}`);
+  const request = await json<ChangeRequestJson>(`/change-requests/${everything.id}`);
   const loaded = Date.now();
-  const diff = await json<DiffJson>(`/change-requests/${everything.id}/diff`);
+  const diffText = await (await api(`/change-requests/${everything.id}/diff`)).text();
   const diffed = Date.now();
-  const formulaCells = diff.after.sheets.reduce(
+  const diff = JSON.parse(diffText) as DiffJson;
+  // the workbook itself, read whole outside the timing, for its size and its formulas
+  const wholeText = await (await api(`/versions/${request.head.id}/view`)).text();
+  const whole = JSON.parse(wholeText) as VersionModelJson;
+  const formulaCells = whole.model.sheets.reduce(
     (count, sheet) => count + Object.values(sheet.cells).filter((cell) => cell.formula).length,
     0,
   );
@@ -139,6 +151,16 @@ export async function outputDrivers(ui: Ui): Promise<void> {
   const diffMs = diffed - loaded;
   assert(
     changeRequestMs < MAX_RESPONSE_MS && diffMs < MAX_RESPONSE_MS,
-    `big workbook (${diff.after.sheets.length} sheets, ${formulaCells.toLocaleString('en-US')} formula cells): change request ${changeRequestMs} ms, full diff ${diffMs} ms`,
+    `big workbook (${whole.model.sheets.length} sheets, ${formulaCells.toLocaleString('en-US')} formula cells): change request ${changeRequestMs} ms, full diff ${diffMs} ms`,
+  );
+  const diffBytes = Buffer.byteLength(diffText);
+  const wholeBytes = Buffer.byteLength(wholeText);
+  assert(
+    diff.kind === 'xlsx' &&
+      !('before' in diff) &&
+      !('after' in diff) &&
+      diff.diff.sheets.length > 0 &&
+      diffBytes < MAX_DIFF_SHARE * wholeBytes,
+    `its diff sends no whole workbook: ${(diffBytes / 1024).toFixed(0)} KB against the workbook's ${(wholeBytes / 1024).toFixed(0)} KB read whole`,
   );
 }

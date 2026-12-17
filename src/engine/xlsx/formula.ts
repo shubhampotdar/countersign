@@ -293,7 +293,7 @@ export function refText(ref: Omit<RefToken, 'start' | 'end'>, sheetName?: string
 }
 
 /** Replace every reference token using a callback that returns new text (or null to keep). */
-function rewriteRefs(formula: string, replace: (ref: RefToken) => string | null): string {
+export function rewriteRefs(formula: string, replace: (ref: RefToken) => string | null): string {
   const refs = scanRefs(formula);
   if (!refs.length) return formula;
   let out = '';

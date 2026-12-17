@@ -16,6 +16,7 @@ import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { makeXlsx, must } from '../helpers';
 import { expectInvalid, expectLimit, limits, MB, QUICKLY_MS } from './builders/refusals';
 import { buildZip, endRecordOffset, type RawEntry } from './builders/zip';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 /** A real two-sheet workbook. */
 const workbook = (): Promise<Buffer> =>
@@ -75,10 +76,10 @@ describe('zip bombs', () => {
     const outer = await withParts(await workbook(), {
       'xl/embeddings/inner.zip': () => inner,
     });
-    const started = performance.now();
+    const started = cpuStart();
     const model = await parseXlsx(outer);
     expect(model.sheets.map((sheet) => sheet.name)).toEqual(['Inputs', 'Model']);
-    expect(performance.now() - started).toBeLessThan(QUICKLY_MS);
+    expect(cpuMsSince(started)).toBeLessThan(QUICKLY_MS);
   });
 
   it('refuses a file of more parts than the limit before reading its directory', async () => {
@@ -200,12 +201,15 @@ describe('workbooks that declare more cells than the limit', () => {
     expect(error.message).toMatch(/^The workbook has at least 10,000,00\d cells/);
   });
 
-  it('refuses ten million cells of data validation, and a named range of as many', async () => {
+  // a validation's or a name's range is no cells to the reader: ExcelJS is not given them, and
+  // only stored cells count (the real-file run, report 2)
+  it('reads ten million cells of data validation, and a named range of as many, quickly', async () => {
+    const started = cpuStart();
     const validated = await inSheet(
       '<dataValidations count="1"><dataValidation type="whole" sqref="B2 A3:J1000002"><formula1>0</formula1></dataValidation></dataValidations>',
       '<pageMargins',
     );
-    await expectLimit(() => parseXlsx(validated), 'cells');
+    expect((await parseXlsx(validated)).sheets.length).toBeGreaterThan(0);
     const named = await withParts(await workbook(), {
       'xl/workbook.xml': (xml) =>
         xml.replace(
@@ -213,7 +217,8 @@ describe('workbooks that declare more cells than the limit', () => {
           '<definedNames><definedName name="All">Inputs!$A$1:$J$1000000</definedName></definedNames></workbook>',
         ),
     });
-    await expectLimit(() => parseXlsx(named), 'cells');
+    expect((await parseXlsx(named)).sheets).toHaveLength(2);
+    expect(cpuMsSince(started)).toBeLessThan(10_000);
   });
 
   it('accepts whole-column names and far-away cells, which cost the reader nothing', async () => {

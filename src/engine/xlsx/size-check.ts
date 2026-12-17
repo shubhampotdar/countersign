@@ -1,13 +1,18 @@
 /**
  * Counting what a workbook declares, in the engine's one scan of its XML
  * (`common/xml-scan.ts`), before ExcelJS reads it. ExcelJS creates an object
- * for every cell of a merged range, of a data validation range and of a
- * defined name's range, a column object for every column up to the last one
- * used, and walks every row up to the last when it writes; it checks every
- * merged range against all the others in its sheet. So a few bytes such as
- * `<mergeCell ref="A1:J1000000"/>` can cost it gigabytes or minutes. All of
- * that counts here, towards the limits on cells, rows, columns and merged
- * ranges. A column format (`<col min="1" max="16384"/>`, what Excel writes
+ * for every cell a sheet stores and for every cell of a merged range, a
+ * column object for every column up to the last one used, and walks every
+ * row up to the last when it writes; it checks every merged range against
+ * all the others in its sheet. So a few bytes such as
+ * `<mergeCell ref="A1:J1000000"/>` can cost it gigabytes or minutes. The
+ * cells a sheet stores count towards the limit on cells, and the cells
+ * merged ranges cover towards the same limit apart; the rows, columns and
+ * merged ranges towards theirs. It would also create an entry for every
+ * cell of a data validation's range and of a defined name's range, which a
+ * template writes down whole columns (`G2:G1048576`): ExcelJS is not given
+ * those (`ExcelJsSpans`), which the engine reads itself, so they cost
+ * nothing and are not counted. A column format (`<col min="1" max="16384"/>`, what Excel writes
  * after formatting whole columns) would make ExcelJS build every column it
  * spans: in the copy ExcelJS is given, spans are clipped to the last column
  * the sheet's cells reach (`parserCopy`), so they cost nothing. It also copies a row's whole style
@@ -20,8 +25,7 @@
  * spelled the way Excel writes it (upper-case letters, an optional `$`,
  * digits without leading zeros, within the sheet's 16,384 columns and
  * 1,048,576 rows, no references or other characters); any other spelling is
- * refused rather than guessed at. A defined name's text is a formula, so its
- * ranges are read with ExcelJS's own code, which is what will expand them.
+ * refused rather than guessed at.
  *
  * The parts counted are the ones ExcelJS reads: the workbook, shared strings
  * and styles at their exact paths, and the worksheets at theirs. ExcelJS finds
@@ -41,7 +45,7 @@ import { escapeXml, setAttribute } from '../common/xml';
 import { PACKAGE_RELATIONSHIPS } from '../common/namespaces';
 import { readRelationships } from '../common/relationships';
 import type { XmlAttributes, XmlHandler } from '../common/xml-scan';
-import { lettersToCol, MAX_COL, MAX_ROW } from './a1';
+import { MAX_COL, MAX_ROW } from './a1';
 
 /** ExcelJS reads these parts at exactly these paths. */
 export const WORKBOOK_PART = 'xl/workbook.xml';
@@ -156,8 +160,6 @@ export const STYLE_MAXIMA = {
   value: 255,
 };
 
-const COLUMN = /^\$?([A-Z]{1,3})$/;
-const ROW = /^\$?([1-9]\d{0,6})$/;
 /** ExcelJS expands a defined name's range only when it matches this (its `rangeRegexp`). */
 const EXPANDED_NAME_RANGE = /[$](\w+)[$](\d+)(:[$](\w+)[$](\d+))?/;
 
@@ -172,13 +174,12 @@ interface Cell {
   col: number;
 }
 
-/** A rectangle of cells; `whole` ranges (entire rows or columns) are not expanded by ExcelJS. */
+/** A rectangle of cells. */
 interface Area {
   top: number;
   left: number;
   bottom: number;
   right: number;
-  whole: boolean;
 }
 
 const DOLLAR = 0x24;
@@ -222,49 +223,28 @@ function cellOf(text: string | undefined): Cell | undefined {
   return row >= 1 && row <= MAX_ROW && col <= MAX_COL ? { row, col } : undefined;
 }
 
-function columnOf(text: string): number | undefined {
-  const match = COLUMN.exec(text);
-  const col = match ? lettersToCol(match[1]) : 0;
-  return col >= 1 && col <= MAX_COL ? col : undefined;
-}
-
-function rowOf(text: string): number | undefined {
-  const match = ROW.exec(text);
-  const row = match ? Number(match[1]) : 0;
-  return row >= 1 && row <= MAX_ROW ? row : undefined;
-}
-
-/** A cell, a rectangle, or (when `whole` is allowed) entire rows or columns, spelled as Excel spells them. */
-function areaOf(text: string, allowWhole: boolean): Area {
+/** A cell or a rectangle, spelled as Excel spells them. */
+function areaOf(text: string): Area {
   const parts = text.split(':');
   if (parts.length === 1) {
     const cell = cellOf(parts[0]);
     if (!cell) throw unreadable();
-    return { top: cell.row, left: cell.col, bottom: cell.row, right: cell.col, whole: false };
+    return { top: cell.row, left: cell.col, bottom: cell.row, right: cell.col };
   }
   if (parts.length !== 2) throw unreadable();
-  const [from, to] = parts;
-  const first = cellOf(from);
-  const last = cellOf(to);
-  if (first && last)
-    return {
-      top: Math.min(first.row, last.row),
-      left: Math.min(first.col, last.col),
-      bottom: Math.max(first.row, last.row),
-      right: Math.max(first.col, last.col),
-      whole: false,
-    };
-  if (allowWhole) {
-    const columns = [columnOf(from), columnOf(to)];
-    const rows = [rowOf(from), rowOf(to)];
-    if (columns.every(Boolean) || rows.every(Boolean))
-      return { top: 0, left: 0, bottom: 0, right: 0, whole: true };
-  }
-  throw unreadable();
+  const first = cellOf(parts[0]);
+  const last = cellOf(parts[1]);
+  if (!first || !last) throw unreadable();
+  return {
+    top: Math.min(first.row, last.row),
+    left: Math.min(first.col, last.col),
+    bottom: Math.max(first.row, last.row),
+    right: Math.max(first.col, last.col),
+  };
 }
 
 function cellsIn(area: Area): number {
-  return area.whole ? 0 : (area.bottom - area.top + 1) * (area.right - area.left + 1);
+  return (area.bottom - area.top + 1) * (area.right - area.left + 1);
 }
 
 /** How many times `for (i = from; i <= to; i++)` runs, as ExcelJS's loops would. */
@@ -274,7 +254,12 @@ function iterations(from: number | undefined, to: number | undefined): number {
   return to >= from ? to - from + 1 : 0;
 }
 
-/** The cells ExcelJS creates for a defined name whose text is `text`, read with ExcelJS's own code. */
+/**
+ * The cells ExcelJS would create for a defined name whose text is `text`,
+ * read with ExcelJS's own code: why ExcelJS is not given the defined names
+ * (`ExcelJsSpans`). Not a number, or infinite, for a range whose bounds
+ * overflow.
+ */
 export function definedNameCells(text: string): number {
   const xform = new DefinedNameXform();
   xform.parseOpen({ name: 'definedName', attributes: {} });
@@ -294,33 +279,104 @@ export function definedNameCells(text: string): number {
 /** What the workbook declares so far, all parts together. */
 class Totals {
   sheets = 0;
+  /** the cells the sheets store (`<c>`), empty ones with a format included: each one ExcelJS holds */
   cells = 0;
   rows = 0;
   columns = 0;
   mergedRanges = 0;
+  /**
+   * The cells merged ranges cover. ExcelJS makes a cell object for each,
+   * as it does for a stored cell, so they are held to the same limit, but
+   * apart: a merged range is not cells a workbook stores.
+   */
+  mergedCells = 0;
 
   constructor(readonly limits: Limits) {}
 
   styledRows = 0;
   text = 0;
-  /** the cells the sheets write (`<c>`), empty ones with a format included: each one ExcelJS holds */
-  written = 0;
 
   add(
-    code: 'sheets' | 'cells' | 'rows' | 'styledRows' | 'columns' | 'mergedRanges' | 'text',
+    code: 'sheets' | 'rows' | 'styledRows' | 'columns' | 'mergedRanges' | 'text',
     n: number,
   ): void {
     this[code] += n;
     checkLimit(this.limits, code, this[code]);
   }
 
-  /** One written cell: the common case, kept cheap. */
+  addMerged(n: number): void {
+    this.mergedCells += n;
+    checkLimit(this.limits, 'cells', this.mergedCells);
+  }
+
+  /** One stored cell: the common case, kept cheap. */
   addCell(): void {
-    this.written++;
     const limit = this.limits.cells;
     // a missing or non-numeric limit goes to the full check, which refuses it
     if (typeof limit !== 'number' || !(++this.cells <= limit))
       checkLimit(this.limits, 'cells', this.cells);
+  }
+}
+
+/** A span of a part's bytes, `[start, end)`. */
+export type Span = readonly [number, number];
+
+/** A part's content without the spans given, which are in order and apart. */
+export function withoutSpans(content: Buffer, spans: readonly Span[]): Buffer {
+  const pieces: Buffer[] = [];
+  let at = 0;
+  for (const [start, end] of spans) {
+    pieces.push(content.subarray(at, start));
+    at = end;
+  }
+  pieces.push(content.subarray(at));
+  return Buffer.concat(pieces);
+}
+
+/**
+ * The elements ExcelJS is not given, as spans of each part (of the copy the
+ * parsers get, `parserCopy`, where there is one). ExcelJS expands a data
+ * validation's range and a defined name's range into an entry for every
+ * cell they cover, so `<dataValidations sqref="A1:XFD1048576">` would cost
+ * it billions; the engine reads and writes both itself (items-read.ts,
+ * items-write.ts), and nothing reads ExcelJS's copy of them, so it gets the
+ * worksheets without their `<dataValidations>` and the workbook without its
+ * `<definedNames>`, and they cost it nothing.
+ */
+export type ExcelJsSpans = Map<string, Span[]>;
+
+/**
+ * Elements ExcelJS is not given, by the name it reads them by (its readers
+ * match the qualified name, prefix included): `<x14:dataValidations>` in an
+ * extension list, which it does not read, is left alone.
+ */
+const NOT_FOR_EXCELJS = new Set(['dataValidations', 'definedNames']);
+
+/** The spans of the elements ExcelJS is not given, as a handler watching them finds them. */
+class Withheld {
+  readonly spans: [number, number][] = [];
+  /** elements of those names open inside the one being withheld */
+  private inside = 0;
+
+  /** For `open`: whether the element is one ExcelJS is not given, and the mode to ask for its end. */
+  open(attributes: XmlAttributes): 'ignore' | undefined {
+    if (!NOT_FOR_EXCELJS.has(attributes.qualifiedName())) return undefined;
+    if (this.inside > 0) {
+      if (!attributes.isEmpty()) this.inside++;
+      return attributes.isEmpty() ? undefined : 'ignore';
+    }
+    this.spans.push([attributes.tagStart(), attributes.tagEnd()]);
+    if (attributes.isEmpty()) return undefined;
+    this.inside = 1;
+    return 'ignore';
+  }
+
+  /** For `close` of an element `open` asked about. */
+  close(end: number): void {
+    if (--this.inside === 0) {
+      const last = this.spans.at(-1);
+      if (last) last[1] = end;
+    }
   }
 }
 
@@ -335,7 +391,7 @@ interface ColSpan {
   max: number;
 }
 
-/** One worksheet part: its cells, merged ranges, validations and inline strings, and how far it reaches. */
+/** One worksheet part: its cells, merged ranges and inline strings, how far it reaches, and its validations' span. */
 class WorksheetCount implements XmlHandler {
   readonly names = new Set([
     'worksheet',
@@ -343,7 +399,7 @@ class WorksheetCount implements XmlHandler {
     'c',
     'col',
     'mergeCell',
-    'dataValidation',
+    'dataValidations',
     'is',
     'f',
   ]);
@@ -353,6 +409,8 @@ class WorksheetCount implements XmlHandler {
   private lastColumn = 0;
   /** the <col> elements, where they are in the part, for the copy ExcelJS is given */
   private readonly cols: ColSpan[] = [];
+  /** the data validations, which ExcelJS is not given */
+  readonly withheld = new Withheld();
 
   constructor(private readonly totals: Totals) {}
 
@@ -362,6 +420,7 @@ class WorksheetCount implements XmlHandler {
   }
 
   open(local: string, attributes: XmlAttributes): 'count' | 'ignore' | undefined {
+    if (local === 'dataValidations') return this.withheld.open(attributes);
     const name = attributes.qualifiedName();
     const prefix = name.length > local.length ? name.slice(0, -local.length - 1) : '';
     if (local === 'worksheet' && this.prefix === undefined) {
@@ -404,18 +463,10 @@ class WorksheetCount implements XmlHandler {
         return empty ? undefined : 'ignore';
       }
       case 'mergeCell': {
-        const area = areaOf(attributes.raw('ref') ?? '', false);
+        const area = areaOf(attributes.raw('ref') ?? '');
         this.reach(area.bottom, area.right);
         this.totals.add('mergedRanges', 1);
-        this.totals.add('cells', cellsIn(area));
-        return undefined;
-      }
-      case 'dataValidation': {
-        // a validation of Excel 2010 and later keeps its range in an element, which ExcelJS does not read
-        const sqref = attributes.raw('sqref');
-        if (sqref === undefined) return undefined;
-        for (const range of sqref.split(' '))
-          this.totals.add('cells', cellsIn(areaOf(range, true)));
+        this.totals.addMerged(cellsIn(area));
         return undefined;
       }
       case 'is':
@@ -437,19 +488,27 @@ class WorksheetCount implements XmlHandler {
       if (col) col.end = end;
       return;
     }
+    if (local === 'dataValidations') {
+      this.withheld.close(end);
+      return;
+    }
     if (local === 'is') checkLimit(this.totals.limits, 'stringLength', length as number);
     this.totals.add('text', length as number);
   }
 
   /**
-   * The part as ExcelJS is given it: every <col> span clipped to the last
-   * column a cell or merged range reaches, and one wholly past it left out;
-   * undefined when no span reaches past it.
+   * The part as the parsers are given it: every <col> span clipped to the
+   * last column a cell or merged range reaches, and one wholly past it left
+   * out (undefined when no span reaches past it); and the spans of the
+   * validations in that copy.
    */
-  clippedCopy(content: Buffer): Buffer | undefined {
+  clippedCopy(content: Buffer): { copy: Buffer | undefined; withheld: Span[] } {
     const reach = this.lastColumn;
-    if (!this.cols.some((col) => col.max > reach)) return undefined;
+    const spans = this.withheld.spans;
+    if (!this.cols.some((col) => col.max > reach)) return { copy: undefined, withheld: spans };
     const pieces: Buffer[] = [];
+    /** each change, by where it ends in the part, and how much longer it made the part */
+    const changes: Array<{ end: number; delta: number }> = [];
     let at = 0;
     for (const col of this.cols) {
       if (col.max <= reach) continue;
@@ -459,13 +518,26 @@ class WorksheetCount implements XmlHandler {
         const attributes = content
           .toString('utf8', col.nameEnd, col.tagEnd - (col.empty ? 2 : 1))
           .trimEnd();
-        const tag = `<${name}${setAttribute(attributes, 'max', String(reach))}${col.empty ? '/>' : '>'}`;
-        pieces.push(Buffer.from(tag, 'utf8'));
+        const tag = Buffer.from(
+          `<${name}${setAttribute(attributes, 'max', String(reach))}${col.empty ? '/>' : '>'}`,
+          'utf8',
+        );
+        pieces.push(tag);
+        changes.push({ end: col.tagEnd, delta: tag.length - (col.tagEnd - col.start) });
         at = col.tagEnd;
-      } else at = col.end;
+      } else {
+        changes.push({ end: col.end, delta: col.start - col.end });
+        at = col.end;
+      }
     }
     pieces.push(content.subarray(at));
-    return Buffer.concat(pieces);
+    // where an offset of the part is in the copy: moved by every change that ends before it
+    const moved = (offset: number): number =>
+      changes.reduce((sum, change) => (change.end <= offset ? sum + change.delta : sum), offset);
+    return {
+      copy: Buffer.concat(pieces),
+      withheld: spans.map(([start, end]): Span => [moved(start), moved(end)]),
+    };
   }
 
   /** The sheet is read: its reach counts towards the rows and columns. */
@@ -475,16 +547,28 @@ class WorksheetCount implements XmlHandler {
   }
 }
 
-/** The workbook part: its sheets, and the cells its defined names cover. */
-function workbookCount(totals: Totals): XmlHandler {
+/**
+ * The workbook part: its sheets, and the span of its defined names, which
+ * ExcelJS is not given. Each name's text is read plainly (markup or a
+ * character reference inside is refused), and a name whose range cannot be
+ * counted, its bounds past any number, is refused: counting fails closed,
+ * and Excel writes neither.
+ */
+function workbookCount(totals: Totals, withheld: Withheld): XmlHandler {
   return {
-    names: new Set(['sheet', 'definedName']),
-    open(local) {
+    names: new Set(['sheet', 'definedNames', 'definedName']),
+    open(local, attributes) {
       if (local === 'sheet') totals.add('sheets', 1);
-      return local === 'definedName' ? 'collect-plain' : undefined;
+      if (local === 'definedName') return 'collect-plain';
+      return local === 'definedNames' ? withheld.open(attributes) : undefined;
     },
-    close(local, text) {
-      if (local === 'definedName') totals.add('cells', definedNameCells(text as string));
+    close(local, text, _closeStart, end) {
+      if (local === 'definedNames') {
+        withheld.close(end);
+        return;
+      }
+      const cells = definedNameCells(text as string);
+      if (!Number.isFinite(cells)) checkLimit(totals.limits, 'cells', cells);
     },
   };
 }
@@ -531,16 +615,35 @@ function stylesCount(limits: Limits): XmlHandler {
 }
 
 /**
- * The scan profile that enforces the workbook limits. `counted`, when given,
- * is told the cells the sheets write once each sheet is scanned.
+ * What a workbook's scan tells its reader: the cells the sheets store, and
+ * the spans of each part ExcelJS is not given.
  */
-export function workbookSizeCheck(limits: Limits, counted?: { writtenCells: number }): ScanProfile {
+export interface WorkbookCounted {
+  writtenCells: number;
+  excelJsSpans: ExcelJsSpans;
+}
+
+/**
+ * Legacy VML (notes' boxes, form controls), which Excel writes as HTML more
+ * than XML, a `<br>` left unclosed: when it is not well-formed it is carried
+ * as it is and ExcelJS reads the workbook without it (parse.ts `loadExcel`).
+ */
+const LEGACY_VML = /\.vml$/i;
+
+/**
+ * The scan profile that enforces the workbook limits. `counted`, when given,
+ * is told the cells the sheets store once each sheet is scanned, and the
+ * spans ExcelJS is not given of each part.
+ */
+export function workbookSizeCheck(limits: Limits, counted?: WorkbookCounted): ScanProfile {
   const totals = new Totals(limits);
   let sheet: WorksheetCount | undefined;
   let scannedSheet: WorksheetCount | undefined;
+  let names: Withheld | undefined;
   let themeBytes = 0;
   return {
     reads: workbookReads,
+    carriedUnscanned: (name) => LEGACY_VML.test(name),
     part(name, size) {
       if (decoyPart(name))
         throw new InvalidFileError(
@@ -552,7 +655,10 @@ export function workbookSizeCheck(limits: Limits, counted?: { writtenCells: numb
       checkLimit(limits, 'themeBytes', themeBytes);
     },
     handlerFor(name) {
-      if (name === WORKBOOK_PART) return workbookCount(totals);
+      if (name === WORKBOOK_PART) {
+        names = new Withheld();
+        return workbookCount(totals, names);
+      }
       if (name === SHARED_STRINGS_PART) return sharedStringsCount(totals);
       if (name === STYLES_PART) return stylesCount(limits);
       if (!WORKSHEET_PART.test(name)) return undefined;
@@ -561,7 +667,7 @@ export function workbookSizeCheck(limits: Limits, counted?: { writtenCells: numb
     },
     scanned() {
       sheet?.finish();
-      if (counted) counted.writtenCells = totals.written;
+      if (counted) counted.writtenCells = totals.cells;
       scannedSheet = sheet;
       sheet = undefined;
     },
@@ -569,7 +675,11 @@ export function workbookSizeCheck(limits: Limits, counted?: { writtenCells: numb
       // ExcelJS reads the root relationships by prefix; it gets them as the engine read them, by
       // namespace (the server's eleventh look), written plainly
       if (name === '_rels/.rels') return plainRelationships(content, limits.depth);
-      const copy = scannedSheet?.clippedCopy(content);
+      if (name === WORKBOOK_PART && names?.spans.length)
+        counted?.excelJsSpans.set(name, names.spans);
+      if (!scannedSheet) return undefined;
+      const { copy, withheld } = scannedSheet.clippedCopy(content);
+      if (withheld.length) counted?.excelJsSpans.set(name, withheld);
       scannedSheet = undefined;
       return copy;
     },

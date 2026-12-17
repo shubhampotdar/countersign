@@ -133,6 +133,19 @@ export interface SheetDiff {
   runs: ChangeRun[];
   structural: StructuralChange[];
   counts: DiffCounts;
+  /** How this sheet's rows were matched between the versions; absent on added and removed sheets and on diffs saved before it. */
+  rowMatching?: {
+    /**
+     * 'content': identical rows anchor, the rest paired by likeness;
+     * 'position': some rows paired by position because the work budget ran out
+     */
+    by: 'content' | 'position';
+    /**
+     * the earlier version's rows (1-based, sorted) that another matching, about
+     * as likely, reads as a different record; empty when matched by position
+     */
+    uncertain: number[];
+  };
 }
 
 /** A workbook diff: its sheets, and a list for each other kind of item (seam 6; absent from diffs saved before them). */
@@ -654,6 +667,12 @@ function diffSheet(
     runs: groupRuns(changes, sheetB),
     structural,
     counts: sheetCountsOf(changes, structural, status === 'renamed' ? 1 : 0),
+    rowMatching: {
+      by: alignment.coarse?.rows ? 'position' : 'content',
+      uncertain: [
+        ...new Set((alignment.disputes ?? []).flatMap((dispute) => dispute.rows)),
+      ].toSorted((x, y) => x - y),
+    },
   };
 }
 

@@ -21,6 +21,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 // how often the pack's canonical form is worked out, and how often a pack is signed
@@ -101,7 +102,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await server.close();
   await s.close();
-});
+}, PATIENT_TEST_MS);
 
 /** the first page of the decided conflicts, as one person asks for it */
 const firstPage = (who: string) =>

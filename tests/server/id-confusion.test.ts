@@ -17,6 +17,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const EXAMPLE = path.resolve('examples/Harbor Way Model - as sent.xlsx');
@@ -61,12 +62,12 @@ beforeAll(async () => {
     }),
   );
   cr = await ok(ana.call('POST', `/drafts/${draft.id}/change-request`, { json: { title: 'x' } }));
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await services.close();
-});
+}, PATIENT_TEST_MS);
 
 /** The answer to `url` with `{v}` replaced by a foreign id, and by one that does not exist. */
 async function both(

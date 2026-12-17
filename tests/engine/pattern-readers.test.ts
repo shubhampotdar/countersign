@@ -19,6 +19,7 @@ import { PACKAGE_RELATIONSHIPS } from '../../src/engine/common/namespaces';
 import { parseRelationships } from '../../src/engine/xlsx/package';
 import { shiftDrawingAnchors } from '../../src/engine/xlsx/shift-refs';
 import { WorksheetText } from '../../src/engine/xlsx/sheet-xml';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 const RUNS = { numRuns: 300 };
 const NAMESPACES = 'xmlns:x="urn:x" xmlns:r="urn:r" xmlns:xdr="urn:xdr"';
@@ -543,7 +544,7 @@ describe('the probes that broke the pattern readers (second review, group C)', (
       'docProps/custom.xml',
       '<Properties xmlns="p" xmlns:vt="v">' + '<!-- <property -->'.repeat(50_000) + '</Properties>',
     );
-    const started = performance.now();
+    const started = cpuStart();
     const stamped = await stampPackage(await zip.generateAsync({ type: 'nodebuffer' }), {
       versionId: 1,
       fileId: 1,
@@ -552,7 +553,7 @@ describe('the probes that broke the pattern readers (second review, group C)', (
       sha256: 'ab',
       downloadedAt: 'now',
     });
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(cpuMsSince(started)).toBeLessThan(5_000);
     expect((await readStamp(stamped))?.stamp.fileId).toBe(1);
   });
 
@@ -562,9 +563,9 @@ describe('the probes that broke the pattern readers (second review, group C)', (
       (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"/></row >`,
     );
     const xml = `<worksheet><sheetData>${rows.join('')}</sheetData></worksheet>`;
-    const started = performance.now();
+    const started = cpuStart();
     const read = new WorksheetText(xml, 256).rows();
-    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(cpuMsSince(started)).toBeLessThan(5_000);
     expect(read).toHaveLength(200_000);
   });
 

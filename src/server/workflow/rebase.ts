@@ -19,7 +19,7 @@ import type { MergeKey } from '../work/tasks/context';
 import { modelRef } from '../work/model-ref';
 import type { WorkflowCore } from './core';
 import { addStoredVersion, startingHead } from './drafts';
-import { refuseUnoffered } from './merge-plan';
+import { refuseUnoffered, wordsApart } from './merge-plan';
 
 /** What is put on what. */
 export interface Rebase {
@@ -93,13 +93,9 @@ async function workOut(core: WorkflowCore, draftId: number, rebase: Rebase): Pro
     main: modelRef(onto),
     head: yoursRef,
     resolutions: rebase.resolutions,
+    ...wordsApart(core, file),
   };
-  // decisions are checked against the conflicts as found without any, naming each wrong one
-  if (Object.keys(rebase.resolutions).length)
-    refuseUnoffered(
-      (await core.results.of('merge', { ...key, resolutions: {} })).conflicts,
-      rebase.resolutions,
-    );
+  // the decisions were checked against the conflicts the dry run found (rebaseDraft)
   const merged = await core.results.of('merge', key);
   return {
     ...worked,
@@ -159,6 +155,7 @@ async function dryRun(core: WorkflowCore, draftId: number, rebase: Rebase) {
     edits: file.kind === 'xlsx' ? workbookEdits(rebase) : [],
     blocks: file.kind === 'docx' ? documentEdits(rebase) : [],
     resolutions: rebase.resolutions,
+    ...wordsApart(core, file),
   });
   // decisions are checked against the conflicts as found without any, naming each wrong one
   if (worked.offered) refuseUnoffered(worked.offered, rebase.resolutions);
@@ -220,6 +217,19 @@ export async function rebaseConflict(
   };
 }
 
+/** The refusal of a save with conflicts still to decide, as the preview shows them. */
+function undecided(unresolved: MergeConflict[], n: number): HttpError {
+  return new HttpError(
+    'conflict',
+    `${plural(unresolved.length, 'conflict')} still need a decision.`,
+    {
+      conflicts: unresolved.slice(0, CONFLICTS_PAGE).map((c) => shownConflict(asRebase(c, n))),
+      conflictCount: unresolved.length,
+      reason: 'unresolved_conflicts',
+    },
+  );
+}
+
 /** Put the edits on the newest version, as the draft's next version. */
 export async function rebaseDraft(
   core: WorkflowCore,
@@ -228,6 +238,11 @@ export async function rebaseDraft(
   message: string,
   actor: string,
 ): Promise<VersionRow> {
+  // checked first, in memory, as the preview checks it: a refused save stores no file
+  if (rebase.editedOn !== rebase.onto) {
+    const checked = await dryRun(core, draftId, rebase);
+    if (checked.unresolved.length) throw undecided(checked.unresolved, checked.onto.number);
+  }
   const worked = await workOut(core, draftId, rebase);
   const { onto, key, yours, file } = worked;
   const count =
@@ -248,18 +263,7 @@ export async function rebaseDraft(
         write: { writer: yours.writer, notices: yours.notices, notRecalculated: worked.marks },
       },
     );
-  if (worked.unresolved.length)
-    throw new HttpError(
-      'conflict',
-      `${plural(worked.unresolved.length, 'conflict')} still need a decision.`,
-      {
-        conflicts: worked.unresolved
-          .slice(0, CONFLICTS_PAGE)
-          .map((c) => shownConflict(asRebase(c, onto.number))),
-        conflictCount: worked.unresolved.length,
-        reason: 'unresolved_conflicts',
-      },
-    );
+  if (worked.unresolved.length) throw undecided(worked.unresolved, onto.number);
   // not cached: it stores the file, and is written once
   const out = await core.engine.run('writeMerge', key);
   if (!out.blob)

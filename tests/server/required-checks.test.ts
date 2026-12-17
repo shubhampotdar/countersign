@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Workflow } from '../../src/server/workflow';
 import { HttpError } from '../../src/server/errors';
 import { makeXlsx } from '../helpers';
-import { addPeople, openTestServices } from './harness';
+import { addPeople, openTestServices, PATIENT_TEST_MS } from './harness';
 
 let wf: Workflow;
 let workspaceId: number;
@@ -43,7 +43,7 @@ beforeEach(async () => {
   const draft = wf.startDraft(file.id, 'd', 'pri');
   await wf.addDraftVersion(draft.id, await makeXlsx({ S: [['A', 2]] }), 'v', 'pri', 'upload');
   crId = (await wf.openChangeRequest(draft.id, 'Change', '', [], 'pri')).id;
-});
+}, PATIENT_TEST_MS);
 
 describe('a required check', () => {
   it('is not passed by its author’s own report, which is kept and shown as not counting', async () => {

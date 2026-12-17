@@ -13,6 +13,7 @@ import { fakeApi, notYet } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import draftFixture from './fixtures/drafts-5.json';
+import { settle, until } from './page-clock';
 import { INSTANCE, PRIYA } from './instances';
 
 const RECALC =
@@ -62,8 +63,9 @@ describe('the newest version’s notices', () => {
       number: 2,
       notices: [RECALC],
     };
+    const draftPath = `/drafts/${draftFixture.draft.id}`;
     let uploaded = false;
-    fakeApi({
+    const { calls } = fakeApi({
       '/instance': INSTANCE,
       '/me': PRIYA,
       '/bootstrap': bootstrap,
@@ -91,9 +93,8 @@ describe('the newest version’s notices', () => {
     await screen.findByTestId('notices');
     await waitFor(() => expect(screen.getAllByText(RECALC)).toHaveLength(1));
     // and it stays so once the page has the new version
-    await new Promise((resolve) => {
-      setTimeout(resolve, 300);
-    });
+    await until(() => uploaded && calls.filter((c) => c.path === draftPath).length > 1);
+    await settle();
     expect(screen.getAllByText(RECALC)).toHaveLength(1);
   });
 });

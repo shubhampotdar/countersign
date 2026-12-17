@@ -5,7 +5,7 @@ import { must } from '../../src/engine/common/must';
 import { readStamp, stampPackage } from '../../src/engine/stamp';
 import { applyEdits } from '../../src/engine/xlsx/write';
 import { makeXlsx } from '../helpers';
-import { addPeople, openTestServices } from './harness';
+import { addPeople, openTestServices, PATIENT_TEST_MS } from './harness';
 
 const SPEC = {
   Assumptions: [
@@ -72,7 +72,7 @@ describe('locked versions and what changed since', () => {
   beforeEach(async () => {
     ctx = await setup();
     wf = ctx.w;
-  });
+  }, PATIENT_TEST_MS);
 
   it('locks a Main version under a permanent name', async () => {
     const v1 = wf.file(ctx.f.id).mainVersionId;
@@ -157,7 +157,7 @@ describe('version stamps and returned copies', () => {
   beforeEach(async () => {
     ctx = await setup();
     wf = ctx.w;
-  });
+  }, PATIENT_TEST_MS);
 
   it('stamps a copy with the version it came from, touching only the custom properties', async () => {
     const vid = wf.file(ctx.f.id).mainVersionId;

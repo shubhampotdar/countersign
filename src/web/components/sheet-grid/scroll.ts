@@ -28,7 +28,7 @@ export function scrollWithin(container: HTMLElement, el: HTMLElement): void {
     const cellLeft = target.left - box.left + container.scrollLeft;
     const cellRight = cellLeft + target.width;
     // column edges, as scroll positions that put that column right after the row numbers
-    const edges = [...container.querySelectorAll<HTMLElement>('thead th:not(.corner)')]
+    const edges = [...container.querySelectorAll<HTMLElement>('thead th:not(.corner):not(.gap)')]
       .map((th) => th.offsetLeft - stickyLeft)
       .filter((edge) => edge >= 0);
     if (target.left < box.left + stickyLeft) left = cellLeft - stickyLeft;

@@ -26,7 +26,13 @@ import { requestContext } from '../../src/server/work/request-context';
 import { Results } from '../../src/server/workflow/results';
 import { ErrorCode } from '../../src/shared/api/common';
 import { makeXlsx } from '../helpers';
-import { addPeople, ApiClient, openTestServices, startTestServer } from './harness';
+import {
+  addPeople,
+  ApiClient,
+  openTestServices,
+  startTestServer,
+  PATIENT_TEST_MS,
+} from './harness';
 
 interface Rule {
   /** a read after it gives it again, starting nothing */
@@ -250,7 +256,7 @@ describe('the reviewer’s case: a merge that runs out of time once, on a busy m
     await opened?.server.close();
     await opened?.services.close();
     opened = undefined;
-  });
+  }, PATIENT_TEST_MS);
 
   it('is said as running out of time, kept for reads, and worked out on Ask again', async () => {
     opened = await world();

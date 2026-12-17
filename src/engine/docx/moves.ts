@@ -1,15 +1,22 @@
 /**
- * Paragraphs a side moved, as record identity (the seventeenth review, must
- * 2). The alignment reads a paragraph moved elsewhere as deleted where it
- * was and inserted where it went, so a side moving a clause the other side
- * deleted brought the clause back, silently, and one moving a clause the
- * other side edited was asked as a deletion, keeping it twice when kept.
+ * Blocks a side moved, as record identity (the seventeenth review, must 2;
+ * the eighteenth, must 1 and should 6). The alignment reads a block moved
+ * elsewhere as deleted where it was and inserted where it went, so a side
+ * moving a clause the other side deleted brought the clause back, silently,
+ * and one moving a clause the other side edited was asked as a deletion,
+ * keeping it twice when kept.
  *
- * A move is a paragraph of the starting point the side deleted, and a
- * paragraph the side inserted somewhere else that is it: the same wording
- * (one of each, so a repeated line is no move), or most of the same words
- * (a move with an edit, for paragraphs long enough to tell). An insertion
- * next to where the paragraph was is a rewrite in place, not a move.
+ * A move is a block of the starting point the side deleted, and a block the
+ * side inserted somewhere else that is it. Every kind of block has the same
+ * identity: a paragraph by its style and wording, a table by its cells' text.
+ * It is the same wording (one of each, so a repeated line is no move by its
+ * wording alone, whatever its length), or most of the same words (a move with
+ * an edit, for blocks long enough to tell), or the same wording next to a
+ * block that moved with it: a short heading, an empty paragraph or a repeated
+ * line moves with the section around it. What is left, the same wording
+ * deleted and inserted where neither its own wording nor its neighbours tell
+ * which is which, is unsure: the merge asks rather than guesses. An insertion
+ * next to where the block was is a rewrite in place, not a move.
  */
 import type { DocBlock, DocModel } from './parse';
 import { normText } from './diff';
@@ -31,8 +38,24 @@ export interface ParagraphMove {
   edited: boolean;
 }
 
-/** Shortest wording taken for a move by wording alone. */
-const SHORTEST_EXACT = 12;
+/**
+ * Blocks of one wording the side deleted and inserted elsewhere, which no
+ * move pairs: more than one on either side, and no neighbour moving with
+ * them, so which went where cannot be told.
+ */
+export interface UnsureMove {
+  /** the starting point's blocks, deleted by the side */
+  bases: number[];
+  /** the side's blocks of the same wording, inserted elsewhere */
+  indices: number[];
+}
+
+/** Blocks the moves leave out: a side's joins and splits (regroup.ts), already read as such. */
+export interface MoveExclusions {
+  base: Set<number>;
+  side: Set<number>;
+}
+
 /** Shortest wording taken for a move with an edit. */
 const SHORTEST_EDITED = 30;
 /** Share of words a moved and edited paragraph keeps. */
@@ -42,6 +65,9 @@ const MOST_COMPARED = 40_000;
 
 const keyOf = (block: DocBlock): string =>
   `${block.kind}|${block.style ?? ''}|${normText(block.text)}`;
+
+/** Whether a block has no wording of its own (an empty paragraph, a rule): it moves only with a neighbour. */
+const blank = (block: DocBlock): boolean => !/[\p{L}\p{N}]/u.test(block.text);
 
 function wordsOf(block: DocBlock): Set<string> {
   return new Set(
@@ -70,54 +96,103 @@ function group<T>(items: T[], key: (item: T) => string): Map<string, T[]> {
   return out;
 }
 
-/** Whether a paragraph is long enough to be taken for a move with an edit. */
+/** Whether a block is long enough to be taken for a move with an edit. */
 const long = (block: DocBlock): boolean => normText(block.text).length >= SHORTEST_EDITED;
 
 /** Whether a gap is where paragraph `index` was: just before it or just after it. */
 const atItsPlace = (gap: number, index: number): boolean => gap === index || gap === index + 1;
 
-/** The paragraphs a side moved, each found once. */
+/** The blocks a side moved, each found once. */
 export function paragraphMoves(
   base: DocModel,
   side: DocModel,
   layout: MoveLayout,
+  exclude?: MoveExclusions,
 ): ParagraphMove[] {
+  return sideMoves(base, side, layout, exclude).moves;
+}
+
+/** The blocks a side moved, and those of one wording it may have moved. */
+export function sideMoves(
+  base: DocModel,
+  side: DocModel,
+  layout: MoveLayout,
+  exclude?: MoveExclusions,
+): { moves: ParagraphMove[]; unsure: UnsureMove[] } {
   const deleted: number[] = [];
   layout.indexOf.forEach((at, index) => {
-    if (at < 0 && base.blocks[index]?.kind === 'p') deleted.push(index);
+    if (at < 0 && base.blocks[index] && !exclude?.base.has(index)) deleted.push(index);
   });
   const inserted: Array<{ index: number; gap: number }> = [];
   for (const [gap, indices] of layout.insertedBefore)
     for (const index of indices)
-      if (side.blocks[index]?.kind === 'p') inserted.push({ index, gap });
-  if (!deleted.length || !inserted.length) return [];
+      if (side.blocks[index] && !exclude?.side.has(index)) inserted.push({ index, gap });
+  if (!deleted.length || !inserted.length) return { moves: [], unsure: [] };
   const moves: ParagraphMove[] = [];
-  // by wording: one deleted and one inserted with it
+  const taken = { base: new Set<number>(), side: new Set<number>() };
+  const take = (move: ParagraphMove) => {
+    moves.push(move);
+    taken.base.add(move.base);
+    taken.side.add(move.index);
+  };
+  // by wording: one deleted and one inserted with it, at any length
   const deletedBy = group(deleted, (index) => keyOf(base.blocks[index]));
   const insertedBy = group(inserted, (one) => keyOf(side.blocks[one.index]));
-  const taken = { base: new Set<number>(), side: new Set<number>() };
   for (const [key, was] of deletedBy) {
     const now = insertedBy.get(key);
     if (was.length !== 1 || now?.length !== 1) continue;
     const [index, one] = [was[0], now[0]];
-    if (normText(base.blocks[index].text).length < SHORTEST_EXACT || atItsPlace(one.gap, index))
-      continue;
-    moves.push({ base: index, index: one.index, gap: one.gap, edited: false });
-    taken.base.add(index);
-    taken.side.add(one.index);
+    if (blank(base.blocks[index]) || atItsPlace(one.gap, index)) continue;
+    take({ base: index, index: one.index, gap: one.gap, edited: false });
   }
-  // with an edit: most of the same words, the one paragraph each is most like
+  editedMoves(base, side, deleted, inserted, taken).forEach(take);
+  // the same wording next to a block that moved, beside it in the side's document too
+  const deletedSet = new Set(deleted);
+  const gapOf = new Map(inserted.map((one) => [one.index, one.gap]));
+  for (let next = 0; next < moves.length; next++) {
+    const move = moves[next];
+    for (const step of [-1, 1]) {
+      const [was, now] = [move.base + step, move.index + step];
+      const gap = gapOf.get(now);
+      if (!deletedSet.has(was) || gap === undefined) continue;
+      if (taken.base.has(was) || taken.side.has(now)) continue;
+      if (keyOf(base.blocks[was]) !== keyOf(side.blocks[now])) continue;
+      take({ base: was, index: now, gap, edited: false });
+    }
+  }
+  // what is left: one wording deleted and inserted, more than once on a side
+  const unsure: UnsureMove[] = [];
+  for (const [key, was] of deletedBy) {
+    const now = insertedBy.get(key);
+    if (!now || (was.length === 1 && now.length === 1) || blank(base.blocks[was[0]])) continue;
+    const bases = was.filter((index) => !taken.base.has(index));
+    const indices = now.filter((one) => !taken.side.has(one.index)).map((one) => one.index);
+    if (bases.length && indices.length) unsure.push({ bases, indices });
+  }
+  return { moves, unsure };
+}
+
+/** Moves with an edit: most of the same words, the one block each is most like. */
+function editedMoves(
+  base: DocModel,
+  side: DocModel,
+  deleted: number[],
+  inserted: Array<{ index: number; gap: number }>,
+  taken: { base: Set<number>; side: Set<number> },
+): ParagraphMove[] {
   const was = deleted.filter((index) => !taken.base.has(index) && long(base.blocks[index]));
   const now = inserted.filter((one) => !taken.side.has(one.index) && long(side.blocks[one.index]));
-  if (!was.length || !now.length || was.length * now.length > MOST_COMPARED) return moves;
+  if (!was.length || !now.length || was.length * now.length > MOST_COMPARED) return [];
   const wasWords = was.map((index) => wordsOf(base.blocks[index]));
   const best = now.map((one) => {
     const words = wordsOf(side.blocks[one.index]);
+    const { kind } = side.blocks[one.index];
     let at = -1;
     let share = 0;
     let second = 0;
     wasWords.forEach((other, k) => {
-      const s = overlap(words, other);
+      // a paragraph is never a table moved
+      const s = base.blocks[was[k]].kind === kind ? overlap(words, other) : 0;
       if (s > share) [second, share, at] = [share, s, k];
       else if (s > second) second = s;
     });
@@ -125,6 +200,7 @@ export function paragraphMoves(
   });
   const claimed = new Map<number, number>();
   for (const { at } of best) if (at >= 0) claimed.set(at, (claimed.get(at) ?? 0) + 1);
+  const moves: ParagraphMove[] = [];
   for (const { one, at, share, second } of best) {
     if (at < 0 || share < EDITED_OVERLAP || share - second < 0.1 || claimed.get(at) !== 1) continue;
     const index = was[at];

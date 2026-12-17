@@ -16,6 +16,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices;
@@ -54,12 +55,12 @@ beforeAll(async () => {
   vic = await account('vic');
   una = await account('una');
   ws = s.wf.createWorkspace('W', '', { members: { ana: 'owner', vic: 'viewer', una: 'owner' } }).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await s.close();
-});
+}, PATIENT_TEST_MS);
 
 interface Cell {
   input?: string;
@@ -318,21 +319,24 @@ describe('the merged document as a diff before merging', () => {
     expect(shown).toMatchObject({ unplaced: [], unplacedCount: 0 });
   });
 
-  it('names the decisions it does not place: past the limit, and one that keeps Main’s', async () => {
-    const { cr, conflicts } = await documentRequest(DECISIONS_TRACED + 2);
+  it('places every paragraph conflict, however many, from the merge itself', async () => {
+    // more than a workbook's conflicts other than a cell's are looked for, one merge each
+    const { cr, conflicts } = await documentRequest(3 * DECISIONS_TRACED);
     // all decided but the last; the first keeps Main's
     const resolutions = Object.fromEntries(
       conflicts.slice(0, -1).map((id, i) => [id, i === 0 ? 'main' : 'branch']),
     );
     const shown = await answer(cr.id, { resolutions });
-    const placed = new Set([...shown.decided, ...shown.undecided].map((p) => p.conflictId));
-    // the first DECISIONS_TRACED are looked for; the one keeping Main's changes nothing to find
-    expect(placed.size).toBe(DECISIONS_TRACED - 1);
-    expect(shown.unplacedCount).toBe(3);
-    expect(shown.unplaced.toSorted()).toEqual(
-      [conflicts[0], ...conflicts.slice(DECISIONS_TRACED)].toSorted(),
-    );
-    for (const p of shown.decided) expect(textAt(shown, p)).toMatch(/^The draft’s wording/);
+    expect(shown).toMatchObject({ unplaced: [], unplacedCount: 0 });
+    const decided = new Map(shown.decided.map((p) => [p.conflictId, p]));
+    expect([...decided.keys()].toSorted()).toEqual(conflicts.slice(0, -1).toSorted());
+    // a decision keeping Main's is where Main's paragraph stays; the others where they wrote
+    expect(textAt(shown, decided.get(conflicts[0]) as Place)).toBe('Main’s wording 0.');
+    for (const id of conflicts.slice(1, -1))
+      expect(textAt(shown, decided.get(id) as Place)).toMatch(/^The draft’s wording/);
+    // the one not decided sits where Main's stands in for it
+    expect(shown.undecided.map((p) => p.conflictId)).toEqual([conflicts.at(-1)]);
+    expect(textAt(shown, shown.undecided[0])).toBe(`Main’s wording ${conflicts.length - 1}.`);
   });
 
   it('comes whole, with the paragraph each decision wrote', async () => {
@@ -374,8 +378,9 @@ describe('a document request whose paragraph conflicts are decided', () => {
     const resolutions = { [conflicts[0]]: 'branch', [conflicts[1]]: 'main' };
     // as the merge page shows it first
     const shown = await answer(cr.id, { resolutions });
-    // the decision keeping Main's changes nothing to mark, and is named as such
-    expect(shown).toMatchObject({ unresolved: 0, unplaced: [conflicts[1]], unplacedCount: 1 });
+    // the decision keeping Main's is marked where Main's paragraph stays
+    expect(shown).toMatchObject({ unresolved: 0, unplaced: [], unplacedCount: 0 });
+    expect(shown.decided.map((p) => p.conflictId).toSorted()).toEqual([...conflicts].toSorted());
     s.wf.review(cr.id, 'approved', '', 'una', s.wf.draft(cr.draftId).headVersionId);
     const preview = await ana.call('POST', `/change-requests/${cr.id}/merge-preview`, {
       json: { resolutions },

@@ -3,7 +3,7 @@
  * (tests/engine/fixtures/row-replace-edit): the draft deletes "Rent · 1000" and puts
  * "Rent, indexed · 1030" in its place, while Main types 1100 over the old amount. The merge page
  * shows each choice as the rows it writes; keeping both writes Main's row, then the draft's, and the
- * evidence says "kept both".
+ * evidence says so in the option’s words, "Keep both rows".
  */
 import path from 'node:path';
 import { parseXlsx } from '../../../src/engine';
@@ -92,6 +92,7 @@ export async function replaceEdit(ui: Ui): Promise<void> {
     'the evidence keeps the conflict by its kind, with the decision taken',
   );
   await ui.go(`/cr/${crId}/evidence`);
-  await ui.waitText('kept both');
-  ok('and says it in words: “kept both”');
+  // the decision in the words of the option chosen on the merge card (decisionLabel)
+  await ui.waitText('Keep both rows');
+  ok('and says it in the chosen option’s own words: “Keep both rows”');
 }

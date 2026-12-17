@@ -52,6 +52,24 @@ describe('the merge rules', () => {
     expect(sent).toMatchObject({ dismissStaleApprovals: !workspace.dismissStaleApprovals });
   });
 
+  it('turns off combining edits to different words of one paragraph, and says what that means', async () => {
+    const api = fakeApi({
+      '/bootstrap': bootstrap,
+      [SETTINGS]: { ...workspace, combineWords: false },
+      [REVIEWERS]: REVIEWER_PAGE,
+    });
+    renderRules();
+    const toggle = screen.getByRole('checkbox', { name: /Combine edits to different words/ });
+    expect((toggle as HTMLInputElement).checked).toBe(true);
+    expect(toggle.getAttribute('aria-describedby')).not.toBeNull();
+    const hint = document.getElementById(toggle.getAttribute('aria-describedby') ?? '');
+    expect(hint?.textContent).toContain('a conflict to decide');
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Save rules' }));
+    await waitFor(() => expect(api.calls.some((c) => c.path === SETTINGS)).toBe(true));
+    expect(api.calls.find((c) => c.path === SETTINGS)?.body).toMatchObject({ combineWords: false });
+  });
+
   it('offers as sign-off approver only the workspace’s members who may review (review of B3)', async () => {
     fakeApi({ '/bootstrap': bootstrap, [REVIEWERS]: REVIEWER_PAGE });
     renderRules();

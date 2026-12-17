@@ -87,6 +87,7 @@ describe('the version page', () => {
       '/instance': INSTANCE,
       '/me': PRIYA,
       '/bootstrap': bootstrap,
+      [`/versions/${version.id}`]: version,
       [`/versions/${version.id}/view`]: { kind: 'docx', version, model: { blocks: [] } },
       [`/files/${filePage.file.id}`]: filePage,
     });

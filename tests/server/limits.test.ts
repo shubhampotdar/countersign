@@ -11,6 +11,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 describe('a limit’s memory', () => {
@@ -18,7 +19,8 @@ describe('a limit’s memory', () => {
     const limit = new RateLimit(30, 15 * 60_000, 'Too many');
     const started = performance.now();
     for (let i = 0; i < 100_000; i++) limit.take(`2001:db8::${i.toString(16)}`);
-    expect(performance.now() - started).toBeLessThan(500);
+    // tens of milliseconds; a look over every key on each attempt would take far longer
+    expect(performance.now() - started).toBeLessThan(5_000);
     expect(limit.size).toBeLessThanOrEqual(10_000);
     expect(limit.size).toBeGreaterThan(9_000);
     // the newest are kept, with their counts
@@ -62,12 +64,12 @@ describe('sign-in attempts', () => {
     // one proxy in front, which says who the client is
     server = await startTestServer(services, { trustProxy: 1 });
     await createAccount(services.identity, { name: 'Owner', role: 'admin', ...OWNER });
-  });
+  }, PATIENT_TEST_MS);
 
   afterEach(async () => {
     await server.close();
     services.close();
-  });
+  }, PATIENT_TEST_MS);
 
   const from = (address: string, json: unknown) =>
     new ApiClient(server).call('POST', '/auth/sign-in', {
@@ -122,12 +124,12 @@ describe('password-reset links', () => {
   beforeEach(async () => {
     services = openTestServices();
     server = await startTestServer(services);
-  });
+  }, PATIENT_TEST_MS);
 
   afterEach(async () => {
     await server.close();
     services.close();
-  });
+  }, PATIENT_TEST_MS);
 
   it('still work after many requests for one: the two are limited apart', async () => {
     const id = await createAccount(services.identity, {

@@ -19,7 +19,7 @@
  * column after a reload runs with storage working: full, the reload loses what only the page held,
  * as the page had said).
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkbookModel } from '../../src/engine/browser';
@@ -33,6 +33,7 @@ import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
 import { unavailable } from './unavailable';
 import { freshTab, reloadTab } from './storage-modes';
+import { passTime, passUntil } from './page-clock';
 
 const MAY_EDIT = {
   role: 'owner',
@@ -104,22 +105,6 @@ interface Server {
   calls: FakeCall[];
 }
 
-const realSetTimeout = globalThis.setTimeout;
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, 10);
-      });
-    });
-  }
-}
-async function passTime(ms: number): Promise<void> {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-}
-
 function savePath(kind: Kind): string {
   return `/drafts/${DRAFT_ID}/${kind === 'docx' ? 'doc-edits' : 'edits'}`;
 }
@@ -171,6 +156,8 @@ function serve(kind: Kind, server: Partial<Server> = {}): Server {
   return state;
 }
 
+/** The page open now, closed after each case even when the case did not finish. */
+let opened: (() => void) | null = null;
 function open(): () => void {
   const { unmount } = render(
     <MemoryRouter initialEntries={[`/d/${DRAFT_ID}/edit`]}>
@@ -179,20 +166,24 @@ function open(): () => void {
       </ToastProvider>
     </MemoryRouter>,
   );
-  return unmount;
+  opened = unmount;
+  return () => {
+    opened = null;
+    unmount();
+  };
 }
 
 /** Types `text` into place 0 or 1 of the file. */
 async function typeAt(kind: Kind, place: 0 | 1, text: string): Promise<void> {
   if (kind === 'xlsx') {
-    await until(() => screen.queryByTestId('formula-input') !== null);
+    await passUntil(() => screen.queryByTestId('formula-input') !== null);
     fireEvent.click(drawnCell(place + 1, 1));
     const bar = screen.getByTestId('formula-input');
     fireEvent.change(bar, { target: { value: text } });
     fireEvent.keyDown(bar, { key: 'Enter' });
     return;
   }
-  await until(() => screen.queryAllByText(new RegExp(`^Clause ${place + 1}:`)).length > 0);
+  await passUntil(() => screen.queryAllByText(new RegExp(`^Clause ${place + 1}:`)).length > 0);
   // the paragraph itself, not the box its wording is edited in
   fireEvent.click(screen.getByText(new RegExp(`^Clause ${place + 1}:`), { ignore: 'textarea' }));
   fireEvent.change(screen.getByTestId('para-editor'), {
@@ -277,13 +268,24 @@ const ROWS = MODES.flatMap((mode) =>
   ),
 );
 
+// each case starts clean, whatever the one before left: a case cut short by its timeout does
+// not reach its own close, and its page, timers, answers and storage must not reach the next
 beforeEach(() => {
+  freshTab();
+  keepFor(null);
   vi.spyOn(crypto, 'randomUUID').mockReturnValue(KEY);
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  // the page's clock moves only when the test moves it (until, passTime), not with the machine's
+  vi.useFakeTimers();
 });
 afterEach(() => {
+  opened?.();
+  opened = null;
+  cleanup();
+  vi.clearAllTimers();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  keepFor(null);
 });
 
 /** Long enough for the app to ask every time it will and give up. */
@@ -310,7 +312,7 @@ describe.each(ROWS)(
       let close = open();
       await typeAt(kind, 0, FIRST);
       fireEvent.click(saveButton(kind));
-      await until(() => server.calls.some((c) => c.path === savePath(kind)));
+      await passUntil(() => server.calls.some((c) => c.path === savePath(kind)));
       const typeSince = async (): Promise<void> => {
         for (const [place, text] of Object.entries(typedSince(typed)))
           await typeAt(kind, Number(place) as 0 | 1, text);
@@ -343,7 +345,7 @@ describe.each(ROWS)(
         server.outcome = 'running';
         server.loseAnswer();
         await passTime(1500);
-        await until(() => /Still saving/.test(said()));
+        await passUntil(() => /Still saving/.test(said()));
         await typeSince();
         server.outcome =
           outcome === 'done' ? 'done' : outcome === 'not made' ? 'none' : 'unreachable';
@@ -352,7 +354,7 @@ describe.each(ROWS)(
         // the app cannot tell: no answer, and the question cannot be asked
         server.loseAnswer();
         await passTime(GIVE_UP_MS);
-        await until(() => screen.queryByTestId('save-unknown') !== null);
+        await passUntil(() => screen.queryByTestId('save-unknown') !== null);
         await typeSince();
         server.outcome =
           outcome === 'done' ? 'done' : outcome === 'not made' ? 'none' : 'unreachable';
@@ -361,12 +363,14 @@ describe.each(ROWS)(
           reloadTab();
           keepFor(PRIYA.id);
           close = open();
+          // the page loads again and asks after the save it kept: the time passes after that
+          await passUntil(() => /Still saving/.test(said()));
         } else {
           fireEvent.click(screen.getByRole('button', { name: /Check again/ }));
         }
         await passTime(GIVE_UP_MS);
       }
-      await until(() => !/Still saving/.test(said()));
+      await passUntil(() => !/Still saving/.test(said()));
 
       const firstSaves = server.calls.filter((c) => c.path === savePath(kind));
       // nothing is sent again while its outcome is being found out
@@ -376,7 +380,7 @@ describe.each(ROWS)(
 
       if (outcome === 'done' && !typedMore) {
         // as after its own answer: the editor leaves for the draft
-        await until(
+        await passUntil(
           () => screen.queryByTestId(kind === 'docx' ? 'save-doc-edits' : 'save-edits') === null,
         );
         expect(screen.queryByTestId('save-done-since')).toBeNull();
@@ -385,13 +389,13 @@ describe.each(ROWS)(
       }
       if (outcome === 'done') {
         // the save went through; what was typed since stays, on the new version, not saved yet
-        await until(() => screen.queryByTestId('save-done-since') !== null);
+        await passUntil(() => screen.queryByTestId('save-done-since') !== null);
         expect(screen.getByTestId('save-done-since').textContent).toContain(
           `version ${NEWER.number}`,
         );
-        await until(() => !unavailable(saveButton(kind)));
+        await passUntil(() => !unavailable(saveButton(kind)));
         fireEvent.click(saveButton(kind));
-        await until(() => server.calls.filter((c) => c.path === savePath(kind)).length === 2);
+        await passUntil(() => server.calls.filter((c) => c.path === savePath(kind)).length === 2);
         const second = server.calls.filter((c) => c.path === savePath(kind))[1];
         // only what was typed since, on the version the first save made: the first is not saved twice
         expect(sent(kind, second)).toEqual(more);
@@ -405,18 +409,18 @@ describe.each(ROWS)(
         since(typed)[0] === ORIGINAL[0]
       ) {
         // nothing written, and the one place typed is back as it was: nothing to save
-        await until(() => screen.queryByTestId('save-not-made') !== null);
+        await passUntil(() => screen.queryByTestId('save-not-made') !== null);
         await passTime(100);
         expect(unavailable(saveButton(kind))).toBe(true);
         close();
         return;
       }
       if (outcome === 'not made') {
-        await until(() => screen.queryByTestId('save-not-made') !== null);
+        await passUntil(() => screen.queryByTestId('save-not-made') !== null);
         expect(said()).toContain('has not gone through so far');
-        await until(() => !unavailable(saveButton(kind)));
+        await passUntil(() => !unavailable(saveButton(kind)));
         fireEvent.click(saveButton(kind));
-        await until(() => server.calls.filter((c) => c.path === savePath(kind)).length === 2);
+        await passUntil(() => server.calls.filter((c) => c.path === savePath(kind)).length === 2);
         const again = server.calls.filter((c) => c.path === savePath(kind))[1];
         // everything typed, first and since, goes in the one save
         expect(sent(kind, again)).toEqual({ 0: FIRST, ...more });
@@ -425,7 +429,7 @@ describe.each(ROWS)(
         return;
       }
       // still unknown: said so, everything typed is there, and Save waits
-      await until(() => screen.queryByTestId('save-unknown') !== null);
+      await passUntil(() => screen.queryByTestId('save-unknown') !== null);
       expect(said()).not.toContain('nothing was saved');
       expect(unavailable(saveButton(kind))).toBe(true);
       if (kind === 'xlsx') {

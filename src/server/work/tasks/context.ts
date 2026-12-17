@@ -37,6 +37,12 @@ export interface MergeKey {
   main: string;
   head: string;
   resolutions: Resolutions;
+  /**
+   * documents only: `false` when the workspace asks about two edits to different words of one
+   * paragraph instead of combining them. Absent when combined (the engine's default), so every
+   * key made before the choice existed still names the same merge
+   */
+  combineWords?: false;
 }
 
 /** A workbook model: a stored file, or the result of a merge not yet written. */
@@ -108,7 +114,10 @@ export class ModelStore {
         this.model(kind, key.head),
       ]);
       // the merge budget (COUNTERSIGN_LIMIT_MERGE_CELLS) is checked before any work
-      return engineFor(kind).merge(base, main, head, key.resolutions, { limits: this.limits });
+      return engineFor(kind).merge(base, main, head, key.resolutions, {
+        limits: this.limits,
+        ...(key.combineWords === false ? { combineWords: false } : {}),
+      });
     });
   }
 
@@ -139,7 +148,8 @@ export class ModelStore {
 
 /** One string naming a merge, for cache keys. */
 export function mergeId(key: MergeKey): string {
-  return `${key.kind}:${key.base}:${key.main}:${key.head}:${JSON.stringify(key.resolutions)}`;
+  const words = key.combineWords === false ? ':words-apart' : '';
+  return `${key.kind}:${key.base}:${key.main}:${key.head}:${JSON.stringify(key.resolutions)}${words}`;
 }
 
 export function asWorkbook(model: AnyModel): WorkbookModel {

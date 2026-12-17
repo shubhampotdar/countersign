@@ -15,6 +15,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const MODEL = readFileSync('examples/Harbor Way Model - as sent.xlsx');
@@ -57,12 +58,12 @@ beforeAll(async () => {
   });
   file = (await res.json()) as FileRecord;
   bomb = await zipBomb();
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 describe('refused files', () => {
   it('refuses an upload that is not a zip archive with 400', async () => {

@@ -366,8 +366,9 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           CHANGES_NOT_CHECKED,
           () =>
             Promise.all([
-              wf.modelJson(file.kind, modelRef(from)),
-              wf.modelJson(file.kind, modelRef(to)),
+              // a workbook is drawn a window at a time (sheet-window): no whole model is sent
+              file.kind === 'docx' ? wf.modelJson(file.kind, modelRef(from)) : null,
+              file.kind === 'docx' ? wf.modelJson(file.kind, modelRef(to)) : null,
               wf.compareVersions(from.id, to.id),
             ]),
         );
@@ -381,12 +382,16 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             outputs: null,
           };
         const [before, after, compared] = worked.value;
-        const raw = {
-          diff: new RawJson(compared.json),
-          before: new RawJson(before),
-          after: new RawJson(after),
-        };
-        if (file.kind === 'docx') return { kind: 'docx' as const, ...raw, outputs: null, ...extra };
+        const diff = new RawJson(compared.json);
+        if (before && after)
+          return {
+            kind: 'docx' as const,
+            diff,
+            before: new RawJson(before),
+            after: new RawJson(after),
+            outputs: null,
+            ...extra,
+          };
         // key outputs in both versions, so the cell details can say which outputs an edited cell feeds
         const placed = await attempt(log, 'Placing the key outputs', CHANGES_NOT_CHECKED, () =>
           Promise.all([
@@ -402,7 +407,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
           after: o.pos,
           before: inBefore[i]?.pos ?? null,
         }));
-        return { kind: 'xlsx' as const, ...raw, outputs, ...extra };
+        return { kind: 'xlsx' as const, diff, outputs, ...extra };
       },
     ),
 

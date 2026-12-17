@@ -23,6 +23,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const PASSWORD = 'a long password';
@@ -94,12 +95,12 @@ beforeAll(async () => {
     as[id] = new ApiClient(server);
     await ok(as[id], 'POST', '/auth/sign-in', { email: `${id}@example.com`, password: PASSWORD });
   }
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 describe('membership', () => {
   it('shows each person only their workspaces, and only the people in them', async () => {

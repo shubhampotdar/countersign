@@ -41,7 +41,39 @@ export interface AlignOptions {
   weightB?: (j: number) => number;
   /** The comparison's budget, shared by its alignments; a fresh one when not given. */
   budget?: AlignBudget;
+  /**
+   * The signature of an empty element (an empty row), when there is one. Empty
+   * elements are never anchors: one is like any other, so anchoring on one
+   * pairs whichever comes first, and a block whose every signature changed
+   * (its formulas all reach past a row put in above them) then reads as
+   * deleted and put back across the empty row (the real-file run, Enron
+   * test_model_from_Erin). They still pair, as they are, at the ends of the
+   * gaps between anchors, and by similarity inside them.
+   */
+  blank?: string;
+  /**
+   * Drop a crossing: a run of anchors with only deletions on one side of it
+   * and only insertions on the other, each longer than the run. The run is a
+   * coincidence (=A111 in one version reads, relative to its row, as =A95 in
+   * the other) and the lines around it are the same lines shifted; their gap
+   * is then paired by similarity, which pairs the run again where it is
+   * truly the best pairing (the real-file run, Enron test_model_from_Erin).
+   */
+  uncross?: boolean;
+  /**
+   * Whether old[i] and new[j], equal by signature, are also alike past it.
+   * A block deleted (or inserted) among lines equal to it can sit at any of
+   * several places with as many lines paired; it is put where the most
+   * paired lines are alike this way. A sheet's rows of one formula filled
+   * down are all equal, and a row deleted from them read as the last row
+   * deleted; what each row reads on another sheet places it (the real-file
+   * run, an inventory workbook asked 8,254 conflicts).
+   */
+  alike?: (i: number, j: number) => boolean;
 }
+
+/** Most lines a block is slid over, each way, when placing it (AlignOptions.alike). */
+const MAX_SLIDE = 100_000;
 
 /** Pairing threshold when the caller sets none: more alike than not. */
 const DEFAULT_THRESHOLD = 0.5;
@@ -139,7 +171,7 @@ type IndexPair = [number, number];
 function intern(
   sigA: string[],
   sigB: string[],
-): { a: Int32Array; b: Int32Array; distinct: number } {
+): { a: Int32Array; b: Int32Array; distinct: number; ids: Map<string, number> } {
   const ids = new Map<string, number>();
   const idsOf = (sigs: string[]): Int32Array => {
     const out = new Int32Array(sigs.length);
@@ -155,7 +187,15 @@ function intern(
   };
   const a = idsOf(sigA);
   const b = idsOf(sigB);
-  return { a, b, distinct: ids.size };
+  return { a, b, distinct: ids.size, ids };
+}
+
+/** `sigs` with every `blank` read as `instead`, an id the other side never holds. */
+function apart(sigs: Int32Array, blank: number, instead: number): Int32Array {
+  if (!sigs.includes(blank)) return sigs;
+  const out = sigs.slice();
+  for (let i = 0; i < out.length; i++) if (out[i] === blank) out[i] = instead;
+  return out;
 }
 
 /**
@@ -453,6 +493,42 @@ function tableCost(
   return n * m * CALL_COST + m * weightA + n * weightB;
 }
 
+/**
+ * Where a gap too large to pair by similarity has its extra lines (old lines
+ * when it has more of them, new ones otherwise): the lines before them pair
+ * from the gap's start, those after from its end. Without AlignOptions.alike
+ * they go last, as the lines pair from the start; with it, where the most
+ * pairs are alike (the first such place). A sheet whose every row changed
+ * (a range down the sheet ends a row sooner) is one such gap, and a row
+ * deleted from it read as its last row deleted (the real-file run).
+ */
+function splitAt(opts: AlignOptions, fromA: number, n: number, fromB: number, m: number): number {
+  const overlap = Math.min(n, m);
+  const { alike } = opts;
+  if (!alike || n === m || Math.max(n, m) > MAX_SLIDE) return overlap;
+  const extraA = n - overlap;
+  const extraB = m - overlap;
+  // pairs from the end: k-th of the overlap is old fromA + extraA + k with new fromB + extraB + k
+  let score = 0;
+  for (let k = 0; k < overlap; k++) if (alike(fromA + extraA + k, fromB + extraB + k)) score++;
+  let best = 0;
+  let bestScore = score;
+  for (let k = 0; k < overlap; k++) {
+    // the k-th pair moves from the end's pairing to the start's
+    score +=
+      (alike(fromA + k, fromB + k) ? 1 : 0) -
+      (alike(fromA + extraA + k, fromB + extraB + k) ? 1 : 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = k + 1;
+    }
+  }
+  // a tie with pairing from the start keeps that, as before
+  let fromStart = 0;
+  for (let k = 0; k < overlap; k++) if (alike(fromA + k, fromB + k)) fromStart++;
+  return fromStart >= bestScore ? overlap : best;
+}
+
 /** Pair old [fromA, toA) with new [fromB, toB) by similarity, or by position past the budget. */
 function pairBySimilarity(
   gap: GapContext,
@@ -479,16 +555,21 @@ function pairBySimilarity(
   ) {
     if (!single) budget.coarseGaps++;
     const overlap = Math.min(n, m);
-    for (let k = 0; k < overlap; k++) {
-      if (opts.similarity(fromA + k, fromB + k) >= threshold) {
-        out.push({ a: fromA + k, b: fromB + k, kind: 'similar' });
+    const split = single ? overlap : splitAt(opts, fromA, n, fromB, m);
+    const byPosition = (a: number, b: number): void => {
+      if (opts.similarity(a, b) >= threshold) {
+        out.push({ a, b, kind: 'similar' });
       } else {
-        out.push(deleted(fromA + k));
-        out.push(inserted(fromB + k));
+        out.push(deleted(a));
+        out.push(inserted(b));
       }
-    }
-    for (let k = overlap; k < n; k++) out.push(deleted(fromA + k));
-    for (let k = overlap; k < m; k++) out.push(inserted(fromB + k));
+    };
+    for (let k = 0; k < split; k++) byPosition(fromA + k, fromB + k);
+    for (let k = split; k < split + n - overlap; k++) out.push(deleted(fromA + k));
+    for (let k = split; k < split + m - overlap; k++) out.push(inserted(fromB + k));
+    // past the lines left over, the rest pair from the gap's end
+    for (let k = split; k < overlap; k++)
+      byPosition(fromA + n - overlap + k, fromB + m - overlap + k);
     return;
   }
   // best[i][j]: the largest total similarity pairing a[i..] with b[j..]; the
@@ -524,23 +605,205 @@ function pairBySimilarity(
   for (; j < m; j++) out.push(inserted(fromB + j));
 }
 
+/**
+ * `anchors` (flat old, new pairs) without each displaced run: one whose
+ * offset (new index less old) differs from the offsets of the runs on both
+ * sides of it by at least its own length, each of whose lines is wholly like
+ * (similarity 1) the line one of those offsets would pair it with, where the gap it sits in is
+ * small enough to pair by similarity (see AlignOptions.uncross).
+ */
+function uncrossed(
+  anchors: number[],
+  lengthA: number,
+  lengthB: number,
+  opts: AlignOptions,
+): number[] {
+  // each line of the run is wholly like the line its neighbours' pairing would give it (similarity
+  // 1): a coincidence, not a line moved (a record sorted elsewhere differs, if only in its amount)
+  const threshold = 1 - EPSILON;
+  const fits = (first: number, size: number, offsets: number[]): boolean => {
+    for (let k = first; k < first + 2 * size; k += 2) {
+      const i = anchors[k];
+      const like = offsets.some((offset) => {
+        const j = i + offset;
+        return j >= 0 && j < lengthB && opts.similarity(i, j) >= threshold;
+      });
+      if (!like) return false;
+    }
+    return true;
+  };
+  // runs of consecutive pairs: [first index into anchors, pairs in the run]
+  const runs: Array<[number, number]> = [];
+  for (let k = 0; k < anchors.length; k += 2) {
+    const last = runs.at(-1);
+    if (
+      last &&
+      anchors[k] === anchors[last[0] + 2 * last[1] - 2] + 1 &&
+      anchors[k + 1] === anchors[last[0] + 2 * last[1] - 1] + 1
+    )
+      last[1]++;
+    else runs.push([k, 1]);
+  }
+  const dropped = new Set<number>();
+  // the last kept run: where it ended on each side, and its offset
+  let endA = 0;
+  let endB = 0;
+  let before = 0;
+  for (let r = 0; r < runs.length; r++) {
+    const [first, size] = runs[r];
+    const offset = anchors[first + 1] - anchors[first];
+    const next = runs[r + 1];
+    const after = next ? anchors[next[0] + 1] - anchors[next[0]] : lengthB - lengthA;
+    const toA = next ? anchors[next[0]] : lengthA;
+    const toB = next ? anchors[next[0] + 1] : lengthB;
+    const displaced =
+      Math.abs(offset - before) >= size &&
+      Math.abs(offset - after) >= size &&
+      (toA - endA) * (toB - endB) <= MAX_GAP_TABLE &&
+      fits(first, size, [before, after]);
+    if (displaced) {
+      dropped.add(r);
+      continue;
+    }
+    endA = anchors[first + 2 * size - 2] + 1;
+    endB = anchors[first + 2 * size - 1] + 1;
+    before = offset;
+  }
+  if (!dropped.size) return anchors;
+  const out: number[] = [];
+  runs.forEach(([first, size], r) => {
+    if (!dropped.has(r)) for (let k = first; k < first + 2 * size; k++) out.push(anchors[k]);
+  });
+  return out;
+}
+
 export function alignSequences(sigA: string[], sigB: string[], opts: AlignOptions): AlignPair[] {
   const budget = opts.budget ?? new AlignBudget();
-  const { a, b, distinct } = intern(sigA, sigB);
+  const { a, b, distinct, ids } = intern(sigA, sigB);
   const gap: GapContext = { a, b, opts, budget, out: [] };
   let gapStartA = 0;
   let gapStartB = 0;
-  const anchors = lcsPairs(a, b, distinct, budget);
-  for (let k = 0; k < anchors.length; k += 2) {
-    const i = anchors[k];
-    const j = anchors[k + 1];
+  const blank = opts.blank === undefined ? undefined : ids.get(opts.blank);
+  const anchors =
+    blank === undefined
+      ? lcsPairs(a, b, distinct, budget)
+      : lcsPairs(apart(a, blank, distinct), apart(b, blank, distinct + 1), distinct + 2, budget);
+  const kept = opts.uncross ? uncrossed(anchors, a.length, b.length, opts) : anchors;
+  for (let k = 0; k < kept.length; k += 2) {
+    const i = kept[k];
+    const j = kept[k + 1];
     alignGap(gap, gapStartA, i, gapStartB, j);
     gap.out.push({ a: i, b: j, kind: 'exact' });
     gapStartA = i + 1;
     gapStartB = j + 1;
   }
   alignGap(gap, gapStartA, a.length, gapStartB, b.length);
-  return gap.out;
+  return opts.alike ? slid(gap.out, a, b, opts.alike) : gap.out;
+}
+
+/**
+ * `out` with each block of deletions only, or insertions only, between exact
+ * pairs slid, among the places where as many lines pair exactly, to the one
+ * where most of the pairs around it are `alike`; the first such place nearest
+ * where it was. Pairs are listed old-and-new in order, so a block and the
+ * exact pairs it slides over are next to each other in `out`.
+ */
+function slid(
+  out: AlignPair[],
+  a: Int32Array,
+  b: Int32Array,
+  alike: (i: number, j: number) => boolean,
+): AlignPair[] {
+  for (let p = 0; p < out.length; p++) {
+    const kind = out[p].kind;
+    if (kind !== 'deleted' && kind !== 'inserted') continue;
+    let q = p;
+    while (q < out.length && out[q].kind === kind) q++;
+    slideBlock(out, p, q, kind === 'deleted' ? 'a' : 'b', a, b, alike);
+    p = q - 1;
+  }
+  return out;
+}
+
+/** Slide the block out[p, q) (deletions when `side` is 'a', insertions when 'b'); see `slid`. */
+function slideBlock(
+  out: AlignPair[],
+  p: number,
+  q: number,
+  side: 'a' | 'b',
+  a: Int32Array,
+  b: Int32Array,
+  alike: (i: number, j: number) => boolean,
+): void {
+  const other = side === 'a' ? 'b' : 'a';
+  const sig = side === 'a' ? a : b;
+  const size = q - p;
+  const x = out[p][side] as number; // the block's lines on its own side: [x, x + size)
+  const y = x + size;
+  // the other side's line the block sits before
+  const j =
+    q < out.length && out[q].kind === 'exact'
+      ? (out[q][other] as number)
+      : p > 0 && out[p - 1].kind === 'exact'
+        ? (out[p - 1][other] as number) + 1
+        : undefined;
+  if (j === undefined) return;
+  // the exact pairs before the block, one more each step up, and after it, each where it would be
+  const exactAt = (k: number, at: number, there: number): boolean =>
+    k >= 0 &&
+    k < out.length &&
+    out[k].kind === 'exact' &&
+    out[k][side] === at &&
+    out[k][other] === there;
+  let up = 0;
+  while (
+    up < MAX_SLIDE &&
+    exactAt(p - up - 1, x - up - 1, j - up - 1) &&
+    sig[x - up - 1] === sig[y - up - 1]
+  )
+    up++;
+  let down = 0;
+  while (
+    down < MAX_SLIDE &&
+    exactAt(q + down, y + down, j + down) &&
+    sig[x + down] === sig[y + down]
+  )
+    down++;
+  if (!up && !down) return;
+  // lines above the block pair at one offset, below it at another
+  const before = j - x;
+  const after = j - y;
+  const pairAlike = (line: number, offset: number): number => {
+    const there = line + offset;
+    return (side === 'a' ? alike(line, there) : alike(there, line)) ? 1 : 0;
+  };
+  // the block at x + t: lines [x - up, x + t) pair before it, [y + t, y + down) after it;
+  // at t = -up every line pairs after it
+  let score = 0;
+  for (let line = y - up; line < y + down; line++) score += pairAlike(line, after);
+  let best = 0;
+  let bestScore = -1;
+  for (let t = -up; t <= down; t++) {
+    if (t > -up) {
+      // the block moved down a line: x + t - 1 now pairs before it, y + t - 1 no longer after it
+      score += pairAlike(x + t - 1, before) - pairAlike(y + t - 1, after);
+    }
+    if (score > bestScore || (score === bestScore && Math.abs(t) < Math.abs(best))) {
+      bestScore = score;
+      best = t;
+    }
+  }
+  if (best === 0) return;
+  const pair = (line: number, offset: number): AlignPair =>
+    side === 'a'
+      ? { a: line, b: line + offset, kind: 'exact' }
+      : { a: line + offset, b: line, kind: 'exact' };
+  const gone = (line: number): AlignPair => (side === 'a' ? deleted(line) : inserted(line));
+  const placed: AlignPair[] = [];
+  for (let line = x - up; line < x + best; line++) placed.push(pair(line, before));
+  for (let line = x + best; line < y + best; line++) placed.push(gone(line));
+  for (let line = y + best; line < y + down; line++) placed.push(pair(line, after));
+  out.splice(p - up, size + up + down, ...placed);
 }
 
 /** Multiset Jaccard similarity between two bags of strings. */

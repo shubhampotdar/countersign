@@ -11,6 +11,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -29,12 +30,12 @@ beforeAll(async () => {
   );
   writeFileSync(path.join(dist, 'assets', 'app.js'), 'console.log(1)');
   server = await startTestServer(services, { webDir: dist });
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 describe('serving the web app', () => {
   it('serves the app shell and assets from a path containing a dot-folder', async () => {

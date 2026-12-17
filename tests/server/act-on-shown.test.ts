@@ -29,6 +29,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices;
@@ -58,11 +59,11 @@ beforeAll(async () => {
     });
   }
   workspaceId = s.wf.createWorkspace('Deals', '', { members: { ana: 'owner', vp: 'owner' } }).id;
-});
+}, PATIENT_TEST_MS);
 afterAll(async () => {
   await server.close();
   s.close();
-});
+}, PATIENT_TEST_MS);
 
 let n = 0;
 /** A file whose Main has moved since a second request's draft started; that request approved. */

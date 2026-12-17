@@ -386,8 +386,10 @@ export function sheetRangeSplices(
       splices.push(part.setAttribute(element, attribute, value));
       continue;
     }
+    // escaped, as part.setAttribute escapes one: a place names a sheet, which may hold & or '
     let text = part.attributeText(element);
-    for (const [attribute, value] of changes) text = setAttributeText(text, attribute, value);
+    for (const [attribute, value] of changes)
+      text = setAttributeText(text, attribute, escapeXml(value));
     splices.push({ from: element.nameEnd, to: element.openEnd - (element.empty ? 2 : 1), text });
   }
   return splices;

@@ -6,10 +6,13 @@ import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import JSZip from 'jszip';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { makeFileCommands, runCli, version } from '../../src/cli/main';
 import { parseDocx, parseXlsx, signEvidence, stampPackage } from '../../src/engine';
 import { captured, document, put, real, scratchFolder, workbook } from './files';
+
+// whole workbooks recalculated, seconds each on a quiet machine: room for a loaded one
+vi.setConfig({ testTimeout: 120_000 });
 
 const folder = scratchFolder();
 

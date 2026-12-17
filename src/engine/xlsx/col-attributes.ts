@@ -6,7 +6,7 @@
  * column by column, as it does rows' (row-attributes.ts), the style as the
  * format it is (styles are numbered differently in each file).
  */
-import { attributesOf, escapeXml } from '../common/xml';
+import { attributesOf, escapeXml, unescapeXml } from '../common/xml';
 import { MAX_COL } from './a1';
 
 /** The attributes of a <col> that say nothing when off. */
@@ -25,7 +25,10 @@ const RUN_ATTRIBUTES = new Set(['min', 'max']);
 const COLS_BLOCK = /<((?:\w+:)?)cols\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?cols>)/;
 const COL_TAG = /<(?:\w+:)?col\b[^>]*?\/?>/g;
 
-/** Each column's attributes (no `min` or `max`), by column; columns with no <col> left out. */
+/**
+ * Each column's attributes (no `min` or `max`), values decoded, by column; columns with no <col>
+ * left out. `withColumnAttributes` escapes them again: read as written, they were escaped twice.
+ */
 export function columnAttributes(xml: string): Map<number, Record<string, string>> {
   const out = new Map<number, Record<string, string>>();
   const block = COLS_BLOCK.exec(xml);
@@ -36,7 +39,7 @@ export function columnAttributes(xml: string): Map<number, Record<string, string
     if (!Number.isInteger(min) || !Number.isInteger(max)) continue;
     const own: Record<string, string> = {};
     for (const [name, value] of Object.entries(attributes))
-      if (!RUN_ATTRIBUTES.has(name)) own[name] = value;
+      if (!RUN_ATTRIBUTES.has(name)) own[name] = unescapeXml(value);
     for (let c = min; c <= Math.min(max, MAX_COL); c++) out.set(c, own);
   }
   return out;

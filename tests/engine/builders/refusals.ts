@@ -7,6 +7,7 @@ import {
   type LimitCode,
   type Limits,
 } from '../../../src/engine/common/limits';
+import { cpuMsSince, cpuStart } from './cpu-time';
 
 /** Long enough to show nothing was expanded, short enough that a hang fails the test. */
 export const QUICKLY_MS = 2000;
@@ -14,11 +15,11 @@ export const MB = 1024 * 1024;
 
 /** The reason a read was refused, and how long it took. */
 export async function refusal(read: () => unknown): Promise<{ error: unknown; ms: number }> {
-  const started = performance.now();
+  const started = cpuStart();
   try {
     await read();
   } catch (error) {
-    return { error, ms: performance.now() - started };
+    return { error, ms: cpuMsSince(started) };
   }
   throw new Error('the file was read, not refused');
 }

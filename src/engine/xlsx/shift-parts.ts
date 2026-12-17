@@ -55,6 +55,29 @@ function inside(element: XmlElement, elements: Set<XmlElement>): boolean {
   return false;
 }
 
+/** What a slice of a part is wrapped in to be scanned on its own. */
+const TAIL_OPEN = '<tail>';
+
+/**
+ * Where the character at `index` of `text` starts in its UTF-8 bytes. A part read by
+ * XmlText is edited at byte offsets, so a slice of the part's text found by its character index
+ * is placed by this: a sheet holding text of more than one byte per character before the slice
+ * has more bytes than characters there (the real-file check, r17, F2: every edit of the
+ * extension list landed that many bytes early, in the middle of the rule before it).
+ */
+function byteOffset(text: string, index: number): number {
+  return Buffer.byteLength(text.slice(0, index), 'utf8');
+}
+
+/**
+ * The splices found in a slice of a part, scanned on its own as `<tail>slice</tail>`, placed
+ * in the whole part: `start` is the slice's character index in `xml`.
+ */
+function placedSplices(xml: string, start: number, local: Splice[]): Splice[] {
+  const shift = byteOffset(xml, start) - TAIL_OPEN.length;
+  return local.map((splice) => ({ ...splice, from: splice.from + shift, to: splice.to + shift }));
+}
+
 // ---------------------------------------------------------------------------
 // The sheet's extension list
 
@@ -98,8 +121,9 @@ function ownExtensionList(xml: string, end: number): number {
 
 /**
  * The edits that move the rows stored in a worksheet's extension list
- * (x14 conditional formats and data validation, sparklines), as offsets into
- * `xml`; null when a formula there holds markup other than text.
+ * (x14 conditional formats and data validation, sparklines), as byte offsets
+ * into `xml`'s UTF-8, as XmlText places them; null when a formula there holds
+ * markup other than text.
  */
 export function extensionSplices(
   xml: string,
@@ -110,9 +134,11 @@ export function extensionSplices(
   const end = xml.lastIndexOf('</');
   const start = ownExtensionList(xml, end);
   if (start < 0) return [];
-  const prefix = '<tail>';
-  const part = new XmlText(`${prefix}${xml.slice(start, end)}</tail>`, EXTENSION_NAMES, maxDepth);
-  const at = (offset: number): number => offset - prefix.length + start;
+  const part = new XmlText(
+    `${TAIL_OPEN}${xml.slice(start, end)}</tail>`,
+    EXTENSION_NAMES,
+    maxDepth,
+  );
   const local: Splice[] = [];
   const gone = new Set<XmlElement>();
   for (const element of part.named('*:sqref')) {
@@ -162,17 +188,24 @@ export function extensionSplices(
     );
     if (shifted !== text) local.push(textSplice(element, shifted));
   }
-  return local.map((splice) => ({ ...splice, from: at(splice.from), to: at(splice.to) }));
+  return placedSplices(xml, start, local);
 }
 
 // ---------------------------------------------------------------------------
 // Anchors of embedded objects and form controls in the sheet
 
+/** The start tag of a list of embedded objects or form controls, in any prefix. */
+const OBJECT_LISTS = /<((?:\w+:)?(?:oleObjects|controls))(?=[\s/>])/;
+
 /**
  * The edits that move the anchors of embedded objects and form controls
- * stored in the worksheet (`<oleObjects>`, `<controls>`), as offsets into
- * `xml`: each corner follows its row, a corner on a deleted row moves to the
- * top of the next row left.
+ * stored in the worksheet (`<oleObjects>`, `<controls>`), as byte offsets into
+ * `xml`'s UTF-8: each corner follows its row, a corner on a deleted row moves
+ * to the top of the next row left. Each list is read on its own: Excel writes
+ * them inside `mc:AlternateContent`, a list in its Choice and maybe another in
+ * its Fallback, so what runs from the first list to the last is not balanced
+ * XML (the real-file check, r17, F3). Every list's anchors move, a Fallback
+ * copy's as its Choice's.
  */
 export function objectAnchorSplices(
   xml: string,
@@ -180,30 +213,29 @@ export function objectAnchorSplices(
   maxDepth: number,
   cols: AxisMap = AxisMap.identity(),
 ): Splice[] {
-  const starts = ['<oleObjects', '<controls']
-    .map((tag) => xml.indexOf(tag))
-    .filter((offset) => offset >= 0);
-  if (!starts.length) return [];
-  const start = Math.min(...starts);
-  // just after the last of the two lists' end tags
-  const end = Math.max(
-    ...['</oleObjects>', '</controls>'].map((tag) => {
-      const at = xml.lastIndexOf(tag);
-      return at < 0 ? -1 : at + tag.length;
-    }),
-  );
-  if (end < start) return [];
-  const prefix = '<tail>';
-  const part = new XmlText(
-    `${prefix}${xml.slice(start, end)}</tail>`,
-    ['tail', '*:from', '*:to', '*:row', '*:rowOff', '*:col', '*:colOff'],
-    maxDepth,
-  );
-  return cornerSplices(part, rows, cols).map((splice) => ({
-    ...splice,
-    from: splice.from - prefix.length + start,
-    to: splice.to - prefix.length + start,
-  }));
+  const splices: Splice[] = [];
+  // the lists come after the cells: no cell's text holds a tag
+  const lists = new RegExp(OBJECT_LISTS.source, 'g');
+  lists.lastIndex = Math.max(0, xml.lastIndexOf('</sheetData>'));
+  for (let open = lists.exec(xml); open; open = lists.exec(xml)) {
+    const tagEnd = xml.indexOf('>', open.index);
+    if (tagEnd < 0) break;
+    // an empty list holds no anchor
+    if (xml[tagEnd - 1] === '/') continue;
+    const close = `</${open[1]}>`;
+    const closeAt = xml.indexOf(close, tagEnd);
+    // a list left open: the sheet is not well-formed, which reading it has already refused
+    if (closeAt < 0) break;
+    const end = closeAt + close.length;
+    const part = new XmlText(
+      `${TAIL_OPEN}${xml.slice(open.index, end)}</tail>`,
+      ['tail', '*:from', '*:to', '*:row', '*:rowOff', '*:col', '*:colOff'],
+      maxDepth,
+    );
+    splices.push(...placedSplices(xml, open.index, cornerSplices(part, rows, cols)));
+    lists.lastIndex = end;
+  }
+  return splices;
 }
 
 const DIGITS = /^\d{1,10}$/;

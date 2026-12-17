@@ -25,6 +25,10 @@ import { contentTypeOf } from '../../../engine/common/content-types';
 import { mainPartOf, ROOT_RELATIONSHIPS } from '../../../engine/common/main-part';
 import { notRecalculatedNotice, staleCells } from '../../../engine/xlsx/recalc';
 import { asWorkbook, jsonBytes, Refused, refusingWith, type WorkContext } from './context';
+import { parseRange } from '../../../engine/xlsx/a1';
+import { cellKey, type CellModel, type SheetModel } from '../../../engine/xlsx/types';
+import type { SheetSize } from '../../../shared/api/versions';
+import { clipDeep } from '../../bounds';
 
 /** A file the engine failed on without saying why. */
 export const UNREADABLE =
@@ -248,4 +252,95 @@ export async function outline(
   const model = await ctx.models.model(args.kind, args.blob);
   if ('sheets' in model) return { sheets: model.sheets.map((s) => s.name), paragraphs: 0 };
   return { sheets: [], paragraphs: model.blocks.length };
+}
+
+/** What `sheetWindow` answers: the window, or why there is none. */
+export type SheetWindowPart =
+  | { refused: 'not-a-workbook' | 'no-such-sheet' }
+  | {
+      refused?: undefined;
+      sheets: SheetSize[];
+      sheet: SheetSize & { colWidths: Record<string, number>; merges: string[] };
+      window: { row: number; rows: number; col: number; cols: number };
+      cells: CellModel[];
+      notes: Record<string, string>;
+      noteAuthors: Record<string, string>;
+      clipped?: true;
+    };
+
+function sizeOf(sheet: SheetModel): SheetSize {
+  return {
+    name: sheet.name,
+    rowCount: sheet.rowCount,
+    colCount: sheet.colCount,
+    ...(sheet.hidden ? { hidden: true } : {}),
+    ...(sheet.state ? { state: sheet.state } : {}),
+  };
+}
+
+/**
+ * Some rows and columns of one sheet of a stored workbook, cut from the model this worker keeps,
+ * so only the window crosses to the request thread. Its cells are looked up one by one, never
+ * the sheet's whole, and every text in them is clipped (TEXT_SHOWN).
+ */
+export async function sheetWindow(
+  ctx: WorkContext,
+  args: {
+    kind: FileKind;
+    blob: string;
+    sheet?: string;
+    row: number;
+    rows: number;
+    col: number;
+    cols: number;
+  },
+): Promise<SheetWindowPart> {
+  if (args.kind !== 'xlsx') return { refused: 'not-a-workbook' };
+  const book = asWorkbook(await ctx.models.model('xlsx', args.blob));
+  const sheet =
+    args.sheet === undefined ? book.sheets[0] : book.sheets.find((x) => x.name === args.sheet);
+  if (!sheet) return { refused: 'no-such-sheet' };
+  // the window stops at the sheet's end
+  const rows = Math.max(0, Math.min(args.rows, sheet.rowCount - args.row + 1));
+  const cols = Math.max(0, Math.min(args.cols, sheet.colCount - args.col + 1));
+  const lastRow = args.row + rows - 1;
+  const lastCol = args.col + cols - 1;
+  let clipped = false;
+  const cut = () => {
+    clipped = true;
+  };
+  const cells: CellModel[] = [];
+  const notes: Record<string, string> = {};
+  const noteAuthors: Record<string, string> = {};
+  for (let r = args.row; r <= lastRow; r++) {
+    for (let c = args.col; c <= lastCol; c++) {
+      const key = cellKey(r, c);
+      const cell = sheet.cells[key];
+      if (cell) cells.push(clipDeep(cell, cut));
+      const note = sheet.notes?.[key];
+      if (note !== undefined) notes[key] = clipDeep(note, cut);
+      const author = sheet.noteAuthors?.[key];
+      if (author !== undefined) noteAuthors[key] = clipDeep(author, cut);
+    }
+  }
+  const colWidths: Record<string, number> = {};
+  for (let c = args.col; c <= lastCol; c++) {
+    const width = sheet.colWidths?.[c];
+    if (width !== undefined) colWidths[c] = width;
+  }
+  const merges = (sheet.merges ?? []).filter((range) => {
+    const { r1, c1, r2, c2 } = parseRange(range);
+    return (
+      rows > 0 && cols > 0 && r1 <= lastRow && r2 >= args.row && c1 <= lastCol && c2 >= args.col
+    );
+  });
+  return {
+    sheets: book.sheets.map(sizeOf),
+    sheet: { ...sizeOf(sheet), colWidths, merges },
+    window: { row: args.row, rows, col: args.col, cols },
+    cells,
+    notes,
+    noteAuthors,
+    ...(clipped ? { clipped: true as const } : {}),
+  };
 }

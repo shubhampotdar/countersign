@@ -147,6 +147,19 @@
   max-height: min(40vh, 22rem);
   overflow-y: auto;
 }
+.btn.cf-placed {
+  /* an option that says where a paragraph would go quotes two paragraphs: it wraps within the
+     card, where a button's words otherwise stay on one line and widen the page */
+  white-space: normal;
+  flex-wrap: wrap;
+  text-align: start;
+  max-width: 100%;
+}
+html:has(.merge-footer) {
+  /* while the footer is there, whatever is scrolled into view (an option tabbed to, a card jumped
+     to) stops clear of it, at most its cap plus its gap, rather than beneath it */
+  scroll-padding-bottom: calc(min(40vh, 22rem) + 12px);
+}
 /* why Merge waits, said when it is pressed meanwhile: kept in the page (a live region must be
    there before its words), taking no room until there is something to say */
 .merge-held-why {

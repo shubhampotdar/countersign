@@ -34,15 +34,18 @@ export function SideOption({
   selectable,
   chosen,
   onChoose,
+  plain = false,
 }: {
   side: Side;
   isPara: boolean;
+  /** a paragraph's wording as it reads, without its word changes (a rewrite, until asked) */
+  plain?: boolean;
   selectable: boolean;
   chosen: boolean;
   onChoose: () => void;
 }): ReactElement {
   const { version } = side;
-  const segments = parseSegments(version?.detail);
+  const segments = plain ? null : parseSegments(version?.detail);
   const replacement = isPara ? replacedWithOf(version) : [];
   return (
     <button

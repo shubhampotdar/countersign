@@ -7,7 +7,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import type Piscina from 'piscina';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
 import { DiskBlobStore } from '../../src/server/blobs/disk-blob-store';
 import { createLogger } from '../../src/server/log';
@@ -15,6 +16,7 @@ import { Refusal } from '../../src/server/errors';
 import { EnginePool, type PoolSettings } from '../../src/server/work/pool';
 import { asRequest } from '../../src/server/work/request-context';
 import { makeXlsx } from '../helpers';
+import { PATIENT, PATIENT_TEST_MS } from './harness';
 
 const pools: EnginePool[] = [];
 const roots: string[] = [];
@@ -22,7 +24,7 @@ const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(pools.splice(0).map((p) => p.close()));
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+}, PATIENT_TEST_MS);
 
 function open(settings: Partial<PoolSettings> = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'countersign-pool-'));
@@ -57,9 +59,29 @@ const asPerson = <T>(person: string, fn: () => Promise<T>, signal = new AbortCon
 
 /** Two workbooks whose diff keeps a worker busy for seconds. */
 async function slowPair(blobs: DiskBlobStore) {
-  const a = await blobs.put(await makeXlsx({ Sheet1: rows(1, 120_000) }));
-  const b = await blobs.put(await makeXlsx({ Sheet1: rows(2, 120_000) }));
-  return { a, b };
+  // made once (seconds of work), stored in each test's own blob store
+  slowBooks ??= Promise.all([
+    makeXlsx({ Sheet1: rows(1, 120_000) }),
+    makeXlsx({ Sheet1: rows(2, 120_000) }),
+  ]);
+  const [first, second] = await slowBooks;
+  return { a: await blobs.put(first), b: await blobs.put(second) };
+}
+let slowBooks: Promise<[Buffer, Buffer]> | undefined;
+
+/** The pool's piscina, for what only it knows: its workers and what waits for them. */
+const piscinaOf = (pool: EnginePool): Piscina => (pool as unknown as { pool: Piscina }).pool;
+
+/** Once one of `total` tasks runs in the pool's one worker and the rest wait: that worker. */
+async function oneRunning(pool: EnginePool, total: number) {
+  await vi.waitFor(() => {
+    expect(piscinaOf(pool).threads).toHaveLength(1);
+    expect(piscinaOf(pool).queueSize).toBe(total - 1);
+  }, PATIENT);
+  const [worker] = piscinaOf(pool).threads;
+  // workers are never retired here (no idle timeout): one that exits was stopped
+  const stopped = new Promise<void>((resolve) => worker.once('exit', () => resolve()));
+  return { stopped };
 }
 
 const rent = (value: number) =>
@@ -142,7 +164,6 @@ describe('the engine pool', () => {
     const { a, b } = await slowPair(blobs);
     const running = new AbortController();
     const waiting = new AbortController();
-    const started = Date.now();
     const first = asPerson(
       'user:ana',
       () => pool.run('diff', { kind: 'xlsx', a, b }),
@@ -155,12 +176,13 @@ describe('the engine pool', () => {
     );
     const firstDone = first.catch((e: unknown) => e);
     const secondDone = second.catch((e: unknown) => e);
-    await new Promise((r) => setTimeout(r, 300));
+    const { stopped } = await oneRunning(pool, 2);
     waiting.abort();
     running.abort();
     expect(await secondDone).toMatchObject({ code: 'unavailable' });
     expect(await firstDone).toMatchObject({ code: 'unavailable' });
-    expect(Date.now() - started).toBeLessThan(1500);
+    // the running one's worker was stopped, not left to finish the diff
+    await stopped;
     expect(pool.tasks).toBe(0);
     // the pool goes on with a new worker
     await expect(pool.run('checkList', { kind: 'xlsx' })).resolves.toBeInstanceOf(Array);
@@ -172,11 +194,11 @@ describe('the engine pool', () => {
     const runs = [1, 2, 3].map(() =>
       pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e),
     );
-    await new Promise((r) => setTimeout(r, 300));
-    const started = Date.now();
+    const { stopped } = await oneRunning(pool, 3);
     await pool.destroy();
     const outcomes = await Promise.all(runs);
-    expect(Date.now() - started).toBeLessThan(1500);
+    // at once: the one running did not finish its diff, its worker was stopped
+    await stopped;
     for (const o of outcomes) expect(o).toMatchObject({ code: 'unavailable' });
     expect(pool.ready()).toBe(false);
   });
@@ -185,16 +207,17 @@ describe('the engine pool', () => {
     const { pool, blobs } = open();
     const { a, b } = await slowPair(blobs);
     const run = pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e);
-    await new Promise((r) => setTimeout(r, 300));
+    const { stopped } = await oneRunning(pool, 1);
     let closed = false;
     const closing = pool.close().then(() => (closed = true));
-    await new Promise((r) => setTimeout(r, 100));
+    // the close waits for the task (a turn after it was asked for, nothing has ended it)
+    await new Promise((r) => setImmediate(r));
     expect(closed).toBe(false);
-    const started = Date.now();
     await pool.destroy();
     await closing;
-    expect(Date.now() - started).toBeLessThan(1500);
-    await run;
+    // it ended because the pool was destroyed, not because the task finished
+    await stopped;
+    expect(await run).toMatchObject({ code: 'unavailable' });
   });
 
   it('answers 503 with Retry-After when the queue is full', async () => {

@@ -44,6 +44,7 @@ import {
   COMMENTS_PART,
   EXTENSION_NAMES,
   linksOf,
+  linksResolved,
   Moves,
   noteShapes,
   owners,
@@ -261,8 +262,14 @@ function columnSettings(
  * Settings written as `name=value` joined by spaces, by name: split only
  * before the names given (a style's value holds spaces and `=` of its own).
  */
+const splitters = new Map<readonly string[], RegExp>();
+
 function settingsByName(text: string | undefined, names: readonly string[]): Map<string, string> {
-  const before = new RegExp(` (?=(?:${names.join('|')})=)`);
+  let before = splitters.get(names);
+  if (!before) {
+    before = new RegExp(` (?=(?:${names.join('|')})=)`);
+    splitters.set(names, before);
+  }
   return new Map(
     (text ?? '')
       .split(before)
@@ -283,6 +290,7 @@ function cellKinds(text: string | undefined): Map<string, string> {
 
 /** What differs between two columns' settings, as a person calls it. */
 function colPhrase(a: string | undefined, b: string | undefined): string[] {
+  if (a === b) return [];
   const [x, y] = [settingsByName(a, COL_SETTINGS), settingsByName(b, COL_SETTINGS)];
   const out = new Set<string>();
   for (const name of new Set([...x.keys(), ...y.keys()]))
@@ -309,11 +317,8 @@ function shellOf(xml: string, links: Map<string, string>): string {
     .filter((block) => block.local !== 'cols')
     .map((block) => block.text)
     .join('');
-  const resolved = inner.replace(
-    /\b(r:(?:id|embed|link|pict))="([^"]*)"/g,
-    (_, name: string, id: string) => `${name}="${links.get(id) ?? id}"`,
-  );
-  return `${root}${resolved}</worksheet>`;
+  // the links by what they point at, escaped: the shell is read as XML again (Moves.sheet)
+  return `${root}${linksResolved(inner, links)}</worksheet>`;
 }
 
 /**

@@ -6,20 +6,24 @@
  */
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../src/web/App';
 import { Loading, LOADING_SLOW_MS } from '../../src/web/components/states';
 import { ToastProvider } from '../../src/web/toast';
 import { fakeApi, notYet } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import { INSTANCE, PRIYA } from './instances';
+import { passTime, until } from './page-clock';
 
-const realSetTimeout = globalThis.setTimeout;
-beforeEach(() => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+// the two pages arrive lazily: loaded once here, they are there at once when the app asks, so
+// no case waits on the machine for them
+beforeAll(async () => {
+  await import('../../src/web/pages/change-request/ChangeRequestPage');
+  await import('../../src/web/pages/merge/MergePage');
 });
-afterEach(() => {
-  vi.useRealTimers();
+// the page's clock moves only when a case moves it (the setup puts real timers back after each)
+beforeEach(() => {
+  vi.useFakeTimers();
 });
 
 describe('loading that takes long', () => {
@@ -35,7 +39,7 @@ describe('loading that takes long', () => {
     ['the change request page', '/cr/5'],
     ['the merge page', '/cr/5/merge'],
   ])('%s says why it takes long', async (_name, at) => {
-    fakeApi({
+    const { calls } = fakeApi({
       '/instance': INSTANCE,
       '/me': PRIYA,
       '/bootstrap': bootstrap,
@@ -49,15 +53,9 @@ describe('loading that takes long', () => {
         </ToastProvider>
       </MemoryRouter>,
     );
-    // the page itself arrives (lazily, in real time) before its own wait starts
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await act(
-      () =>
-        new Promise((resolve) => {
-          realSetTimeout(resolve, 300);
-        }),
-    );
-    await act(() => vi.advanceTimersByTimeAsync(LOADING_SLOW_MS + 500));
+    // the page itself has arrived once it asks for its request: its own wait starts then
+    await until(() => calls.some((call) => call.path === '/change-requests/5'));
+    await passTime(LOADING_SLOW_MS + 500);
     expect(document.body.textContent).toContain('Still loading…');
     expect(document.body.textContent).toMatch(/merge.*large file/);
   });

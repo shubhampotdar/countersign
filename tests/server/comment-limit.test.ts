@@ -11,6 +11,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -41,12 +42,12 @@ beforeAll(async () => {
   ana = new ApiClient(server);
   await ok('POST', '/auth/sign-in', { email: 'ana@example.com', password: 'a long password' });
   workspaceId = services.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } }).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 it('lets one person post only so many comments in a while', async () => {
   const file = await services.wf.addFile(

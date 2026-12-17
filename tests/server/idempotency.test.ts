@@ -17,6 +17,8 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices;
@@ -48,12 +50,12 @@ beforeAll(async () => {
   workspaceId = s.wf.createWorkspace('Deals', '', {
     members: { ana: 'owner', ben: 'editor', vp: 'owner' },
   }).id;
-});
+}, PATIENT_TEST_MS);
 afterEach(() => vi.restoreAllMocks());
 afterAll(async () => {
   await server.close();
   s.close();
-});
+}, PATIENT_TEST_MS);
 
 /** A promise to hold the engine on, and what lets it go. */
 class Gate {
@@ -168,7 +170,7 @@ it('answers a repeat while the first is still running with 409 in_progress, then
     return run(name as never, args as never);
   }) as typeof s.engine.run);
   const first = save('ana', draftId, k, '5', at);
-  await vi.waitFor(() => expect(started).toBe(true));
+  await vi.waitFor(() => expect(started).toBe(true), PATIENT);
   const meanwhile = await save('ana', draftId, k, '5', at);
   expect(meanwhile.status).toBe(409);
   expect(meanwhile.json).toMatchObject({ reason: 'in_progress' });
@@ -383,7 +385,7 @@ describe('asking what became of a key', () => {
       return run(name as never, args as never);
     }) as typeof s.engine.run);
     const first = save('ana', draftId, k);
-    await vi.waitFor(() => expect(started).toBe(true));
+    await vi.waitFor(() => expect(started).toBe(true), PATIENT);
     expect(await outcome('ana', k)).toEqual({ state: 'running' });
     release();
     expect((await first).status).toBe(200);
@@ -405,7 +407,7 @@ describe('asking what became of a key', () => {
       return run(name as never, args as never);
     }) as typeof s.engine.run);
     const first = save('ana', draftId, k, '5', at);
-    await vi.waitFor(() => expect(started).toBe(true));
+    await vi.waitFor(() => expect(started).toBe(true), PATIENT);
     // what a second server on the same folder did at its start (now refused: serve.ts)
     asAnotherStart().releaseAbandoned();
     release();

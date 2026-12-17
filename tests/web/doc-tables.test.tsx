@@ -144,6 +144,82 @@ describe('a Word table in the document diff', () => {
   });
 });
 
+// a heading across both columns, and a name down two rows: Word's gridSpan and vMerge
+const MERGED_ROWS = [
+  ['Rent schedule', ''],
+  ['Office', '100'],
+  ['', '120'],
+];
+const merged = (rows: string[][]): DocBlock => ({
+  ...table(0, rows),
+  spans: [
+    [
+      { col: 2, row: 1 },
+      { col: 1, row: 0 },
+    ],
+    [
+      { col: 1, row: 2 },
+      { col: 1, row: 1 },
+    ],
+    [
+      { col: 1, row: 0 },
+      { col: 1, row: 1 },
+    ],
+  ],
+});
+const spanOf = (cell: Element): string =>
+  `${cell.textContent} ${cell.getAttribute('colspan') ?? 1}×${cell.getAttribute('rowspan') ?? 1}`;
+
+describe('a Word table with merged cells (fourteenth web look, should 7)', () => {
+  it('draws a merged cell once, across the columns and rows it covers', () => {
+    const page = draw(
+      { status: 'same', oldIndex: 0, newIndex: 0, segments: [] },
+      [merged(MERGED_ROWS)],
+      [merged(MERGED_ROWS)],
+    );
+    expect(
+      [...page.querySelectorAll('tr')].map((row) => [...row.querySelectorAll('td')].map(spanOf)),
+    ).toEqual([['Rent schedule 2×1'], ['Office 1×2', '100 1×1'], ['120 1×1']]);
+  });
+
+  it('keeps the merged cells in a redline, the change in its cell', () => {
+    const after = merged([
+      ['Rent schedule', ''],
+      ['Office', '130'],
+      ['', '120'],
+    ]);
+    const page = draw(
+      {
+        status: 'modified',
+        oldIndex: 0,
+        newIndex: 0,
+        segments: [
+          { op: 'eq', text: 'Rent schedule | \nOffice | ' },
+          { op: 'del', text: '100' },
+          { op: 'ins', text: '130' },
+          { op: 'eq', text: '\n | 120' },
+        ],
+      },
+      [merged(MERGED_ROWS)],
+      [after],
+    );
+    const cells = page.querySelectorAll('td');
+    expect(cells).toHaveLength(4);
+    expect(cells[0].getAttribute('colspan')).toBe('2');
+    expect(cells[1].getAttribute('rowspan')).toBe('2');
+    expect(cells[2].querySelector('ins')?.textContent).toBe('130');
+  });
+
+  it('a table without spans is drawn cell for cell, as before', () => {
+    const page = draw(
+      { status: 'same', oldIndex: 0, newIndex: 0, segments: [] },
+      [RENT_AFTER],
+      [RENT_AFTER],
+    );
+    expect(page.querySelectorAll('td[colspan], td[rowspan]')).toHaveLength(0);
+  });
+});
+
 describe('a changed paragraph keeps its formatting', () => {
   it('a bold word changed: the old word struck through in bold, the new one put in as written', () => {
     const before: DocBlock = {

@@ -14,7 +14,6 @@
  * no conflict, and the self-check finds the merge right.
  */
 import JSZip from 'jszip';
-import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { sameFormula } from '../../src/engine/xlsx/formula';
 import { mergeWorkbooks } from '../../src/engine/xlsx/merge';
@@ -163,6 +162,11 @@ function renamed(formula: string, kinds: Kind[]): string {
   return out;
 }
 
+/** Every non-empty set of the kinds, in order. */
+const SUBSETS: Kind[][] = [1, 2, 3, 4, 5, 6, 7].map((bits) =>
+  (['sheet', 'table', 'column'] as const).filter((_, i) => bits & (1 << i)),
+);
+
 const namesAfter = (kinds: Kind[]): Names => ({
   sheet: kinds.includes('sheet') ? NEW.sheet : OLD.sheet,
   table: kinds.includes('table') ? NEW.table : OLD.table,
@@ -193,44 +197,46 @@ async function withCells(name: string, extra = ''): Promise<Buffer> {
 }
 
 describe('renames carried through the other side’s formulas', () => {
+  // all 392 cases, each once (it drew 150 at random, repeating some and missing others, and each
+  // merge recalculated the workbook, though only formulas, conflicts and the self-check's residue,
+  // which compares formulas as written, are looked at)
   it('generated: every kind, both directions, a formula added or edited', () => {
-    fc.assert(
-      fc.property(
-        fc.subarray<Kind>(['sheet', 'table', 'column'], { minLength: 1 }),
-        fc.constantFrom<Side>('main', 'branch'),
-        fc.subarray<Kind>(['sheet', 'table', 'column'], { minLength: 1 }),
-        fc.constantFrom('add', 'edit'),
-        fc.boolean(),
-        (kinds, renamer, used, how, widened) => {
-          const base = book(OLD);
-          // the renaming side may add a column to the table too: its columns then pair by id
-          const renaming = book(namesAfter(kinds), {}, ['Rate'], widened);
-          // the other side's formula, with the starting point's names: a new row, or B1 edited
-          const formula = used.map((kind) => USES[kind]).join('+');
-          const target = how === 'add' ? 'B5' : 'B1';
-          const writing = book(OLD, { [target]: formula });
-          const [main, branch] = renamer === 'main' ? [renaming, writing] : [writing, renaming];
-          const result = mergeWorkbooks(base, main, branch);
-          expect(result.conflicts, JSON.stringify({ kinds, renamer, used, how, widened })).toEqual(
-            [],
-          );
-          const sum = result.model.sheets.find((sheet) => sheet.name === 'Sum');
-          const { r, c } = at(target);
-          const merged = sum?.cells[cellKey(r, c)]?.formula ?? '';
-          const want = renamed(formula, kinds);
-          expect(sameFormula(merged, want), `${merged} is not ${want}`).toBe(true);
-          // the renaming side's own formulas stay as it wrote them
-          const others = Object.entries(summary(namesAfter(kinds))).filter(([a1]) => a1 !== target);
-          for (const [a1, own] of others) {
-            const cell = sum?.cells[cellKey(at(a1).r, at(a1).c)];
-            expect(sameFormula(cell?.formula ?? '', own), `${a1}: ${cell?.formula}`).toBe(true);
-          }
-          const check = selfCheckXlsx(base, main, branch, result.model, result.conflicts);
-          expect(check.residue, JSON.stringify({ kinds, renamer, used, how, widened })).toEqual([]);
-        },
-      ),
-      { numRuns: 150 },
-    );
+    let checked = 0;
+    for (const kinds of SUBSETS)
+      for (const renamer of ['main', 'branch'] as Side[])
+        for (const used of SUBSETS)
+          for (const how of ['add', 'edit'] as const)
+            for (const widened of [false, true]) {
+              const what = JSON.stringify({ kinds, renamer, used, how, widened });
+              const base = book(OLD);
+              // the renaming side may add a column to the table too: its columns then pair by id
+              const renaming = book(namesAfter(kinds), {}, ['Rate'], widened);
+              // the other side's formula, with the starting point's names: a new row, or B1 edited
+              const formula = used.map((kind) => USES[kind]).join('+');
+              const target = how === 'add' ? 'B5' : 'B1';
+              const writing = book(OLD, { [target]: formula });
+              const [main, branch] = renamer === 'main' ? [renaming, writing] : [writing, renaming];
+              // what recalculation gives is not looked at, so it is not run
+              const result = mergeWorkbooks(base, main, branch, {}, { recalc: false });
+              expect(result.conflicts, what).toEqual([]);
+              const sum = result.model.sheets.find((sheet) => sheet.name === 'Sum');
+              const { r, c } = at(target);
+              const merged = sum?.cells[cellKey(r, c)]?.formula ?? '';
+              const want = renamed(formula, kinds);
+              expect(sameFormula(merged, want), `${merged} is not ${want}`).toBe(true);
+              // the renaming side's own formulas stay as it wrote them
+              const others = Object.entries(summary(namesAfter(kinds))).filter(
+                ([a1]) => a1 !== target,
+              );
+              for (const [a1, own] of others) {
+                const cell = sum?.cells[cellKey(at(a1).r, at(a1).c)];
+                expect(sameFormula(cell?.formula ?? '', own), `${a1}: ${cell?.formula}`).toBe(true);
+              }
+              const check = selfCheckXlsx(base, main, branch, result.model, result.conflicts);
+              expect(check.residue, what).toEqual([]);
+              checked++;
+            }
+    expect(checked).toBe(7 * 2 * 7 * 2 * 2);
   });
 
   it('a defined name one side deleted, used by a formula the other added or edited: a conflict naming both', () => {

@@ -28,6 +28,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const PASSWORD = 'a long password';
@@ -73,14 +74,14 @@ beforeAll(async () => {
     role: 'member',
     password: PASSWORD,
   });
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   for (const { s, server } of Object.values(worlds)) {
     await server.close();
     await s.close();
   }
-});
+}, PATIENT_TEST_MS);
 
 /** A browser signed in as `userId`, with a session of its own. */
 function browserOf(w: World, userId: string): ApiClient {
@@ -482,7 +483,8 @@ beforeAll(async () => {
       });
       // a cell to ask about
       if (unfilled) return null;
-      return route.endsWith('/blame') ? `${filled}?sheet=S&r=1&c=2` : filled;
+      if (route.endsWith('/blame')) return `${filled}?sheet=S&r=1&c=2`;
+      return route.endsWith('/trace/:b') ? `${filled}?side=new&sheet=S&r=1&c=2` : filled;
     };
     const made = new ApiClient(server);
     made.cookie = `${sessionCookieName(false)}=${startSession(s.identity, id, CLIENT).token}`;
@@ -544,14 +546,14 @@ beforeAll(async () => {
       gets: gets(s).filter((route) => !realGets.has(route)),
     };
   }
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   for (const { s, server } of Object.values(askers)) {
     await server.close();
     await s.close();
   }
-});
+}, PATIENT_TEST_MS);
 
 /** Each GET answered with the header, and whether it was made for the one who asks. */
 async function madeForTheAsker(a: Asker): Promise<{ found: string[]; problems: string[] }> {

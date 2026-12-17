@@ -83,12 +83,22 @@ const TEMPLATES = [
   () => 'IFERROR(Rate*2,0)',
 ];
 
-const ROWS = 6;
+/**
+ * A row for every template, so each built workbook holds all of them, in an
+ * order drawn per case: a recalculation costs about the same for 19 rows as
+ * for 6 (building the engine is most of it, 15 to 30 ms), so each case checks
+ * every template against its edits where it checked six drawn at random
+ * (round 18: 150 cases of six took 18 s alone and failed the 30 s timeout under load).
+ */
+const ROWS = TEMPLATES.length;
 
 const builtWorkbook = fc
   .record({
     numbers: fc.array(fc.integer({ min: -5, max: 9 }), { minLength: ROWS, maxLength: ROWS }),
-    formulas: fc.array(fc.nat(TEMPLATES.length - 1), { minLength: ROWS, maxLength: ROWS }),
+    formulas: fc.shuffledSubarray(
+      TEMPLATES.map((_, i) => i),
+      { minLength: ROWS, maxLength: ROWS },
+    ),
     blanks: fc.array(fc.boolean(), { minLength: ROWS, maxLength: ROWS }),
   })
   .map(({ numbers, formulas, blanks }) => {
@@ -151,7 +161,8 @@ describe('narrowed recalculation against a full one', () => {
           expect(disagreements(main, branch)).toEqual([]);
         },
       ),
-      { numRuns: 150 },
+      // every template in every case: 50 cases check each against more edits than 150 cases of six did
+      { numRuns: 50 },
     );
   });
 

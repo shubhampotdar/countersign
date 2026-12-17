@@ -21,7 +21,9 @@
  * followed when the rest of the record stayed the same; when a side changed
  * keys and records together, those records are not checked.
  */
+import { typedText } from '../common/conflicts';
 import { must } from '../common/must';
+import { lettersToCol } from './a1';
 import type { MergeConflict } from '../types';
 import { cellList, type CellModel, type SheetModel, type WorkbookModel } from './types';
 import { formatValue } from './values';
@@ -267,6 +269,10 @@ function checkSheet(
   decidedColumns: ReadonlySet<number>,
   /** rows a decision read another way: a decision may place records by row, so only a record written twice is held */
   onlyCounts = false,
+  /** the merged sheet's cells a person typed a value into (`r:c`): decided, not compared */
+  typed: ReadonlySet<string> = new Set(),
+  /** keys both sides added that a person decided to keep twice */
+  keptTwice: ReadonlySet<string> = new Set(),
 ): string[] {
   const rows = {
     base: rowsOf(sheets.base),
@@ -315,6 +321,8 @@ function checkSheet(
       names,
       sheets.merged.name,
       onlyCounts,
+      typed,
+      keptTwice,
     );
   }
   return [];
@@ -331,6 +339,8 @@ function checkByKey(
   names: string[],
   sheetName: string,
   onlyCounts = false,
+  typed: ReadonlySet<string> = new Set(),
+  keptTwice: ReadonlySet<string> = new Set(),
 ): string[] {
   const findings: string[] = [];
   /** a finding that holds whatever a decision chose: no version holds a key twice */
@@ -344,6 +354,10 @@ function checkByKey(
   // the merged file's records by key; a key held twice is said, its records not compared
   const merged: Keyed = new Map();
   const twice = new Set<string>();
+  /** a merged record's columns a person typed a value into: what they decided, held to nothing */
+  const typedIn = new Map<string, Set<string>>();
+  /** the keys of merged records whose key a person typed (the eighteenth review, should 5) */
+  const typedKeys: string[] = [];
   {
     const keyCols = keyNames.map((name) => must(mergedHeader.names.get(name), 'a key column'));
     const columnOf = new Map<number, string>();
@@ -360,6 +374,13 @@ function checkByKey(
       if (keyToken === undefined || keyToken === '=') continue;
       if (merged.has(keyToken)) twice.add(keyToken);
       merged.set(keyToken, record);
+      const decided = new Set<string>();
+      for (const cell of cells) {
+        const name = columnOf.get(cell.c);
+        if (name !== undefined && typed.has(`${r}:${cell.c}`)) decided.add(name);
+      }
+      if (decided.size) typedIn.set(keyToken, decided);
+      if (keyCols.some((c) => typed.has(`${r}:${c}`))) typedKeys.push(keyToken);
     }
   }
   const loose = new Set([...fromMain.loose, ...fromDraft.loose]);
@@ -373,13 +394,19 @@ function checkByKey(
     for (const k of keys) expected.add(k);
     const at = keys.find((k) => merged.has(k));
     if (at === undefined) {
+      // a record whose key a person typed is that record, as decided
+      if (typedKeys.length) {
+        expected.add(must(typedKeys.shift(), 'a typed key'));
+        return;
+      }
       say(`the record ${label} is not in the merged file`);
       return;
     }
     if (twice.has(at)) return;
     const record = must(merged.get(at), 'a record found');
+    const decided = typedIn.get(at);
     for (const name of names) {
-      if (keyNames.includes(name)) continue;
+      if (keyNames.includes(name) || decided?.has(name)) continue;
       const allowed = cell(name);
       const got = record.get(name);
       if (got === '=' || allowed.includes('=')) continue;
@@ -440,7 +467,8 @@ function checkByKey(
     hold(shown(k), [k], (name) => [d.get(name)]);
   }
   for (const k of twice)
-    if (!loose.has(k)) counted(`the record ${shown(k)} is in the merged file twice`);
+    if (!loose.has(k) && !keptTwice.has(k))
+      counted(`the record ${shown(k)} is in the merged file twice`);
   for (const k of merged.keys())
     if (!expected.has(k) && !loose.has(k) && !base.has(k))
       say(`the record ${shown(k)} is in the merged file, but in none of the three versions`);
@@ -475,6 +503,23 @@ export function checkRecordsByKey(
   );
   // columns of the starting point a decision kept or deleted whole (`col|sheet|column`): a cell
   // there may hold what the decision left, not what the three versions give
+  // keys both sides added, kept twice by a decision (merge-axis.ts `sameKeyAdded`), by base sheet
+  const keptTwice = new Map<string, Set<string>>();
+  for (const one of conflicts) {
+    if (!(one.id ?? '').startsWith('rowaddadd|') || one.resolution !== 'both') continue;
+    const [, sheet, , , ...key] = one.id.split('|');
+    const set = keptTwice.get(sheet.toLowerCase()) ?? new Set<string>();
+    keptTwice.set(sheet.toLowerCase(), set.add(key.join('|')));
+  }
+  // cells a person typed a value into, by merged sheet (`r:c`): decided, as typed
+  const typed = new Map<string, Set<string>>();
+  for (const one of conflicts) {
+    if (one.kind !== 'cell' || !one.resolution || typedText(one.resolution) === undefined) continue;
+    const at = /^([A-Za-z]{1,3})(\d+)$/.exec(one.location ?? '');
+    if (!at) continue;
+    const set = typed.get(one.sheet.toLowerCase()) ?? new Set<string>();
+    typed.set(one.sheet.toLowerCase(), set.add(`${at[2]}:${lettersToCol(at[1])}`));
+  }
   const decidedColumns = new Map<string, Set<number>>();
   for (const one of conflicts) {
     if (!one.kind.startsWith('col-')) continue;
@@ -493,7 +538,13 @@ export function checkRecordsByKey(
     if (!m || !d || !w) continue;
     const sheets = { base: sheet, main: m, draft: d, merged: w };
     out.push(
-      ...checkSheet(sheets, decidedColumns.get(name) ?? new Set(), readAnotherWay.has(name)),
+      ...checkSheet(
+        sheets,
+        decidedColumns.get(name) ?? new Set(),
+        readAnotherWay.has(name),
+        typed.get(w.name.toLowerCase()),
+        keptTwice.get(name),
+      ),
     );
   }
   return out;

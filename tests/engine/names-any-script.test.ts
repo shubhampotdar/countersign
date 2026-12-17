@@ -10,9 +10,8 @@
  * Generated: a workbook whose defined names and sheet names come from many
  * scripts, and its twin with Latin names in their places. After the same
  * edit, every formula has the twin's value, and nothing is marked that the
- * twin does not mark.
+ * twin does not mark. Every rate with every base, every sheet with each.
  */
-import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { recalcModel, withReadableNames } from '../../src/engine/xlsx/recalc';
 import { cellKey, type CellModel, type Workbook } from '../../src/engine/xlsx/types';
@@ -89,28 +88,52 @@ function after(book: Book, to: number) {
   };
 }
 
+const SHEETS = [...FOREIGN_SHEETS, 'Data'];
+const BASES = [...FOREIGN, 'Base'];
+
+/**
+ * Every rate with every other base, each on the sheet that meets a rate or a
+ * base that sheet has not met yet; `covered` holds the sheet pairs met.
+ */
+function pairwise() {
+  const covered = new Set<string>();
+  const cases: Array<{ sheet: string; rate: string; base: string }> = [];
+  for (const rate of FOREIGN)
+    for (const base of BASES) {
+      if (rate === base) continue;
+      const pairs = (sheet: string) => [`${sheet}|rate ${rate}`, `${sheet}|base ${base}`];
+      const fresh = (sheet: string) => pairs(sheet).filter((pair) => !covered.has(pair)).length;
+      const sheet = SHEETS.reduce((best, one) => (fresh(one) > fresh(best) ? one : best));
+      for (const pair of pairs(sheet)) covered.add(pair);
+      cases.push({ sheet, rate, base });
+    }
+  return { cases, covered };
+}
+
 describe('names in any script are computed', () => {
+  // every rate with every base, and every sheet with every rate and every base: 90 workbooks, the
+  // new value running over 2..9 across them (it drew 200 of the 3,240 at random, no pair sure to
+  // come, and recalculated the Latin twin each time, though the twin depends on the value alone)
   it('generated: every script, as a name and as a sheet’s name, against a Latin twin', () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom(...FOREIGN_SHEETS, 'Data'),
-        fc.constantFrom(...FOREIGN),
-        fc.constantFrom(...FOREIGN, 'Base'),
-        fc.integer({ min: 2, max: 9 }),
-        (sheet, rate, base, to) => {
-          fc.pre(rate !== base);
-          const foreign = after({ sheet, names: [rate, base] }, to);
-          const latin = after({ sheet: 'Data', names: ['Rate', 'BaseValue'] }, to);
-          const said = JSON.stringify({ sheet, rate, base, to });
-          expect(foreign.stale, said).toEqual(latin.stale);
-          // the text formula holds the name itself
-          expect(foreign.values.slice(0, 4), said).toEqual(latin.values.slice(0, 4));
-          expect(foreign.values[4], said).toBe(`${rate}${to}`);
-          expect(foreign.notice, said).toBeUndefined();
-        },
-      ),
-      { numRuns: 200 },
-    );
+    const latin = new Map<number, ReturnType<typeof after>>();
+    const twin = (to: number) => {
+      const known = latin.get(to) ?? after({ sheet: 'Data', names: ['Rate', 'BaseValue'] }, to);
+      latin.set(to, known);
+      return known;
+    };
+    const { cases, covered } = pairwise();
+    expect(cases).toHaveLength(FOREIGN.length * (BASES.length - 1));
+    expect(covered.size).toBe(SHEETS.length * (FOREIGN.length + BASES.length));
+    for (const [i, { sheet, rate, base }] of cases.entries()) {
+      const to = 2 + (i % 8);
+      const foreign = after({ sheet, names: [rate, base] }, to);
+      const said = JSON.stringify({ sheet, rate, base, to });
+      expect(foreign.stale, said).toEqual(twin(to).stale);
+      // the text formula holds the name itself
+      expect(foreign.values.slice(0, 4), said).toEqual(twin(to).values.slice(0, 4));
+      expect(foreign.values[4], said).toBe(`${rate}${to}`);
+      expect(foreign.notice, said).toBeUndefined();
+    }
   });
 
   it('the review’s case: a Cyrillic name and a Chinese one, recalculated and not marked', () => {

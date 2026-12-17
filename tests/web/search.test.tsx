@@ -11,6 +11,7 @@ import { App } from '../../src/web/App';
 import { fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import workspace from './fixtures/workspaces-1.json';
+import { until } from './page-clock';
 import { ADA, INSTANCE } from './instances';
 
 const FOUND = { ...workspace.requests[0], workspace: { id: 1, name: 'Harbor Way' } };
@@ -111,9 +112,12 @@ describe('finding change requests', () => {
     fireEvent.change(box, { target: { value: 'le' } });
     fireEvent.change(box, { target: { value: 'lease' } });
     await waitFor(() => expect(app.address).toBe('?q=lease'));
-    await new Promise((resolve) => {
-      setTimeout(resolve, 100);
-    });
+    // both searches were sent; the list shows the later one's answer
+    await until(
+      () =>
+        calls.some((c) => c.path === '/change-requests?q=le') &&
+        (screen.queryAllByTestId('request-row')[0]?.textContent ?? '').includes(FOUND.title),
+    );
     expect(calls.map((c) => c.path)).toContain('/change-requests?q=le');
     const rows = screen.getAllByTestId('request-row');
     expect(rows.map((row) => row.textContent).join()).not.toContain(OLDER.title);

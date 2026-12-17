@@ -82,7 +82,7 @@ async function downloadLatest(): Promise<void> {
       <App />
     </MemoryRouter>,
   );
-  fireEvent.click(await screen.findByTestId('download-latest', undefined, { timeout: 5000 }));
+  fireEvent.click(await screen.findByTestId('download-latest'));
 }
 
 describe('Download latest', () => {

@@ -202,6 +202,36 @@ describe('the evidence page', () => {
     expect(table.textContent).not.toContain('name::TaxRate');
   });
 
+  it('records a decision by the option’s own words, where the merge kept them (minor 11)', async () => {
+    const decidedBy = { id: 'priya', name: 'Priya Shah', title: 'Analyst' };
+    const moved = {
+      id: 'paramove|6',
+      kind: 'paragraph',
+      location: 'Paragraph 7',
+      label: null,
+      problem: 'Both moved this paragraph.',
+      startingPoint: 'The Buyer elects…',
+      main: 'The Buyer elects…',
+      draft: 'The Buyer elects…',
+      decidedBy,
+      decidedAt: evidence.generatedAt,
+    };
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      conflicts: [
+        { ...moved, decision: 'branch', decisionLabel: 'Where the draft moved it' },
+        { ...moved, id: 'para|8', decision: 'branch' },
+      ],
+    });
+    const table = await screen.findByTestId('evidence-conflicts');
+    const decisions = within(table)
+      .getAllByRole('cell')
+      .filter((cell) => cell.getAttribute('data-label') === 'Decision')
+      .map((cell) => cell.querySelector('b')?.textContent);
+    // an older pack, with no label, keeps today's words
+    expect(decisions).toEqual(['Where the draft moved it', 'used the draft']);
+  });
+
   it('says which lists it cut and how long each is, and marks each value cut short', async () => {
     const decidedBy = { id: 'priya', name: 'Priya Shah', title: 'Analyst' };
     const decided = {

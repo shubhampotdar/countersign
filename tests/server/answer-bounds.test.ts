@@ -27,6 +27,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices | undefined;
@@ -36,7 +37,7 @@ afterEach(async () => {
   await s?.close();
   server = undefined;
   s = undefined;
-});
+}, PATIENT_TEST_MS);
 
 const KB = 1024;
 /** the most any one answer may be, whatever the files */

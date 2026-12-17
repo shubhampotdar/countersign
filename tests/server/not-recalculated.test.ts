@@ -13,6 +13,8 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -51,12 +53,12 @@ beforeAll(async () => {
   ana = new ApiClient(server);
   await ok('POST', '/auth/sign-in', { email: 'ana@example.com', password: 'a long password' });
   workspaceId = services.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } }).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 describe('cells the app could not recalculate', () => {
   it('are known to the diff, the checks and the version page, and only for that version', async () => {
@@ -86,7 +88,7 @@ describe('cells the app could not recalculate', () => {
       const builtIn = page.checks.filter((c) => c.source === 'built-in');
       expect(builtIn.length).toBeGreaterThan(0);
       expect(builtIn.some((c) => c.status === 'not-run' && /S!B1/.test(c.summary))).toBe(true);
-    });
+    }, PATIENT);
 
     expect(staleIn(await ok('GET', `/versions/${written.id}/view`))).toEqual(['S:1:2']);
 
@@ -139,7 +141,7 @@ describe('cells the app could not recalculate', () => {
               'This formula was not recalculated: it shows the value it had before the change.',
           },
         ]);
-    });
+    }, PATIENT);
     const blocked = (await page()).blockers;
     expect(blocked).toContain(
       `2 checks could not run because 1 formula was not recalculated (Rent!B1). ${ADVICE}`,
@@ -162,6 +164,6 @@ describe('cells the app could not recalculate', () => {
       // every check ran: passed, or found nothing to check
       expect(builtIn.filter((c) => !['passed', 'neutral'].includes(c.status))).toEqual([]);
       expect(now.blockers.join(' ')).not.toMatch(/could not run/);
-    });
+    }, PATIENT);
   });
 });

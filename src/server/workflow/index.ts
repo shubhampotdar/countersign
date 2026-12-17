@@ -9,7 +9,7 @@
  * plain functions of that core.
  */
 import { ANSWER_WITHIN_MS } from './merge-rules';
-import type { FileKind } from '../../engine';
+import type { FileKind, Pos } from '../../engine';
 import type { BlobStore } from '../blobs/blob-store';
 import type { Db } from '../db';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
@@ -20,6 +20,8 @@ import type { VersionRow } from '../db/tables/versions';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import { errorFields, type Logger } from '../log';
 import type { EngineWork } from '../work/engine-work';
+import type { SheetWindowPart } from '../work/tasks/files';
+import type { TracePart } from '../work/tasks/comparing';
 import * as changeRequests from './change-requests';
 import * as approvals from './approvals';
 import * as checks from './checks';
@@ -86,6 +88,28 @@ export class Workflow {
   /** The parsed model of a stored file, as JSON for the browser (cached). */
   modelJson(kind: FileKind, blob: string): Promise<Uint8Array> {
     return this.results.of('modelJson', { kind, blob });
+  }
+
+  /** Some rows and columns of one sheet of a stored workbook (not cached: the worker keeps the model). */
+  sheetWindow(
+    kind: FileKind,
+    blob: string,
+    at: { sheet?: string; row: number; rows: number; col: number; cols: number },
+  ): Promise<SheetWindowPart> {
+    return this.engine.run('sheetWindow', { kind, blob, ...at });
+  }
+
+  /** Following formulas from one cell of a comparison of two stored workbooks. */
+  traceCell(args: {
+    a: string;
+    b: string;
+    side: 'new' | 'old';
+    sheet: string;
+    r: number;
+    c: number;
+    outputs: Array<{ id: number; label: string; before: Pos | null; after: Pos | null }>;
+  }): Promise<TracePart> {
+    return this.engine.run('traceCell', args);
   }
 
   // workspaces and files

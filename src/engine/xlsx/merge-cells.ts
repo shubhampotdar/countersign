@@ -21,7 +21,7 @@ import {
   transformFormula,
   type SheetTransform,
 } from './formula';
-import { recordRanges } from './range-records';
+import { recordRangesDetailed, type RecordRanges } from './range-records';
 import { colLabel, joinLabels, rowLabel } from './labels';
 import { spilledCells } from './align';
 import {
@@ -668,14 +668,14 @@ class CellMerger {
    * inserting, moving, sorting): each range covering every record any
    * version's covers (range-records.ts). Undefined otherwise.
    */
-  private recordRanges(base: SideCell, main: SideCell, branch: SideCell): string | undefined {
+  private recordRanges(base: SideCell, main: SideCell, branch: SideCell): RecordRanges | undefined {
     const [was, mine, theirs] = [base.cell?.formula, main.cell?.formula, branch.cell?.formula];
     if (!this.fromBase || was === undefined || mine === undefined || theirs === undefined)
       return undefined;
     if (!was.includes(':')) return undefined;
     const fromBase = this.fromBase;
     const from = (side: Side) => (name: string) => fromBase[side].get(name.toLowerCase());
-    return recordRanges({
+    return recordRangesDetailed({
       base: { formula: was, sheet: base.sheet.name },
       main: { formula: mine, sheet: main.sheet.name },
       branch: { formula: theirs, sheet: branch.sheet.name },
@@ -715,7 +715,14 @@ class CellMerger {
     const mainSame = sameContent(mainContent, baseContent);
     const branchSame = sameContent(branchContent, baseContent);
     // a formula whose ranges each side changed only by its own rows: its ranges cover every record
-    const records = this.recordRanges(base, main, branch);
+    const recorded = this.recordRanges(base, main, branch);
+    const records = recorded?.formula;
+    const position0: Pos = { sheet: at.planSheet.name, r: at.r, c: at.c };
+    // a side's own edit of the formula's text (a wrapper, a constant) is that side's change
+    for (const side of recorded?.edited ?? []) {
+      this.counts[side === 'main' ? 'fromMain' : 'fromBranch']++;
+      this.changedBy[side].push(position0);
+    }
     // a formula a side left as the starting point typed it, though its rows moved under it (a sort,
     // which Excel does not move references for): that side did not touch it (should 2)
     const asTyped = (source: SideCell): boolean =>
@@ -729,7 +736,10 @@ class CellMerger {
       this.movedOnly(base, 'branch', branch);
     const position: Pos = { sheet: at.planSheet.name, r: at.r, c: at.c };
     let take: Side = 'main';
-    if (mainUnchanged && branchUnchanged)
+    if (records !== undefined && recorded?.edited.length === 1)
+      // one side edited the formula's text (a wrapper, a constant): its cell, with its value
+      take = recorded.edited[0];
+    else if (mainUnchanged && branchUnchanged)
       // the copy that is the starting point's where the result has it; a break a side made is that
       // side's; a formula left as typed where the side's rows moved under it reads as that side's file
       take = brokenOnlyIn(branch, main)

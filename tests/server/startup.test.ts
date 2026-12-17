@@ -13,6 +13,7 @@ import { createLogger } from '../../src/server/log';
 import { MigrationError } from '../../src/server/db/migrate';
 import { makeDemoDatabase } from '../../src/server/demo/data';
 import { databaseProblem, DEMO_WARNING, serve, StartupError } from '../../src/server/serve';
+import { PATIENT_TEST_MS } from './harness';
 
 let root: string;
 let taken: Server;
@@ -24,12 +25,12 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', resolve));
   const address = taken.address();
   port = typeof address === 'object' && address ? address.port : 0;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await new Promise<void>((resolve) => taken.close(() => resolve()));
   rmSync(root, { recursive: true, force: true });
-});
+}, PATIENT_TEST_MS);
 
 /** Run the server with these settings and the lines it logs; it must stop on its own. */
 async function start(

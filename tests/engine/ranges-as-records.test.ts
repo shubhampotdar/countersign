@@ -1,0 +1,460 @@
+/**
+ * Ranges as records, everywhere a range is stored (the eighteenth review).
+ *
+ * Must 2: each range inside a formula covers the records, whatever else
+ * the formula says. A side's own edit to the text (a wrapper, a constant) is
+ * merged as text. A range a side lengthened or shortened keeps that side's
+ * intent and still takes in rows the other side inserted strictly inside it.
+ * Must 3 and should 4: names, conditional formats, validations, charts,
+ * tables, and totals on another sheet follow the records the same way, and
+ * the self-check holds every one of them to it. The rest of the round's
+ * workbook items close the file: a typed decision on a keyed sheet (should 5),
+ * a sort against inserts (should 8, minor 11), sorted dates in an approximate
+ * lookup (should 9), and the same new key added by both sides (should 10).
+ */
+import JSZip from 'jszip';
+import { describe, expect, it } from 'vitest';
+import { must } from '../../src/engine/common/must';
+import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import { tableBook } from './builders/table-book';
+import { buildZip } from './builders/zip';
+
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PR = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+
+type Cell = number | string | null | { f: string; v?: number } | { date: number };
+interface Sheet {
+  name: string;
+  rows: Cell[][];
+  /** worksheet XML after sheetData: conditional formats, validations */
+  tail?: string;
+}
+
+const esc = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const letter = (c: number) => String.fromCharCode(64 + c);
+
+function sheetXml(sheet: Sheet): string {
+  const rows = sheet.rows
+    .map((row, i) => {
+      const cells = row
+        .map((v, j) => {
+          const ref = `${letter(j + 1)}${i + 1}`;
+          if (v === null || v === '') return '';
+          if (typeof v === 'number') return `<c r="${ref}"><v>${v}</v></c>`;
+          if (typeof v === 'string')
+            return `<c r="${ref}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`;
+          if ('date' in v) return `<c r="${ref}" s="1"><v>${v.date}</v></c>`;
+          return `<c r="${ref}"><f>${esc(v.f)}</f>${v.v === undefined ? '' : `<v>${v.v}</v>`}</c>`;
+        })
+        .join('');
+      return cells ? `<row r="${i + 1}">${cells}</row>` : '';
+    })
+    .join('');
+  return `${XML}<worksheet xmlns="${MAIN}" xmlns:r="${R}"><sheetData>${rows}</sheetData>${sheet.tail ?? ''}</worksheet>`;
+}
+
+/** A workbook of `sheets`, with defined names; sheet 1 may carry a chart whose values read `chart`. */
+function xlsx(sheets: Sheet[], names: Record<string, string> = {}, chart?: string): Buffer {
+  const overrides = [
+    `<Override PartName="/xl/workbook.xml" ContentType="${CT}.sheet.main+xml"/>`,
+    `<Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/>`,
+    ...sheets.map(
+      (_, i) =>
+        `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`,
+    ),
+    ...(chart
+      ? [
+          '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>',
+          '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>',
+        ]
+      : []),
+  ];
+  const definedNames = Object.entries(names)
+    .map(([name, formula]) => `<definedName name="${name}">${esc(formula)}</definedName>`)
+    .join('');
+  const parts = sheets.map((sheet, i) => {
+    let content = sheetXml(sheet);
+    if (chart && i === 0)
+      content = content.replace('</worksheet>', '<drawing r:id="rD"/></worksheet>');
+    return { name: `xl/worksheets/sheet${i + 1}.xml`, content };
+  });
+  const chartParts = chart
+    ? [
+        {
+          name: 'xl/worksheets/_rels/sheet1.xml.rels',
+          content: `${XML}<Relationships xmlns="${PR}"><Relationship Id="rD" Type="${R}/drawing" Target="../drawings/drawing1.xml"/></Relationships>`,
+        },
+        {
+          name: 'xl/drawings/drawing1.xml',
+          content: `${XML}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor><xdr:from><xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>12</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>15</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="${R}" r:id="rC"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`,
+        },
+        {
+          name: 'xl/drawings/_rels/drawing1.xml.rels',
+          content: `${XML}<Relationships xmlns="${PR}"><Relationship Id="rC" Type="${R}/chart" Target="../charts/chart1.xml"/></Relationships>`,
+        },
+        {
+          name: 'xl/charts/chart1.xml',
+          content: `${XML}<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${R}"><c:chart><c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numRef><c:f>${chart}</c:f></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>`,
+        },
+      ]
+    : [];
+  return buildZip([
+    {
+      name: '[Content_Types].xml',
+      content: `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${overrides.join('')}</Types>`,
+    },
+    {
+      name: '_rels/.rels',
+      content: `${XML}<Relationships xmlns="${PR}"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    },
+    {
+      name: 'xl/workbook.xml',
+      content: `${XML}<workbook xmlns="${MAIN}" xmlns:r="${R}"><sheets>${sheets
+        .map((s, i) => `<sheet name="${s.name}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
+        .join(
+          '',
+        )}</sheets>${definedNames ? `<definedNames>${definedNames}</definedNames>` : ''}<calcPr calcId="191029"/></workbook>`,
+    },
+    {
+      name: 'xl/_rels/workbook.xml.rels',
+      content: `${XML}<Relationships xmlns="${PR}">${sheets
+        .map(
+          (_, i) =>
+            `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`,
+        )
+        .join('')}<Relationship Id="rIdS" Type="${R}/styles" Target="styles.xml"/></Relationships>`,
+    },
+    {
+      name: 'xl/styles.xml',
+      content: `${XML}<styleSheet xmlns="${MAIN}"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><dxfs count="1"><dxf><font><b/></font></dxf></dxfs></styleSheet>`,
+    },
+    ...parts,
+    ...chartParts,
+  ]);
+}
+
+async function merge(base: Buffer, main: Buffer, draft: Buffer, resolutions = {}) {
+  const [b, m, d] = await Promise.all([base, main, draft].map((file) => xlsxEngine.parse(file)));
+  const result = xlsxEngine.merge(b, m, d, resolutions);
+  if (result.unresolved.length) return { result, written: undefined, check: undefined };
+  const written = await result.write({ base, main, branch: draft });
+  const check = result.selfCheck(await xlsxEngine.parse(written.buffer));
+  return { result, written, check, model: await xlsxEngine.parse(written.buffer) };
+}
+
+/** What a sheet of a written file holds at an address: its formula and value. */
+async function at(buffer: Buffer, sheet: number, address: string) {
+  const xml = await must(
+    (await JSZip.loadAsync(buffer)).file(`xl/worksheets/sheet${sheet}.xml`),
+    'a sheet',
+  ).async('string');
+  const cell = new RegExp(`<c r="${address}"[^>]*>([\\s\\S]*?)</c>`).exec(xml)?.[1] ?? '';
+  const formula = /<f[^>]*>([^<]*)<\/f>/.exec(cell)?.[1];
+  const value = /<v>([^<]*)<\/v>/.exec(cell)?.[1];
+  return {
+    formula: formula?.replace(/&amp;/g, '&'),
+    value: value === undefined ? undefined : Number(value),
+  };
+}
+
+const part = async (buffer: Buffer, name: string) =>
+  must((await JSZip.loadAsync(buffer)).file(name), name).async('string');
+
+type Rec = [string, number];
+const PEOPLE: Rec[] = [
+  ['Alice', 100],
+  ['Bob', 200],
+  ['Carol', 300],
+  ['Dave', 400],
+];
+const ZED: Rec = ['Zed', 5000];
+
+/** Sheet S: a header, the records, a gap, and "Total" over B2:B(last) as `total` writes it. */
+function block(records: Rec[], total?: (range: string) => string, extra: Cell[][] = []): Cell[][] {
+  const rows: Cell[][] = [['Name', 'Amount'], ...records.map(([n, a]): Cell[] => [n, a])];
+  if (total) {
+    const sum = records.reduce((s, [, a]) => s + a, 0);
+    rows.push([], ['Total', { f: total(`B2:B${records.length + 1}`), v: sum }]);
+  }
+  return [...rows, ...extra];
+}
+const one = (rows: Cell[][], tail = '', names: Record<string, string> = {}, chart?: string) =>
+  xlsx([{ name: 'S', rows, tail }], names, chart);
+const sum = (range: string) => `SUM(${range})`;
+const desc = (records: Rec[]) => records.toSorted((x, y) => y[1] - x[1]);
+
+const totals = (records: Rec[]): Cell[][] => [
+  ...block(records),
+  [],
+  ['Col', { f: 'SUM(B:B)', v: 0 }, { f: 'SUM(B2:B1000)', v: 0 }],
+];
+
+const rangedBook = (records: Rec[], end = records.length + 1) =>
+  one(block(records), tail(end), { Amounts: `S!$B$2:$B$${end}` }, `S!$B$2:$B$${end}`);
+
+const tail = (end: number) =>
+  `<conditionalFormatting sqref="B2:B${end}"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>250</formula></cfRule></conditionalFormatting><dataValidations count="1"><dataValidation type="whole" sqref="B2:B${end}"><formula1>0</formula1></dataValidation></dataValidations>`;
+
+const withTotal = async (file: Buffer, total: number) => {
+  const zip = await JSZip.loadAsync(file);
+  const xml = await must(zip.file('xl/worksheets/sheet1.xml'), 'sheet 1').async('string');
+  zip.file(
+    'xl/worksheets/sheet1.xml',
+    xml.replace('</row>', `<c r="E1"><f>SUM(Table1[Amt])</f><v>${total}</v></c></row>`),
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+};
+
+const keyed = (rows: Array<[string, string, number]>) =>
+  one([['id', 'name', 'amount'], ...rows.map(([i, n, a]): Cell[] => [i, n, a])]);
+
+describe('each range inside a formula covers the records (must 2)', () => {
+  it('a wrapper one side added is merged as text; the range takes in the other side’s insert', async () => {
+    const out = await merge(
+      one(block(PEOPLE, sum)),
+      one(block([...PEOPLE.slice(0, 3), ZED, PEOPLE[3]], sum)),
+      one(block(PEOPLE.slice(0, 3), (r) => `ROUND(SUM(${r}),0)`)),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    const cell = await at(must(out.written, 'a written file').buffer, 1, 'B7');
+    expect(cell).toEqual({ formula: 'ROUND(SUM(B2:B5),0)', value: 5600 });
+    expect(out.check?.residue).toEqual([]);
+  });
+
+  it('a constant one side changed, against the other side’s sort and insert: every record, the new constant', async () => {
+    const out = await merge(
+      one(block(PEOPLE, sum)),
+      one(block([...PEOPLE.slice(0, 3), ZED, PEOPLE[3]], sum)),
+      one(block(desc(PEOPLE), (r) => `SUM(${r})*1.1`)),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    const cell = await at(must(out.written, 'a written file').buffer, 1, 'B8');
+    expect(cell.formula).toBe('SUM(B2:B6)*1.1');
+    expect(cell.value).toBeCloseTo(6600);
+    expect(out.check?.residue).toEqual([]);
+  });
+
+  it('a range one side shortened keeps that side’s intent and takes in a row inserted strictly inside it', async () => {
+    // the draft leaves Dave out of the total; Main inserts Zed after Alice
+    const base = PEOPLE;
+    const out = await merge(
+      one(block(base, sum)),
+      one(block([PEOPLE[0], ZED, ...PEOPLE.slice(1)], sum)),
+      one([...block(base).slice(0, 5), [], ['Total', { f: 'SUM(B2:B4)', v: 600 }]]),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    expect(await at(must(out.written, 'a written file').buffer, 1, 'B8')).toEqual({
+      formula: 'SUM(B2:B5)',
+      value: 5600,
+    });
+    expect(out.check?.residue).toEqual([]);
+  });
+
+  it('a total on another sheet over a sorted block follows the records (should 4)', async () => {
+    const book = (records: Rec[]) =>
+      xlsx([
+        { name: 'S', rows: block(records) },
+        { name: 'T', rows: [['Total', { f: `SUM(S!B2:B${records.length + 1})`, v: 0 }]] },
+      ]);
+    const out = await merge(
+      book(PEOPLE),
+      book([...PEOPLE.slice(0, 2), ZED, ...PEOPLE.slice(2)]),
+      xlsx([
+        { name: 'S', rows: block(desc(PEOPLE)) },
+        { name: 'T', rows: [['Total', { f: 'SUM(S!B2:B5)', v: 1000 }]] },
+      ]),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    expect(await at(must(out.written, 'a written file').buffer, 2, 'B1')).toEqual({
+      formula: 'SUM(S!B2:B6)',
+      value: 6000,
+    });
+    expect(out.check?.residue).toEqual([]);
+  });
+
+  it('a whole column and an open-ended range stay as written, and nothing is refused', async () => {
+    const out = await merge(
+      one(totals(PEOPLE)),
+      one(totals([...PEOPLE.slice(0, 2), ZED, ...PEOPLE.slice(2)])),
+      one(totals(desc(PEOPLE))),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    const buffer = must(out.written, 'a written file').buffer;
+    const row = 8;
+    expect(await at(buffer, 1, `B${row}`)).toMatchObject({ formula: 'SUM(B:B)' });
+    expect(await at(buffer, 1, `C${row}`)).toMatchObject({ formula: 'SUM(B2:B1000)' });
+    expect(out.check?.residue).toEqual([]);
+  });
+});
+
+describe('every place a range is stored follows the records (must 3)', () => {
+  it('the draft sorts, Main inserts inside: the name, the rule, the validation and the chart cover every record', async () => {
+    const out = await merge(
+      rangedBook(PEOPLE),
+      rangedBook([...PEOPLE.slice(0, 2), ZED, ...PEOPLE.slice(2)]),
+      rangedBook(desc(PEOPLE)),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    const buffer = must(out.written, 'a written file').buffer;
+    expect(await part(buffer, 'xl/workbook.xml')).toContain('S!$B$2:$B$6');
+    const sheet = await part(buffer, 'xl/worksheets/sheet1.xml');
+    expect(sheet).toContain('<conditionalFormatting sqref="B2:B6">');
+    expect(sheet).toMatch(/<dataValidation [^>]*sqref="B2:B6"/);
+    expect(await part(buffer, 'xl/charts/chart1.xml')).toContain('<c:f>S!$B$2:$B$6</c:f>');
+    expect(out.check?.residue).toEqual([]);
+  });
+
+  it('Main sorts, the draft inserts before the last record: the same', async () => {
+    const out = await merge(
+      rangedBook(PEOPLE),
+      rangedBook(desc(PEOPLE)),
+      rangedBook([...PEOPLE.slice(0, 3), ZED, PEOPLE[3]]),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    const buffer = must(out.written, 'a written file').buffer;
+    expect(await part(buffer, 'xl/workbook.xml')).toContain('S!$B$2:$B$6');
+    expect(await part(buffer, 'xl/worksheets/sheet1.xml')).toContain('sqref="B2:B6"');
+    expect(out.check?.residue).toEqual([]);
+  });
+
+  it('the self-check names a defined name left short of a record (the invariant)', async () => {
+    const [base, main, draft] = [
+      rangedBook(PEOPLE),
+      rangedBook([...PEOPLE.slice(0, 2), ZED, ...PEOPLE.slice(2)]),
+      rangedBook(desc(PEOPLE)),
+    ];
+    const out = await merge(base, main, draft);
+    const zip = await JSZip.loadAsync(must(out.written, 'a written file').buffer);
+    const workbook = await must(zip.file('xl/workbook.xml'), 'the workbook').async('string');
+    zip.file('xl/workbook.xml', workbook.replace('S!$B$2:$B$6', 'S!$B$2:$B$5'));
+    const broken = await zip.generateAsync({ type: 'nodebuffer' });
+    const check = out.result.selfCheck(await xlsxEngine.parse(broken));
+    expect(check.ok).toBe(false);
+  });
+
+  it('an Excel table over the block, read by a structured reference, covers every record', async () => {
+    const rows: Array<[string, number]> = [
+      ['a', 1],
+      ['b', 2],
+      ['c', 3],
+      ['d', 4],
+    ];
+    const out = await merge(
+      await withTotal(tableBook({ rows }), 10),
+      await withTotal(tableBook({ rows: [...rows.slice(0, 2), ['z', 50], ...rows.slice(2)] }), 60),
+      await withTotal(tableBook({ rows: rows.toReversed() }), 10),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    const buffer = must(out.written, 'a written file').buffer;
+    expect(await part(buffer, 'xl/tables/table1.xml')).toMatch(/ ref="A1:B6"/);
+    expect(await at(buffer, 1, 'E1')).toEqual({ formula: 'SUM(Table1[Amt])', value: 60 });
+    expect(out.check?.residue).toEqual([]);
+  });
+});
+
+describe('the record check and the rows’ merge (should 5, 8, 10; minor 11)', () => {
+  const BASE: Array<[string, string, number]> = [
+    ['A-1', 'Ann', 100],
+    ['B-2', 'Bob', 200],
+    ['C-3', 'Cat', 300],
+    ['D-4', 'Dan', 400],
+  ];
+  const withAmount = (id: string, amount: number) =>
+    BASE.map(([i, n, a]): [string, string, number] => [i, n, i === id ? amount : a]);
+
+  it('a value a person typed for a cell both sides changed is accepted as decided (should 5)', async () => {
+    const [base, main, draft] = [
+      keyed(BASE),
+      keyed(withAmount('B-2', 250)),
+      keyed(withAmount('B-2', 260)),
+    ];
+    const first = await merge(base, main, draft);
+    const id = must(first.result.conflicts[0], 'a conflict').id;
+    expect(id).toBe('cell|S|3|3');
+    const out = await merge(base, main, draft, { [id]: 'custom:275' });
+    expect(await at(must(out.written, 'a written file').buffer, 1, 'C3')).toMatchObject({
+      value: 275,
+    });
+    expect(out.check?.residue).toEqual([]);
+    expect(out.check?.ok).toBe(true);
+  });
+
+  it('the same new key added by both sides with different values is asked; every answer writes what it says (should 10)', async () => {
+    const [base, main, draft] = [
+      keyed(BASE),
+      keyed([...BASE, ['E-5', 'Erin', 500]]),
+      keyed([...BASE, ['E-5', 'Erin', 550]]),
+    ];
+    const first = await merge(base, main, draft);
+    expect(first.result.conflicts).toHaveLength(1);
+    const conflict = must(first.result.conflicts[0], 'a conflict');
+    expect(conflict.description).toMatch(/both added the record “E-5”/);
+    const amounts = async (answer: string) => {
+      const out = await merge(base, main, draft, { [conflict.id]: answer });
+      expect(out.check?.ok).toBe(true);
+      const sheet = must(out.model?.sheets[0], 'the merged sheet');
+      return Object.values(sheet.cells)
+        .filter((cell) => cell.c === 3 && cell.r > 5)
+        .map((cell) => cell.value);
+    };
+    expect(await amounts('main')).toEqual([500]);
+    expect(await amounts('branch')).toEqual([550]);
+    expect((await amounts('both')).toSorted()).toEqual([500, 550]);
+  });
+
+  it('a sort against inserts combines: no rows replaced, every record once, nothing said of both adding rows (should 8, minor 11)', async () => {
+    const eight: Rec[] = 'ABCDEFGH'.split('').map((n, i) => [n, (i + 1) * 100]);
+    const out = await merge(
+      one(block(eight)),
+      one(block(desc(eight))),
+      one(block([...eight.slice(0, 3), ['New', 5189], ...eight.slice(3), ['Last', 5203]])),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    expect(out.check?.residue).toEqual([]);
+    expect((out.written?.notices ?? []).join(' ')).not.toMatch(/both added rows past the end/);
+    const names = Object.values(must(out.model?.sheets[0], 'the merged sheet').cells)
+      .filter((cell) => cell.c === 1 && cell.r > 1)
+      .map((cell) => cell.value);
+    expect(names.toSorted()).toEqual([...'ABCDEFGH'.split(''), 'Last', 'New'].toSorted());
+  });
+});
+
+describe('dates are numbers in order (should 9)', () => {
+  const DATES = [45292, 45323, 45352, 45383, 45413];
+  /** dates in A from 1 January 2024, rates in B, D2 the day looked up, E2 its rate by approximate match */
+  const book = (on: number, cached: number, rates = [0.01, 0.02, 0.03, 0.04, 0.05]) =>
+    xlsx([
+      {
+        name: 'S',
+        rows: [
+          ['From', 'Rate', null, 'On', 'Rate then'],
+          ...DATES.map((d, i): Cell[] => [
+            { date: d },
+            rates[i],
+            null,
+            ...(i === 0
+              ? ([{ date: on }, { f: 'VLOOKUP(D2,$A$2:$B$6,2,TRUE)', v: cached }] as Cell[])
+              : []),
+          ]),
+        ],
+      },
+    ]);
+
+  it('an approximate lookup over a sorted date column is recalculated, not marked', async () => {
+    // Main moves the day looked up into April; the draft changes April's rate
+    const out = await merge(
+      book(45323, 0.02),
+      book(45393, 0.04),
+      book(45323, 0.02, [0.01, 0.02, 0.03, 0.4, 0.05]),
+    );
+    expect(out.result.conflicts).toEqual([]);
+    expect(out.written?.notRecalculated ?? []).toEqual([]);
+    expect(await at(must(out.written, 'a written file').buffer, 1, 'E2')).toMatchObject({
+      value: 0.4,
+    });
+  });
+});

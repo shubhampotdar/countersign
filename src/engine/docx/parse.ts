@@ -57,6 +57,14 @@ export interface DocBlock {
   boxText?: string;
   /** the names of the bookmarks the block holds, as written; absent when none (bookmarks.ts) */
   bookmarks?: string[];
+  /**
+   * A table's merged cells, in the shape of `rows`: for each visible cell, the
+   * grid columns it covers (`col`, w:gridSpan, 1 by default) and the rows it
+   * covers from a vertical merge's first cell (`row`, w:vMerge, 1 by default).
+   * A cell continuing a vertical merge stays in `rows` (its text empty) and
+   * has `row: 0`. Absent when no cell is merged.
+   */
+  spans?: Array<Array<{ col: number; row: number }>>;
 }
 
 export interface DocModel {
@@ -307,6 +315,45 @@ export function visibleCells(table: Element): Element[][] {
     .map((row) => tablePartsNamed(row, 'w:tc').filter((cell) => !cellDeleted(cell)));
 }
 
+/**
+ * A table's merged cells (`DocBlock.spans`), by the grid column each visible
+ * cell starts at: a vertical merge's first cell covers itself and every
+ * continuing cell below it in the same column. Undefined when none is merged.
+ */
+export function tableSpans(table: Element): Array<Array<{ col: number; row: number }>> | undefined {
+  const rows = visibleCells(table);
+  const read = rows.map((cells) => {
+    let column = 0;
+    return cells.map((cell) => {
+      const span = Number(attr(childNamed(childNamed(cell, 'w:tcPr'), 'w:gridSpan'), 'w:val') ?? 1);
+      const col = Number.isInteger(span) && span > 0 ? span : 1;
+      const merge = childNamed(childNamed(cell, 'w:tcPr'), 'w:vMerge');
+      const vMerge = merge
+        ? attr(merge, 'w:val') === 'restart'
+          ? 'restart'
+          : 'continue'
+        : undefined;
+      const at = column;
+      column += col;
+      return { col, at, vMerge };
+    });
+  });
+  if (!read.some((cells) => cells.some((cell) => cell.col > 1 || cell.vMerge))) return undefined;
+  return read.map((cells, r) =>
+    cells.map(({ col, at, vMerge }) => {
+      if (vMerge === 'continue') return { col, row: 0 };
+      if (vMerge !== 'restart') return { col, row: 1 };
+      let row = 1;
+      for (let below = r + 1; below < read.length; below++) {
+        const next = read[below].find((cell) => cell.at === at);
+        if (next?.vMerge !== 'continue') break;
+        row++;
+      }
+      return { col, row };
+    }),
+  );
+}
+
 /** A table cell whose deletion is tracked (w:cellDel): accepted, it is gone. */
 function cellDeleted(cell: Element): boolean {
   return !!childNamed(childNamed(cell, 'w:tcPr'), 'w:cellDel');
@@ -550,6 +597,8 @@ function tableBlock(
     shape: shapeOf([table], false),
     look: lookOf([table]),
   };
+  const spans = tableSpans(table);
+  if (spans) block.spans = spans;
   text.add(block.text);
   return block;
 }

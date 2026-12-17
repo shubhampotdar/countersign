@@ -14,6 +14,7 @@ import { evidenceKey } from '../../src/server/evidence';
 import { createLogger } from '../../src/server/log';
 import { openServices, type Services } from '../../src/server/services';
 import { makeXlsx } from '../helpers';
+import { PATIENT_TEST_MS } from './harness';
 
 let root: string;
 let printed: { out: string[]; err: string[] };
@@ -75,7 +76,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await live.close();
   rmSync(root, { recursive: true, force: true });
-});
+}, PATIENT_TEST_MS);
 
 beforeEach(() => {
   printed = { out: [], err: [] };

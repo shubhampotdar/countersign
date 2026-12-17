@@ -53,7 +53,16 @@ export function Segs({
   const rowsBefore = rowsOf(before);
   const rowsAfter = rowsOf(after);
   if (rowsBefore && rowsAfter)
-    return <ChangedTable segments={segs} before={rowsBefore} after={rowsAfter} side={show} />;
+    return (
+      <ChangedTable
+        segments={segs}
+        before={rowsBefore}
+        after={rowsAfter}
+        side={show}
+        spansBefore={before?.spans}
+        spansAfter={after?.spans}
+      />
+    );
   const pieces = withRuns(piecesOf(segs), before?.runs, after?.runs, show).filter(
     (piece) =>
       !(show === 'before' && piece.op === 'ins') && !(show === 'after' && piece.op === 'del'),
@@ -71,7 +80,7 @@ export function Segs({
 /** A paragraph's text with its bold, italic and underlined runs; a table as rows and cells. */
 export function RunsText({ block, as }: { block: DocBlock; as?: 'ins' }): ReactElement {
   const rows = rowsOf(block);
-  if (rows) return <WholeTable rows={rows} as={as} />;
+  if (rows) return <WholeTable rows={rows} spans={block.spans} as={as} />;
   if (as === 'ins') return <ins className="w">{block.text}</ins>;
   if (!block.runs?.length) return <>{block.text}</>;
   return (

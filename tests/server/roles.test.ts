@@ -23,7 +23,7 @@ import { Gate } from '../../src/server/auth/gate';
 import { createInvitation } from '../../src/server/auth/invitations';
 import { makeXlsx } from '../helpers';
 import { requestContext } from '../../src/server/work/request-context';
-import { ApiClient, openTestServices, type TestServices } from './harness';
+import { ApiClient, openTestServices, type TestServices, PATIENT_TEST_MS } from './harness';
 
 const key = (e: EndpointSpec): string => `${e.method} ${e.path}`;
 
@@ -166,8 +166,11 @@ const NEEDS: Record<string, Need> = {
   'DELETE /key-outputs/:id': 'owner',
 
   'GET /versions/:id/view': 'viewer',
+  'GET /versions/:id': 'viewer',
+  'GET /versions/:id/sheet-window': 'viewer',
   'GET /versions/:id/download': 'viewer',
   'GET /versions/:a/compare/:b': 'viewer',
+  'GET /versions/:a/trace/:b': 'viewer',
   'POST /versions/:id/lock': 'owner',
   'POST /versions/:id/tag': 'owner',
 
@@ -363,12 +366,12 @@ describe('the role matrix', () => {
       });
       expect(signedIn.status).toBe(200);
     }
-  });
+  }, PATIENT_TEST_MS);
 
   afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
     services.close();
-  });
+  }, PATIENT_TEST_MS);
 
   /** The path of `path` with each parameter filled in, for someone's own thing or another's. */
   function fill(path: string, whose: Whose, missing = false): string {

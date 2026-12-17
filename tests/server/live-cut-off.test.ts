@@ -18,7 +18,7 @@ import { createLogger } from '../../src/server/log';
 import { serve } from '../../src/server/serve';
 import type { Webhook, WebhookDelivery } from '../../src/shared/api/webhooks';
 import { makeXlsx } from '../helpers';
-import { ApiClient } from './harness';
+import { ApiClient, PATIENT, PATIENT_TEST_MS } from './harness';
 
 let root: string;
 let receiver: Server;
@@ -48,17 +48,17 @@ beforeAll(async () => {
     holding.push(res);
   });
   receiverUrl = `http://127.0.0.1:${await listening(receiver)}/hold`;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   for (const res of holding) res.destroy();
   await new Promise<void>((resolve) => receiver.close(() => resolve()));
   rmSync(root, { recursive: true, force: true });
-});
+}, PATIENT_TEST_MS);
 
 it(
   'records the try a turned-off webhook cut short as tried once, and sends nothing more',
-  { timeout: 30_000 },
+  { timeout: PATIENT_TEST_MS },
   async () => {
     // an administrator who can sign in, made before the server starts
     const db = Db.open(path.join(root, DATABASE_FILE));
@@ -115,7 +115,7 @@ it(
       expect((await ada.call('POST', `/workspaces/${workspaceId}/files`, { form })).status).toBe(
         200,
       );
-      await expect.poll(() => holding.length, { timeout: 15_000, interval: 50 }).toBe(1);
+      await expect.poll(() => holding.length, PATIENT).toBe(1);
 
       // turned off while it is in flight, then the receiver answers
       const off = await ada.call('PATCH', `/webhooks/${hook.id}`, {
@@ -130,9 +130,7 @@ it(
             items: WebhookDelivery[];
           }
         ).items;
-      await expect
-        .poll(async () => (await deliveries())[0]?.status, { timeout: 10_000, interval: 100 })
-        .toBe('failed');
+      await expect.poll(async () => (await deliveries())[0]?.status, PATIENT).toBe('failed');
       const [cutOff] = await deliveries();
       expect(cutOff).toMatchObject({ event: 'file.created', attempts: 1, responseStatus: 500 });
       expect(cutOff.error).toMatch(

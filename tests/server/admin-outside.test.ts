@@ -15,10 +15,14 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 /** What only the file holds: none of it may reach the administrator. */
 const IN_THE_FILE = ['Zebra-4471', 'Okapi-5582', 'Heron-6693', '4471', '5582', '6693'];
+
+/** A word or figure as a whole token, not part of a longer one such as a hex request id. */
+const wholeToken = (word: string): RegExp => new RegExp(`(?<![0-9A-Za-z])${word}(?![0-9A-Za-z])`);
 
 let s: TestServices;
 let server: TestServer;
@@ -85,12 +89,12 @@ beforeAll(async () => {
     json: { resolutions: {}, ...shown.merge(s, crId) },
   });
   expect(refused.status, JSON.stringify(refused.json)).toBeGreaterThanOrEqual(400);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await s.close();
-});
+}, PATIENT_TEST_MS);
 
 it('reads the audit log and its export without a word or figure from the file', async () => {
   const log = await as.adm.call('GET', '/admin/audit?limit=200');
@@ -99,8 +103,10 @@ it('reads the audit log and its export without a word or figure from the file', 
   expect(actions).toContain('merge-refused');
   const exported = await as.adm.call('GET', '/admin/audit/export');
   expect(exported.status).toBe(200);
+  // A figure counts only as a whole token: random request ids are hex, so "6693" can turn up
+  // inside one ("6cf8e566931ae71c") by chance without anything from the file being there.
   for (const text of [JSON.stringify(log.json), exported.bytes.toString('utf8')])
-    for (const word of IN_THE_FILE) expect(text).not.toContain(word);
+    for (const word of IN_THE_FILE) expect(text).not.toMatch(wholeToken(word));
 });
 
 it('finds the request, its map of what may be done and its evidence pack missing', async () => {
@@ -111,7 +117,7 @@ it('finds the request, its map of what may be done and its evidence pack missing
     expect(reply.status, url).toBe(404);
     if (!url.endsWith('/evidence')) expect(plain(reply.json), url).toEqual(plain(missing.json));
     for (const word of [...IN_THE_FILE, 'refusals', 'access'])
-      expect(JSON.stringify(reply.json), url).not.toContain(word);
+      expect(JSON.stringify(reply.json), url).not.toMatch(wholeToken(word));
   }
   // and a member does get the map, so the check above is of the administrator, not the page
   const member = await as.ana.call('GET', `/change-requests/${crId}`);

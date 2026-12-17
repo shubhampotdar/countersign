@@ -21,7 +21,7 @@ describe('P10 a busy dialog whose request never settles', () => {
     });
     const onClose = vi.fn();
     // the clock is faked before the request starts, so its time limit is on the faked clock
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     render(
       <ToastProvider>
         <ReviewModal

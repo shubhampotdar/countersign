@@ -14,7 +14,7 @@ import {
   startCollecting,
 } from '../../src/server/blobs/collect';
 import { createLogger } from '../../src/server/log';
-import { addPeople, openTestServices, type TestServices } from './harness';
+import { addPeople, openTestServices, type TestServices, PATIENT } from './harness';
 
 let services: TestServices;
 
@@ -96,7 +96,7 @@ describe('blob collection', () => {
     writeFileSync(writing, 'being wri');
     expect(await blobs.has(aside)).toBe(false);
     const stop = startCollecting(db, blobs, createLogger('error'));
-    await vi.waitFor(() => expect(existsSync(half)).toBe(false));
+    await vi.waitFor(() => expect(existsSync(half)).toBe(false), PATIENT);
     stop();
     expect(await blobs.has(aside)).toBe(true);
     expect(existsSync(`${blobPath(aside)}.collect`)).toBe(false);

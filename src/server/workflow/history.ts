@@ -16,10 +16,11 @@ import { outputImpact } from './key-outputs';
 export interface ChangesSince {
   from: VersionRow;
   to: VersionRow;
-  /** the diff and both versions' models, as JSON to send on as it is */
+  /** the diff and, for a document, both versions' models: JSON to send on as it is */
   diff: Uint8Array;
-  before: Uint8Array;
-  after: Uint8Array;
+  /** documents only: a workbook is drawn a window at a time (sheet-window) */
+  before?: Uint8Array;
+  after?: Uint8Array;
   /** change requests merged after `from` */
   crs: MergedSince[];
   impact: Impact | null;
@@ -98,9 +99,10 @@ export async function changesSince(
   const file = records.file(fileId);
   const from = records.versionOf(fileId, versionId, true);
   const to = records.version(file.mainVersionId);
+  const whole = file.kind === 'docx';
   const [before, after, found] = await Promise.all([
-    core.results.of('modelJson', { kind: file.kind, blob: modelRef(from) }),
-    core.results.of('modelJson', { kind: file.kind, blob: modelRef(to) }),
+    whole ? core.results.of('modelJson', { kind: file.kind, blob: modelRef(from) }) : undefined,
+    whole ? core.results.of('modelJson', { kind: file.kind, blob: modelRef(to) }) : undefined,
     compareVersions(core, from.id, to.id),
   ]);
   const rows = await outputImpact(core, file.id, { blob: modelRef(from) }, { blob: modelRef(to) });
@@ -114,7 +116,14 @@ export async function changesSince(
         note: null,
       }
     : null;
-  return { from, to, diff: found.json, before, after, crs, impact };
+  return {
+    from,
+    to,
+    diff: found.json,
+    ...(before && after ? { before, after } : {}),
+    crs,
+    impact,
+  };
 }
 
 /**

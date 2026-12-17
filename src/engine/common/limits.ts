@@ -82,6 +82,12 @@ export type LimitCode = keyof Limits;
 /** The options of every engine function that reads the bytes of a file. */
 export interface ReadOptions {
   limits?: Limits;
+  /**
+   * In a merge of documents, two edits to different words of one paragraph
+   * are combined, both kept (docx/word-merge.ts); `false` asks about each
+   * such paragraph instead, as a workspace may choose. On when not given.
+   */
+  combineWords?: boolean;
 }
 
 const MB = 1024 * 1024;
@@ -139,7 +145,7 @@ const DESCRIBE: Record<LimitCode, (actual: string, limit: string) => string> = {
     `The file holds ${actual} characters of text, more than the limit of ${limit}.`,
   sheets: (actual, limit) => `The workbook has ${actual} sheets, more than the limit of ${limit}.`,
   cells: (actual, limit) =>
-    `The workbook has ${actual} cells (counting every cell of merged ranges, data validation ranges and named ranges), more than the limit of ${limit}.`,
+    `The workbook has ${actual} cells (stored cells, or the cells of its merged ranges, which are counted apart), more than the limit of ${limit}.`,
   rows: (actual, limit) =>
     `The workbook's sheets reach ${actual} rows together, more than the limit of ${limit}.`,
   styledRows: (actual, limit) =>

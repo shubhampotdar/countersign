@@ -145,3 +145,53 @@ describe('keeping the keyboard in the grid (review of B1)', () => {
     expect(document.querySelectorAll('td[tabindex="0"]')).toHaveLength(1);
   });
 });
+
+/** A sheet as wide as a model's monthly columns over decades. */
+const WIDE = 300;
+const wideCols = Array.from({ length: WIDE }, (_, i) => same(i + 1));
+const columnsDrawn = (): number =>
+  document.querySelectorAll('tbody tr[aria-rowindex]:first-of-type td[data-ci]').length;
+
+function WideHarness(): ReactElement {
+  const [selected, setSelected] = useState<Selection | null>(null);
+  return (
+    <Grid rows={rows} cols={wideCols} selected={selected} onSelect={setSelected} testId="grid" />
+  );
+}
+
+describe('a wide sheet (R5)', () => {
+  it('draws only the columns in view, and still says how many there are', () => {
+    render(<WideHarness />);
+    expect(screen.getByRole('grid').getAttribute('aria-colcount')).toBe(String(WIDE + 1));
+    expect(columnsDrawn()).toBeGreaterThan(0);
+    expect(columnsDrawn()).toBeLessThan(WIDE / 4);
+    // the undrawn columns keep their room, so the scroll bar is as long as the sheet is wide
+    const letters = [...document.querySelectorAll('thead th[scope="col"]')];
+    expect(letters.length).toBe(columnsDrawn());
+  });
+
+  it('draws and focuses the last column when End jumps to it', async () => {
+    render(<WideHarness />);
+    act(() => cell(1, 1).focus());
+    fireEvent.keyDown(cell(1, 1), { key: 'End' });
+    await waitFor(() => expect(document.activeElement).toBe(cell(1, WIDE)));
+    expect(cell(1, WIDE).getAttribute('aria-colindex')).toBe(String(WIDE + 1));
+  });
+
+  it('draws a cell asked for far to the right, on a row already in view', async () => {
+    render(<Grid rows={rows} cols={wideCols} scrollTarget={{ r: 2, c: 250, side: 'new' }} />);
+    await waitFor(() => cell(2, 250));
+  });
+
+  it('keeps the focused cell drawn when the view scrolls far across', async () => {
+    render(<WideHarness />);
+    act(() => cell(1, 1).focus());
+    const view = screen.getByTestId('grid');
+    await act(async () => {
+      view.scrollLeft = 20000;
+      view.dispatchEvent(new Event('scroll'));
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(document.activeElement).toBe(cell(1, 1));
+  });
+});

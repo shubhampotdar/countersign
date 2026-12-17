@@ -85,6 +85,7 @@ export function RulesCard({
   const checks = checkNames(form.requiredChecks);
   const requiredChecksHint = useId();
   const staleApprovalsHint = useId();
+  const combineWordsHint = useId();
   const update = (change: Partial<RulesForm>): void =>
     setForm((current) => ({ ...current, ...change }));
   const save = (): Promise<boolean> => {
@@ -188,6 +189,21 @@ export function RulesCard({
           />{' '}
           Only owners can merge (editors cannot)
         </label>
+        <div className="col" style={{ gap: 2 }}>
+          <label className="toggle">
+            <input
+              type="checkbox"
+              checked={form.combineWords}
+              onChange={(e) => update({ combineWords: e.target.checked })}
+              aria-describedby={combineWordsHint}
+            />{' '}
+            Combine edits to different words in one paragraph
+          </label>
+          <span id={combineWordsHint} className="small muted">
+            In Word documents. When off, a paragraph Main and the draft both edited, even in
+            different words, is a conflict to decide before merging.
+          </span>
+        </div>
         <div className="col" style={{ gap: 4 }}>
           <label className="field">
             Checks that must pass

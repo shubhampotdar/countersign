@@ -80,3 +80,32 @@ describe('row options held while a value is cut short', () => {
     },
   );
 });
+
+describe('a Word table cell (fourteenth web look, minor 9)', () => {
+  it('keeps its paragraphs, and a nested table’s rows, on lines of their own', () => {
+    // the engine joins a cell's paragraphs with line breaks; collapsed, they ran together
+    expect(rule(read('documents.css'), '.doc-table td')).toMatch(/white-space:\s*pre-line/);
+  });
+});
+
+describe('the merge page’s footer, kept in view at the bottom', () => {
+  it('never covers a control brought into view beneath it (tabbed to, or scrolled to)', () => {
+    const css = read('conflicts.css');
+    // the footer is sticky and up to min(40vh, 22rem) tall, 12px off the bottom: the page leaves
+    // that much clear whenever it scrolls something into view, so an option lower on the page
+    // is not hidden behind it (WCAG 2.4.11, focus not obscured)
+    expect(rule(css, '.merge-footer')).toMatch(/max-height:\s*min\(40vh, 22rem\)/);
+    expect(rule(css, 'html:has(.merge-footer)')).toMatch(
+      /scroll-padding-bottom:\s*calc\(min\(40vh, 22rem\) \+ 12px\)/,
+    );
+  });
+});
+
+describe('an option naming where a paragraph would go (should 6)', () => {
+  it('wraps its words within the card, rather than widening the page', () => {
+    // a button keeps its words on one line; two paragraphs quoted would scroll a tablet sideways
+    const placed = rule(read('conflicts.css'), '.btn.cf-placed');
+    expect(placed).toMatch(/white-space:\s*normal/);
+    expect(placed).toMatch(/max-width:\s*100%/);
+  });
+});

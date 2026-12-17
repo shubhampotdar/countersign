@@ -16,6 +16,8 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT,
+  PATIENT_TEST_MS,
 } from './harness';
 
 type Found = Array<{ address: string; family: number }>;
@@ -49,7 +51,7 @@ function holdLookups(): () => void {
 
 /** Wait until a lookup after the first `calls` has started. */
 async function lookupStarted(calls: number): Promise<void> {
-  await vi.waitFor(() => expect(dns.calls).toBeGreaterThan(calls));
+  await vi.waitFor(() => expect(dns.calls).toBeGreaterThan(calls), PATIENT);
 }
 
 describe('the address a delivery is sent to', () => {
@@ -65,7 +67,7 @@ describe('the address a delivery is sent to', () => {
     });
     await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
     port = (receiver.address() as AddressInfo).port;
-  });
+  }, PATIENT_TEST_MS);
 
   afterAll(() => new Promise((resolve) => receiver.close(resolve)));
 
@@ -125,12 +127,12 @@ describe('a webhook written after the name lookup', () => {
     });
     expect(signedIn.status).toBe(200);
     dns.answers = [[{ address: '93.184.215.14', family: 4 }]];
-  });
+  }, PATIENT_TEST_MS);
 
   afterAll(async () => {
     await server.close();
     services.close();
-  });
+  }, PATIENT_TEST_MS);
 
   it('is not changed by an owner made an editor while the name was looked up', async () => {
     const made = await owner.call('POST', `/workspaces/${workspaceId}/webhooks`, {

@@ -38,6 +38,12 @@ export interface MergeRow {
   mergeChecks: string | null;
   /** JSON: each review's verdict when the merge was recorded (ReviewVerdict[]); null before migration 10 */
   approvals: string | null;
+  /**
+   * a document's merge: 1 when two edits to different words of one paragraph were combined, 0
+   * when each such paragraph was asked about (the workspace's choice, migration 20); null for a
+   * workbook, and for a merge recorded before
+   */
+  combineWords: number | null;
 }
 
 export type NewMerge = Omit<MergeRow, 'id' | 'createdAt'>;
@@ -53,8 +59,8 @@ export class Merges {
     const { id } = this.sql.run(
       `INSERT INTO merges (cr_id, base_version_id, main_version_id, draft_version_id, merged_version_id, merged_by,
          created_at, ok, decisions, self_check, writer, notices, impact, interactions, lost,
-         not_recalculated, merge_checks, approvals, not_carried)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         not_recalculated, merge_checks, approvals, not_carried, combine_words)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       m.crId,
       m.baseVersionId,
       m.mainVersionId,
@@ -74,6 +80,7 @@ export class Merges {
       m.mergeChecks,
       m.approvals ?? null,
       m.notCarried,
+      m.combineWords,
     );
     // each decision of a merge that went through, by conflict: one is read without the rest
     if (m.ok && m.decisions)

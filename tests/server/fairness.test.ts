@@ -13,6 +13,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -29,12 +30,12 @@ beforeAll(async () => {
   });
   expect(setup.status).toBe(200);
   adminId = services.db.users.byEmail('ada@example.com')?.id ?? '';
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await services.close();
-});
+}, PATIENT_TEST_MS);
 
 const real = (file: string) => readFileSync(path.resolve('tests/fixtures/real', file));
 

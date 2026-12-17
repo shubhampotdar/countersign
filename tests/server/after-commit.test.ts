@@ -18,6 +18,7 @@ import { request as httpRequest } from 'node:http';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { currentRequest } from '../../src/server/work/request-context';
 import { makeXlsx } from '../helpers';
 import {
   ApiClient,
@@ -27,6 +28,8 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices;
@@ -56,12 +59,12 @@ beforeAll(async () => {
     });
   }
   workspaceId = s.wf.createWorkspace('Deals', '', { members: { ana: 'owner', vp: 'owner' } }).id;
-});
+}, PATIENT_TEST_MS);
 afterEach(() => vi.restoreAllMocks());
 afterAll(async () => {
   await server.close();
   s.close();
-});
+}, PATIENT_TEST_MS);
 
 const EXAMPLES = path.join(import.meta.dirname, '../../examples');
 const example = (name: string): Buffer => readFileSync(path.join(EXAMPLES, name));
@@ -121,6 +124,17 @@ interface Case {
 async function keyStatus(c: Case, key: string): Promise<{ state: string; body?: unknown }> {
   const reply = await as[c.who ?? 'ana'].call('GET', `/idempotency/${key}`);
   return reply.json as { state: string; body?: unknown };
+}
+
+/**
+ * Whether the key still says running, read with the write in one synchronous turn (the server
+ * shares this process and database): while it says running, nothing is written.
+ */
+function keyAndWrite(c: Case, key: string, before: number): { running: boolean } {
+  const state = s.db.idempotency.outcome(c.who ?? 'ana', key, Date.now()).state;
+  const written = c.written();
+  if (state === 'running') expect(written, 'written while it says running').toBe(before);
+  return { running: state === 'running' };
 }
 
 const versionId = (reply: Reply): number => (reply.json as { id: number }).id;
@@ -316,7 +330,15 @@ function atStep(
   }) as typeof s.engine.run);
 }
 
-const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 300));
+/** From inside the request's work: once the server has seen its client go (the request's signal). */
+async function clientGone(): Promise<void> {
+  const signal = currentRequest()?.signal;
+  if (!signal) throw new Error('Not in a request');
+  if (signal.aborted) return;
+  await new Promise<void>((resolve) =>
+    signal.addEventListener('abort', () => resolve(), { once: true }),
+  );
+}
 
 describe.each(Object.entries(ROUTES))('%s', (_name, { steps, setup }) => {
   describe.each(steps)('at %s, after the commit', (step) => {
@@ -334,14 +356,18 @@ describe.each(Object.entries(ROUTES))('%s', (_name, { steps, setup }) => {
           how === 'fails'
             ? { fail: true }
             : {
-                leave: async () => {
-                  client.abort();
-                  await settled();
-                },
+                // after the commit the request is no longer aborted: the step simply goes on
+                leave: async () => client.abort(),
               },
         );
         const first = await c.send(key, client.signal).catch(() => null);
-        await settled();
+        // a request whose client left goes on to its end: its key done, its checks over, on the log
+        await vi.waitFor(async () => {
+          expect(c.written()).toBe(before + 1);
+          expect((await keyStatus(c, key)).state).toBe('done');
+          expect(runningChecks()).toBe(0);
+          if (c.success) expect(audited(c.success, since)).toBe(1);
+        }, PATIENT);
         // the write is there, once, and its key says so, with the success
         expect(c.written(), JSON.stringify(first && [first.status, first.json])).toBe(before + 1);
         const status = await keyStatus(c, key);
@@ -398,7 +424,7 @@ function leaveDuringTheEngine(c: Case, before: number, client: AbortController):
     if (!left && c.written() === before) {
       left = true;
       client.abort();
-      await settled();
+      await clientGone();
     }
     return run(name as never, args as never);
   }) as typeof s.engine.run);
@@ -418,16 +444,13 @@ describe.each(Object.entries(ROUTES))('%s, before the commit', (_name, { setup }
       if (how === 'hangs up while sending its body') hangUpMidBody();
       else left = leaveDuringTheEngine(c, before, client);
       await c.send(key, client.signal).catch(() => null);
-      await settled();
       vi.restoreAllMocks();
       expect(left(), 'the client left before the commit').toBe(true);
-      // a request whose client left goes on; while it does its key says so, and nothing is written
-      let status = await keyStatus(c, key);
-      for (let tries = 0; status.state === 'running' && tries < 50; tries++) {
-        expect(c.written(), 'written while it says running').toBe(before);
-        await settled();
-        status = await keyStatus(c, key);
-      }
+      // a request whose client left goes on; while it does its key says so, and nothing is written.
+      // The key and the write are read together, in one turn: the write and the key's answer commit
+      // in one transaction, so a commit lands before both reads or after both, never between
+      await vi.waitFor(() => expect(keyAndWrite(c, key, before).running).toBe(false), PATIENT);
+      const status = await keyStatus(c, key);
       const written = c.written() - before;
       expect(written, 'written at most once').toBeLessThanOrEqual(1);
       // once it is over, what the key says is what happened

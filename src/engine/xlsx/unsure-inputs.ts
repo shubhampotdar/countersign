@@ -23,12 +23,19 @@
  *   (SUBTOTAL 101 to 111, AGGREGATE options 1, 3, 5 and 7), or one not
  *   written out, reading a row the file hides: the engine computes them as if
  *   every row showed (calibration sees it only where a hidden row's value
- *   already counted).
+ *   already counted);
+ * - INDEX of a range written out of several rows and columns given a row
+ *   only (Excel: the whole row, an array; the engine: its first cell), or
+ *   given a row or column from a cell that is empty or holds a number from 0
+ *   to under 1 (Excel: the whole column or row; the engine #VALUE!, which
+ *   IFERROR would hide). A fraction from 1 up is truncated, as Excel does
+ *   (excel-rounding.ts `excelIndex`, coercion-table.test.ts).
  *
  * Each is read from the formula's own arguments and the cells they name
  * (`tests/engine/wrong-unmarked-closed.test.ts`).
  */
 import { lettersToCol } from './a1';
+import { dateToSerial } from './values';
 import { type CellModel, type CellValue, type SheetModel } from './types';
 
 /** The index of the quote closing the string or quoted sheet name opened at `start` ("" or '' inside it). */
@@ -90,6 +97,7 @@ export const UNSURE_FUNCTIONS = new Set([
   'YEAR',
   'SUBTOTAL',
   'AGGREGATE',
+  'INDEX',
 ]);
 
 /** The most cells a searched line or a range is read through; a longer one is taken as unsure. */
@@ -160,15 +168,29 @@ function areaOf(
   return area;
 }
 
-type Area = NonNullable<ReturnType<typeof areaOf>>;
+/** A formula cell's value as the engine computed it now: undefined where it has none. */
+export type ComputedValue = (sheet: SheetModel, cell: CellModel) => CellValue | undefined;
 
-/** The values of an area's cells, row by row (null for an empty cell; a formula's cached value). */
+type Area = NonNullable<ReturnType<typeof areaOf>> & { computed?: ComputedValue };
+
+/**
+ * The values of an area's cells, row by row (null for an empty cell). A
+ * formula's is the value the engine computed now, where it was given one: its
+ * cached value is what it held before (none at all in a file written without
+ * values, where an INDEX reading a period number in a formula read as given
+ * an empty cell, and 538 formulas of a generated model were left without a
+ * value; the round-18 clean-copy check).
+ */
 function valuesOf(area: Area): CellValue[] {
   const out: CellValue[] = [];
   for (let r = area.r1; r <= area.r2; r++)
     for (let c = area.c1; c <= area.c2; c++) {
       const cell: CellModel | undefined = area.sheet.cells[`${r}:${c}`];
-      out.push(cell === undefined || cell.value === '' ? null : cell.value);
+      const value =
+        cell?.formula && area.computed
+          ? (area.computed(area.sheet, cell) ?? cell.value)
+          : cell?.value;
+      out.push(value === undefined || value === '' ? null : value);
     }
   return out;
 }
@@ -181,7 +203,12 @@ function orderOf(v: CellValue): [number, number | string] | undefined {
   if (typeof v === 'number') return [0, v];
   if (typeof v === 'string') return [1, v.toLowerCase()];
   if (typeof v === 'boolean') return [2, v ? 1 : 0];
-  if (typeof v === 'object' && v !== null && 'date' in v) return undefined;
+  // a date is the number it stands for, in order with the numbers, as Excel stores and searches it
+  // (the eighteenth review, should 9); the epoch does not change the order
+  if (typeof v === 'object' && v !== null && 'date' in v) {
+    const serial = dateToSerial(new Date(v.date), false);
+    return Number.isFinite(serial) ? [0, serial] : undefined;
+  }
   return undefined;
 }
 
@@ -357,6 +384,19 @@ function callUnsure(
       const n = literalNumber(args[0] ?? '');
       return readsHidden && (n === undefined || n >= 100);
     }
+    case 'INDEX': {
+      if (args.length === 2) {
+        const range = at(args[0] ?? '');
+        if (range && range.r2 > range.r1 && range.c2 > range.c1) return true;
+      }
+      return args.slice(1, 3).some((text) => {
+        const area = at(text);
+        return (
+          !!area &&
+          valuesOf(area).some((v) => v === null || v === false || (isNumber(v) && v >= 0 && v < 1))
+        );
+      });
+    }
     case 'AGGREGATE': {
       const option = literalNumber(args[1] ?? '');
       return readsHidden && (option === undefined || [1, 3, 5, 7].includes(option));
@@ -376,9 +416,14 @@ export function unsureOnInputs(
   sheets: ReadonlyMap<string, SheetModel>,
   /** whether the formula reads a row the file hides */
   readsHidden: boolean,
+  /** a formula's value as the engine computed it; its cached value when not given */
+  computed?: ComputedValue,
 ): boolean {
   const calls = callsIn(formula);
   if (!calls.length) return false;
-  const at = (text: string) => areaOf(text, sheets, own);
+  const at = (text: string): Area | undefined => {
+    const area = areaOf(text, sheets, own);
+    return area && computed ? { ...area, computed } : area;
+  };
   return calls.some((call) => callUnsure(call, at, readsHidden));
 }

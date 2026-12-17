@@ -660,7 +660,13 @@ export function MergePage(): ReactElement {
         </div>
       ) : null}
       {/* what Main becomes with these decisions; asking needs the right to merge, as merging does */}
-      {refused ? null : <MergedFilePreview crId={Number(id)} resolutions={standing} />}
+      {refused ? null : (
+        <MergedFilePreview
+          crId={Number(id)}
+          versions={{ main: preview.mainVersionId, draft: preview.draftVersionId }}
+          resolutions={standing}
+        />
+      )}
       {preview.notCarried?.length ? (
         <div className="card mb" id={NOT_CARRIED_ID} tabIndex={-1}>
           <div className="card-b">

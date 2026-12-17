@@ -98,6 +98,24 @@ const PEOPLE: Row[] = [
 const edit = (rows: Row[], i: number, c: number, v: Value): Row[] =>
   rows.map((row, j) => (j === i ? row.map((x, q) => (q === c ? v : x)) : [...row]));
 
+describe('the comparison says how it matched rows (R3)', () => {
+  it('a series pasted one row up: matched by content, the rows another reading pairs otherwise named', async () => {
+    const [a, b] = await Promise.all(
+      [book(calc(BASE)), book(calc(ROLLED))].map((file) => xlsxEngine.parse(file)),
+    );
+    const matching = xlsxEngine.diff(a, b).sheets[0].rowMatching;
+    expect(matching?.by).toBe('content');
+    expect(matching?.uncertain.length).toBeGreaterThan(0);
+    expect(matching?.uncertain).toEqual([...(matching?.uncertain ?? [])].toSorted((x, y) => x - y));
+  });
+  it('one value edited: matched by content, nothing uncertain', async () => {
+    const [a, b] = await Promise.all(
+      [book(calc(BASE)), book(calc([4, 7, 3, 9, 5]))].map((file) => xlsxEngine.parse(file)),
+    );
+    expect(xlsxEngine.diff(a, b).sheets[0].rowMatching).toEqual({ by: 'content', uncertain: [] });
+  });
+});
+
 describe('inputs pasted one row up, the other side editing one of those rows', () => {
   it('S1: Main pastes the series up a row; the draft makes B4 =A4*3: a conflict naming both readings', async () => {
     const out = await merged(calc(BASE), calc(ROLLED), calc(BASE, { 4: 3 }));

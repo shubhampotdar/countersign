@@ -8,7 +8,7 @@ import type { CheckEnd } from '../../src/server/db/tables/check-runs';
 import { crSummary } from '../../src/server/api/views';
 import type { Workflow } from '../../src/server/workflow';
 import { makeXlsx } from '../helpers';
-import { addPeople, openTestServices } from './harness';
+import { addPeople, openTestServices, PATIENT_TEST_MS } from './harness';
 
 const TOO_COSTLY = 'Its formulas reference too many cells to recalculate in time';
 
@@ -41,7 +41,7 @@ beforeEach(async () => {
   );
   crId = (await wf.openChangeRequest(draft.id, 'Rent', '', ['vp'], 'ana')).id;
   await wf.review(crId, 'approved', '', 'vp', wf.draft(wf.cr(crId).draftId).headVersionId);
-});
+}, PATIENT_TEST_MS);
 
 /** The latest run of each check on the request's head version. */
 function latestRuns() {

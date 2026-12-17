@@ -6,7 +6,17 @@
 import { z } from 'zod';
 import { Id, IdParam, Ok, QueryFlag, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
-import { DocDiff, DocModel, WorkbookDiff, WorkbookModel } from './engine';
+import { ENTRIES_SHOWN, WINDOW_CELLS, WINDOW_COLS, WINDOW_ROWS } from './bounds';
+import {
+  ColumnParam,
+  DocDiff,
+  DocModel,
+  RowParam,
+  SheetName,
+  WorkbookDiff,
+  WorkbookModel,
+} from './engine';
+import type { CellModel, DriverRef } from '../../engine/browser';
 import { Impact, UsersById, VersionView } from './records';
 
 export const VersionModel = z.discriminatedUnion('kind', [
@@ -28,6 +38,13 @@ export const DocxComparison = z.object({
   after: DocModel,
 });
 
+/**
+ * A workbook's diff alone: its page draws the two versions a window at a time
+ * (`/versions/:id/sheet-window`) and traces a cell on `/versions/:a/trace/:b`, so no whole
+ * workbook is sent (a change request's diff)
+ */
+export const XlsxDiffOnly = z.object({ kind: z.literal('xlsx'), diff: WorkbookDiff });
+
 /** A diff together with the two models it compares, told apart by file kind. */
 export const Comparison = z.discriminatedUnion('kind', [XlsxComparison, DocxComparison]);
 export type Comparison = z.infer<typeof Comparison>;
@@ -48,8 +65,12 @@ export const SinceData = z.object({
   from: VersionView,
   to: VersionView,
   diff: z.union([WorkbookDiff, DocDiff]),
-  before: z.union([WorkbookModel, DocModel]),
-  after: z.union([WorkbookModel, DocModel]),
+  /**
+   * documents only: both versions whole, which the page draws from. A workbook is drawn a window
+   * at a time (`/versions/:id/sheet-window`), so none is sent
+   */
+  before: DocModel.optional(),
+  after: DocModel.optional(),
   crs: z.array(MergedSince),
   impact: Impact.nullable(),
   users: UsersById,
@@ -57,6 +78,16 @@ export const SinceData = z.object({
 export type SinceData = z.infer<typeof SinceData>;
 
 const VersionParams = z.object({ id: IdParam });
+
+/** A version's details alone (its number, tag, author, size…), without its contents. */
+export const getVersion = endpoint({
+  method: 'GET',
+  path: '/versions/:id',
+  summary: 'A version’s details, without its contents',
+  access: 'user',
+  params: VersionParams,
+  response: VersionView,
+});
 
 export const viewVersion = endpoint({
   method: 'GET',
@@ -112,6 +143,127 @@ export const tagVersion = endpoint({
   params: VersionParams,
   body: z.strictObject({ tag: z.string().trim().max(100).default('') }),
   response: Ok,
+});
+
+/** A whole number from a query, from `min` to `max`, or `fallback` when absent. */
+function queryCount(min: number, max: number, fallback: number) {
+  return z
+    .string()
+    .regex(/^\d{1,7}$/, 'must be a whole number')
+    .transform(Number)
+    .pipe(z.number().int().min(min).max(max))
+    .default(fallback);
+}
+
+/** A sheet's name and size: what a page needs for its tabs and scroll bars. */
+export const SheetSize = z.object({
+  name: z.string(),
+  /** the last row and column holding anything, counted from 1 */
+  rowCount: z.number().int().min(0),
+  colCount: z.number().int().min(0),
+  hidden: z.boolean().optional(),
+  state: z.enum(['hidden', 'veryHidden']).optional(),
+});
+export type SheetSize = z.infer<typeof SheetSize>;
+
+/**
+ * Some rows and columns of one sheet of a version: the cells there, in the engine's own shape
+ * (`CellModel`, its texts clipped to `TEXT_SHOWN`), with the sheet's size and every sheet's.
+ * Rows and columns count from 1, as Excel's do. A page draws what is in view from these instead
+ * of the whole workbook. The window stops at the sheet's end: `window` is what was given.
+ */
+export const SheetWindow = z.object({
+  kind: z.literal('xlsx'),
+  version: VersionView,
+  sheets: z.array(SheetSize),
+  sheet: SheetSize.extend({
+    /** widths of the window's columns that have one, by column number */
+    colWidths: z.record(z.string(), z.number()),
+    /** merged ranges ("A1:C2") that reach into the window */
+    merges: z.array(z.string()),
+  }),
+  window: z.object({
+    row: z.number().int().min(1),
+    rows: z.number().int().min(0),
+    col: z.number().int().min(1),
+    cols: z.number().int().min(0),
+  }),
+  /** the cells of the window holding anything, row by row */
+  cells: z.array(z.custom<CellModel>((v) => typeof v === 'object' && v !== null)),
+  /** notes on the window's cells, keyed `${r}:${c}`, with who wrote each where the file says */
+  notes: z.record(z.string(), z.string()),
+  noteAuthors: z.record(z.string(), z.string()),
+  /** a text in the window was cut to `TEXT_SHOWN` characters */
+  clipped: z.literal(true).optional(),
+});
+export type SheetWindow = z.infer<typeof SheetWindow>;
+
+/**
+ * A window of one sheet: `rows` rows from `row` and `cols` columns from `col`, at most
+ * `WINDOW_ROWS` by `WINDOW_COLS` and `WINDOW_CELLS` cells. With no `sheet`, the first.
+ */
+export const getSheetWindow = endpoint({
+  method: 'GET',
+  path: '/versions/:id/sheet-window',
+  summary: 'Some rows and columns of one sheet of a version',
+  access: 'user',
+  params: VersionParams,
+  query: z
+    .object({
+      sheet: SheetName.optional(),
+      /** the first row, 1 by default */
+      row: RowParam.optional(),
+      rows: queryCount(1, WINDOW_ROWS, 100),
+      /** the first column, 1 by default */
+      col: ColumnParam.optional(),
+      cols: queryCount(1, WINDOW_COLS, 50),
+    })
+    .refine((q) => q.rows * q.cols <= WINDOW_CELLS, {
+      message: `at most ${WINDOW_CELLS} cells: rows times columns`,
+      path: ['rows'],
+    }),
+  response: SheetWindow,
+});
+
+/**
+ * Where formulas lead from one cell of a comparison: for a recalculated cell, the edits that
+ * moved it (`movedBy`, in the engine's `DriverRef` shape); for an edited cell, or an inserted
+ * or deleted row or column, the labels of the key outputs it feeds (`feeds`). `notice` says,
+ * in the engine's words, why a trace stopped short; what it found so far is still listed. A list
+ * shows its first `ENTRIES_SHOWN` entries; past that, its count says how many there are.
+ */
+export const CellTrace = z.object({
+  movedBy: z.array(z.custom<DriverRef>((v) => typeof v === 'object' && v !== null)).optional(),
+  movedByCount: z.number().int().min(0).optional(),
+  feeds: z.array(z.string()).optional(),
+  feedsCount: z.number().int().min(0).optional(),
+  notice: z.string().optional(),
+  /** a text was cut to `TEXT_SHOWN` characters */
+  clipped: z.literal(true).optional(),
+});
+export type CellTrace = z.infer<typeof CellTrace>;
+
+/** At most this many entries of a trace's list, each with its count when cut. */
+export const TRACE_ENTRIES_SHOWN = ENTRIES_SHOWN;
+
+/**
+ * Following formulas from one cell of the comparison of version `a` with version `b`, both of
+ * one workbook: `side` is `new` for a cell of `b`, `old` for one of `a`, and `sheet` its
+ * sheet's name on that side. `trace` is null when the cell has nothing to follow.
+ */
+export const traceCell = endpoint({
+  method: 'GET',
+  path: '/versions/:a/trace/:b',
+  summary: 'Where formulas lead from one cell of a comparison of two versions',
+  access: 'user',
+  params: z.object({ a: IdParam, b: IdParam }),
+  query: z.object({
+    side: z.enum(['new', 'old']),
+    sheet: SheetName,
+    r: RowParam,
+    c: ColumnParam,
+  }),
+  response: z.object({ trace: CellTrace.nullable() }),
 });
 
 export const changesSince = endpoint({

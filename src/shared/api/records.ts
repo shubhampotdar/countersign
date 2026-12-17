@@ -66,6 +66,8 @@ export const WorkspaceRecord = z.object({
   impactApprover: UserId.nullable(),
   /** only owners may merge, not editors */
   onlyOwnersMerge: z.boolean(),
+  /** two edits to different words of one Word paragraph are combined, not asked about (on by default) */
+  combineWords: z.boolean(),
   /** reported checks, by name, that must have passed before merging */
   requiredChecks: z.array(z.string()),
   /**

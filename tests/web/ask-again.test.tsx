@@ -16,6 +16,7 @@ import { ToastProvider } from '../../src/web/toast';
 import { failing, fakeApi, type FakeCall } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
+import { until } from './page-clock';
 import { INSTANCE, PRIYA } from './instances';
 
 afterEach(() => vi.useRealTimers());
@@ -88,7 +89,7 @@ const LOOPS: readonly Loop[] = [
 type Script = (n: number) => unknown;
 
 function open(loop: Loop, script: Script): { calls: FakeCall[]; unmount: () => void } {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers();
   let n = 0;
   const answers: Record<string, unknown> = {
     '/instance': INSTANCE,
@@ -116,20 +117,9 @@ function open(loop: Loop, script: Script): { calls: FakeCall[]; unmount: () => v
 const asked = (calls: FakeCall[], path: string): number =>
   calls.filter((c) => c.path === path).length;
 
-/** A real wait, for the pages' modules to load: kept before the timers are faked. */
-const realSetTimeout = globalThis.setTimeout;
-const realWait = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    realSetTimeout(resolve, ms);
-  });
-
 /** Lets the app start and load until the path has been asked for once (none of its own gaps pass). */
 async function untilFirstAsk(calls: FakeCall[], path: string): Promise<void> {
-  for (let step = 0; step < 300 && asked(calls, path) === 0; step += 1) {
-    await act(async () => {
-      await realWait(10);
-    });
-  }
+  await until(() => asked(calls, path) > 0);
   await tick(1);
 }
 
@@ -185,7 +175,7 @@ describe('the unread count', () => {
   const MINUTE = 60_000;
 
   it('is asked each minute whatever it says, and no more after leaving', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     let n = 0;
     const api = fakeApi({
       '/instance': INSTANCE,

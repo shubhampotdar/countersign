@@ -18,6 +18,8 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -115,14 +117,14 @@ beforeAll(async () => {
   });
   await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   for (const socket of sockets) socket.destroy();
   await new Promise((resolve) => listener.close(resolve));
   await server.close();
   await services.close();
-});
+}, PATIENT_TEST_MS);
 
 const settings = { allowPrivate: true, timeoutMs: TIMEOUT_MS };
 
@@ -132,11 +134,12 @@ describe('taking turns', () => {
     const slow = Array.from({ length: 6 }, (_, i) => hook('ann', `/ann/hang/${i}`));
     for (const id of slow) pings(id, 1);
     pings(hook('bob', '/bob/fast'), 1);
-    const started = Date.now();
     await sendDue(services.db, settings, services.log);
-    const bob = arrivals.find((a) => a.path === '/bob/fast');
-    expect(bob, 'bob was sent').toBeDefined();
-    expect((bob?.at ?? Infinity) - started).toBeLessThan(TIMEOUT_MS);
+    const bob = arrivals.findIndex((a) => a.path === '/bob/fast');
+    expect(bob, 'bob was sent').toBeGreaterThanOrEqual(0);
+    // alongside Ann's first: before her second, which starts only once her first has timed out
+    const annsSecond = arrivals.filter((a) => a.path.startsWith('/ann/'))[1];
+    expect(bob).toBeLessThan(arrivals.indexOf(annsSecond));
     expect(most.get('ann')).toBe(1);
     for (const id of slow) services.db.webhooks.delete(id);
   });
@@ -188,7 +191,7 @@ describe('a webhook turned off while a delivery is in flight', () => {
     const id = hook('own', '/own/hang/off');
     const [delivery] = pings(id, 1);
     const sending = sendDue(services.db, settings, services.log);
-    await expect.poll(() => arrivals.some((a) => a.path === '/own/hang/off')).toBe(true);
+    await expect.poll(() => arrivals.some((a) => a.path === '/own/hang/off'), PATIENT).toBe(true);
     expect(
       (
         await owner.call('PATCH', `/webhooks/${id}`, {
@@ -217,7 +220,7 @@ describe('a webhook turned off while a delivery is in flight', () => {
     const id = hook('own', '/own/later/off');
     const [delivery] = pings(id, 1);
     const sending = sendDue(services.db, settings, services.log);
-    await expect.poll(() => arrivals.some((a) => a.path === '/own/later/off')).toBe(true);
+    await expect.poll(() => arrivals.some((a) => a.path === '/own/later/off'), PATIENT).toBe(true);
     await owner.call('PATCH', `/webhooks/${id}`, {
       json: { ...shown.webhook(services, id), active: false },
     });

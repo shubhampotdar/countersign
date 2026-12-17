@@ -332,3 +332,22 @@ table.sheet td.in-run {
 .tag.item-removed {
   color: var(--bad-text);
 }
+/* R3: how the sheet's rows were matched, and the rows that could be matched another way */
+.row-matching {
+  padding: 5px 12px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+.row-matching.warn {
+  background: var(--warn-soft);
+  color: var(--warn-text);
+}
+table.sheet th.rh.uncertain {
+  box-shadow: inset 3px 0 0 var(--warn-solid);
+}
+table.sheet .axis-uncertain {
+  margin-left: 2px;
+  color: var(--warn-text);
+  font-weight: var(--weight-bold);
+}

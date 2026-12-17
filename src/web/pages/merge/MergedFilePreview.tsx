@@ -4,8 +4,9 @@
  * page otherwise shows only questions and counts; this shows what Main becomes. A workbook comes a
  * sheet at a time (getMergedDiff); the cells or paragraphs a decision wrote are marked as the
  * person's; conflicts not decided yet show Main's value for now, and that is said. Asked for only
- * once opened, and again with each decision; an answer worked out for other decisions than the
- * page's is never shown.
+ * once opened, and again with each decision (once typing pauses) or when Main or the draft moves;
+ * an answer worked out for other decisions, other versions or the other side than the page's is
+ * never shown: the page says it is working instead.
  */
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { AlertTriangle, Eye, EyeOff, RefreshCw } from 'lucide-react';
@@ -15,7 +16,7 @@ import {
   type MergedDiff,
 } from '../../../shared/api/change-requests';
 import { call } from '../../api/call';
-import { toApiError } from '../../api/client';
+import { isCancelled, toApiError } from '../../api/client';
 import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { cellKey, parseA1 } from '../../components/sheet-grid/addresses';
 import type { DecisionMark } from '../../components/sheet-grid/GridCell';
@@ -23,20 +24,30 @@ import { XlsxDiffView } from '../../components/xlsx-diff/XlsxDiffView';
 import { plural } from '../../format';
 import { T } from '../../../shared/glossary';
 import type { Resolutions } from './decisions';
+import { PREVIEW_PAUSE_MS } from './useMergePreview';
 
 type Against = 'main' | 'draft';
 
 /** A range a decision wrote may be wide; past this many cells the rest is not outlined. */
 const DECIDED_CELLS_MOST = 10_000;
 
+/** The versions the merge page shows: Main's and the draft's newest. */
+export interface ShownVersions {
+  main: number;
+  draft: number;
+}
+
 /**
- * What the diff is asked for: which side, which sheet, and the decisions (by their token). A new
- * object each time it is to be asked, so Try again asks again with the same.
+ * What the diff is asked for: which side, which sheet, the decisions (by their token) and the
+ * versions. A new object each time it is to be asked, so Try again asks again with the same.
+ * `now`: asked at once; a change of decisions alone waits for typing to pause.
  */
 interface Asked {
   readonly against: Against;
   readonly sheet: string | undefined;
   readonly token: string;
+  readonly versions: string;
+  readonly now: boolean;
 }
 
 type Shown =
@@ -110,15 +121,32 @@ function marksOf<K>(answer: Answered, keys: (place: Place) => K[]): Map<K, Decis
   return marks;
 }
 
-/** What the marks leave out: conflicts whose place could not be worked out are not outlined. */
-function Unplaced({ answer, where }: { answer: Answered; where: string }): ReactElement | null {
+/**
+ * What the marks leave out. A conflict decided as Main's wrote nothing over Main, so there is
+ * nothing to outline and that is said; for the others, where they landed could not be worked out.
+ */
+function Unplaced({
+  answer,
+  where,
+  resolutions,
+}: {
+  answer: Answered;
+  where: string;
+  resolutions: Resolutions;
+}): ReactElement | null {
   const count = answer.unplacedCount;
   if (count <= 0) return null;
+  // only the ids listed can be told apart; any past them count among the others
+  const keptMain = answer.unplaced.filter((id) => resolutions[id] === 'main').length;
+  const others = count - keptMain;
   return (
     <p className="small" data-testid="merged-preview-unplaced">
-      {plural(count, 'conflict')} {where} {count === 1 ? 'is' : 'are'} not outlined: where{' '}
-      {count === 1 ? 'it' : 'they'} landed in the merged file could not be worked out. The conflicts
-      above say what each decision does.
+      {keptMain > 0
+        ? `${plural(keptMain, 'conflict')} ${where} decided as ${T.main}’s ${keptMain === 1 ? 'is' : 'are'} not outlined: ${T.main}’s stays as it was there. `
+        : ''}
+      {others > 0
+        ? `${plural(others, 'conflict')} ${where} ${others === 1 ? 'is' : 'are'} not outlined: where ${others === 1 ? 'it' : 'they'} landed in the merged file could not be worked out. The conflicts above say what each decision does.`
+        : ''}
     </p>
   );
 }
@@ -127,7 +155,13 @@ const MARKS_WORDS =
   'What your decisions wrote is outlined with a dashed line; conflicts not decided yet, showing ' +
   `${T.main}’s for now, with a dotted one.`;
 
-function Compared({ answer }: { answer: MergedDiff }): ReactElement {
+function Compared({
+  answer,
+  resolutions,
+}: {
+  answer: MergedDiff;
+  resolutions: Resolutions;
+}): ReactElement {
   if (answer.kind === 'refused') {
     return (
       <div className="banner warn mb" data-testid="merged-preview-refused">
@@ -141,7 +175,7 @@ function Compared({ answer }: { answer: MergedDiff }): ReactElement {
     return (
       <>
         {marks.size > 0 ? <p className="small muted">{MARKS_WORDS}</p> : null}
-        <Unplaced answer={answer} where="in this document" />
+        <Unplaced answer={answer} where="in this document" resolutions={resolutions} />
         <DocDiffView
           diff={answer.diff}
           before={answer.before}
@@ -163,7 +197,7 @@ function Compared({ answer }: { answer: MergedDiff }): ReactElement {
         What moved a cell, and what it feeds, is not traced in this preview: it holds one sheet of
         the merged file at a time.
       </p>
-      <Unplaced answer={answer} where="on this sheet" />
+      <Unplaced answer={answer} where="on this sheet" resolutions={resolutions} />
       <XlsxDiffView
         // a fresh view per sheet and side, so it starts at the sheet's first change
         key={`${answer.against}|${answer.sheet ?? ''}`}
@@ -180,9 +214,12 @@ function Compared({ answer }: { answer: MergedDiff }): ReactElement {
 
 export function MergedFilePreview({
   crId,
+  versions,
   resolutions,
 }: {
   crId: number | string;
+  /** the versions the page shows: when Main or the draft moves, the preview is asked again */
+  versions: ShownVersions;
   /** the decisions the merge would be made with now */
   resolutions: Resolutions;
 }): ReactElement {
@@ -190,45 +227,80 @@ export function MergedFilePreview({
   const [shown, setShown] = useState<Shown>({ state: 'reading' });
   // the page draws its decisions afresh each time; asked again only when they change (their token)
   const token = decisionsToken(resolutions);
-  const [asked, setAsked] = useState<Asked>({ against: 'main', sheet: undefined, token });
-  if (asked.token !== token) setAsked({ ...asked, token });
+  const versionsKey = `${versions.main}>${versions.draft}`;
+  const [asked, setAsked] = useState<Asked>({
+    against: 'main',
+    sheet: undefined,
+    token,
+    versions: versionsKey,
+    now: true,
+  });
+  if (asked.versions !== versionsKey) setAsked({ ...asked, versions: versionsKey, now: true });
+  else if (asked.token !== token) setAsked({ ...asked, token, now: false });
   const { against } = asked;
   const decisions = useRef(resolutions);
   useEffect(() => {
     decisions.current = resolutions;
   });
+  // opened after decisions changed while shut: asked at once
+  const wasOpen = useRef(open);
   useEffect(() => {
     if (!open) return undefined;
-    let alive = true;
+    const opening = !wasOpen.current;
+    wasOpen.current = open;
+    const controller = new AbortController();
     const { sheet } = asked;
-    call(getMergedDiff, {
-      params: { id: crId },
-      body: {
-        resolutions: decisions.current,
-        against: asked.against,
-        ...(sheet === undefined ? {} : { sheet }),
-      },
-    }).then(
-      (answer) => {
-        if (alive) setShown({ state: 'shown', answer });
-      },
-      (error: unknown) => {
-        if (!alive) return;
-        const failed = toApiError(error);
-        // a sheet the comparison no longer has (Main moved): the first sheet with changes instead
-        if (failed.status === 404 && sheet !== undefined) {
-          setAsked((was) => ({ ...was, sheet: undefined }));
-          return;
-        }
-        setShown({ state: 'failed', words: failed.message, status: failed.status });
-      },
-    );
+    const ask = (): void => {
+      call(getMergedDiff, {
+        params: { id: crId },
+        body: {
+          resolutions: decisions.current,
+          against: asked.against,
+          ...(sheet === undefined ? {} : { sheet }),
+        },
+        // it works out a merge and compares it, and changes nothing
+        onlyAsks: true,
+        signal: controller.signal,
+      }).then(
+        (answer) => setShown({ state: 'shown', answer }),
+        (error: unknown) => {
+          if (isCancelled(error)) return;
+          const failed = toApiError(error);
+          // a sheet the comparison no longer has (Main moved): the first sheet with changes instead
+          if (failed.status === 404 && sheet !== undefined) {
+            setAsked((was) => ({ ...was, sheet: undefined, now: true }));
+            return;
+          }
+          setShown({ state: 'failed', words: failed.message, status: failed.status });
+        },
+      );
+    };
+    // the server allows each person a few merged diffs a minute: typing asks once it pauses
+    if (asked.now || opening) {
+      ask();
+      return () => controller.abort();
+    }
+    const timer = setTimeout(ask, PREVIEW_PAUSE_MS);
     return () => {
-      alive = false;
+      clearTimeout(timer);
+      controller.abort();
     };
   }, [open, crId, asked]);
+  useEffect(() => {
+    if (!open) wasOpen.current = false;
+  }, [open]);
 
-  const current = shown.state === 'shown' && shown.answer.decisions === token ? shown.answer : null;
+  // only an answer for exactly what the page shows: its decisions, its versions, the side and sheet
+  const answer = shown.state === 'shown' ? shown.answer : null;
+  const current =
+    answer &&
+    answer.decisions === token &&
+    answer.mainVersionId === versions.main &&
+    answer.draftVersionId === versions.draft &&
+    answer.against === against &&
+    (asked.sheet === undefined || answer.sheet === asked.sheet)
+      ? answer
+      : null;
   const failed = shown.state === 'failed' ? shown : null;
   return (
     <section
@@ -262,7 +334,9 @@ export function MergedFilePreview({
                   type="button"
                   className={`btn sm${against === side ? ' primary' : ''}`}
                   aria-pressed={against === side}
-                  onClick={() => setAsked((was) => ({ ...was, against: side, sheet: undefined }))}
+                  onClick={() =>
+                    setAsked((was) => ({ ...was, against: side, sheet: undefined, now: true }))
+                  }
                 >
                   {side === 'main' ? T.main : 'The draft'}
                 </button>
@@ -282,7 +356,7 @@ export function MergedFilePreview({
                   className="btn sm"
                   onClick={() => {
                     setShown({ state: 'reading' });
-                    setAsked((was) => ({ ...was }));
+                    setAsked((was) => ({ ...was, now: true }));
                   }}
                 >
                   <RefreshCw size={13} /> Try again
@@ -293,9 +367,9 @@ export function MergedFilePreview({
                 <Undecided count={current.unresolved} />
                 <SheetTabs
                   answer={current}
-                  onShow={(sheet) => setAsked((was) => ({ ...was, sheet }))}
+                  onShow={(sheet) => setAsked((was) => ({ ...was, sheet, now: true }))}
                 />
-                <Compared answer={current} />
+                <Compared answer={current} resolutions={resolutions} />
               </>
             ) : (
               <output className="small muted" data-testid="merged-preview-reading">

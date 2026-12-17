@@ -34,6 +34,7 @@ import {
 } from './builders/packages';
 import { expectInvalid, expectLimit, limits, MB, QUICKLY_MS, refusal } from './builders/refusals';
 import { buildZip, endRecordOffset, type RawEntry } from './builders/zip';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 const xlsx = (inner: string, workbookExtra = '', extra: RawEntry[] = []): Buffer =>
   buildZip([...oneSheet(inner, workbookExtra), ...extra]);
@@ -234,11 +235,11 @@ describe('2. every part has one name, and parsers get only the parts read under 
       { name: 'xl/worksheets/sheet1.xml.bin', content: laughs },
       { name: 'xl/worksheets/sheet2.xml.bak', content: worksheet(merged('ref="A2:J201"')) },
     ]);
-    const started = performance.now();
+    const started = cpuStart();
     const model = await parseXlsx(file, SMALL_CELLS);
     expect(model.sheets.map((sheet) => sheet.name)).toEqual(['S1']);
     expect(cellCount(model)).toBe(1);
-    expect(performance.now() - started).toBeLessThan(QUICKLY_MS);
+    expect(cpuMsSince(started)).toBeLessThan(QUICKLY_MS);
   });
 
   it('gives ExcelJS images only when the workbook will be written out', async () => {
@@ -301,12 +302,15 @@ describe('4. every spelling the parser understands is counted, or refused', () =
     ['spaces around =', merged('ref = "A2:J201"')],
     ['a reversed range', merged('ref="J201:A2"')],
     ['absolute references', merged('ref="$A$2:$J$201"')],
-    [
-      'a data validation in single quotes',
-      `${ONE_CELL}<dataValidations count="1"><dataValidation type="whole" sqref='B1 A2:J201'><formula1>0</formula1></dataValidation></dataValidations>`,
-    ],
   ])('counts a range written with %s', async (_spelling, inner) => {
     await expectLimit(() => parseXlsx(xlsx(inner), SMALL_CELLS), 'cells');
+  });
+
+  // a validation's range is no cells: only stored cells count (the real-file run, report 2:
+  // a 39-cell template counted as 1,049,275)
+  it('reads a data validation in single quotes without counting its range as cells', async () => {
+    const inner = `${ONE_CELL}<dataValidations count="1"><dataValidation type="whole" sqref='B1 A2:J201'><formula1>0</formula1></dataValidation></dataValidations>`;
+    expect((await parseXlsx(xlsx(inner), SMALL_CELLS)).sheets).toHaveLength(1);
   });
 
   it.each([
@@ -326,19 +330,17 @@ describe('4. every spelling the parser understands is counted, or refused', () =
     expect(error.message).toMatch(/in a form Excel does not write/);
   });
 
-  it('counts a defined name’s range with ExcelJS’s own reading of it', async () => {
-    for (const range of ['S1!$A$1:$J$200', "'S1'!$A$1:$J$200", '$A$1:$J$200'])
-      await expectLimit(
-        () =>
-          parseXlsx(
-            xlsx(
-              ONE_CELL,
-              `<definedNames><definedName name="All">${range}</definedName></definedNames>`,
-            ),
-            SMALL_CELLS,
-          ),
-        'cells',
+  it('reads a defined name’s range without counting it as cells, however it is written', async () => {
+    for (const range of ['S1!$A$1:$J$200', "'S1'!$A$1:$J$200", '$A$1:$J$200']) {
+      const model = await parseXlsx(
+        xlsx(
+          ONE_CELL,
+          `<definedNames><definedName name="All">${range}</definedName></definedNames>`,
+        ),
+        SMALL_CELLS,
       );
+      expect(model.sheets).toHaveLength(1);
+    }
     expect(definedNameCells('S1!$A$1:$J$200')).toBe(2000);
     expect(definedNameCells('S1!$A:$J')).toBeLessThanOrEqual(1);
   });

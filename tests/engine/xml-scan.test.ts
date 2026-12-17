@@ -14,6 +14,7 @@ import {
   type TextMode,
   type XmlHandler,
 } from '../../src/engine/common/xml-scan';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 const DEPTH = 256;
 const scan = (xml: string | Buffer, handler?: XmlHandler, depth = DEPTH): number =>
@@ -73,13 +74,13 @@ const nested = (n: number): string => '<a>'.repeat(n) + '</a>'.repeat(n);
 /** Milliseconds to scan (or refuse) `xml`. */
 function timed(xml: string): number {
   const bytes = Buffer.from(xml, 'utf8');
-  const started = performance.now();
+  const started = cpuStart();
   try {
     scanXml(bytes, undefined as unknown as XmlHandler, DEPTH);
   } catch {
     // refused: only the time matters here
   }
-  return performance.now() - started;
+  return cpuMsSince(started);
 }
 
 describe('what the scan accepts', () => {
@@ -226,9 +227,9 @@ describe('time in proportion to length', () => {
       '<a ' + 'b= '.repeat(1_300_000),
       '<a b="'.repeat(700_000),
     ]) {
-      const started = performance.now();
+      const started = cpuStart();
       attributesOf(tag);
-      expect(performance.now() - started).toBeLessThan(ONE_PASS_MS);
+      expect(cpuMsSince(started)).toBeLessThan(ONE_PASS_MS);
     }
   });
 });

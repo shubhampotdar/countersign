@@ -59,6 +59,9 @@ export async function documents(ui: Ui): Promise<void> {
   );
   const termInput = await conflictCards[0].$('[data-testid="custom-input"]');
   if (!termInput) throw new Error('The Term conflict has no text area for a custom decision');
+  // the box sits low in the first card, where the sticky merge footer can cover it while it counts
+  // as in view: brought to the middle first, as a person would scroll to it, the click reaches it
+  await termInput.evaluate((area) => area.scrollIntoView({ block: 'center' }));
   await termInput.click();
   await sleep(FOCUS_SETTLE_MS);
   await termInput.evaluate((area) => (area as HTMLTextAreaElement).select());

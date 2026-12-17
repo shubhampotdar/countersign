@@ -35,6 +35,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const PASSWORD = 'a long password';
@@ -142,7 +143,7 @@ afterEach(async () => {
     await w.s.close();
   }
   open = [];
-});
+}, PATIENT_TEST_MS);
 
 const tokenOf = (link: string): string =>
   link

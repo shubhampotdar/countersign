@@ -18,6 +18,11 @@ cached for a formula), its number format, the text Excel would display, and a sh
 its visual style (font, fill, border, alignment). Everything after this step works on that model, not
 on XML, so the diff does not depend on how Excel happened to lay out the file.
 
+A shared formula is stored once, in its first cell. Each other cell of the group gets that formula
+moved to it as Excel fills it, by the engine's own reference scan (`formula.ts` `scanRefs`, the same
+scan every later step uses). Only real references move. Text in a string literal (`"WD1"`), a quoted
+sheet's name, a structured reference's column name and a defined name stay as written.
+
 ### Matching sheets
 
 Sheets are matched by name first. Sheets left over on both sides are compared by content: each cell
@@ -50,6 +55,26 @@ it, therefore has the same signature wherever it sits.
    instead, each row changed in place, when every row is still like the row at its place and
    together they score at least as much (an exact row counts one). A row typed to equal the row
    above it at the starting point is then that row edited, not the row above moved down a row.
+
+Three refinements place rows a side put in or took out where they are (the real-file run, report
+2). Each was a merge of edits that did not touch, which asked conflicts or reported rows gone:
+
+- **Displaced anchors.** A run of exact anchors is dropped when its offset (new row less old) differs
+  from both neighbouring runs' offsets by at least its own length, and each of its rows is wholly
+  like the row the neighbours' offset would pair it with. Below a row put in, a block of formulas
+  that reads rows above it changes every relative signature, and one formula can then match
+  another by chance (`=A111` at one row reads, relative to it, as `=A95` at another). The gap is
+  paired by similarity instead. A sorted record is never dropped this way: it is not wholly like the
+  row at its old place.
+- **Formulas written alike.** Row similarity gains up to 0.01 for formulas whose text is the same,
+  character for character. That is never enough to pair two rows, but it breaks a tie: below a row
+  taken out, a column of one formula shape all look alike, and the rows that keep their text are
+  the same rows.
+- **What a row reads elsewhere.** Rows equal by signature, or every row of a gap too large to pair by
+  similarity, cannot place a block put in or taken out among them. A sheet of one formula filled
+  down is like this, and so is one where a range down the sheet ends a row sooner and changes every
+  row. The block then goes where the most pairs read the same cells on other sheets, because a row
+  that moved still reads what it read.
 
 Row similarity is the share of cells (by formula shape or value) that agree, with text cells weighted
 three times, because a row's label says more about its identity than one number in it. Two rows
@@ -346,6 +371,29 @@ two end rows alone, as before, could leave records out silently. The self-check 
 range to the same rule by its own pairing of rows: the records each side's range covered and the
 merged file kept are inside the merged range, and nothing else is.
 
+Each range inside a formula is placed on its own, apart from the rest of the formula's text. A side's
+own edit of the text, such as a wrapper (`ROUND(…, 0)`) or a constant (`*1.1`), is merged as text,
+and each range in it still covers the records. If both sides edited the text differently, the merge
+asks as before. A range a side lengthened or shortened itself keeps that side's intent, and it also
+takes in rows the other side inserted strictly inside the starting point's range, next to a record
+it keeps. Where a range is stored decides nothing: a formula on another sheet, a defined name, a
+conditional format, a validation, a print area, an autofilter and a chart series all map their rows
+as records, by the record identity the moves give (a sorted record is where the sort put it). The
+self-check holds names, conditional formats and validations to the same rule. Rows below a version's
+last row hold no records, so an open-ended range such as `B2:B1000` and a whole column stay as
+written.
+
+**The same new record added on both sides.** When the sheet has a text key column (its first such
+column whose every record holds a different value), and both sides add a record under the same key
+with different values, the merge asks: Main's row, the draft's row, or both rows. Rows that fill
+different columns are one record, and a word typed below the data is not a record, so neither is
+asked. The record check accepts both rows when the decision was to keep both.
+
+**A sort against inserts.** A record a side moved (a sort) is not deleted, and its moved copy is not
+a row that side added. So a sort on one side and inserts on the other combine: the sorted order, with
+each inserted record placed by where it was inserted relative to its neighbours, or after the sorted
+records when it was appended. Nothing is said of both sides adding rows past the end.
+
 **Records added past the end.** The lines both sides add below (or right of) the data form one run:
 Main's first, then the draft's, one line where both wrote the same line alike. A range a side
 stretched from its data to the last of its own added records, such as Main's `=SUM(B2:B5)` over its
@@ -579,13 +627,33 @@ word changes, alongside 2 paragraphs added, 1 removed and 3 edited.
 [`docx/merge.ts`](../src/engine/docx/merge.ts) merges paragraph by paragraph: changed on one side,
 take it; changed on both sides differently, a conflict (keep Main, use the draft, revert, or type the
 final wording); deleted on one side and edited on the other, a conflict; inserted by both sides at the
-same place, both kept with Main's first, and identical insertions collapsed. Two edits to different
-words of the same paragraph are a conflict, not a word-level merge.
+same place, both kept with Main's first, and identical insertions collapsed.
 
-A paragraph a side moved is the same paragraph, not one deleted and one inserted
-([`docx/moves.ts`](../src/engine/docx/moves.ts)): the same wording deleted in one place and inserted
-in another (one of each), or, for paragraphs of thirty characters or more, at least 60% of the same
-words, the one paragraph each is most like. Where the other side deleted it, the deletion sticks; a
+Two edits to different words of one paragraph are combined, both kept
+([`docx/word-merge.ts`](../src/engine/docx/word-merge.ts)): Main changed "shall" to "must", the
+draft "monthly" to "quarterly", and the merged paragraph reads "must … quarterly". Only where at
+least one word neither side changed stands between every edit of Main's and every edit of the
+draft's; words side by side, the same words changed differently, or two insertions at one place are
+still a conflict. The draft's formatting, style, list and notes of that paragraph must be as they
+were, since only its words cross over. Its words are laid on Main's own runs, so Main's bold words,
+note references, bookmarks and comment ranges stay where they were; where an edit would cross a
+tab, a break, a reference or a bookmark, the paragraph is written as its combined text in its first
+run's format instead, its notes and markers kept by their neighbours in the text. Two edits apart in
+one sentence can still clash in meaning, so the merge names every paragraph it combined ("One
+paragraph holds both Main's edit and the draft's…"), never silently. The self-check holds each such
+paragraph to the three texts' combination. A workspace can turn it off (`combineWords: false` in
+the merge options), and each such paragraph is asked as before.
+
+A block a side moved is the same block, not one deleted and one inserted
+([`docx/moves.ts`](../src/engine/docx/moves.ts)). Every kind of block has this identity: a paragraph
+by its style and wording, a table by its cells' text. It is the same wording deleted in one place and
+inserted in another (one of each, at any length, so a short heading such as "Notes:" too), or, for
+blocks of thirty characters or more, at least 60% of the same words, the one block of its kind each is
+most like, or the same wording beside a block that moved with it: an empty paragraph, or a heading the
+document repeats, moves with the clause next to it. A wording deleted and inserted more than once that
+no neighbour tells apart is unsure; where the other side deleted it, it is asked (_delete_, leaving out
+the side's paragraphs of that wording elsewhere, or _keep_ them), never guessed. Where the other side
+deleted a moved block, the deletion sticks; a
 move that also reworded it is asked (_delete_ or _keep_, "moved it and edited it"). Where the other
 side edited it, the edit goes with the move to its new place, unasked; both rewording it differently
 is asked as one paragraph. Both moving it to different places is asked: _where Main moved it_ or
@@ -593,6 +661,25 @@ _where the draft moved it_. A paragraph one side rewrote whole where it stands (
 paragraph in its place) that the other side edited is asked as two wordings of one paragraph
 ("Main rewrote this paragraph, and this draft edited it"), with both texts, never as a deletion with
 the rewrite kept besides.
+
+Two paragraphs a side joined into one, or one it split in two, are read as such
+([`docx/regroup.ts`](../src/engine/docx/regroup.ts)): the side's paragraphs hold the starting
+point's text end to end (spaces aside), or with an edit, 80% of each part's words and 80% of theirs
+from the parts. Where the other side left those paragraphs as they were, the join or split is taken.
+Where it deleted or edited one of them, the region is asked as one block, each option written whole:
+"Main deleted one of them, and this draft joined these paragraphs into one", _keep Main's version_
+(clause k alone) or _use the draft's joined paragraph_. A join is never taken with a deleted clause's
+words inside it, and keeping Main's version never removes the clause Main kept.
+
+Where both sides replaced the same paragraphs differently, only one version stays, and the
+question is about the rewrites only. A side's rewrite is as many of its new paragraphs there as it
+deleted (at least one), those most like the replaced text or the other side's version. Any further
+new paragraph is an addition of its own, kept in place whichever rewrite is chosen and named in the
+question ("Main's new paragraph … is added beside it and stays either way"), even when its wording is
+like the clause beside it. The exceptions: a paragraph with three quarters or more of its words from
+the replaced text is a piece of a rewrite split in two and goes with its side's version, and one like
+a further new paragraph of the other side's is both sides adding it differently, so the question
+holds it.
 
 The merged document is written from Main's .docx by rebuilding the body from the original paragraph
 XML of whichever side each paragraph came from, so numbering, styles and formatting survive. Only a
@@ -608,6 +695,11 @@ Main moves. Every difference it accepts is tied to one paragraph of the starting
 edit of that paragraph, a person's decision about it, or a paragraph the side inserted, each insertion
 explaining one paragraph of the result. So a decision about one paragraph never excuses a difference in
 another, and a paragraph written twice is caught even when both sides inserted it.
+
+The merge says, for each conflict, which merged blocks its outcome occupies (`placed` on the merge
+result, by conflict id): the blocks its decision wrote, or before it is decided the ones standing in
+for it (Main's version: its edit, or nothing where Main deleted it). It is empty where the outcome
+leaves nothing, and for a conflict about a header, footer or note.
 
 ### Tracked-changes output
 
@@ -637,6 +729,7 @@ after accepting and after rejecting all revisions; it has not been opened in Wor
   change.
 - **Merges are cell by cell and paragraph by paragraph.** Interacting edits in different cells merge
   without a conflict (the merge screen shows the interaction); edits to different words of one
-  paragraph conflict.
+  paragraph combine when a word neither side changed stands between them, and are named; closer
+  edits conflict.
 - **Tracing stops** at `INDIRECT`, `OFFSET`, whole-column references, external links and defined
   names.

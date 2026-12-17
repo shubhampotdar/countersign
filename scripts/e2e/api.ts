@@ -92,8 +92,18 @@ interface BootstrapJson {
   workspaces: Array<{ id: number; name: string }>;
 }
 
+/** A change request's diff: for a workbook the diff alone, its versions drawn a window at a time. */
 export interface DiffJson {
-  after: { sheets: Array<{ cells: Record<string, { formula?: string }> }> };
+  kind: string;
+  diff: { sheets: Array<{ changes: unknown[] }> };
+  /** a document's only: a workbook's are not sent */
+  before?: unknown;
+  after?: unknown;
+}
+
+/** A version read whole (`/versions/:id/view`), as far as a count of its formulas needs it. */
+export interface VersionModelJson {
+  model: { sheets: Array<{ cells: Record<string, { formula?: string }> }> };
 }
 
 /** The session cookie's name over plain HTTP (over HTTPS it takes the `__Host-` prefix). */

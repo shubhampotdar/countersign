@@ -45,6 +45,7 @@
     "impactApprover": "sarah",
     "createdAt": "2026-11-12T17:05:00.000Z",
     "onlyOwnersMerge": false,
+    "combineWords": true,
     "requiredChecks": [],
     "settingsRevision": 2,
     "requiredCheckReporters": {}

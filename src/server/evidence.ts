@@ -152,6 +152,7 @@ function decidedConflict(
     draft: c.branch ?? null,
     // a merge goes through only when every conflict has a decision
     decision: c.choice ?? '',
+    ...(c.choiceLabel === undefined ? {} : { decisionLabel: c.choiceLabel }),
     decidedBy,
     decidedAt,
   };
@@ -578,6 +579,9 @@ async function assemble(
               summary: c.summary,
             })),
             selfCheck: shownSelfCheck(selfCheckOf(merge.selfCheck)),
+            // a document's: whether edits to different words of a paragraph were combined;
+            // absent for a workbook and a merge recorded before it was kept
+            ...(merge.combineWords === null ? {} : { combineWords: merge.combineWords === 1 }),
             refusedAttempts: failedMerges.map((m, i) => {
               const check: Partial<SelfCheckResult> = JSON.parse(m.selfCheck ?? '{}');
               return {

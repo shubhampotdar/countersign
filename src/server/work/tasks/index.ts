@@ -30,6 +30,7 @@ export const TASKS = {
   diff: comparing.diff,
   mapAnchor: comparing.mapAnchor,
   blame: comparing.blame,
+  traceCell: comparing.traceCell,
   checkList: comparing.checkList,
   checks: comparing.checks,
   evidenceChanges: comparing.evidenceChanges,
@@ -44,6 +45,7 @@ export const TASKS = {
   outputPositions: outputs.positions,
   outputImpact: outputs.impact,
   outline: files.outline,
+  sheetWindow: files.sheetWindow,
   marksOf: marks.marksOf,
 };
 

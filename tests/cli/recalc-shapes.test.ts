@@ -16,7 +16,7 @@
  * as the cells they read, so a table with a totals row is recalculated.
  */
 import { checkMergeBudget, DEFAULT_LIMITS, MergeBudgetError } from '../../src/engine/common/limits';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RECALC_SHAPES } from '../../benchmarks/engine/recalc-shapes';
 import { quoteSheetName, toA1 } from '../../src/engine/xlsx/a1';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
@@ -24,6 +24,9 @@ import { parseXlsx } from '../../src/engine/xlsx/parse';
 import { RECALC_SKIPPED, recalcNotice, withTablesWritten } from '../../src/engine/xlsx/recalc';
 import type { TableRange } from '../../src/engine/xlsx/types';
 import { applyEditsDetailed } from '../../src/engine/xlsx/write';
+
+// whole workbooks recalculated, seconds each on a quiet machine: room for a loaded one
+vi.setConfig({ testTimeout: 120_000 });
 
 /** A cell of a written workbook: its value, or "marked" when it keeps Excel's and is named. */
 async function written(

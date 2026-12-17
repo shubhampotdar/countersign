@@ -153,6 +153,8 @@ export const WorkspaceSettingsBody = z.strictObject({
   impactApprover: UserId.nullable().optional(),
   /** only owners may merge, not editors */
   onlyOwnersMerge: z.boolean().optional(),
+  /** in a merge of Word documents, two edits to different words of one paragraph are combined; off, each such paragraph is a conflict */
+  combineWords: z.boolean().optional(),
   /** reported checks (checks.ts), by name, that must have passed on the version under review before merging */
   requiredChecks: z.array(CheckName).max(MAX_REQUIRED_CHECKS).optional(),
   /**

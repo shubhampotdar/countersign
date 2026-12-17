@@ -15,6 +15,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -92,12 +93,12 @@ beforeAll(async () => {
     'Model.xlsx',
   );
   crId = (await services.wf.openChangeRequest(draftId, 'Rent goes up', '', ['eli'], 'mo')).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 /** Each route that changes a draft or change request, as `pri` would call it on `mo`'s. */
 const AUTHOR_ONLY: Record<string, () => Promise<{ url: string; json?: unknown; form?: FormData }>> =

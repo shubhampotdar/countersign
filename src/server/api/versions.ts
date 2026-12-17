@@ -5,6 +5,9 @@
 import * as api from '../../shared/api/versions';
 import { modelRef } from '../work/model-ref';
 import { extensionFor, mimeOf } from '../file-kinds';
+import type { Pos } from '../../engine';
+import { clipDeep } from '../bounds';
+import { HttpError } from '../errors';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { FileReply, OK, RawJson, type Route, route } from './route';
@@ -13,6 +16,10 @@ import { fileAt, inWorkspace, versionAt } from './access';
 
 export function versionRoutes(wf: Workflow): Route[] {
   return [
+    route(api.getVersion, inWorkspace('read', versionAt()), ({ params }) =>
+      versionView(wf.version(params.id)),
+    ),
+
     route(api.viewVersion, inWorkspace('read', versionAt()), async ({ params }) => {
       const version = wf.version(params.id);
       const { kind } = wf.file(version.fileId);
@@ -43,6 +50,87 @@ export function versionRoutes(wf: Workflow): Route[] {
       },
     ),
 
+    route(api.getSheetWindow, inWorkspace('read', versionAt()), async ({ params, query }) => {
+      const version = wf.version(params.id);
+      const { kind } = wf.file(version.fileId);
+      const { sheet, row = 1, rows, col = 1, cols } = query;
+      const part = await wf.sheetWindow(kind, modelRef(version), { sheet, row, rows, col, cols });
+      if (part.refused !== undefined) {
+        if (part.refused === 'not-a-workbook')
+          throw new HttpError(
+            'invalid_request',
+            'A document has no sheets: this is for workbooks.',
+          );
+        throw new HttpError('not_found', 'This version has no sheet of that name.');
+      }
+      const { refused: _, ...shown } = part;
+      return { kind: 'xlsx' as const, version: versionView(version), ...shown };
+    }),
+
+    route(api.traceCell, inWorkspace('read', versionAt('a', 'b')), async ({ params, query }) => {
+      const a = wf.version(params.a);
+      const b = wf.version(params.b);
+      if (a.fileId !== b.fileId)
+        throw new HttpError('invalid_request', 'Versions belong to different files.');
+      const file = wf.file(a.fileId);
+      if (file.kind !== 'xlsx')
+        throw new HttpError(
+          'invalid_request',
+          'A document has no formulas: this is for workbooks.',
+        );
+      // the key outputs in both versions, as the change request's diff places them. Where they
+      // cannot be placed (a limit lowered since), the diff shows none, and the trace follows none
+      let outputs: Array<{ id: number; label: string; before: Pos | null; after: Pos | null }> = [];
+      try {
+        const [inBefore, inAfter] = await Promise.all([
+          wf.outputPositions(file.id, { blob: modelRef(a) }),
+          wf.outputPositions(file.id, { blob: modelRef(b) }),
+        ]);
+        outputs = inAfter.map((o, i) => ({
+          id: o.id,
+          label: o.label,
+          after: o.pos,
+          before: inBefore[i]?.pos ?? null,
+        }));
+      } catch {
+        outputs = [];
+      }
+      const part = await wf.traceCell({
+        a: modelRef(a),
+        b: modelRef(b),
+        ...query,
+        outputs,
+      });
+      if (part.noSuchSheet)
+        throw new HttpError('not_found', 'The comparison has no sheet of that name on that side.');
+      if (!part.trace) return { trace: null };
+      let clipped = false;
+      const cut = () => {
+        clipped = true;
+      };
+      const { movedBy, feeds, notice } = part.trace;
+      return {
+        trace: {
+          ...(movedBy
+            ? {
+                movedBy: clipDeep(movedBy.slice(0, api.TRACE_ENTRIES_SHOWN), cut),
+                ...(movedBy.length > api.TRACE_ENTRIES_SHOWN
+                  ? { movedByCount: movedBy.length }
+                  : {}),
+              }
+            : {}),
+          ...(feeds
+            ? {
+                feeds: clipDeep(feeds.slice(0, api.TRACE_ENTRIES_SHOWN), cut),
+                ...(feeds.length > api.TRACE_ENTRIES_SHOWN ? { feedsCount: feeds.length } : {}),
+              }
+            : {}),
+          ...(notice === undefined ? {} : { notice: clipDeep(notice, cut) }),
+          ...(clipped ? { clipped: true as const } : {}),
+        },
+      };
+    }),
+
     route(
       api.compareVersions,
       inWorkspace('read', versionAt('a', 'b')),
@@ -67,12 +155,11 @@ export function versionRoutes(wf: Workflow): Route[] {
     }),
 
     route(api.changesSince, inWorkspace('read', fileAt()), async ({ params }) => {
-      const since = await wf.changesSince(params.id, params.vid);
+      const { before, after, ...since } = await wf.changesSince(params.id, params.vid);
       return withUsers(wf, wf.file(since.to.fileId).workspaceId, {
         ...since,
         diff: new RawJson(since.diff),
-        before: new RawJson(since.before),
-        after: new RawJson(since.after),
+        ...(before && after ? { before: new RawJson(before), after: new RawJson(after) } : {}),
         from: versionView(since.from),
         to: versionView(since.to),
       });

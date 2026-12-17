@@ -53,6 +53,8 @@ async function decided(
 const SCENARIOS: Array<{
   name: string;
   kind: MergeConflict['kind'];
+  /** the conflict id's first part, where the kind alone does not tell the conflict */
+  id?: string;
   edits: (at: number[]) => { main: ParagraphEdit[]; draft: ParagraphEdit[] };
 }> = [
   {
@@ -108,6 +110,36 @@ const SCENARIOS: Array<{
       ],
     }),
   },
+  {
+    // Main moves a clause after another and edits it; the draft edits it where it stands (the
+    // fourteenth web look, must 3: "Revert" and a typed wording were refused)
+    name: 'moved and edited, and edited',
+    kind: 'paragraph',
+    id: 'paramoved',
+    edits: (at) => ({
+      main: [
+        { index: at[9], text: '\u0000moved', op: 'insertAfter' },
+        { index: at[1], text: '', op: 'delete' },
+      ],
+      draft: [{ index: at[1], text: '' }],
+    }),
+  },
+  {
+    // both sides move the same clause, to different places
+    name: 'moved two ways',
+    kind: 'paragraph',
+    id: 'paramove',
+    edits: (at) => ({
+      main: [
+        { index: at[9], text: '\u0000same', op: 'insertAfter' },
+        { index: at[2], text: '', op: 'delete' },
+      ],
+      draft: [
+        { index: at[11], text: '\u0000same', op: 'insertAfter' },
+        { index: at[2], text: '', op: 'delete' },
+      ],
+    }),
+  },
 ];
 
 describe('every paragraph conflict kind, decided by every option, on the lease', async () => {
@@ -127,12 +159,20 @@ describe('every paragraph conflict kind, decided by every option, on the lease',
         ).index;
         return { ...edit, text: extended(from, words) };
       }
+      // a clause moved as it was
+      if (edit.text === '\u0000same') {
+        const from = must(
+          list.find((one) => one.op === 'delete'),
+          'a move deletes the clause it moves',
+        ).index;
+        return { ...edit, text: blocks[from].text };
+      }
       return edit.op !== 'delete' && edit.text === ''
         ? { ...edit, text: extended(edit.index, words) }
         : edit;
     });
 
-  it.each(SCENARIOS)('$name', async ({ kind, edits }) => {
+  it.each(SCENARIOS)('$name', async ({ kind, id, edits }) => {
     const { main, draft } = edits(at);
     const [mainEdits, draftEdits] = [fill(main, 'as Main says'), fill(draft, 'as the draft says')];
     const first = await decided(
@@ -141,15 +181,20 @@ describe('every paragraph conflict kind, decided by every option, on the lease',
       (conflict) => conflict.options?.[0]?.key ?? 'main',
     );
     expect(first.conflicts.map((conflict) => conflict.kind)).toContain(kind);
+    if (id) expect(first.conflicts.map((conflict) => conflict.id.split('|')[0])).toContain(id);
     const options = [
       ...new Set(
         first.conflicts.flatMap((conflict) => (conflict.options ?? []).map((option) => option.key)),
       ),
     ];
     expect(options.length).toBeGreaterThan(1);
+    // a typed wording wherever one may be typed: every option offered must merge
+    if (first.conflicts.some((conflict) => conflict.allowCustom))
+      options.push('custom:A wording a person typed for this clause.');
     for (const key of options) {
       const out = await decided(mainEdits, draftEdits, (conflict) =>
-        conflict.options?.some((option) => option.key === key)
+        conflict.options?.some((option) => option.key === key) ||
+        (key.startsWith('custom:') && conflict.allowCustom)
           ? key
           : (conflict.options?.[0]?.key ?? key),
       );

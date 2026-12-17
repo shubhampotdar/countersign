@@ -92,7 +92,7 @@ describe('a page whose reload fails', () => {
       // a change that runs out of time makes every page load again
       '/drafts/1/close': () => new Promise<object>(() => undefined),
     });
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     openAt('/w/1');
     await screen.findByRole('heading', { name: workspace.workspace.name });
     void request('/drafts/1/close', { method: 'POST' }).catch(() => undefined);

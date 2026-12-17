@@ -70,7 +70,7 @@ import {
   type WorkbookModel,
   listingCells,
 } from './types';
-import type { AxisMap } from './formula';
+import type { AxisMap, SheetTransform } from './formula';
 import { bothFormattedNotices, formattedExtent, mergeFormats } from './cell-format';
 
 export interface MergeResult {
@@ -405,6 +405,27 @@ function movesDecided(
  * seventeenth review, must 1 and should 2: moves applied to references).
  * A record the result holds on more than one line, or on none, is left.
  */
+/** A side's transforms with each record it moved mapped to where the record went. */
+function withRecordMoves(
+  transforms: Map<string, SheetTransform>,
+  base: WorkbookModel,
+  moves: Map<number, Record<'main' | 'branch', Moves>>,
+  side: 'main' | 'branch',
+): Map<string, SheetTransform> {
+  const out = new Map(transforms);
+  for (const [baseIndex, sheetMoves] of moves) {
+    const name = base.sheets[baseIndex]?.name.toLowerCase();
+    const transform = name === undefined ? undefined : out.get(name);
+    if (!transform || !sheetMoves[side].size) continue;
+    const records = new Map([...sheetMoves[side]].map(([row, move]) => [row, move.row]));
+    out.set(must(name, 'a moved sheet has a name'), {
+      ...transform,
+      rows: transform.rows.withRecords(records),
+    });
+  }
+  return out;
+}
+
 function withMovedRecords(
   origins: Origin[],
   pairs: Record<'main' | 'branch', readonly AlignPair[]>,
@@ -1684,13 +1705,19 @@ export function mergeWorkbooks(
         `${mainSheet.toLowerCase()}\u0000${mainColumn}\u0000${draftSheet.toLowerCase()}\u0000${draftColumn}`,
       ),
   );
+  // the starting point's rows to each side's, a moved record's row to where the record went (moves.ts):
+  // a range follows its records through a sort, not its two ends (the eighteenth review, should 4)
+  const fromBase = {
+    main: withRecordMoves(mainContext.transforms, base, moved.all, 'main'),
+    branch: withRecordMoves(branchContext.transforms, base, moved.all, 'branch'),
+  };
   const sheets = mergeCells(
     planSheets,
     { base, main, branch },
     log,
     stats,
     changedBy,
-    { main: mainContext.transforms, branch: branchContext.transforms },
+    fromBase,
     naming,
     axisNotices,
   );
@@ -1726,7 +1753,9 @@ export function mergeWorkbooks(
   // only what the merge changed in Main's file is recalculated: Excel's values stand for the rest
   if (opts.recalc !== false)
     ({ model, notice, stale } = recalcModel(model, {
-      changed: changedFromMain(model, plan, main),
+      // against Main as it came in: an edit laid here on Main's moved record (movesCarried) is a
+      // change to its file, which Main's rewritten copy hides (the real-file run, report 2, F9)
+      changed: changedFromMain(model, plan, clashes.main),
       // each side's stored values against its own inputs as it came in: a side rewritten here (an
       // edit laid on a moved record, merge.ts movesCarried) holds new inputs beside the values Excel
       // stored for the old ones (the sixteenth review, minor 1)

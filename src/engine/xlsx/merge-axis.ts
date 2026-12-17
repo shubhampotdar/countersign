@@ -16,6 +16,7 @@ import {
   lineDeleteEditConflict,
   lineReplaceConflict,
   lineReplaceEditConflict,
+  rowAddAddConflict,
   type Axis,
   type Span,
 } from './conflicts';
@@ -265,6 +266,14 @@ function appendedLines(
   };
   const length = Math.max(mainLines.length, branchLines.length);
   const clash = Array.from({ length }, (_, k) => k).some(clashes);
+  // a record a side moved (a sort) is no line it added: where only such lines meet the other
+  // side's, the other side's go after them, as added after the sorted records (the eighteenth
+  // review, minor 11), and nothing is said of both adding rows
+  const copy = (side: Side, line: number | undefined) =>
+    line !== undefined && !!input.copies?.[side]?.has(line);
+  const added = Array.from({ length }, (_, k) => k).some(
+    (k) => clashes(k) && !copy('main', mainLines[k]) && !copy('branch', branchLines[k]),
+  );
   // a line with content on either side is part of the run (an empty one only keeps the distance)
   const flagged = (origin: Origin): Origin => {
     const has = (side: SourceSide, sheet: SheetModel) =>
@@ -300,14 +309,118 @@ function appendedLines(
     from === to
       ? `${input.axis === 'row' ? 'row' : 'column'} ${name(from)}`
       : `${word} ${name(from)} to ${name(to)}`;
-  notices.push(
-    `Main and this draft both added ${word} past the end of ${input.sheetName}, writing the same cells differently: both are kept, Main’s where Main put them and the draft’s after them (${where}).`,
-  );
+  if (added)
+    notices.push(
+      `Main and this draft both added ${word} past the end of ${input.sheetName}, writing the same cells differently: both are kept, Main’s where Main put them and the draft’s after them (${where}).`,
+    );
   // a twin pairs with Main's line: one line, from both
   const ours = mainLines.map((line, k) =>
     twin(k) ? { main: line, branch: branchLines[k] } : { main: line },
   );
   return [...ours, ...theirs].map(flagged);
+}
+
+/** Whether a row holds at least two cells with content: a record, not a word typed below the data. */
+function isRecordLine(sheet: SheetModel, line: number): boolean {
+  return (
+    cellsOnLine(sheet, 'row', line).filter((cell) => cell.formula || valueToString(cell.value))
+      .length >= 2
+  );
+}
+
+/** Fewest records a column must key, with no value twice, to be read as the sheet's key. */
+const FEWEST_KEYED = 3;
+
+const keyColumns = new WeakMap<SheetModel, number | null>();
+
+/**
+ * The column that keys the starting point's records: the first of its first
+ * columns whose every record holds text, none twice (an ID, a name); null
+ * when none does. The row above the first record is its header.
+ */
+function keyColumnOf(sheet: SheetModel): number | null {
+  const known = keyColumns.get(sheet);
+  if (known !== undefined) return known;
+  let found: number | null = null;
+  const first = Array.from({ length: sheet.rowCount }, (_, i) => i + 1).find((r) =>
+    lineHolds(sheet, 'row', r),
+  );
+  if (first !== undefined)
+    for (let c = 1; c <= Math.min(sheet.colCount, 3) && found === null; c++) {
+      const seen = new Set<string>();
+      let ok = true;
+      for (let r = first + 1; r <= sheet.rowCount && ok; r++) {
+        if (!lineHolds(sheet, 'row', r)) continue;
+        const cell = sheet.cells[`${r}:${c}`];
+        // a key is text (an ID, a name): a column of numbers is amounts, which repeat by chance
+        const text =
+          cell && !cell.formula && typeof cell.value === 'string' ? cell.value.trim() : '';
+        if (!text || seen.has(text)) ok = false;
+        else seen.add(text);
+      }
+      if (ok && seen.size >= FEWEST_KEYED) found = c;
+    }
+  keyColumns.set(sheet, found);
+  return found;
+}
+
+/**
+ * Rows both sides added under one key, holding different values (the
+ * eighteenth review, should 10): asked, Main's, the draft's, or both. The
+ * rows a decision leaves out are taken out of the lines to place.
+ */
+function sameKeyAdded(
+  input: AxisMergeInput,
+  mainLines: number[],
+  branchLines: number[],
+  log: ConflictLog,
+): { mainLines: number[]; branchLines: number[] } {
+  if (input.axis !== 'row' || !mainLines.length || !branchLines.length)
+    return { mainLines, branchLines };
+  const key = keyColumnOf(input.base);
+  if (key === null) return { mainLines, branchLines };
+  const keyOf = (sheet: SheetModel, line: number) => {
+    const cell = sheet.cells[`${line}:${key}`];
+    if (!cell || cell.formula || typeof cell.value !== 'string' || !cell.value.trim())
+      return undefined;
+    return { text: valueToString(cell.value), token: `${typeof cell.value}${String(cell.value)}` };
+  };
+  const dropped = { main: new Set<number>(), branch: new Set<number>() };
+  for (const mainLine of mainLines) {
+    const ours = keyOf(input.main, mainLine);
+    if (!ours) continue;
+    const branchLine = branchLines.find(
+      (line) => !dropped.branch.has(line) && keyOf(input.branch, line)?.token === ours.token,
+    );
+    if (branchLine === undefined) continue;
+    // a record holds more than its key on both sides: a word typed below the data is no record
+    if (!isRecordLine(input.main, mainLine) || !isRecordLine(input.branch, branchLine)) continue;
+    // different values: a column both wrote differently (the same row added twice is one row,
+    // and rows that fill different columns are one record, as insertedLines and appendedLines have them)
+    const mainCells = lineCells(input.main, 'row', mainLine);
+    const branchCells = lineCells(input.branch, 'row', branchLine);
+    if (![...mainCells].some(([at, text]) => branchCells.has(at) && branchCells.get(at) !== text))
+      continue;
+    const choice = log.decide(
+      rowAddAddConflict({
+        sheetName: input.sheetName,
+        base: input.base,
+        main: input.main,
+        branch: input.branch,
+        mainLine,
+        branchLine,
+        keyText: ours.text,
+        keyToken: ours.token,
+      }),
+      'both',
+    );
+    if (choice === 'main') dropped.branch.add(branchLine);
+    else if (choice === 'branch') dropped.main.add(mainLine);
+  }
+  return {
+    mainLines: mainLines.filter((line) => !dropped.main.has(line)),
+    branchLines: branchLines.filter((line) => !dropped.branch.has(line)),
+  };
 }
 
 /** The lines both sides inserted into one gap, Main's first, with lines inserted twice paired up. */
@@ -404,8 +517,15 @@ function replacedRegion(
   while (end <= baseLength && (!main.positionOf[end] || !branch.positionOf[end])) end++;
   if (end === start) return null;
   const gaps = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  // a record a side moved (a sort) is not deleted, and its copy is not a new line of the side's
+  // own: a sort against inserts combines, it replaces nothing (the eighteenth review, should 8)
+  const movedBy = {
+    main: new Set(input.copies?.main?.values() ?? []),
+    branch: new Set(input.copies?.branch?.values() ?? []),
+  };
+  const sideOf = (side: SideLayout): Side => (side === main ? 'main' : 'branch');
   const deletedBy = (side: SideLayout, line: number) =>
-    line >= start && line < end && !side.positionOf[line];
+    line >= start && line < end && !side.positionOf[line] && !movedBy[sideOf(side)].has(line);
   // a side's new lines at a gap strictly inside the other's deleted run
   const inside = (side: SideLayout, other: SideLayout) =>
     gaps.some(
@@ -419,8 +539,14 @@ function replacedRegion(
   const mainLines = gaps.flatMap((at) => main.insertedBefore.get(at) ?? []);
   const branchLines = gaps.flatMap((at) => branch.insertedBefore.get(at) ?? []);
   const inserted = insertedLines(input, mainLines, branchLines);
-  const mainOwn = inserted.some((origin) => origin.branch === undefined);
-  const branchOwn = inserted.some((origin) => origin.main === undefined);
+  const copy = (side: Side, line: number | undefined) =>
+    line !== undefined && !!input.copies?.[side]?.has(line);
+  const mainOwn = inserted.some(
+    (origin) => origin.branch === undefined && !copy('main', origin.main),
+  );
+  const branchOwn = inserted.some(
+    (origin) => origin.main === undefined && !copy('branch', origin.branch),
+  );
   return mainOwn && branchOwn ? { end, mainLines, branchLines } : null;
 }
 
@@ -582,8 +708,13 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
       while (gap <= baseLength && !main.positionOf[gap] && !branch.positionOf[gap]) gap++;
       deleted += gap - start;
       const gaps = Array.from({ length: gap - start + 1 }, (_, i) => start + i);
-      const mainLines = gaps.flatMap((at) => main.insertedBefore.get(at) ?? []);
-      const branchLines = gaps.flatMap((at) => branch.insertedBefore.get(at) ?? []);
+      const added = sameKeyAdded(
+        input,
+        gaps.flatMap((at) => main.insertedBefore.get(at) ?? []),
+        gaps.flatMap((at) => branch.insertedBefore.get(at) ?? []),
+        log,
+      );
+      const { mainLines, branchLines } = added;
       // past the starting point's last line: lines added below (or right of) the data
       const here =
         gap > baseLength

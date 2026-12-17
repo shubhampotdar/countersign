@@ -4,7 +4,8 @@
  * marked), each changed cell tinted by kind, the selection outlined.
  *
  * Only the rows in view (and a few either side) are drawn, so a sheet of
- * thousands of rows opens as fast as a short one. The table is an ARIA grid:
+ * thousands of rows opens as fast as a short one; on a wide sheet, only the
+ * columns in view too. The table is an ARIA grid:
  * one cell is in the Tab order, and the arrow keys, Home, End, Page Up and
  * Page Down move between cells and select them.
  */
@@ -39,7 +40,7 @@ import {
 import { GridCell, type CellLayers, type SelectedBy } from './GridCell';
 import { isMoveKey, nextPosition, type GridPosition } from './keyboard';
 import { revealCell, scrollWithin } from './scroll';
-import { firstCellFrom, onSheet, rowsToDraw, withSpaces } from './tab-stop';
+import { firstCellFrom, onSheet, toDraw, withSpaces, type DrawnPart } from './tab-stop';
 import { heldModifier } from '../../keyboard';
 
 /** A row's height in CSS pixels: 24 plus its bottom border, fixed by sheet-grid.css. */
@@ -48,6 +49,16 @@ const ROW_PX = 25;
 const HEADER_PX = 25;
 /** Rows drawn beyond each edge of the view, so a quick scroll does not show blank rows. */
 const OVERSCAN_ROWS = 12;
+/** What a row matched uncertainly says when pointed at. */
+const UNCERTAIN_ROW =
+  'This row could also be matched with a different row of the earlier version: check its changes';
+/** Columns drawn beyond each edge of the view. */
+const OVERSCAN_COLS = 4;
+/**
+ * Wider than this, only the columns in view are drawn. A narrower sheet draws every column: it
+ * costs little, and each row then holds all its cells, as a screen reader and find-in-page expect.
+ */
+export const WINDOW_COLUMNS_FROM = 40;
 
 interface GridProps extends CellLayers {
   rows: AxisEntry[];
@@ -59,7 +70,20 @@ interface GridProps extends CellLayers {
   hideRecalc?: boolean;
   /** scroll this cell into view each time a new target object is passed */
   scrollTarget?: Selection | null;
+  /**
+   * told which rows and columns are in view (as indexes into `rows` and `cols`, first and last)
+   * each time they change, for a page that loads only those cells
+   */
+  onView?: (view: GridView) => void;
+  /** the earlier version's rows another matching would read as a different record (R3) */
+  uncertainRows?: ReadonlySet<number>;
   testId?: string;
+}
+
+/** The rows and columns in view, as indexes into the grid's `rows` and `cols`. */
+export interface GridView {
+  rows: [number, number];
+  cols: [number, number];
 }
 
 function positionOf(rows: AxisEntry[], cols: AxisEntry[], at: Selection): GridPosition | null {
@@ -81,6 +105,11 @@ function rowInView(container: HTMLElement, ri: number): boolean {
   return container.clientHeight > 0 && top >= HEADER_PX && top + ROW_PX <= container.clientHeight;
 }
 
+/** Every column drawn: a sheet narrow enough not to window them. */
+function allColumns(cols: AxisEntry[]): DrawnPart[] {
+  return cols.map((entry, index) => ({ kind: 'drawn', index, key: axisKey(entry) }));
+}
+
 function cellElement(container: HTMLElement, at: GridPosition): HTMLElement | null {
   return container.querySelector<HTMLElement>(`td[data-ri="${at.ri}"][data-ci="${at.ci}"]`);
 }
@@ -93,6 +122,8 @@ export function Grid({
   onActivate,
   hideRecalc,
   scrollTarget,
+  onView,
+  uncertainRows,
   testId,
   before,
   after,
@@ -130,8 +161,41 @@ export function Grid({
     getItemKey: (index) => axisKey(rows[index]),
     // the Tab stop and the focused cell stay drawn however far the view scrolls from them,
     // so the focus is never lost to the page
-    rangeExtractor: (range) => rowsToDraw(range, [chosen?.ri, cursor?.ri]),
+    rangeExtractor: (range) => toDraw(range, [chosen?.ri, cursor?.ri]),
   });
+  const windowed = cols.length > WINDOW_COLUMNS_FROM;
+  // oxlint-disable-next-line react/incompatible-library
+  const colsInView = useVirtualizer({
+    horizontal: true,
+    enabled: windowed,
+    count: cols.length,
+    getScrollElement: () => ref.current,
+    estimateSize: (index) => widths[index],
+    overscan: OVERSCAN_COLS,
+    paddingStart: rowHeaderWidth,
+    getItemKey: (index) => axisKey(cols[index]),
+    rangeExtractor: (range) => toDraw(range, [chosen?.ci, cursor?.ci]),
+  });
+  const colParts = windowed
+    ? withSpaces(colsInView.getVirtualItems(), rowHeaderWidth, colsInView.getTotalSize())
+    : allColumns(cols);
+  // what is in view, without the rows and columns kept drawn for the keyboard far from it
+  const rowRange = rowsInView.range;
+  const colRange = windowed ? colsInView.range : { startIndex: 0, endIndex: cols.length - 1 };
+  const viewRow1 = rowRange?.startIndex ?? -1;
+  const viewRow2 = rowRange?.endIndex ?? -1;
+  const viewCol1 = colRange?.startIndex ?? -1;
+  const viewCol2 = colRange?.endIndex ?? -1;
+  const latestView = useRef(onView);
+  useLayoutEffect(() => {
+    latestView.current = onView;
+  });
+  useEffect(() => {
+    if (viewRow1 < 0 || viewCol1 < 0) return;
+    latestView.current?.({ rows: [viewRow1, viewRow2], cols: [viewCol1, viewCol2] });
+  }, [viewRow1, viewRow2, viewCol1, viewCol2]);
+  const colDrawn = (ci: number): boolean =>
+    colParts.some((part) => part.kind === 'drawn' && part.index === ci);
   const drawn = rowsInView.getVirtualItems();
   // with nothing chosen yet, Tab lands on the first row in view
   const firstInView = Math.ceil((rowsInView.scrollOffset ?? 0) / ROW_PX);
@@ -179,10 +243,14 @@ export function Grid({
       } else if (!scroll.asked) {
         const at = positionOf(rows, cols, scroll.target);
         // a row already within the view is only waiting to be drawn (on the first render the
-        // view has not been measured yet), so it is left where it is, as for a drawn row
-        if (at && !rowInView(container, at.ri)) {
+        // view has not been measured yet), so it is left where it is, as for a drawn row; a
+        // column not drawn on a wide sheet is out of view, whatever the row
+        const rowAway = at !== null && !rowInView(container, at.ri);
+        const colAway = at !== null && windowed && !colDrawn(at.ci);
+        if (at && (rowAway || colAway)) {
           scroll.asked = true;
-          rowsInView.scrollToIndex(at.ri, { align: 'center' });
+          if (rowAway) rowsInView.scrollToIndex(at.ri, { align: 'center' });
+          if (colAway) colsInView.scrollToIndex(at.ci, { align: 'center' });
         }
       }
     }
@@ -216,6 +284,7 @@ export function Grid({
     setCursor(to);
     pendingFocus.current = to;
     if (to.ri < firstDrawn || to.ri > lastDrawn) rowsInView.scrollToIndex(to.ri);
+    if (windowed && !colDrawn(to.ci)) colsInView.scrollToIndex(to.ci);
     onSelect?.(at, 'keyboard');
   };
 
@@ -242,42 +311,51 @@ export function Grid({
       >
         <colgroup>
           <col style={{ width: rowHeaderWidth }} />
-          {cols.map((entry, i) => (
-            <col key={axisKey(entry)} style={{ width: widths[i] }} />
+          {colParts.map((part) => (
+            <col
+              key={part.key}
+              style={{ width: part.kind === 'drawn' ? widths[part.index] : part.size }}
+            />
           ))}
         </colgroup>
         <thead>
           <tr aria-rowindex={1}>
             <th className="corner rh" aria-hidden />
-            {cols.map((entry, ci) => (
-              <th
-                key={axisKey(entry)}
-                scope="col"
-                aria-colindex={ci + 2}
-                className={`${columnClass(entry.status)} ${isSelectedAxis(entry, selected, 'c') ? 'sel-col' : ''}`}
-                title={axisTitle(entry, 'c')}
-                data-axis={entry.status !== 'same' ? entry.status : undefined}
-              >
-                {colLetters(axisNumber(entry))}
-                {entry.status !== 'same' ? (
-                  <span className="axis-tag">
-                    {entry.status === 'inserted' ? '+ ' : '− '}
-                    {axisTag(entry)}
-                  </span>
-                ) : null}
-              </th>
-            ))}
+            {colParts.map((part) => {
+              if (part.kind === 'space') return <th key={part.key} className="gap" aria-hidden />;
+              const ci = part.index;
+              const entry = cols[ci];
+              return (
+                <th
+                  key={part.key}
+                  scope="col"
+                  aria-colindex={ci + 2}
+                  className={`${columnClass(entry.status)} ${isSelectedAxis(entry, selected, 'c') ? 'sel-col' : ''}`}
+                  title={axisTitle(entry, 'c')}
+                  data-axis={entry.status !== 'same' ? entry.status : undefined}
+                >
+                  {colLetters(axisNumber(entry))}
+                  {entry.status !== 'same' ? (
+                    <span className="axis-tag">
+                      {entry.status === 'inserted' ? '+ ' : '− '}
+                      {axisTag(entry)}
+                    </span>
+                  ) : null}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody>
           {parts.map((part) => {
             if (part.kind === 'space') {
-              return <tr key={part.key} aria-hidden style={{ height: part.height }} />;
+              return <tr key={part.key} aria-hidden style={{ height: part.size }} />;
             }
             const ri = part.index;
             const rowEntry = rows[ri];
             const rowTint = rowClass(rowEntry.status);
             const rowSelected = isSelectedAxis(rowEntry, selected, 'r');
+            const uncertain = rowEntry.old !== null && (uncertainRows?.has(rowEntry.old) ?? false);
             return (
               <tr
                 key={part.key}
@@ -287,16 +365,29 @@ export function Grid({
                 <th
                   scope="row"
                   aria-colindex={1}
-                  className="rh"
-                  title={axisTitle(rowEntry, 'r')}
+                  className={`rh ${uncertain ? 'uncertain' : ''}`}
+                  title={uncertain ? UNCERTAIN_ROW : axisTitle(rowEntry, 'r')}
                   data-axis={rowEntry.status !== 'same' ? rowEntry.status : undefined}
                 >
                   {rowEntry.new ?? rowEntry.old}
+                  {uncertain ? (
+                    <>
+                      <span className="axis-uncertain" aria-hidden>
+                        ?
+                      </span>
+                      <span className="sr-only"> (could be matched another way)</span>
+                    </>
+                  ) : null}
                   {rowEntry.status !== 'same' ? (
                     <span className="axis-tag">{axisTag(rowEntry)}</span>
                   ) : null}
                 </th>
-                {cols.map((colEntry, ci) => {
+                {colParts.map((colPart) => {
+                  if (colPart.kind === 'space') {
+                    return <td key={colPart.key} className="gap" aria-hidden />;
+                  }
+                  const ci = colPart.index;
+                  const colEntry = cols[ci];
                   const at = cellAt(rowEntry, colEntry);
                   const isSelected =
                     at !== null &&
@@ -306,7 +397,7 @@ export function Grid({
                   const tabbable = tabStop?.ri === ri && tabStop.ci === ci;
                   return (
                     <GridCell
-                      key={axisKey(colEntry)}
+                      key={colPart.key}
                       rowEntry={rowEntry}
                       colEntry={colEntry}
                       ri={ri}

@@ -76,7 +76,13 @@ import { asExcelText, excelDigits, installExcelRounding } from './excel-rounding
 import { GRAPH_COMPLETE } from './graph-trust';
 import { displayFormula } from './stored-form';
 import { skippingNestedSubtotals } from './nested-subtotals';
-import { argumentsOf, literalEnd, UNSURE_FUNCTIONS, unsureOnInputs } from './unsure-inputs';
+import {
+  argumentsOf,
+  literalEnd,
+  UNSURE_FUNCTIONS,
+  type ComputedValue,
+  unsureOnInputs,
+} from './unsure-inputs';
 import { expandingThreeD } from './three-d';
 
 /**
@@ -365,6 +371,71 @@ export function withReadableNames(formula: string, aliases: ReadonlyMap<string, 
   return out;
 }
 
+/** A defined name's formula naming one cell of a sheet, absolutely: Voyage!$C$16, 'My sheet'!$A$1. */
+const NAMED_CELL = /^\s*((?:'(?:[^']|'')+'|[^\s!'"(),:;]+)!\$[A-Z]{1,3}\$\d+)\s*$/i;
+
+/**
+ * The cell each defined name naming one cell refers to, by the name
+ * (lower-cased) and its scope (a sheet's name lower-cased, '' for the
+ * workbook): null where a name in that scope names something else, so it
+ * hides the workbook's of the same name on its sheet.
+ */
+type CellNames = Map<string, Map<string, string | null>>;
+
+function cellNames(model: WorkbookModel): CellNames {
+  const out: CellNames = new Map();
+  for (const name of model.names ?? []) {
+    if (name.name.startsWith('_xlnm.')) continue;
+    const scopes = out.get(name.name.toLowerCase()) ?? new Map<string, string | null>();
+    scopes.set(name.scope?.toLowerCase() ?? '', NAMED_CELL.exec(name.formula)?.[1] ?? null);
+    out.set(name.name.toLowerCase(), scopes);
+  }
+  for (const [key, scopes] of out)
+    if (![...scopes.values()].some((cell) => cell !== null)) out.delete(key);
+  return out;
+}
+
+/**
+ * The formula on sheet `own` with each defined name that names one cell
+ * written as that cell (realcheck r17, F10). Excel reads such a name as the
+ * reference it is: ISBLANK of a name of an empty cell is TRUE, COUNT of it 0,
+ * and SUM of a name of a cell holding TRUE or "3" skips it. HyperFormula
+ * computes a name to a value first, an empty cell's as 0, so
+ * IF(ISBLANK(name),"",name) gave 0 where Excel gives "". A name after a
+ * sheet's name (Sheet1!Name), before a bracket, and text in quotes are left.
+ */
+export function withCellNamesWritten(formula: string, own: string, names: CellNames): string {
+  if (!names.size) return formula;
+  const sheet = own.toLowerCase();
+  let out = '';
+  for (let i = 0; i < formula.length; i++) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'") {
+      const end = literalEnd(formula, i);
+      out += formula.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    if (!WORD_START.test(ch) || WORD_PART.test(formula[i - 1] ?? '')) {
+      out += ch;
+      continue;
+    }
+    EXCEL_WORD.lastIndex = i;
+    const word = EXCEL_WORD.exec(formula)?.[0] ?? ch;
+    const next = formula[i + word.length] ?? '';
+    const scopes = names.get(word.toLowerCase());
+    const cell =
+      scopes && formula[i - 1] !== '!' && next !== '!' && next !== '(' && next !== '['
+        ? scopes.has(sheet)
+          ? scopes.get(sheet)
+          : scopes.get('')
+        : undefined;
+    out += cell ?? word;
+    i += word.length - 1;
+  }
+  return out;
+}
+
 /** A cell's absolute A1 address: $C$5. */
 const absolute = (r: number, c: number): string =>
   toA1(r, c).replace(/^([A-Z]+)(\d+)$/, (_, col: string, row: string) => `$${col}$${row}`);
@@ -444,14 +515,23 @@ export function withTablesWritten(
 function readableByHyperFormula(model: WorkbookModel): WorkbookModel {
   const aliases = nameAliases(model);
   const tables = new Map((model.tables ?? []).map((table) => [table.name.toLowerCase(), table]));
-  if (!aliases.size && !tables.size && model.sheets.every((sheet) => HF_SHEET.test(sheet.name)))
+  const namedCells = cellNames(model);
+  if (
+    !aliases.size &&
+    !tables.size &&
+    !namedCells.size &&
+    model.sheets.every((sheet) => HF_SHEET.test(sheet.name))
+  )
     return model;
   const sheets = model.sheets.map((sheet) => {
     let cells: SheetModel['cells'] | undefined;
     for (const key in sheet.cells) {
       const cell = sheet.cells[key];
       if (!cell.formula) continue;
-      const formula = withReadableNames(withTablesWritten(cell.formula, tables, cell), aliases);
+      const formula = withReadableNames(
+        withTablesWritten(withCellNamesWritten(cell.formula, sheet.name, namedCells), tables, cell),
+        aliases,
+      );
       if (formula === cell.formula) continue;
       cells ??= { ...sheet.cells };
       cells[key] = { ...cell, formula };
@@ -1449,6 +1529,8 @@ function unsureInputs(
   sheets: ReadonlyMap<string, SheetModel>,
   hidden: (sheet: string) => ReadonlySet<number>,
   computed: unknown,
+  /** each formula's value as the engine computed it, which the input rules read */
+  inputs?: ComputedValue,
 ): boolean {
   const calls = reading?.functions;
   if (!calls || ![...calls].some((name) => UNSURE_FUNCTIONS.has(name))) return false;
@@ -1461,13 +1543,15 @@ function unsureInputs(
     for (const r of rows) if (r >= area.r1 && r <= area.r2) return true;
     return false;
   });
-  if (unsureOnInputs(formula, sheetName, sheets, readsHidden)) return true;
+  if (unsureOnInputs(formula, sheetName, sheets, readsHidden, inputs)) return true;
   const written = formula.toUpperCase();
   return [...calls].some(
     (name) =>
       UNSURE_FUNCTIONS.has(name) &&
       name !== 'SUBTOTAL' &&
       name !== 'AGGREGATE' &&
+      // INDEX is read where it is written: a name's own (a range ended by INDEX) is not unsure
+      name !== 'INDEX' &&
       !new RegExp(`(?<![\\w.])(?:_XLFN\\.)?${name}\\(`).test(written),
   );
 }
@@ -1714,6 +1798,40 @@ interface Verdicts {
   reproduced: Set<string>;
   /** formulas whose stored value it does not: it does not compute them as Excel does */
   failed: Set<string>;
+  /**
+   * Over the whole file, not only what the changes feed: each formula whose
+   * stored value the engine does not reproduce, with the value it computes
+   * instead (`unseenChanges`); a formula a volatile one feeds is left out.
+   */
+  diverged: Map<string, CellValue>;
+  /** formulas the whole-file comparison could not judge: a volatile one feeds them */
+  unjudged: Set<string>;
+}
+
+/** The volatile formulas of a model and every formula they feed, by `positionKey`. */
+function volatileFed(
+  model: WorkbookModel,
+  graph: DependencyGraph,
+  reader: FormulaReader,
+): Set<string> {
+  const volatile: Pos[] = [];
+  for (const sheet of model.sheets)
+    for (const cell of cellList(sheet))
+      if (cell.formula && isVolatile(reader.read(sheet.name, cell.formula, cell)))
+        volatile.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+  return volatile.length ? reach(model, volatile, graph, reader) : new Set<string>();
+}
+
+/** A cell's stored value as the engine computes one: a date its serial number. */
+function storedValue(cell: CellModel, date1904: boolean): CellValue {
+  return cell.value !== null && typeof cell.value === 'object' && 'date' in cell.value
+    ? (calcValue(cell.value, date1904) as CellValue)
+    : cell.value;
+}
+
+/** Whether a value computed (`asStored`) is the one stored: an empty text and an empty result read alike. */
+function reproduces(computed: CellValue, stored: CellValue): boolean {
+  return sameValue(computed, stored) || ((computed === '' || computed === 0) && stored === '');
 }
 
 /** A computed value as Excel would have stored it: an empty result is 0, an error its kind. */
@@ -1732,7 +1850,12 @@ function asStored(computed: unknown): CellValue {
  * verdict, and today's rules. The instance is destroyed before the changed
  * model is built, so the two are never held at once.
  */
-function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefined {
+function calibrate(
+  calibration: Calibration,
+  changed: Pos[],
+  /** compare the whole file even when no change is in it (`unseenChanges` found formulas to judge) */
+  wholeFile = false,
+): Verdicts | undefined {
   const original = calibration.model;
   if (!original.sheets.some((sheet) => cellList(sheet).some((cell) => cell.formula)))
     return undefined;
@@ -1741,38 +1864,35 @@ function calibrate(calibration: Calibration, changed: Pos[]): Verdicts | undefin
     const at = calibration.origin(pos.sheet, pos.r, pos.c);
     if (at) starts.push(at);
   }
-  if (!starts.length) return undefined;
+  if (!starts.length && !wholeFile) return undefined;
   const hf = buildEngine(original);
   try {
     const reader = new FormulaReader(original);
     const graph = graphOf(hf);
-    const cone = reach(original, starts, graph, reader);
+    const cone = starts.length ? reach(original, starts, graph, reader) : new Set<string>();
     // a volatile formula's stored value is of another moment, and so is what reads it; so may be
     // that of a formula whose reads are unknown
-    const volatile: Pos[] = [];
-    for (const sheet of original.sheets)
-      for (const cell of cellList(sheet))
-        if (cell.formula && isVolatile(reader.read(sheet.name, cell.formula, cell)))
-          volatile.push({ sheet: sheet.name, r: cell.r, c: cell.c });
-    const tainted = volatile.length ? reach(original, volatile, graph, reader) : new Set<string>();
-    const verdicts: Verdicts = { reproduced: new Set(), failed: new Set() };
+    const tainted = volatileFed(original, graph, reader);
+    const verdicts: Verdicts = {
+      reproduced: new Set(),
+      failed: new Set(),
+      diverged: new Map(),
+      unjudged: new Set(),
+    };
     for (const sheet of original.sheets) {
       const id = must(hf.getSheetId(sheet.name), `HyperFormula sheet for “${sheet.name}”`);
       for (const cell of cellList(sheet)) {
         if (!cell.formula || cell.array || cell.value === null || cell.value === undefined)
           continue;
         const key = positionKey(sheet.name, cell.r, cell.c);
-        if (!cone.has(key) || tainted.has(key)) continue;
+        if (tainted.has(key)) {
+          verdicts.unjudged.add(key);
+          continue;
+        }
         const computed = asStored(hf.getCellValue({ sheet: id, row: cell.r - 1, col: cell.c - 1 }));
-        const stored =
-          typeof cell.value === 'object' && 'date' in cell.value
-            ? calcValue(cell.value, !!original.date1904)
-            : cell.value;
-        const same =
-          sameValue(computed, stored as CellValue) ||
-          // an empty text and an empty result read alike
-          ((computed === '' || computed === 0) && stored === '');
-        (same ? verdicts.reproduced : verdicts.failed).add(key);
+        const same = reproduces(computed, storedValue(cell, !!original.date1904));
+        if (!same) verdicts.diverged.set(key, modelValue(computed, cell));
+        if (cone.has(key)) (same ? verdicts.reproduced : verdicts.failed).add(key);
       }
     }
     return verdicts;
@@ -1801,7 +1921,11 @@ function givenToEngine(model: WorkbookModel): { model: WorkbookModel; unclear: S
   };
 }
 
+/** How many calculation engines were built since the count was started: read by tests. */
+export const engineBuilds = { count: 0 };
+
 function buildEngine(written: WorkbookModel): HyperFormula {
+  engineBuilds.count++;
   const model = readableByHyperFormula(givenToEngine(written).model);
   countText();
   textLeft = { chars: TEXT_BUDGET - textHeld(model) };
@@ -1904,6 +2028,70 @@ function refused(model: Workbook, notice: string, given: Pos[] | undefined): Rec
 }
 
 /**
+ * The formulas no change feeds whose stored value is not what the engine
+ * computes from the inputs they now read (realcheck r17, F9): a change the
+ * changed cells do not show reached them. A merge laying the draft's edit of
+ * a record on Main's moved copy of it (merge.ts `movesCarried`) compared
+ * the result with Main so rewritten, and the edit read as Main's own: the
+ * formulas it fed kept Main's values, unmarked (Consolidated!U210 =+T210-R210
+ * stored 24 over 5825 - 6956). Each such formula is held to the version its
+ * stored value came from (the calibration file at its place holding that
+ * formula and that value): there the engine reproduced it, so it computes
+ * it as Excel does and it is recalculated (`computed`); there it computed
+ * the value it computes now, so its inputs are as they were and Excel's
+ * value stands; otherwise (it computed another, or no version holds it) it
+ * keeps Excel's value, marked (`marked`). An array formula, one with no
+ * stored value, and one a volatile function feeds are left as before: their
+ * stored values are of another moment, and Excel computes them on opening.
+ * Where no version was compared (no changed cell is in any, as in that merge,
+ * whose changed cells were none), every one found is marked, and the caller
+ * compares each version whole and starts again (`recalcAttempt`).
+ */
+function unseenChanges(
+  model: WorkbookModel,
+  verdicts: Array<{ calibration: Calibration; found: Verdicts | undefined }>,
+  isFed: (sheet: string, cell: CellModel) => boolean,
+  computedOf: (sheet: SheetModel, cell: CellModel) => CellValue,
+  volatile: () => Set<string>,
+): { computed: string[]; marked: Pos[] } {
+  const out: { computed: string[]; marked: Pos[] } = { computed: [], marked: [] };
+  let tainted: Set<string> | undefined;
+  for (const sheet of model.sheets)
+    for (const cell of cellList(sheet)) {
+      if (!cell.formula || cell.array || cell.value === null || cell.value === undefined) continue;
+      if (isFed(sheet.name, cell)) continue;
+      const now = computedOf(sheet, cell);
+      const stored = storedValue(cell, !!model.date1904);
+      if (reproduces(now, stored)) continue;
+      const key = positionKey(sheet.name, cell.r, cell.c);
+      tainted ??= volatile();
+      if (tainted.has(key)) continue;
+      let reproducedThere = false;
+      let unchanged = false;
+      for (const { calibration, found } of verdicts) {
+        if (!found) continue;
+        const at = calibration.origin(sheet.name, cell.r, cell.c, cell.formula);
+        if (!at) continue;
+        const there = calibration.model.sheets.find((one) => one.name === at.sheet)?.cells[
+          cellKey(at.r, at.c)
+        ];
+        // the version this stored value came from
+        if (!there || !sameValue(storedValue(there, !!calibration.model.date1904), stored))
+          continue;
+        const atKey = positionKey(at.sheet, at.r, at.c);
+        if (found.unjudged.has(atKey)) continue;
+        const computedThere = found.diverged.get(atKey);
+        if (computedThere === undefined) reproducedThere = true;
+        else if (sameValue(computedThere, now)) unchanged = true;
+      }
+      if (unchanged) continue;
+      if (reproducedThere) out.computed.push(key);
+      else out.marked.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+    }
+  return out;
+}
+
+/**
  * Returns a new model with formula values recomputed. If the engine cannot
  * evaluate a function (#NAME?) the previous cached value is kept, and with
  * `options.changed` so is the value of every formula no change feeds; files we write
@@ -1917,7 +2105,25 @@ export function recalcModel(model: Workbook, options: RecalcOptions = {}): Recal
 }
 
 function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult {
+  const first = recalcAttempt(model, options, false);
+  // formulas a change the changed cells do not show may feed, and no version was compared whole:
+  // once more, each version compared whole (`unseenChanges`)
+  return first === WHOLE_FILE ? (recalcAttempt(model, options, true) as RecalcResult) : first;
+}
+
+/** What `recalcAttempt` gives when it needs the versions calibrated against compared whole. */
+const WHOLE_FILE = Symbol('compare each version whole');
+
+function recalcAttempt(
+  model: Workbook,
+  options: RecalcOptions,
+  wholeFile: boolean,
+): RecalcResult | typeof WHOLE_FILE {
   const given = options.changed;
+  // a workbook with no formula has nothing to recalculate: no engine is built, no work counted
+  // (Track A, 17 December: a one-cell edit took 30–45 ms, most of it building the engine)
+  if (!model.sheets.some((sheet) => cellList(sheet).some((cell) => cell.formula !== undefined)))
+    return { model, changed: 0 };
   const calibrations = options.calibration ? [options.calibration].flat() : [];
   // each version calibrated against is evaluated once, and the model once more
   const notice = recalcNotice(model, 1 + (given?.length ? calibrations.length : 0));
@@ -1925,9 +2131,13 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
   let hf: HyperFormula | undefined;
   try {
     // first, and alone: each unchanged version, calibrated, one engine at a time
-    const verdicts = given?.length
-      ? calibrations.map((calibration) => ({ calibration, found: calibrate(calibration, given) }))
-      : [];
+    const verdicts =
+      given?.length || wholeFile
+        ? calibrations.map((calibration) => ({
+            calibration,
+            found: calibrate(calibration, given ?? [], wholeFile),
+          }))
+        : [];
     // what reading the file and calibrating left behind goes before the instance is built: the
     // build is the peak, and how much garbage it found held made it vary by 140 MB from run to run
     collectGarbage();
@@ -1954,8 +2164,11 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
     const reader = new FormulaReader(model);
     const graph = graphOf(engine);
     let fed: Set<string> | undefined;
+    /** formulas a change the changed cells do not show feeds, which the engine computes as Excel does */
+    const unseenFed = new Set<string>();
     const isFed = (sheet: string, cell: CellModel): boolean => {
       if (!given) return true;
+      if (unseenFed.size && unseenFed.has(positionKey(sheet, cell.r, cell.c))) return true;
       if (!given.length) return false;
       fed ??= reach(model, given, graph, reader);
       return fed.has(positionKey(sheet, cell.r, cell.c));
@@ -1966,6 +2179,14 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
         row: cell.r - 1,
         col: cell.c - 1,
       });
+    // a formula's value as the engine computed it, as the model holds values
+    const computedValue: ComputedValue = (sheet, cell) => {
+      const value = valueOf(sheet, cell);
+      if (value instanceof DetailedCellError) return { error: value.value };
+      if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean')
+        return value;
+      return value === null ? null : undefined;
+    };
     // the changed formulas whose value spills into the cells beside
     const spilled: Pos[] = [];
     for (const pos of given ?? []) {
@@ -1995,6 +2216,23 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
       }
       return rows;
     };
+    // a formula no change feeds keeps Excel's value only when that value is still what its inputs
+    // give: where it is not, a change the changed cells do not show feeds it (unseenChanges)
+    const unseen =
+      given && calibrations.length
+        ? unseenChanges(
+            model,
+            verdicts,
+            isFed,
+            (sheet, cell) => modelValue(valueOf(sheet, cell), cell),
+            () => volatileFed(model, graph, reader),
+          )
+        : { computed: [], marked: [] };
+    // no version was compared whole: compare them, and start again (unless that is past the budget,
+    // when they keep Excel's values, marked)
+    if (unseen.marked.length && !verdicts.some(({ found }) => found) && !wholeFile)
+      if (!recalcNotice(model, 1 + calibrations.length)) return WHOLE_FILE;
+    for (const key of unseen.computed) unseenFed.add(key);
     for (const sheet of model.sheets)
       for (const cell of cellList(sheet)) {
         if (!cell.formula || !isFed(sheet.name, cell)) continue;
@@ -2002,7 +2240,9 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
           blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
           continue;
         }
-        const verdict = verdictOf(sheet.name, cell);
+        const verdict = unseenFed.has(positionKey(sheet.name, cell.r, cell.c))
+          ? 'reproduced'
+          : verdictOf(sheet.name, cell);
         // each formula's reading is made here, once, and not kept: one per formula held to
         // the end cost 140 MB at the cell limit (bar case recalcXlsx-worst-workbook-cells)
         const reading = reader.read(sheet.name, cell.formula, cell);
@@ -2020,6 +2260,7 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
             sheetsByName,
             hiddenIn,
             valueOf(sheet, cell),
+            computedValue,
           )
         )
           continue;
@@ -2045,6 +2286,7 @@ function recalcModelOnce(model: Workbook, options: RecalcOptions): RecalcResult 
           )
             blockedFrom.push({ sheet: sheet.name, r: cell.r, c: cell.c });
     }
+    blockedFrom.push(...unseen.marked);
     // what those feed is computed from values that may be out of date: it keeps Excel's, marked, too
     const blocked = blockedFrom.length
       ? reach(model, blockedFrom, graph, reader)

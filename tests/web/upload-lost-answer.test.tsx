@@ -70,7 +70,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
 
   describe('an upload whose answer was lost', () => {
     it('went through: is taken as uploaded, offers nothing on the old version, and is not sent again', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.useFakeTimers();
       const api = fakeApi({
         [UPLOAD]: () => {
           throw new TypeError('Failed to fetch');

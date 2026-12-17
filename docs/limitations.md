@@ -38,6 +38,20 @@ to a deleted row (`#REF!`); then it, and what reads it, is recalculated. A formu
 rounded and compared as Excel does, to 15 significant digits; a number typed or stored as a constant
 is compared exactly, so a cent on 12,345,678.90 is a change.
 
+**A kept value is checked against its inputs.** A formula no change feeds keeps Excel's value only
+while that value is still what its inputs give. Every such formula is computed too, and where the
+engine's value is not the one stored, the formula is held to the file its stored value came from (the
+version calibrated against, at its place, holding that formula and that value): where the engine
+reproduced it there, it is recalculated; where the engine computed there what it computes now, its
+inputs are as they were and Excel's value stands; otherwise it keeps Excel's value, marked not
+recalculated, with what it feeds. When no version was compared, each is compared whole and the
+change recalculated again. This caught a merge that laid the draft's edit of a record on Main's moved
+copy of it: the edit read as Main's own, and the formulas it fed were written with Main's values,
+unmarked (realcheck r17, F9: 75 cells of an Enron workbook, `=+T210-R210` written 24 over
+5,825 − 6,956). Not checked: an array formula, one with no stored value, and one a volatile function
+feeds, whose stored values are of another moment and which Excel computes on opening
+([`real-file-values.test.ts`](../tests/engine/real-file-values.test.ts)).
+
 **Typed numbers, dates and times.** A number typed with more than 15 significant digits is stored as Excel
 stores it, the first 15 digits with zeros for the rest (1234567890123456789 is 1234567890123450000),
 and the edit says so. A date is stored as a date when it can mean one day only: 2024-03-04, 4 March
@@ -82,9 +96,26 @@ that names no fixed range (a part a table does not have, a row outside it) keeps
 outside Excel's own set (`#CYCLE!`) is never written. HyperFormula reads names in Latin letters only;
 a defined name or a sheet's name in another script (`Ставка`, `売上`, `Лист1!A1`) is given to it
 under an alias or in quotes, so formulas using one are computed like any other
-([`names-any-script.test.ts`](../tests/engine/names-any-script.test.ts)). Tests:
+([`names-any-script.test.ts`](../tests/engine/names-any-script.test.ts)). A name of one cell
+(`=Voyage!$C$16`) is given as that cell, since Excel reads it as the reference: `ISBLANK` of a name
+of an empty cell is `TRUE` and `COUNT` of it 0, where HyperFormula computed the name to 0 first
+(realcheck r17, F10: `IF(ISBLANK(name),"",name)` was written as the date 30/12/1899). Tests:
 [`calibration.test.ts`](../tests/engine/calibration.test.ts) plants a stored value the engine does
 not reproduce, in an edit and in a merge.
+
+**Arguments converted as Excel converts them.** A table of 111 formulas, one per function and kind
+of argument (a fraction where a whole number is taken, an empty cell, a logical value, text that
+reads as a number), holds the engine to Excel's value, from the function's page where it says it
+([`coercion-table.test.ts`](../tests/engine/coercion-table.test.ts)). A fraction is truncated as
+Excel truncates it in `INDEX` (realcheck r17, F11: `INDEX(A:A,97.7)` gave the column's first cell),
+`CHOOSE`, `MID`, `FIND`, `SEARCH`, `ADDRESS`, `EDATE`, `EOMONTH`, `ISEVEN`, `ISODD`, and
+`VLOOKUP`'s and `HLOOKUP`'s index; `INDEX` of one row given one index takes it as the column, and
+past its range is `#REF!`. `PERMUT` is not implemented and keeps Excel's value, marked. Marked
+because Excel's value is not established: `INDEX` of a range of several rows and columns given a row
+only, and `INDEX` given a row or column from a cell that is empty or under 1 (a whole column).
+Not established and left as the engine computes them: `LARGE` and `SMALL` given a fractional k
+(the engine truncates), a lookup finding an empty cell compared with `""` (the engine: `FALSE`), and
+the text `"TRUE"` given to `IF` or `AND` (the engine reads it as `TRUE`).
 
 **Text read as a number.** Arithmetic on a text (`A1*1`, `A1+0`, `--A1`, `VALUE(A1)`) reads it
 by Excel's rules where those are written down
@@ -98,7 +129,7 @@ computer's settings, a time with AM or PM. A table of seventeen texts under five
 each, and a generated check that HyperFormula reads none of 3,000 texts as a number where Excel's
 rules give #VALUE!, hold this ([`text-numbers.test.ts`](../tests/engine/text-numbers.test.ts)).
 
-**Where the two differ on new inputs, marked.** Every real workbook is recalculated in full against the values Excel stored ([`recalc-excel.test.ts`](../tests/engine/recalc-excel.test.ts)). Calibration catches a difference on the inputs Excel saw, not on new ones. POI's formula test workbook, which collects edge cases on purpose, has these that differ on some inputs only, and each is now read from the formula's arguments and the cells they name, on the inputs as the change leaves them: where they are of the kind that differs, the formula keeps Excel's value, marked not recalculated ([`unsure-inputs.ts`](../src/engine/xlsx/unsure-inputs.ts)). An approximate `VLOOKUP`, `HLOOKUP`, `MATCH` or `LOOKUP` (Excel's search and the engine's stop at different cells over data not in order) is marked unless its searched line is a range written out in strict order (ascending, or descending for `MATCH(…, -1)`; no value twice, no error, no empty cell between values); an exact one is recalculated. `AND` and `OR` given only references holding no logical value or number (Excel `#VALUE!`, the engine `FALSE`), and `PRODUCT` given only references holding no number (Excel 0, the engine 1), are marked. So are `REPLACE`'s start or count and `SUBSTITUTE`'s instance given a fraction or text, `SUBSTITUTE` of an empty text, `SUMPRODUCT` given a range holding text or a logical value, an error as the criterion of `COUNTIF`, `SUMIF`, `AVERAGEIF` or their `-IFS` forms (and a `COUNTIF` the engine computes to an error, which Excel's never is), and `DAY`, `MONTH` and `YEAR` of day 0 (an empty cell or a number under 1). `SUBTOTAL` and `AGGREGATE` with a function or option that skips hidden rows (`SUBTOTAL(109, …)`, `AGGREGATE` options 1, 3, 5 and 7), or one not written out, are marked where they read a row the file hides: the engine computes them as if every row showed, which calibration sees only where a hidden row's value already counted. Any of these functions reached only through a defined name is marked. What is left unmarked: `DAY`, `MONTH` or `YEAR` of a calculation that comes to day 0, an error a formula gives as the criterion of a `SUMIF` or `AVERAGEIF`, and `REPLACE` or `SUBSTITUTE` given a calculated fraction: a calculation is not read, and a formula a criterion names is read at the value it held before the change ([`wrong-unmarked-closed.test.ts`](../tests/engine/wrong-unmarked-closed.test.ts); every cell of POI's workbook once listed here as differing unseen is now marked, and [`recalc-excel.test.ts`](../tests/engine/recalc-excel.test.ts) holds each by name). A filter leaves its rows out of every `SUBTOTAL`, `SUBTOTAL(9, …)` too, which calibration catches when a row was already filtered out, and a merge that hides or shows a row one covers marks it (the table below).
+**Where the two differ on new inputs, marked.** Every real workbook is recalculated in full against the values Excel stored ([`recalc-excel.test.ts`](../tests/engine/recalc-excel.test.ts)). Calibration catches a difference on the inputs Excel saw, not on new ones. POI's formula test workbook, which collects edge cases on purpose, has these that differ on some inputs only, and each is now read from the formula's arguments and the cells they name, on the inputs as the change leaves them: where they are of the kind that differs, the formula keeps Excel's value, marked not recalculated ([`unsure-inputs.ts`](../src/engine/xlsx/unsure-inputs.ts)). An approximate `VLOOKUP`, `HLOOKUP`, `MATCH` or `LOOKUP` (Excel's search and the engine's stop at different cells over data not in order) is marked unless its searched line is a range written out in strict order (ascending, or descending for `MATCH(…, -1)`; no value twice, no error, no empty cell between values; a date is the number Excel stores for it, in order with the numbers); an exact one is recalculated. `AND` and `OR` given only references holding no logical value or number (Excel `#VALUE!`, the engine `FALSE`), and `PRODUCT` given only references holding no number (Excel 0, the engine 1), are marked. So are `REPLACE`'s start or count and `SUBSTITUTE`'s instance given a fraction or text, `SUBSTITUTE` of an empty text, `SUMPRODUCT` given a range holding text or a logical value, an error as the criterion of `COUNTIF`, `SUMIF`, `AVERAGEIF` or their `-IFS` forms (and a `COUNTIF` the engine computes to an error, which Excel's never is), and `DAY`, `MONTH` and `YEAR` of day 0 (an empty cell or a number under 1). `SUBTOTAL` and `AGGREGATE` with a function or option that skips hidden rows (`SUBTOTAL(109, …)`, `AGGREGATE` options 1, 3, 5 and 7), or one not written out, are marked where they read a row the file hides: the engine computes them as if every row showed, which calibration sees only where a hidden row's value already counted. Any of these functions reached only through a defined name is marked. What is left unmarked: `DAY`, `MONTH` or `YEAR` of a calculation that comes to day 0, an error a formula gives as the criterion of a `SUMIF` or `AVERAGEIF`, and `REPLACE` or `SUBSTITUTE` given a calculated fraction: a calculation is not read, and a formula a criterion names is read at the value it held before the change ([`wrong-unmarked-closed.test.ts`](../tests/engine/wrong-unmarked-closed.test.ts); every cell of POI's workbook once listed here as differing unseen is now marked, and [`recalc-excel.test.ts`](../tests/engine/recalc-excel.test.ts) holds each by name). A filter leaves its rows out of every `SUBTOTAL`, `SUBTOTAL(9, …)` too, which calibration catches when a row was already filtered out, and a merge that hides or shows a row one covers marks it (the table below).
 `TRUE` and `FALSE` written bare
 (`VLOOKUP(…, FALSE)`, `IF(…, TRUE, FALSE)`) are Excel's logical values and are computed as such.
 Tests: [`guard-right-or-marked.test.ts`](../tests/engine/guard-right-or-marked.test.ts) runs 23
@@ -282,6 +313,10 @@ this is a conflict worded as a deletion ("This draft deleted this row, but Main 
 _delete the row_ gives the right result, and _keep it with the edits_ keeps both the old row, with
 the other side's edits, and the new one. The self-check passes either way, because each is a
 decision.
+On a sheet with no key column where names repeat, one side may sort the rows and edit one record
+while the other side deletes a record with the same name and region. If the two records cannot be
+told apart, the edit may be read as made to the record that was kept. It is then written without a
+question: about 1 case in 400 in the review's generated runs (p01, run 261).
 
 ### What a comparison leaves out
 
@@ -581,7 +616,7 @@ one of these limits:
 | `uncompressedBytes` (80 MB), `partBytes` (64 MB)  | the size of all parts, and of the largest, unpacked                                                                                      |
 | `elements` (2,000,000), `depth` (256)             | XML elements in all scanned parts together, and how deep they nest                                                                       |
 | `text` (24,000,000)                               | characters of text, counted before any parser runs: every shared string (used or not), inline string and formula, a document's text      |
-| `sheets` (500), `cells` (500,000)                 | sheets, and cells, counting every cell of a merged range, a data validation range and a named range                                      |
+| `sheets` (500), `cells` (500,000)                 | sheets, and stored cells; the cells of merged ranges are bounded apart, at the same limit                                                |
 | `rows` (1,572,864)                                | the last row of each sheet, added over the sheets: one and a half sheets' height, so a sheet reaching the last row can sit beside others |
 | `columns` (524,288)                               | the last column a cell or merged range of each sheet reaches, added over the sheets                                                      |
 | `styledRows` (50,000)                             | rows formatted as whole rows, each of which ExcelJS gives a copy of its style                                                            |
@@ -591,8 +626,11 @@ one of these limits:
 | `documentNodes` (600,000), `paragraphs` (100,000) | XML nodes (elements, attributes and runs of text) in a document's text part, and its paragraphs                                          |
 
 Each limit bounds something the parsers allocate or loop over. ExcelJS creates an object for every
-cell of a merged range, a data validation range and a named range, so a single
-`<mergeCell ref="A1:J1000000"/>` would otherwise cost it gigabytes; it creates a column object for
+cell of a merged range, so a single `<mergeCell ref="A1:J1000000"/>` would otherwise cost it
+gigabytes; merged ranges are counted against the cell limit apart from the stored cells. It would
+do the same for a data validation's and a defined name's range, so it is not given those: the
+engine reads them itself, and they cost nothing however far they reach (templates validate whole
+columns, and a 39-cell template once counted as 1,049,275 cells); it creates a column object for
 every column up to the last one used; it walks every row up to the last when it writes a workbook;
 and it checks every merged range against all the others in its sheet. A column format that spans
 every column (`<col min="1" max="16384">`, what Excel writes after formatting whole columns) would

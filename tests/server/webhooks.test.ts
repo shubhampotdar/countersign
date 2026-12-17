@@ -24,6 +24,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 describe('where a webhook may point', () => {
@@ -182,13 +183,13 @@ describe('a workspace’s webhooks', () => {
     });
     await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
     receiverUrl = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/hook`;
-  });
+  }, PATIENT_TEST_MS);
 
   afterAll(async () => {
     await new Promise((resolve) => receiver.close(resolve));
     await server.close();
     services.close();
-  });
+  }, PATIENT_TEST_MS);
 
   const create = (url: string, events = ['file.created']) =>
     owner.call('POST', `/workspaces/${workspaceId}/webhooks`, { json: { url, events } });

@@ -13,10 +13,10 @@
  *   anything is named, it is the draft's change, never "neither changed".
  */
 import ExcelJS from 'exceljs';
-import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { tableBook, withColumnInserted } from './builders/table-book';
 import { xlsxEngine } from '../../src/engine/xlsx/engine';
+import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import {
   notCarriedSentence,
   type NotCarriedSide,
@@ -99,86 +99,103 @@ async function sheetBook(rows: number): Promise<Buffer> {
 
 type Move = { kind: 'insertRow' | 'deleteRow'; at: number };
 
-/** The other side's own changes: a row hidden, a row made taller, a column widened, cells typed, a note added. */
-async function otherSide(
-  base: Buffer,
-  rows: number,
-  change: {
-    hide: number;
-    tall: number;
-    wide: boolean;
-    typed: Array<{ r: number; value: number }>;
-    note?: number;
-  },
-): Promise<Buffer> {
+/** The other side's own changes, by base row: a row hidden, a row made taller, a column widened, cells typed, a note added. */
+interface OtherChange {
+  hide: number;
+  tall: number;
+  wide: boolean;
+  typed: Array<{ r: number; value: number }>;
+  note?: number;
+}
+
+async function otherSide(base: Buffer, change: OtherChange): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(base as unknown as ExcelJS.Buffer);
   const sheet = wb.getWorksheet('Data');
   if (!sheet) throw new Error('the sheet is there');
-  sheet.getRow(1 + (change.hide % rows)).hidden = true;
-  sheet.getRow(1 + (change.tall % rows)).height = 42;
+  sheet.getRow(change.hide).hidden = true;
+  sheet.getRow(change.tall).height = 42;
   if (change.wide) sheet.getColumn(4).width = 30;
-  for (const cell of change.typed) sheet.getCell(1 + (cell.r % rows), 2).value = cell.value;
-  if (change.note !== undefined) sheet.getCell(1 + (change.note % rows), 1).note = 'check this';
+  for (const cell of change.typed) sheet.getCell(cell.r, 2).value = cell.value;
+  if (change.note !== undefined) sheet.getCell(change.note, 1).note = 'check this';
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
+/** Every sequence of one to three row inserts and deletes (14), the shorter first. */
+const SEQUENCES: Move['kind'][][] = [1, 2, 3].flatMap((length) =>
+  Array.from({ length: 2 ** length }, (_, bits) =>
+    Array.from({ length }, (__, k) =>
+      (bits >> (length - 1 - k)) % 2 === 0 ? ('insertRow' as const) : ('deleteRow' as const),
+    ),
+  ),
+);
+
+/** A side's file after some moves: its base rows in order (0: a row inserted), and the moves. */
+interface Moved {
+  buffer: Buffer;
+  lines: number[];
+  moving: Array<{ kind: Move['kind']; sheet: string; row: number }>;
+}
+
 describe('rows moved on one side, cells typed on the other', () => {
+  // every sequence of one to three inserts and deletes on a sheet of 6 rows and on one of 13, the
+  // moves on Main for one and on the draft for the other: 28 cases, every sequence both ways (it
+  // drew 40 at random, no sequence or direction sure to come). Each move is one engine edit, which
+  // writes and recalculates the file: a sequence's file is its prefix's moved once more, as the
+  // edits are applied one after another anyway, so each of the 28 sequences costs one edit
   it('generated: nothing is named as not carried when nothing was lost', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.integer({ min: 6, max: 14 }),
-        fc.array(
-          fc.record({
-            kind: fc.constantFrom('insertRow' as const, 'deleteRow' as const),
-            at: fc.nat(),
-          }),
-          { minLength: 1, maxLength: 3 },
-        ),
-        fc.record({
-          hide: fc.nat(),
-          tall: fc.nat(),
-          wide: fc.boolean(),
-          typed: fc.array(fc.record({ r: fc.nat(), value: fc.integer({ min: 1, max: 999 }) }), {
-            maxLength: 3,
-          }),
-          note: fc.option(fc.nat(), { nil: undefined }),
-        }),
-        fc.boolean(),
-        async (rows, moves: Move[], change, movesOnMain) => {
-          const base = await sheetBook(rows);
-          // base's rows through the moves (0: a row inserted), to know which were deleted
-          const lines = Array.from({ length: rows }, (_, i) => i + 1);
-          const moving = moves.map((move) => {
-            const row = 2 + (move.at % (lines.length - 1));
-            if (move.kind === 'insertRow') lines.splice(row - 1, 0, 0);
-            else lines.splice(row - 1, 1);
-            return { kind: move.kind, sheet: 'Data', row };
-          });
-          // nothing lost: the other side changes no row the moves deleted, and the styled row stays
-          const kept = new Set(lines);
-          fc.pre(
-            kept.has(4) &&
-              kept.has(1 + (change.hide % rows)) &&
-              kept.has(1 + (change.tall % rows)) &&
-              (change.note === undefined || kept.has(1 + (change.note % rows))),
-          );
-          const moved = (await applyEditsDetailed(base, moving)).buffer;
-          const typedFile = await otherSide(base, rows, change);
-          const [main, draft] = movesOnMain ? [moved, typedFile] : [typedFile, moved];
-          const [b, m, d] = await Promise.all([base, main, draft].map((x) => xlsxEngine.parse(x)));
-          const merged = xlsxEngine.merge(b, m, d, {});
-          if (merged.unresolved.length) return;
-          const written = await merged.write({ base, main, branch: draft });
-          const check = merged.selfCheck(await xlsxEngine.parse(written.buffer));
-          expect(
-            check.notCarried ?? [],
-            JSON.stringify({ rows, moving, change, movesOnMain }),
-          ).toEqual([]);
-        },
-      ),
-      { numRuns: 40 },
-    );
+    for (const [size, rows] of [6, 13].entries()) {
+      const base = await sheetBook(rows);
+      const b = await xlsxEngine.parse(base);
+      const made = new Map<string, Moved>([
+        ['', { buffer: base, lines: Array.from({ length: rows }, (_, i) => i + 1), moving: [] }],
+      ]);
+      for (const [i, kinds] of SEQUENCES.entries()) {
+        const prefix = made.get(kinds.slice(0, -1).join());
+        if (!prefix) throw new Error('the shorter sequence is made first');
+        const kind = kinds[kinds.length - 1];
+        // a row from 2 to the last, as the moves were drawn; the styled row 4 is never deleted
+        const lines = [...prefix.lines];
+        let row = 2 + ((size * 5 + i * 3) % (lines.length - 1));
+        if (kind === 'deleteRow' && lines[row - 1] === 4)
+          row = row < lines.length ? row + 1 : row - 1;
+        if (kind === 'insertRow') lines.splice(row - 1, 0, 0);
+        else lines.splice(row - 1, 1);
+        const step = { kind, sheet: 'Data', row };
+        const buffer = (await applyEditsDetailed(prefix.buffer, [step])).buffer;
+        const moved: Moved = { buffer, lines, moving: [...prefix.moving, step] };
+        made.set(kinds.join(), moved);
+        // nothing lost: the other side changes no row the moves deleted, and the styled row stays
+        // (drawn cases breaking this were thrown away; those typing in a deleted row went unchecked)
+        const kept = lines.filter((line) => line > 0).toSorted((x, y) => x - y);
+        const change: OtherChange = {
+          hide: kept[i % kept.length],
+          tall: kept[(i * 3 + 1) % kept.length],
+          wide: i % 2 === 1,
+          // in kept rows: one typed in a deleted row is a conflict, which ends the case unchecked
+          typed: Array.from({ length: i % 4 }, (_, k) => ({
+            r: kept[(i * 7 + k * 5) % kept.length],
+            value: 1 + ((i * 97 + k * 31) % 999),
+          })),
+          ...(i % 3 === 2 ? {} : { note: kept[(i * 5 + 2) % kept.length] }),
+        };
+        expect(kept).toContain(4);
+        const movesOnMain = (size + i) % 2 === 0;
+        const typedFile = await otherSide(base, change);
+        const [main, draft] = movesOnMain ? [buffer, typedFile] : [typedFile, buffer];
+        const [m, d] = await Promise.all([main, draft].map((x) => xlsxEngine.parse(x)));
+        const merged = xlsxEngine.merge(b, m, d, {});
+        expect(merged.unresolved, JSON.stringify({ rows, moving: moved.moving, change })).toEqual(
+          [],
+        );
+        const written = await merged.write({ base, main, branch: draft });
+        const check = merged.selfCheck(await xlsxEngine.parse(written.buffer));
+        expect(
+          check.notCarried ?? [],
+          JSON.stringify({ rows, moving: moved.moving, change, movesOnMain }),
+        ).toEqual([]);
+      }
+    }
   });
 });
 
@@ -227,28 +244,36 @@ type TableSide = { rename: boolean; insert?: 'B' | 'C' };
 
 describe('columns changed inside one table by both sides', () => {
   // the twelfth review, should 7: a table holding both sides' column changes is not "neither"
+  // every side against every side: 36 cases, each once (it drew 30 at random from these, repeating
+  // some and missing others), each side's file made and read once, not once a case
   it('generated: nothing is named as not carried when nothing was lost', async () => {
-    const tableSide = fc.record({
-      rename: fc.boolean(),
-      insert: fc.option(fc.constantFrom('B' as const, 'C' as const), { nil: undefined }),
-    });
-    await fc.assert(
-      fc.asyncProperty(tableSide, tableSide, async (ours: TableSide, theirs: TableSide) => {
-        const base = tableBook({ note: 'base' });
-        const side = async (change: TableSide, name: string): Promise<Buffer> => {
-          const renamed = change.rename ? tableBook({ note: 'base', amountName: 'Amount' }) : base;
-          return change.insert ? withColumnInserted(renamed, change.insert, { name }) : renamed;
-        };
-        const [main, draft] = [await side(ours, 'M'), await side(theirs, 'D')];
-        const [b, m, d] = await Promise.all([base, main, draft].map((x) => xlsxEngine.parse(x)));
+    const base = tableBook({ note: 'base' });
+    const b = await xlsxEngine.parse(base);
+    const renamed = tableBook({ note: 'base', amountName: 'Amount' });
+    const sides: TableSide[] = [false, true].flatMap((rename) =>
+      [undefined, 'B' as const, 'C' as const].map((insert) => ({ rename, insert })),
+    );
+    /** Each side's file and model, its inserted column named `name`. */
+    const made = async (name: string) =>
+      Promise.all(
+        sides.map(async (change): Promise<[Buffer, WorkbookModel]> => {
+          const from = change.rename ? renamed : base;
+          const file = change.insert
+            ? await withColumnInserted(from, change.insert, { name })
+            : from;
+          return [file, await xlsxEngine.parse(file)];
+        }),
+      );
+    const [mains, drafts] = [await made('M'), await made('D')];
+    for (const [i, ours] of sides.entries())
+      for (const [j, theirs] of sides.entries()) {
+        const [[main, m], [draft, d]] = [mains[i], drafts[j]];
         const merged = xlsxEngine.merge(b, m, d, {});
-        if (merged.unresolved.length || merged.conflicts.length) return;
+        if (merged.unresolved.length || merged.conflicts.length) continue;
         const written = await merged.write({ base, main, branch: draft });
-        if ((written.lost ?? []).length) return;
+        if ((written.lost ?? []).length) continue;
         const check = merged.selfCheck(await xlsxEngine.parse(written.buffer));
         expect(check.notCarried ?? [], JSON.stringify({ ours, theirs })).toEqual([]);
-      }),
-      { numRuns: 30 },
-    );
+      }
   });
 });

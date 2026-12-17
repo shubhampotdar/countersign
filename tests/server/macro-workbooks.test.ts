@@ -31,6 +31,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 /** A real macro workbook: a VBA project, and the workbook content type that makes Excel load it. */
@@ -46,7 +47,7 @@ afterEach(async () => {
   await s?.close();
   server = undefined;
   s = undefined;
-});
+}, PATIENT_TEST_MS);
 
 /** A download's file name and media type. */
 function fileOf(reply: { status: number; headers: Headers }) {

@@ -109,6 +109,11 @@ export const EvidenceConflict = z.object({
   main: z.string().nullable(),
   draft: z.string().nullable(),
   decision: z.string(),
+  /**
+   * the label of the option chosen, as the card showed it ("Where the draft moved it"); absent for
+   * a typed value and in packs made before it was kept
+   */
+  decisionLabel: z.string().optional(),
   /** who decided, named as they were when they decided: a rename later changes no evidence */
   decidedBy: Person,
   decidedAt: Timestamp,
@@ -290,6 +295,12 @@ export const EvidencePack = z.object({
         )
         .optional(),
       selfCheck: SelfCheck.nullable(),
+      /**
+       * a merge of documents: true when two edits to different words of one paragraph were
+       * combined, false when each such paragraph was asked about (the workspace's setting as the
+       * merge was made); absent for a workbook, and for a merge recorded before it was kept
+       */
+      combineWords: z.boolean().optional(),
       refusedAttempts: z.array(
         z.object({
           at: Timestamp,

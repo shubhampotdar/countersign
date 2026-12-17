@@ -18,6 +18,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices;
@@ -34,12 +35,12 @@ beforeAll(async () => {
   crId = (await s.wf.openChangeRequest(draft.id, 'r', '', [], 'ana')).id;
   // behind one proxy, which says each visitor's address
   server = await startTestServer(s, { trustProxy: 1 });
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await s.close();
-});
+}, PATIENT_TEST_MS);
 
 /** A demo visitor from one address. */
 const visitor = (address: string) => new ApiClient(server, { 'X-Forwarded-For': address });

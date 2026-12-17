@@ -6,7 +6,7 @@
  * show Main's value for now; an answer for other decisions than the page's is never shown; and the
  * cell details trace nothing, since the preview holds one sheet, not the whole workbook.
  */
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { DocModel, WorkbookModel } from '../../src/engine/browser';
@@ -22,6 +22,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import crFixture from './fixtures/change-requests-5.json';
 import { layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
+import { until, settle } from './page-clock';
 import { forDecisions, type PreviewParts } from './merge-preview-answer';
 import { model } from '../helpers';
 
@@ -89,19 +90,11 @@ function workbookAnswer(ask: Ask, extra: Partial<MergedDiff> = {}): MergedDiff {
   } as MergedDiff;
 }
 
+/** the versions the merge page shows: Main's and the draft's, as the answers name them */
+const SHOWN = { main: 30, draft: 31 };
+
 const asked = (calls: FakeCall[]): Ask[] =>
   calls.filter((c) => c.path === PATH).map((c) => c.body as Ask);
-
-const realSetTimeout = globalThis.setTimeout;
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 200 && !seen(); step += 1) {
-    await act(async () => {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, 10);
-      });
-    });
-  }
-}
 
 function open(): void {
   fireEvent.click(screen.getByTestId('merged-preview-open'));
@@ -116,7 +109,7 @@ const cell = (r: number, c: number): HTMLElement =>
 describe('the merged file as a diff, before merging', () => {
   it('asks for nothing until opened; opened, asks with the decisions so far, against Main', async () => {
     const { calls } = fakeApi({ [PATH]: (call: FakeCall) => workbookAnswer(call.body as Ask) });
-    render(<MergedFilePreview crId={CR} resolutions={{}} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
     expect(asked(calls)).toEqual([]);
     open();
     await until(() => screen.queryByTestId('diff-grid') !== null);
@@ -126,7 +119,7 @@ describe('the merged file as a diff, before merging', () => {
 
   it('says what is not decided yet shows Main’s value for now', async () => {
     fakeApi({ [PATH]: (call: FakeCall) => workbookAnswer(call.body as Ask) });
-    render(<MergedFilePreview crId={CR} resolutions={{}} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
     open();
     await until(() => screen.queryByTestId('merged-preview-undecided') !== null);
     expect(screen.getByTestId('merged-preview-undecided').textContent).toContain(
@@ -140,10 +133,10 @@ describe('the merged file as a diff, before merging', () => {
 
   it('a decision made: asked again, and the cell it wrote is marked as your decision', async () => {
     const { calls } = fakeApi({ [PATH]: (call: FakeCall) => workbookAnswer(call.body as Ask) });
-    const { rerender } = render(<MergedFilePreview crId={CR} resolutions={{}} />);
+    const { rerender } = render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
     open();
     await until(() => screen.queryByTestId('diff-grid') !== null);
-    rerender(<MergedFilePreview crId={CR} resolutions={{ rent: 'branch' }} />);
+    rerender(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{ rent: 'branch' }} />);
     await until(() => cell(2, 2)?.classList.contains('decided') ?? false);
     expect(asked(calls).at(-1)).toEqual({ resolutions: { rent: 'branch' }, against: 'main' });
     expect(cell(2, 2).textContent).toContain('(your decision)');
@@ -152,21 +145,23 @@ describe('the merged file as a diff, before merging', () => {
   });
 
   it('an answer worked out for other decisions than the page’s is not shown', async () => {
-    fakeApi({
+    const { calls } = fakeApi({
       // always the answer for no decisions, whatever is asked
       [PATH]: (call: FakeCall) => workbookAnswer({ ...(call.body as Ask), resolutions: {} }),
     });
-    render(<MergedFilePreview crId={CR} resolutions={{ rent: 'branch' }} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{ rent: 'branch' }} />);
     open();
     await until(() => screen.queryByTestId('merged-preview-reading') !== null);
-    await until(() => false);
+    // the answer has come and been read: it was not shown
+    await until(() => asked(calls).length > 0);
+    await settle();
     expect(screen.queryByTestId('diff-grid')).toBeNull();
     expect(screen.getByTestId('merged-preview-reading')).toBeTruthy();
   });
 
   it('compared with the draft: asked again against the draft, and said so', async () => {
     const { calls } = fakeApi({ [PATH]: (call: FakeCall) => workbookAnswer(call.body as Ask) });
-    render(<MergedFilePreview crId={CR} resolutions={{}} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
     open();
     await until(() => screen.queryByTestId('diff-grid') !== null);
     fireEvent.click(screen.getByRole('button', { name: 'The draft' }));
@@ -179,7 +174,7 @@ describe('the merged file as a diff, before merging', () => {
 
   it('every sheet is listed with its changes; another is asked for by its name', async () => {
     const { calls } = fakeApi({ [PATH]: (call: FakeCall) => workbookAnswer(call.body as Ask) });
-    render(<MergedFilePreview crId={CR} resolutions={{}} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
     open();
     await until(() => screen.queryByTestId('diff-grid') !== null);
     const tabs = screen.getByTestId('merged-preview-sheets');
@@ -191,14 +186,16 @@ describe('the merged file as a diff, before merging', () => {
     fireEvent.click(within(tabs).getByRole('button', { name: /Costs/ }));
     await until(() => asked(calls).at(-1)?.sheet === 'Costs');
     await until(() => cell(2, 1)?.textContent?.includes('2') ?? false);
-    expect(within(tabs).getByRole('button', { name: /Costs/ }).getAttribute('aria-current')).toBe(
-      'true',
-    );
+    // the tabs are drawn again with the answer for the sheet asked for
+    const tabsNow = screen.getByTestId('merged-preview-sheets');
+    expect(
+      within(tabsNow).getByRole('button', { name: /Costs/ }).getAttribute('aria-current'),
+    ).toBe('true');
   });
 
   it('the cell details say tracing is not shown here, and trace nothing', async () => {
     fakeApi({ [PATH]: (call: FakeCall) => workbookAnswer(call.body as Ask) });
-    render(<MergedFilePreview crId={CR} resolutions={{}} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
     open();
     await until(() => screen.queryByTestId('diff-grid') !== null);
     expect(screen.getByTestId('merged-preview-no-trace').textContent).toContain(
@@ -219,7 +216,7 @@ describe('the merged file as a diff, before merging', () => {
         refusal: { kind: 'too_large', message: 'The merged file is too large to compare here.' },
       }),
     });
-    render(<MergedFilePreview crId={CR} resolutions={{}} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
     open();
     await until(() => screen.queryByTestId('merged-preview-refused') !== null);
     expect(screen.getByTestId('merged-preview-refused').textContent).toContain(
@@ -233,7 +230,7 @@ describe('the merged file as a diff, before merging', () => {
       [PATH]: (call: FakeCall) =>
         fail ? failing(500, 'Something went wrong.')() : workbookAnswer(call.body as Ask),
     });
-    render(<MergedFilePreview crId={CR} resolutions={{}} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
     open();
     await until(() => screen.queryByRole('button', { name: /Try again/ }) !== null);
     fail = false;
@@ -276,7 +273,7 @@ describe('the merged file as a diff, before merging', () => {
         notRecalculated: [],
       }),
     });
-    render(<MergedFilePreview crId={CR} resolutions={{ 'para|0': 'branch' }} />);
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{ 'para|0': 'branch' }} />);
     open();
     await until(() => document.querySelector('.blk.decided') !== null);
     const marked = document.querySelector('.blk.decided') as HTMLElement;
@@ -286,6 +283,81 @@ describe('the merged file as a diff, before merging', () => {
     expect(screen.getByTestId('merged-preview-unplaced').textContent).toContain(
       '1 conflict in this document is not outlined',
     );
+  });
+});
+
+describe('kept to what the page shows (fourteenth web look)', () => {
+  it('a conflict decided as Main’s is said to leave Main’s as it was, not to be lost (minor 10)', async () => {
+    fakeApi({
+      [PATH]: (call: FakeCall) =>
+        workbookAnswer(call.body as Ask, { unplaced: ['para|7', 'para|9'], unplacedCount: 2 }),
+    });
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{ 'para|7': 'main' }} />);
+    open();
+    await until(() => screen.queryByTestId('merged-preview-unplaced') !== null);
+    const said = screen.getByTestId('merged-preview-unplaced').textContent ?? '';
+    expect(said).toContain(
+      '1 conflict on this sheet decided as Main’s is not outlined: Main’s stays as it was there.',
+    );
+    expect(said).toContain('1 conflict on this sheet is not outlined: where it landed');
+  });
+
+  it('Main moved: asked again for the new versions, and the old Main’s answer is not shown (must 2)', async () => {
+    const { calls } = fakeApi({
+      [PATH]: (call: FakeCall) => workbookAnswer(call.body as Ask),
+    });
+    const { rerender } = render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
+    open();
+    await until(() => screen.queryByTestId('diff-grid') !== null);
+    const asks = asked(calls).length;
+    // the merge was refused because Main moved: the page now shows Main's version 32
+    rerender(<MergedFilePreview crId={CR} versions={{ main: 32, draft: 31 }} resolutions={{}} />);
+    // the answers still name version 30 here: never shown for the page's 32
+    expect(screen.queryByTestId('diff-grid')).toBeNull();
+    await until(() => asked(calls).length > asks);
+    // the answer has come and been read: it was not shown
+    await settle();
+    expect(screen.queryByTestId('diff-grid')).toBeNull();
+    expect(screen.getByTestId('merged-preview-reading')).toBeTruthy();
+  });
+
+  it('a value typed a key at a time is asked about once the typing pauses (should 4)', async () => {
+    const { calls } = fakeApi({ [PATH]: (call: FakeCall) => workbookAnswer(call.body as Ask) });
+    const { rerender } = render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
+    open();
+    await until(() => screen.queryByTestId('diff-grid') !== null);
+    const asks = asked(calls).length;
+    const typed = '1234567';
+    for (let n = 1; n <= typed.length; n += 1) {
+      rerender(
+        <MergedFilePreview
+          crId={CR}
+          versions={SHOWN}
+          resolutions={{ rent: `custom:${typed.slice(0, n)}` }}
+        />,
+      );
+    }
+    // asked once the typing pauses, about all that was typed
+    await until(() => asked(calls).length > asks);
+    await settle();
+    expect(asked(calls).slice(asks)).toEqual([
+      { resolutions: { rent: 'custom:1234567' }, against: 'main' },
+    ]);
+  });
+
+  it('pressing “The draft” shows it is working, not the Main comparison, until the answer (should 5)', async () => {
+    let hold = false;
+    fakeApi({
+      [PATH]: (call: FakeCall) =>
+        hold ? new Promise(() => undefined) : workbookAnswer(call.body as Ask),
+    });
+    render(<MergedFilePreview crId={CR} versions={SHOWN} resolutions={{}} />);
+    open();
+    await until(() => screen.queryByTestId('diff-grid') !== null);
+    hold = true;
+    fireEvent.click(screen.getByRole('button', { name: 'The draft' }));
+    expect(screen.queryByTestId('diff-grid')).toBeNull();
+    expect(screen.getByTestId('merged-preview-reading')).toBeTruthy();
   });
 });
 

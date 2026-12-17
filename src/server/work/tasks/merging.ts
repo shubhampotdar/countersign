@@ -12,6 +12,7 @@ import {
   type CellEdit,
   cone,
   type DocModel,
+  type EngineMergeResult,
   dependents,
   engineFor,
   type FileKind,
@@ -221,8 +222,9 @@ export async function interactions(
 }
 
 /**
- * Conflicts other than a single cell's that a merged-file diff looks for, each by one more
- * merge: decided ones first, then undecided ones. The rest are named as not placed.
+ * A workbook's conflicts other than a single cell's that a merged-file diff looks for, each by
+ * one more merge: decided ones first, then undecided ones. The rest are named as not placed. A
+ * document's are all placed from the merge itself (placedBy), with no merge of their own.
  */
 export const DECISIONS_TRACED = 20;
 
@@ -253,6 +255,31 @@ const cellsOf = (c: ConflictAt): Place => ({
   cells: [c.location],
 });
 
+/**
+ * For each conflict of a document's merge, the merged blocks its outcome occupies: what its
+ * decision put there, or what stands in for one not decided yet (Main's version where it has
+ * one). The engine gives it with the merge (DocMergeResult.placed), so placing a conflict costs
+ * no merge of its own; undefined from an engine that does not give it.
+ */
+function placedBy(merged: EngineMergeResult<AnyModel>): Record<string, number[]> | undefined {
+  return (merged as EngineMergeResult<AnyModel> & { placed?: Record<string, number[]> }).placed;
+}
+
+/** Every conflict of a document placed from the merge's own record of where each one wrote. */
+function placeFrom(
+  placed: Record<string, number[]>,
+  decided: ConflictAt[],
+  undecided: ConflictAt[],
+): { decided: Place[]; undecided: Place[]; unplaced: string[] } {
+  const unplaced: string[] = [];
+  const at = (c: ConflictAt): Place[] => {
+    const blocks = placed[c.id] ?? [];
+    if (!blocks.length) unplaced.push(c.id);
+    return blocks.map((block) => ({ conflictId: c.id, block }));
+  };
+  return { decided: decided.flatMap(at), undecided: undecided.flatMap(at), unplaced };
+}
+
 /** A merged-file diff, its large parts as JSON to be sent on as they are. */
 export interface MergedDiffParts {
   /** the sheet asked for is not one of the comparison's */
@@ -274,8 +301,10 @@ export interface MergedDiffParts {
 /**
  * The merged file of `after` (a merge, or a stored file when Main has not moved) compared with
  * `against`, a workbook one sheet at a time, and where each conflict is in it, decided or not.
- * A single cell's conflict is placed by its own address. Any other is placed by one more merge,
- * at most DECISIONS_TRACED of them: a decided one where the merge differs from the merge without
+ * A single cell's conflict is placed by its own address, and every conflict of a document where
+ * the merge says its outcome sits (placedBy): a decision where it wrote, keeping Main's too, an
+ * undecided one where Main's stands in for it. Any other is placed by one more merge, at most
+ * DECISIONS_TRACED of them: a decided one where the merge differs from the merge without
  * that decision (Main's for now), so one that keeps Main's is found nowhere; an undecided one
  * where the merge differs from the merge with it decided another way. Every conflict of the
  * view not placed is named in `unplaced`.
@@ -333,18 +362,23 @@ export async function mergedDiff(
   };
   if (args.kind === 'docx') {
     const docx = engineFor('docx');
-    const placed = await place(
-      () => true,
-      (c, other, decided) =>
-        // decided: the merge without it → this one; undecided: this one → the merge with it
-        (decided
-          ? docx.diff(asDocument(other), asDocument(after))
-          : docx.diff(asDocument(after), asDocument(other))
-        ).blocks.flatMap((b) => {
-          const index = decided ? b.newIndex : b.oldIndex;
-          return b.status !== 'same' && index !== null ? [{ conflictId: c.id, block: index }] : [];
-        }),
-    );
+    const fromMerge = key ? placedBy(await models.merged(key)) : undefined;
+    const placed = fromMerge
+      ? placeFrom(fromMerge, args.decided, args.undecided)
+      : await place(
+          () => true,
+          (c, other, decided) =>
+            // decided: the merge without it → this one; undecided: this one → the merge with it
+            (decided
+              ? docx.diff(asDocument(other), asDocument(after))
+              : docx.diff(asDocument(after), asDocument(other))
+            ).blocks.flatMap((b) => {
+              const index = decided ? b.newIndex : b.oldIndex;
+              return b.status !== 'same' && index !== null
+                ? [{ conflictId: c.id, block: index }]
+                : [];
+            }),
+        );
     return {
       diff: jsonBytes(docx.diff(asDocument(before), asDocument(after))),
       before: jsonBytes(before),
@@ -448,6 +482,8 @@ export async function rebaseMerge(
     edits: CellEdit[];
     blocks: ParagraphEdit[];
     resolutions: Resolutions;
+    /** documents: `false` asks about two edits to different words of one paragraph (MergeKey) */
+    combineWords?: false;
   },
 ): Promise<RebaseWorked> {
   const { models } = ctx;
@@ -482,8 +518,13 @@ export async function rebaseMerge(
     models.model(args.kind, args.onto),
   ]);
   const mergeWith = (resolutions: Resolutions) =>
-    models.memo(`${headKey}:onto:${args.onto}:${JSON.stringify(resolutions)}`, async () =>
-      engine.merge(base, main, head.model, resolutions, { limits: ctx.limits }),
+    models.memo(
+      `${headKey}:onto:${args.onto}:${JSON.stringify(resolutions)}${args.combineWords === false ? ':words-apart' : ''}`,
+      async () =>
+        engine.merge(base, main, head.model, resolutions, {
+          limits: ctx.limits,
+          ...(args.combineWords === false ? { combineWords: false } : {}),
+        }),
     );
   const merged = await mergeWith(args.resolutions);
   const offered = Object.keys(args.resolutions).length ? (await mergeWith({})).conflicts : null;

@@ -1,11 +1,15 @@
-/** One version, or "what changed" between two versions (?compare=<older id>). */
+/**
+ * One version, or "what changed" between two versions (?compare=<older id>). Each version's details
+ * come without its contents; a workbook compared is drawn from windows of the two versions, and
+ * only a document's redline fetches both whole documents.
+ */
 import type { ReactElement } from 'react';
 import { KnownPeople } from '../people';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Download } from 'lucide-react';
 import { getFile } from '../../shared/api/files';
 import type { VersionView } from '../../shared/api/records';
-import { compareVersions, viewVersion } from '../../shared/api/versions';
+import { compareVersions, getVersion, viewVersion } from '../../shared/api/versions';
 import { T } from '../../shared/glossary';
 import { useApi } from '../api/hooks';
 import { Notices } from '../components/Notices';
@@ -24,31 +28,44 @@ export function VersionPage(): ReactElement {
   const { id } = useParams();
   const [params] = useSearchParams();
   const compare = params.get('compare');
-  const { data: view, error, reload } = useApi(viewVersion, id ? { params: { id } } : null);
-  const { data: file } = useApi(getFile, view ? { params: { id: view.version.fileId } } : null);
+  const { data: version, error, reload } = useApi(getVersion, id ? { params: { id } } : null);
+  const { data: file } = useApi(getFile, version ? { params: { id: version.fileId } } : null);
   const { data: diff } = useApi(
     compareVersions,
     compare && id ? { params: { a: compare, b: id } } : null,
   );
-  const { data: before } = useApi(viewVersion, compare ? { params: { id: compare } } : null);
+  const { data: before } = useApi(getVersion, compare ? { params: { id: compare } } : null);
+  // a document's redline is drawn from the whole documents; a workbook's grid from windows
+  const wholeDocs = Boolean(compare) && file?.file.kind === 'docx';
+  const { data: afterDoc } = useApi(viewVersion, wholeDocs && id ? { params: { id } } : null);
+  const { data: beforeDoc } = useApi(
+    viewVersion,
+    wholeDocs && compare ? { params: { id: compare } } : null,
+  );
   useCrumbs(
-    file && view
+    file && version
       ? [
           { label: file.workspace.name, to: `/w/${file.workspace.id}` },
           { label: file.file.name, to: `/f/${file.file.id}` },
-          { label: versionTitle(view.version) },
+          { label: versionTitle(version) },
         ]
       : null,
   );
-  if (!view || !file) return <PageState error={error} onRetry={reload} />;
-  const { version } = view;
+  if (!version || !file) return <PageState error={error} onRetry={reload} />;
   let body: ReactElement;
   if (!compare) {
     body = <VersionPreview versionId={version.id} fileId={file.file.id} blame={!version.draftId} />;
-  } else if (!diff || !before) {
+  } else if (!diff || !before || (wholeDocs && (!beforeDoc || !afterDoc))) {
     body = <Loading label="Comparing…" />;
   } else {
-    body = <ComparisonView diff={diff} before={before.model} after={view.model} />;
+    body = (
+      <ComparisonView
+        diff={diff}
+        before={beforeDoc?.model}
+        after={afterDoc?.model}
+        versions={{ before: before.id, after: version.id }}
+      />
+    );
   }
   return (
     // the people this page's answer names, for every name shown on it
@@ -64,8 +81,7 @@ export function VersionPage(): ReactElement {
               {compare && before ? (
                 <span className="muted" style={{ fontWeight: 400 }}>
                   {' '}
-                  compared with {before.version.draftId ? 'draft ' : ''}version{' '}
-                  {before.version.number}
+                  compared with {before.draftId ? 'draft ' : ''}version {before.number}
                 </span>
               ) : null}
             </h1>

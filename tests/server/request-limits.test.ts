@@ -21,6 +21,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 import { allEndpoints, fieldsOf, looseParts } from './schema-walk';
 
@@ -84,12 +85,12 @@ beforeAll(async () => {
     },
   });
   docCr = await ok('POST', `/drafts/${docDraft.id}/change-request`, { json: { title: 'Lease' } });
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 /** The schema a field must have when its name says it is a row or a column; null for any other. */
 function expected(key: string): unknown {

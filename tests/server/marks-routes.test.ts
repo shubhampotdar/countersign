@@ -9,7 +9,7 @@
 import JSZip from 'jszip';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeXlsx } from '../helpers';
-import { addPeople, openTestServices, type TestServices } from './harness';
+import { addPeople, openTestServices, type TestServices, PATIENT_TEST_MS } from './harness';
 
 let s: TestServices;
 let wsId = 0;
@@ -41,7 +41,7 @@ beforeAll(async () => {
     )
   ).id;
   expect(marks(v1)).toEqual(MARKS);
-});
+}, PATIENT_TEST_MS);
 afterAll(() => s.close());
 
 /** v1's download; saved by Excel, it no longer asks to be recalculated (and keeps its stamp). */

@@ -126,6 +126,37 @@ function edited(base: Workbook, editor: Editor): Workbook {
   }
 }
 
+/**
+ * `make`, run once for each argument list (the property draws the same
+ * sides again and again; each costs a recalculation), its result frozen so
+ * that no merge can change what a later case reads.
+ */
+function once<A extends unknown[], R>(make: (...args: A) => R): (...args: A) => R {
+  const made = new Map<string, R>();
+  return (...args) => {
+    const key = JSON.stringify(args);
+    if (!made.has(key)) made.set(key, frozen(make(...args)));
+    return made.get(key) as R;
+  };
+}
+
+function frozen<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const inner of Object.values(value)) frozen(inner);
+  }
+  return value;
+}
+
+/** The starting point as Excel saves it, and each side's version of it, by labels. */
+const savedBase = once((data: boolean, summary: boolean) => saved(baseOf({ data, summary })));
+const movedBy = once((mover: Mover, data: boolean, summary: boolean) =>
+  moved(savedBase(data, summary), mover),
+);
+const editedBy = once((editor: Editor, data: boolean, summary: boolean) =>
+  edited(savedBase(data, summary), editor),
+);
+
 /** S2 line i's formula and value as Excel would hold them after both sides: by column arithmetic. */
 function expected(
   i: number,
@@ -205,9 +236,9 @@ describe('a merge where one side moves the columns another sheet reads and the o
         fc.boolean(),
         fc.boolean(),
         (mover, editor, moverIsMain, data, summary) => {
-          const base = saved(baseOf({ data, summary }));
-          const byMover = moved(base, mover);
-          const byEditor = edited(base, editor);
+          const base = savedBase(data, summary);
+          const byMover = movedBy(mover, data, summary);
+          const byEditor = editedBy(editor, data, summary);
           const [main, draft] = moverIsMain ? [byMover, byEditor] : [byEditor, byMover];
           const result = xlsxEngine.merge(base, main, draft, {});
           const asks = result.conflicts.map((conflict) => conflict.id);

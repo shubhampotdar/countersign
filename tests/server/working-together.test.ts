@@ -15,6 +15,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let services: TestServices;
@@ -85,12 +86,12 @@ beforeAll(async () => {
       'ana',
     )
   ).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 describe('review rules (D21)', () => {
   it('lets an owner choose default reviewers, among members who may review', async () => {

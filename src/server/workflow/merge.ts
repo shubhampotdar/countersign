@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { afterCommit, settle, stillAllowed } from '../work/request-context';
 import { approvedBy, reviewVerdicts } from './approvals';
 import { modelRef } from '../work/model-ref';
-import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
+import type { FileKind, MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { HttpError } from '../errors';
 import { CONFLICTS_PAGE, EVENT_ENTRIES_SHOWN } from '../../shared/api/bounds';
 import { decisionsText, type Interactions } from '../../shared/api/change-requests';
@@ -20,7 +20,7 @@ import { plural } from '../text';
 import { type Comparison, compareVersions } from './comparisons';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
-import { computeMerge, interactions, mergeChecks, type MergePlan } from './merge-plan';
+import { computeMerge, interactions, mergeChecks, type MergePlan, wordsApart } from './merge-plan';
 import { allBlockers, mergeBlockers } from './merge-rules';
 import { selfCheckRefusal } from './refusals';
 import { storeNotCarried, withoutNotCarried } from '../not-carried';
@@ -72,6 +72,11 @@ export interface MergeDecision {
   main?: string;
   branch?: string;
   choice?: string;
+  /**
+   * the chosen option's label, as the card showed it; absent for a typed value and from
+   * decisions kept before labels were
+   */
+  choiceLabel?: string;
   decidedBy: string;
   /**
    * who decided, as they were named when they decided: evidence says what was true then, and a
@@ -79,6 +84,12 @@ export interface MergeDecision {
    */
   decidedByName?: string;
   decidedByTitle?: string;
+}
+
+/** The label of the option a conflict was decided by, as the card showed it; none for a typed value. */
+function labelOf(conflict: MergeConflict): { choiceLabel?: string } {
+  const label = conflict.options.find((o) => o.key === conflict.resolution)?.label;
+  return label === undefined ? {} : { choiceLabel: label };
 }
 
 /** How many changes a diff contains: each changed cell, row, column, paragraph or other item once. */
@@ -218,6 +229,7 @@ export async function merge(
     main: c.main?.text,
     branch: c.branch?.text,
     choice: c.resolution,
+    ...labelOf(c),
     decidedBy: actor,
     decidedByName: decider.name,
     decidedByTitle: decider.title,
@@ -245,6 +257,9 @@ export async function merge(
       mergeChecks: JSON.stringify(checkedAtMerge),
       // which approvals counted, as they stood when the merge was made: the evidence keeps this
       approvals: versionId === null ? null : JSON.stringify(reviewVerdicts(core, crId)),
+      // a document's: whether edits to different words of one paragraph were combined, as the
+      // merge was made (its key), or as the workspace says when Main had not moved
+      combineWords: combinedWords(core, file, plan),
     });
   };
   const scope = { workspace: file.workspaceId, file: file.id, cr: crId };
@@ -380,4 +395,15 @@ function decisionsDigest(conflicts: readonly MergeConflict[]): {
   }
   const token = decisionsText(Object.fromEntries(conflicts.map((c) => [c.id, c.resolution ?? ''])));
   return { choices, decisionsDigest: createHash('sha256').update(token).digest('hex') };
+}
+
+/** 1 or 0 for a merge of documents (were edits to different words of a paragraph combined?), null for a workbook. */
+function combinedWords(
+  core: WorkflowCore,
+  file: { kind: FileKind; workspaceId: number },
+  plan: MergePlan,
+): number | null {
+  if (file.kind !== 'docx') return null;
+  const asked = plan.key ? plan.key.combineWords : wordsApart(core, file).combineWords;
+  return asked === false ? 0 : 1;
 }

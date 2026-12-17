@@ -32,3 +32,12 @@ export const FIELD_PATH_SHOWN = 200;
 
 /** the entries of any one list in an activity event (a refused merge's residue, a writer's notices) */
 export const EVENT_ENTRIES_SHOWN = 20;
+
+/** the rows one window of a sheet holds (`GET /versions/:id/sheet-window`) */
+export const WINDOW_ROWS = 500;
+
+/** the columns one window of a sheet holds */
+export const WINDOW_COLS = 200;
+
+/** the cells one window of a sheet spans, rows times columns */
+export const WINDOW_CELLS = 20_000;

@@ -28,6 +28,7 @@ import {
 } from './diff';
 import { onlyMoved, scanRefs, transformFormula, type SheetTransform } from './formula';
 import { originOf, recordsCovered, type RecordsRead } from './range-records';
+import { sideMoves } from './moves';
 import { spilledCells } from './align';
 import { rowLabel } from './labels';
 import { movedRows } from './moved-rows';
@@ -236,6 +237,15 @@ function decisionsOf(conflicts: MergeConflict[]): Decisions {
         break;
       }
       case 'row-replace-edit': {
+        // `rowaddadd|sheet|mainLine|branchLine|key`: both added the key; the row a decision left out
+        if (conflict.id.startsWith('rowaddadd|')) {
+          const [, , mainLine, branchLine] = conflict.id.split('|');
+          if (conflict.resolution === 'main')
+            decisions.rowsDropped.add(`branch|${sheet.toLowerCase()}|${branchLine}`);
+          else if (conflict.resolution === 'branch')
+            decisions.rowsDropped.add(`main|${sheet.toLowerCase()}|${mainLine}`);
+          break;
+        }
         // `rowreplaceedit|sheet|from|to|replacedBy`: the replacing side's rows, the edited rows, or both
         const [, , , end, replacedBy] = conflict.id.split('|');
         const from = Number(position);
@@ -400,6 +410,36 @@ class CheckDiffs {
     return CheckDiffs.once(this.contexts, from, to, () => buildDiffContext(from, to));
   }
 
+  private readonly recordContexts = new Map<WorkbookModel, Map<WorkbookModel, DiffContext>>();
+
+  /**
+   * `context` with each record the rows moved (a sort, a record moved) mapped to where it went,
+   * found here from the two files (moves.ts `sideMoves`), not taken from the merge: a range
+   * is read as the records it covers through a sort (the eighteenth review, should 4)
+   */
+  recordContext(from: WorkbookModel, to: WorkbookModel): DiffContext {
+    return CheckDiffs.once(this.recordContexts, from, to, () => {
+      const context = this.context(from, to);
+      const transforms = new Map(context.transforms);
+      for (const [index, alignment] of context.alignments) {
+        const sheet = from.sheets[index];
+        const pair = context.match.pairs.find((one) => one.a === index);
+        const target = pair?.b === null || pair?.b === undefined ? undefined : to.sheets[pair.b];
+        const transform = transforms.get(sheet.name.toLowerCase());
+        if (!target || !transform) continue;
+        const moves = sideMoves(sheet, target, alignment.rows, alignment.cols);
+        if (!moves.size) continue;
+        transforms.set(sheet.name.toLowerCase(), {
+          ...transform,
+          rows: transform.rows.withRecords(
+            new Map([...moves].map(([row, move]) => [row, move.row])),
+          ),
+        });
+      }
+      return { ...context, transforms };
+    });
+  }
+
   diff(from: WorkbookModel, to: WorkbookModel): WorkbookDiff {
     return CheckDiffs.once(this.diffs, from, to, () =>
       diffWorkbooks(from, to, this.context(from, to)),
@@ -439,6 +479,7 @@ class SideCheck {
   private readonly baseToMerged: DiffContext;
   private readonly baseToOtherContext: DiffContext;
   private readonly baseToSideContext: DiffContext;
+  private readonly checkDiffs: CheckDiffs;
   /** each sheet's cells by row and column, built when first asked for */
   private readonly lines = new Map<SheetModel, SheetLines>();
   /** each sheet diff's rows by their old and new positions, built when first asked for */
@@ -455,6 +496,7 @@ class SideCheck {
     private readonly notCarried: string[] = [],
   ) {
     const { base, side, other, merged } = input;
+    this.checkDiffs = diffs;
     this.baseToSide = diffs.diff(base, side);
     this.sideToMerged = diffs.context(side, merged);
     this.baseToMerged = diffs.context(base, merged);
@@ -761,15 +803,21 @@ class SideCheck {
         if (!sheet || row === undefined || col === undefined) return undefined;
         const cell = sheet.cells[cellKey(row, col)];
         if (!cell?.formula) return undefined;
-        return { formula: names(cell.formula), sheet: sheet.name, toMerged: lookupOf(context) };
+        return {
+          formula: names(cell.formula),
+          sheet: sheet.name,
+          toMerged: lookupOf(context),
+          lastRow: (one: string) =>
+            workbook.sheets.find((s) => s.name.toLowerCase() === one.toLowerCase())?.rowCount,
+        };
       }
       return undefined;
     };
-    const { base, side, other, names } = this.input;
+    const { base, side, other, names, merged } = this.input;
     const versions = {
-      base: version(base, this.baseToMerged, names.base),
-      side: version(side, this.sideToMerged, names.side),
-      other: version(other, this.otherToMergedContext, names.other),
+      base: version(base, this.checkDiffs.recordContext(base, merged), names.base),
+      side: version(side, this.checkDiffs.recordContext(side, merged), names.side),
+      other: version(other, this.checkDiffs.recordContext(other, merged), names.other),
     };
     if (!versions.base || !versions.side || !versions.other) return 'unrelated';
     return recordsCovered(
@@ -1250,9 +1298,11 @@ function selfCheckOnce(
     diffs,
     notCarried,
   ).run();
-  // names, notes, rules and hidden sheets, each held to the three-way rule
+  // names, notes, rules and hidden sheets, each held to the three-way rule; each version's
+  // ranges moved as the records they cover, records moved by a sort included, found here from the
+  // files: a name, a format or a validation that leaves out a record a side's covered is residue
   const layoutOf = (from: WorkbookModel) => {
-    const { transforms } = diffs.context(from, merged);
+    const { transforms } = diffs.recordContext(from, merged);
     return (name: string) => transforms.get(name.toLowerCase());
   };
   const items = checkItems({

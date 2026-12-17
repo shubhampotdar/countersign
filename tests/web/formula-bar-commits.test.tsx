@@ -4,7 +4,7 @@
  * the bar, picking another cell, or pressing Save, as well as by Enter. Escape still puts back what
  * the cell held. Nothing typed is dropped while the editor says it saved.
  */
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WorkbookModel } from '../../src/engine/browser';
@@ -16,6 +16,7 @@ import bootstrap from './fixtures/bootstrap.json';
 import draft from './fixtures/drafts-5.json';
 import { drawnCell, layOutGrids } from './grid-layout';
 import { INSTANCE, PRIYA } from './instances';
+import { until } from './page-clock';
 import { freshTab } from './storage-modes';
 import { readKeptEdits } from '../../src/web/pages/editor/kept-edits';
 
@@ -43,17 +44,6 @@ beforeEach(() => {
   freshTab();
   keepFor(PRIYA.id);
 });
-
-const realSetTimeout = globalThis.setTimeout;
-async function until(seen: () => boolean): Promise<void> {
-  for (let step = 0; step < 300 && !seen(); step += 1) {
-    await act(async () => {
-      await new Promise((resolve) => {
-        realSetTimeout(resolve, 10);
-      });
-    });
-  }
-}
 
 async function openEditor(
   saveAnswer: unknown = { ...draft.head, id: draft.head.id + 1 },

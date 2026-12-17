@@ -6,7 +6,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FileRecord } from '../../src/shared/api/records';
 import {
   addPeople,
@@ -15,6 +15,8 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const REAL = path.resolve('tests/fixtures/real');
@@ -52,12 +54,12 @@ beforeAll(async () => {
   workspaceId = services.wf.createWorkspace('Deals', '', { members: { ana: 'owner' } }).id;
   server = await startTestServer(services);
   client = new ApiClient(server);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await services.close();
-});
+}, PATIENT_TEST_MS);
 
 describe('uploads', () => {
   it('store real files of every kind, and the stored bytes are the uploaded ones', async () => {
@@ -136,7 +138,6 @@ describe('uploads', () => {
     data.append('headVersionId', 'not a version');
     const reply = await client.call('POST', `/drafts/${draft.id}/versions`, { form: data });
     expect(reply.status).toBe(400);
-    for (let i = 0; i < 50 && staged().length > 0; i++) await new Promise((r) => setTimeout(r, 20));
-    expect(staged()).toEqual([]);
+    await vi.waitFor(() => expect(staged()).toEqual([]), PATIENT);
   });
 });

@@ -18,6 +18,7 @@ import {
 } from '../../src/engine/xlsx/trace';
 import type { WorkbookModel } from '../../src/engine/xlsx/types';
 import { must } from '../helpers';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 const OUTPUTS = [
   ['Levered IRR', 20],
@@ -177,9 +178,9 @@ describe('tracing key outputs to the edits that drive them', () => {
 
   it('caches upstream sets per workbook and computes them quickly on the big model', async () => {
     const after = await model('all', scenarios.everything(m3));
-    const t0 = performance.now();
+    const t0 = cpuStart();
     const up = upstream(after, { sheet: 'Returns', r: 16, c: 2 });
-    const first = performance.now() - t0;
+    const first = cpuMsSince(t0);
     expect(up.size).toBeGreaterThan(3000);
     expect(upstream(after, { sheet: 'Returns', r: 16, c: 2 })).toBe(up);
     expect(first).toBeLessThan(2000);

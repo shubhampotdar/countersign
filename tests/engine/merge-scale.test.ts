@@ -11,6 +11,7 @@ import { MAX_COL, MAX_ROW } from '../../src/engine/xlsx/a1';
 import { lineSummary } from '../../src/engine/xlsx/conflicts';
 import { mergeAxis } from '../../src/engine/xlsx/merge-axis';
 import { cellKey, type CellModel, type SheetModel } from '../../src/engine/xlsx/types';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 /** Fast enough to mean "does not walk the positions or the pairs". */
 const QUICKLY_MS = 5000;
@@ -27,9 +28,9 @@ function sheet(cells: Array<[number, number, string]>): SheetModel {
 }
 
 function timed<T>(run: () => T): { value: T; ms: number } {
-  const started = performance.now();
+  const started = cpuStart();
   const value = run();
-  return { value, ms: performance.now() - started };
+  return { value, ms: cpuMsSince(started) };
 }
 
 /** Every second inserted line holds the same content on both sides. */

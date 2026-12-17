@@ -15,9 +15,13 @@ import { Db, DATABASE_FILE } from '../../src/server/db';
 import { ServerLock } from '../../src/server/db/tables/server-lock';
 import { createLogger } from '../../src/server/log';
 import { serve, StartupError } from '../../src/server/serve';
+import { PATIENT, PATIENT_TEST_MS } from './harness';
 
-/** Quick enough for a test: a beat every 40 ms, dead after 400 ms without one. */
-const TIMING = { beatMs: 40, staleMs: 400 };
+/**
+ * Quick enough for a test: a beat every 100 ms, dead after 2 seconds without one. A loaded
+ * machine can stall a beat for most of that window and the live server still holds its folder.
+ */
+const TIMING = { beatMs: 100, staleMs: 2_000 };
 
 let root: string;
 beforeAll(() => {
@@ -46,7 +50,7 @@ const running: Running[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const r of running.splice(0)) await r.stop();
-});
+}, PATIENT_TEST_MS);
 
 const REAL_NOW = Date.now.bind(Date);
 const HOUR = 3_600_000;
@@ -120,13 +124,12 @@ describe('one server per data folder', () => {
     const second = start(dir);
     await expect(second).rejects.toBeInstanceOf(StartupError);
     await expect(second).rejects.toThrow(
-      /^The server cannot start: another Countersign server is running on this data folder \(.*live\), started at .* on .* \(process \d+\)\. Two servers on one folder would undo each other's work: stop that one first\. A server that stopped without saying so lets the next start in after 0\.4 seconds\.$/,
+      /^The server cannot start: another Countersign server is running on this data folder \(.*live\), started at .* on .* \(process \d+\)\. Two servers on one folder would undo each other's work: stop that one first\. A server that stopped without saying so lets the next start in after 2 seconds\.$/,
     );
     // the first is still the one holding the folder, and still beats
     const db = Db.open(path.join(dir, DATABASE_FILE));
     const seenAt = db.serverLock.holder()?.seenAt ?? Number.POSITIVE_INFINITY;
-    await new Promise((resolve) => setTimeout(resolve, TIMING.beatMs * 3));
-    expect(db.serverLock.holder()?.seenAt).toBeGreaterThan(seenAt);
+    await vi.waitFor(() => expect(db.serverLock.holder()?.seenAt).toBeGreaterThan(seenAt), PATIENT);
     db.close();
     expect(first.lines.map((l) => l.level)).not.toContain('error');
   });
@@ -145,7 +148,7 @@ describe('one server per data folder', () => {
     diedHere(dir, 0);
     const next = await start(dir);
     expect(next.tookMs).toBeGreaterThanOrEqual(TIMING.staleMs);
-    expect(next.tookMs).toBeLessThan(TIMING.staleMs + 2000);
+    expect(next.tookMs).toBeLessThan(TIMING.staleMs * 3);
     expect(next.lines.map((l) => l.message)).toContain(
       'The last server on this data folder stopped without saying so; starting in its place',
     );

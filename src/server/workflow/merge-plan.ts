@@ -5,7 +5,7 @@
  * content hashes involved, so the change request page, the merge preview and
  * the merge itself compute each one once.
  */
-import type { MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
+import type { FileKind, MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { modelRef } from '../work/model-ref';
 import type { Interactions, MergeTimeCheck, WriterPlan } from '../../shared/api/change-requests';
 import type { MergeStats } from '../../shared/api/engine';
@@ -57,6 +57,7 @@ export async function computeMerge(
     main: modelRef(main),
     head: modelRef(head),
     resolutions,
+    ...wordsApart(core, file),
   };
   // decisions are checked against the conflicts as found without any (kept from the page),
   // so a refusal names each wrong one
@@ -69,6 +70,19 @@ export async function computeMerge(
   // undecided is the engine's "Main for now"; for the workflow it is undecided, whatever the kind
   const unresolved = merged.conflicts.filter((c) => c.resolution === undefined);
   return { ...versions, ...merged, unresolved, key };
+}
+
+/**
+ * The workspace's choice for a merge of documents: `{ combineWords: false }` when it asks about
+ * two edits to different words of one paragraph, nothing when it combines them (the engine's
+ * default) or the file is a workbook.
+ */
+export function wordsApart(
+  core: WorkflowCore,
+  file: { kind: FileKind; workspaceId: number },
+): { combineWords?: false } {
+  if (file.kind !== 'docx') return {};
+  return core.records.workspace(file.workspaceId).combineWords ? {} : { combineWords: false };
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 let s: TestServices;
@@ -114,12 +115,12 @@ beforeAll(async () => {
       expect(shown.status, `${state} ${id}`).toBe(200);
       expect(shown.json).toMatchObject({ state });
     }
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server?.close();
   await s?.close();
-});
+}, PATIENT_TEST_MS);
 
 /** What an answer says, without the id every request is given. */
 const said = (json: unknown) => {

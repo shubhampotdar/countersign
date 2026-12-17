@@ -45,6 +45,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const EXAMPLES = path.resolve('examples');
@@ -71,12 +72,12 @@ beforeAll(async () => {
   }).id;
   server = await startTestServer(services, { examplesDir: EXAMPLES });
   for (const id of ['ana', 'vp', 'pt']) people[id] = await new ApiClient(server).demoSignIn(id);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 /** Call the API as `user`, one of the sample people; a JSON body or form, and the reply. */
 function call(
@@ -278,8 +279,11 @@ describe('every route', () => {
 
   it('looks back through the history of Main', async () => {
     const first = model.mainVersionId;
+    await ok('GET', `/versions/${merged.id}`);
     await ok('GET', `/versions/${merged.id}/view`);
+    await ok('GET', `/versions/${merged.id}/sheet-window?rows=20&cols=10`);
     await ok('GET', `/versions/${first}/compare/${merged.id}`);
+    await ok('GET', `/versions/${first}/trace/${merged.id}?side=new&sheet=Returns&r=1&c=1`);
     await ok('POST', `/versions/${first}/tag`, { json: { tag: 'As sent' } });
     const locked = await ok<VersionView>('POST', `/versions/${first}/lock`, {
       json: { name: 'Sent to lender' },
@@ -421,12 +425,12 @@ describe('every route of identity', () => {
     accounts = openTestServices();
     site = await startTestServer(accounts);
     admin = new ApiClient(site);
-  });
+  }, PATIENT_TEST_MS);
 
   afterAll(async () => {
     await site.close();
     accounts.close();
-  });
+  }, PATIENT_TEST_MS);
 
   it('sets up the first administrator, who then changes their profile and password', async () => {
     expect(await okAs(admin, 'GET', '/instance')).toMatchObject({

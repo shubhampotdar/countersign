@@ -85,7 +85,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
     });
 
     it('after the connection drops, asks what became of the key and takes a done write as its answer', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.useFakeTimers();
       const api = fakeApi({
         [SAVE]: dropped,
         [OUTCOME]: { state: 'done', status: 200, body: draft.head, canOpen: true },
@@ -101,7 +101,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
     });
 
     it('while the first is still running, keeps asking (and saying “Still saving”) until it is done', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.useFakeTimers();
       let asked = 0;
       const api = fakeApi({
         [SAVE]: IN_PROGRESS,
@@ -120,7 +120,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
     });
 
     it('when nothing was written under the key: says so plainly, sends nothing again', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.useFakeTimers();
       const api = fakeApi({ [SAVE]: dropped, [OUTCOME]: { state: 'none' } });
       const outcome = save().catch((e: unknown) => e);
       await passTime(ASK_AGAIN_MOST_MS);
@@ -131,7 +131,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
     });
 
     it('after its time limit, asks what became of it, without loading pages again meanwhile', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.useFakeTimers();
       const api = fakeApi({
         [SAVE]: () => new Promise(() => notYet),
         [OUTCOME]: { state: 'done', status: 201, body: draft.head, canOpen: true },
@@ -147,7 +147,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
     });
 
     it('when the server cannot be asked either: says the app cannot tell, never that nothing was saved, and loads nothing again', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.useFakeTimers();
       fakeApi({ [SAVE]: dropped, [OUTCOME]: dropped });
       const reloaded = vi.fn();
       const stop = onMaybeChanged(reloaded);
@@ -174,7 +174,7 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
 
   describe('the editor while the outcome of a save is not known yet', () => {
     it('says “Still saving”, then that it was saved', async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      vi.useFakeTimers();
       let n = 0;
       fakeApi({
         '/instance': INSTANCE,

@@ -101,7 +101,8 @@ function ConflictRow({
         <Side value={conflict.draft} conflict={conflict} />
       </td>
       <td data-label="Decision">
-        <b>{resolutionText(conflict.decision)}</b>
+        {/* the option's own words where the merge kept them; a typed value and older packs have none */}
+        <b>{conflict.decisionLabel ?? resolutionText(conflict.decision)}</b>
         <div className="tiny muted">by {conflict.decidedBy?.name}</div>
       </td>
     </tr>

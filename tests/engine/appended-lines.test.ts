@@ -119,6 +119,37 @@ function expectedRows(
   };
 }
 
+/**
+ * The records both sides added under one key (column A, which keys the
+ * starting point's a, b, c) with a column both wrote differently: each is
+ * asked (the eighteenth review, should 10), and kept twice by default, where
+ * the rule above places them. A record holds more than its key; Main's
+ * record pairs with the draft's first of that key.
+ */
+function expectedSameKey(main: Typed[], draft: Typed[]): string[] {
+  const lineOf = (typed: Typed[], r: number) =>
+    new Map(typed.filter((cell) => cell.r === r).map((cell) => [cell.c, String(cell.value)]));
+  const rows = (typed: Typed[]) =>
+    [...new Set(typed.map((cell) => cell.r))].toSorted((a, b) => a - b);
+  const keyOf = (typed: Typed[], r: number) => {
+    const value = typed.find((cell) => cell.r === r && cell.c === 1)?.value;
+    return typeof value === 'string' ? value : undefined;
+  };
+  const ids: string[] = [];
+  for (const mainLine of rows(main)) {
+    const key = keyOf(main, mainLine);
+    if (key === undefined) continue;
+    const branchLine = rows(draft).find((r) => keyOf(draft, r) === key);
+    if (branchLine === undefined) continue;
+    const ours = lineOf(main, mainLine);
+    const theirs = lineOf(draft, branchLine);
+    if (ours.size < 2 || theirs.size < 2) continue;
+    if ([...ours].some(([c, text]) => theirs.has(c) && theirs.get(c) !== text))
+      ids.push(`rowaddadd|S|${mainLine}|${branchLine}|string${key}`);
+  }
+  return ids;
+}
+
 /** The same, along columns. */
 function expectedCols(
   main: Typed[],
@@ -188,7 +219,10 @@ describe('lines both sides add past the end', () => {
         );
         const want = expectedRows(main, draft);
         const got = cellsOf(result.model as Workbook);
-        if (want.shift === 0) expect(result.conflicts).toEqual([]);
+        // the only question is a key both added with different values (should 10)
+        expect(result.conflicts.map((one) => one.id).toSorted()).toEqual(
+          expectedSameKey(main, draft).toSorted(),
+        );
         for (const [key, value] of want.cells)
           expect(got[key]?.value, `${key} after ${JSON.stringify({ main, draft })}`).toBe(value);
         // nothing else past the end
@@ -261,5 +295,31 @@ describe('lines both sides add past the end', () => {
     const d = merge(record(5, 'd', 10), record(5, 'd', 10));
     expect(cellsOf(d.model as Workbook)[cellKey(5, 1)]?.value).toBe('d');
     expect(cellsOf(d.model as Workbook)[cellKey(6, 1)]).toBeUndefined();
+  });
+
+  // the round-18 clean copy (seed -500425038, path 46:12:15:22): Main adds y in row 7 with D7=1,
+  // the draft adds y in row 8 with D8=2. One key added twice with different values is asked
+  // (should 10), and kept twice by default, each in its own row as typed
+  it('a key both sides added with different values is asked, and both rows kept by default', () => {
+    const main: Typed[] = [
+      { r: 7, c: 4, value: 1 },
+      { r: 7, c: 1, value: 'y' },
+    ];
+    const draft: Typed[] = [
+      { r: 8, c: 1, value: 'y' },
+      { r: 8, c: 4, value: 2 },
+    ];
+    const merge = (resolutions: Record<string, string>) =>
+      xlsxEngine.merge(bookOf([], TABLE), bookOf(main, TABLE), bookOf(draft, TABLE), resolutions);
+    const asked = merge({});
+    expect(asked.conflicts.map((one) => one.id)).toEqual(['rowaddadd|S|7|8|stringy']);
+    const both = cellsOf(asked.model as Workbook);
+    expect([both[cellKey(7, 1)]?.value, both[cellKey(7, 4)]?.value]).toEqual(['y', 1]);
+    expect([both[cellKey(8, 1)]?.value, both[cellKey(8, 4)]?.value]).toEqual(['y', 2]);
+    expect(asked.model.tables?.[0].r2).toBe(END.rows);
+    // Main's row alone
+    const mains = cellsOf(merge({ 'rowaddadd|S|7|8|stringy': 'main' }).model as Workbook);
+    expect(mains[cellKey(7, 4)]?.value).toBe(1);
+    expect(Object.values(mains).filter((cell) => cell.value === 'y')).toHaveLength(1);
   });
 });

@@ -108,6 +108,7 @@ export function SincePage(): ReactElement {
           after={data.after}
           initialFocus={focus}
           outputs={placements(impact?.rows ?? [])}
+          versions={{ before: data.from.id, after: data.to.id }}
         />
       </div>
     </KnownPeople>

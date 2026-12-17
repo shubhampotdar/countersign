@@ -19,6 +19,8 @@
  * ExcelJS rebuild, which is reported to the user.
  */
 import type JSZip from 'jszip';
+import { recordsFormula } from './range-records';
+import { collectGarbage } from '../common/collect-garbage';
 import { isInternalTarget } from '../common/relationships';
 import { sameRuns } from './rich-text';
 import { sheetCodeName } from './code-names';
@@ -29,7 +31,7 @@ import { XmlText, type Splice } from '../common/xml-edit';
 import { MAX_COL, lettersToCol, parseRange, quoteSheetName, toA1 } from './a1';
 import { movedColumnAttributes, withColumnAttributes } from './col-attributes';
 import { columnSource, tablesOnSheet, type ColumnSource } from './table-columns';
-import { AxisMap, relativeSignature, transformFormula, type SheetTransform } from './formula';
+import { AxisMap, relativeSignature, type SheetTransform } from './formula';
 import {
   folderOf,
   openPackage,
@@ -134,6 +136,10 @@ export interface PatchInput {
 }
 
 const PIVOT_CACHE_PART = /pivotCacheDefinition\d*\.xml$/;
+
+/** Sheet text read (characters) after which the garbage of the sheets before is collected. */
+const COLLECT_AFTER = 32 * 1024 * 1024;
+
 /** charts, and the newer kinds (waterfall, funnel, map...) Excel stores as chartEx parts */
 const CHART_PART = /^xl\/charts\/chart(Ex)?\d*\.xml$/;
 const CONTROL = /\/(ctrlProp|vmlDrawing)$/;
@@ -1226,8 +1232,10 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
       .filter((planSheet) => planSheet.name !== planSheet.mainName)
       .map((planSheet) => [mainNameOf(planSheet), planSheet.name] as const),
   );
+  // every range stored outside the cells (names, rules, print areas, filters, chart series)
+  // covers the records it covered, as the merge read it (range-records.ts, must 3)
   const shiftRefs: ShiftRefs = (text, ownSheet) =>
-    transformFormula(text, ownSheet, (name) => transforms.get(name.toLowerCase()));
+    recordsFormula(text, ownSheet, (name) => transforms.get(name.toLowerCase()));
   const sheetPathOf = (planSheet: PlanSheet): string =>
     must(
       planSheet.mainName && pkg.sheetPaths.get(planSheet.mainName),
@@ -1272,12 +1280,21 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
     for (const item of added.touched) touched.push(item);
   }
 
+  let readSinceCollected = 0;
   for (const planSheet of [...plan.sheets, ...addedSheets]) {
+    // the last sheets' text and rows are garbage by now: collected before the next is read, so
+    // a workbook of several large sheets does not hold them all at once (recalcXlsx's worst
+    // workbook peaked about 190 MB lower, the seventeenth round's memory headroom)
+    if (readSinceCollected > COLLECT_AFTER) {
+      collectGarbage();
+      readSinceCollected = 0;
+    }
     const isAdded = planSheet.kind === 'branch';
     const path = isAdded
       ? must(addedPaths.get(planSheet.name), 'an added sheet has its part')
       : sheetPathOf(planSheet);
     const sheetXml = await partText(zip, path);
+    readSinceCollected += sheetXml.length;
     const worksheet = new WorksheetText(sheetXml, input.limits.depth);
     if (!worksheet.child('sheetData'))
       return refuse(`could not read the cells of “${planSheet.name}”`);
@@ -1369,7 +1386,8 @@ export async function patchXlsx(input: PatchInput): Promise<PatchResult | PatchR
         return refuse(`could not move the column settings of “${planSheet.name}”`);
       patchedXml = filterColumnsMoved(placed, sheetXml, transform.cols, input.limits.depth);
     }
-    zip.file(path, patchedXml);
+    // as bytes: the spliced text holds pieces of the sheet's whole text until it is written
+    zip.file(path, Buffer.from(patchedXml, 'utf8'));
     touched.push(path);
     if (transform) {
       touched.push(

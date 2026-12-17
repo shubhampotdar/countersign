@@ -30,6 +30,7 @@ import {
   type TestServer,
   type TestServices,
   shown,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -45,12 +46,12 @@ beforeAll(async () => {
   server = await startTestServer(services);
   admin = new ApiClient(server);
   workspaceId = services.wf.createWorkspace('Deals', '').id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   services.close();
-});
+}, PATIENT_TEST_MS);
 
 /** A write any signed-in person may make. */
 const settings = (): string => `/workspaces/${workspaceId}/settings`;
@@ -335,7 +336,7 @@ describe('API tokens', () => {
       scope: 'write',
       expiresAt: null,
     });
-  });
+  }, PATIENT_TEST_MS);
 
   it('act as their owner, and a read token only reads', async () => {
     expect(await ok<Me>(as(read.secret), 'GET', '/me')).toMatchObject({ email: ADMIN.email });

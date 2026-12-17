@@ -6,12 +6,13 @@
  * default limits, would take minutes that way.
  *
  * Time is measured in the bar (benchmarks/engine), alone: the two writes at
- * the paragraph limit take a sixth of the limit below alone, too close to it
- * with other test files on the machine, so here they keep what is decided and
- * their time is the bar case named beside them.
+ * the default paragraph limit take a sixth of the limit below alone, too close
+ * to it with other test files on the machine, so here they keep what is
+ * decided, at limits a tenth of the defaults, and their time is the bar case
+ * named beside them.
  */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS } from '../../src/engine/common/limits';
+import { DEFAULT_LIMITS, type Limits } from '../../src/engine/common/limits';
 import type { DocOrigin } from '../../src/engine/docx/merge';
 import { parseDocx } from '../../src/engine/docx/parse';
 import {
@@ -21,6 +22,7 @@ import {
 } from '../../src/engine/docx/write';
 import { documentParts } from './builders/packages';
 import { buildZip } from './builders/zip';
+import { cpuMsSince, cpuStart } from './builders/cpu-time';
 
 /**
  * Fast enough to mean "not the square of the runs": rewriting the long
@@ -37,18 +39,29 @@ function documentOf(paragraphs: string[]): Buffer {
 }
 
 async function timed<T>(run: () => Promise<T>): Promise<{ value: T; ms: number }> {
-  const started = performance.now();
+  const started = cpuStart();
   const value = await run();
-  return { value, ms: performance.now() - started };
+  return { value, ms: cpuMsSince(started) };
 }
 
-/** As many paragraphs as the default limit allows. */
-const MANY = DEFAULT_LIMITS.paragraphs;
+/**
+ * The default limits with a tenth of the paragraphs and of the document's
+ * nodes, the two these bodies reach: in the same proportion, so a body at one
+ * limit is within the other, as at the defaults.
+ */
+const TENTH: Limits = {
+  ...DEFAULT_LIMITS,
+  paragraphs: DEFAULT_LIMITS.paragraphs / 10,
+  documentNodes: DEFAULT_LIMITS.documentNodes / 10,
+};
+
+/** As many paragraphs as the limit allows. */
+const MANY = TENTH.paragraphs;
 const numbered = (side: string): string[] =>
   Array.from({ length: MANY }, (_, i) => paragraph(`${side} ${i}`));
 
 describe('writing a document at the paragraph limit', () => {
-  // time: the bar's merge-documents (writes, reads back and checks such a body)
+  // time: the bar's merge-documents (writes, reads back and checks such a body at the default limit)
   it('rebuilds a merged body', async () => {
     const main = documentOf(numbered('main'));
     const branch = documentOf(numbered('draft'));
@@ -59,8 +72,8 @@ describe('writing a document at the paragraph limit', () => {
     }));
     origins[1] = { side: 'branch', index: 1 };
     origins[2] = { side: 'main', index: 2, customText: 'typed' };
-    const written = await writeMergedDocx(origins, { main, branch, base: main }, DEFAULT_LIMITS);
-    const model = await parseDocx(written);
+    const written = await writeMergedDocx(origins, { main, branch, base: main }, TENTH);
+    const model = await parseDocx(written, { limits: TENTH });
     expect(model.blocks).toHaveLength(MANY);
     expect(model.blocks.slice(0, 4).map((block) => block.text)).toEqual([
       'main 0',
@@ -71,7 +84,7 @@ describe('writing a document at the paragraph limit', () => {
     expect(model.blocks.at(-1)?.text).toBe(`main ${MANY - 1}`);
   });
 
-  // time: the bar's applyParagraphEdits-every-fifth (this input)
+  // time: the bar's applyParagraphEdits-every-fifth (this input at the default limit)
   it('applies an edit every few paragraphs', async () => {
     const file = documentOf(numbered('p'));
     const edits: ParagraphEdit[] = [];
@@ -80,8 +93,8 @@ describe('writing a document at the paragraph limit', () => {
       else if (index % 3 === 1) edits.push({ index, text: `after ${index}`, op: 'insertAfter' });
       else edits.push({ index, text: '', op: 'delete' });
     }
-    const written = await applyParagraphEdits(file, edits);
-    const texts = (await parseDocx(written)).blocks.map((block) => block.text);
+    const written = await applyParagraphEdits(file, edits, { limits: TENTH });
+    const texts = (await parseDocx(written, { limits: TENTH })).blocks.map((block) => block.text);
     // index 0 changed, 5 deleted, 10 kept with a paragraph after it, 15 changed
     expect(texts.slice(0, 13)).toEqual([
       'changed 0',

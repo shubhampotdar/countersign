@@ -8,12 +8,24 @@ import type { DriverRef } from '../../../engine/browser';
 import { DriverChip, driverKey } from '../Impact';
 import type { CellTrace } from './trace';
 
+/** Under a list the server cut short: how much of it is shown. */
+function FirstOf({ shown, count }: { shown: number; count?: number }): ReactElement | null {
+  if (count === undefined || count <= shown) return null;
+  return (
+    <div className="tiny muted" data-testid="trace-first-of">
+      The first {shown} of {count}.
+    </div>
+  );
+}
+
 function MovedBy({
   drivers,
+  count,
   traced,
   onDriver,
 }: {
   drivers: DriverRef[];
+  count?: number;
   traced: boolean;
   onDriver: (driver: DriverRef) => void;
 }): ReactElement | null {
@@ -24,6 +36,7 @@ function MovedBy({
         {drivers.map((driver) => (
           <DriverChip key={driverKey(driver)} d={driver} onPick={onDriver} testId="cell-driver" />
         ))}
+        <FirstOf shown={drivers.length} count={count} />
       </div>
     );
   }
@@ -35,12 +48,21 @@ function MovedBy({
   );
 }
 
-function Feeds({ labels, traced }: { labels: string[]; traced: boolean }): ReactElement | null {
+function Feeds({
+  labels,
+  count,
+  traced,
+}: {
+  labels: string[];
+  count?: number;
+  traced: boolean;
+}): ReactElement | null {
   if (labels.length) {
     return (
       <div className="trace-box" data-testid="cell-feeds">
         <div className="tiny muted bold">FEEDS KEY OUTPUTS</div>
         <div className="small">{labels.join(' · ')}</div>
+        <FirstOf shown={labels.length} count={count} />
       </div>
     );
   }
@@ -60,14 +82,26 @@ export function TraceDetails({
   onDriver: (driver: DriverRef) => void;
 }): ReactElement | null {
   if (!trace) return null;
+  if (trace.following) {
+    return (
+      <output className="small muted" data-testid="trace-following">
+        Following the formulas…
+      </output>
+    );
+  }
   // with a notice, "none" would claim more than the engine found out
   const traced = !trace.notice;
   return (
     <>
       {trace.movedBy ? (
-        <MovedBy drivers={trace.movedBy} traced={traced} onDriver={onDriver} />
+        <MovedBy
+          drivers={trace.movedBy}
+          count={trace.movedByCount}
+          traced={traced}
+          onDriver={onDriver}
+        />
       ) : null}
-      {trace.feeds ? <Feeds labels={trace.feeds} traced={traced} /> : null}
+      {trace.feeds ? <Feeds labels={trace.feeds} count={trace.feedsCount} traced={traced} /> : null}
       {trace.notice ? (
         <div className="small muted" data-testid="trace-notice">
           {trace.notice}

@@ -19,6 +19,7 @@ import {
   startTestServer,
   type TestServer,
   type TestServices,
+  PATIENT_TEST_MS,
 } from './harness';
 
 const PASSWORD = 'a long password';
@@ -81,12 +82,12 @@ beforeAll(async () => {
   // each asks once first, so that a session's first use is not part of what is compared
   await ana.call('GET', `/idempotency/${ANAS_KEY}`);
   await bob.call('GET', `/idempotency/${NEVER_SENT}`);
-});
+}, PATIENT_TEST_MS);
 
 afterAll(async () => {
   await server.close();
   await s.close();
-});
+}, PATIENT_TEST_MS);
 
 /** Bob's answer for `key`, and the statements the server ran to give it. */
 async function asked(key: string) {

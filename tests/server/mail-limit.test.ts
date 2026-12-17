@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_NOTIFICATION_EMAILS_PER_HOUR } from '../../src/server/notify/notifications';
 import { mention } from '../../src/shared/api/common';
 import { makeXlsx } from '../helpers';
-import { openTestServices, type TestServices } from './harness';
+import { openTestServices, type TestServices, PATIENT_TEST_MS } from './harness';
 
 let services: TestServices;
 let crId = 0;
@@ -37,7 +37,7 @@ beforeAll(async () => {
   const draft = wf.startDraft(file.id, 'd', 'bo');
   await wf.addDraftVersion(draft.id, await makeXlsx({ S: [['A', 2]] }), 'v', 'bo', 'upload');
   crId = (await wf.openChangeRequest(draft.id, 'Change', '', [], 'bo')).id;
-});
+}, PATIENT_TEST_MS);
 
 afterAll(() => services.close());
 

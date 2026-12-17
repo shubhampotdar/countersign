@@ -19,6 +19,7 @@ import {
 } from './plan';
 import type { DefinedNameModel, RangeItem, SheetModel, WorkbookModel } from './types';
 import { shiftRuleFormula } from './shift-refs';
+import { recordRows, recordsFormula } from './range-records';
 
 /** Where a sheet of the version mapped went: its name and rows and columns there; undefined if it is not there. */
 export type Layout = (sheetName: string) => SheetTransform | undefined;
@@ -105,15 +106,26 @@ function mapRange(range: string, transform: SheetTransform): string | null {
   } catch {
     return range;
   }
-  const r1 = transform.rows.rangeStart(bounds.r1, bounds.r2);
+  let r1 = transform.rows.rangeStart(bounds.r1, bounds.r2);
   const c1 = transform.cols.rangeStart(bounds.c1, bounds.c2);
   // each axis carried through added lines within the other's span (formula.ts AxisMap.rangeEnd)
   const plainR2 = transform.rows.rangeEnd(bounds.r1, bounds.r2);
   const plainC2 = transform.cols.rangeEnd(bounds.c1, bounds.c2);
-  const r2 =
+  let r2 =
     c1 === null || plainC2 === null
       ? plainR2
       : transform.rows.rangeEnd(bounds.r1, bounds.r2, [c1, plainC2]);
+  // a range of rows covers the records it covered, wherever a sort or a move put them (the
+  // eighteenth review, must 3): every version's range lands on the same records
+  if (bounds.r2 > bounds.r1) {
+    const rows = recordRows(
+      transform.rows,
+      bounds.r1,
+      bounds.r2,
+      r1 === null || r2 === null ? null : [r1, r2],
+    );
+    if (rows) [r1, r2] = rows;
+  }
   const c2 =
     r1 === null || plainR2 === null
       ? plainC2
@@ -244,7 +256,8 @@ export function mapItems(
       scope = moved;
     }
     const firstSheet = model.sheets[0]?.name ?? '';
-    const formula = rename(transformFormula(name.formula, name.scope ?? firstSheet, layout));
+    // a name's ranges cover the records they covered (must 3)
+    const formula = rename(recordsFormula(name.formula, name.scope ?? firstSheet, layout));
     const mapped: DefinedNameModel = { ...name, formula };
     if (scope === undefined) delete mapped.scope;
     else mapped.scope = scope;
