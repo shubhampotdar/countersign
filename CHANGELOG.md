@@ -160,6 +160,11 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
+- When both sides change different words of one Word paragraph, the edits are combined instead of asked, and a notice names each combined paragraph. A workspace setting turns this off.
+- Word tables and short headings are followed when they move, like paragraphs, and joining two clauses is read as a join.
+- Comparisons say whether a sheet's rows were matched by what they hold or by position, and mark rows that could have been matched another way.
+- Wide sheets draw only the columns in view, and comparisons of saved versions load the part of a sheet on screen instead of the whole workbook.
+- The "both moved" card says where each move put the paragraph, and Word tables with merged cells are drawn with their spans.
 - The merge page shows the merged file as a comparison with Main or the draft before anything is merged, marking what each decision wrote and what is still undecided.
 - Word tables are shown as tables, each change in its own cell, and changed paragraphs keep their bold, italic and underline.
 - Word paragraphs that moved are followed: an edit goes with the paragraph, a deletion on the other side sticks, and two different moves are asked. A paragraph rewritten on one side and edited on the other shows both wordings.
@@ -313,6 +318,19 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- Excel files with tables whose filter buttons are hidden, some drawings or old-style comment shapes were refused as damaged.
+- A formula in a date format whose result was text or an error stopped the file from being read.
+- Text inside quotes in a formula shared by a block of cells was shifted like a cell address, so the cells below could show and calculate the wrong formula.
+- Some merges left a cell's old value in place without marking it, ISBLANK through a name of an empty cell gave 0, and INDEX with a fractional row gave a blank.
+- A small workbook could be refused as too large because validation and named ranges were counted as cells.
+- Inserting a row could damage conditional formats in the written file, a link holding "&" made a comparison fail, and a row could not be inserted next to embedded objects.
+- A total whose formula one side had edited, and names, conditional formats and validation over a block, could leave out a record the other side inserted or sorted.
+- A sort on one side and new rows on the other lost one side's work, and the same new record added by both sides could not be decided.
+- A Word table moved on one side brought back the same table deleted on the other.
+- Some choices offered for a Word paragraph moved and edited could not be merged.
+- A value typed while putting edits on a newer version could be cut short and saved that way.
+- The merged-file preview could show the old Main after Main moved, and asked the server again on every key typed.
+- The largest workbooks took up to 167 seconds to compare and merge; the slowest now take about 25.
 - A total over a block of rows could leave out a row inserted next to its first or last row, or one moved by a sort.
 - Deciding a conflict between two rewrites of one Word paragraph made the merge fail its own check, so it could not be merged.
 - A Word paragraph moved on one side brought back the same paragraph deleted on the other.
