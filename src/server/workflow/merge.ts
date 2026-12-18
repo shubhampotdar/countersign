@@ -18,7 +18,8 @@ import type { Impact } from '../../shared/api/records';
 import type { MergeWriter } from '../db/tables/merges';
 import type { VersionRow } from '../db/tables/versions';
 import { plural } from '../text';
-import { type Comparison, compareVersions, keysFor } from './comparisons';
+import { type Comparison, compareVersions, rowKeysInUse } from './comparisons';
+import { type RowKey, rowKeysId } from '../../shared/api/files';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import {
@@ -124,17 +125,19 @@ async function writeAndCheck(
   core: WorkflowCore,
   plan: MergePlan,
   kind: FileKind,
+  /** the row keys the merge goes by, read once when it started */
+  keys: readonly RowKey[],
 ): Promise<WrittenMerge> {
   if (!plan.key) {
     // nothing new on Main: the merged file is the reviewed draft version, byte for byte
-    const diff = await compareVersions(core, plan.base.id, plan.head.id);
+    const diff = await compareVersions(core, plan.base.id, plan.head.id, keys);
     // how that comparison matched rows, for the record: no merge is made without it
     const matched =
       kind === 'xlsx'
         ? await core.results.of('rowMatching', {
             base: modelRef(plan.base),
             head: modelRef(plan.head),
-            ...keysFor(core.db, plan.base.fileId),
+            ...(keys.length ? { rowKeys: keys } : {}),
           })
         : undefined;
     return {
@@ -183,6 +186,9 @@ export async function merge(
     if (records.draft(cr.draftId).headVersionId !== startHead) headMoved();
   }
   const basis = impactBasis(core, crId);
+  // the row keys the merge goes by, read once: its comparisons, its record and its write all use
+  // these, and a change to them before it is written refuses it (rowKeysChanged)
+  const keys = rowKeysInUse(db, cr.fileId);
   const { blockers, kinds, rule } = await allBlockers(core, crId, resolutions);
   // the self-check's own refusal comes from writing, below, with its record and reason
   if (kinds.some((kind) => kind !== 'self_check_failed'))
@@ -203,6 +209,7 @@ export async function merge(
   // nor a merge worked out with another setting than the preview's: its decisions were of those conflicts
   if (shown?.combineWords !== undefined && combinesWords(plan, kind) !== shown.combineWords)
     wordsSettingChanged();
+  if (plan.key && rowKeysId(plan.key.rowKeys) !== rowKeysId(keys)) rowKeysChanged();
   refuseGone(plan, resolutions);
   if (plan.unresolved.length)
     throw new HttpError(
@@ -221,6 +228,7 @@ export async function merge(
     core,
     plan,
     file.kind,
+    keys,
   );
   // the writer's list, and the marks of Main and the draft the merged file still carries
   const notRecalculated =
@@ -298,6 +306,8 @@ export async function merge(
       rowsMatchedByKey: matched.rowsMatchedByKey,
       // and how it matched each sheet's rows
       rowMatching: matched.rowMatching,
+      // and the keys it went by, so its request is compared so after, whatever the file says
+      rowKeys: file.kind === 'xlsx' ? JSON.stringify(keys) : null,
     });
   };
   const scope = { workspace: file.workspaceId, file: file.id, cr: crId };
@@ -335,6 +345,8 @@ export async function merge(
     const planned = combinesWords(plan, file.kind);
     if (planned !== null && planned !== records.workspace(file.workspaceId).combineWords)
       wordsSettingChanged();
+    // nor the file's row keys: the merge paired rows by the ones it started with
+    if (rowKeysId(rowKeysInUse(db, file.id)) !== rowKeysId(keys)) rowKeysChanged();
     if (records.cr(crId).status !== 'open')
       throw new HttpError('conflict', 'This change request is no longer open.', {
         reason: 'request_not_open',
@@ -443,6 +455,10 @@ function decisionsDigest(conflicts: readonly MergeConflict[]): {
 function combinedWords(file: { kind: FileKind }, plan: MergePlan): number | null {
   const combined = combinesWords(plan, file.kind);
   return combined === null ? null : Number(combined);
+}
+
+function rowKeysChanged(): never {
+  changedSinceShown('The file’s row keys');
 }
 
 function wordsSettingChanged(): never {

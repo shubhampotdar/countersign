@@ -40,6 +40,8 @@ describe('a function Excel iterates keeps Excel’s value, marked, when an edit 
     ['XIRR(A1:A4,B1:B4)', '0.0889633946933448'],
     ['_xlfn.T.INV(0.975,-A1/100)', '2.22813884246865'],
     ['_xlfn.CHISQ.INV(0.95,-A1/100)', '18.3070380532751'],
+    // built on the t inverse (the twenty-third review, should 5)
+    ['_xlfn.CONFIDENCE.T(0.05,1,-A1/100)', '0.7153569045225003'],
     ['ROUND(XIRR(A1:A4,B1:B4),4)*100', '8.9'],
   ])('=%s', async (formula, stored) => {
     const { value, marked } = await edited(formula, stored);

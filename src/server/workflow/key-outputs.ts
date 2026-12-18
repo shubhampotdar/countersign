@@ -12,6 +12,7 @@ import { HttpError } from '../errors';
 import type { KeyOutputRow } from '../db/tables/key-outputs';
 import type { ModelRef } from '../work/tasks/context';
 import { keysFor } from './comparisons';
+import type { RowKey } from '../../shared/api/files';
 import type { OutputPosition, OutputSpec } from '../work/tasks/outputs';
 import type { WorkflowCore } from './core';
 
@@ -122,11 +123,14 @@ export function outputPositions(
   core: WorkflowCore,
   fileId: number,
   target: ModelRef,
+  /** the row keys to place them by, when not the file's today (a merged request's) */
+  keys?: readonly RowKey[],
 ): Promise<OutputPosition[]> {
+  const by = keys ?? keysFor(core.db, fileId).rowKeys ?? [];
   return core.results.of('outputPositions', {
     outputs: outputSpecs(core, fileId),
     target,
-    ...keysFor(core.db, fileId),
+    ...(by.length ? { rowKeys: by } : {}),
   });
 }
 

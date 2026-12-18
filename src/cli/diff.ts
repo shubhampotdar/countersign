@@ -17,6 +17,7 @@ import {
   helped,
   kindOf,
   parse,
+  parseRowKeys,
   readInput,
   usageError,
   type Output,
@@ -27,11 +28,12 @@ import {
   type AnyModel,
   type DocDiff,
   type FileKind,
+  type ReadOptions,
   type WorkbookDiff,
 } from '../engine';
 import { DEFAULT_RENDER, renderDocDiff, renderWorkbookDiff, type RenderOptions } from './render';
 
-const USAGE = `Usage: countersign diff <before> <after> [--json] [--all] [--limit <n>]
+const USAGE = `Usage: countersign diff <before> <after> [--json] [--all] [--limit <n>] [--key <sheet>!<column>]...
        countersign diff --git <path> <old-file> <old-hash> <old-mode> <new-file> <new-hash> <new-mode> [<new-path> <rename-info>]`;
 
 const HELP = `${USAGE}
@@ -44,6 +46,10 @@ formats, headers, footers and footnotes.
   --json        print the engine's diff as JSON instead
   --all         list every change (the default stops at 50 per sheet or list)
   --limit <n>   list this many per sheet or list
+  --key <sheet>!<column>
+                match a sheet's rows by this column of the earlier version
+                (Sheet!B, 'My sheet'!B), one per sheet; a column that cannot
+                key them is named and the rows matched by what they hold
   --git         be Git's diff driver (see docs/git.md)
 
 Exit code: 0 no differences, 1 differences, 2 wrong arguments, 3 a file
@@ -124,6 +130,7 @@ async function run(io: Output, argv: string[]): Promise<number> {
       json: { type: 'boolean' },
       all: { type: 'boolean' },
       limit: { type: 'string' },
+      key: { type: 'string', multiple: true },
       git: { type: 'boolean' },
     },
     USAGE,
@@ -182,7 +189,12 @@ async function run(io: Output, argv: string[]): Promise<number> {
     return values.git ? EXIT.OK : EXIT.FOUND;
   }
 
-  const diff = (engine.diff as (a: AnyModel, b: AnyModel) => AnyDiff)(oldModel, newModel);
+  const rowKeys = parseRowKeys(values.key ?? [], USAGE);
+  const diff = (engine.diff as (a: AnyModel, b: AnyModel, options?: ReadOptions) => AnyDiff)(
+    oldModel,
+    newModel,
+    rowKeys.length ? { rowKeys } : undefined,
+  );
   const changed = hasChanges(diff);
   if (values.json) {
     io.out(JSON.stringify({ kind, changed, diff }, null, 2));

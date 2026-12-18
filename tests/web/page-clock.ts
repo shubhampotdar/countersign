@@ -60,6 +60,24 @@ export async function until(seen: () => boolean): Promise<void> {
 }
 
 /**
+ * Waits, as `until` does, until `check` stops throwing, then runs it once more so a case that
+ * never comes fails with the check's own words. Testing Library's waitFor in its place would move
+ * the faked clock without giving the machine a turn.
+ */
+export async function untilHolds(check: () => void): Promise<void> {
+  const holds = (): boolean => {
+    try {
+      check();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  await until(holds).catch(() => undefined);
+  check();
+}
+
+/**
  * Waits until `seen` holds, moving the page's (fake) time on in steps of `stepMs`, `steps` at
  * most; fails if it never does.
  */

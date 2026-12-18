@@ -12,6 +12,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ModelStore } from '../../src/server/work/tasks/context';
+import { approvalsOf } from '../../src/server/workflow/approvals';
 import { engineFor } from '../../src/engine';
 import { MAX_ROW_KEYS } from '../../src/shared/api/files';
 import type { Connection } from '../../src/server/db/connection';
@@ -330,6 +331,10 @@ describe('what the row keys change', () => {
     expect(summaryVersion([])).toBe(DIFF_SUMMARY_VERSION);
     const keyed = summaryVersion([{ sheet: 'Invoices', column: 1 }]);
     expect(keyed.startsWith(`${DIFF_SUMMARY_VERSION}+`)).toBe(true);
+    // one made with keys before the engine counted records moved never serves: it lacks them
+    const digest = keyed.split('+').pop() ?? '';
+    expect(keyed).not.toBe(`${DIFF_SUMMARY_VERSION}+${digest}`);
+    expect(digest).toMatch(/^[0-9a-f]{16}$/);
     expect(summaryVersion([{ sheet: 'Invoices', column: 2 }])).not.toBe(keyed);
     expect(
       summaryVersion([
@@ -367,10 +372,23 @@ describe('what the row keys change', () => {
     await setKey('ana', file.id, 'Invoices', 2);
     const changed = await whatChanged(cr.id);
     expect(changed.rowsMatchedByKey).toBeUndefined();
-    expect(changed.rowMatching).toEqual([{ sheet: 'Invoices', by: 'content', uncertainRows: 0 }]);
+    // each sheet's entry says which chosen column was not used, and why, for a page to say it
+    const notUsed = {
+      sheet: 'Invoices',
+      by: 'content',
+      uncertainRows: 0,
+      keyNotUsed: { column: 2, header: 'Amount', why: 'repeats' },
+    };
+    expect(changed.rowMatching).toEqual([notUsed]);
     expect(changed.notices).toContain(
       'Rows of “Invoices” were matched by what they hold, not by column B (“Amount”) as chosen: a value appears in it more than once.',
     );
+    // and a merge keeps it so, whatever the file's key is after
+    const { headVersionId } = s.wf.draft(cr.draftId);
+    await s.wf.review(cr.id, 'approved', '', 'ed', headVersionId);
+    await s.wf.merge(cr.id, {}, 'ana');
+    await setKey('ana', file.id, 'Invoices', 1);
+    expect((await whatChanged(cr.id)).rowMatching).toEqual([notUsed]);
   });
 
   it('say of a chosen column none of whose values is in both versions that it matched nothing', async () => {
@@ -379,6 +397,14 @@ describe('what the row keys change', () => {
     await setKey('ana', file.id, 'Invoices', 2);
     const changed = await whatChanged(cr.id);
     expect(changed.rowsMatchedByKey).toBeUndefined();
+    expect(changed.rowMatching).toEqual([
+      {
+        sheet: 'Invoices',
+        by: 'content',
+        uncertainRows: 0,
+        keyNotUsed: { column: 2, header: 'Amount', why: 'unmatched' },
+      },
+    ]);
     expect(changed.notices).toContain(
       'Rows of “Invoices” were matched by what they hold, not by column B (“Amount”) as chosen: no value in it is in both versions.',
     );
@@ -712,6 +738,361 @@ describe('the tasks comparing a file’s versions', () => {
   });
 });
 
+/** Approved under the Invoice key, with Main moved under it (a note added on another sheet's row). */
+async function approvedUnderKey() {
+  const request = await ledgerUnderReview();
+  await setKey('ana', request.file.id, 'Invoices', 1);
+  await s.wf.review(request.cr.id, 'approved', '', 'ed', request.headVersionId);
+  return request;
+}
+
+/** Why each standing approval of a request does not count now, null where it counts. */
+const verdicts = (crId: number) =>
+  [...approvalsOf(s.wf as never, crId).values()].map((a) => a.reason);
+
+describe('a row key changed after approval', () => {
+  for (const mode of ['changed', 'cleared'] as const)
+    it(`dismisses the approvals of open requests on the file, saying why, when ${mode} (p97)`, async () => {
+      const { file, cr, headVersionId } = await approvedUnderKey();
+      expect(verdicts(cr.id)).toEqual([null]);
+      await setKey('ana', file.id, 'Invoices', mode === 'changed' ? 2 : null);
+      expect(s.db.reviews.ofChangeRequest(cr.id).map((r) => r.dismissed)).toEqual([true]);
+      expect(verdicts(cr.id)[0]).toMatch(/row key/);
+      const dismissed = s.db.events
+        .ofChangeRequest(cr.id)
+        .filter((e) => e.type === 'cr.approvals_dismissed')
+        .map((e) => JSON.parse(e.data ?? '{}') as { users: string[]; reason: string });
+      expect(dismissed).toEqual([
+        { users: ['ed'], reason: expect.stringMatching(/row key/) as unknown as string },
+      ]);
+      // the merge needs the approval again, and an approval now counts
+      await expect(s.wf.merge(cr.id, {}, 'ana')).rejects.toMatchObject({ status: 409 });
+      await s.wf.review(cr.id, 'approved', '', 'ed', headVersionId);
+      expect(verdicts(cr.id)).toEqual([null]);
+      await s.wf.merge(cr.id, {}, 'ana');
+    });
+
+  it('setting the key it already has dismisses nothing', async () => {
+    const { file, cr } = await approvedUnderKey();
+    await setKey('ana', file.id, 'invoices', 1);
+    expect(verdicts(cr.id)).toEqual([null]);
+  });
+
+  it('never counts an approval given under other keys, however the key changed', async () => {
+    const { file, cr } = await approvedUnderKey();
+    // changed without the setting (a database edited by hand, say): nothing dismissed it
+    s.db.rowKeys.set(file.id, 'Invoices', 2);
+    expect(s.db.reviews.ofChangeRequest(cr.id).map((r) => r.dismissed)).toEqual([false]);
+    expect(verdicts(cr.id)[0]).toMatch(/row key/);
+    await expect(s.wf.merge(cr.id, {}, 'ana')).rejects.toMatchObject({ status: 409 });
+    expect(s.db.merges.succeeded(cr.id)).toBeUndefined();
+  });
+
+  it('refuses a merge when the key changes while it is worked out, Main moved or not, approvals needed or not', async () => {
+    for (const [mainMoved, needed] of [
+      [false, 1],
+      [true, 1],
+      [false, 0],
+      [true, 0],
+    ] as const) {
+      s.wf.updateWorkspaceSettings(ws, { requiredApprovals: needed });
+      const { file, cr } = await approvedUnderKey();
+      if (mainMoved) {
+        const draft = s.wf.startDraft(file.id, 'd2', 'ana');
+        await s.wf.editDraft(
+          draft.id,
+          [{ kind: 'set', sheet: 'Invoices', addr: 'D1', input: 'Checked' }],
+          'v',
+          'ana',
+        );
+        const other = await s.wf.openChangeRequest(draft.id, 'r2', '', [], 'ana');
+        await s.wf.review(other.id, 'approved', '', 'ed', s.wf.draft(draft.id).headVersionId);
+        await s.wf.merge(other.id, {}, 'ana');
+      }
+      // the key is changed by hand the moment the merge's writing starts (the copy path's row
+      // matching, or the written merge), after the merge was worked out with the old one
+      const run = s.wf.engine.run.bind(s.wf.engine);
+      const spy = vi.spyOn(s.wf.engine, 'run').mockImplementation((name, args) => {
+        if (name === 'rowMatching' || name === 'writeMerge')
+          s.db.rowKeys.set(file.id, 'Invoices', null);
+        return run(name, args as never);
+      });
+      try {
+        (s.wf.results as unknown as { cache: { clear(): void } }).cache.clear();
+        await expect(s.wf.merge(cr.id, {}, 'ana')).rejects.toMatchObject({ status: 409 });
+      } finally {
+        spy.mockRestore();
+      }
+      expect([mainMoved, needed, s.db.merges.succeeded(cr.id)]).toEqual([
+        mainMoved,
+        needed,
+        undefined,
+      ]);
+    }
+    s.wf.updateWorkspaceSettings(ws, { requiredApprovals: 1 });
+  });
+
+  it('refuses a merge worked out under other keys, even when the key is back by the time it is written', async () => {
+    s.wf.updateWorkspaceSettings(ws, { requiredApprovals: 0 });
+    try {
+      const { file, cr } = await approvedUnderKey();
+      const draft = s.wf.startDraft(file.id, 'd2', 'ana');
+      await s.wf.editDraft(
+        draft.id,
+        [{ kind: 'set', sheet: 'Invoices', addr: 'D1', input: 'Checked' }],
+        'v',
+        'ana',
+      );
+      const other = await s.wf.openChangeRequest(draft.id, 'r2', '', [], 'ana');
+      await s.wf.merge(other.id, {}, 'ana');
+      // cleared once the merge has read the keys, as its preview is worked out; set again as
+      // its file is written: the merge would pair rows by none, and record and write that
+      let merges = 0;
+      const run = s.wf.engine.run.bind(s.wf.engine);
+      const spy = vi.spyOn(s.wf.engine, 'run').mockImplementation((name, args) => {
+        if (name === 'merge' && merges++ === 0) s.db.rowKeys.set(file.id, 'Invoices', null);
+        if (name === 'writeMerge') s.db.rowKeys.set(file.id, 'Invoices', 1);
+        return run(name, args as never);
+      });
+      try {
+        (s.wf.results as unknown as { cache: { clear(): void } }).cache.clear();
+        await expect(s.wf.merge(cr.id, {}, 'ana')).rejects.toMatchObject({ status: 409 });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(s.db.merges.succeeded(cr.id)).toBeUndefined();
+    } finally {
+      s.wf.updateWorkspaceSettings(ws, { requiredApprovals: 1 });
+    }
+  });
+});
+
+/** The Changes view of a request: the keys it compares by, whether fixed, and how rows matched. */
+async function changesView(crId: number) {
+  const reply = await as.ana.call('GET', `/change-requests/${crId}/diff`);
+  expect(reply.status, JSON.stringify(reply.json).slice(0, 300)).toBe(200);
+  const view = reply.json as {
+    rowKeys: { sheet: string; column: number }[];
+    rowKeysFixed: boolean;
+    diff: { sheets: { rowMatching?: { by: string; key?: { column: number } } }[] };
+  };
+  return {
+    rowKeys: view.rowKeys,
+    fixed: view.rowKeysFixed,
+    matching: view.diff.sheets.map((x) => [x.rowMatching?.by, x.rowMatching?.key?.column]),
+  };
+}
+
+describe('a merged request’s comparisons', () => {
+  it('are made by the keys its merge used, never the file’s today, and say they are fixed', async () => {
+    const { file, cr, headVersionId } = await approvedUnderKey();
+    // open: today's keys, which may still be changed
+    expect(await changesView(cr.id)).toEqual({
+      rowKeys: [{ sheet: 'Invoices', column: 1 }],
+      fixed: false,
+      matching: [['key', 1]],
+    });
+    await s.wf.merge(cr.id, {}, 'ana');
+    expect(JSON.parse(s.db.merges.succeeded(cr.id)?.rowKeys ?? 'null')).toEqual([
+      { sheet: 'Invoices', column: 1 },
+    ]);
+    await s.wf.addKeyOutput(file.id, { label: 'Last', sheet: 'Invoices', r: 3, c: 1 }, 'ana');
+    // someone keys the file by another column after: the merged request still shows its own
+    await setKey('ana', file.id, 'Invoices', 2);
+    (s.wf.results as unknown as { cache: { clear(): void } }).cache.clear();
+    // its evidence, and the key outputs its Changes view places, are worked out by them too
+    const seen: Array<[string, unknown]> = [];
+    const watch = s.wf.engine.run.bind(s.wf.engine);
+    const watching = vi.spyOn(s.wf.engine, 'run').mockImplementation((name, args) => {
+      if (name === 'evidenceChanges' || name === 'outputPositions')
+        seen.push([name, (args as { rowKeys?: unknown }).rowKeys]);
+      return watch(name, args as never);
+    });
+    try {
+      await whatChanged(cr.id);
+      await changesView(cr.id);
+    } finally {
+      watching.mockRestore();
+    }
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+    for (const [name, keys] of seen)
+      expect([name, keys]).toEqual([name, [{ sheet: 'Invoices', column: 1 }]]);
+    const merged = {
+      rowKeys: [{ sheet: 'Invoices', column: 1 }],
+      fixed: true,
+      matching: [['key', 1]],
+    };
+    expect(await changesView(cr.id)).toEqual(merged);
+    // tracing a cell and finding in a sheet of it go by the same keys when they name the request
+    const run = s.wf.engine.run.bind(s.wf.engine);
+    const given: unknown[] = [];
+    const spy = vi.spyOn(s.wf.engine, 'run').mockImplementation((name, args) => {
+      if (name === 'traceCell' || name === 'findInComparison')
+        given.push((args as { rowKeys?: unknown }).rowKeys);
+      return run(name, args as never);
+    });
+    try {
+      const { baseVersionId } = s.wf.draft(cr.draftId);
+      const a = baseVersionId;
+      const traced = await as.ana.call(
+        'GET',
+        `/versions/${a}/trace/${headVersionId}?side=new&sheet=Invoices&r=2&c=2&cr=${cr.id}`,
+      );
+      expect(traced.status).toBe(200);
+      const found = await as.ana.call(
+        'GET',
+        `/versions/${a}/compare/${headVersionId}/find?sheet=Invoices&q=A-1&cr=${cr.id}`,
+      );
+      expect(found.status).toBe(200);
+      // a request on another file is no key to these versions
+      const elsewhere = await underReview();
+      const refused = await as.ana.call(
+        'GET',
+        `/versions/${a}/compare/${headVersionId}/find?sheet=Invoices&q=A-1&cr=${elsewhere.cr.id}`,
+      );
+      expect(refused.status).toBe(400);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(given).toEqual([[{ sheet: 'Invoices', column: 1 }], [{ sheet: 'Invoices', column: 1 }]]);
+    // a merge recorded before its keys were kept: those its record says a person chose, never
+    // one the comparison found itself
+    sql().run(
+      'UPDATE merges SET row_keys = NULL, rows_matched_by_key = ? WHERE cr_id = ?',
+      JSON.stringify([
+        { sheet: 'Invoices', column: 1, header: 'Invoice', named: true },
+        { sheet: 'Other', column: 3, header: 'Id', named: false },
+      ]),
+      cr.id,
+    );
+    (s.wf.results as unknown as { cache: { clear(): void } }).cache.clear();
+    expect(await changesView(cr.id)).toEqual(merged);
+    // and with none recorded, none
+    sql().run('UPDATE merges SET rows_matched_by_key = NULL WHERE cr_id = ?', cr.id);
+    expect((await changesView(cr.id)).rowKeys).toEqual([]);
+  });
+});
+
+describe('records a keyed comparison moved', () => {
+  it('are answered whole by every view of the comparison: its counts, each record moved, the summary', async () => {
+    // the draft sorts the invoices, changing each amount: by the Invoice key, records moved
+    const { file, cr, baseVersionId, headVersionId } = await ledgerUnderReview();
+    await setKey('ana', file.id, 'Invoices', 1);
+    type Moved = { from: number; to: number; edited: boolean; differing?: { column: number }[] };
+    type Diff = {
+      counts: { rowsMoved?: number; rowsMovedEdited?: number };
+      sheets: { counts: { rowsMoved?: number }; movedRows?: Moved[] }[];
+    };
+    const compared = await as.ana.call(
+      'GET',
+      `/versions/${baseVersionId}/compare/${headVersionId}`,
+    );
+    expect(compared.status, JSON.stringify(compared.json).slice(0, 300)).toBe(200);
+    const changes = await as.ana.call('GET', `/change-requests/${cr.id}/diff`);
+    expect(changes.status, JSON.stringify(changes.json).slice(0, 300)).toBe(200);
+    const page = await as.ana.call('GET', `/change-requests/${cr.id}`);
+    expect(page.status, JSON.stringify(page.json).slice(0, 300)).toBe(200);
+    for (const diff of [compared.json as Diff, (changes.json as { diff: Diff }).diff]) {
+      const moved = diff.sheets[0]?.movedRows ?? [];
+      expect(moved.length).toBeGreaterThan(0);
+      expect(diff.counts.rowsMoved).toBe(moved.length);
+      expect(diff.sheets[0]?.counts.rowsMoved).toBe(moved.length);
+      expect(diff.counts.rowsMovedEdited).toBe(moved.filter((m) => m.edited).length);
+      for (const m of moved) if (m.edited) expect(m.differing?.length).toBeGreaterThan(0);
+    }
+    expect((await whatChanged(cr.id)).cells?.length).toBeGreaterThan(0);
+    // the stored summary says so too, and is the one a list of requests reads
+    const listed = await as.ana.call('GET', `/workspaces/${ws}/change-requests`);
+    expect(listed.status).toBe(200);
+    expect(JSON.stringify(listed.json)).toMatch(/records? moved/);
+  });
+});
+
+describe('a chosen column that numbers the rows', () => {
+  it('is not used: Main inserts a line and renumbers, and the draft’s edit lands on its record', async () => {
+    const header = ['No.', 'Item', 'Region', 'Amount', 'Note'];
+    const base = [
+      ['Rent', 'North', 100],
+      ['Rent', 'South', 100],
+      ['Fees', 'North', 100],
+      ['Fees', 'South', 200],
+      ['Rent', 'North', 200],
+    ];
+    const numbered = (rows: (string | number)[][]) => [
+      header,
+      ...rows.map((r, i) => [i + 1, ...r]),
+    ];
+    const file = await s.wf.addFile(
+      ws,
+      `Lines ${++n}.xlsx`,
+      await makeXlsx({ S1: numbered(base) }),
+      'ana',
+    );
+    await setKey('ana', file.id, 'S1', 1);
+    // the draft marks line 3 (Fees North 100) paid
+    const draft = s.wf.startDraft(file.id, 'd', 'ana');
+    await s.wf.editDraft(
+      draft.id,
+      [{ kind: 'set', sheet: 'S1', addr: 'E4', input: 'paid' }],
+      'v',
+      'ana',
+    );
+    const cr = await s.wf.openChangeRequest(draft.id, 'r', '', [], 'ana');
+    // Main inserts Rent East 300 as line 3, and numbers the lines again
+    const inserted = [...base.slice(0, 2), ['Rent', 'East', 300], ...base.slice(2)];
+    const mainDraft = s.wf.startDraft(file.id, 'm', 'ana');
+    await s.wf.addDraftVersion(
+      mainDraft.id,
+      await makeXlsx({ S1: numbered(inserted) }),
+      'v',
+      'ana',
+      'upload',
+    );
+    const moving = await s.wf.openChangeRequest(mainDraft.id, 'm', '', [], 'ana');
+    await s.wf.review(moving.id, 'approved', '', 'ed', s.wf.draft(mainDraft.id).headVersionId);
+    await s.wf.merge(moving.id, {}, 'ana');
+
+    const notUsed = { column: 1, header: 'No.', why: 'numbering' };
+    const changed = await whatChanged(cr.id);
+    expect(changed.rowMatching).toEqual([
+      { sheet: 'S1', by: 'content', uncertainRows: 0, keyNotUsed: notUsed },
+    ]);
+    expect(changed.rowsMatchedByKey).toBeUndefined();
+    expect(changed.notices).toContain(
+      'Rows of “S1” were matched by what they hold, not by column A (“No.”) as chosen: it numbers the rows, so it says where a row stands, not which record it is.',
+    );
+    const plan = await s.wf.computeMerge(cr.id, {});
+    expect(plan.conflicts).toEqual([]);
+
+    await s.wf.review(cr.id, 'approved', '', 'ed', s.wf.draft(draft.id).headVersionId);
+    await s.wf.merge(cr.id, {}, 'ana');
+    const merge = s.db.merges.succeeded(cr.id);
+    expect(JSON.parse(merge?.selfCheck ?? '{}')).toMatchObject({ ok: true });
+    // "paid" on Fees North 100, Main's line 4 (sheet row 5), and on no other row
+    const window = await as.ana.call(
+      'GET',
+      `/versions/${merge?.mergedVersionId}/sheet-window?sheet=S1&rows=10&cols=5`,
+    );
+    expect(window.status).toBe(200);
+    const rows = new Map<number, unknown[]>();
+    for (const cell of (window.json as { cells: { r: number; c: number; value: unknown }[] })
+      .cells) {
+      const row = rows.get(cell.r) ?? [];
+      row[cell.c - 1] = cell.value;
+      rows.set(cell.r, row);
+    }
+    const text = (r: number) => JSON.stringify(rows.get(r));
+    expect(text(5)).toContain('"Fees"');
+    expect(text(5)).toContain('"paid"');
+    expect([...rows.keys()].filter((r) => text(r).includes('"paid"'))).toEqual([5]);
+    expect(rows.size).toBe(7);
+    // and the merged request's evidence keeps why
+    expect((await whatChanged(cr.id)).rowMatching).toEqual([
+      { sheet: 'S1', by: 'content', uncertainRows: 0, keyNotUsed: notUsed },
+    ]);
+  });
+});
+
 describe('how a merge matched rows', () => {
   it('is worked out by the merge itself, so no merge is recorded without it', async () => {
     const first = await underReview();
@@ -764,6 +1145,7 @@ async function whatChanged(crId: number) {
         rowsMatchedByKey?: unknown;
         rowMatching?: unknown;
         notices: string[];
+        cells?: unknown[];
       };
     }
   ).whatChanged;

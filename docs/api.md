@@ -264,9 +264,19 @@ The other writes name nothing, for these reasons:
   setting or clearing one never shows a count made another way as today's. The evidence says how
   the engine matched each sheet's rows (`whatChanged.rowMatching`), the key column it used
   (`whatChanged.rowsMatchedByKey`, with `named`: true when a person chose it, false when the
-  comparison found it), and, as a notice, a chosen column that could not match the rows and
-  why; the rows are then matched by what they hold, and nothing is refused. A merge keeps the
-  key its comparison used.
+  comparison found it), and a chosen column that could not match the rows and why, as a
+  notice and in that sheet's `whatChanged.rowMatching` entry (`keyNotUsed`: `column`, `header`,
+  `why`: `repeats`, `empty`, `missing`, `unmatched`, `numbering` or `formulas` (a column that numbers the rows says
+  where a row stands, not which record it is; one of formulas follows other cells, not the record)); the rows are then matched by what they hold, and nothing is refused. A merge keeps the
+  key its comparison used. Setting or clearing a key dismisses the approvals of the file's open
+  requests (`cr.approvals_dismissed`, saying why): they approved rows paired by the old one. An
+  approval keeps the keys it was given under and counts for those alone, and a merge reads the
+  keys once and is refused with 409 (`changed_since_shown`) if they change before it is written.
+  A merged request is compared by the keys its merge went by, whatever the file's are later:
+  its Changes view (`GET /change-requests/{id}/diff`, which gives the keys it compared by as
+  `rowKeys`, and `rowKeysFixed`: true for a merged request, whose keys no picker changes), its
+  evidence, and a trace or search that names it (`?cr=` on `/versions/{a}/trace/{b}` and
+  `/versions/{a}/compare/{b}/find`).
   Writing a workbook's merge works out how its comparison matched rows, so no merge is recorded
   without it. A merge recorded before this was kept matched every sheet by content, and its
   evidence says so, from its first read on.
@@ -326,33 +336,33 @@ clicks through the whole app as several people far faster than anyone could, log
 and counted for each key in its window. A limit the suite does not reach is measured from what the
 page asks for.
 
-| Limit                       | Routes                                                                                                                                      | Kept for                                | Allowance                 | Cost                                                                                               | Busiest measured             |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------- |
-| Uploads                     | any route that takes a file                                                                                                                 | person                                  | 120 in 15 minutes         | 1                                                                                                  | 33                           |
-| Comparing two files         | `POST /api/compare` (stores nothing)                                                                                                        | person                                  | 60 in 15 minutes          | 1, taken before the body is read                                                                   | 2                            |
-| Versions saved              | workbook and document edits, uploads to a draft, rebases                                                                                    | person                                  | 60 a minute               | 1, refused saves included                                                                          | 23                           |
-| Rebase previews             | `POST /api/drafts/{id}/rebase-preview`, `/rebase-conflict`                                                                                  | person                                  | 120 a minute              | 1                                                                                                  | 1                            |
-| Comments                    | `POST /api/change-requests/{id}/comments`, replies included                                                                                 | person                                  | 60 in 10 minutes          | 1 (1)                                                                                              | 2                            |
-| Reviews                     | `POST /api/change-requests/{id}/reviews`                                                                                                    | person                                  | 60 in 10 minutes          | 1                                                                                                  | 20                           |
-| Workspaces created          | `POST /api/workspaces`                                                                                                                      | person                                  | 20 an hour                | 1                                                                                                  | 1                            |
-| Webhook pings, redeliveries | `POST /api/webhooks/{id}/ping`, `POST /api/webhook-deliveries/{id}/redeliver` (not in the demo)                                             | account                                 | 60 in 15 minutes          | 1                                                                                                  | 2                            |
-| Single conflicts            | `GET /api/change-requests/{id}/conflicts/{conflictId}`                                                                                      | person                                  | 120 a minute              | 1                                                                                                  | one for each conflict opened |
-| Evidence packs              | `GET /api/change-requests/{id}/evidence`                                                                                                    | person                                  | 60 a minute               | 1                                                                                                  | 2                            |
-| Evidence pack list pages    | `GET /api/change-requests/{id}/evidence/list`                                                                                               | person                                  | 300 a minute              | 1                                                                                                  | one for each page turned     |
-| Merged-file diffs           | `POST /api/change-requests/{id}/merged-diff`                                                                                                | person                                  | 60 a minute               | 1                                                                                                  | 1                            |
-| Parts of a sheet            | `GET /api/versions/{id}/sheet-window`, `GET /api/versions/{id}/cell-text`                                                                   | person                                  | 600 a minute              | 1                                                                                                  | 65                           |
-| Traces of a cell            | `GET /api/versions/{a}/trace/{b}`                                                                                                           | person                                  | 120 a minute              | 1                                                                                                  | 25                           |
-| Searches                    | `GET /api/versions/{a}/compare/{b}/find`                                                                                                    | person                                  | 240 a minute              | 1                                                                                                  | at most 200 (2)              |
-| Comparisons                 | `GET /api/versions/{a}/compare/{b}`, `GET /api/change-requests/{id}/diff`, `GET /api/files/{id}/since/{vid}`, `GET /api/versions/{id}/view` | person                                  | 120 a minute              | 1                                                                                                  | 21                           |
-| Files read again            | every route of the four rows above, from parts of a sheet on                                                                                | person                                  | 240 a minute              | 1 for each workbook read again, 2 for a task out of time, 1 for each million characters folded (3) | 10                           |
-| Changes of person           | `POST /api/demo/sign-in` (the demo only)                                                                                                    | address                                 | 120 a minute              | 1                                                                                                  | 17                           |
-| Failed sign-ins             | `POST /api/auth/sign-in`                                                                                                                    | address; account at an address; account | 30; 10; 100 in 15 minutes | 1 for each failure (a success takes its attempt back)                                              | 3                            |
-| Setup                       | `POST /api/auth/setup`                                                                                                                      | address                                 | 10 in 15 minutes          | 1                                                                                                  | 1                            |
-| Password checks             | `POST /api/me/password`                                                                                                                     | account                                 | 10 in 15 minutes          | 1, forgotten after a success                                                                       | 2                            |
-| Reset links asked for       | `POST /api/auth/password-reset`                                                                                                             | address                                 | 20 in 15 minutes          | 1                                                                                                  | one for each link asked for  |
-| Reset links used            | `POST /api/auth/password-reset/lookup`, `/complete`                                                                                         | address                                 | 20 in 15 minutes          | 1                                                                                                  | 2                            |
-| Invitation links used       | `POST /api/invitations/lookup`, `/accept`                                                                                                   | address                                 | 30 in 15 minutes          | 1                                                                                                  | 3                            |
-| Invitations sent            | `POST /api/workspaces/{id}/invitations`                                                                                                     | account                                 | 50 an hour                | 1                                                                                                  | 2                            |
+| Limit                       | Routes                                                                                                                                      | Kept for                                | Allowance                 | Cost                                                         | Busiest measured             |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------- | ------------------------------------------------------------ | ---------------------------- |
+| Uploads                     | any route that takes a file                                                                                                                 | person                                  | 120 in 15 minutes         | 1                                                            | 33                           |
+| Comparing two files         | `POST /api/compare` (stores nothing)                                                                                                        | person                                  | 60 in 15 minutes          | 1, taken before the body is read                             | 2                            |
+| Versions saved              | workbook and document edits, uploads to a draft, rebases                                                                                    | person                                  | 60 a minute               | 1, refused saves included                                    | 23                           |
+| Rebase previews             | `POST /api/drafts/{id}/rebase-preview`, `/rebase-conflict`                                                                                  | person                                  | 120 a minute              | 1                                                            | 1                            |
+| Comments                    | `POST /api/change-requests/{id}/comments`, replies included                                                                                 | person                                  | 60 in 10 minutes          | 1 (1)                                                        | 2                            |
+| Reviews                     | `POST /api/change-requests/{id}/reviews`                                                                                                    | person                                  | 60 in 10 minutes          | 1                                                            | 20                           |
+| Workspaces created          | `POST /api/workspaces`                                                                                                                      | person                                  | 20 an hour                | 1                                                            | 1                            |
+| Webhook pings, redeliveries | `POST /api/webhooks/{id}/ping`, `POST /api/webhook-deliveries/{id}/redeliver` (not in the demo)                                             | account                                 | 60 in 15 minutes          | 1                                                            | 2                            |
+| Single conflicts            | `GET /api/change-requests/{id}/conflicts/{conflictId}`                                                                                      | person                                  | 120 a minute              | 1                                                            | one for each conflict opened |
+| Evidence packs              | `GET /api/change-requests/{id}/evidence`                                                                                                    | person                                  | 60 a minute               | 1                                                            | 2                            |
+| Evidence pack list pages    | `GET /api/change-requests/{id}/evidence/list`                                                                                               | person                                  | 300 a minute              | 1                                                            | one for each page turned     |
+| Merged-file diffs           | `POST /api/change-requests/{id}/merged-diff`                                                                                                | person                                  | 60 a minute               | 1                                                            | 1                            |
+| Parts of a sheet            | `GET /api/versions/{id}/sheet-window`, `GET /api/versions/{id}/cell-text`                                                                   | person                                  | 600 a minute              | 1                                                            | 65                           |
+| Traces of a cell            | `GET /api/versions/{a}/trace/{b}`                                                                                                           | person                                  | 120 a minute              | 1                                                            | 25                           |
+| Searches                    | `GET /api/versions/{a}/compare/{b}/find`                                                                                                    | person                                  | 240 a minute              | 1, and 1 for each million characters folded (3)              | at most 200 (2)              |
+| Comparisons                 | `GET /api/versions/{a}/compare/{b}`, `GET /api/change-requests/{id}/diff`, `GET /api/files/{id}/since/{vid}`, `GET /api/versions/{id}/view` | person                                  | 120 a minute              | 1                                                            | 21                           |
+| Files read again            | every route of the four rows above, from parts of a sheet on                                                                                | person                                  | 240 a minute              | 1 for each workbook read again, 2 for a task out of time (3) | 10                           |
+| Changes of person           | `POST /api/demo/sign-in` (the demo only)                                                                                                    | address                                 | 120 a minute              | 1                                                            | 17                           |
+| Failed sign-ins             | `POST /api/auth/sign-in`                                                                                                                    | address; account at an address; account | 30; 10; 100 in 15 minutes | 1 for each failure (a success takes its attempt back)        | 3                            |
+| Setup                       | `POST /api/auth/setup`                                                                                                                      | address                                 | 10 in 15 minutes          | 1                                                            | 1                            |
+| Password checks             | `POST /api/me/password`                                                                                                                     | account                                 | 10 in 15 minutes          | 1, forgotten after a success                                 | 2                            |
+| Reset links asked for       | `POST /api/auth/password-reset`                                                                                                             | address                                 | 20 in 15 minutes          | 1                                                            | one for each link asked for  |
+| Reset links used            | `POST /api/auth/password-reset/lookup`, `/complete`                                                                                         | address                                 | 20 in 15 minutes          | 1                                                            | 2                            |
+| Invitation links used       | `POST /api/invitations/lookup`, `/accept`                                                                                                   | address                                 | 30 in 15 minutes          | 1                                                            | 3                            |
+| Invitations sent            | `POST /api/workspaces/{id}/invitations`                                                                                                     | account                                 | 50 an hour                | 1                                                            | 2                            |
 
 1. Two of the suite's flows post comments until the limit refuses one, to check the refusal and
    a long thread (61 and 50 in 10 minutes); someone writing them by hand posts a few.
@@ -361,14 +371,15 @@ page asks for.
 3. Each workbook the engine had to read again for one of those reads (it no longer kept it, or
    another worker did) counts as one; the same read asked for again reads none, and opening new
    versions as fast as anyone clicks reads two for each. The first search of a sheet folds its text
-   once for every search after it. The answer that read again is still given; past the minute's
-   240, the reads it covers are refused until it ends. A search matches letters in any case and
+   once for every search after it; folding is counted as searches (one for each million
+   characters), never as files read again. The answer that read again is still given; past the
+   minute's 240, the reads it covers are refused until it ends. A search matches letters in any case and
    with or without accents, as a browser's find does.
 
 Two more limits share the engine rather than count requests:
 
-- Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON`, answered `Retry-After: 2`. An
-  answer already worked out (the same window or search asked again) takes none. The workers are
+- Engine work running at once: `COUNTERSIGN_TASKS_PER_PERSON` for each account, whoever invited
+  it, answered `Retry-After: 2`. An answer already worked out (the same window or search asked again) takes none. The workers are
   shared fairly, between workspaces first and then between the people in each: no workspace and
   no person runs on all of them but one at most (one, with a single worker), and waiting work
   starts in turn, the workspace whose last piece started longest ago first. Work in no workspace
@@ -376,16 +387,18 @@ Two more limits share the engine rather than count requests:
 - Accounts and workspaces one person makes count as that person's. An account a member invited
   shares the turn of the person responsible for that member: the root of who invited whom, up to
   an account an administrator made or invited. A workspace a member created shares its creator's
-  person's turn; one an administrator created takes turns of its own. So making more accounts or
-  workspaces gets no more of the engine. A member may create `COUNTERSIGN_WORKSPACES_PER_PERSON`
+  person's turn; one an administrator created takes turns of its own. That decides the order work
+  starts in and each one's share of a full queue, never whether an everyday request is let in: a
+  team one person invited is served together on a server with room, and making more accounts or
+  workspaces gets no more of the engine when others are waiting. A member may create `COUNTERSIGN_WORKSPACES_PER_PERSON`
   workspaces in all (20 unless set); past that, `POST /api/workspaces` is refused with 403.
   Administrators are not limited.
 - In the demo, whose visitors share its workspaces, each visitor takes turns as a workspace would,
   and everyone at one address together has at most twice `COUNTERSIGN_TASKS_PER_PERSON` running
   or waiting.
-- When the queue of waiting work (`COUNTERSIGN_TASK_QUEUE`) is full, whoever holds their share of
-  it or more (a workspace, or the person responsible for theirs) is answered 429 with
-  `Retry-After: 10`, and others still get in, up to twice its size. Past that, a workspace or a
+- When the queue of waiting work (`COUNTERSIGN_TASK_QUEUE`) is full and more than one workspace (or
+  person responsible) has work in it, whoever holds their share of it or more is answered 429
+  with `Retry-After: 10`, and others still get in, up to twice its size. Past that, a workspace or a
   person with nothing waiting still gets one piece in, up to four times its size.
 
 Past any of them the answer is 429 with `Retry-After`; wait that many seconds and try again. When

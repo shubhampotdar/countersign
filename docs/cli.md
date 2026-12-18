@@ -50,7 +50,7 @@ and before they are read when they are larger than 80 MB.
 ## diff
 
 ```text
-countersign diff <before> <after> [--json] [--all] [--limit <n>]
+countersign diff <before> <after> [--json] [--all] [--limit <n>] [--key <sheet>!<column>]...
 ```
 
 Compares two versions of a workbook (`.xlsx`, `.xlsm`) or a document (`.docx`). The kind comes from
@@ -104,19 +104,29 @@ lists has at least `kind`, `key`, `label`, `change`, `before` and `after`. The s
 `WorkbookDiff` and `DocDiff` types in `src/engine`, described in
 [how the diff works](how-the-diff-works.md).
 
+`--key <sheet>!<column>` matches a sheet's rows by one column of the earlier version, as a person
+chooses a key column on an instance: `--key Ledger!A`, `--key 'Q1 sales'!C` or `--key Ledger!1`, the
+sheet in any letters, once per sheet. Each record then pairs with the row holding its value, and a
+record moved is listed as moved, however the rest of it changed. A column that cannot key the rows
+(a value twice, a record without one, nothing in it, no value in both versions, a column numbering
+the rows, or formulas) is named in `rowMatching.keyNotUsed` of `--json`, and the rows are matched
+by what they hold. A malformed `--key` exits with 2.
+
 `diff --git` is the form Git calls as a diff driver; see [Git](git.md).
 
 ## merge
 
 ```text
 countersign merge <base> <main> <draft> --out <file>
-                  [--resolve <id>=<choice>]... [--resolutions <file.json>] [--accept-losses] [--json]
+                  [--resolve <id>=<choice>]... [--resolutions <file.json>]
+                  [--key <sheet>!<column>]... [--accept-losses] [--json]
 ```
 
 Merges what Main and the draft each changed since `<base>`, the version both started from: the same
 three-way merge an instance runs when a change request is merged. Cells, rows, columns, sheets,
 defined names, notes, rules, paragraphs, headers, footers and footnotes are each merged on their
-own, so changes to different things never conflict.
+own, so changes to different things never conflict. `--key <sheet>!<column>` matches a sheet's
+rows by a column of `<base>`, for both Main's changes and the draft's, as `diff --key` does.
 
 When both changed the same thing differently, that is a conflict, and nothing is written until
 every conflict is decided. The conflicts are listed on the error stream, each with an id, what the

@@ -137,6 +137,16 @@ export class ChangeRequests {
     );
   }
 
+  /** Ids of the open change requests on a file. */
+  openIdsOfFile(fileId: number): number[] {
+    return this.sql
+      .all<{ id: number }>(
+        "SELECT id FROM change_requests WHERE file_id = ? AND status = 'open' ORDER BY id",
+        fileId,
+      )
+      .map((row) => row.id);
+  }
+
   /** Ids of every open change request, newest first. */
   openIds(): number[] {
     return this.sql

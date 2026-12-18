@@ -4,7 +4,9 @@
  * the field (or a part of it), and one holding something else says nothing rather than something
  * wrong.
  */
-import type { SheetDiff } from '../../../engine/browser';
+import type { KeyNotUsedReason, SheetDiff } from '../../../engine/browser';
+import { colLetters } from '../sheet-grid/addresses';
+import { isKeyNotUsedReason } from './key-reasons';
 
 /** A column of the earlier version, by number (1-based), and the heading above its records. */
 export interface KeyColumn {
@@ -29,11 +31,10 @@ export interface RowMatching {
    */
   keyable: (KeyColumn & { kind: 'text' | 'number' })[];
   /**
-   * a column the person chose that does not key the rows, and why: a value twice, a record with
-   * nothing in it, nothing in it at all in one of the versions, or no value in both versions (so
-   * it pairs no rows)
+   * a column the person chose that does not key the rows, and why: one of the engine's reasons
+   * (key-reasons.ts says each)
    */
-  keyNotUsed: (KeyColumn & { why: 'repeats' | 'empty' | 'missing' | 'unmatched' }) | null;
+  keyNotUsed: (KeyColumn & { why: KeyNotUsedReason }) | null;
 }
 
 function isRowNumber(value: unknown): value is number {
@@ -62,10 +63,7 @@ function keyableOf(value: unknown): RowMatching['keyable'][number] | null {
 function keyNotUsedOf(value: unknown): RowMatching['keyNotUsed'] {
   const column = keyColumnOf(value);
   const { why } = (value ?? {}) as { why?: unknown };
-  return column &&
-    (why === 'repeats' || why === 'empty' || why === 'missing' || why === 'unmatched')
-    ? { ...column, why }
-    : null;
+  return column && isKeyNotUsedReason(why) ? { ...column, why } : null;
 }
 
 export function rowMatchingOf(sheet: SheetDiff): RowMatching | null {
@@ -88,4 +86,48 @@ export function rowMatchingOf(sheet: SheetDiff): RowMatching | null {
   // matched by a key that is not named: what it was cannot be said
   const named = keyOf(key);
   return named ? { ...matching, key: named } : null;
+}
+
+/** A column as the person knows it: by its heading, and where it is. */
+export function columnName({ column, header }: KeyColumn): string {
+  return header ? `${header} (column ${colLetters(column)})` : `column ${colLetters(column)}`;
+}
+
+/**
+ * A record that changed place (the engine's `movedRows`): the earlier version's row `from` is
+ * the later's `to`. The engine still lists it as a row removed at `from` and one added at
+ * `to`, and counts it so; the page pairs the two.
+ */
+export interface MovedRow {
+  from: number;
+  to: number;
+  /** some cell of it changed: `differing` names the earlier version's columns, when known */
+  edited: boolean;
+  differing: KeyColumn[];
+}
+
+/**
+ * The sheet's moves, read defensively: an entry that is not whole is dropped, and so are both
+ * entries that name one row twice (moved twice cannot both be true). None for a diff without them.
+ */
+export function movedRowsOf(sheet: SheetDiff): MovedRow[] {
+  const field: unknown = (sheet as { movedRows?: unknown }).movedRows;
+  if (!Array.isArray(field)) return [];
+  const read = field.flatMap((entry: unknown): MovedRow[] => {
+    if (typeof entry !== 'object' || entry === null) return [];
+    const { from, to, edited, differing } = entry as Record<string, unknown>;
+    if (!isRowNumber(from) || !isRowNumber(to) || typeof edited !== 'boolean') return [];
+    const columns = Array.isArray(differing)
+      ? differing.map(keyColumnOf).filter((column) => column !== null)
+      : [];
+    return [{ from, to, edited, differing: edited ? columns : [] }];
+  });
+  const once = (pick: (move: MovedRow) => number) => {
+    const seen = new Map<number, number>();
+    for (const move of read) seen.set(pick(move), (seen.get(pick(move)) ?? 0) + 1);
+    return (move: MovedRow): boolean => seen.get(pick(move)) === 1;
+  };
+  const fromOnce = once((move) => move.from);
+  const toOnce = once((move) => move.to);
+  return read.filter((move) => fromOnce(move) && toOnce(move));
 }

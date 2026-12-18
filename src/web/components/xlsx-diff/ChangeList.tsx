@@ -11,6 +11,7 @@ import { XLSX_KINDS, type KindDef, type KindKey } from '../../../shared/kinds';
 import { capitalize, NOT_KNOWN, plural } from '../../format';
 import { colLetters } from '../sheet-grid/addresses';
 import { isInsertion, isRowChange, itemKey, passesFilter, type ChangeItem } from './items';
+import { columnName, type MovedRow } from './row-matching';
 
 const KIND_BY_KEY = new Map<KindKey, KindDef>(XLSX_KINDS.map((def) => [def.key, def]));
 
@@ -110,7 +111,7 @@ function ItemRow({
       </>
     );
   } else if (item.type === 'structural') {
-    body = <StructuralRow change={item.change} />;
+    body = <StructuralRow change={item.change} move={item.move} />;
   } else {
     body = <RunRow kind={item.kind} run={item.run} cell={item.firstCell} />;
   }
@@ -134,7 +135,22 @@ function structuralTitle(change: StructuralChange): string {
   return row ? T.rowDeleted : T.colDeleted;
 }
 
-function StructuralRow({ change }: { change: StructuralChange }): ReactElement {
+/** Where a moved row went, or came from, and which of its cells changed. */
+function movedText(move: MovedRow, inserted: boolean): string {
+  const where = inserted ? `Moved here from row ${move.from}` : `Moved to row ${move.to}`;
+  if (!move.edited) return where;
+  return move.differing.length
+    ? `${where}, edited: ${move.differing.map(columnName).join(', ')}`
+    : `${where}, edited`;
+}
+
+function StructuralRow({
+  change,
+  move,
+}: {
+  change: StructuralChange;
+  move?: MovedRow;
+}): ReactElement {
   const inserted = isInsertion(change);
   const where = isRowChange(change) ? `Row ${change.index}` : `Column ${colLetters(change.index)}`;
   return (
@@ -149,6 +165,11 @@ function StructuralRow({ change }: { change: StructuralChange }): ReactElement {
           </span>
         </div>
         {change.label ? <div className="vals ellipsis">{change.label}</div> : null}
+        {move ? (
+          <div className="vals" data-testid="moved-row">
+            {movedText(move, inserted)}
+          </div>
+        ) : null}
       </div>
     </>
   );

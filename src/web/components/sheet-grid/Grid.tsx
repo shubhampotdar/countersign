@@ -381,7 +381,7 @@ export function Grid({
     // without the table a spreadsheet reads the text as typed, and can take "00123" for a number
     const copied = (clip: Clip): string =>
       clip.html === null
-        ? `Copied ${plural(size, 'cell')} as plain text, because a cell holds a tab; Excel may change values such as 00123.`
+        ? `Copied ${plural(size, 'cell')} as plain text, because a cell holds a tab: numbers are written as stored, not as shown, and Excel may change values such as 00123.`
         : `Copied ${plural(size, 'cell')}.`;
     const clip = copyCells ? copyCells(cells) : rangeClip(cells, layers);
     if (!(clip instanceof Promise)) {

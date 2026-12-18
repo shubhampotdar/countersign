@@ -36,6 +36,7 @@ import type {
   EvidenceItemChange,
   EvidencePack,
   EvidenceStructuralChange,
+  KeyNotUsedReason,
 } from '../../../shared/api/evidence';
 import { ContractBreach, errorInfo } from '../../log';
 import type { ErrorInfo } from '../protocol';
@@ -298,12 +299,18 @@ export function matchingIn(changed: WorkbookDiff): {
   const rowsMatchedByKey: RowsMatchedByKey = [];
   for (const s of changed.sheets) {
     const sheet = s.newName ?? s.oldName ?? '';
-    if (s.rowMatching)
+    if (s.rowMatching) {
+      const notUsed = s.rowMatching.keyNotUsed;
       matched.push({
         sheet,
         by: s.rowMatching.by,
         uncertainRows: s.rowMatching.uncertain.length,
+        // a chosen column it could not use, and why: a merge keeps it with the rest
+        ...(notUsed
+          ? { keyNotUsed: { column: notUsed.column, header: notUsed.header, why: notUsed.why } }
+          : {}),
       });
+    }
     const key = keyColumnOf(s);
     if (key) rowsMatchedByKey.push({ sheet, ...key });
   }
@@ -343,13 +350,26 @@ function keyColumnOf(sheet: SheetDiff): { column: number; header: string; named:
 }
 
 type KeyNotUsed = NonNullable<SheetDiff['rowMatching']>['keyNotUsed'];
+type EngineReason = NonNullable<KeyNotUsed>['why'];
 
-/** Why a chosen key column could not match a sheet's rows, as the evidence says it. */
-const WHY_NOT_KEYED: Record<NonNullable<KeyNotUsed>['why'], string> = {
+/**
+ * The evidence's reasons are the engine's, both ways: a reason the engine adds and the evidence
+ * schema lacks (or one it drops) fails the type check here, never a pack at run time.
+ */
+export const REASONS_ARE_THE_ENGINES: [EngineReason] extends [KeyNotUsedReason]
+  ? [KeyNotUsedReason] extends [EngineReason]
+    ? true
+    : never
+  : never = true;
+
+/** Why a chosen key column could not match a sheet's rows, as the evidence says it: one for each. */
+export const WHY_NOT_KEYED: Record<KeyNotUsedReason, string> = {
   repeats: 'a value appears in it more than once',
   empty: 'a row has nothing in it',
   missing: 'the sheet has no records in it',
   unmatched: 'no value in it is in both versions',
+  numbering: 'it numbers the rows, so it says where a row stands, not which record it is',
+  formulas: 'its cells are formulas, so its values follow other cells, not the record',
 };
 
 /**

@@ -9,7 +9,23 @@ import type { Pos } from '../../engine';
 import { clipDeep, clipText } from '../bounds';
 import { HttpError } from '../errors';
 import { attempt, OUTPUTS_NOT_CHECKED } from '../workflow/read-refusals';
-import { keysFor } from '../workflow/comparisons';
+import { requestRowKeys, rowKeysInUse } from '../workflow/comparisons';
+import type { RowKey } from '../../shared/api/files';
+
+/**
+ * The row keys two versions of a file are compared by: the file's, or with `cr`, that change
+ * request's (a merged one's as it was merged). A request on another file is refused.
+ */
+function comparedBy(wf: Workflow, fileId: number, cr: number | undefined): RowKey[] {
+  if (cr === undefined) return rowKeysInUse(wf.db, fileId);
+  if (wf.cr(cr).fileId !== fileId)
+    throw new HttpError('invalid_request', 'That change request is on another file.', {
+      fields: [{ path: 'cr', message: 'a change request on another file' }],
+    });
+  return requestRowKeys(wf, cr).keys;
+}
+
+const keysArg = (keys: RowKey[]) => (keys.length ? { rowKeys: keys } : {});
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { FileReply, OK, RawJson, type Route, route } from './route';
@@ -102,6 +118,8 @@ export function versionRoutes(wf: Workflow): Route[] {
           'invalid_request',
           'A document has no formulas: this is for workbooks.',
         );
+      const { cr, ...at } = query;
+      const keys = comparedBy(wf, file.id, cr);
       // the key outputs in both versions, as the change request's diff places them. Where they
       // cannot be placed (a limit lowered since, a worker that stopped), the trace follows none
       // and says so: never "nothing to follow" for what was not worked out
@@ -111,8 +129,8 @@ export function versionRoutes(wf: Workflow): Route[] {
         OUTPUTS_NOT_CHECKED,
         async () => {
           const [inBefore, inAfter] = await Promise.all([
-            wf.outputPositions(file.id, { blob: modelRef(a) }),
-            wf.outputPositions(file.id, { blob: modelRef(b) }),
+            wf.outputPositions(file.id, { blob: modelRef(a) }, keys),
+            wf.outputPositions(file.id, { blob: modelRef(b) }, keys),
           ]);
           return inAfter.map((o, i) => ({
             id: o.id,
@@ -130,9 +148,9 @@ export function versionRoutes(wf: Workflow): Route[] {
       const part = await wf.traceCell({
         a: modelRef(a),
         b: modelRef(b),
-        ...query,
+        ...at,
         outputs,
-        ...keysFor(wf.db, a.fileId),
+        ...keysArg(keys),
       });
       if (part.noSuchSheet)
         throw new HttpError('not_found', 'The comparison has no sheet of that name on that side.');
@@ -186,7 +204,7 @@ export function versionRoutes(wf: Workflow): Route[] {
           q: api.foldForFind(query.q),
           shown: api.FIND_SHOWN,
           countMost: api.FIND_COUNT_MOST,
-          ...keysFor(wf.db, a.fileId),
+          ...keysArg(comparedBy(wf, a.fileId, query.cr)),
         });
         if (part.noSuchSheet)
           throw new HttpError('not_found', 'The comparison has no sheet of that name.');

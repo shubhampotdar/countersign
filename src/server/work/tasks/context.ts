@@ -32,7 +32,7 @@ import { markNotRecalculated } from '../../../engine/xlsx/recalc';
 import type { RefusalInfo } from '../protocol';
 import { foldForFind } from '../../../shared/api/versions';
 import { shownText } from './shown-text';
-import type { RowKey } from '../../../shared/api/files';
+import { type RowKey, rowKeysId } from '../../../shared/api/files';
 
 /** The three versions and the decisions of a three-way merge. */
 export interface MergeKey {
@@ -85,14 +85,7 @@ class PairCache<V> {
   }
 }
 
-/** Row keys as one string, in any letters and order: '' for none. */
-export function rowKeysId(keys: readonly RowKey[] | undefined): string {
-  if (!keys?.length) return '';
-  return keys
-    .map((k) => `${k.sheet.toLowerCase()}\t${k.column}`)
-    .toSorted()
-    .join('\n');
-}
+export { rowKeysId };
 
 /** A cell as a find reads it: where it is, and what it shows and its formula, folded. */
 export interface FoldedCell {

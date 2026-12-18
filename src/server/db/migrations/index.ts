@@ -24,6 +24,7 @@ import { rowKeys } from './021-row-keys';
 import { mergeRowKeys } from './022-merge-row-keys';
 import { mergeRowMatching } from './023-merge-row-matching';
 import { whoMadeWhat } from './024-who-made-what';
+import { reviewRowKeys } from './025-review-row-keys';
 
 export const MIGRATIONS: readonly Migration[] = [
   initial,
@@ -50,4 +51,5 @@ export const MIGRATIONS: readonly Migration[] = [
   mergeRowKeys,
   mergeRowMatching,
   whoMadeWhat,
+  reviewRowKeys,
 ];

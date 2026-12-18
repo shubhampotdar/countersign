@@ -13,8 +13,10 @@
  * one), so another workspace's task starts as soon as it comes, however many accounts one member
  * floods theirs from.
  *
- * A full queue refuses the groups holding their share of it or more (429 with Retry-After) and
- * lets the others in, up to twice its size; past that, everyone is answered 503.
+ * Each account may have COUNTERSIGN_TASKS_PER_PERSON tasks in at once, its own, whoever invited it.
+ * A full queue refuses a group holding its share of it or more (429 with Retry-After) only while
+ * another group has work in, and lets the others in, up to twice its size; past that, everyone is
+ * answered 503. A server with room refuses nobody's everyday request.
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -103,7 +105,7 @@ function lineKey({ line, group }: Owner): string {
 }
 
 /** What a task stopped for time is charged, in files parsed (api/index.ts): a comparison's two. */
-const TIMED_OUT_PARSES = 2;
+export const TIMED_OUT_PARSES = 2;
 
 /** A task waiting here for a worker: started when its turn comes, or refused. */
 interface Waiting {
@@ -133,8 +135,10 @@ export class EnginePool implements EngineWork {
   private destroyed = false;
   /** tasks submitted and not finished: running, or waiting in the queue */
   private inFlight = 0;
-  /** the same, by person (request-context.ts) */
-  private readonly byPerson = new Counts();
+  /** the same, by account (request-context.ts `person`): each may have tasksPerPerson */
+  private readonly byAccount = new Counts();
+  /** the same, by line (the person responsible): who has nothing in, for `admit` */
+  private readonly byLine = new Counts();
   /** the same, by group */
   private readonly byGroup = new Counts();
   /** tasks given to piscina: each has a worker, or will have the next one free */
@@ -180,8 +184,8 @@ export class EnginePool implements EngineWork {
     const request = currentRequest();
     // nobody waits for it any more: not started at all
     if (request?.signal.aborted) throw gone();
+    // the account that asked, and the person responsible for it as the API worked it out
     const asked = request?.person();
-    // the person responsible, as the API worked it out, or whoever asked
     const person = asked === undefined ? undefined : (request?.line ?? asked);
     const owner: Owner = {
       line: person ?? NO_PERSON,
@@ -199,15 +203,16 @@ export class EnginePool implements EngineWork {
         { retryAfterSeconds: PERSON_RETRY_AFTER_SECONDS },
       );
     this.admit(owner);
-    // one person cannot fill the queue for everyone
-    if (person !== undefined && this.byPerson.get(person) >= this.settings.tasksPerPerson)
+    // one account cannot fill the queue for everyone; an account someone invited has its own
+    if (asked !== undefined && this.byAccount.get(asked) >= this.settings.tasksPerPerson)
       throw new HttpError(
         'rate_limited',
         'You already have files being worked on. Wait for them to finish, then try again.',
         {},
         { retryAfterSeconds: PERSON_RETRY_AFTER_SECONDS },
       );
-    if (person !== undefined) this.byPerson.add(person, 1);
+    if (asked !== undefined) this.byAccount.add(asked, 1);
+    if (person !== undefined) this.byLine.add(person, 1);
     this.byGroup.add(owner.group, 1);
     this.inFlight++;
     const { port1, port2 } = new MessageChannel();
@@ -247,7 +252,8 @@ export class EnginePool implements EngineWork {
       throw this.explain(e, name, timedOut);
     } finally {
       this.inFlight--;
-      if (person !== undefined) this.byPerson.add(person, -1);
+      if (asked !== undefined) this.byAccount.add(asked, -1);
+      if (person !== undefined) this.byLine.add(person, -1);
       this.byGroup.add(owner.group, -1);
       request?.signal.removeEventListener('abort', onGone);
       clearTimeout(timer);
@@ -257,20 +263,22 @@ export class EnginePool implements EngineWork {
 
   /**
    * Refuses a task when the queue is full: 429 to a group holding its share of it or more (the
-   * queue split evenly between the groups with tasks, this one among them), so whoever fills it
-   * waits, not whoever comes next; 503 to anyone once it holds twice its size. A group with
-   * nothing in, or a person with nothing in, always gets one in: groups and people are whoever is
-   * responsible (auth/responsible.ts), so there are only as many as the administrators made.
+   * queue split evenly between the groups with tasks, this one among them) while another group
+   * has work in, so whoever fills it waits, not whoever comes next; 503 to anyone once it holds
+   * twice its size. A group with nothing in, or a person responsible with nothing in, always gets
+   * one in: groups and people are whoever is responsible (auth/responsible.ts), so there are only
+   * as many as the administrators made.
    */
   private admit({ line, group }: Owner): void {
     // counted here rather than by piscina, whose limit leaves out tasks waiting for a worker to start
     const size = this.settings.workers + this.settings.taskQueue;
     if (this.inFlight < size) return;
-    const idle = !this.byGroup.has(group) || (line !== NO_PERSON && !this.byPerson.has(line));
+    const idle = !this.byGroup.has(group) || (line !== NO_PERSON && !this.byLine.has(line));
     // past four times its size, which only so many people with nothing in could make, nobody
     if (idle && this.inFlight < IDLE_MOST * size) return;
     const groups = this.byGroup.size;
-    if (this.byGroup.get(group) >= size / groups)
+    const othersIn = groups > (this.byGroup.has(group) ? 1 : 0);
+    if (othersIn && this.byGroup.get(group) >= size / groups)
       throw new HttpError(
         'rate_limited',
         group.startsWith('w:')

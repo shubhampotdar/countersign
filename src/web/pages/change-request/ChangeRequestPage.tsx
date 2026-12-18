@@ -30,7 +30,7 @@ import { useSession } from '../../session';
 import { ChangesTab } from './ChangesTab';
 import { ConversationTab } from './ConversationTab';
 import { changeCount } from './counts';
-import { ReviewActions } from './ReviewActions';
+import { APPROVE_HELD, ReviewActions, type NotShown } from './ReviewActions';
 import { useAskAgain } from '../../api/useAskAgain';
 import { ReviewModal, type ReviewState } from './ReviewModal';
 import { download } from '../../api/call';
@@ -63,6 +63,8 @@ function RequestPage({
   const [reviewing, setReviewing] = useState<ReviewState | null>(null);
   // the draft version whose comparison the Changes tab last showed: what an approval names
   const [shownVersion, setShownVersion] = useState<number | null>(null);
+  // why the Changes tab shows no comparison: what Approve says it waits for
+  const [trouble, setTrouble] = useState<'paused' | 'failed' | null>(null);
   // a newer version asked for with "Show it": its comparison takes the focus once shown
   const [focusOn, setFocusOn] = useState<number | null>(null);
   const listInput = id ? { params: { id } } : null;
@@ -95,6 +97,9 @@ function RequestPage({
   if (!data) return <PageState error={error} onRetry={reload} slowly={MERGE_WORKED_OUT} />;
   const { cr } = data;
   const isAuthor = cr.authorId === userId;
+  // on the Changes tab, Approve names only the version whose comparison is on screen
+  const notShown: NotShown | null =
+    tab === 'changes' && shownVersion !== data.head.id ? (trouble ?? 'comparing') : null;
   // the person looking has approved the version under review: show that instead of offering Approve again
   const myApproval = data.reviewers.find(
     (r) => r.userId === userId && r.state === 'approved' && !r.stale,
@@ -152,11 +157,7 @@ function RequestPage({
               </Link>
             </div>
             {cr.status === 'open' && !isAuthor && can(data.access, 'review') ? (
-              <ReviewActions
-                myApproval={myApproval}
-                onReview={setReviewing}
-                comparing={tab === 'changes' && shownVersion !== data.head.id}
-              />
+              <ReviewActions myApproval={myApproval} onReview={setReviewing} notShown={notShown} />
             ) : null}
           </div>
           {cr.status === 'open' ? (
@@ -206,7 +207,13 @@ function RequestPage({
             <>
               {/* what the newest version's file says of itself, before its values are read */}
               <Notices notices={data.head.notices} className="mb" />
-              <ChangesTab data={data} reload={reload} onShown={setShownVersion} focusOn={focusOn} />
+              <ChangesTab
+                data={data}
+                reload={reload}
+                onShown={setShownVersion}
+                onNotShown={setTrouble}
+                focusOn={focusOn}
+              />
             </>
           )}
           {reviewing ? (
@@ -218,6 +225,7 @@ function RequestPage({
               // approval of a version that is not the newest)
               versionId={tab === 'changes' ? shownVersion : data.head.id}
               newest={data.head.id}
+              heldWhy={notShown ? APPROVE_HELD[notShown] : undefined}
               initial={reviewing}
               onClose={() => setReviewing(null)}
               onDone={reviewDone}

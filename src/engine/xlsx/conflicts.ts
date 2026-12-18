@@ -899,6 +899,42 @@ export interface RowAddAdd {
  * it writes. Asked under the kind of a replace against an edit, whose three
  * options these are.
  */
+/**
+ * One side changed a record's key to one the other side gave a row it added
+ * (the twenty-third review, minor 6): the key would stand twice. Kept is the
+ * renamed record; the question is whether the added row goes too. The id is
+ * `rowAddAddConflict`'s, so the self-check and the record check read the
+ * decision alike: the renamer's side wins, or both stay.
+ */
+export function keyRenamedOntoAddedConflict(
+  line: RowAddAdd & { renamedBy: 'main' | 'branch' },
+): MergeConflict {
+  const mainRow = lineSummary(line.main, 'row', line.mainLine);
+  const branchRow = lineSummary(line.branch, 'row', line.branchLine);
+  const renamer = line.renamedBy === 'main' ? 'Main' : 'this draft';
+  const adder = line.renamedBy === 'main' ? 'this draft' : 'Main';
+  const renamedRow = line.renamedBy === 'main' ? mainRow : branchRow;
+  return {
+    id: `rowaddadd|${line.base.name}|${line.mainLine}|${line.branchLine}|${line.keyToken}`,
+    kind: 'row-replace-edit',
+    sheet: line.sheetName,
+    location: `The record “${line.keyText}”`,
+    description: `${renamer[0].toUpperCase()}${renamer.slice(1)} changed a record’s key to “${line.keyText}”, and ${adder} added a row with that key.`,
+    base: { exists: false, text: '' },
+    main: { exists: true, text: mainRow },
+    branch: { exists: true, text: branchRow },
+    options: [
+      {
+        key: line.renamedBy,
+        label: `Keep only the renamed record`,
+        lines: [renamedRow],
+      },
+      { key: 'both', label: 'Keep both rows', lines: [mainRow, branchRow] },
+    ],
+    allowCustom: false,
+  };
+}
+
 export function rowAddAddConflict(line: RowAddAdd): MergeConflict {
   const mainRow = lineSummary(line.main, 'row', line.mainLine);
   const branchRow = lineSummary(line.branch, 'row', line.branchLine);

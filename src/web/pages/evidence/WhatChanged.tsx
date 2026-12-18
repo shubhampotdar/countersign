@@ -12,6 +12,7 @@ import { plural } from '../../format';
 import { TableScroll } from '../../components/TableScroll';
 import type { KeyOutputImpact } from './parts';
 import { CutMark, CutNote } from './cut';
+import { WHY_NOT_USED } from '../../components/xlsx-diff/key-reasons';
 
 /** Defined names, notes, rules, headers and the like, one row each. */
 function ItemTable({
@@ -84,6 +85,13 @@ type SheetMatching = NonNullable<EvidencePack['whatChanged']['rowMatching']>[num
 type KeyColumn = NonNullable<EvidencePack['whatChanged']['rowsMatchedByKey']>[number];
 
 /** How one sheet's rows were matched, as the comparison reported it: one sentence. */
+/** A column chosen to match a sheet's rows that the comparison could not use: why, or nothing. */
+function notUsedSentence({ keyNotUsed }: SheetMatching): string {
+  if (!keyNotUsed) return '';
+  const column = `column ${colLetters(keyNotUsed.column)}${keyNotUsed.header ? ` (${keyNotUsed.header})` : ''}`;
+  return ` ${column.charAt(0).toUpperCase()}${column.slice(1)} was chosen to match them, but ${WHY_NOT_USED[keyNotUsed.why]}, so it was not used.`;
+}
+
 function matchedSentence({ sheet, by, uncertainRows }: SheetMatching, keys: KeyColumn[]): string {
   if (by === 'key') {
     // the column as the comparison recorded it; never the file's setting
@@ -91,8 +99,15 @@ function matchedSentence({ sheet, by, uncertainRows }: SheetMatching, keys: KeyC
     const column = key
       ? `column ${colLetters(key.column)}${key.header ? ` (${key.header})` : ''}`
       : null;
+    // chosen by a person, or found by the comparison itself; a merge recorded before it was kept says neither
+    const how =
+      key?.named === true
+        ? ', as chosen for the sheet'
+        : key?.named === false
+          ? ', which the comparison found: no value is in it twice'
+          : '';
     return column
-      ? `The rows of ${sheet} were matched by ${column}.`
+      ? `The rows of ${sheet} were matched by ${column}${how}.`
       : `The rows of ${sheet} were matched by the values in one column.`;
   }
   if (by === 'position')
@@ -239,7 +254,10 @@ export function WhatChanged({
         <p className="ev-p" data-testid="evidence-row-matching">
           <b>How rows were matched.</b>{' '}
           {changed.rowMatching
-            .map((sheet) => matchedSentence(sheet, changed.rowsMatchedByKey ?? []))
+            .map(
+              (sheet) =>
+                matchedSentence(sheet, changed.rowsMatchedByKey ?? []) + notUsedSentence(sheet),
+            )
             .join(' ')}
         </p>
       ) : null}

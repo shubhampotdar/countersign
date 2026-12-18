@@ -333,6 +333,8 @@ export const traceCell = endpoint({
     sheet: SheetName,
     r: RowParam,
     c: ColumnParam,
+    /** a change request on the file these versions are of: compared by its row keys (a merged one's are fixed) */
+    cr: IdParam.optional(),
   }),
   response: z.object({ trace: CellTrace.nullable() }),
 });
@@ -417,6 +419,11 @@ export const findInComparison = endpoint({
   summary: 'Find text or formulas in one sheet of a comparison of two versions',
   access: 'user',
   params: z.object({ a: IdParam, b: IdParam }),
-  query: z.object({ sheet: SheetName, q: z.string().min(1).max(200) }),
+  query: z.object({
+    sheet: SheetName,
+    q: z.string().min(1).max(200),
+    /** a change request on the file these versions are of: compared by its row keys (a merged one's are fixed) */
+    cr: IdParam.optional(),
+  }),
   response: FindInComparison,
 });

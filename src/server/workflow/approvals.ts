@@ -15,6 +15,8 @@ import { WORKSPACE_ACTIONS } from '../auth/policy';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import type { ReviewRow } from '../db/tables/reviews';
 import type { WorkflowCore } from './core';
+import { rowKeysId } from '../../shared/api/files';
+import { rowKeysInUse } from './comparisons';
 
 export interface Approval {
   /** the person's latest review */
@@ -43,6 +45,8 @@ export function approvalsOf(core: WorkflowCore, crId: number): Map<string, Appro
   const position = new Map<number, number>([[draft.baseVersionId, -1]]);
   for (const [i, v] of versions.entries()) position.set(v.id, i);
   const headAt = position.get(draft.headVersionId) ?? -1;
+  // the keys the file's rows are matched by now: an approval given under others saw other pairs
+  const keysNow = rowKeysId(rowKeysInUse(db, cr.fileId));
 
   const verdict = (review: ReviewRow): string | null => {
     // only someone who may review in the workspace now: leaving, or becoming a viewer, ends it
@@ -55,6 +59,11 @@ export function approvalsOf(core: WorkflowCore, crId: number): Map<string, Appro
       return `${records.user(review.userId).name} ${review.userId === cr.authorId ? 'opened this change request' : 'added a version to this draft'}, so their approval does not count.`;
     // a dismissal stands, though the facts below say why when they can
     const dismissed = review.dismissed ? (review.dismissedReason ?? 'It was dismissed.') : null;
+    if ((review.rowKeys ?? '') !== keysNow)
+      return (
+        dismissed ??
+        'It was given while the file’s rows were matched by another row key, so the comparison it approved is not the one a merge would make.'
+      );
     if (review.versionId === draft.headVersionId) return dismissed;
     const at = position.get(review.versionId);
     if (at === undefined || at > headAt)

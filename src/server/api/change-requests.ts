@@ -226,7 +226,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         );
         const timeline = await timelineOf(cr.id, FIRST_DESCENDING, EMBEDDED_PAGE_SIZE);
         const compared = await attempt(log, 'Comparing the draft', CHANGES_NOT_CHECKED, () =>
-          wf.compareVersions(base.id, head.id),
+          wf.compareVersions(base.id, head.id, wf.requestRowKeys(cr.id).keys),
         );
         let merge = { mainMoved: main.id !== base.id, conflicts: 0, mainVersionsSince: 0 };
         if (isOpen)
@@ -349,9 +349,13 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         const file = wf.file(cr.fileId);
         const from = wf.records.versionOf(file.id, query.from ?? draft.baseVersionId);
         const to = wf.records.versionOf(file.id, query.to ?? draft.headVersionId);
+        // a merged request is compared as it was merged, whatever the file's keys are now
+        const { keys, fixed } = wf.requestRowKeys(cr.id);
         const extra = withUsers(wf, cr.workspaceId, {
           from: versionView(from),
           to: versionView(to),
+          rowKeys: keys,
+          rowKeysFixed: fixed,
           ...(({ items, nextCursor }) => ({
             threads: items.toReversed(),
             threadsNextCursor: nextCursor,
@@ -366,7 +370,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
               // a workbook is drawn a window at a time (sheet-window): no whole model is sent
               file.kind === 'docx' ? wf.modelJson(file.kind, modelRef(from)) : null,
               file.kind === 'docx' ? wf.modelJson(file.kind, modelRef(to)) : null,
-              wf.compareVersions(from.id, to.id),
+              wf.compareVersions(from.id, to.id, keys),
             ]),
         );
         // what stopped the comparison, in place of it: the threads are as ever
@@ -392,8 +396,8 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
         // key outputs in both versions, so the cell details can say which outputs an edited cell feeds
         const placed = await attempt(log, 'Placing the key outputs', CHANGES_NOT_CHECKED, () =>
           Promise.all([
-            wf.outputPositions(file.id, { blob: modelRef(from) }),
-            wf.outputPositions(file.id, { blob: modelRef(to) }),
+            wf.outputPositions(file.id, { blob: modelRef(from) }, keys),
+            wf.outputPositions(file.id, { blob: modelRef(to) }, keys),
           ]),
         );
         // the diff shows without them: they only say which outputs an edited cell feeds

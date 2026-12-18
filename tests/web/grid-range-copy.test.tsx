@@ -135,7 +135,7 @@ describe('a range of cells', () => {
     const { types } = copyFrom(drawnCell(1, 2));
     expect(Object.keys(types)).toEqual(['text/plain']);
     expect(screen.getByTestId('copy-note').textContent).toBe(
-      'Copied 2 cells as plain text, because a cell holds a tab; Excel may change values such as 00123.',
+      'Copied 2 cells as plain text, because a cell holds a tab: numbers are written as stored, not as shown, and Excel may change values such as 00123.',
     );
   });
 

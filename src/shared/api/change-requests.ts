@@ -35,6 +35,7 @@ import {
 } from './records';
 import { DocxComparison, XlsxComparison, XlsxDiffOnly } from './versions';
 import { EvidenceConflict } from './evidence';
+import { RowKey } from './files';
 
 export const ReviewerState = z.object({
   userId: UserId,
@@ -337,6 +338,13 @@ export type KeyOutputPlacement = z.infer<typeof KeyOutputPlacement>;
 const DiffExtra = {
   from: VersionView,
   to: VersionView,
+  /**
+   * the row keys this comparison was made by (R3): a merged request's are those its merge went by,
+   * whatever the file's are now; any other's are the file's
+   */
+  rowKeys: z.array(RowKey),
+  /** true for a merged request, whose keys are fixed: a picker for them changes nothing here */
+  rowKeysFixed: z.boolean(),
   /** workbooks only */
   outputs: z.array(KeyOutputPlacement).nullable(),
   /** the newest threads, shown oldest first; earlier ones: `GET /change-requests/:id/threads?cursor=` */

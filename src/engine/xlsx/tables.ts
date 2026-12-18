@@ -9,6 +9,7 @@ import { isInternalTarget } from '../common/relationships';
 import type { Limits } from '../common/limits';
 import { attributesOf, unescapeXml } from '../common/xml';
 import { parseRange } from './a1';
+import { decodeOoxmlText } from './ooxml-text';
 import { workbookParts } from './items-read';
 import { folderOf, parseRelationships, relsPathFor, resolveTarget } from './package';
 
@@ -58,7 +59,8 @@ export function tablesOf(pkg: Package, limits: Limits): Map<string, TableHeaders
         firstCol: range.c1,
         totalsRow: !!table.totalsRowCount && table.totalsRowCount !== '0',
         range: { r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2 },
-        columns: columnTags.map((column) => unescapeXml(column.name ?? '')),
+        // a name holding a line break is stored escaped (_x000A_, ooxml-text.ts): read as it shows
+        columns: columnTags.map((column) => decodeOoxmlText(unescapeXml(column.name ?? ''))),
       });
     }
     if (tables.length) out.set(sheet, tables);

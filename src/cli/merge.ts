@@ -18,6 +18,7 @@ import {
   helped,
   kindOf,
   parse,
+  parseRowKeys,
   readInput,
   usageError,
   writeOutput,
@@ -29,12 +30,13 @@ import {
   type EngineMergeResult,
   type FileKind,
   type MergeConflict,
+  type ReadOptions,
   type Resolutions,
 } from '../engine';
 import { short } from './render';
 import { MAX_NOT_CARRIED } from '../engine/xlsx/selfcheck';
 
-const USAGE = `Usage: countersign merge <base> <main> <draft> --out <file> [--resolve <id>=<choice>]... [--resolutions <file.json>] [--accept-losses] [--json]
+const USAGE = `Usage: countersign merge <base> <main> <draft> --out <file> [--resolve <id>=<choice>]... [--resolutions <file.json>] [--key <sheet>!<column>]... [--accept-losses] [--json]
        countersign merge --git <base> <current> <other> <path>`;
 
 const HELP = `${USAGE}
@@ -50,6 +52,8 @@ written is read back and checked to hold both sides' changes before it is kept.
                          decide one conflict: main, draft, base, keep, delete,
                          or custom:<text> where the conflict offers it
   --resolutions <file>   decide many: a JSON object of id to choice
+  --key <sheet>!<column> match a sheet's rows by this column of <base>
+                         (Sheet!B, 'My sheet'!B), one per sheet
   --accept-losses        write even when the merged file would not hold
                          everything: parts a rebuild loses (charts, tables,
                          ...), or a draft's change it cannot carry; listed
@@ -195,6 +199,7 @@ async function run(io: Output, argv: string[]): Promise<number> {
       out: { type: 'string', short: 'o' },
       resolve: { type: 'string', multiple: true },
       resolutions: { type: 'string' },
+      key: { type: 'string', multiple: true },
       'accept-losses': { type: 'boolean' },
       json: { type: 'boolean' },
       git: { type: 'boolean' },
@@ -243,10 +248,13 @@ async function run(io: Output, argv: string[]): Promise<number> {
     main: AnyModel,
     branch: AnyModel,
     resolutions: Resolutions,
+    options?: ReadOptions,
   ) => EngineMergeResult<AnyModel>;
+  const rowKeys = parseRowKeys(values.key ?? [], USAGE);
+  const options = rowKeys.length ? { rowKeys } : undefined;
 
   // the conflicts first, to read the decisions against
-  const first = merge(baseModel, mainModel, draftModel, {});
+  const first = merge(baseModel, mainModel, draftModel, {}, options);
   const given = {
     ...(values.resolutions ? await resolutionsFile(io, values.resolutions) : {}),
     ...parsePairs(values.resolve ?? [], first.conflicts),
@@ -258,7 +266,7 @@ async function run(io: Output, argv: string[]): Promise<number> {
     resolutions[id] = engineChoice(conflict, choice);
   }
   const result = Object.keys(resolutions).length
-    ? merge(baseModel, mainModel, draftModel, resolutions)
+    ? merge(baseModel, mainModel, draftModel, resolutions, options)
     : first;
 
   const outcome: Outcome = {

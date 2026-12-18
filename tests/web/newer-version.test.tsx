@@ -35,6 +35,8 @@ const comparisonTo = (to: typeof crFixture.head): unknown => ({
   outputs: null,
   threads: [],
   threadsNextCursor: null,
+  rowKeys: [],
+  rowKeysFixed: false,
   users: crFixture.users,
 });
 
@@ -71,7 +73,9 @@ const asks = (calls: FakeCall[], path: string): number =>
 /** Approves from the page, and gives the version the approval named. */
 async function approve(calls: FakeCall[]): Promise<unknown> {
   fireEvent.click(screen.getByTestId('approve'));
-  fireEvent.click(await screen.findByTestId('submit-review'));
+  // the dialog is loaded on first use (the machine's work); the page's clock here is faked
+  await until(() => screen.queryByTestId('submit-review') !== null);
+  fireEvent.click(screen.getByTestId('submit-review'));
   await until(() => calls.some((c) => c.path === '/change-requests/5/reviews'));
   const sent = calls.find((c) => c.path === '/change-requests/5/reviews')?.body as
     { versionId: number } | undefined;

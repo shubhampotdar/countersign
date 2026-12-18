@@ -13,6 +13,7 @@ import { ADA, INSTANCE } from './instances';
 import { failing, fakeApi } from './fake-api';
 import bootstrap from './fixtures/bootstrap.json';
 import workspace from './fixtures/workspaces-1.json';
+import { until } from './page-clock';
 
 function openAt(path: string): void {
   render(
@@ -94,7 +95,8 @@ describe('a page whose reload fails', () => {
     });
     vi.useFakeTimers();
     openAt('/w/1');
-    await screen.findByRole('heading', { name: workspace.workspace.name });
+    // the page is loaded lazily, the machine's work: waited for without moving the faked clock
+    await until(() => screen.queryByRole('heading', { name: workspace.workspace.name }) !== null);
     void request('/drafts/1/close', { method: 'POST' }).catch(() => undefined);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(WRITE_TIME_LIMIT_MS);

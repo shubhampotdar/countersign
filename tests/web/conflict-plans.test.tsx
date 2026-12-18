@@ -5,7 +5,7 @@
  * Each is started from a focused control, as a keyboard user would, and afterwards focus is on
  * something live: never the page itself, a control that went, or one that is disabled.
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -37,6 +37,17 @@ import crFixture from './fixtures/change-requests-5.json';
 import { browserLikeFocus } from './focus';
 import { DRAFT_PAGE } from './fixtures/typed';
 import { PLACED } from './placed';
+import { until, untilHolds } from './page-clock';
+
+/**
+ * Every page here is driven on a faked clock: what a page draws is waited for with the machine
+ * given its turns (a lazily loaded page is real work), never with findBy, which moves the faked
+ * clock instead and can give up before the page has come.
+ */
+async function seen(testId: string): Promise<HTMLElement> {
+  await until(() => screen.queryByTestId(testId) !== null);
+  return screen.getByTestId(testId);
+}
 
 const OWNER = {
   role: 'owner',
@@ -196,8 +207,8 @@ const PAGES: Page[] = [
       press(screen.getByTestId('upload-submit'));
     },
     after: async (reason, spy) => {
-      if (reason === 'head_moved') await screen.findByTestId('upload-newer');
-      await waitFor(() => expect(spy).toHaveBeenCalled());
+      if (reason === 'head_moved') await seen('upload-newer');
+      await untilHolds(() => expect(spy).toHaveBeenCalled());
       expect(disabled(screen.getByTestId('upload-submit'))).toBe(true);
     },
   },
@@ -212,7 +223,7 @@ const PAGES: Page[] = [
       press(screen.getByTestId('submit-review'));
     },
     after: async () => {
-      await screen.findByTestId('review-reload');
+      await seen('review-reload');
       expect(screen.queryByTestId('submit-review')).toBeNull();
     },
   },
@@ -229,9 +240,9 @@ const PAGES: Page[] = [
     after: async (reason) => {
       // a newer version is named, and saving again is still on the version edited; otherwise the
       // editor stops, with the way back to the draft
-      if (reason === 'head_moved') await screen.findByTestId('draft-moved');
+      if (reason === 'head_moved') await seen('draft-moved');
       else {
-        await screen.findByTestId('editor-stopped');
+        await seen('editor-stopped');
         expect(disabled(screen.getByText('Save'))).toBe(true);
       }
     },
@@ -259,8 +270,10 @@ const PAGES: Page[] = [
     after: async (reason, spy) => {
       // conflicts are decided on the merge page; otherwise, loaded again, the page shows the request as it is now
       if (reason === 'unresolved_conflicts')
-        await waitFor(() => expect(screen.getByTestId('address').textContent).toBe('/cr/5/merge'));
-      else await waitFor(() => expect(spy).toHaveBeenCalled());
+        await untilHolds(() =>
+          expect(screen.getByTestId('address').textContent).toBe('/cr/5/merge'),
+        );
+      else await untilHolds(() => expect(spy).toHaveBeenCalled());
     },
   },
   {
@@ -284,7 +297,7 @@ const PAGES: Page[] = [
       press(screen.getByRole('button', { name: /Close request/ }));
     },
     after: async (_reason, spy) => {
-      await waitFor(() => expect(spy).toHaveBeenCalled());
+      await untilHolds(() => expect(spy).toHaveBeenCalled());
     },
   },
   {
@@ -306,7 +319,7 @@ const PAGES: Page[] = [
     },
     after: async (_reason, spy) => {
       // closed, and the draft page loaded again: it shows the request that is open, or the draft as it is
-      await waitFor(() => expect(spy).toHaveBeenCalled());
+      await untilHolds(() => expect(spy).toHaveBeenCalled());
     },
   },
   {
@@ -327,11 +340,11 @@ const PAGES: Page[] = [
       const input = document.querySelector('input[type="file"]');
       if (!input) throw new Error('no file input');
       fireEvent.change(input, { target: { files: [new File(['x'], 'Model.xlsx')] } });
-      press(await screen.findByTestId('place-open'));
+      press(await seen('place-open'));
     },
     after: async () => {
       // back to choosing the copy: what was read is not opened as it was
-      await waitFor(() => expect(screen.queryByTestId('place-open')).toBeNull());
+      await untilHolds(() => expect(screen.queryByTestId('place-open')).toBeNull());
     },
   },
   {
@@ -351,7 +364,7 @@ const PAGES: Page[] = [
     },
     after: async (_reason, spy) => {
       // loaded again, a request that is not open shows no comment box
-      await waitFor(() => expect(spy).toHaveBeenCalled());
+      await untilHolds(() => expect(spy).toHaveBeenCalled());
     },
   },
   {
@@ -389,8 +402,8 @@ const PAGES: Page[] = [
       </Routes>
     ),
     act: async () => {
-      const button = await screen.findByTestId('complete-merge');
-      await waitFor(() => expect(button.getAttribute('aria-disabled')).toBeNull());
+      const button = await seen('complete-merge');
+      await untilHolds(() => expect(button.getAttribute('aria-disabled')).toBeNull());
       press(button);
     },
     after: async () => undefined,
@@ -415,7 +428,7 @@ const PAGES: Page[] = [
       press(screen.getByRole('button', { name: /Reopen/ }));
     },
     after: async (_reason, spy) => {
-      await waitFor(() => expect(spy).toHaveBeenCalled());
+      await untilHolds(() => expect(spy).toHaveBeenCalled());
     },
   },
 ];
@@ -483,11 +496,13 @@ describe('refused with a 409', () => {
     await page.act();
     const own = page.ownWords?.(reason) === true ? page.stays(reason) : null;
     if (own === null)
-      expect(await screen.findByText(wordsFor(reason), { exact: false })).toBeTruthy();
-    else expect(await screen.findByTestId(own)).toBeTruthy();
+      await untilHolds(() =>
+        expect(screen.getByText(wordsFor(reason), { exact: false })).toBeTruthy(),
+      );
+    else expect(await seen(own)).toBeTruthy();
     await page.after(reason, spy);
     // guard T: focus is on something live
-    await waitFor(() => {
+    await untilHolds(() => {
       const focused = document.activeElement;
       expect(focused, 'focus fell to <body>').not.toBe(document.body);
       expect(focused?.isConnected, 'focus is on a control that went').toBe(true);
@@ -547,7 +562,7 @@ describe('refused as too large (413)', () => {
       });
       render(shell(page.draw(vi.fn()), page.at));
       await page.act();
-      await screen.findByTestId(stays);
+      await seen(stays);
       await act(() => vi.advanceTimersByTimeAsync(TOAST_GONE_MS));
       const stayed = screen.getByTestId(stays);
       expect(stayed.textContent).toContain(TOO_LARGE);

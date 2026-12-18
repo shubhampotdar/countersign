@@ -143,3 +143,41 @@ describe('the rebuild writer (ExcelJS writes text as given)', () => {
     expect(read.cells['1:3'].value).toBe('B\rc');
   });
 });
+
+/** A book of one shared string and one table, its XML then patched as another writer would have it. */
+async function patched(): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('S1');
+  sheet.getCell('F1').value = 'lineMARKbreak';
+  sheet.addTable({
+    name: 'T1',
+    ref: 'A1',
+    headerRow: true,
+    columns: [{ name: 'AreaMARKha' }, { name: 'Count' }],
+    rows: [
+      [1, 2],
+      [3, 4],
+    ],
+  });
+  const zip = await JSZip.loadAsync(await workbook.xlsx.writeBuffer());
+  for (const path of Object.keys(zip.files).filter((name) =>
+    /sharedStrings|tables\/table/.test(name),
+  )) {
+    const xml = await zip.file(path)?.async('string');
+    if (xml !== undefined)
+      zip.file(path, xml.replaceAll('MARK', path.includes('table') ? '_x000a_' : '_x000d_'));
+  }
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+describe('escapes with small hex letters, and table column names (the twenty-third review, minors 8 and 9)', () => {
+  it('a shared string written _x000d_ reads as a carriage return', async () => {
+    const model = await parseXlsx(await patched());
+    expect(model.sheets[0].cells['1:6']?.value).toBe('line\rbreak');
+  });
+
+  it('a table column named with _x000a_ reads with its line break', async () => {
+    const model = await parseXlsx(await patched());
+    expect(model.tables?.[0]?.columns?.[0]).toBe('Area\nha');
+  });
+});

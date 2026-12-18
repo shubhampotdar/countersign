@@ -157,7 +157,12 @@ export function XlsxDiffView({
       ? (words) =>
           call(findInComparison, {
             params: { a: windows.before, b: windows.after },
-            query: { sheet: sheetName, q: words },
+            // a request's comparison is searched as it was made: by the request's row keys
+            query: {
+              sheet: sheetName,
+              q: words,
+              ...(crId === undefined ? {} : { cr: String(crId) }),
+            },
           }).then(({ matches, count, more }) => {
             const places = placeMatches(sheet, matches);
             // a cell found on both versions is drawn, and stepped to, once: with every match
@@ -223,6 +228,7 @@ export function XlsxDiffView({
   }, [traced, selected, sheet, selectedChange, edits, before, after, outputs]);
   const serverTrace = useServerTrace({
     versions: traced ? windows : null,
+    crId,
     sheet,
     selected,
     change: selectedChange,
@@ -344,6 +350,7 @@ export function XlsxDiffView({
                 ? (column) => onPickRowKey(sheet.oldName ?? '', column)
                 : undefined
             }
+            saved={sheet.oldName === undefined ? undefined : onPickRowKey?.saved(sheet.oldName)}
           />
           {cellsError ? (
             <div className="row-matching warn" role="alert" data-testid="cells-error">

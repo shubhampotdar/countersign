@@ -113,6 +113,8 @@ describe('a draft that could not be compared', () => {
         outputs: null,
         threads: [],
         threadsNextCursor: null,
+        rowKeys: [],
+        rowKeysFixed: false,
         users: crFixture.users,
       },
     });
@@ -263,6 +265,8 @@ describe.each([
         outputs: null,
         threads: [],
         threadsNextCursor: null,
+        rowKeys: [],
+        rowKeysFixed: false,
         users: crFixture.users,
       },
     });
@@ -293,6 +297,8 @@ describe.each([
           outputs: null,
           threads: [],
           threadsNextCursor: null,
+          rowKeys: [],
+          rowKeysFixed: false,
           users: crFixture.users,
         },
       });

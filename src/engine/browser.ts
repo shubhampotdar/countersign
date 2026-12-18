@@ -26,7 +26,16 @@ export {
 } from './common/file-kinds';
 export type { CellChange, CellSnapshot, ChangeType } from './xlsx/classify';
 export type { ChangeRun } from './xlsx/runs';
-export type { AxisEntry, DiffCounts, SheetDiff, StructuralChange, WorkbookDiff } from './xlsx/diff';
+export type {
+  AxisEntry,
+  DiffCounts,
+  MovedRow,
+  SheetDiff,
+  StructuralChange,
+  WorkbookDiff,
+} from './xlsx/diff';
+// why a chosen key column was not used: one list for the server's evidence and the web
+export { KEY_NOT_USED_REASONS, type KeyNotUsedReason } from './xlsx/key-reasons';
 export type { CellModel, CellValue, Pos, SheetModel, WorkbookModel } from './xlsx/types';
 export type { CellEdit } from './xlsx/write';
 export type { Interaction } from './xlsx/deps';

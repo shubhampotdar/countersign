@@ -5,10 +5,19 @@
  * has neither the app nor the files.
  */
 import { z } from 'zod';
+import { KEY_NOT_USED_REASONS } from '../../engine/browser';
 import { Id, IdParam, QueryFlag, Timestamp, UserId } from './common';
 import { endpoint } from './endpoint';
 import { CheckFinding, FileKind, SelfCheck } from './engine';
 import { EventData, RequestStatus } from './records';
+
+/**
+ * Why a column a person chose could not match a sheet's rows: the engine's own list
+ * (`SheetDiff.rowMatching.keyNotUsed.why`), so the schema takes every reason it gives. The
+ * server gives each a sentence (tasks/comparing.ts).
+ */
+export { KEY_NOT_USED_REASONS };
+export type KeyNotUsedReason = (typeof KEY_NOT_USED_REASONS)[number];
 
 export const EvidencePerson = z.object({ id: UserId, name: z.string(), title: z.string() });
 export type EvidencePerson = z.infer<typeof EvidencePerson>;
@@ -228,6 +237,22 @@ export const EvidencePack = z.object({
           sheet: z.string(),
           by: z.enum(['content', 'position', 'key']),
           uncertainRows: z.number().int().min(0),
+          /**
+           * a column a person chose to match this sheet's rows by that the comparison could not
+           * use, and why: a value in it more than once (`repeats`), a record with nothing in it
+           * (`empty`), no records in the sheet (`missing`), no value in both versions (`unmatched`),
+           * it numbers the rows, saying where a row stands rather than which record (`numbering`), or
+           * its cells are formulas, whose values follow other cells rather than the record (`formulas`); the rows were then matched as `by` says. Absent when the chosen
+           * column was used or none was chosen, and for merges recorded before it was kept
+           */
+          keyNotUsed: z
+            .object({
+              /** 1-based, as in `rowsMatchedByKey` */
+              column: z.number().int().min(1),
+              header: z.string(),
+              why: z.enum(KEY_NOT_USED_REASONS),
+            })
+            .optional(),
         }),
       )
       .optional(),

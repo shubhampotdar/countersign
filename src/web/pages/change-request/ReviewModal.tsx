@@ -42,6 +42,7 @@ export function ReviewModal({
   crId,
   versionId,
   newest = versionId,
+  heldWhy = 'the Changes tab is still comparing versions.',
   initial,
   onClose,
   onDone,
@@ -55,6 +56,8 @@ export function ReviewModal({
   versionId: number | null;
   /** the draft's newest version, which changes are requested of when none is on screen yet */
   newest?: number | null;
+  /** why no comparison is on screen, after "Approve once the changes are shown: " */
+  heldWhy?: string;
   initial: ReviewState;
   onClose: () => void;
   onDone: () => void;
@@ -67,7 +70,7 @@ export function ReviewModal({
   const [shown, setShown] = useState(versionId);
   if (shown === null && versionId !== null) setShown(versionId);
   const [newestAtOpen] = useState(newest);
-  const heldWhy = useId();
+  const heldId = useId();
   // refused for coming too fast: the dialog says until when, and the button waits
   const pause = usePause('review');
   // kept per request until sent: a refusal that closes the dialog (a newer version) loses nothing
@@ -125,7 +128,7 @@ export function ReviewModal({
               failed={failed}
               disabled={pause.paused || approveHeld || (!approving && !body.trim())}
               aria-describedby={
-                [pause.describedBy, approveHeld ? heldWhy : undefined].filter(Boolean).join(' ') ||
+                [pause.describedBy, approveHeld ? heldId : undefined].filter(Boolean).join(' ') ||
                 undefined
               }
               data-testid="submit-review"
@@ -164,8 +167,8 @@ export function ReviewModal({
         </label>
       </div>
       {approveHeld ? (
-        <p className="small muted" id={heldWhy} data-testid="approve-held" style={{ margin: 0 }}>
-          Approve once the changes are shown: the Changes tab is still comparing versions.
+        <p className="small muted" id={heldId} data-testid="approve-held" style={{ margin: 0 }}>
+          Approve once the changes are shown: {heldWhy}
         </p>
       ) : null}
       <NotKeptNote />

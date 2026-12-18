@@ -205,6 +205,36 @@ describe('rows matched by a key column (E5)', () => {
     );
   });
 
+  it('says so when a chosen column holds formulas', () => {
+    render(
+      <RowMatchingLine
+        sheet={sheetWith({
+          by: 'content',
+          uncertain: [],
+          keyNotUsed: { column: 1, header: 'Ref', why: 'formulas' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('row-matching').textContent).toContain(
+      'Ref (column A) was chosen to match rows, but its cells are formulas, so its values follow other cells, so it was not used.',
+    );
+  });
+
+  it('says so when a chosen column numbers the rows (1, 2, 3…)', () => {
+    render(
+      <RowMatchingLine
+        sheet={sheetWith({
+          by: 'content',
+          uncertain: [],
+          keyNotUsed: { column: 1, header: 'No.', why: 'numbering' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('row-matching').textContent).toContain(
+      'No. (column A) was chosen to match rows, but it numbers the rows, so it says where a row stands, not which record it is, so it was not used.',
+    );
+  });
+
   it('says so when a chosen column is empty on some rows', async () => {
     render(
       <RowMatchingLine
@@ -235,11 +265,11 @@ const matched = (named: number | null): SheetDiff =>
 const picker = (): HTMLSelectElement => screen.getByLabelText('Match rows by') as HTMLSelectElement;
 
 describe('Match rows by…', () => {
-  it('offers what the rows hold and each column that could key them, the current one chosen', () => {
+  it('offers no column, or each column that could key them, the current one chosen', () => {
     render(<RowMatchingLine sheet={matched(1)} onPickKey={async () => undefined} />);
     const options = [...picker().options].map((o) => [o.value, o.textContent]);
     expect(options).toEqual([
-      ['', 'What they hold'],
+      ['', 'No column chosen'],
       ['1', 'Invoice No (column A)'],
       ['3', 'Column C'],
     ]);
@@ -297,5 +327,112 @@ describe('Match rows by…', () => {
       />,
     );
     expect(screen.queryByLabelText('Match rows by')).toBeNull();
+  });
+});
+
+/** Rows 1–4 of the earlier version: 1 and 2 kept, 3 and 4 shown removed, then two rows added. */
+const REORDERED: AxisEntry[] = [
+  same(1),
+  same(2),
+  { old: 3, new: null, status: 'deleted' },
+  { old: 4, new: null, status: 'deleted' },
+  { old: null, new: 3, status: 'inserted' },
+  { old: null, new: 4, status: 'inserted' },
+];
+const LEASE_ID = { column: 1, header: 'Lease ID' };
+
+describe('nineteenth look: the line claims no more than the matching did', () => {
+  it('says rows shown as removed and added may be the same records, moved (must 1)', () => {
+    const sheet = {
+      ...sheetWith({ by: 'key', uncertain: [], key: { ...LEASE_ID, named: true } }),
+      rows: REORDERED,
+    } as SheetDiff;
+    render(<RowMatchingLine sheet={sheet} />);
+    const line = screen.getByTestId('row-matching');
+    expect(line.textContent).toBe(
+      'Rows matched by Lease ID (column A), as chosen for this sheet. Rows are matched keeping their order, so a row that changed place shows as removed where it was and added where it is now: the 2 rows removed and 2 added here may be the same records, moved, and an edit inside one is not listed as a change.',
+    );
+    expect(line.closest('.row-matching')?.classList.contains('warn')).toBe(true);
+  });
+
+  it('shows a saved key that could not be used, with no other column to offer, and lets it be cleared (must 2)', async () => {
+    const picked: (number | null)[] = [];
+    render(
+      <RowMatchingLine
+        sheet={sheetWith({
+          by: 'content',
+          uncertain: [],
+          keyable: [],
+          keyNotUsed: { ...LEASE_ID, why: 'repeats' },
+        })}
+        onPickKey={async (column) => {
+          picked.push(column);
+        }}
+      />,
+    );
+    expect([...picker().options].map((o) => [o.value, o.textContent])).toEqual([
+      ['', 'No column chosen'],
+      ['1', 'Lease ID (column A): chosen, not used'],
+    ]);
+    expect(picker().value).toBe('1');
+    fireEvent.change(picker(), { target: { value: '' } });
+    await until(() => picked.length === 1);
+    expect(picked).toEqual([null]);
+  });
+
+  it('shows the key saved with the file even when this comparison does not mention it', () => {
+    render(
+      <RowMatchingLine
+        sheet={sheetWith({ by: 'content', uncertain: [], keyable: [] })}
+        saved={3}
+        onPickKey={async () => undefined}
+      />,
+    );
+    expect(picker().value).toBe('3');
+    expect(screen.getByTestId('row-matching').textContent).toContain(
+      'Column C is chosen for this sheet, but this comparison was made without it.',
+    );
+  });
+
+  it('says nothing is chosen while the app found the key itself, and offers no column twice (should 1)', () => {
+    render(
+      <RowMatchingLine
+        sheet={sheetWith({
+          by: 'key',
+          uncertain: [],
+          key: { ...LEASE_ID, named: false },
+          keyable: [
+            { ...LEASE_ID, kind: 'text' },
+            { column: 3, header: '', kind: 'number' },
+          ],
+        })}
+        saved={null}
+        onPickKey={async () => undefined}
+      />,
+    );
+    expect(picker().value).toBe('');
+    expect([...picker().options].map((o) => o.textContent)).toEqual([
+      'No column chosen',
+      'Lease ID (column A)',
+      'Column C',
+    ]);
+  });
+
+  it('never offers as a key a column the comparison says pairs nothing, except as the one chosen', () => {
+    render(
+      <RowMatchingLine
+        sheet={sheetWith({
+          by: 'content',
+          uncertain: [],
+          keyable: [{ column: 3, header: 'Amount', kind: 'number' }],
+          keyNotUsed: { column: 3, header: 'Amount', why: 'unmatched' },
+        })}
+        onPickKey={async () => undefined}
+      />,
+    );
+    expect([...picker().options].map((o) => o.textContent)).toEqual([
+      'No column chosen',
+      'Amount (column C): chosen, not used',
+    ]);
   });
 });

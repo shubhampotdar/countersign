@@ -202,3 +202,38 @@ export function helped(io: Output, argv: string[], help: string): boolean {
   for (const line of help.split('\n')) io.out(line);
   return true;
 }
+
+/** A sheet's key column, as `--key` names it: the sheet, in any letters, and the column (1-based). */
+export interface RowKeyOption {
+  sheet: string;
+  column: number;
+}
+
+/**
+ * The columns `--key` names rows to be matched by, one per sheet:
+ * `Sheet!B`, `'Sheet name'!B` or `Sheet!2`, the column as in the earlier
+ * version (the starting point, in a merge).
+ */
+export function parseRowKeys(given: readonly string[], usage: string): RowKeyOption[] {
+  const out: RowKeyOption[] = [];
+  for (const text of given) {
+    const at = text.lastIndexOf('!');
+    const rawSheet = at > 0 ? text.slice(0, at) : '';
+    const rawColumn = at > 0 ? text.slice(at + 1).trim() : '';
+    const sheet = /^'.*'$/.test(rawSheet) ? rawSheet.slice(1, -1).replaceAll("''", "'") : rawSheet;
+    let column = 0;
+    if (/^[A-Za-z]{1,3}$/.test(rawColumn))
+      for (const letter of rawColumn.toUpperCase())
+        column = column * 26 + letter.charCodeAt(0) - 64;
+    else if (/^\d+$/.test(rawColumn)) column = Number(rawColumn);
+    if (!sheet || column < 1 || column > 16_384)
+      throw usageError(
+        `--key takes a sheet and a column, as Sheet!B or 'My sheet'!B; “${text}” is not one.`,
+        usage,
+      );
+    if (out.some((one) => one.sheet.toLowerCase() === sheet.toLowerCase()))
+      throw usageError(`--key names the sheet “${sheet}” twice: one key column per sheet.`, usage);
+    out.push({ sheet, column });
+  }
+  return out;
+}

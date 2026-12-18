@@ -20,6 +20,18 @@ export function decodeOoxmlText(text: string): string {
   return text.replace(ESCAPED, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
 
+/**
+ * Text ExcelJS read from shared strings or rich text, whose escapes it
+ * decodes only in capitals (_x000D_): the ones it left, written with a small
+ * hex letter (_x000d_), decoded too (the twenty-third review, minor 8).
+ */
+export function decodeLeftEscapes(text: string): string {
+  if (!text.includes('_x')) return text;
+  return text.replace(ESCAPED, (whole, hex: string) =>
+    /[a-f]/.test(hex) ? String.fromCharCode(parseInt(hex, 16)) : whole,
+  );
+}
+
 /** A character written escaped: one XML cannot hold, and a carriage return; a tab and a line feed are written as they are. */
 function unwritable(code: number): boolean {
   if (code < 0x20) return code !== 0x09 && code !== 0x0a;

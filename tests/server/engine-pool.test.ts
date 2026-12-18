@@ -105,6 +105,10 @@ const asIn = <T>(person: string, workspace: string, fn: () => Promise<T>) =>
 const asOwner = <T>(line: string, group: string, fn: () => Promise<T>) =>
   asRequest({ person: () => line, line, group, signal: new AbortController().signal }, fn);
 
+/** As a request from the account `person`, whose turn and group the API worked out as `line` and `group`. */
+const asAccount = <T>(person: string, line: string, group: string, fn: () => Promise<T>) =>
+  asRequest({ person: () => person, line, group, signal: new AbortController().signal }, fn);
+
 /** Two workbooks whose diff keeps a worker busy for seconds (tens on a busy machine). */
 async function slowPair(blobs: DiskBlobStore) {
   const [first, second] = await Promise.all([bigBook(1, 120_000), bigBook(2, 120_000)]);
@@ -347,6 +351,50 @@ describe('the engine pool', () => {
     expect(await run).toMatchObject({ code: 'unavailable' });
   });
 
+  it('serves every one of a team one person invited on an idle server, each asking for one (p96)', async () => {
+    const { pool, blobs } = open({ workers: 2, taskQueue: 6, tasksPerPerson: 4 });
+    const a = await blobs.put(await rent(100));
+    const b = await blobs.put(await rent(120));
+    // the lead and five colleagues they invited, in a workspace the lead made: one turn, one group
+    const team = ['lead', 'c0', 'c1', 'c2', 'c3', 'c4'];
+    const outcomes = await Promise.all(
+      team.map((who) =>
+        asAccount(`user:${who}`, 'r:lead', 'r:lead', () =>
+          pool.run('diff', { kind: 'xlsx', a, b }),
+        ).catch((e: unknown) => e),
+      ),
+    );
+    expect(outcomes.filter((o) => o instanceof Error)).toEqual([]);
+    // the cap is each account's own: one of them asking for five has one refused
+    const { a: x, b: y } = await slowQuietPair(blobs);
+    const five = Array.from({ length: 5 }, () =>
+      asAccount('user:c0', 'r:lead', 'r:lead', () =>
+        pool.run('diff', { kind: 'xlsx', a: x, b: y }),
+      ).catch((e: unknown) => e),
+    );
+    await expect(Promise.race(five)).resolves.toMatchObject({
+      code: 'rate_limited',
+      message: expect.stringContaining('You already have'),
+    });
+    await pool.destroy();
+    await Promise.all(five);
+  });
+
+  it('refuses no group while it is the only one with work in, until twice the queue’s size', async () => {
+    // one worker and three places waiting: four fill it; one workspace's people go on to eight
+    const { pool, blobs } = open({ taskQueue: 3, tasksPerPerson: 100 });
+    const { a, b } = await slowQuietPair(blobs);
+    const slow = (n: number) =>
+      asAccount(`user:p${n}`, 'r:lead', 'w:1', () =>
+        pool.run('diff', { kind: 'xlsx', a, b }),
+      ).catch((e: unknown) => e);
+    const held = Array.from({ length: 8 }, (_, n) => slow(n));
+    await vi.waitFor(() => expect(pool.tasks).toBe(8), PATIENT);
+    await expect(slow(8)).resolves.toMatchObject({ code: 'unavailable', retryAfterSeconds: 10 });
+    await pool.destroy();
+    await Promise.all(held);
+  });
+
   it('refuses whoever fills a full queue with 429, and always lets in a group or a person with nothing in', async () => {
     // one worker and three places waiting: four tasks fill it
     const { pool, blobs } = open({ taskQueue: 3, tasksPerPerson: 100 });
@@ -355,8 +403,13 @@ describe('the engine pool', () => {
     const slow = () => pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e);
     const quick = () =>
       pool.run('diff', { kind: 'xlsx', a: small[0], b: small[1] }).catch((e: unknown) => e);
-    // one workspace fills it: what it asks for next is refused, its own fault, with a time to wait
-    const filling = [1, 2, 3, 4].map(() => asIn('user:ana', '1', slow));
+    // another workspace has one in; one workspace fills the rest: what it asks for next is
+    // refused, its own fault, with a time to wait
+    const filling = [
+      asIn('user:zed', '9', slow),
+      ...[1, 2, 3].map(() => asIn('user:ana', '1', slow)),
+    ];
+    await vi.waitFor(() => expect(pool.tasks).toBe(4), PATIENT);
     await expect(asIn('user:ana', '1', slow)).resolves.toMatchObject({
       code: 'rate_limited',
       retryAfterSeconds: 10,

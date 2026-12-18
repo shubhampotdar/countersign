@@ -53,21 +53,21 @@ const window = (rows: number) =>
   ana.call('GET', `/versions/${version}/sheet-window?sheet=S&rows=${rows}&cols=3`);
 
 /**
- * Ana's tasks in the workers, as the pool counts them (by the person responsible for her account,
- * herself: an administrator made it): all of them busy while this runs.
+ * Ana's tasks in the workers, as the pool counts them against her account's own allowance: all of
+ * them busy while this runs.
  */
 async function whileBusy(work: () => Promise<void>): Promise<void> {
-  const byPerson = (
+  const byAccount = (
     s.engine as unknown as {
-      byPerson: { add(key: string, n: number): void; get(key: string): number };
+      byAccount: { add(key: string, n: number): void; get(key: string): number };
     }
-  ).byPerson;
-  byPerson.add('r:ana', 1);
-  expect(byPerson.get('r:ana')).toBe(1);
+  ).byAccount;
+  byAccount.add('user:ana', 1);
+  expect(byAccount.get('user:ana')).toBe(1);
   try {
     await work();
   } finally {
-    byPerson.add('r:ana', -1);
+    byAccount.add('user:ana', -1);
   }
 }
 

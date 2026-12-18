@@ -62,7 +62,6 @@ export const GRAPH_COMPLETE: ReadonlySet<string> = new Set([
   'CONCATENATE',
   'CONFIDENCE',
   'CONFIDENCE.NORM',
-  'CONFIDENCE.T',
   'CORREL',
   'COS',
   'COSH',

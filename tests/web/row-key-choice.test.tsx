@@ -116,13 +116,23 @@ describe('Match rows by… on a compared workbook', () => {
     expect(comparisons(calls)).toBe(1);
   });
 
-  it('says the rows were matched by what they hold, and offers no picker, while the engine matches by nothing else (sixteenth look)', async () => {
-    // a column saved with the file is not used until the engine matches rows by it (E5): the line
-    // goes by what the comparison reports, never by what was saved
-    open(file1.access, { rowKeys: [{ sheet: 'invoices', column: 1 }] }, comparedByContent);
-    await until(() => screen.queryByTestId('row-matching') !== null);
+  it('shows a key saved with the file that the comparison did not use, and lets it be cleared (nineteenth look, must 2)', async () => {
+    // the comparison goes by what the engine reports; the key kept with the file is said beside it,
+    // and stays in the picker so it can be cleared, even with no column that could key the rows
+    let saved = [{ sheet: 'invoices', column: 1 }];
+    const calls = open(file1.access, () => ({ rowKeys: saved }), comparedByContent);
+    await until(() => (picker() as HTMLSelectElement | null)?.value === '1');
+    expect(screen.getByTestId('row-matching').textContent).toBe(
+      'Rows matched by what they hold. Column A is chosen for this sheet, but this comparison was made without it.',
+    );
+    saved = [];
+    fireEvent.change(picker() as HTMLSelectElement, { target: { value: '' } });
+    await until(() => comparisons(calls) === 2);
+    const put = calls.find((c) => c.path === '/files/1/row-keys' && c.method === 'PUT');
+    expect(put?.body).toEqual({ sheet: 'invoices', column: null });
+    // read again: nothing is kept, so there is nothing left to choose or clear
+    await until(() => picker() === null);
     expect(screen.getByTestId('row-matching').textContent).toBe('Rows matched by what they hold.');
-    expect(picker()).toBeNull();
   });
 
   it('is not offered to someone who may only read', async () => {

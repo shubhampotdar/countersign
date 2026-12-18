@@ -41,12 +41,15 @@ function worthTracing(
 
 export function useServerTrace({
   versions,
+  crId,
   sheet,
   selected,
   change,
 }: {
   /** null: not a comparison of stored versions, so nothing is asked */
   versions: ComparedVersions | null;
+  /** the change request whose comparison this is: its formulas are followed by its row keys */
+  crId?: number;
   sheet: SheetDiff | undefined;
   selected: Selection | null;
   change: CellChange | undefined;
@@ -61,6 +64,7 @@ export function useServerTrace({
             sheet: sheetName,
             r: String(selected.r),
             c: String(selected.c),
+            ...(crId === undefined ? {} : { cr: String(crId) }),
           },
         }
       : null;

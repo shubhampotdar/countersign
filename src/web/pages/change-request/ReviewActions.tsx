@@ -10,16 +10,37 @@ import type { ReviewState } from './ReviewModal';
 import { T } from '../../../shared/glossary';
 import { takeLostFocus } from '../../components/focus-landing';
 
+/**
+ * Why the newest version's comparison is not on screen: still being made, paused by the server
+ * for too many requests (429), or failed. Approve waits for it whichever, and says which.
+ */
+export type NotShown = 'comparing' | 'paused' | 'failed';
+
+/** Beside the page's Approve. */
+export const APPROVE_WAITS: Record<NotShown, string> = {
+  comparing: 'Comparing versions… Approve once the changes are shown.',
+  paused: 'The comparison is paused: too many requests. Approve once the changes are shown.',
+  failed: 'The comparison could not be loaded. Approve once the changes are shown.',
+};
+
+/** In the review dialog, after "Approve once the changes are shown: ". */
+export const APPROVE_HELD: Record<NotShown, string> = {
+  comparing: 'the Changes tab is still comparing versions.',
+  paused: "the Changes tab's comparison is paused, after too many requests.",
+  failed: "the Changes tab's comparison could not be loaded.",
+};
+
 export function ReviewActions({
   myApproval,
   onReview,
-  comparing = false,
+  notShown = null,
 }: {
   myApproval: ReviewerState | undefined;
   onReview: (state: ReviewState) => void;
-  /** the Changes tab is still comparing the newest version: nothing on screen to approve yet */
-  comparing?: boolean;
+  /** why the newest version's comparison is not on screen; null when it is (nothing to wait for) */
+  notShown?: NotShown | null;
 }): ReactElement {
+  const comparing = notShown !== null;
   const version = myApproval?.versionNumber ? ` version ${myApproval.versionNumber}` : '';
   const waitsWhy = useId();
   return (
@@ -75,7 +96,7 @@ export function ReviewActions({
           {/* why it waits, in words beside it: a tooltip alone is not seen on touch or by keyboard */}
           {comparing ? (
             <span className="small muted" id={waitsWhy} data-testid="approve-waits">
-              Comparing versions… Approve once the changes are shown.
+              {notShown ? APPROVE_WAITS[notShown] : null}
             </span>
           ) : null}
         </>

@@ -8,6 +8,24 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { identityLimits, type LimitName } from '../../src/server/auth/core';
 import { SENDS_PER_PERSON } from '../../src/shared/api/webhooks';
+import { FOLDED_PER_SEARCH } from '../../src/server/work/tasks/context';
+import { TIMED_OUT_PARSES } from '../../src/server/work/pool';
+
+/**
+ * What a request is charged against each row's limit beyond its one (api/index.ts): the words the
+ * row's Cost cell gives for each charge, and the server's own numbers in them. Every other row
+ * costs one, and says so first.
+ */
+const CHARGES: Record<string, readonly string[]> = {
+  // folding a sheet's text for a search is charged to searches, never to the other reads
+  Searches: [
+    `1 for each ${FOLDED_PER_SEARCH === 1_000_000 ? 'million' : FOLDED_PER_SEARCH} characters folded`,
+  ],
+  'Files read again': [
+    '1 for each workbook read again',
+    `${TIMED_OUT_PARSES} for a task out of time`,
+  ],
+};
 
 /** Each row's limits, in the order its allowance names them. */
 const ROWS: Record<string, readonly (LimitName | 'webhookSends')[]> = {
@@ -100,6 +118,17 @@ describe('the table of limits', () => {
         name,
       ).toEqual(counts.map((max) => ({ max, minutes })));
     }
+  });
+
+  it('says what each request costs against it, as the server charges it', () => {
+    for (const name of Object.keys(ROWS)) {
+      const cost = cells(name)[3];
+      expect(cost, name).toMatch(/^1\b/);
+      for (const charge of CHARGES[name] ?? []) expect(cost, name).toContain(charge);
+    }
+    // folding is charged to one limit alone
+    const folding = Object.keys(ROWS).filter((name) => cells(name)[3].includes('folded'));
+    expect(folding).toEqual(['Searches']);
   });
 
   it('sets each at least twice the busiest use measured', () => {

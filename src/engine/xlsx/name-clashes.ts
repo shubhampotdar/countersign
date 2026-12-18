@@ -20,6 +20,7 @@
 import type { ConflictLog } from '../common/conflicts';
 import type { MergeConflict } from '../types';
 import { renameStructured } from './renames';
+import { encodeOoxmlText } from './ooxml-text';
 import type { DefinedNameModel, TableRange, WorkbookModel } from './types';
 
 type Side = 'main' | 'branch';
@@ -288,7 +289,7 @@ export function withNamesKept(xml: string, kept: readonly NameKept[]): string {
     const column = one.column;
     out = out.replace(/<(?:\w+:)?tableColumn\b[^>]*>/g, (open) =>
       (one.columnId !== undefined ? attribute(open, 'id') === one.columnId : false)
-        ? open.replace(/\bname="[^"]*"/, `name="${escape(column)}"`)
+        ? open.replace(/\bname="[^"]*"/, `name="${escape(encodeOoxmlText(column))}"`)
         : open,
     );
   }

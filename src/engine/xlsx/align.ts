@@ -39,6 +39,7 @@ import {
   cellList,
 } from './types';
 import { valueToString } from './values';
+import type { KeyNotUsedReason } from './key-reasons';
 
 export interface SheetAlignment {
   /** 0-based indices: row = index + 1 */
@@ -75,7 +76,7 @@ export interface RowKeysFound {
    * in one of the versions (or the column gone), or no value in it in both
    * versions (it pairs no rows)
    */
-  notUsed?: KeyColumnFound & { why: 'repeats' | 'empty' | 'missing' | 'unmatched' };
+  notUsed?: KeyColumnFound & { why: KeyNotUsedReason };
   /** the columns that could key the rows: a value in every record, all text or all whole numbers, none twice, in both versions */
   keyable: Array<KeyColumnFound & { kind: 'text' | 'number' }>;
   /**
@@ -1289,7 +1290,7 @@ function keyedBlocks(
 /** What the person's chosen column, or a column that could key the rows, holds: its records, or why it cannot key them. */
 type KeyCheck =
   | { a0: number; a1: number; records: number[]; header: string; kind: 'text' | 'number' | 'mixed' }
-  | { why: 'repeats' | 'empty' | 'missing'; header: string };
+  | { why: Exclude<KeyNotUsedReason, 'unmatched'>; header: string };
 
 /**
  * Whether column `colA` of the old sheet (and its paired `colB` of the new)
@@ -1308,6 +1309,12 @@ function keyColumnCheck(
 ): KeyCheck {
   const { constants, texts, numbers } = scanned(indexA, colA);
   const rows = [...constants.keys()].toSorted((x, y) => x - y);
+  // a column of formulas (an id built from other cells) holds no value typed for a record: what it
+  // shows follows the cells it reads (the twenty-third review, minor 7)
+  let formulas = 0;
+  for (const cell of indexA.byCol.get(colA) ?? NO_LINE) if (cell.formula) formulas++;
+  if (formulas >= MIN_KEYED_RECORDS && formulas > rows.length)
+    return { why: 'formulas', header: rows.length ? (textAt(indexA, rows[0], colA) ?? '') : '' };
   if (!rows.length || !constantsIn(indexB, colB).size)
     return { why: 'missing', header: headerAbove(indexA, colA, rows[0] ?? -1) };
   const first = rows[0];
@@ -1334,13 +1341,29 @@ function keyColumnCheck(
     seen.add(key);
     allText &&= texts.has(row);
     const n = numbers.get(row);
-    allWhole &&= n !== undefined && Number.isInteger(n);
+    // a date with no time of day is a whole number in Excel (the twenty-third review, minor 10)
+    allWhole &&= n !== undefined ? Number.isInteger(n) : wholeDay(indexA, row, colA);
   }
   const seenB = new Set<number>();
   for (const key of constantsIn(indexB, colB).values()) {
     if (seenB.has(key)) return { why: 'repeats', header };
     seenB.add(key);
   }
+  // a column numbering its rows (1, 2, 3, renumbered when a row comes or goes) says where a row
+  // stands, not which record it is: as keyedBlocks reads it, every record's number in a run on
+  // the old side, or two of them in a run on the new (the twenty-third review, must 1)
+  const numbersA = numbersIn(indexA, colA);
+  const numberingA = numberingIn(numbersA);
+  const numberingB = numberingIn(numbersIn(indexB, colB));
+  let inRunA = 0;
+  let inRunB = 0;
+  for (const row of records) {
+    const value = numbersA.get(row);
+    if (value === undefined) continue;
+    if (numberingA.has(value)) inRunA++;
+    if (numberingB.has(value)) inRunB++;
+  }
+  if (inRunA === records.length || inRunB >= 2) return { why: 'numbering', header };
   return {
     a0: records[0],
     a1: last,
@@ -1406,6 +1429,13 @@ function headerRow(index: SheetIndex, first: number, last: number): boolean {
   return countIn(lists.notText, first + 1, last) > 0;
 }
 
+/** Whether a cell (row 0-based, column 1-based) holds a date with no time of day. */
+function wholeDay(index: SheetIndex, row: number, column: number): boolean {
+  const value = index.sheet.cells[`${row + 1}:${column}`]?.value;
+  if (typeof value !== 'object' || value === null || !('date' in value)) return false;
+  return /^\d{4}-\d{2}-\d{2}(?:T00:00(?::00(?:\.0+)?)?Z?)?$/.test(value.date);
+}
+
 /** A constant text cell's text, by row (0-based) and column (1-based). */
 function textAt(index: SheetIndex, row: number, column: number): string | undefined {
   const cell = index.sheet.cells[`${row + 1}:${column}`];
@@ -1430,6 +1460,12 @@ function keyableColumns(
     const check = keyColumnCheck(indexA, indexB, pair.a + 1, pair.b + 1);
     if ('why' in check || check.kind === 'mixed' || check.records.length < MIN_KEYED_RECORDS)
       continue;
+    // a column that would pair no rows is no key to offer (it would be reported 'unmatched')
+    const inB = new Set(constantsIn(indexB, pair.b + 1).values());
+    const { constants } = scanned(indexA, pair.a + 1);
+    let shared = 0;
+    for (const row of check.records) if (inB.has(constants.get(row) as number)) shared++;
+    if (shared < 2) continue;
     out.push({ column: pair.a + 1, header: check.header, kind: check.kind });
   }
   return out;

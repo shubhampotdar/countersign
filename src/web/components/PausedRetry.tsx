@@ -41,14 +41,19 @@ export function PausedRetry({
   const left =
     clock && clock.for === error ? Math.max(0, Math.ceil((clock.ends - clock.now) / 1000)) : wait;
   return (
-    <output className="banner warn" data-testid={testId}>
+    <div className="banner warn" data-testid={testId}>
       <span className="grow">
-        Too many requests for now.{' '}
-        {left > 0 ? `Asking again in ${seconds(left)}.` : 'Asking again…'}
+        {/* said once: a count in a live region would be read out again every second */}
+        <output>
+          Too many requests for now: asked again by itself when the wait is over.
+        </output>{' '}
+        <span className="muted">
+          {left > 0 ? `Asking again in ${seconds(left)}.` : 'Asking again…'}
+        </span>
       </span>
       <button type="button" className="btn sm" onClick={onRetry}>
         Try again
       </button>
-    </output>
+    </div>
   );
 }

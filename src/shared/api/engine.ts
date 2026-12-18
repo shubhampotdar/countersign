@@ -62,6 +62,13 @@ export const SheetCounts = z.object({
   edits: Count,
   /** entries listed: every cell change and line, one each, and one for the sheet added, removed or renamed */
   changes: Count,
+  /**
+   * records moved within the sheet (matched by a row key, E5), and how many of them changed too:
+   * their rows are counted deleted and inserted as well, and these say which are one record
+   * moved. Absent when none moved
+   */
+  rowsMoved: Count.optional(),
+  rowsMovedEdited: Count.optional(),
 });
 export type SheetCounts = z.infer<typeof SheetCounts>;
 
@@ -128,6 +135,21 @@ export const DocxMergeStats = z.object({
 });
 export const MergeStats = z.union([XlsxMergeStats, DocxMergeStats]);
 export type MergeStats = z.infer<typeof MergeStats>;
+
+/**
+ * The counts declared above are the engine's, field for field, both ways: a count the engine adds
+ * (or drops) fails the type check here, rather than an answer at run time (route.ts refuses to
+ * send a field its schema does not declare). The rest of a diff is the engine's own type, kept as
+ * it is (`looseObject` below), so it needs no list.
+ */
+type SameKeys<A, B> = [Exclude<keyof A, keyof B>, Exclude<keyof B, keyof A>] extends [never, never]
+  ? true
+  : { notInBoth: Exclude<keyof A, keyof B> | Exclude<keyof B, keyof A> };
+export const COUNTS_ARE_THE_ENGINES: [
+  SameKeys<engine.SheetDiff['counts'], SheetCounts>,
+  SameKeys<engine.WorkbookDiff['counts'], WorkbookCounts>,
+  SameKeys<engine.DocDiff['counts'], DocCounts>,
+] = [true, true, true];
 
 /** A sheet's comparison: the engine's, with its counts declared. */
 export type SheetDiff = Omit<engine.SheetDiff, 'counts'> & { counts: SheetCounts };

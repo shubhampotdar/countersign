@@ -12,6 +12,8 @@ import type { CommentRow } from '../db/tables/comments';
 import type { ReviewState } from '../db/tables/reviews';
 import { checksAfterCommit } from './checks';
 import type { WorkflowCore } from './core';
+import { rowKeysId } from '../../shared/api/files';
+import { rowKeysInUse } from './comparisons';
 import { changedSinceShown, mustReview } from './files';
 import { WORKSPACE_ACTIONS } from '../auth/policy';
 
@@ -182,6 +184,8 @@ export function review(
     body: body.trim(),
     versionId: reviewed.id,
     versionSha: reviewed.blob,
+    // what the comparison reviewed matched rows by: an approval counts for that one alone
+    rowKeys: rowKeysId(rowKeysInUse(db, cr.fileId)),
   });
   db.reviewers.add(crId, actor);
   db.changeRequests.touch(crId);

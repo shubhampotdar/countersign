@@ -7,6 +7,7 @@
  * value twice, a record without one, nothing in it), the rows then matched as
  * they would be without it.
  */
+import ExcelJS from 'exceljs';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { buildDiffContext, diffWorkbooks, type RowKey } from '../../src/engine/xlsx/diff';
@@ -77,18 +78,18 @@ describe('a chosen key column', () => {
     const base: Row[] = [
       HEAD,
       [101, 'Ash', 'North', 10],
-      [102, 'Birch', 'South', 20],
-      [103, 'Cedar', 'East', 30],
-      [104, 'Dogwood', 'West', 40],
-      [105, 'Elm', 'North', 50],
+      [205, 'Birch', 'South', 20],
+      [312, 'Cedar', 'East', 30],
+      [418, 'Dogwood', 'West', 40],
+      [527, 'Elm', 'North', 50],
     ];
     const next: Row[] = [
       HEAD,
-      [104, 'Fir', 'Central', 41],
-      [102, 'Gum', 'Coast', 21],
-      [105, 'Hazel', 'Uplands', 51],
+      [418, 'Fir', 'Central', 41],
+      [205, 'Gum', 'Coast', 21],
+      [527, 'Hazel', 'Uplands', 51],
       [101, 'Ivy', 'Lowlands', 11],
-      [103, 'Juniper', 'Islands', 31],
+      [312, 'Juniper', 'Islands', 31],
     ];
     const paired = await pairing(base, next, [{ sheet: 's1', column: 1 }]);
     for (let r = 2; r <= 6; r++) {
@@ -101,9 +102,8 @@ describe('a chosen key column', () => {
       uncertain: [],
       key: { column: 1, header: 'ID', named: true },
       keyable: [
+        // every name and amount retyped: those columns would pair nothing, so none is offered
         { column: 1, header: 'ID', kind: 'number' },
-        { column: 2, header: 'Name', kind: 'text' },
-        { column: 4, header: 'Amount', kind: 'number' },
       ],
       keyNotUsed: null,
     });
@@ -235,27 +235,197 @@ describe('a merge by a chosen key', () => {
     const base: Row[] = [
       HEAD,
       [101, 'Ash', 'North', 10],
-      [102, 'Birch', 'South', 20],
-      [103, 'Cedar', 'East', 30],
-      [104, 'Dogwood', 'West', 40],
+      [205, 'Birch', 'South', 20],
+      [312, 'Cedar', 'East', 30],
+      [418, 'Dogwood', 'West', 40],
     ];
-    // Main sorts by amount descending and retypes the regions; the draft edits 102's amount
+    // Main sorts by amount descending and retypes the regions; the draft edits 205's amount
     const main: Row[] = [
       HEAD,
-      [104, 'Dogwood', 'W', 40],
-      [103, 'Cedar', 'E', 30],
-      [102, 'Birch', 'S', 20],
+      [418, 'Dogwood', 'W', 40],
+      [312, 'Cedar', 'E', 30],
+      [205, 'Birch', 'S', 20],
       [101, 'Ash', 'N', 10],
     ];
-    const draft: Row[] = base.map((row) => (row[0] === 102 ? [102, 'Birch', 'South', 25] : row));
+    const draft: Row[] = base.map((row) => (row[0] === 205 ? [205, 'Birch', 'South', 25] : row));
     const [b, m, d] = await Promise.all([base, main, draft].map(parse));
     const result = xlsxEngine.merge(b, m, d, {}, { rowKeys: [{ sheet: 'S1', column: 1 }] });
     expect(result.conflicts.filter((c) => c.resolution === undefined)).toEqual([]);
     const sheet = result.model.sheets[0];
     const at = (r: number, c: number) => sheet.cells[`${r}:${c}`]?.value;
     const rowOf = (id: number) => [2, 3, 4, 5].find((r) => at(r, 1) === id) as number;
-    expect(at(rowOf(102), 4)).toBe(25);
-    expect(at(rowOf(102), 3)).toBe('S');
+    expect(at(rowOf(205), 4)).toBe(25);
+    expect(at(rowOf(205), 3)).toBe('S');
     expect(at(rowOf(101), 4)).toBe(10);
+  });
+});
+
+describe('a two-way comparison names records moved (movedRows)', () => {
+  const base: Row[] = [
+    HEAD,
+    ['Ash', 'A-1', 'North', 10],
+    ['Birch', 'A-2', 'South', 20],
+    ['Cedar', 'A-3', 'East', 30],
+    ['Dogwood', 'A-4', 'West', 40],
+    ['Elm', 'A-5', 'North', 50],
+  ];
+  const moved = async (a: Row[], b: Row[], rowKeys: RowKey[] = []) =>
+    diffWorkbooks(await parse(a), await parse(b), undefined, { rowKeys }).sheets[0];
+
+  it('a row moved whole: moved, not edited; the rows still read as deleted and inserted', async () => {
+    const next: Row[] = [HEAD, base[1], base[2], base[3], base[5], base[4]];
+    const sheet = await moved(base, next);
+    expect(sheet.movedRows).toEqual([{ from: 5, to: 6, edited: false, label: 'Dogwood' }]);
+    expect(sheet.structural.map((one) => one.kind).toSorted()).toEqual([
+      'row-deleted',
+      'row-inserted',
+    ]);
+  });
+
+  it('a row moved and edited names the columns that changed, by header', async () => {
+    const next: Row[] = [HEAD, ['Dogwood', 'A-4', 'West', 45], base[1], base[2], base[3], base[5]];
+    expect((await moved(base, next)).movedRows).toEqual([
+      {
+        from: 5,
+        to: 2,
+        edited: true,
+        label: 'Dogwood',
+        differing: [{ column: 4, header: 'Amount' }],
+      },
+    ]);
+  });
+
+  it('by a named key: every other cell changed, still the record moved; the key never differs', async () => {
+    const ids: Row[] = [
+      HEAD,
+      [101, 'Ash', 'North', 10],
+      [205, 'Birch', 'South', 20],
+      [312, 'Cedar', 'East', 30],
+      [418, 'Dogwood', 'West', 40],
+    ];
+    const next: Row[] = [HEAD, [418, 'Fir', 'Central', 41], ids[1], ids[2], ids[3]];
+    const rows = (await moved(ids, next, [{ sheet: 'S1', column: 1 }])).movedRows;
+    expect(rows).toEqual([
+      {
+        from: 5,
+        to: 2,
+        edited: true,
+        label: 'Dogwood',
+        differing: [
+          { column: 2, header: 'Name' },
+          { column: 3, header: 'Region' },
+          { column: 4, header: 'Amount' },
+        ],
+      },
+    ]);
+    // the key alone the same, and the rest too: moved, not edited
+    const same = await moved(
+      ids,
+      [HEAD, ids[4], ids[1], ids[2], ids[3]],
+      [{ sheet: 'S1', column: 1 }],
+    );
+    expect(same.movedRows).toEqual([{ from: 5, to: 2, edited: false, label: 'Dogwood' }]);
+  });
+
+  it('the summary and counts say which deleted and inserted rows are records moved', async () => {
+    const next: Row[] = [HEAD, ['Dogwood', 'A-4', 'West', 45], base[1], base[2], base[3], base[5]];
+    const diff = diffWorkbooks(await parse(base), await parse(next));
+    expect(diff.summary).toContain('1 record moved and edited');
+    expect(diff.counts).toMatchObject({ rowsMoved: 1, rowsMovedEdited: 1 });
+    const sorted = [HEAD, ...base.slice(1).toReversed()];
+    expect(diffWorkbooks(await parse(base), await parse(sorted)).summary).toMatch(
+      /\d+ records moved(?! and)/,
+    );
+  });
+
+  it('nothing moved: no field', async () => {
+    const next = base.map((row) => (row[0] === 'Cedar' ? ['Cedar', 'A-3', 'East', 31] : row));
+    expect((await moved(base, next)).movedRows).toBeUndefined();
+  });
+});
+
+describe('a column that numbers its rows is no key (the twenty-third review, must 1)', () => {
+  // a ledger no other column tells apart: Main inserts a line as No. 3 and renumbers; the draft
+  // writes "paid" on line 3 (Fees North 100), which is Main's No. 4
+  const head: Row = ['No.', 'Item', 'Region', 'Amount', 'Note'];
+  const records: Row[] = [
+    ['Rent', 'North', 100],
+    ['Rent', 'South', 100],
+    ['Fees', 'North', 100],
+    ['Fees', 'South', 200],
+    ['Rent', 'North', 200],
+  ];
+  const numbered = (rows: Row[]): Row[] => [head, ...rows.map((row, i): Row => [i + 1, ...row])];
+  const base = numbered(records);
+  const main = numbered([...records.slice(0, 2), ['Rent', 'East', 300], ...records.slice(2)]);
+  const draft = numbered(records.map((row, i) => (i === 2 ? [...row, 'paid'] : row)));
+
+  it('is not offered, and chosen, is not used: numbering', async () => {
+    const found = await matching(base, main, [{ sheet: 'S1', column: 1 }]);
+    expect(found?.keyable.map((one) => one.column)).not.toContain(1);
+    expect(found?.keyNotUsed).toEqual({ column: 1, header: 'No.', why: 'numbering' });
+    expect(found?.key?.named).not.toBe(true);
+  });
+
+  it('chosen, the merge writes "paid" on Fees North 100, as with no key', async () => {
+    for (const rowKeys of [[{ sheet: 'S1', column: 1 }], []]) {
+      const [b, m, d] = await Promise.all([base, main, draft].map(parse));
+      const result = xlsxEngine.merge(b, m, d, {}, { rowKeys });
+      expect(result.conflicts.filter((c) => c.resolution === undefined)).toEqual([]);
+      const sheet = result.model.sheets[0];
+      const at = (r: number, c: number) => sheet.cells[`${r}:${c}`]?.value;
+      const paid = [2, 3, 4, 5, 6, 7].filter((r) => at(r, 5) === 'paid');
+      expect(paid.map((r) => [at(r, 2), at(r, 3), at(r, 4)])).toEqual([['Fees', 'North', 100]]);
+    }
+  });
+});
+
+/** A sheet of real dates (date-styled cells), a description and an amount per row. */
+async function datedBook(days: string[]) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('S1');
+  sheet.addRow(['Date', 'Desc', 'Amount']);
+  days.forEach((day, i) => sheet.addRow([new Date(`${day}T00:00:00Z`), `d${i}`, i]));
+  sheet.getColumn(1).numFmt = 'yyyy-mm-dd';
+  return xlsxEngine.parse(Buffer.from(await workbook.xlsx.writeBuffer()));
+}
+
+describe('formula and date key columns (the twenty-third review, minors 7 and 10)', () => {
+  it('a column of formulas is no key: formulas', async () => {
+    const records: Row[] = [
+      ['Ash', 'North', 10],
+      ['Birch', 'South', 20],
+      ['Cedar', 'East', 30],
+      ['Dogwood', 'West', 40],
+    ];
+    const xml = (rows: Row[]) =>
+      buildZip(
+        workbookParts([
+          worksheet(
+            `<sheetData><row r="1">${['ID', 'Name', 'Region', 'Amount'].map((v, c) => cell(`${LETTERS[c]}1`, v)).join('')}</row>${rows
+              .map(
+                (row, i) =>
+                  `<row r="${i + 2}"><c r="A${i + 2}" t="str"><f>B${i + 2}&amp;"-"&amp;C${i + 2}</f><v>${row[0]}-${row[1]}</v></c>${row
+                    .map((v, c) => cell(`${LETTERS[c + 1]}${i + 2}`, v))
+                    .join('')}</row>`,
+              )
+              .join('')}</sheetData>`,
+          ),
+        ]),
+      );
+    const [a, b] = await Promise.all(
+      [records, records.toReversed()].map((rows) => xlsxEngine.parse(xml(rows))),
+    );
+    const found = diffWorkbooks(a, b, undefined, { rowKeys: [{ sheet: 'S1', column: 1 }] })
+      .sheets[0].rowMatching;
+    expect(found?.keyNotUsed).toEqual({ column: 1, header: 'ID', why: 'formulas' });
+    expect(found?.keyable.map((one) => one.column)).not.toContain(1);
+  });
+
+  it('a column of dates with no time of day is offered as a number key', async () => {
+    const days = ['2026-01-05', '2026-01-06', '2026-01-07', '2026-01-08', '2026-01-09'];
+    const [a, b] = await Promise.all([datedBook(days), datedBook(days.toReversed())]);
+    const found = diffWorkbooks(a, b).sheets[0].rowMatching;
+    expect(found?.keyable).toContainEqual({ column: 1, header: 'Date', kind: 'number' });
   });
 });

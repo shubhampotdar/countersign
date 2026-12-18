@@ -193,6 +193,28 @@ describe('a comparison of stored versions', () => {
     expect(api.calls.filter((c) => c.path === TRACE)).toHaveLength(1);
   });
 
+  it('follows formulas and finds by the request’s row keys, in a request’s comparison', async () => {
+    const TRACE_CR = `${TRACE}&cr=5`;
+    const FIND_CR = '/versions/7/compare/8/find?sheet=Model&q=total&cr=5';
+    const api = fakeApi({
+      [windowOf(7)]: answer([1, 100], [1, 3], [cell(2, 2, '1,000')]),
+      [windowOf(8)]: answer([1, 100], [1, 3], [cell(2, 2, '1,100')]),
+      [TRACE_CR]: { trace: { feeds: ['IRR'], feedsCount: 1 } },
+      [FIND_CR]: { matches: [{ side: 'new', r: 2, c: 2, in: 'value' }], count: 1, more: false },
+    });
+    render(<XlsxDiffView diff={DIFF} versions={{ before: 7, after: 8 }} crId={5} />);
+    await waitFor(() => drawnCell(2, 2));
+    fireEvent.click(drawnCell(2, 2));
+    await waitFor(() => expect(screen.getByTestId('cell-feeds').textContent).toContain('IRR'));
+    fireEvent.click(screen.getByRole('button', { name: 'Find in this sheet' }));
+    const box = await screen.findByRole('searchbox', { name: 'Find in this sheet' });
+    fireEvent.change(box, { target: { value: 'total' } });
+    await waitFor(() => expect(screen.getByTestId('find-count').textContent).toBe('1 of 1'));
+    expect(
+      api.calls.map((c) => c.path).filter((p) => p.includes('/trace/') || p.includes('/find')),
+    ).toEqual([TRACE_CR, FIND_CR]);
+  });
+
   it('does not ask about a cell with nothing to follow', async () => {
     const api = fakeApi({
       [windowOf(7)]: answer([1, 100], [1, 3], [cell(1, 1, 'Rent')]),
@@ -586,8 +608,13 @@ describe('a cell longer than the page shows (eighteenth look, must 1)', () => {
     fireEvent.click(drawnCell(1, 2));
     const after = screen.getByTestId('cell-after');
     expect(after.textContent).toContain('Shown cut at 2,000 characters.');
-    fireEvent.click(within(after).getByRole('button', { name: 'Show all' }));
+    // pressed from the keyboard: the button goes once all is shown, so the focus moves to the text,
+    // which is read out from there, never dropped to the page (nineteenth look, should 4)
+    const showAll = within(after).getByRole('button', { name: 'Show all' });
+    showAll.focus();
+    fireEvent.click(showAll);
     await waitFor(() => expect(within(after).getByTestId('cell-value').textContent).toBe(LONG));
     expect(after.textContent).not.toContain('Shown cut');
+    expect(document.activeElement).toBe(within(after).getByTestId('cell-value'));
   });
 });

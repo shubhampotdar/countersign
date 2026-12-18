@@ -18,6 +18,8 @@ export interface ReviewRow {
   dismissed: boolean;
   dismissedReason: string | null;
   dismissedAt: string | null;
+  /** the file's row keys when it was given (`rowKeysId`); null when given before they were kept */
+  rowKeys: string | null;
 }
 
 export class Reviews {
@@ -39,15 +41,17 @@ export class Reviews {
     body: string;
     versionId: number;
     versionSha: string;
+    rowKeys: string;
   }): void {
     this.sql.run(
-      'INSERT INTO reviews (cr_id, user_id, state, body, version_id, version_sha, created_at) VALUES (?,?,?,?,?,?,?)',
+      'INSERT INTO reviews (cr_id, user_id, state, body, version_id, version_sha, row_keys, created_at) VALUES (?,?,?,?,?,?,?,?)',
       r.crId,
       r.userId,
       r.state,
       r.body,
       r.versionId,
       r.versionSha,
+      r.rowKeys,
       timestamp(),
     );
   }

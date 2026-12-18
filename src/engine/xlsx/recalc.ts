@@ -1695,7 +1695,11 @@ const INPUT_ERRORS = new Set(['#VALUE!', '#NUM!']);
  * 2.22813884246865, the exact 2.22813885198627; CHISQ.INV(0.95,1)
  * 3.84145882064506, the exact 3.84145882069412 (1.95996398454005 squared).
  * NORM.INV, NORM.S.INV, LOGNORM.INV and their old names came out exact, and
- * the yields the engine does not have (#NAME?, already marked).
+ * the yields the engine does not have (#NAME?, already marked). Of the
+ * functions built on an inverse, CONFIDENCE.T takes the t inverse (jstat's
+ * tci), so it is marked with it (the twenty-third review, should 5);
+ * CONFIDENCE.NORM takes the normal one, exact. No other function calls an
+ * inverse: T.TEST, CHISQ.TEST and the rest read the distributions forward.
  */
 const ITERATED: ReadonlySet<string> = new Set([
   'XIRR',
@@ -1712,6 +1716,7 @@ const ITERATED: ReadonlySet<string> = new Set([
   'BETAINV',
   'GAMMA.INV',
   'GAMMAINV',
+  'CONFIDENCE.T',
 ]);
 
 /**

@@ -271,6 +271,13 @@ describe('each number shown is the engine’s field', () => {
     expect(combinedText(xlsx, false)).toBe(
       ' (12 cells from Main, 3 cells from the draft, 2 rows inserted)',
     );
+    // rows deleted are said as rows inserted are (nineteenth look, minor)
+    expect(combinedText({ ...xlsx, rowsDeleted: 3 }, false)).toBe(
+      ' (12 cells from Main, 3 cells from the draft, 2 rows inserted, 3 rows deleted)',
+    );
+    expect(combinedText({ ...xlsx, rowsInserted: 0, rowsDeleted: 1 }, false)).toBe(
+      ' (12 cells from Main, 3 cells from the draft, 1 row deleted)',
+    );
     // an answer without a count the contract requires: said not known, never 0
     const partial = { fromBranch: 3 } as unknown as MergePreview['stats'];
     expect(combinedText(partial, true)).toContain('paragraphs (how many not known)');

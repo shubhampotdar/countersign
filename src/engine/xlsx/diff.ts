@@ -30,6 +30,8 @@ import { alsoDifferent } from './also-different';
 import { DEFAULT_LIMITS } from '../common/limits';
 import { residueDifferences } from './residue';
 import { sideMoves } from './moves';
+import type { KeyNotUsedReason } from './key-reasons';
+import { cellText } from './moved-rows';
 
 /** Each listing phrase of a diff's `alsoDifferent` with every place it lists (it shows three). */
 const placesSaid = new WeakMap<WorkbookDiff, Map<string, string[]>>();
@@ -120,6 +122,13 @@ export interface DiffCounts {
    * that. On a workbook, the one count of changes (below)
    */
   changes?: number;
+  /**
+   * Records moved within the sheet (`SheetDiff.movedRows`), and how many of
+   * them changed too. Their rows are counted deleted and inserted as well;
+   * these say which of those are one record moved. Absent when none moved.
+   */
+  rowsMoved?: number;
+  rowsMovedEdited?: number;
 }
 
 export interface SheetDiff {
@@ -153,8 +162,17 @@ export interface SheetDiff {
     /** the earlier version's columns that could key the rows: a value in every record, all text or all whole numbers, none twice, in both versions */
     keyable: Array<KeyColumnFound & { kind: 'text' | 'number' }>;
     /** a column the person chose that does not key the rows, and why; the rows are then matched as they would be without it */
-    keyNotUsed: (KeyColumnFound & { why: 'repeats' | 'empty' | 'missing' | 'unmatched' }) | null;
+    keyNotUsed: (KeyColumnFound & { why: KeyNotUsedReason }) | null;
   };
+  /**
+   * Records moved within the sheet (E5): the earlier version's row `from` is
+   * the later version's row `to` (both 1-based, each once). The rows still
+   * read as deleted and inserted in `rows`, `structural` and the counts;
+   * this pairs them. `edited`: some cell of the record changed too, the
+   * earlier version's columns in `differing` (sorted; never the key column
+   * the rows were matched by). Absent when nothing moved.
+   */
+  movedRows?: MovedRow[];
 }
 
 /** A workbook diff: its sheets, and a list for each other kind of item (seam 6; absent from diffs saved before them). */
@@ -208,7 +226,8 @@ export interface DiffContext {
 }
 
 /** The counts every list gives, each set by the engine. */
-type ListedCounts = Required<DiffCounts>;
+type ListedCounts = Required<Omit<DiffCounts, 'rowsMoved' | 'rowsMovedEdited'>> &
+  Pick<DiffCounts, 'rowsMoved' | 'rowsMovedEdited'>;
 
 /** The counts kept by kind; the others are worked out from them (`withTotals`). */
 const KIND_COUNTS = [
@@ -445,6 +464,10 @@ export function diffWorkbooks(
     if (sheet.status === 'renamed') counts.sheetsRenamed++;
     if (hasChanges(sheet.counts)) counts.sheetsChanged++;
     addCounts(counts, sheet.counts);
+    if (sheet.counts.rowsMoved) {
+      counts.rowsMoved = (counts.rowsMoved ?? 0) + sheet.counts.rowsMoved;
+      counts.rowsMovedEdited = (counts.rowsMovedEdited ?? 0) + (sheet.counts.rowsMovedEdited ?? 0);
+    }
   }
   // what the workbook holds besides its cells (names, rules, filters, parts) is read over records:
   // a record a sort moved takes its row's ranges with it, so a sort alone changes none of them
@@ -711,6 +734,7 @@ function diffSheet(
     (p, q) =>
       p.newR - q.newR || p.newC - q.newC || CHANGE_TYPE_ORDER[p.type] - CHANGE_TYPE_ORDER[q.type],
   );
+  const movedRows = movedRowsOf(sheetA, sheetB, alignment);
   let status: SheetDiff['status'] = 'unchanged';
   if (sheetA.name !== sheetB.name) status = 'renamed';
   else if (changes.length + structural.length > 0) status = 'modified';
@@ -725,9 +749,94 @@ function diffSheet(
     changes,
     runs: groupRuns(changes, sheetB),
     structural,
-    counts: sheetCountsOf(changes, structural, status === 'renamed' ? 1 : 0),
+    counts: {
+      ...sheetCountsOf(changes, structural, status === 'renamed' ? 1 : 0),
+      ...(movedRows
+        ? {
+            rowsMoved: movedRows.length,
+            rowsMovedEdited: movedRows.filter((move) => move.edited).length,
+          }
+        : {}),
+    },
     rowMatching: rowMatchingOf(alignment),
+    ...(movedRows ? { movedRows } : {}),
   };
+}
+
+/** A record moved within a sheet (`SheetDiff.movedRows`). */
+export interface MovedRow {
+  from: number;
+  to: number;
+  edited: boolean;
+  /** the row's label in the earlier version, as `StructuralChange.label` */
+  label?: string;
+  /** when edited: the earlier version's columns whose cell changed */
+  differing?: KeyColumnFound[];
+}
+
+/**
+ * The records a sheet's later version moved (moves.ts, as the merge reads
+ * them), each with the columns of it that changed. A column's header is the
+ * text in the sheet's header row: its first row holding anything, when that
+ * row holds only text and a row below holds something else.
+ */
+function movedRowsOf(
+  sheetA: SheetModel,
+  sheetB: SheetModel,
+  alignment: SheetAlignment,
+): MovedRow[] | undefined {
+  const moves = sideMoves(sheetA, sheetB, alignment.rows, alignment.cols, alignment.keys?.movedBy);
+  if (!moves.size) return undefined;
+  const columns: Array<[number, number]> = [];
+  for (const pair of alignment.cols)
+    if (pair.a !== null && pair.b !== null) columns.push([pair.a + 1, pair.b + 1]);
+  const keyColumn = alignment.keys?.movedBy?.a;
+  const head = headerRowOf(sheetA);
+  const headerOf = (column: number): string => {
+    if (head === undefined) return '';
+    const cell = sheetA.cells[`${head}:${column}`];
+    return cell && !cell.formula && typeof cell.value === 'string' ? cell.value : '';
+  };
+  const out: MovedRow[] = [];
+  for (const [from, move] of [...moves].toSorted((x, y) => x[0] - y[0])) {
+    const differing: KeyColumnFound[] = [];
+    for (const [colA, colB] of columns) {
+      if (colA === keyColumn) continue;
+      const before = cellText(sheetA.cells[`${from}:${colA}`]);
+      const after = cellText(sheetB.cells[`${move.row}:${colB}`]);
+      if (before !== after) differing.push({ column: colA, header: headerOf(colA) });
+    }
+    const label = lineHolds(sheetA, 'row', from) ? rowLabel(sheetA, from) : undefined;
+    out.push({
+      from,
+      to: move.row,
+      edited: differing.length > 0,
+      ...(label === undefined ? {} : { label }),
+      ...(differing.length ? { differing } : {}),
+    });
+  }
+  return out;
+}
+
+/** The sheet's header row (1-based): its first row holding anything, when only text, with a row below holding something else. */
+function headerRowOf(sheet: SheetModel): number | undefined {
+  let first: number | undefined;
+  for (const cell of cellList(sheet))
+    if (!isEmptyValue(cell) && (first === undefined || cell.r < first)) first = cell.r;
+  if (first === undefined) return undefined;
+  let onlyText = true;
+  let otherBelow = false;
+  for (const cell of cellList(sheet)) {
+    if (isEmptyValue(cell)) continue;
+    const text = !cell.formula && typeof cell.value === 'string';
+    if (cell.r === first && !text) onlyText = false;
+    if (cell.r > first && !text) otherBelow = true;
+  }
+  return onlyText && otherBelow ? first : undefined;
+}
+
+function isEmptyValue(cell: CellModel): boolean {
+  return !cell.formula && (cell.value === null || cell.value === undefined || cell.value === '');
 }
 
 /** How a sheet's rows were matched (E5), from its alignment. */
@@ -790,6 +899,13 @@ function workbookEntries(diff: WorkbookDiff, items: WorkbookItemChanges): number
   return entries;
 }
 
+/** "2 records moved", "1 record moved and edited", "3 records moved (1 edited)". */
+function movedNote(moved: number, edited: number): string {
+  if (!edited) return `${plural(moved, 'record')} moved`;
+  if (edited === moved) return `${plural(moved, 'record')} moved and edited`;
+  return `${plural(moved, 'record')} moved (${edited} edited)`;
+}
+
 /** One line for a change list header, e.g. "3 cells changed on 1 sheet: 3 recalculated; 1 row inserted". */
 function summarize(counts: WorkbookDiff['counts']): string {
   const cells = counts.input + counts.formula + counts.recalc + counts.format;
@@ -808,6 +924,8 @@ function summarize(counts: WorkbookDiff['counts']): string {
   if (counts.rowsInserted) structure.push(`${plural(counts.rowsInserted, 'row')} inserted`);
   if (counts.rowsAdded) structure.push(`${plural(counts.rowsAdded, 'row')} added at the end`);
   if (counts.rowsDeleted) structure.push(`${plural(counts.rowsDeleted, 'row')} deleted`);
+  // of those, records moved: one record, its row deleted at one place and added at another
+  if (counts.rowsMoved) structure.push(movedNote(counts.rowsMoved, counts.rowsMovedEdited ?? 0));
   if (counts.colsInserted) structure.push(`${plural(counts.colsInserted, 'column')} inserted`);
   if (counts.colsAdded) structure.push(`${plural(counts.colsAdded, 'column')} added at the end`);
   if (counts.colsDeleted) structure.push(`${plural(counts.colsDeleted, 'column')} deleted`);

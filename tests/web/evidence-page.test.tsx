@@ -189,6 +189,47 @@ describe('the evidence page', () => {
     );
   });
 
+  it('says whether the column was chosen or found by the comparison (nineteenth look, minor)', async () => {
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        rowMatching: [
+          { sheet: 'Invoices', by: 'key', uncertainRows: 0 },
+          { sheet: 'Leases', by: 'key', uncertainRows: 0 },
+        ],
+        rowsMatchedByKey: [
+          { sheet: 'Invoices', column: 3, header: 'Invoice No', named: true },
+          { sheet: 'Leases', column: 1, header: 'Lease ID', named: false },
+        ],
+      },
+    });
+    expect((await screen.findByTestId('evidence-row-matching')).textContent).toBe(
+      'How rows were matched. The rows of Invoices were matched by column C (Invoice No), as chosen for the sheet. ' +
+        'The rows of Leases were matched by column A (Lease ID), which the comparison found: no value is in it twice.',
+    );
+  });
+
+  it('says when a chosen column was not used, and why', async () => {
+    openEvidence(DEMO_INSTANCE, {
+      ...evidence,
+      whatChanged: {
+        ...evidence.whatChanged,
+        rowMatching: [
+          {
+            sheet: 'Invoices',
+            by: 'content',
+            uncertainRows: 0,
+            keyNotUsed: { column: 2, header: 'Amount', why: 'repeats' },
+          },
+        ],
+      },
+    });
+    expect((await screen.findByTestId('evidence-row-matching')).textContent).toBe(
+      'How rows were matched. The rows of Invoices were matched by what they hold. Column B (Amount) was chosen to match them, but a value is in it twice, so it was not used.',
+    );
+  });
+
   it('says nothing of how rows were matched for a document, or a pack made before it was recorded', async () => {
     openEvidence(DEMO_INSTANCE);
     await screen.findByTestId('evidence-selfcheck');

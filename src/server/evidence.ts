@@ -24,7 +24,7 @@ import { selfCheckOf, storedNotCarried } from './not-carried';
 import type { ReviewVerdict } from './workflow/approvals';
 import type { MergeDecision } from './workflow/merge';
 import { attempt, CHANGES_NOT_CHECKED, MERGE_NOT_CHECKED, valueOr } from './workflow/read-refusals';
-import { keysFor } from './workflow/comparisons';
+import { requestRowKeys } from './workflow/comparisons';
 
 export const EVIDENCE_FORMAT = 'countersign.evidence/1';
 
@@ -399,7 +399,8 @@ async function assemble(
           kind: file.kind,
           base: modelRef(base),
           head: modelRef(head),
-          ...keysFor(db, file.id),
+          // a merged request's as it was merged, never the file's today
+          ...((keys) => (keys.length ? { rowKeys: keys } : {}))(requestRowKeys(wf, crId).keys),
         }),
       )
     : { ok: true as const, value: { summary: '', items: [], notices: [], notRecalculated: [] } };

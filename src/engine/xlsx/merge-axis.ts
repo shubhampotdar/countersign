@@ -16,6 +16,7 @@ import {
   lineDeleteEditConflict,
   lineReplaceConflict,
   lineReplaceEditConflict,
+  keyRenamedOntoAddedConflict,
   rowAddAddConflict,
   type Axis,
   type Span,
@@ -106,7 +107,11 @@ export interface AxisMergeResult {
   deleted: number;
   /** what the merge did with lines both sides added past the end, when it moved one side's */
   notices?: string[];
-  /** moved copies left out because the record's own line is in the merge (`copies`) */
+  /**
+   * a side's lines left out because the record is in the merge already: moved
+   * copies whose record's own line is in it (`copies`), and a row the draft
+   * added that holds what a row Main added elsewhere holds (`sameKeyAddedApart`)
+   */
   copiesLeftOut?: Array<{ side: Side; line: number }>;
   /** lines of the starting point kept because a decision left out their moved copy (`copies`) */
   recordsRestored?: number[];
@@ -386,11 +391,18 @@ function sameKeyAdded(
     return { text: valueToString(cell.value), token: `${typeof cell.value}${String(cell.value)}` };
   };
   const dropped = { main: new Set<number>(), branch: new Set<number>() };
+  // a record a side moved (a sort) is no line it added: only lines both sides added can clash
+  // (the twenty-third review, should 3)
+  const copy = (side: Side, line: number) => !!input.copies?.[side]?.has(line);
   for (const mainLine of mainLines) {
+    if (copy('main', mainLine)) continue;
     const ours = keyOf(input.main, mainLine);
     if (!ours) continue;
     const branchLine = branchLines.find(
-      (line) => !dropped.branch.has(line) && keyOf(input.branch, line)?.token === ours.token,
+      (line) =>
+        !dropped.branch.has(line) &&
+        !copy('branch', line) &&
+        keyOf(input.branch, line)?.token === ours.token,
     );
     if (branchLine === undefined) continue;
     // a record holds more than its key on both sides: a word typed below the data is no record
@@ -421,6 +433,126 @@ function sameKeyAdded(
     mainLines: mainLines.filter((line) => !dropped.main.has(line)),
     branchLines: branchLines.filter((line) => !dropped.branch.has(line)),
   };
+}
+
+/**
+ * Rows both sides added under one key, in different gaps (the twenty-third
+ * review, should 4): one record, so it is in the merge once. Rows that hold
+ * the same are one row, Main's, where Main put it; rows that differ are
+ * asked as `sameKeyAdded` asks rows added in one gap. The lines a decision
+ * leaves out are taken out of the side's inserted lines.
+ */
+function sameKeyAddedApart(
+  input: AxisMergeInput,
+  main: SideLayout,
+  branch: SideLayout,
+  log: ConflictLog,
+): Array<{ side: Side; line: number }> {
+  const folded: Array<{ side: Side; line: number }> = [];
+  if (input.axis !== 'row' || (!main.insertedBefore.size && !branch.insertedBefore.size))
+    return folded;
+  const key = keyColumnOf(input.base);
+  if (key === null) return folded;
+  const tokenOf = (sheet: SheetModel, line: number) => {
+    const cell = sheet.cells[`${line}:${key}`];
+    if (!cell || cell.formula || typeof cell.value !== 'string' || !cell.value.trim())
+      return undefined;
+    return { text: valueToString(cell.value), token: `${typeof cell.value}${String(cell.value)}` };
+  };
+  const copy = (side: Side, line: number) => !!input.copies?.[side]?.has(line);
+  // the draft's added lines by key, with the gap each is in
+  const branchByKey = new Map<string, { line: number; gap: number }>();
+  for (const [gap, lines] of branch.insertedBefore)
+    for (const line of lines) {
+      if (copy('branch', line) || !isRecordLine(input.branch, line)) continue;
+      const found = tokenOf(input.branch, line);
+      if (found) branchByKey.set(found.token, { line, gap });
+    }
+  const drop = { main: new Set<number>(), branch: new Set<number>() };
+  for (const [gap, lines] of main.insertedBefore)
+    for (const mainLine of lines) {
+      if (copy('main', mainLine) || !isRecordLine(input.main, mainLine)) continue;
+      const ours = tokenOf(input.main, mainLine);
+      const theirs = ours && branchByKey.get(ours.token);
+      // added in one gap: `sameKeyAdded` and `insertedLines` have them
+      if (!ours || !theirs || theirs.gap === gap) continue;
+      const mainCells = lineCells(input.main, 'row', mainLine);
+      const branchCells = lineCells(input.branch, 'row', theirs.line);
+      const same =
+        mainCells.size === branchCells.size &&
+        [...mainCells].every(([at, text]) => branchCells.get(at) === text);
+      if (same) {
+        drop.branch.add(theirs.line);
+        folded.push({ side: 'branch', line: theirs.line });
+        continue;
+      }
+      const choice = log.decide(
+        rowAddAddConflict({
+          sheetName: input.sheetName,
+          base: input.base,
+          main: input.main,
+          branch: input.branch,
+          mainLine,
+          branchLine: theirs.line,
+          keyText: ours.text,
+          keyToken: ours.token,
+        }),
+        'both',
+      );
+      if (choice === 'main') drop.branch.add(theirs.line);
+      else if (choice === 'branch') drop.main.add(mainLine);
+    }
+  // a key one side gave a record of the starting point, which the other side gave a row it added
+  // (the twenty-third review, minor 6): asked, the renamed record kept either way
+  for (const renamedBy of ['main', 'branch'] as const) {
+    const renamer = renamedBy === 'main' ? main : branch;
+    const renamerSheet = renamedBy === 'main' ? input.main : input.branch;
+    const adderSide: Side = renamedBy === 'main' ? 'branch' : 'main';
+    const adder = adderSide === 'main' ? main : branch;
+    const adderSheet = adderSide === 'main' ? input.main : input.branch;
+    const renamed = new Map<string, { line: number; text: string }>();
+    for (let at = 1; at < renamer.positionOf.length; at++) {
+      const line = renamer.positionOf[at];
+      if (!(line > 0)) continue;
+      const now = tokenOf(renamerSheet, line);
+      if (now && now.token !== tokenOf(input.base, at)?.token)
+        renamed.set(now.token, { line, text: now.text });
+    }
+    if (!renamed.size) continue;
+    for (const lines of adder.insertedBefore.values())
+      for (const line of lines) {
+        if (drop[adderSide].has(line) || copy(adderSide, line) || !isRecordLine(adderSheet, line))
+          continue;
+        const added = tokenOf(adderSheet, line);
+        const record = added && renamed.get(added.token);
+        if (!added || !record) continue;
+        const choice = log.decide(
+          keyRenamedOntoAddedConflict({
+            sheetName: input.sheetName,
+            base: input.base,
+            main: input.main,
+            branch: input.branch,
+            mainLine: renamedBy === 'main' ? record.line : line,
+            branchLine: renamedBy === 'main' ? line : record.line,
+            keyText: added.text,
+            keyToken: added.token,
+            renamedBy,
+          }),
+          'both',
+        );
+        if (choice === renamedBy) drop[adderSide].add(line);
+      }
+  }
+  for (const side of ['main', 'branch'] as const) {
+    if (!drop[side].size) continue;
+    const layout = side === 'main' ? main : branch;
+    for (const [gap, lines] of layout.insertedBefore) {
+      const left = lines.filter((line) => !drop[side].has(line));
+      if (left.length) layout.insertedBefore.set(gap, left);
+      else layout.insertedBefore.delete(gap);
+    }
+  }
+  return folded;
 }
 
 /** The lines both sides inserted into one gap, Main's first, with lines inserted twice paired up. */
@@ -608,6 +740,7 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
     input.dropped?.branch,
     input.kept?.branch,
   );
+  const folded = sameKeyAddedApart(input, main, branch, log);
   const cuts = cutLines(input, main, branch);
   const origins: Origin[] = [];
   const notices: string[] = [];
@@ -739,7 +872,9 @@ export function mergeAxis(input: AxisMergeInput, log: ConflictLog): AxisMergeRes
     inserted: inserted - single.leftOut.length,
     deleted: deleted - single.restored.length,
     ...(notices.length ? { notices } : {}),
-    ...(single.leftOut.length ? { copiesLeftOut: single.leftOut } : {}),
+    ...(single.leftOut.length || folded.length
+      ? { copiesLeftOut: [...single.leftOut, ...folded] }
+      : {}),
     ...(single.restored.length ? { recordsRestored: single.restored } : {}),
   };
 }

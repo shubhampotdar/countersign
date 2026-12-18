@@ -13,6 +13,7 @@ import type {
 } from '../../../engine/browser';
 import { structuralKindKey, type KindKey } from '../../../shared/kinds';
 import type { Selection } from '../sheet-grid/addresses';
+import { movedRowsOf, type MovedRow } from './row-matching';
 
 interface ItemBase {
   /** index into `diff.sheets` */
@@ -22,7 +23,12 @@ interface ItemBase {
 
 export type ChangeItem =
   | (ItemBase & { type: 'sheet'; text: string })
-  | (ItemBase & { type: 'structural'; change: StructuralChange })
+  | (ItemBase & {
+      type: 'structural';
+      change: StructuralChange;
+      /** the record this removed or added row is one side of, when it only changed place */
+      move?: MovedRow;
+    })
   | (ItemBase & { type: 'run'; run: ChangeRun; firstCell: CellChange });
 
 /** A place on one side of the diff, as a driver or a link names it. */
@@ -98,8 +104,19 @@ export function changeItems(diff: WorkbookDiff): ChangeItem[] {
         text: `Sheet renamed: ${sheet.oldName} → ${sheet.newName}`,
       });
     }
+    const moves = movedRowsOf(sheet);
     for (const change of sheet.structural) {
-      items.push({ type: 'structural', sheetIndex, kind: structuralKind(change), change });
+      // a removed row is a move's earlier side, an added row its later side
+      const move = isRowChange(change)
+        ? moves.find((m) => (isInsertion(change) ? m.to : m.from) === change.index)
+        : undefined;
+      items.push({
+        type: 'structural',
+        sheetIndex,
+        kind: structuralKind(change),
+        change,
+        ...(move ? { move } : {}),
+      });
     }
     for (const run of runsOf(sheet)) {
       items.push({

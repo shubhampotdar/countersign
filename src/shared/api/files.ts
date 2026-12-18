@@ -298,6 +298,15 @@ export const RowKey = z.object({
 });
 export type RowKey = z.infer<typeof RowKey>;
 
+/** Row keys as one string, in any letters and order: '' for none. */
+export function rowKeysId(keys: readonly RowKey[] | undefined): string {
+  if (!keys?.length) return '';
+  return keys
+    .map((k) => `${k.sheet.toLowerCase()}\t${k.column}`)
+    .toSorted()
+    .join('\n');
+}
+
 /** A file's row keys, one per sheet, in the order of the sheets' names. */
 export const RowKeys = z.object({ rowKeys: z.array(RowKey) });
 export type RowKeys = z.infer<typeof RowKeys>;

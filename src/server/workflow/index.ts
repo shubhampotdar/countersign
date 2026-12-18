@@ -159,6 +159,7 @@ export class Workflow {
   readonly compareVersions = this.op(comparisons.compareVersions);
   readonly diffSummary = this.op(comparisons.diffSummary);
   readonly mapAnchorToVersion = this.op(comparisons.mapAnchorToVersion);
+  readonly requestRowKeys = this.op(comparisons.requestRowKeys);
   readonly kindExamples = this.op(comparisons.kindExamples);
   readonly setRowKey = this.op(comparisons.setRowKey);
 

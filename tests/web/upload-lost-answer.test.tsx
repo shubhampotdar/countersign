@@ -21,6 +21,7 @@ import { DRAFT_PAGE } from './fixtures/typed';
 import { INSTANCE, PRIYA } from './instances';
 import { App } from '../../src/web/App';
 import { freshTab, STORAGE_MODES } from './storage-modes';
+import { untilHolds } from './page-clock';
 
 const KEY = 'attempt-0001-of-the-test';
 const DRAFT_ID = DRAFT_PAGE.draft.id;
@@ -88,7 +89,8 @@ describe.each(STORAGE_MODES)('with storage %s', (mode) => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2 * ASK_AGAIN_MOST_MS);
       });
-      await waitFor(() => expect(done).toHaveBeenCalled());
+      // on the faked clock: waited for with the machine given its turns, not with waitFor
+      await untilHolds(() => expect(done).toHaveBeenCalled());
       // as after its own answer: no refusal, no newer version named, the file gone from the card
       expect(screen.queryByText('Model.xlsx')).toBeNull();
       expect(screen.queryByTestId('upload-newer')).toBeNull();

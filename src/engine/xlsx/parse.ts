@@ -40,7 +40,7 @@ import { addDataTables } from './data-tables';
 import { tablesOf } from './tables';
 import { runsOf } from './rich-text';
 import { WorksheetText, type XmlCell } from './sheet-xml';
-import { decodeOoxmlText } from './ooxml-text';
+import { decodeLeftEscapes, decodeOoxmlText } from './ooxml-text';
 
 export { readWorkbook };
 
@@ -406,13 +406,12 @@ function sheetFromWorksheet(
       } else {
         let value = toCellValue(cell.value, r, c, stored);
         // ExcelJS decodes shared strings and rich text (ooxml-text.ts), not a plain inline string
-        if (
-          typeof value === 'string' &&
-          value.includes('_x') &&
-          typeof cell.value === 'string' &&
-          stored.typeAt?.(r, c) === 'inlineStr'
-        )
-          value = decodeOoxmlText(value);
+        if (typeof value === 'string' && value.includes('_x')) {
+          if (typeof cell.value === 'string' && stored.typeAt?.(r, c) === 'inlineStr')
+            value = decodeOoxmlText(value);
+          // a shared string ExcelJS decoded in capitals only: the small-letter ones it left
+          else value = decodeLeftEscapes(value);
+        }
         // styled but empty cells stay out of the model
         if (value === null || value === '') return;
         model = { r, c, value, numFmt };

@@ -38,10 +38,18 @@ import { MAX_ROW_KEYS, type RowKey } from '../../shared/api/files';
 export const DIFF_SUMMARY_VERSION = 'diff-7';
 
 /**
+ * Version of the summaries made with row keys, on top of DIFF_SUMMARY_VERSION: only a keyed
+ * comparison moves records, so only its summaries changed when the engine began to say so.
+ * k2: summaries end with the records moved ("3 records moved (1 edited)"), and counts carry
+ * rowsMoved and rowsMovedEdited
+ */
+const KEYED_SUMMARY_VERSION = 'k2';
+
+/**
  * What a comparison's stored summary is kept by besides its two files: the engine's counting
  * and the file's row keys (R3), which change what is matched to what. With no keys, the version
- * alone, so summaries stored before keys were kept still serve; with keys, the version and a
- * digest of them, in any letters and order.
+ * alone, so summaries stored before keys were kept still serve; with keys, the version, the keyed
+ * one (KEYED_SUMMARY_VERSION) and a digest of them, in any letters and order.
  */
 export function summaryVersion(keys: readonly RowKey[]): string {
   if (!keys.length) return DIFF_SUMMARY_VERSION;
@@ -49,7 +57,7 @@ export function summaryVersion(keys: readonly RowKey[]): string {
     .map((k) => `${k.sheet.toLowerCase()}\t${k.column}`)
     .toSorted()
     .join('\n');
-  return `${DIFF_SUMMARY_VERSION}+${createHash('sha256').update(canonical).digest('hex').slice(0, 16)}`;
+  return `${DIFF_SUMMARY_VERSION}+${KEYED_SUMMARY_VERSION}+${createHash('sha256').update(canonical).digest('hex').slice(0, 16)}`;
 }
 
 /**
@@ -79,6 +87,31 @@ export function keysFor(db: Db, fileId: number): { rowKeys?: RowKey[] } {
 }
 
 /**
+ * The row keys a change request's comparisons are made by, and whether they are fixed: a merged
+ * request's are those its merge went by (for one recorded before they were kept, the key columns
+ * its record says a person chose), never the file's today; any other request's are the file's,
+ * which may still be changed (setting one dismisses the approvals standing, setRowKey).
+ */
+export function requestRowKeys(
+  core: WorkflowCore,
+  crId: number,
+): { keys: RowKey[]; fixed: boolean } {
+  const cr = core.records.cr(crId);
+  const merge = cr.status === 'merged' ? core.db.merges.succeeded(crId) : undefined;
+  if (!merge) return { keys: rowKeysInUse(core.db, cr.fileId), fixed: false };
+  if (merge.rowKeys !== null) return { keys: JSON.parse(merge.rowKeys) as RowKey[], fixed: true };
+  const matched = JSON.parse(merge.rowsMatchedByKey ?? '[]') as Array<{
+    sheet: string;
+    column: number;
+    named?: boolean;
+  }>;
+  return {
+    keys: matched.filter((m) => m.named).map(({ sheet, column }) => ({ sheet, column })),
+    fixed: true,
+  };
+}
+
+/**
  * Choose the column a sheet's rows are matched by when versions of a workbook are compared, or
  * with null, clear it. On the file's activity. Returns the file's keys.
  */
@@ -103,13 +136,29 @@ export function setRowKey(
         { fields: [{ path: 'sheet', message: 'one sheet too many' }] },
       );
     db.rowKeys.set(fileId, sheet, column);
-    if (was !== column)
-      records.event(
-        'file.row_key',
-        actor,
-        { workspace: file.workspaceId, file: fileId },
-        { sheet, column, previousColumn: was },
+    if (was === column) return;
+    records.event(
+      'file.row_key',
+      actor,
+      { workspace: file.workspaceId, file: fileId },
+      { sheet, column, previousColumn: was },
+    );
+    // the comparisons approved matched rows by the old key: a merge by the new one would pair
+    // other records, so what was approved is asked for again (approvals.ts counts none given
+    // under other keys, whatever changed them)
+    for (const crId of db.changeRequests.openIdsOfFile(fileId)) {
+      const users = db.reviews.dismissApprovals(
+        crId,
+        'The file’s row key was changed after the approval, so its rows are matched differently.',
       );
+      if (users.length)
+        records.event(
+          'cr.approvals_dismissed',
+          actor,
+          { workspace: file.workspaceId, file: fileId, cr: crId },
+          { users, reason: 'The file’s row key was changed after approval.' },
+        );
+    }
   });
   return db.rowKeys.of(fileId);
 }
@@ -133,6 +182,8 @@ export async function compareVersions(
   core: WorkflowCore,
   fromId: number,
   toId: number,
+  /** the row keys to compare by, read once by a caller that must use one set throughout (a merge) */
+  keys?: readonly RowKey[],
 ): Promise<Comparison> {
   const { db, records } = core;
   const a = records.version(fromId);
@@ -140,12 +191,13 @@ export async function compareVersions(
   if (a.fileId !== b.fileId)
     throw new HttpError('invalid_request', 'Versions belong to different files.');
   const kind = records.file(a.fileId).kind;
-  const kept = summaryVersion(rowKeysInUse(db, a.fileId));
+  const by = keys ?? rowKeysInUse(db, a.fileId);
+  const kept = summaryVersion(by);
   const found = await core.results.of('diff', {
     kind,
     a: modelRef(a),
     b: modelRef(b),
-    ...keysFor(db, a.fileId),
+    ...(by.length ? { rowKeys: by } : {}),
   });
   if (!db.diffSummaries.get(a.blob, b.blob, kept))
     db.diffSummaries.put({

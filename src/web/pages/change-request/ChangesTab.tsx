@@ -41,12 +41,15 @@ export function ChangesTab({
   data,
   reload,
   onShown,
+  onNotShown,
   focusOn,
 }: {
   data: ChangeRequestPageData;
   reload: () => void;
   /** the draft version whose comparison is on screen, each time one is: what an approval names */
   onShown: (versionId: number) => void;
+  /** why no comparison can be shown: paused by the server, or failed; null otherwise */
+  onNotShown?: (why: 'paused' | 'failed' | null) => void;
   /** a version whose comparison takes the focus once on screen ("Show it" on a newer version) */
   focusOn: number | null;
 }): ReactElement {
@@ -72,6 +75,10 @@ export function ChangesTab({
   useEffect(() => {
     if (shownId !== null) onShown(shownId);
   }, [shownId, onShown]);
+  const trouble = error ? (error.status === 429 ? 'paused' : 'failed') : null;
+  useEffect(() => {
+    onNotShown?.(trouble);
+  }, [trouble, onNotShown]);
   const shown = useRef<HTMLElement>(null);
   useEffect(() => {
     if (focusOn !== null && shownId === focusOn) shown.current?.focus();
@@ -106,7 +113,7 @@ export function ChangesTab({
   if (error?.status === 429) {
     return <PausedRetry error={error} onRetry={reloadDiff} testId="changes-paused" />;
   }
-  if (error) return <ErrorState error={error} />;
+  if (error) return <ErrorState error={error} onRetry={reloadDiff} />;
   if (!diff || outdated) return <Loading label="Comparing versions…" />;
   return (
     <section
@@ -183,7 +190,8 @@ export function ChangesTab({
           initialFocus={focus}
           outputs={diff.outputs}
           versions={{ before: diff.from.id, after: diff.to.id }}
-          onPickRowKey={pickRowKey}
+          // a merged request's comparison keeps the keys its merge went by: nothing to pick there
+          onPickRowKey={diff.rowKeysFixed ? undefined : pickRowKey}
         />
         {moreThreads}
       </KnownPeople>

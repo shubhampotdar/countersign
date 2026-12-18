@@ -379,14 +379,30 @@ async function engineStats(
   return docxEngine.merge(b, m, h, {}).stats;
 }
 
+/** The counts a contract declares and the engine may leave out. */
+function optionalIn(declared: z.ZodObject): string[] {
+  return Object.keys(declared.shape).filter(
+    (field) => declared.shape[field]?.safeParse(undefined).success,
+  );
+}
+
 /**
- * Counts an answer gives: the fields the contract declares are the fields the
- * engine gives, no more and no fewer; the answer has each, as a number; and
- * each is the engine's own.
+ * Counts an answer gives: the engine gives every field the contract requires, and no field it
+ * does not declare (one it declares optional, such as the records moved, only when there are
+ * some); the answer has each, as a number; and each is the engine's own.
  */
 function sameCounts(declared: z.ZodObject, given: unknown, engine: object, where: string): void {
-  const fields = Object.keys(declared.shape).toSorted();
-  expect(Object.keys(engine).toSorted(), `${where}: what the contract declares`).toEqual(fields);
+  const fields = Object.keys(declared.shape);
+  const optional = new Set(optionalIn(declared));
+  const engineGives = Object.keys(engine);
+  expect(
+    engineGives.filter((field) => !optional.has(field)).toSorted(),
+    `${where}: what the contract requires`,
+  ).toEqual(fields.filter((field) => !optional.has(field)).toSorted());
+  expect(
+    engineGives.filter((field) => !fields.includes(field)),
+    `${where}: what the contract does not declare`,
+  ).toEqual([]);
   expect(declared.safeParse(given).error?.issues ?? [], `${where}: required`).toEqual([]);
   expect(given, `${where}: the engine's numbers`).toEqual(engine);
 }
@@ -405,6 +421,14 @@ async function get(url: string): Promise<Answer> {
   expect(reply.status, `${url}: ${JSON.stringify(reply.json)}`).toBe(200);
   return reply.json as Answer;
 }
+
+describe('the counts a comparison may leave out', () => {
+  it('are the records moved alone: every other count is always given', () => {
+    expect(optionalIn(SheetCounts)).toEqual(['rowsMoved', 'rowsMovedEdited']);
+    expect(optionalIn(WorkbookCounts)).toEqual(['rowsMoved', 'rowsMovedEdited']);
+    expect(optionalIn(DocCounts)).toEqual([]);
+  });
+});
 
 describe('the number of changes is what the comparison lists', () => {
   it.each(PAIRS)('$name', async (pair) => {

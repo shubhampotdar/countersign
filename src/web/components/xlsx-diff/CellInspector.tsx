@@ -3,7 +3,7 @@
  * after, what kind of change it is, what moved it or what it feeds, and its
  * comment threads. With nothing selected it explains the colours.
  */
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { MessageSquare } from 'lucide-react';
 import type {
   AxisEntry,
@@ -27,6 +27,7 @@ import { STALE_REASON } from '../sheet-grid/cell-look';
 import type { CellTrace } from './trace';
 import type { TileState } from './tile-queue';
 import { TraceDetails } from './TraceDetails';
+import { movedRowsOf } from './row-matching';
 
 const TYPE_LABEL: Record<CellChange['type'], string> = {
   input: T.input,
@@ -201,6 +202,15 @@ function CellValue({
 }): ReactElement {
   const { shown, showAll } = useShownAll(cut);
   const whole = shown?.state === 'read' ? shown.cell : cell;
+  // Show all goes once all is shown: the focus it had moves to the text, which is then read out
+  const value = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
+  const read = shown?.state === 'read';
+  useEffect(() => {
+    if (!read || !pressed.current) return;
+    pressed.current = false;
+    value.current?.focus();
+  }, [read]);
   return (
     <div className={`valbox ${side}`} data-testid={`cell-${side}`}>
       <div className="tiny muted bold">{title}</div>
@@ -215,18 +225,24 @@ function CellValue({
         </div>
       ) : (
         <>
-          <div className="v" data-testid="cell-value">
+          <div className="v" data-testid="cell-value" ref={value} tabIndex={-1}>
             {whole?.text || '(empty)'}
           </div>
           {whole?.formula ? <div className="f">={whole.formula}</div> : null}
           {cut && shown?.state !== 'read' ? (
             <div className="small muted" data-testid="cell-cut">
               Shown cut at {TEXT_SHOWN.toLocaleString('en-US')} characters.{' '}
-              {shown?.state === 'failed' ? <>Could not show all: {shown.words} </> : null}
+              {shown?.state === 'failed' ? (
+                <output>Could not show all: {shown.words} </output>
+              ) : null}
               <button
                 type="button"
                 className="btn sm"
-                onClick={showAll}
+                onClick={() => {
+                  // the button goes once all is shown; the text it showed takes its focus
+                  pressed.current = true;
+                  showAll();
+                }}
                 aria-disabled={shown?.state === 'reading' || undefined}
               >
                 {shown?.state === 'reading' ? 'Showing all…' : 'Show all'}
@@ -273,14 +289,19 @@ export function CellInspector({
   const onNewSide = selected.side === 'new';
   const addr = a1(selected.r, selected.c);
   const { row, col } = axisEntries(sheet, selected);
-  const oldR = row?.old ?? null;
+  // a row added where a record moved to: its earlier side is the row it moved from
+  const movedFrom =
+    onNewSide && row?.old === null
+      ? movedRowsOf(sheet).find((move) => move.to === selected.r)?.from
+      : undefined;
+  const oldR = row?.old ?? movedFrom ?? null;
   const oldC = col?.old ?? null;
   const beforeCell = oldR && oldC ? beforeSheet?.cells[cellKey(oldR, oldC)] : undefined;
   // a windowed comparison's earlier tile on its way, or failed: its box says so, even for a
   // cell no change describes (whose earlier value only the tile holds)
   const beforeState = oldR && oldC ? tiles?.before(oldR, oldC) : undefined;
   const afterCell = onNewSide ? afterSheet?.cells[cellKey(selected.r, selected.c)] : undefined;
-  const structural = structuralState(row, col);
+  const structural = movedFrom ? { tone: 'move', label: 'Row moved' } : structuralState(row, col);
   const inserted = structural?.tone === 'ins';
   const moved = onNewSide && oldR && oldC && (oldR !== selected.r || oldC !== selected.c);
   const anchor =
@@ -314,7 +335,11 @@ export function CellInspector({
           One of {plural(run.count, 'cell')} in {run.range} that changed the same way.
         </div>
       ) : null}
-      {moved ? (
+      {movedFrom ? (
+        <div className="small muted" data-testid="cell-moved">
+          Moved from row {movedFrom}.
+        </div>
+      ) : moved ? (
         <div className="small muted">
           Was {a1(oldR, oldC)} before rows or columns were inserted or deleted.
         </div>
