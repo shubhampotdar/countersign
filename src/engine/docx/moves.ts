@@ -19,7 +19,7 @@
  * next to where the block was is a rewrite in place, not a move.
  */
 import type { DocBlock, DocModel } from './parse';
-import { normText } from './diff';
+import { normText } from './norm-text';
 
 /** One side's paragraphs seen from the starting point (merge.ts `SideLayout`). */
 export interface MoveLayout {

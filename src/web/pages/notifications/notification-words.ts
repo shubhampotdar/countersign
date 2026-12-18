@@ -7,7 +7,8 @@ export const NOTIFICATION_WORDS: Record<NotificationType, string> = {
   comment: 'A new comment on your change request',
   reply: 'A reply in a conversation you are in',
   mention: 'Someone mentions you',
-  approvals_dismissed: 'Your approval is dismissed by a new version',
+  approvals_dismissed:
+    'Your approval is dismissed: a new version is added, or the file’s row key is changed',
   merged: 'A change request you are on is merged',
   closed: 'A change request you are on is closed',
   invited: 'You are added to a workspace',

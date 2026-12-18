@@ -33,6 +33,18 @@ function checkOutcome(failed: number, notRun: number): string {
   return `${checks(failed)} failed and ${notRun} did not run`;
 }
 
+/**
+ * Why approvals were dismissed, as the event says it (drafts.ts, comparisons.ts), and by whom
+ * when someone did it: a row key changed. A new version (and an event saying no reason) is told
+ * as it always was.
+ */
+function whyDismissed(reason: unknown, by: string | null): string {
+  const said = typeof reason === 'string' ? reason.trim().replace(/\.$/, '') : '';
+  if (!said || /^A new version was added/i.test(said)) return 'a new version was added after it';
+  const why = said[0].toLowerCase() + said.slice(1);
+  return by ? `${why}, by ${by}` : why;
+}
+
 function title(cr: ChangeRequestRow): string {
   return `#${cr.number} “${cr.title}”`;
 }
@@ -93,7 +105,7 @@ export function noticesFor(db: Db, event: WorkflowEvent): Notice[] {
       return people(
         event.data.users ?? [],
         'approvals_dismissed',
-        `Your approval of ${t} was dismissed: a new version was added after it.`,
+        `Your approval of ${t} was dismissed: ${whyDismissed(event.data.reason, event.actor ? actorName : null)}.`,
       );
     case 'cr.merged':
       return people(involved(), 'merged', `${actorName} merged ${t}.`);

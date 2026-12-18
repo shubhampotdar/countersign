@@ -108,18 +108,25 @@ describe('folding a sheet', () => {
   it(
     'folds one within the cap only as far as is kept, held and counted in the cache (p85, 300)',
     async () => {
-      // what folding one such cell whole takes, the quickest of three
-      let whole = Infinity;
+      // what folding thirty such cells whole takes, and folding the sheet's 300 as the store does,
+      // each the quickest of three taken in turn: a machine busy for a moment slows one try of
+      // each, not the comparison
+      let thirtyWhole = Infinity;
+      let sheet = Infinity;
+      let models = store();
+      let cells: Awaited<ReturnType<typeof models.folded>> = [];
       for (let i = 0; i < 3; i++) {
-        const at = performance.now();
-        foldForFind(LONG);
-        whole = Math.min(whole, performance.now() - at);
+        let at = performance.now();
+        for (let n = 0; n < 30; n++) foldForFind(LONG);
+        thirtyWhole = Math.min(thirtyWhole, performance.now() - at);
+        models = store();
+        at = performance.now();
+        cells = await models.folded(sheetOf(300, LONG));
+        sheet = Math.min(sheet, performance.now() - at);
       }
-      const models = store();
-      const started = performance.now();
-      const cells = await models.folded(sheetOf(300, LONG));
-      // each cell folded as far as is kept, a ninth of it: folding all 300 whole takes 300 times
-      expect(performance.now() - started).toBeLessThan(100 * whole);
+      // each cell folded as far as is kept, a ninth of it: no more than a hundred folded whole,
+      // where folding all 300 whole takes three times that
+      expect(sheet).toBeLessThan((100 / 30) * thirtyWhole);
       expect(cells).toHaveLength(300);
       const most = FOLDED_MOST_PER_CHARACTER * (LONG.length + 1);
       expect(cells[0].value).toBe(foldForFind(`${LONG}1`).slice(0, most));

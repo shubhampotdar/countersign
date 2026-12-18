@@ -750,7 +750,25 @@ async function approvedUnderKey() {
 const verdicts = (crId: number) =>
   [...approvalsOf(s.wf as never, crId).values()].map((a) => a.reason);
 
+/** The text of the newest notification a person was sent. */
+const newestNotice = (userId: string) =>
+  s.db.notifications.page(userId, Number.MAX_SAFE_INTEGER, 1, false)[0]?.text;
+
 describe('a row key changed after approval', () => {
+  it('leaves the notice of an approval a new version dismissed as it was', async () => {
+    const { cr } = await approvedUnderKey();
+    const draft = s.wf.cr(cr.id).draftId;
+    await s.wf.editDraft(
+      draft,
+      [{ kind: 'set', sheet: 'Invoices', addr: 'B2', input: '7' }],
+      'v',
+      'ana',
+    );
+    expect(newestNotice('ed')).toBe(
+      `Your approval of #${cr.number} “${cr.title}” was dismissed: a new version was added after it.`,
+    );
+  });
+
   for (const mode of ['changed', 'cleared'] as const)
     it(`dismisses the approvals of open requests on the file, saying why, when ${mode} (p97)`, async () => {
       const { file, cr, headVersionId } = await approvedUnderKey();
@@ -765,6 +783,10 @@ describe('a row key changed after approval', () => {
       expect(dismissed).toEqual([
         { users: ['ed'], reason: expect.stringMatching(/row key/) as unknown as string },
       ]);
+      // and Ed is told so, and by whom: never that a new version was added
+      expect(newestNotice('ed')).toBe(
+        `Your approval of #${cr.number} “${cr.title}” was dismissed: the file’s row key was changed after approval, by ana.`,
+      );
       // the merge needs the approval again, and an approval now counts
       await expect(s.wf.merge(cr.id, {}, 'ana')).rejects.toMatchObject({ status: 409 });
       await s.wf.review(cr.id, 'approved', '', 'ed', headVersionId);

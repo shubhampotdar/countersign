@@ -17,6 +17,8 @@ import type { DocBlock, DocModel } from './parse';
 import { docResidueDifferences } from './residue';
 import type { DocumentItemChanges } from '../items';
 import { diffDocItems, summarizeDocItems } from './items';
+import { paragraphMoves, type MoveLayout } from './moves';
+import { normText } from './norm-text';
 
 export interface Segment {
   op: 'eq' | 'ins' | 'del';
@@ -177,10 +179,8 @@ export class DocWork {
   }
 }
 
-/** Text with runs of whitespace collapsed to one space and the ends trimmed. */
-export function normText(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
+// the one place it is defined, kept here for the files that import it from the diff
+export { normText };
 
 /** Lower-cased words for similarity; numbers keep their $ % . , so "3%" and "3.5%" differ. */
 function words(text: string): string[] {
@@ -485,10 +485,39 @@ function detectMoves(
   bags: WordBags,
   work: DocWork,
 ): void {
-  const deleted = moveCandidates(blocks, 'deleted', a, bags.a);
-  const inserted = moveCandidates(blocks, 'inserted', b, bags.b);
-  const exact = exactMoves(deleted, inserted);
+  // the merge's identity first (moves.ts, the twenty-fourth round): a block of any kind and length by
+  // its wording, once each side; most of its words for a long one; and a short heading or an empty
+  // paragraph beside a block that moved with it. The diff and the merge then read one edit alike.
   const paired = new Set<number>();
+  const mark = (from: number, to: number, edited: boolean, oldText: string, newText: string) => {
+    blocks[from].move = { to, edited };
+    blocks[to].move = { from, edited };
+    paired.add(from).add(to);
+    if (edited) blocks[to].segments = wordSegments(oldText, newText, work);
+  };
+  const deletedAt = new Map<number, number>();
+  const insertedAt = new Map<number, number>();
+  blocks.forEach((block, index) => {
+    if (block.status === 'deleted' && block.oldIndex !== null) deletedAt.set(block.oldIndex, index);
+    if (block.status === 'inserted' && block.newIndex !== null)
+      insertedAt.set(block.newIndex, index);
+  });
+  if (deletedAt.size && insertedAt.size)
+    for (const move of paragraphMoves(a, b, layoutOf(blocks, a.blocks.length))) {
+      const from = deletedAt.get(move.base);
+      const to = insertedAt.get(move.index);
+      if (from === undefined || to === undefined) continue;
+      const [oldText, newText] = [a.blocks[move.base].text, b.blocks[move.index].text];
+      mark(from, to, move.edited || oldText !== newText, oldText, newText);
+    }
+  // then what is left by this comparison's own rule: 60% alike, within the move budget
+  const deleted = moveCandidates(blocks, 'deleted', a, bags.a).filter(
+    (one) => !paired.has(one.index),
+  );
+  const inserted = moveCandidates(blocks, 'inserted', b, bags.b).filter(
+    (one) => !paired.has(one.index),
+  );
+  const exact = exactMoves(deleted, inserted);
   for (const { from, to } of exact) paired.add(from.index).add(to.index);
   const similar = similarMoves(
     deleted.filter((from) => !paired.has(from.index)),
@@ -498,11 +527,32 @@ function detectMoves(
   for (const { from, to, similarity } of [...exact, ...similar]) {
     const oldText = from.paragraph.text;
     const newText = to.paragraph.text;
-    const edited = similarity < 1 || oldText !== newText;
-    blocks[from.index].move = { to: to.index, edited };
-    blocks[to.index].move = { from: from.index, edited };
-    if (edited) blocks[to.index].segments = wordSegments(oldText, newText, work);
+    mark(from.index, to.index, similarity < 1 || oldText !== newText, oldText, newText);
   }
+}
+
+/**
+ * The later version seen from the earlier one, as the merge sees a side
+ * (merge.ts `sideLayout`): where each earlier block went (-1 deleted), and the
+ * blocks inserted before each earlier one (its index; the length for the end).
+ */
+function layoutOf(blocks: BlockDiff[], baseLength: number): MoveLayout {
+  const indexOf = Array.from({ length: baseLength }, () => -1);
+  const insertedBefore = new Map<number, number[]>();
+  let next = baseLength;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const { oldIndex, newIndex } = blocks[i];
+    if (oldIndex !== null) {
+      next = oldIndex;
+      if (newIndex !== null) indexOf[oldIndex] = newIndex;
+    } else if (newIndex !== null) {
+      const list = insertedBefore.get(next);
+      if (list) list.push(newIndex);
+      else insertedBefore.set(next, [newIndex]);
+    }
+  }
+  for (const list of insertedBefore.values()) list.reverse();
+  return { indexOf, insertedBefore };
 }
 
 /**

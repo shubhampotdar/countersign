@@ -111,6 +111,16 @@ function rowKeyText(data: EventData): ReactNode {
   );
 }
 
+/**
+ * Why approvals were dismissed, as the server gave it ("The file’s row key was changed after
+ * approval."), to follow "were dismissed: ". An event saved before reasons were given was always
+ * a new version: the only cause then.
+ */
+function dismissedBecause(reason: string | undefined): string {
+  const said = (reason ?? 'A new version was added after approval.').trim().replace(/\.$/, '');
+  return said.charAt(0).toLowerCase() + said.slice(1);
+}
+
 /** What is known about an event only from the events around it. */
 export interface EventContext {
   /** a version added while its change request was closed: nobody reviewed or checked it then */
@@ -187,8 +197,14 @@ export function describe(event: ActivityEvent, context: EventContext = {}): Reac
     case 'cr.approvals_dismissed':
       return (
         <>
-          Approvals from <PeopleList ids={data.users ?? []} /> were dismissed because a new version
-          was added
+          Approvals from <PeopleList ids={data.users ?? []} /> were dismissed:{' '}
+          {dismissedBecause(data.reason)}
+          {event.actorId ? (
+            <>
+              , by <Person id={event.actorId} withAvatar={false} />
+            </>
+          ) : null}
+          .
         </>
       );
     case 'cr.checks':

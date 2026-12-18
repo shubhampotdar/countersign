@@ -380,19 +380,82 @@ describe('the engine pool', () => {
     await Promise.all(five);
   });
 
-  it('refuses no group while it is the only one with work in, until twice the queue’s size', async () => {
-    // one worker and three places waiting: four fill it; one workspace's people go on to eight
+  it('lets no group hold more than the queue’s size, even alone: the other half is for others', async () => {
+    // one worker and three places waiting: four fill it, and one workspace's people hold no more
     const { pool, blobs } = open({ taskQueue: 3, tasksPerPerson: 100 });
     const { a, b } = await slowQuietPair(blobs);
+    const small = [await blobs.put(await rent(100)), await blobs.put(await rent(120))];
     const slow = (n: number) =>
       asAccount(`user:p${n}`, 'r:lead', 'w:1', () =>
         pool.run('diff', { kind: 'xlsx', a, b }),
       ).catch((e: unknown) => e);
-    const held = Array.from({ length: 8 }, (_, n) => slow(n));
-    await vi.waitFor(() => expect(pool.tasks).toBe(8), PATIENT);
-    await expect(slow(8)).resolves.toMatchObject({ code: 'unavailable', retryAfterSeconds: 10 });
+    const held = Array.from({ length: 4 }, (_, n) => slow(n));
+    await vi.waitFor(() => expect(pool.tasks).toBe(4), PATIENT);
+    // alone on the server, the fifth is its own to wait for, never the server's
+    await expect(slow(4)).resolves.toMatchObject({
+      code: 'rate_limited',
+      retryAfterSeconds: 10,
+      message: expect.stringContaining('in this workspace'),
+    });
+    // nor does the person responsible get more through another workspace of theirs
+    await expect(
+      asAccount('user:p9', 'r:lead', 'w:2', () => pool.run('diff', { kind: 'xlsx', a, b })),
+    ).rejects.toMatchObject({ code: 'rate_limited' });
+    // and another workspace gets all three it asks for
+    const quick = () =>
+      asAccount('user:bob', 'r:bob', 'w:7', () =>
+        pool.run('diff', { kind: 'xlsx', a: small[0], b: small[1] }),
+      ).catch((e: unknown) => e);
+    const bob = [quick(), quick(), quick()];
+    await vi.waitFor(() => expect(pool.tasks).toBe(7), PATIENT);
     await pool.destroy();
-    await Promise.all(held);
+    await Promise.all([...held, ...bob]);
+  });
+
+  it('serves another workspace whole while one member’s invited team floods (p101)', async () => {
+    // two workers and six places waiting: eight in all; four accounts of one team ask four each
+    const { pool, blobs } = open({ workers: 2, taskQueue: 6, tasksPerPerson: 4 });
+    const { a, b } = await slowQuietPair(blobs);
+    const small = [await blobs.put(await rent(100)), await blobs.put(await rent(120))];
+    const team = ['lead', 'alt1', 'alt2', 'alt3'].flatMap((who) =>
+      Array.from({ length: 4 }, () =>
+        asAccount(`user:${who}`, 'r:lead', 'r:lead', () =>
+          pool.run('diff', { kind: 'xlsx', a, b }),
+        ).catch((e: unknown) => e),
+      ),
+    );
+    // the team holds the queue's size, no more: eight in, the other eight refused as its own
+    await vi.waitFor(() => expect(pool.tasks).toBe(8), PATIENT);
+    const refused = (await Promise.race([
+      Promise.all(team.slice(8)),
+      new Promise((r) => setTimeout(r, 50, [])),
+    ])) as unknown[];
+    expect(
+      refused.length === 0 ||
+        refused.every((x) => (x as { code?: string }).code === 'rate_limited'),
+    ).toBe(true);
+    // Bob, in a workspace an administrator made, gets all three he asks for
+    const bob = Array.from({ length: 3 }, () =>
+      asAccount('user:bob', 'r:bob', 'w:2', () =>
+        pool.run('diff', { kind: 'xlsx', a: small[0], b: small[1] }),
+      ).catch((e: unknown) => e),
+    );
+    await vi.waitFor(() => expect(pool.tasks).toBe(11), PATIENT);
+    // and the team asking again while he is in is refused, as its own
+    await expect(
+      asAccount('user:alt1', 'r:lead', 'r:lead', () => pool.run('diff', { kind: 'xlsx', a, b })),
+    ).rejects.toMatchObject({ code: 'rate_limited' });
+    await pool.destroy();
+    const outcomes = await Promise.all([...team, ...bob]);
+    expect(
+      outcomes
+        .slice(16)
+        .filter(
+          (o) =>
+            (o as { code?: string }).code === 'rate_limited' ||
+            (o as { code?: string }).code === 'unavailable',
+        ),
+    ).toEqual([]);
   });
 
   it('refuses whoever fills a full queue with 429, and always lets in a group or a person with nothing in', async () => {
