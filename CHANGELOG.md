@@ -160,6 +160,9 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
+- A record that moved is shown as moved, with the columns that changed in it, and counted in the summary.
+- The command line can match rows by a column: `--key Sheet!Column` on diff and merge.
+- A merged request keeps showing the key column it was merged with.
 - Rows can be matched by a chosen column: comparisons, merges and the evidence pair rows by it, and say when the column could not be used and why.
 - One table in the API docs lists every limit with its key, allowance and the busiest real use measured.
 - Exact lookups over large ranges are much faster.
@@ -329,6 +332,13 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- A column that numbers its rows, or holds formulas, could be chosen as the key and put an edit on the wrong record; it is now not used, and the reason is given.
+- Changing a file's key column after approval changed the merge without a new approval; it now dismisses approvals, and a merge refuses if the key changed.
+- Colleagues invited by one person shared one person's allowance of engine work, so some were refused on an idle server.
+- A sort beside a new duplicate line, or the same record added on both sides, became a conflict nobody caused or was refused.
+- A saved key column that could not be used had no way to be seen or cleared.
+- CONFIDENCE.T is marked when its result may differ from Excel's; escaped characters in shared text and table column names are decoded.
+- A failed comparison offered no Try again, and Show all lost keyboard focus.
 - Cells whose formula shows "" were not counted as blank by COUNTBLANK, COUNTIF and SUMIF.
 - Comparisons and lookups ignored accents, so "Jose" matched "José"; they now ignore case only, as Excel does.
 - An approximate lookup over sorted text of mixed case could return the wrong row.
