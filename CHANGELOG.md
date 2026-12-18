@@ -160,6 +160,9 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A page that says typed text is kept says so only when it is held somewhere a reload survives; otherwise it says the text is only in this tab and how to keep it.
 - Inserting or deleting columns in a merge keeps the rest of the file as it was saved: widths, styles, hidden and grouped columns, merged cells, filters, conditional formats, validations, links, page breaks, drawings, comments, and the tables and pivot tables beside them move with the columns.
 - A column inserted or deleted inside an Excel table is merged: the table's columns, filter, sort, calculated columns and totals follow. A formula that names a column the other side deleted becomes `#REF!` as in Excel, and where a side wrote that formula it is a conflict with the reason. Column edits through a pivot table are refused with the reason, and a column cut and pasted elsewhere is read as deleted and inserted, which the conflict says.
+- Rows can be matched by a chosen column: comparisons, merges and the evidence pair rows by it, and say when the column could not be used and why.
+- One table in the API docs lists every limit with its key, allowance and the busiest real use measured.
+- Exact lookups over large ranges are much faster.
 - Work on the engine is shared in turns between workspaces as well as people, so no one workspace can hold every worker.
 - AND, OR and XOR follow Excel's rules for text and blanks in ranges.
 - Fewer formulas are marked "not recalculated": INDEX with a row or column left out, values Excel saved halfway at the 16th digit, links to other workbooks and formulas that read only their own cell are now recalculated or kept as Excel saved them.
@@ -326,6 +329,16 @@ Work towards 1.0, the first release meant to be installed and relied on. The pla
 - A column cut and pasted elsewhere on one side was described to the other side as a column deleted. The conflict now says it was moved, and the documentation no longer says moves are carried.
 - The list of what a merge did not carry named notes and tables that were carried.
 - A merge could be refused by "Nothing is lost in writing" when the two sides' files were only saved at different moments, which both record as the file's creation time.
+- Cells whose formula shows "" were not counted as blank by COUNTBLANK, COUNTIF and SUMIF.
+- Comparisons and lookups ignored accents, so "Jose" matched "José"; they now ignore case only, as Excel does.
+- An approximate lookup over sorted text of mixed case could return the wrong row.
+- Near-equal sums and differences were rounded to zero everywhere; now only when they are a formula's last operation, as in Excel.
+- A named cell left empty read as 0, and escaped characters such as line breaks were shown as codes.
+- XIRR and the inverse statistical functions are marked when their result may differ from Excel's.
+- The merge's check could refuse a correct merge where both sides set the same value in different rows.
+- Long text was copied cut short, and a cell's spaces could turn a whole copy into plain text.
+- Approve in the review dialog could be sent before the comparison was on screen.
+- Self-made accounts and workspaces could crowd others out of the engine, and one search could hold a worker for many seconds.
 - A comparison with a text that looks like a date or time, such as "09:00", compared it as a number.
 - A link to another workbook that the draft refreshed or re-pointed was written back at Main's old value.
 - Copied cells could lose line breaks, spaces or leading zeros when pasted into a spreadsheet.
