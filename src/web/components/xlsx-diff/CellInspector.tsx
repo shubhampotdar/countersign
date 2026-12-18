@@ -3,7 +3,7 @@
  * after, what kind of change it is, what moved it or what it feeds, and its
  * comment threads. With nothing selected it explains the colours.
  */
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { MessageSquare } from 'lucide-react';
 import type {
   AxisEntry,
@@ -15,6 +15,9 @@ import type {
   SheetModel,
 } from '../../../engine/browser';
 import type { CommentThread } from '../../../shared/api/change-requests';
+import { TEXT_SHOWN } from '../../../shared/api/bounds';
+import { CELL_TEXT_MOST, type CellText } from '../../../shared/api/versions';
+import { toApiError } from '../../api/client';
 import { T } from '../../../shared/glossary';
 import { XLSX_KINDS } from '../../../shared/kinds';
 import { capitalize, plural } from '../../format';
@@ -120,6 +123,63 @@ export interface CellTiles {
   before: (r: number, c: number) => TileState;
   after: (r: number, c: number) => TileState;
   retry: () => void;
+  /** each version's cells cut to TEXT_SHOWN, and a way to read one whole */
+  whole?: { before: WholeCells; after: WholeCells };
+}
+
+export interface WholeCells {
+  isCut: (r: number, c: number) => boolean;
+  readWhole: (r: number, c: number) => Promise<CellText>;
+}
+
+/** A cut cell of the selection: which one, so a whole text read for another is never shown. */
+interface CutCell {
+  key: string;
+  read: () => Promise<CellText>;
+}
+
+/** A text the server cut even when asked for all of it: longer than Excel keeps in a cell. */
+const TOO_LONG_TO_SHOW = `It is longer than the ${CELL_TEXT_MOST.toLocaleString('en-US')} characters Excel keeps in a cell.`;
+
+type ShownAll =
+  | { key: string; state: 'reading' }
+  | { key: string; state: 'read'; cell: CellModel | undefined }
+  | { key: string; state: 'failed'; words: string };
+
+/** The cut cell's whole text, once asked for; never more than one cell is read at a time. */
+function useShownAll(cut: CutCell | undefined): {
+  shown: ShownAll | null;
+  showAll: () => void;
+} {
+  const [all, setAll] = useState<ShownAll | null>(null);
+  const shown = cut && all?.key === cut.key ? all : null;
+  const showAll = (): void => {
+    // pressed again while reading: the read under way answers
+    if (!cut || shown?.state === 'reading') return;
+    const { key } = cut;
+    setAll({ key, state: 'reading' });
+    cut.read().then(
+      (whole) =>
+        setAll(
+          whole.clipped
+            ? { key, state: 'failed', words: TOO_LONG_TO_SHOW }
+            : { key, state: 'read', cell: whole.cell ?? undefined },
+        ),
+      (e: unknown) => setAll({ key, state: 'failed', words: toApiError(e).message }),
+    );
+  };
+  return { shown, showAll };
+}
+
+/** The cell, when its version's window cut it. */
+function cutCell(
+  whole: WholeCells | undefined,
+  r: number,
+  c: number,
+  side: 'old' | 'new',
+): CutCell | undefined {
+  if (!whole?.isCut(r, c)) return undefined;
+  return { key: `${side}:${cellKey(r, c)}`, read: () => whole.readWhole(r, c) };
 }
 
 function CellValue({
@@ -128,14 +188,19 @@ function CellValue({
   cell,
   state = 'loaded',
   onRetry,
+  cut,
 }: {
   title: string;
   side: 'before' | 'after';
   cell: CellModel | undefined;
+  /** set when the window cut this cell's text: said, with a way to read it whole */
+  cut?: CutCell;
   /** a cell not in a loaded tile is not known to be empty: said as loading, or not loaded */
   state?: TileState;
   onRetry?: () => void;
 }): ReactElement {
+  const { shown, showAll } = useShownAll(cut);
+  const whole = shown?.state === 'read' ? shown.cell : cell;
   return (
     <div className={`valbox ${side}`} data-testid={`cell-${side}`}>
       <div className="tiny muted bold">{title}</div>
@@ -150,8 +215,24 @@ function CellValue({
         </div>
       ) : (
         <>
-          <div className="v">{cell?.text || '(empty)'}</div>
-          {cell?.formula ? <div className="f">={cell.formula}</div> : null}
+          <div className="v" data-testid="cell-value">
+            {whole?.text || '(empty)'}
+          </div>
+          {whole?.formula ? <div className="f">={whole.formula}</div> : null}
+          {cut && shown?.state !== 'read' ? (
+            <div className="small muted" data-testid="cell-cut">
+              Shown cut at {TEXT_SHOWN.toLocaleString('en-US')} characters.{' '}
+              {shown?.state === 'failed' ? <>Could not show all: {shown.words} </> : null}
+              <button
+                type="button"
+                className="btn sm"
+                onClick={showAll}
+                aria-disabled={shown?.state === 'reading' || undefined}
+              >
+                {shown?.state === 'reading' ? 'Showing all…' : 'Show all'}
+              </button>
+            </div>
+          ) : null}
         </>
       )}
     </div>
@@ -246,6 +327,7 @@ export function CellInspector({
           cell={beforeCell}
           state={beforeState}
           onRetry={tiles?.retry}
+          cut={oldR && oldC ? cutCell(tiles?.whole?.before, oldR, oldC, 'old') : undefined}
         />
       ) : null}
       {onNewSide ? (
@@ -255,6 +337,7 @@ export function CellInspector({
           cell={afterCell}
           state={tiles?.after(selected.r, selected.c)}
           onRetry={tiles?.retry}
+          cut={cutCell(tiles?.whole?.after, selected.r, selected.c, 'new')}
         />
       ) : null}
       {change?.type === 'recalc' ? (

@@ -59,6 +59,8 @@ export function insertAccount(
   core: IdentityCore,
   account: NewAccount,
   passwordHash: string | null,
+  /** the account whose invitation makes this one, for its share of the engine (responsible.ts) */
+  invitedBy: string | null = null,
 ): string {
   const { db } = core;
   if (db.users.byEmail(account.email)) throw addressTaken();
@@ -73,6 +75,7 @@ export function insertAccount(
     email: account.email,
     role: account.role,
     passwordHash,
+    invitedBy,
   });
   return id;
 }

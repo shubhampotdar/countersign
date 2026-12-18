@@ -8,9 +8,10 @@
  * An option the preview shows but the merge refuses (the self-check's "Unexplained paragraph")
  * fails here.
  *
- * Saving a version is limited to 30 a minute, and in demo mode the limit is per network address,
- * so the whole suite shares it: the flow saves two versions a round, eight in all, and a save the
- * server still turns away waits the minute it asks for and is tried once more.
+ * Saving a version is limited to 60 a minute, and in demo mode the limit is per network address and
+ * sample person, so the flows that save as the same person share it: this one saves two versions a
+ * round, eight in all, and a save the server still turns away waits the minute it asks for and is
+ * tried once more.
  */
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

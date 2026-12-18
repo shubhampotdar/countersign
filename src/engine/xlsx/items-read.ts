@@ -28,6 +28,7 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
+import { decodeOoxmlText } from './ooxml-text';
 
 /** The parts of a workbook the items are read from. */
 export interface WorkbookParts {
@@ -451,10 +452,11 @@ function readNotes(
     const ref = part.attribute(comment, 'ref');
     if (!ref) continue;
     const { r, c } = parseA1(ref.replace(/:.*/, ''));
-    const body = comment.children
+    const joined = comment.children
       .filter((child) => part.matches(child, '*:t'))
       .map((t) => part.textOf(t) ?? '')
       .join('');
+    const body = decodeOoxmlText(joined);
     text.add(body);
     notes[cellKey(r, c)] = body;
     const author = names[Number(part.attribute(comment, 'authorId') ?? 0)];

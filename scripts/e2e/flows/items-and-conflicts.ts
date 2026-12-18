@@ -108,12 +108,8 @@ export async function itemsAndConflicts(ui: Ui): Promise<void> {
   await ui.go(`/w/${HARBOR_WAY}`);
   await ui.click('add-file');
   await ui.upload('add-file-input', leasePath);
-  await page.waitForFunction(
-    () =>
-      !(document.querySelector('[data-testid="add-file-submit"]') as HTMLButtonElement | null)
-        ?.disabled,
-  );
-  await ui.click('add-file-submit');
+  // pressed once the chosen file has reached the dialog and the button can be pressed
+  await ui.press('add-file-submit');
   const added = await ui.visible('notices');
   const said = await added.evaluate((element) => (element as HTMLElement).innerText);
   assert(

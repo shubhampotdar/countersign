@@ -195,6 +195,13 @@ export const SheetWindow = z.object({
   noteAuthors: z.record(z.string(), z.string()),
   /** a text in the window was cut to `TEXT_SHOWN` characters */
   clipped: z.literal(true).optional(),
+  /**
+   * the cells, keyed `${r}:${c}`, whose value, formula, display text or rich text was cut: a page
+   * reads each one's whole text (`getCellText`) before copying it; absent when none was
+   */
+  clippedCells: z.array(z.string()).optional(),
+  /** the cells whose note, or its author, was cut, keyed as above; absent when none was */
+  clippedNotes: z.array(z.string()).optional(),
 });
 export type SheetWindow = z.infer<typeof SheetWindow>;
 
@@ -245,6 +252,45 @@ export const getSheetWindow = endpoint({
       path: ['rows'],
     }),
   response: SheetWindow,
+});
+
+/**
+ * The most characters one text of a cell may have, Excel's own: a cell's whole text is answered
+ * up to it. Only a file another program wrote past Excel's caps holds more.
+ */
+export const CELL_TEXT_MOST = 32_767;
+
+/**
+ * One cell of a sheet with nothing cut, for a window that cut it (`clippedCells`, `clippedNotes`):
+ * the cell in the window's own shape (`CellModel`), or null when it holds only a note, and its
+ * note and the note's author. Each text is whole up to `CELL_TEXT_MOST` characters; `clipped`
+ * says one was longer still.
+ */
+export const CellText = z.object({
+  cell: z.custom<CellModel>((v) => typeof v === 'object' && v !== null).nullable(),
+  note: z.string().nullable(),
+  noteAuthor: z.string().nullable(),
+  /** a text was longer than `CELL_TEXT_MOST` characters, and cut there */
+  clipped: z.literal(true).optional(),
+});
+export type CellText = z.infer<typeof CellText>;
+
+/**
+ * One cell's whole text: `row` and `col` count from 1; with no `sheet`, the first. Counted as
+ * a window is. 404 for a sheet not there, a cell past its end, or one holding nothing.
+ */
+export const getCellText = endpoint({
+  method: 'GET',
+  path: '/versions/:id/cell-text',
+  summary: 'One cell of a sheet of a version, with nothing cut',
+  access: 'user',
+  params: VersionParams,
+  query: z.object({
+    sheet: SheetName.optional(),
+    row: RowParam,
+    col: ColumnParam,
+  }),
+  response: CellText,
 });
 
 /**
@@ -304,11 +350,19 @@ export const changesSince = endpoint({
  * Text as "Find in this sheet" compares it, as a find in the browser does: letters in any case
  * and without their accents. Decomposed (so "İ" is "I" and a dot, "é" is "e" and an accent),
  * the marks dropped, then lower-, upper- and lower-cased, which folds what lower-casing alone does
- * not ("ẞ" and "ß" are "ss", "ﬁ" is "fi", a final sigma is a sigma). Folding what it gave changes
+ * not ("ẞ" and "ß" are "ss", "ﬁ" is "fi"), and a final sigma is a sigma: lower-casing alone
+ * makes one by its neighbours, the only letter it does so for, so with it gone each character
+ * folds alone and a text folded in pieces is the text folded whole. Folding what it gave changes
  * nothing, so text folded once and folded again is found by either.
  */
 export function foldForFind(text: string): string {
-  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().toUpperCase().toLowerCase();
+  return text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .toUpperCase()
+    .toLowerCase()
+    .replaceAll('ς', 'σ');
 }
 
 /** At most this many cells a search names (`findInComparison`). */
@@ -317,8 +371,12 @@ export const FIND_SHOWN = 1000;
 /** A search counts the cells it finds up to this many; past it, `more`. */
 export const FIND_COUNT_MOST = 10_000;
 
-/** Searches one person may make in a while (`findInComparison`); each may read two workbooks. Past it, 429. */
-export const FINDS_PER_PERSON = { max: 60, minutes: 1 };
+/**
+ * Searches one person may make in a while (`findInComparison`). The search box asks once typing
+ * pauses for 300 ms, so someone typing slowly asks once a key: this allows one every 250 ms for
+ * the whole minute. Reading the workbooks again counts against `PARSES_PER_PERSON`. Past it, 429.
+ */
+export const FINDS_PER_PERSON = { max: 240, minutes: 1 };
 
 /** One cell found: on the later (`new`) or earlier (`old`) side, by that side's own row and column (1-based). */
 export const FoundCell = z.object({

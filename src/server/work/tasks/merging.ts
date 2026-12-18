@@ -32,7 +32,7 @@ import { marksOfModel } from './marks';
 import type { Interactions, MergeTimeCheck } from '../../../shared/api/change-requests';
 import { DocxMergeStats, type MergeStats, XlsxMergeStats } from '../../../shared/api/engine';
 import { ContractBreach } from '../../log';
-import { notGiven } from './comparing';
+import { type Matching, notGiven, rowMatching } from './comparing';
 import { blobOf } from '../model-ref';
 import { errorInfo } from '../../log';
 import type { ErrorInfo } from '../protocol';
@@ -44,7 +44,9 @@ import {
   type ModelRef,
   refusingWith,
   type WorkContext,
+  rowKeysId,
 } from './context';
+import type { RowKey } from '../../../shared/api/files';
 import { locate, type OutputSpec } from './outputs';
 
 export interface MergeSummary {
@@ -145,7 +147,9 @@ export async function plannedWrite(
 /**
  * Write the merged file, read it back and compare it with both sides (the
  * self-check). It is stored only when the check passes. The writer's notices
- * already include the merge's own.
+ * already include the merge's own. A workbook's says how its comparison (the
+ * draft's start to the version reviewed) matched rows, for its record: worked
+ * out here, so no merge is written without it.
  */
 export async function writeMerge(
   ctx: WorkContext,
@@ -158,8 +162,11 @@ export async function writeMerge(
   lost: string[];
   notRecalculated: string[];
   check: SelfCheckResult;
+  matched?: Matching;
 }> {
   const { out, model, check } = await readBack(ctx, args);
+  const matched =
+    args.kind === 'xlsx' ? await rowMatching(ctx, { base: args.base, head: args.head }) : undefined;
   const blob = check.ok ? await ctx.blobs.put(out.buffer) : null;
   // kept as the stored file's model only when it carries no verdict of this merge: the engine sets
   // that on the model itself, and the same bytes read later as a plain file, or written by
@@ -174,6 +181,7 @@ export async function writeMerge(
     lost: out.lost ?? [],
     notRecalculated: out.notRecalculated ?? [],
     check,
+    ...(matched ? { matched } : {}),
   };
 }
 
@@ -202,7 +210,12 @@ export async function mergeChecks(
     ctx.models.model(args.kind, args.main),
     readBack(ctx, args),
   ]);
-  const diff = engine.diff(base as never, head as never);
+  // compared as every comparison of the file is, by its row keys (E5)
+  const diff = engine.diff(
+    base as never,
+    head as never,
+    args.rowKeys?.length ? { rowKeys: args.rowKeys } : {},
+  );
   const crashed: Array<{ key: string } & ErrorInfo> = [];
   const outcomes = checks.map((check): MergeTimeCheck => {
     try {
@@ -514,6 +527,8 @@ export async function rebaseMerge(
     resolutions: Resolutions;
     /** documents: `false` asks about two edits to different sentences of one paragraph (MergeKey) */
     combineWords?: false;
+    /** workbooks: the columns chosen to match rows by, for both alignments (MergeKey) */
+    rowKeys?: readonly RowKey[];
   },
 ): Promise<RebaseWorked> {
   const { models } = ctx;
@@ -549,11 +564,12 @@ export async function rebaseMerge(
   ]);
   const mergeWith = (resolutions: Resolutions) =>
     models.memo(
-      `${headKey}:onto:${args.onto}:${JSON.stringify(resolutions)}${args.combineWords === false ? ':words-apart' : ''}`,
+      `${headKey}:onto:${args.onto}:${JSON.stringify(resolutions)}${args.combineWords === false ? ':words-apart' : ''}${args.rowKeys?.length ? `:keys:${rowKeysId(args.rowKeys)}` : ''}`,
       async () =>
         engine.merge(base, main, head.model, resolutions, {
           limits: ctx.limits,
           ...(args.combineWords === false ? { combineWords: false } : {}),
+          ...(args.rowKeys?.length ? { rowKeys: args.rowKeys } : {}),
         }),
     );
   const merged = await mergeWith(args.resolutions);

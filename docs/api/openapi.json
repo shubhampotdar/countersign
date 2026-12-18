@@ -4006,7 +4006,8 @@
                                 "minimum": 1,
                                 "maximum": 9007199254740991
                               },
-                              "header": { "type": "string" }
+                              "header": { "type": "string" },
+                              "named": { "type": "boolean" }
                             },
                             "required": ["sheet", "column", "header"],
                             "additionalProperties": false
@@ -8747,6 +8748,68 @@
         }
       }
     },
+    "/versions/{id}/cell-text": {
+      "get": {
+        "operationId": "getCellText",
+        "summary": "One cell of a sheet of a version, with nothing cut",
+        "security": [{ "session": [] }, { "token": [] }],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^[1-9]\\d{0,14}$" }
+          },
+          {
+            "name": "sheet",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 200 }
+          },
+          {
+            "name": "row",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^\\d{1,7}$" }
+          },
+          {
+            "name": "col",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "pattern": "^\\d{1,5}$" }
+          },
+          { "$ref": "#/components/parameters/Countersign-Acting-As" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cell": { "anyOf": [{}, { "type": "null" }] },
+                    "note": { "type": ["string", "null"] },
+                    "noteAuthor": { "type": ["string", "null"] },
+                    "clipped": { "type": "boolean", "const": true }
+                  },
+                  "required": ["cell", "note", "noteAuthor"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Refused, with the reason in plain words and a code",
+            "headers": { "Countersign-User": { "$ref": "#/components/headers/Countersign-User" } },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ErrorBody" } }
+            }
+          }
+        }
+      }
+    },
     "/versions/{id}/download": {
       "get": {
         "operationId": "downloadVersion",
@@ -8955,7 +9018,9 @@
                       "propertyNames": { "type": "string" },
                       "additionalProperties": { "type": "string" }
                     },
-                    "clipped": { "type": "boolean", "const": true }
+                    "clipped": { "type": "boolean", "const": true },
+                    "clippedCells": { "type": "array", "items": { "type": "string" } },
+                    "clippedNotes": { "type": "array", "items": { "type": "string" } }
                   },
                   "required": [
                     "kind",

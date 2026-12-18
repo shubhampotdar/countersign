@@ -441,7 +441,13 @@ asking again may work, where a limit on files holds. Tasks
 wait in the server for a worker, one line per person within one per workspace, and start in turn
 across workspaces, then people; no workspace runs on every worker. When more wait than
 `COUNTERSIGN_TASK_QUEUE`, a workspace holding its share of the queue is answered `429` with
-`Retry-After` and others still get in; at twice that, everyone is answered `503`.
+`Retry-After` and others still get in; at twice that, everyone is answered `503`, except a
+workspace or person with nothing waiting, up to four times. Lines and workspaces go by the person
+responsible ([`responsible.ts`](../src/server/auth/responsible.ts)): an account invited by a member
+by the root of who invited whom, a workspace a member created by its creator's root, so accounts
+and workspaces one person makes share one turn. The API works this out for each request
+(`engineOwner` in [`api/index.ts`](../src/server/api/index.ts)); in the demo, a visitor's work
+counts with everyone else's at their address.
 A refusal from the engine (a file past a limit, a file it cannot read) crosses back as a code and a
 message in the server's words; any other failure crosses back as its type and stack frames only,
 never its message, which could quote the file. Scripts and tests run the same tasks in their own

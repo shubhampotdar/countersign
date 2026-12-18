@@ -18,10 +18,17 @@ const PACKAGE = 'http://schemas.openxmlformats.org/package/2006/relationships';
 
 /** S1: A1 a number, B1 `formula` stored as `held`, C1 `c1`, D1 =B1*2; with a link to `target`, cached `held`. */
 function book(formula: string, held: number, c1: number, target = 'budget.xlsx'): Buffer {
-  const sheet = worksheet(
+  return withLink(
     `<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>${formula.replace(/'/g, '&apos;')}</f><v>${held}</v></c>` +
       `<c r="C1"><v>${c1}</v></c><c r="D1"><f>B1*2</f><v>${held * 2}</v></c></row></sheetData>`,
+    [held],
+    target,
   );
+}
+
+/** One sheet of `sheetData`, with a link to `target` whose Sheet1!A1, A2, … are cached as `cache`. */
+function withLink(sheetData: string, cache: number[], target = 'budget.xlsx'): Buffer {
+  const sheet = worksheet(sheetData);
   const parts = workbookParts(
     [sheet],
     '<externalReferences><externalReference r:id="rIdX"/></externalReferences>',
@@ -50,7 +57,7 @@ function book(formula: string, held: number, c1: number, target = 'budget.xlsx')
       .concat([
         {
           name: 'xl/externalLinks/externalLink1.xml',
-          content: `${XML}<externalLink xmlns="${MAIN}" xmlns:r="${RELS}"><externalBook r:id="rId1"><sheetNames><sheetName val="Sheet1"/></sheetNames><sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="A1"><v>${held}</v></cell></row></sheetData></sheetDataSet></externalBook></externalLink>`,
+          content: `${XML}<externalLink xmlns="${MAIN}" xmlns:r="${RELS}"><externalBook r:id="rId1"><sheetNames><sheetName val="Sheet1"/></sheetNames><sheetDataSet><sheetData sheetId="0">${cache.map((v, k) => `<row r="${k + 1}"><cell r="A${k + 1}"><v>${v}</v></cell></row>`).join('')}</sheetData></sheetDataSet></externalBook></externalLink>`,
         },
         {
           name: 'xl/externalLinks/_rels/externalLink1.xml.rels',
@@ -69,6 +76,7 @@ async function merged(base: Buffer, main: Buffer, draft: Buffer, resolutions = {
   return {
     conflicts: result.conflicts,
     b1: back.sheets[0].cells['1:2']?.value,
+    d1: back.sheets[0].cells['1:4']?.value,
     stale: written.notRecalculated ?? [],
     ok: result.selfCheck(back).ok,
   };
@@ -81,12 +89,15 @@ describe('a value held as Excel stored it is what a side changes', () => {
     ['refreshes the link', 'budget.xlsx'],
     ['re-points the link', 'budget_2024.xlsx'],
   ])(
-    'the draft %s, Main edits elsewhere: the draft’s value, and what reads it marked',
+    // what reads it is computed from the draft's value, and only the link is marked (the
+    // twenty-second review, minor 1: D1 kept Main's 20, marked)
+    'the draft %s, Main edits elsewhere: the draft’s value, and what reads it computed from it',
     async (_what, target) => {
       const out = await merged(book(LINK, 10, 1), book(LINK, 10, 2), book(LINK, 20, 1, target));
       expect(out.conflicts).toEqual([]);
       expect(out.b1).toBe(20);
-      expect(out.stale).toContain("'S1'!D1");
+      expect(out.d1).toBe(40);
+      expect(out.stale).toEqual(["'S1'!B1"]);
       expect(out.ok).toBe(true);
     },
   );
@@ -94,6 +105,7 @@ describe('a value held as Excel stored it is what a side changes', () => {
   it('Main refreshes the link, the draft edits elsewhere: Main’s value', async () => {
     const out = await merged(book(LINK, 10, 1), book(LINK, 20, 1), book(LINK, 10, 2));
     expect(out.b1).toBe(20);
+    expect(out.d1).toBe(40);
     expect(out.ok).toBe(true);
   });
 
@@ -118,3 +130,48 @@ describe('a value held as Excel stored it is what a side changes', () => {
     expect(out.ok).toBe(true);
   });
 });
+
+/** Names in A, a link to Sheet1!A(n) in B for each, cached as `values`, and their total under them. */
+function records(order: number[], values: number[]): Buffer {
+  const rows = order.map((n, k) => {
+    const r = k + 2;
+    return `<row r="${r}"><c r="A${r}" t="inlineStr"><is><t>${'abc'[n - 1]}</t></is></c><c r="B${r}"><f>&apos;[1]Sheet1&apos;!A${n}</f><v>${values[n - 1]}</v></c></row>`;
+  });
+  const total = values.reduce((sum, v) => sum + v, 0);
+  return withLink(
+    `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>name</t></is></c></row>${rows.join('')}` +
+      `<row r="5"><c r="B5"><f>SUM(B2:B4)</f><v>${total}</v></c></row></sheetData>`,
+    values,
+  );
+}
+
+describe('a link refreshed on a record the other side moved', () => {
+  it('the draft sorts, Main refreshes: the total is Excel’s (27), or marked', async () => {
+    const out = await mergedCells(
+      records([1, 2, 3], [10, 7, 3]),
+      records([1, 2, 3], [15, 8, 4]),
+      records([3, 2, 1], [10, 7, 3]),
+    );
+    const total = out.cells['5:2']?.value;
+    expect(total === 27 || out.stale.includes("'S1'!B5")).toBe(true);
+    // every link keeps its own text: a link is never shifted onto another record's cell
+    for (let r = 2; r <= 4; r++) {
+      const name = String(out.cells[`${r}:1`]?.value);
+      expect(out.cells[`${r}:2`]?.formula).toBe(`'[1]Sheet1'!A${'abc'.indexOf(name) + 1}`);
+    }
+    expect(out.ok).toBe(true);
+  });
+});
+
+async function mergedCells(base: Buffer, main: Buffer, draft: Buffer) {
+  const [b, m, d] = await Promise.all([base, main, draft].map((file) => xlsxEngine.parse(file)));
+  const result = xlsxEngine.merge(b, m, d, {});
+  expect(result.unresolved).toEqual([]);
+  const written = await result.write({ base, main, branch: draft });
+  const back = await xlsxEngine.parse(written.buffer);
+  return {
+    cells: back.sheets[0].cells,
+    stale: written.notRecalculated ?? [],
+    ok: result.selfCheck(back).ok,
+  };
+}

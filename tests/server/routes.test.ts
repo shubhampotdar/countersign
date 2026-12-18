@@ -290,6 +290,7 @@ describe('every route', () => {
     await ok('GET', `/versions/${merged.id}`);
     await ok('GET', `/versions/${merged.id}/view`);
     await ok('GET', `/versions/${merged.id}/sheet-window?rows=20&cols=10`);
+    await ok('GET', `/versions/${merged.id}/cell-text?sheet=Returns&row=1&col=1`);
     await ok('GET', `/versions/${first}/compare/${merged.id}`);
     await ok('GET', `/versions/${first}/trace/${merged.id}?side=new&sheet=Returns&r=1&c=1`);
     await ok('GET', `/versions/${first}/compare/${merged.id}/find?sheet=Returns&q=1`);

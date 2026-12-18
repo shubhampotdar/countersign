@@ -25,6 +25,15 @@ export interface RequestContext {
    * in their own workspace share its turn. Absent for work in no workspace
    */
   workspace?: string;
+  /**
+   * whose work this is for the engine's turns and its queue, as the API works it out
+   * (api/index.ts, auth/responsible.ts): the person responsible for the account (`line`) and for
+   * the workspace or account (`group`), so accounts and workspaces one person makes share that
+   * person's turn; in the demo, the visitor and their address. Absent, the pool goes by `person`
+   * and `workspace`
+   */
+  line?: string;
+  group?: string;
   signal: AbortSignal;
   /** the route's permission checked again (route.ts), for a write after an await */
   recheck?: () => void;
@@ -42,6 +51,8 @@ export interface RequestContext {
    * (api/index.ts): a search that re-reads two workbooks is not one search's worth of work
    */
   chargeParses?: (parsed: number) => void;
+  /** what folding a sheet for a search cost the person, as searches (api/index.ts) */
+  chargeFinds?: (folded: number) => void;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();

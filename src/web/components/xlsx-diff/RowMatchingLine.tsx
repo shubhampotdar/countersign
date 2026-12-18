@@ -22,6 +22,7 @@ const WHY_NOT_USED: Record<NonNullable<RowMatching['keyNotUsed']>['why'], string
   repeats: 'a value is in it twice',
   empty: 'some rows have nothing in it',
   missing: 'one of the versions has nothing in it',
+  unmatched: 'no value in it is in both versions',
 };
 
 function said(matching: RowMatching): string {

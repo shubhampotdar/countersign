@@ -25,7 +25,7 @@ import {
 } from './harness';
 import {
   FOLDED_MOST_PER_CHARACTER,
-  FOLDED_PER_PARSE,
+  FOLDED_PER_SEARCH,
   type FoldedCell,
   ModelStore,
 } from '../../src/server/work/tasks/context';
@@ -373,7 +373,7 @@ describe('finding in a sheet of a comparison', () => {
     expect(await rows('STRASSE')).toEqual([1, 2]);
   });
 
-  it('folds each version’s sheet once, keeps each cell’s fold short, and charges a long fold to whoever caused it', async () => {
+  it('folds each version’s sheet once, keeps each cell’s fold short, and charges a long fold to the asker’s searches alone', async () => {
     // forty cells of a character that folds to eighteen: 1.2 million characters fold to 21.6 million
     const long = 'ﷺ'.repeat(30_000);
     const file = await s.wf.addFile(
@@ -392,20 +392,29 @@ describe('finding in a sheet of a comparison', () => {
     const [a, b] = [file.mainVersionId, s.wf.draft(draft.id).headVersionId];
     const folds: Array<readonly FoldedCell[]> = [];
     const folded = ModelStore.prototype.folded;
-    const spy = vi.spyOn(ModelStore.prototype, 'folded').mockImplementation(function (
+    const spy = vi.spyOn(ModelStore.prototype, 'folded').mockImplementation(async function (
       this: ModelStore,
       sheet,
     ) {
-      const cells = folded.call(this, sheet);
+      const cells = await folded.call(this, sheet);
       folds.push(cells);
       return cells;
     });
     try {
-      // dee’s first search folds both versions’ sheet: answered, and charged as dozens of files
-      // read again, so with a few dozen to spare the next is refused
-      s.identity.limits.parses.charge('user:dee', PARSES_PER_PERSON.max - 30);
+      // dee’s first search folds both versions’ sheet: answered, and charged as searches for the
+      // characters kept, so with fewer than that to spare the next is refused
+      const charge = Math.floor((2 * 40 * FOLDED_MOST_PER_CHARACTER * 30_002) / FOLDED_PER_SEARCH);
+      expect(charge).toBeGreaterThan(1);
+      s.identity.limits.finds.charge('user:dee', FINDS_PER_PERSON.max - charge);
+      // and one file read again short of the minute's: the fold is never charged there
+      s.identity.limits.parses.charge('user:dee', PARSES_PER_PERSON.max - 1);
       expect((await find('sheet=S&q=0', 'dee', a, b)).status).toBe(200);
-      expect((await find('sheet=S&q=1', 'dee', a, b)).status).toBe(429);
+      const refused = await find('sheet=S&q=1', 'dee', a, b);
+      expect(refused.status).toBe(429);
+      expect(JSON.stringify(refused.json)).toContain('Too many searches');
+      // dee may still look at the sheet
+      const window = await as.dee.call('GET', `/versions/${b}/sheet-window?sheet=S&rows=5&cols=2`);
+      expect(window.status, JSON.stringify(window.json)).toBe(200);
       // each cell’s fold is kept to so many characters for each of its own
       const kept = folds[0].find((cell) => cell.r === 1);
       expect(kept?.value.length).toBe(FOLDED_MOST_PER_CHARACTER * `0 ${long}`.length);
@@ -421,7 +430,5 @@ describe('finding in a sheet of a comparison', () => {
     } finally {
       spy.mockRestore();
     }
-    // the charge, in files read: the characters folding made over FOLDED_PER_PARSE
-    expect(Math.floor((2 * 40 * 18 * 30_000) / FOLDED_PER_PARSE)).toBeGreaterThan(30);
   });
 });

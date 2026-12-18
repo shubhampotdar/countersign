@@ -16,6 +16,7 @@ import type { VersionRow, WriteMode } from '../db/tables/versions';
 import { HttpError } from '../errors';
 import { plural } from '../text';
 import type { MergeKey } from '../work/tasks/context';
+import { keysFor } from './comparisons';
 import { modelRef } from '../work/model-ref';
 import type { WorkflowCore } from './core';
 import { addStoredVersion, startingHead } from './drafts';
@@ -94,6 +95,7 @@ async function workOut(core: WorkflowCore, draftId: number, rebase: Rebase): Pro
     head: yoursRef,
     resolutions: rebase.resolutions,
     ...wordsApart(core, file),
+    ...keysFor(core.db, file.id),
   };
   // the decisions were checked against the conflicts the dry run found (rebaseDraft)
   const merged = await core.results.of('merge', key);
@@ -156,6 +158,7 @@ async function dryRun(core: WorkflowCore, draftId: number, rebase: Rebase) {
     blocks: file.kind === 'docx' ? documentEdits(rebase) : [],
     resolutions: rebase.resolutions,
     ...wordsApart(core, file),
+    ...keysFor(core.db, file.id),
   });
   // decisions are checked against the conflicts as found without any, naming each wrong one
   if (worked.offered) refuseUnoffered(worked.offered, rebase.resolutions);

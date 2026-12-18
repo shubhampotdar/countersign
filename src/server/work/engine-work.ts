@@ -9,10 +9,17 @@ import { Refusal } from '../errors';
 import { RemoteError } from '../log';
 import type { Envelope } from './protocol';
 import type { TASKS } from './tasks';
+import type { RowKey } from '../../shared/api/files';
 
 type Table = typeof TASKS & typeof DEMO_TASKS;
 export type TaskName = keyof Table;
-export type TaskArgs<N extends TaskName> = Parameters<Table[N]>[1];
+/**
+ * A task's argument; with `rowKeys`, the columns its comparisons match rows by (E5): a task
+ * comparing versions of one file is given that file's keys (`keysFor`), and runs with them.
+ */
+export type TaskArgs<N extends TaskName> = Parameters<Table[N]>[1] & {
+  rowKeys?: readonly RowKey[];
+};
 export type TaskResult<N extends TaskName> = Awaited<ReturnType<Table[N]>>;
 
 export interface EngineWork {

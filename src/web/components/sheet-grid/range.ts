@@ -63,8 +63,8 @@ export interface Clip {
   /** tab-separated rows */
   text: string;
   /**
-   * an HTML table, which a spreadsheet takes in preference to the text; null when a cell holds
-   * spaces a table would lose (see `spacesMatter`), and then only the text is put there
+   * an HTML table, which a spreadsheet takes in preference to the text; null when a cell holds a
+   * tab, which no table keeps: then only the text is put there, each number in it as stored
    */
   html: string | null;
 }
@@ -74,6 +74,8 @@ interface Copied {
   text: string;
   /** a number (a date as Excel's serial number), with its number format if it has one */
   number?: { value: number; format?: string };
+  /** a number as stored, for plain text that a spreadsheet reads without the table (not a date) */
+  stored?: string;
   /** text, to be kept as text: "00123", "=SUM(A1)" and "-x" paste as typed, not as numbers or formulas */
   asText: boolean;
 }
@@ -90,13 +92,13 @@ const TYPED_NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/;
 function copiedCell(cell: CellModel | undefined, edited: string | undefined): Copied {
   if (edited !== undefined)
     return TYPED_NUMBER.test(edited)
-      ? { text: edited, number: { value: Number(edited) }, asText: false }
+      ? { text: edited, number: { value: Number(edited) }, stored: edited, asText: false }
       : { text: edited, asText: true };
   if (!cell) return { text: '', asText: false };
   const text = cell.text ?? '';
   const { value } = cell;
   if (typeof value === 'number')
-    return { text, number: { value, format: cell.numFmt }, asText: false };
+    return { text, number: { value, format: cell.numFmt }, stored: String(value), asText: false };
   if (typeof value === 'string') return { text, asText: true };
   if (value !== null && typeof value === 'object' && 'date' in value) {
     const serial = (Date.parse(value.date) - EXCEL_EPOCH_MS) / DAY_MS;
@@ -107,14 +109,8 @@ function copiedCell(cell: CellModel | undefined, edited: string | undefined): Co
   return { text, asText: false };
 }
 
-/**
- * Whether a table would change the text: an HTML table's cells lose tabs, leading and trailing
- * spaces and runs of spaces, however they are written (Excel reads a non-breaking space as a
- * character of its own, not a space). The plain text keeps them.
- */
-function spacesMatter(text: string): boolean {
-  return /\t|\r|^ | $| {2}|\n | \n/.test(text);
-}
+/** A tab in a cell: no table keeps one, so a copy holding any is plain text only. */
+const holdsTab = (text: string): boolean => text.includes('\t');
 
 function escaped(text: string): string {
   return text
@@ -132,8 +128,33 @@ function formatStyle(format: string): string {
 /** A line break Excel keeps inside the cell rather than starting a new row at. */
 const SAME_CELL_BREAK = '<br style="mso-data-placement:same-cell">';
 
+/**
+ * Spaces an HTML reader would fold away: at the start or end of a line, and two or more together.
+ * Single spaces between words are kept by any reader as they are.
+ */
+const FOLDED_SPACES = /^ +| +$| {2,}/g;
+
+/**
+ * One line of a cell in the table, with spaces that matter written as Excel's own HTML export
+ * writes them: in a span marked mso-spacerun, as non-breaking spaces, which Excel reads back as
+ * ordinary spaces.
+ */
+function tableLine(line: string): string {
+  let out = '';
+  let from = 0;
+  for (const run of line.matchAll(FOLDED_SPACES)) {
+    out += escaped(line.slice(from, run.index));
+    out += `<span style='mso-spacerun:yes'>${'&nbsp;'.repeat(run[0].length)}</span>`;
+    from = run.index + run[0].length;
+  }
+  return out + escaped(line.slice(from));
+}
+
 function tableCell(cell: Copied): string {
-  const content = cell.text.split('\n').map(escaped).join(SAME_CELL_BREAK);
+  const content = cell.text
+    .split(/\r\n|\r|\n/)
+    .map(tableLine)
+    .join(SAME_CELL_BREAK);
   if (cell.number) {
     const { value, format } = cell.number;
     const style = format && format !== 'General' ? ` style="${formatStyle(format)}"` : '';
@@ -155,9 +176,12 @@ export function rangeClip(cells: (Selection | null)[][], layers: CellLayers): Cl
       return copiedCell(sheet?.cells[key], edited);
     }),
   );
-  const text = copied.map((line) => line.map((cell) => field(cell.text)).join('\t')).join('\n');
-  if (copied.some((line) => line.some((cell) => spacesMatter(cell.text))))
-    return { text, html: null };
+  const textOf = (shown: (cell: Copied) => string): string =>
+    copied.map((line) => line.map((cell) => field(shown(cell))).join('\t')).join('\n');
+  // with no table, a spreadsheet reads the text: each number as stored, not rounded as shown
+  if (copied.some((line) => line.some((cell) => holdsTab(cell.text))))
+    return { text: textOf((cell) => cell.stored ?? cell.text), html: null };
+  const text = textOf((cell) => cell.text);
   const rows = copied.map((line) => `<tr>${line.map(tableCell).join('')}</tr>`).join('');
   return {
     text,

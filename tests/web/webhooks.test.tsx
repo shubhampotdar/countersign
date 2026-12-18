@@ -153,10 +153,10 @@ describe('webhooks', () => {
     expect(calls.some((c) => c.path === '/webhooks/7/secret')).toBe(false);
     fireEvent.click(within(asking).getByRole('button', { name: 'Replace secret' }));
     const said = await screen.findByRole('status', { name: /signing secret/i });
+    // the place it is said is there before the new secret comes into it
+    const secret = await within(said).findByLabelText('Webhook signing secret');
     expect(said.textContent).toContain(HOOK.url);
-    expect((within(said).getByLabelText('Webhook signing secret') as HTMLInputElement).value).toBe(
-      SECRET,
-    );
+    expect((secret as HTMLInputElement).value).toBe(SECRET);
     fireEvent.click(within(row).getByRole('button', { name: 'Remove' }));
     fireEvent.click(
       within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }),

@@ -212,9 +212,12 @@ function RequestPage({
           {reviewing ? (
             <ReviewModal
               crId={cr.id}
-              // the version whose comparison is on screen, never one the reviewer has not seen
-              // (the server refuses an approval of a version that is not the newest)
-              versionId={tab === 'changes' && shownVersion !== null ? shownVersion : data.head.id}
+              // the version whose comparison is on screen, never one the reviewer has not seen: on
+              // the Changes tab none until it is shown, and then nothing is approved; the
+              // Conversation tab shows what the newest version does (the server refuses an
+              // approval of a version that is not the newest)
+              versionId={tab === 'changes' ? shownVersion : data.head.id}
+              newest={data.head.id}
               initial={reviewing}
               onClose={() => setReviewing(null)}
               onDone={reviewDone}

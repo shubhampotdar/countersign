@@ -621,7 +621,7 @@ export const downloadRedline = endpoint({
 export const COMMENTS_PER_PERSON = { max: 60, minutes: 10 };
 
 /** Reviews one person may give in a while, for the same reason: each is on the timeline and notifies. */
-export const REVIEWS_PER_PERSON = { max: 30, minutes: 10 };
+export const REVIEWS_PER_PERSON = { max: 60, minutes: 10 };
 
 /**
  * Single conflicts one person may ask for in a while (`getConflict`): each may work out a merge,

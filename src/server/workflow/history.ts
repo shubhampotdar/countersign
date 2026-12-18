@@ -9,7 +9,7 @@ import type { Blame } from '../../shared/api/files';
 import type { MergedSince } from '../../shared/api/versions';
 import type { Impact } from '../../shared/api/records';
 import type { VersionRow } from '../db/tables/versions';
-import { compareVersions } from './comparisons';
+import { compareVersions, keysFor } from './comparisons';
 import type { WorkflowCore } from './core';
 import { outputImpact } from './key-outputs';
 
@@ -139,7 +139,12 @@ export async function blame(
   const file = core.records.file(fileId);
   const versions = core.db.versions.mainOf(fileId);
   const blobs = versions.map((v) => modelRef(v));
-  const index = await core.results.of('blame', { kind: file.kind, blobs, anchor });
+  const index = await core.results.of('blame', {
+    kind: file.kind,
+    blobs,
+    anchor,
+    ...keysFor(core.db, fileId),
+  });
   const found = index === null ? undefined : versions[index];
   return found ? blameResult(core, found) : null;
 }

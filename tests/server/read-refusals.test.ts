@@ -71,6 +71,7 @@ const NOT_THE_REQUEST: Record<string, string> = {
   '/versions/:id/download': 'one version, as a file',
   '/versions/:a/compare/:b': 'two versions, compared whole',
   '/versions/:id/sheet-window': 'one version, a window of one sheet',
+  '/versions/:id/cell-text': 'one version, one cell of one sheet whole',
   '/versions/:a/trace/:b': 'two versions, formulas followed from one cell',
   '/versions/:a/compare/:b/find': 'two versions, one sheet searched',
   // a Word redline is a file made on asking, like the preview: workbooks have none

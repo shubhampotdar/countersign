@@ -138,8 +138,11 @@ export class Results {
             {
               person: request.person,
               ...(request.workspace === undefined ? {} : { workspace: request.workspace }),
+              ...(request.line === undefined ? {} : { line: request.line }),
+              ...(request.group === undefined ? {} : { group: request.group }),
               signal: waiting.signal,
               ...(request.chargeParses ? { chargeParses: request.chargeParses } : {}),
+              ...(request.chargeFinds ? { chargeFinds: request.chargeFinds } : {}),
             },
             run,
           )

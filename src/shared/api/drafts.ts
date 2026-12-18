@@ -202,6 +202,13 @@ export const RebasePreview = z.object({
 export type RebasePreview = z.infer<typeof RebasePreview>;
 
 /**
+ * Versions one person may save in a while (workbook and document edits, uploads to a draft,
+ * rebases): each costs engine work. Someone saving as fast as they click, through two tabs and
+ * their stale-save retries, saved 23 in a minute. Past it, 429 with Retry-After.
+ */
+export const EDITS_PER_PERSON = { max: 60, minutes: 1 };
+
+/**
  * Rebase previews one person may ask for in a while: each works out edits and a merge, and
  * stores nothing. Past it, 429 with Retry-After. A rebase that saves counts as a version saved.
  */

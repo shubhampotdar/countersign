@@ -130,6 +130,8 @@ export function createWorkspace(
     requiredApprovals?: number;
     requireChecks?: boolean;
     owner?: string;
+    /** the account creating it, for its share of the engine (auth/responsible.ts) */
+    createdBy?: string;
     /** more members and their roles (the seed's sample people) */
     members?: Readonly<Record<string, WorkspaceRole>>;
   } = {},
@@ -143,6 +145,7 @@ export function createWorkspace(
       description,
       requiredApprovals: opts.requiredApprovals ?? 1,
       requireChecks: opts.requireChecks !== false,
+      createdBy: opts.createdBy ?? null,
     });
     // the person who creates a workspace owns it (D8)
     if (opts.owner) db.members.put(created, opts.owner, 'owner');

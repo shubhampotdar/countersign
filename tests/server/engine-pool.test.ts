@@ -101,6 +101,10 @@ const asPerson = <T>(person: string, fn: () => Promise<T>, signal = new AbortCon
 const asIn = <T>(person: string, workspace: string, fn: () => Promise<T>) =>
   asRequest({ person: () => person, workspace, signal: new AbortController().signal }, fn);
 
+/** As a request the API named `line`, the person responsible, and `group`, whose turn it takes. */
+const asOwner = <T>(line: string, group: string, fn: () => Promise<T>) =>
+  asRequest({ person: () => line, line, group, signal: new AbortController().signal }, fn);
+
 /** Two workbooks whose diff keeps a worker busy for seconds (tens on a busy machine). */
 async function slowPair(blobs: DiskBlobStore) {
   const [first, second] = await Promise.all([bigBook(1, 120_000), bigBook(2, 120_000)]);
@@ -343,8 +347,8 @@ describe('the engine pool', () => {
     expect(await run).toMatchObject({ code: 'unavailable' });
   });
 
-  it('refuses whoever fills a full queue with 429, lets another in, and answers 503 at twice its size', async () => {
-    // one worker and three places waiting: four tasks fill it, eight are the most let in
+  it('refuses whoever fills a full queue with 429, and always lets in a group or a person with nothing in', async () => {
+    // one worker and three places waiting: four tasks fill it
     const { pool, blobs } = open({ taskQueue: 3, tasksPerPerson: 100 });
     const { a, b } = await slowQuietPair(blobs);
     const small = [await blobs.put(await rent(100)), await blobs.put(await rent(120))];
@@ -353,29 +357,96 @@ describe('the engine pool', () => {
       pool.run('diff', { kind: 'xlsx', a: small[0], b: small[1] }).catch((e: unknown) => e);
     // one workspace fills it: what it asks for next is refused, its own fault, with a time to wait
     const filling = [1, 2, 3, 4].map(() => asIn('user:ana', '1', slow));
-    const refused = await Promise.all([1, 2, 3].map(() => asIn('user:bo', '1', slow)));
-    expect(refused).toEqual(
-      [1, 2, 3].map(() =>
-        expect.objectContaining({
-          code: 'rate_limited',
-          retryAfterSeconds: 10,
-          message: expect.stringContaining('in this workspace'),
-        }),
-      ),
-    );
-    // another workspace still gets in, up to its share (half, with two holding it)
-    const others = [asIn('user:cy', '2', quick), asIn('user:cy', '2', quick)];
-    await expect(asIn('user:cy', '2', quick)).resolves.toMatchObject({ code: 'rate_limited' });
-    // and so do others, till it holds twice its size
-    others.push(asIn('user:dee', '3', quick), asIn('user:eve', '4', quick));
-    await vi.waitFor(() => expect(pool.tasks).toBe(8), PATIENT);
-    // at twice the queue’s size nobody does, whoever they are
-    await expect(asIn('user:fay', '5', quick)).resolves.toMatchObject({
-      code: 'unavailable',
+    await expect(asIn('user:ana', '1', slow)).resolves.toMatchObject({
+      code: 'rate_limited',
       retryAfterSeconds: 10,
+      message: expect.stringContaining('in this workspace'),
     });
+    // another member of it with nothing in gets one in, and no more
+    const others = [asIn('user:bo', '1', quick)];
+    await expect(asIn('user:bo', '1', quick)).resolves.toMatchObject({ code: 'rate_limited' });
+    // another workspace gets in, up to its share (half, with two holding it)
+    others.push(asIn('user:cy', '2', quick), asIn('user:cy', '2', quick));
+    await expect(asIn('user:cy', '2', quick)).resolves.toMatchObject({ code: 'rate_limited' });
+    // past twice the queue's size, a workspace with nothing in still gets in
+    others.push(asIn('user:dee', '3', quick), asIn('user:eve', '4', quick));
+    await vi.waitFor(() => expect(pool.tasks).toBe(9), PATIENT);
+    others.push(asIn('user:fay', '5', quick));
+    await vi.waitFor(() => expect(pool.tasks).toBe(10), PATIENT);
+    // and so does the server's own work, with none in
+    others.push(quick());
+    await vi.waitFor(() => expect(pool.tasks).toBe(11), PATIENT);
     await pool.destroy();
     await Promise.all([...filling, ...others]);
+  });
+
+  it('refuses everyone past four times the queue’s size, newcomers too', async () => {
+    // one worker and one place waiting: two tasks fill it, eight newcomers are the most let in
+    const { pool, blobs } = open({ taskQueue: 1, tasksPerPerson: 100 });
+    const { a, b } = await slowQuietPair(blobs);
+    const slow = (n: number) =>
+      asIn(`user:n${n}`, String(n), () => pool.run('diff', { kind: 'xlsx', a, b })).catch(
+        (e: unknown) => e,
+      );
+    const held = Array.from({ length: 8 }, (_, n) => slow(n));
+    await vi.waitFor(() => expect(pool.tasks).toBe(8), PATIENT);
+    await expect(slow(8)).resolves.toMatchObject({ code: 'unavailable', retryAfterSeconds: 10 });
+    await pool.destroy();
+    await Promise.all(held);
+  });
+
+  it('lets everyone at one address in the demo have twice one person’s at once, together', async () => {
+    const { pool, blobs } = open({ taskQueue: 64, tasksPerPerson: 2 });
+    const { a, b } = await slowQuietPair(blobs);
+    const slow = (line: string) =>
+      asOwner(line, 'a:203.0.113.9', () => pool.run('diff', { kind: 'xlsx', a, b })).catch(
+        (e: unknown) => e,
+      );
+    // three sample people at one address: two each would be six, the address has four
+    const held = ['ana', 'ana', 'ben', 'ben'].map((who) => slow(`203.0.113.9 as user:${who}`));
+    await vi.waitFor(() => expect(pool.tasks).toBe(4), PATIENT);
+    await expect(slow('203.0.113.9 as user:cy')).resolves.toMatchObject({
+      code: 'rate_limited',
+      message: expect.stringContaining('network address'),
+    });
+    // another address is not held up by it
+    const other = asOwner('198.51.100.4', 'a:198.51.100.4', () =>
+      pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e),
+    );
+    await vi.waitFor(() => expect(pool.tasks).toBe(5), PATIENT);
+    await pool.destroy();
+    await Promise.all([...held, other]);
+  });
+
+  it('counts accounts and workspaces one person made as that person’s, so a newcomer still gets in (p91)', async () => {
+    // one worker and three places waiting: four tasks fill it
+    const { pool, blobs } = open({ taskQueue: 3, tasksPerPerson: 100 });
+    const { a, b } = await slowQuietPair(blobs);
+    const small = [await blobs.put(await rent(100)), await blobs.put(await rent(120))];
+    const slow = () => pool.run('diff', { kind: 'xlsx', a, b }).catch((e: unknown) => e);
+    const quick = () =>
+      pool.run('diff', { kind: 'xlsx', a: small[0], b: small[1] }).catch((e: unknown) => e);
+    // an honest workspace has one in
+    const honest = [asOwner('r:bob', 'w:10', slow)];
+    // four accounts one member invited, each into four workspaces of its own: sixteen asks, all
+    // that member's, who is let in up to the queue's size and then to their share alone
+    const refusals: unknown[] = [];
+    const flood = Array.from({ length: 16 }, () =>
+      asOwner('r:mal', 'r:mal', slow).then((x) => {
+        refusals.push(x);
+        return x;
+      }),
+    );
+    // let in up to the queue's size, the rest refused: three hold places, thirteen are answered
+    await vi.waitFor(() => expect(refusals).toHaveLength(13), PATIENT);
+    expect(pool.tasks).toBe(4);
+    expect(refusals.every((x) => (x as { code?: string }).code === 'rate_limited')).toBe(true);
+    // a newcomer from a root of their own, idle, gets in; the honest workspace gets a second
+    const cat = asOwner('r:cat', 'w:11', quick);
+    const second = asOwner('r:bob', 'w:10', quick);
+    await vi.waitFor(() => expect(pool.tasks).toBe(6), PATIENT);
+    await pool.destroy();
+    await Promise.all([...honest, ...flood, cat, second]);
   });
 
   it('shares the workers between workspaces first: accounts made in one cannot hold up another, nor the server’s own work', async () => {

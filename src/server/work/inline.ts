@@ -34,11 +34,13 @@ export class InlineWork implements EngineWork {
   }
 
   async run<N extends TaskName>(name: N, args: TaskArgs<N>): Promise<TaskResult<N>> {
-    const before = this.ctx.models.parses;
+    const before = { parses: this.ctx.models.parses, folds: this.ctx.models.folds };
     const envelope = await runTask(await this.table, this.ctx, name, structuredClone(args));
     // as a worker's are (pool.ts)
-    const parsed = this.ctx.models.parses - before;
+    const parsed = this.ctx.models.parses - before.parses;
     if (parsed) currentRequest()?.chargeParses?.(parsed);
+    const folded = this.ctx.models.folds - before.folds;
+    if (folded) currentRequest()?.chargeFinds?.(folded);
     return opened(structuredClone(envelope)) as TaskResult<N>;
   }
 

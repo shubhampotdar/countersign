@@ -34,6 +34,7 @@ import {
   type WorkbookModel,
 } from './types';
 import { carryFromMain } from './carry';
+import { encodeOoxmlText } from './ooxml-text';
 
 export interface WriteSources {
   main: Buffer;
@@ -71,12 +72,16 @@ function excelValue(
 
 /** A model cell as an ExcelJS value: a formula with its cached result, or the constant. */
 export function toExcelCellValue(cell: CellModel): ExcelJS.CellValue {
-  const value = excelValue(cell.value);
+  // text as SpreadsheetML stores it (ooxml-text.ts): ExcelJS writes it as given
+  const value =
+    typeof cell.value === 'string' ? encodeOoxmlText(cell.value) : excelValue(cell.value);
   // ExcelJS treats a null result and no result alike
   if (cell.formula) return { formula: cell.formula, result: value ?? undefined };
   // rich text keeps its runs (rich-text.ts)
   if (cell.runs && typeof cell.value === 'string')
-    return { richText: cell.runs } as unknown as ExcelJS.CellRichTextValue;
+    return {
+      richText: cell.runs.map((run) => ({ ...run, text: encodeOoxmlText(run.text) })),
+    } as unknown as ExcelJS.CellRichTextValue;
   return value;
 }
 

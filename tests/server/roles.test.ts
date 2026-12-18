@@ -170,6 +170,7 @@ const NEEDS: Record<string, Need> = {
   'GET /versions/:id/view': 'viewer',
   'GET /versions/:id': 'viewer',
   'GET /versions/:id/sheet-window': 'viewer',
+  'GET /versions/:id/cell-text': 'viewer',
   'GET /versions/:id/download': 'viewer',
   'GET /versions/:a/compare/:b': 'viewer',
   'GET /versions/:a/trace/:b': 'viewer',

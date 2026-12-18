@@ -17,6 +17,8 @@ import * as versionsApi from '../../shared/api/versions';
 import * as workspacesApi from '../../shared/api/workspaces';
 import type { IdentityCore, LimitName } from '../auth/core';
 import { addressKey } from '../auth/rate-limit';
+import { accountRoot, workspaceGroup } from '../auth/responsible';
+import type { Db } from '../db';
 import { currentRequest } from '../work/request-context';
 import type { Gate } from '../auth/gate';
 import { demoRoutes } from '../demo/routes';
@@ -76,7 +78,7 @@ export function apiRoutes(
     ...tokenRoutes(identity),
     ...invitationRoutes(identity),
     ...memberRoutes(identity),
-    ...workspaceRoutes(wf, identity.limits),
+    ...workspaceRoutes(wf, identity),
     ...fileRoutes(wf),
     ...draftRoutes(wf),
     ...versionRoutes(wf),
@@ -142,6 +144,75 @@ function describeError(err: unknown, maxUploadBytes: number, exposeBugs: boolean
  * The API's router. `routes` are every route of the API; a test may pass
  * them with other handlers, to check what the route layer does before one runs.
  */
+/** One limit, as the hook uses it: the person's key is already given. */
+interface PersonLimit {
+  take(key: string): void;
+  check(key: string): void;
+  charge(key: string, n: number): void;
+}
+
+/**
+ * The limits as the hook counts them: the person's, and in the demo, where one address may act as
+ * each sample person in turn, the address's too, at DEMO_ADDRESS_TIMES one person's.
+ */
+function demoAware(
+  identity: IdentityCore,
+  demo: boolean,
+  address: string,
+  person: string,
+): Record<LimitName, PersonLimit> {
+  const at = addressKey(address);
+  if (!demo || person === at) return identity.limits;
+  const both = (name: LimitName): PersonLimit => {
+    const mine = identity.limits[name];
+    const everyone = identity.addressLimits[name];
+    return {
+      take: (key) => {
+        everyone.check(at);
+        mine.take(key);
+        everyone.take(at);
+      },
+      check: (key) => {
+        everyone.check(at);
+        mine.check(key);
+      },
+      charge: (key, n) => {
+        mine.charge(key, n);
+        everyone.charge(at, n);
+      },
+    };
+  };
+  return Object.fromEntries(
+    Object.keys(identity.limits).map((name) => [name, both(name as LimitName)]),
+  ) as Record<LimitName, PersonLimit>;
+}
+
+/**
+ * Whose turn a request's engine work takes and whose queue it counts in (work/pool.ts): an account
+ * goes by the person responsible for it, and its work in a workspace by the person responsible
+ * for that, so accounts and workspaces one person makes share that person's turn. In the demo, and
+ * without an account, the visitor, by their address together.
+ */
+export function engineOwner(
+  db: Db,
+  demo: boolean,
+  gate: Gate,
+  req: Request,
+  res: Response,
+  workspace: string | undefined,
+): { line: string; group: string } {
+  const userId: unknown = res.locals.userId;
+  if (demo || typeof userId !== 'string') {
+    const line = personKey(demo, gate, req, res);
+    return { line, group: `a:${addressKey(gate.client(req).address)}` };
+  }
+  const root = `r:${accountRoot(db, userId)}`;
+  return {
+    line: root,
+    group: workspace === undefined ? root : workspaceGroup(db, Number(workspace)),
+  };
+}
+
 /**
  * Who a request is from, for its limits and its share of the engine: the
  * account, or the address without one. In the demo, whose visitors share its
@@ -167,6 +238,13 @@ const EDITS: ReadonlySet<EndpointSpec> = new Set([
   draftsApi.rebaseDraft,
 ]);
 
+/** Writes limited for each person, after the access check, by the limit each counts against. */
+const WRITES: ReadonlyMap<EndpointSpec, LimitName> = new Map<EndpointSpec, LimitName>([
+  [crApi.addComment, 'comments'],
+  [crApi.review, 'reviews'],
+  [workspacesApi.createWorkspace, 'createWorkspace'],
+]);
+
 /** Reads limited for each person, by the limit each counts against. */
 const READS: ReadonlyMap<EndpointSpec, LimitName> = new Map<EndpointSpec, LimitName>([
   [crApi.getConflict, 'conflictReads'],
@@ -174,6 +252,7 @@ const READS: ReadonlyMap<EndpointSpec, LimitName> = new Map<EndpointSpec, LimitN
   [evidenceApi.getEvidenceList, 'evidencePages'],
   [crApi.getMergedDiff, 'mergedDiffs'],
   [versionsApi.getSheetWindow, 'sheetWindows'],
+  [versionsApi.getCellText, 'sheetWindows'],
   [versionsApi.traceCell, 'traces'],
   [versionsApi.findInComparison, 'finds'],
   [versionsApi.compareVersions, 'comparisons'],
@@ -216,11 +295,18 @@ export function apiRouter(
     checkResponses: options.checkResponses,
     onRoute: options.onRoute,
     limit: (endpoint, req, res) => {
-      const { limits } = options.identity;
-      const person = personKey(options.identity.settings.demo, gate, req, res);
+      const { demo } = options.identity.settings;
+      const person = personKey(demo, gate, req, res);
+      const limits = demoAware(options.identity, demo, gate.client(req).address, person);
+      const asking = currentRequest();
+      // whose turn the engine's work takes (auth/responsible.ts), now the workspace is known
+      if (asking)
+        Object.assign(asking, engineOwner(options.wf.db, demo, gate, req, res, asking.workspace));
       if (endpoint.files?.length) limits.uploads.take(person);
       if (endpoint === workspacesApi.compareFiles) limits.compare.take(person);
       if (EDITS.has(endpoint)) limits.edits.take(person);
+      const write = WRITES.get(endpoint);
+      if (write) limits[write].take(person);
       if (endpoint === draftsApi.previewRebase || endpoint === draftsApi.getRebaseConflict)
         limits.rebasePreviews.take(person);
       const read = READS.get(endpoint);
@@ -230,6 +316,9 @@ export function apiRouter(
         limits.parses.check(person);
         const request = currentRequest();
         if (request) request.chargeParses = (parsed) => limits.parses.charge(person, parsed);
+        // folding a sheet for a search counts as searches, never against the other reads
+        if (request && read === 'finds')
+          request.chargeFinds = (folded) => limits.finds.charge(person, folded);
       }
     },
   });

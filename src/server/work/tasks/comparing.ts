@@ -202,13 +202,20 @@ export async function checks(
   return { outcomes, crashed };
 }
 
-/** What changed from base to head, as the evidence pack lists it. */
+/**
+ * What changed from base to head, as the evidence pack lists it; for a workbook, also the key
+ * columns chosen that could not match a sheet's rows, one sentence each (`keyNotUsed`), which
+ * the pack says only of a comparison it shows how rows were matched by.
+ */
 export async function evidenceChanges(
   ctx: WorkContext,
   args: { kind: FileKind; base: string; head: string },
-): Promise<EvidencePack['whatChanged']> {
+): Promise<EvidencePack['whatChanged'] & { keyNotUsed?: string[] }> {
   const found = await diffOf(ctx, args.kind, args.base, args.head);
-  if ('sheets' in found) return workbookChanges(found);
+  if ('sheets' in found) {
+    const keyNotUsed = keysNotUsed(found);
+    return { ...workbookChanges(found), ...(keyNotUsed.length ? { keyNotUsed } : {}) };
+  }
   const [before, after] = await Promise.all([
     ctx.models.model('docx', args.base),
     ctx.models.model('docx', args.head),
@@ -283,7 +290,7 @@ type RowsMatchedByKey = NonNullable<EvidencePack['whatChanged']['rowsMatchedByKe
  * How a workbook comparison matched each sheet's rows, as the engine says (never what a setting
  * asked for), and the sheets it matched by a key column.
  */
-function matchingIn(changed: WorkbookDiff): {
+export function matchingIn(changed: WorkbookDiff): {
   rowMatching: RowMatching;
   rowsMatchedByKey?: RowsMatchedByKey;
 } {
@@ -303,10 +310,14 @@ function matchingIn(changed: WorkbookDiff): {
   return { rowMatching: matched, ...(rowsMatchedByKey.length ? { rowsMatchedByKey } : {}) };
 }
 
+/** How a workbook comparison matched rows (`matchingIn`): what a merge keeps with it. */
+export type Matching = ReturnType<typeof matchingIn>;
+
 /**
  * How the comparison of two workbooks matched rows, as the evidence says it (`evidenceChanges`),
- * without the rest of what changed: what a merge keeps with it. The comparison is the one the
- * evidence reads, worked out once.
+ * without the rest of what changed: what a merge that copies the reviewed file keeps with it
+ * (`writeMerge` works it out for one it writes). The comparison is the one the evidence reads,
+ * worked out once.
  */
 export async function rowMatching(
   ctx: WorkContext,
@@ -320,17 +331,53 @@ export async function rowMatching(
 }
 
 /**
- * The key column a sheet's rows were matched by, as the engine reported it (by 'key', with the
- * column and its header): read as the engine may give it once it takes keys (E5), and never
- * otherwise. None for a sheet matched by what its rows hold.
+ * The key column a sheet's rows were matched by, as the engine reported it (by 'key', E5): the
+ * column, its header, and whether the person chose it (`named`) or the comparison found it.
+ * None for a sheet matched by what its rows hold.
  */
-function keyColumnOf(sheet: SheetDiff): { column: number; header: string } | null {
-  const matching: unknown = sheet.rowMatching;
-  if (!matching || typeof matching !== 'object') return null;
-  const { by, column, header } = matching as Record<string, unknown>;
-  if (by !== 'key' || typeof column !== 'number' || !Number.isInteger(column) || column < 1)
-    return null;
-  return { column, header: typeof header === 'string' ? header : '' };
+function keyColumnOf(sheet: SheetDiff): { column: number; header: string; named: boolean } | null {
+  const matching = sheet.rowMatching;
+  if (matching?.by !== 'key' || !matching.key) return null;
+  const { column, header, named } = matching.key;
+  return { column, header, named };
+}
+
+type KeyNotUsed = NonNullable<SheetDiff['rowMatching']>['keyNotUsed'];
+
+/** Why a chosen key column could not match a sheet's rows, as the evidence says it. */
+const WHY_NOT_KEYED: Record<NonNullable<KeyNotUsed>['why'], string> = {
+  repeats: 'a value appears in it more than once',
+  empty: 'a row has nothing in it',
+  missing: 'the sheet has no records in it',
+  unmatched: 'no value in it is in both versions',
+};
+
+/**
+ * One sentence for each sheet whose chosen key column could not match its rows (the engine's
+ * `keyNotUsed`): its rows were matched by what they hold, and why. Nothing is refused for it.
+ */
+export function keysNotUsed(changed: WorkbookDiff): string[] {
+  const said: string[] = [];
+  for (const s of changed.sheets) {
+    const notUsed = s.rowMatching?.keyNotUsed;
+    if (!notUsed) continue;
+    const sheet = s.newName ?? s.oldName ?? '';
+    const column = notUsed.header
+      ? `column ${columnLetters(notUsed.column)} (“${notUsed.header}”)`
+      : `column ${columnLetters(notUsed.column)}`;
+    said.push(
+      `Rows of “${sheet}” were matched by what they hold, not by ${column} as chosen: ${WHY_NOT_KEYED[notUsed.why]}.`,
+    );
+  }
+  return said;
+}
+
+/** A 1-based column as its letters: 1 is A, 27 is AA. */
+function columnLetters(column: number): string {
+  let letters = '';
+  for (let n = column; n > 0; n = Math.floor((n - 1) / 26))
+    letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters;
+  return letters;
 }
 
 /** An entry of the other lists, the engine's whole (`sheet` null where it has none). */
@@ -515,7 +562,7 @@ export async function findInComparison(
   for (const { on, sheet } of sides) {
     if (!sheet) continue;
     const found: Array<{ cell: FoldedCell; in: FoundCell['in'] }> = [];
-    for (const cell of ctx.models.folded(sheet)) {
+    for (const cell of await ctx.models.folded(sheet)) {
       const where = cell.value.includes(q) ? 'value' : cell.formula?.includes(q) ? 'formula' : null;
       if (!where) continue;
       if (on === 'new') foundLater.add(`${cell.r}:${cell.c}`);

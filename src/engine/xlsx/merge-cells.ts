@@ -62,6 +62,13 @@ export interface CellMergeCounts {
 export interface ChangedCells {
   main: Pos[];
   branch: Pos[];
+  /**
+   * Formulas held at Excel's stored value (held.ts: a link to another
+   * workbook, a reference to its own cell) the merge took from the side that
+   * changed that value, refreshing or re-pointing it: the value is that side's
+   * Excel's, and what the cell feeds is computed from it (recalc.ts heldTaken).
+   */
+  held?: Pos[];
 }
 
 export type MergeSources = Record<SourceSide, WorkbookModel>;
@@ -794,6 +801,9 @@ class CellMerger {
       if (decided === 'done') return;
       take = decided;
     }
+    // a held formula taken from the side that changed its stored value: that value is Excel's
+    const taken = take === 'main' ? main : take === 'branch' ? branch : undefined;
+    if (taken && heldChanged(taken)) (this.changedBy.held ??= []).push(position);
     // formatting comes from the side that changed it, whichever side the content came from
     const baseFormat = formatSignature(base.cell);
     const branchChangedFormat =

@@ -384,6 +384,11 @@ table.sheet .axis-uncertain {
   flex: 1 1 8em;
   min-width: 8em;
 }
+/* the bar has its own Close (×): the box's own clear button beside it reads as a second Close */
+.find-bar input::-webkit-search-cancel-button {
+  appearance: none;
+  display: none;
+}
 .find-steps {
   display: flex;
   align-items: center;

@@ -10,6 +10,7 @@ import { colToLetters, lettersToCol } from './a1';
 import { isEmptyCell, type CellModel, type CellValue, type SheetModel } from './types';
 import { dateToSerial } from './values';
 import { runsXml } from './rich-text';
+import { encodeOoxmlText } from './ooxml-text';
 
 export { setAttribute };
 
@@ -365,7 +366,7 @@ function numberText(n: number): string {
   return Number.isFinite(n) ? String(n) : '0';
 }
 
-/** The cell type attribute and the <v> text for a value; a string is inline unless a formula computed it. */
+/** The cell type attribute and the <v> text for a value; a string is inline unless a formula computed it, its text as SpreadsheetML stores it (ooxml-text.ts). */
 export function valueParts(
   value: CellValue,
   isFormula: boolean,
@@ -374,7 +375,8 @@ export function valueParts(
   if (value === null || value === undefined) return { type: null, text: '' };
   if (typeof value === 'number') return { type: null, text: numberText(value) };
   if (typeof value === 'boolean') return { type: 'b', text: value ? '1' : '0' };
-  if (typeof value === 'string') return { type: isFormula ? 'str' : 'inlineStr', text: value };
+  if (typeof value === 'string')
+    return { type: isFormula ? 'str' : 'inlineStr', text: encodeOoxmlText(value) };
   if ('error' in value) return { type: 'e', text: value.error };
   return { type: null, text: numberText(dateToSerial(new Date(value.date), date1904)) };
 }

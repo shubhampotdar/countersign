@@ -428,7 +428,13 @@ class CheckDiffs {
         const target = pair?.b === null || pair?.b === undefined ? undefined : to.sheets[pair.b];
         const transform = transforms.get(sheet.name.toLowerCase());
         if (!target || !transform) continue;
-        const moves = sideMoves(sheet, target, alignment.rows, alignment.cols);
+        const moves = sideMoves(
+          sheet,
+          target,
+          alignment.rows,
+          alignment.cols,
+          alignment.keys?.movedBy,
+        );
         if (!moves.size) continue;
         transforms.set(sheet.name.toLowerCase(), {
           ...transform,

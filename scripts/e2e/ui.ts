@@ -231,10 +231,15 @@ export class Ui {
     await this.waitText('Approved');
   }
 
+  /**
+   * Until the merge button is there and can be pressed: not disabled, and not held or busy
+   * (aria-disabled) while the page checks. Asking only whether it is disabled passed at once while
+   * the button was not drawn yet, or held.
+   */
   async mergeEnabled(): Promise<void> {
-    await this.page.waitForFunction(
-      () =>
-        !(document.querySelector('[data-testid="merge-button"]') as HTMLButtonElement)?.disabled,
+    await this.page.waitForSelector(
+      '[data-testid="merge-button"]:not([disabled]):not([aria-disabled="true"])',
+      { visible: true },
     );
   }
 

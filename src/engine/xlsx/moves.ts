@@ -23,7 +23,8 @@ import type { AlignPair } from '../common/align';
 import type { ConflictLog } from '../common/conflicts';
 import { rowMovedDeletedConflict, rowOrderConflict } from './conflicts';
 import { rowLabel } from './labels';
-import { cellText, editedMovedRows, movedRows } from './moved-rows';
+import { cellText, editedMovedRows, keyedMovedRows, movedRows } from './moved-rows';
+import type { KeyColumns } from './align';
 import type { Side } from './plan';
 import type { SheetModel } from './types';
 
@@ -42,12 +43,17 @@ export function sideMoves(
   side: SheetModel,
   rows: readonly AlignPair[],
   cols: readonly AlignPair[],
+  /** the column the person chose to match rows by, in each version (E5): a record moved holds its key */
+  key?: KeyColumns,
 ): Moves {
   const exact = movedRows(base, side, rows, cols);
   const out: Moves = new Map();
   for (const [from, to] of exact) out.set(from, { row: to, edited: false });
   for (const [from, to] of editedMovedRows(base, side, rows, cols, exact))
     out.set(from, { row: to, edited: true });
+  if (key)
+    for (const [from, to] of keyedMovedRows(base, side, rows, key, out))
+      out.set(from, { row: to, edited: true });
   return out;
 }
 

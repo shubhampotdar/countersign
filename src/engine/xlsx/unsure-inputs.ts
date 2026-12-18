@@ -34,6 +34,7 @@
  * Each is read from the formula's own arguments and the cells they name
  * (`tests/engine/wrong-unmarked-closed.test.ts`).
  */
+import { TEXT_ORDER } from './text-order';
 import { lettersToCol } from './a1';
 import { dateToSerial } from './values';
 import { type CellModel, type CellValue, type SheetModel } from './types';
@@ -224,8 +225,17 @@ function inStrictOrder(values: CellValue[], descending: boolean): boolean {
     const key = orderOf(values[i]);
     if (!key) return false;
     if (last) {
+      // text in Excel's order, case aside and accents counted, as the engine's sorted search reads it
       const cmp =
-        key[0] !== last[0] ? key[0] - last[0] : key[1] < last[1] ? -1 : key[1] > last[1] ? 1 : 0;
+        key[0] !== last[0]
+          ? key[0] - last[0]
+          : typeof key[1] === 'string' && typeof last[1] === 'string'
+            ? TEXT_ORDER.compare(key[1], last[1])
+            : key[1] < last[1]
+              ? -1
+              : key[1] > last[1]
+                ? 1
+                : 0;
       if (cmp === 0 || (descending ? cmp > 0 : cmp < 0)) return false;
     }
     last = key;

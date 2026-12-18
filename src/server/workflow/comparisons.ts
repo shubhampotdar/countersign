@@ -32,6 +32,8 @@ import { MAX_ROW_KEYS, type RowKey } from '../../shared/api/files';
 // diff-5: `changes` is the engine's count of what its comparison lists (tables, sheets, also different)
 // diff-6: every count the engine's, each required (lines added at the end, edits, items, also different)
 // diff-7: each sheet says how its rows were matched (rowMatching); summaries recomputed with it
+// (row keys, E5, left summaries made without keys as they were: one made with keys is kept by
+// them too, summaryVersion)
 // tests/server/diff-summary-version.test.ts fails when the engine's summaries change and this does not
 export const DIFF_SUMMARY_VERSION = 'diff-7';
 
@@ -51,12 +53,11 @@ export function summaryVersion(keys: readonly RowKey[]): string {
 }
 
 /**
- * Whether the engine's comparison takes row keys yet (Track C's E5). Until it does, a key a
- * person picks is kept for later but changes no comparison, so nothing may say rows were matched
- * by it: no summary is kept by it, no merge records it, no evidence names it. When E5 lands, the
- * diff task is given the keys (rowKeysInUse) and this is true, with DIFF_SUMMARY_VERSION diff-8.
+ * Whether the engine's comparison takes row keys (E5): it does, so every task comparing a file's
+ * versions is given the file's keys (keysFor). Were it false, a key picked would be kept but
+ * change no comparison, and nothing would say rows were matched by it.
  */
-const ENGINE_TAKES_ROW_KEYS = false;
+const ENGINE_TAKES_ROW_KEYS = true;
 
 /**
  * The row keys a comparison of this file is made with: the file's, once the engine takes them,
@@ -65,6 +66,16 @@ const ENGINE_TAKES_ROW_KEYS = false;
  */
 export function rowKeysInUse(db: Db, fileId: number): RowKey[] {
   return ENGINE_TAKES_ROW_KEYS ? db.rowKeys.of(fileId) : [];
+}
+
+/**
+ * What a task comparing versions of this file is given so it matches rows by the file's keys:
+ * `{ rowKeys }`, or nothing when it has none, so a task asked without keys is the same task it
+ * always was (and kept as it was).
+ */
+export function keysFor(db: Db, fileId: number): { rowKeys?: RowKey[] } {
+  const keys = rowKeysInUse(db, fileId);
+  return keys.length ? { rowKeys: keys } : {};
 }
 
 /**
@@ -130,7 +141,12 @@ export async function compareVersions(
     throw new HttpError('invalid_request', 'Versions belong to different files.');
   const kind = records.file(a.fileId).kind;
   const kept = summaryVersion(rowKeysInUse(db, a.fileId));
-  const found = await core.results.of('diff', { kind, a: modelRef(a), b: modelRef(b) });
+  const found = await core.results.of('diff', {
+    kind,
+    a: modelRef(a),
+    b: modelRef(b),
+    ...keysFor(db, a.fileId),
+  });
   if (!db.diffSummaries.get(a.blob, b.blob, kept))
     db.diffSummaries.put({
       aBlob: a.blob,
@@ -164,7 +180,12 @@ export async function diffSummary(
   if (stored)
     return { kind, counts: JSON.parse(stored.counts), summary: stored.summary, refusal: null };
   if (options.wait === false) {
-    const known = core.results.known('diff', { kind, a: modelRef(a), b: modelRef(b) });
+    const known = core.results.known('diff', {
+      kind,
+      a: modelRef(a),
+      b: modelRef(b),
+      ...keysFor(db, a.fileId),
+    });
     if (known?.ok)
       return {
         kind,
@@ -208,9 +229,15 @@ export async function mapAnchorToVersion(
 ): Promise<Anchor | null> {
   if (fromVersionId === toVersionId) return anchor;
   const { records } = core;
-  const a = records.version(fromVersionId).blob;
+  const from = records.version(fromVersionId);
   const b = records.version(toVersionId).blob;
-  return core.results.of('mapAnchor', { kind, a, b, anchor });
+  return core.results.of('mapAnchor', {
+    kind,
+    a: from.blob,
+    b,
+    anchor,
+    ...keysFor(core.db, from.fileId),
+  });
 }
 
 /**

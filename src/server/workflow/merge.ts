@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { afterCommit, settle, stillAllowed } from '../work/request-context';
 import { approvedBy, reviewVerdicts } from './approvals';
 import { modelRef } from '../work/model-ref';
+import type { Matching } from '../work/tasks/comparing';
 import type { FileKind, MergeConflict, Resolutions, SelfCheckResult } from '../../engine';
 import { HttpError } from '../errors';
 import { CONFLICTS_PAGE, EVENT_ENTRIES_SHOWN } from '../../shared/api/bounds';
@@ -17,7 +18,7 @@ import type { Impact } from '../../shared/api/records';
 import type { MergeWriter } from '../db/tables/merges';
 import type { VersionRow } from '../db/tables/versions';
 import { plural } from '../text';
-import { type Comparison, compareVersions } from './comparisons';
+import { type Comparison, compareVersions, keysFor } from './comparisons';
 import type { WorkflowCore } from './core';
 import { keyOutputs, outputImpact, reanchorOutputs } from './key-outputs';
 import {
@@ -65,6 +66,8 @@ interface WrittenMerge {
   /** cells written with their old value */
   notRecalculated: string[];
   check: SelfCheckResult & { note?: string };
+  /** a workbook's: how its comparison matched rows (writeMerge says it, or the copy's own) */
+  matched?: Matching;
 }
 
 /** A conflict decision as stored in the merge record and shown in the evidence pack. */
@@ -117,11 +120,25 @@ function impactBasis(core: WorkflowCore, crId: number): string {
 }
 
 /** Write the merged file, check it, and store it if it passes. */
-async function writeAndCheck(core: WorkflowCore, plan: MergePlan): Promise<WrittenMerge> {
+async function writeAndCheck(
+  core: WorkflowCore,
+  plan: MergePlan,
+  kind: FileKind,
+): Promise<WrittenMerge> {
   if (!plan.key) {
     // nothing new on Main: the merged file is the reviewed draft version, byte for byte
     const diff = await compareVersions(core, plan.base.id, plan.head.id);
+    // how that comparison matched rows, for the record: no merge is made without it
+    const matched =
+      kind === 'xlsx'
+        ? await core.results.of('rowMatching', {
+            base: modelRef(plan.base),
+            head: modelRef(plan.head),
+            ...keysFor(core.db, plan.base.fileId),
+          })
+        : undefined;
     return {
+      ...(matched ? { matched } : {}),
       blob: plan.head.blob,
       size: plan.head.size,
       writer: 'copy',
@@ -200,7 +217,11 @@ export async function merge(
     );
   const file = records.file(cr.fileId);
   const draft = records.draft(cr.draftId);
-  const { blob, size, writer, notices, lost, check, ...written } = await writeAndCheck(core, plan);
+  const { blob, size, writer, notices, lost, check, ...written } = await writeAndCheck(
+    core,
+    plan,
+    file.kind,
+  );
   // the writer's list, and the marks of Main and the draft the merged file still carries
   const notRecalculated =
     plan.key && blob
@@ -246,7 +267,7 @@ export async function merge(
     decidedByName: decider.name,
     decidedByTitle: decider.title,
   }));
-  const matched = await matchingAtMerge(core, file.kind, plan);
+  const matched = matchingKept(written.matched);
   const recordMerge = (versionId: number | null, found: Interactions | null): void => {
     db.merges.insert({
       crId,
@@ -455,31 +476,17 @@ function refuseGone(plan: MergePlan, resolutions: Resolutions): void {
 
 /**
  * How a workbook merge's comparison (the draft's starting point to its version reviewed) matched
- * each sheet's rows, and the sheets it matched by a key column, as it reported them: kept with the
- * merge as JSON, so its evidence says what that comparison did: the comparison the evidence pack
- * reads, without the rest of what it lists. Nulls for a document, and when it cannot be made: a merge is never held
- * up by what its evidence would say about it.
+ * each sheet's rows, and the sheets it matched by a key column, as the merge reported them: kept
+ * with the merge as JSON, so its evidence says what that comparison did. Nulls for a document.
  */
-async function matchingAtMerge(
-  core: WorkflowCore,
-  kind: FileKind,
-  plan: MergePlan,
-): Promise<{ rowMatching: string | null; rowsMatchedByKey: string | null }> {
-  const none = { rowMatching: null, rowsMatchedByKey: null };
-  if (kind !== 'xlsx') return none;
-  let compared;
-  try {
-    compared = await core.results.of('rowMatching', {
-      base: modelRef(plan.base),
-      head: modelRef(plan.head),
-    });
-  } catch {
-    return none;
-  }
+function matchingKept(matched: Matching | undefined): {
+  rowMatching: string | null;
+  rowsMatchedByKey: string | null;
+} {
   return {
-    rowMatching: compared.rowMatching ? JSON.stringify(compared.rowMatching) : null,
-    rowsMatchedByKey: compared.rowsMatchedByKey?.length
-      ? JSON.stringify(compared.rowsMatchedByKey)
+    rowMatching: matched ? JSON.stringify(matched.rowMatching) : null,
+    rowsMatchedByKey: matched?.rowsMatchedByKey?.length
+      ? JSON.stringify(matched.rowsMatchedByKey)
       : null,
   };
 }

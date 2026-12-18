@@ -20,12 +20,13 @@ import type { VersionRow } from '../db/tables/versions';
 import type { WorkspaceRow } from '../db/tables/workspaces';
 import { errorFields, type Logger } from '../log';
 import type { EngineWork } from '../work/engine-work';
-import type { SheetWindowPart } from '../work/tasks/files';
+import type { CellTextPart, SheetWindowPart } from '../work/tasks/files';
 import type { FindPart, TracePart } from '../work/tasks/comparing';
 import * as changeRequests from './change-requests';
 import * as approvals from './approvals';
 import * as checks from './checks';
 import * as comparisons from './comparisons';
+import type { RowKey } from '../../shared/api/files';
 import * as copies from './copies';
 import type { WorkflowCore } from './core';
 import * as drafts from './drafts';
@@ -103,6 +104,15 @@ export class Workflow {
     return this.results.of('sheetWindow', { kind, blob, ...at });
   }
 
+  /** One cell of a stored workbook with nothing cut, for a window that cut it: kept, as above. */
+  cellText(
+    kind: FileKind,
+    blob: string,
+    at: { sheet?: string; row: number; col: number },
+  ): Promise<CellTextPart> {
+    return this.results.of('cellText', { kind, blob, ...at });
+  }
+
   /** Following formulas from one cell of a comparison of two stored workbooks: kept, as above. */
   traceCell(args: {
     a: string;
@@ -112,6 +122,7 @@ export class Workflow {
     r: number;
     c: number;
     outputs: Array<{ id: number; label: string; before: Pos | null; after: Pos | null }>;
+    rowKeys?: readonly RowKey[];
   }): Promise<TracePart> {
     return this.results.of('traceCell', args);
   }
@@ -124,6 +135,7 @@ export class Workflow {
     q: string;
     shown: number;
     countMost: number;
+    rowKeys?: readonly RowKey[];
   }): Promise<FindPart> {
     return this.results.of('findInComparison', args);
   }

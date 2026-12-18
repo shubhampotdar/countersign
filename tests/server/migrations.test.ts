@@ -393,6 +393,55 @@ describe('migrations', () => {
     sql.close();
   });
 
+  it('fills in who invited each account and who created each workspace from the audit log', () => {
+    const sql = new Connection(databaseFile());
+    const before = MIGRATIONS.findIndex(
+      (m) => m.name === 'who invited each account and created each workspace',
+    );
+    expect(before).toBeGreaterThan(0);
+    migrate(sql, MIGRATIONS.slice(0, before));
+    for (const id of ['bob', 'carl', 'made'])
+      sql.exec(
+        `INSERT INTO users (id, name, title, team, initials, color) VALUES ('${id}', '${id}', '', '', 'X', '#000000')`,
+      );
+    const event = (actor: string, action: string, type: string, id: string, detail: object) =>
+      sql.run(
+        'INSERT INTO audit_events (at, actor_id, action, target_type, target_id, detail) VALUES (?,?,?,?,?,?)',
+        '2026-01-01T00:00:00.000Z',
+        actor,
+        action,
+        type,
+        id,
+        JSON.stringify(detail),
+      );
+    // carl accepted bob's invitation 7; an administrator made the other account
+    event('carl', 'account-created', 'user', 'carl', { role: 'member', invitation: 7 });
+    event('carl', 'invitation-accepted', 'invitation', '7', { invitedBy: 'bob' });
+    event('root', 'account-created', 'user', 'made', { role: 'member' });
+    // carl created one workspace; the other has no record of who did
+    const ws = (name: string) =>
+      sql.run(
+        'INSERT INTO workspaces (name, description, required_approvals, require_checks, created_at) VALUES (?,?,1,1,?)',
+        name,
+        '',
+        '2026-01-01T00:00:00.000Z',
+      ).id;
+    const carls = ws('Carl’s');
+    const unrecorded = ws('Seeded');
+    event('carl', 'workspace-created', 'workspace', String(carls), {});
+    migrate(sql, MIGRATIONS);
+    expect(sql.all('SELECT id, invited_by AS invitedBy FROM users ORDER BY id')).toEqual([
+      { id: 'bob', invitedBy: null },
+      { id: 'carl', invitedBy: 'bob' },
+      { id: 'made', invitedBy: null },
+    ]);
+    expect(sql.all('SELECT id, created_by AS createdBy FROM workspaces ORDER BY id')).toEqual([
+      { id: carls, createdBy: 'carl' },
+      { id: unrecorded, createdBy: null },
+    ]);
+    sql.close();
+  });
+
   it('numbers the migrations 1 to n, each once', () => {
     expect(MIGRATIONS.map((m) => m.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
   });

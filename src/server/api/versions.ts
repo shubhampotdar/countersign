@@ -9,6 +9,7 @@ import type { Pos } from '../../engine';
 import { clipDeep, clipText } from '../bounds';
 import { HttpError } from '../errors';
 import { attempt, OUTPUTS_NOT_CHECKED } from '../workflow/read-refusals';
+import { keysFor } from '../workflow/comparisons';
 import { stem } from '../text';
 import type { Workflow } from '../workflow';
 import { FileReply, OK, RawJson, type Route, route } from './route';
@@ -68,6 +69,28 @@ export function versionRoutes(wf: Workflow): Route[] {
       return { kind: 'xlsx' as const, version: versionView(version), ...shown };
     }),
 
+    route(api.getCellText, inWorkspace('read', versionAt()), async ({ params, query }) => {
+      const version = wf.version(params.id);
+      const { kind } = wf.file(version.fileId);
+      const { sheet, row, col } = query;
+      const part = await wf.cellText(kind, modelRef(version), { sheet, row, col });
+      if (part.refused !== undefined) {
+        if (part.refused === 'not-a-workbook')
+          throw new HttpError(
+            'invalid_request',
+            'A document has no sheets: this is for workbooks.',
+          );
+        throw new HttpError(
+          'not_found',
+          part.refused === 'no-such-sheet'
+            ? 'This version has no sheet of that name.'
+            : 'That cell holds nothing in this version.',
+        );
+      }
+      const { refused: _, ...shown } = part;
+      return shown;
+    }),
+
     route(api.traceCell, inWorkspace('read', versionAt('a', 'b')), async ({ params, query }) => {
       const a = wf.version(params.a);
       const b = wf.version(params.b);
@@ -109,6 +132,7 @@ export function versionRoutes(wf: Workflow): Route[] {
         b: modelRef(b),
         ...query,
         outputs,
+        ...keysFor(wf.db, a.fileId),
       });
       if (part.noSuchSheet)
         throw new HttpError('not_found', 'The comparison has no sheet of that name on that side.');
@@ -162,6 +186,7 @@ export function versionRoutes(wf: Workflow): Route[] {
           q: api.foldForFind(query.q),
           shown: api.FIND_SHOWN,
           countMost: api.FIND_COUNT_MOST,
+          ...keysFor(wf.db, a.fileId),
         });
         if (part.noSuchSheet)
           throw new HttpError('not_found', 'The comparison has no sheet of that name.');

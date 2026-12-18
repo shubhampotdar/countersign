@@ -424,6 +424,7 @@ export function XlsxDiffView({
                         beforeWindows.retry();
                         afterWindows.retry();
                       },
+                      whole: { before: beforeWindows, after: afterWindows },
                     }
                   : undefined
               }

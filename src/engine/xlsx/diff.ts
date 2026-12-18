@@ -45,6 +45,7 @@ import {
   matchSheets,
   pastTheEnd,
   type EndedPairs,
+  type KeyColumnFound,
   type SheetAlignment,
   type WorkbookMatch,
 } from './align';
@@ -137,15 +138,22 @@ export interface SheetDiff {
   /** How this sheet's rows were matched between the versions; absent on added and removed sheets and on diffs saved before it. */
   rowMatching?: {
     /**
+     * 'key': records paired by the value in one column (`key`);
      * 'content': identical rows anchor, the rest paired by likeness;
      * 'position': some rows paired by position because the work budget ran out
      */
-    by: 'content' | 'position';
+    by: 'key' | 'content' | 'position';
     /**
      * the earlier version's rows (1-based, sorted) that another matching, about
      * as likely, reads as a different record; empty when matched by position
      */
     uncertain: number[];
+    /** the earlier version's column that paired the rows, when by key; `named` when the person chose it */
+    key?: KeyColumnFound & { named: boolean };
+    /** the earlier version's columns that could key the rows: a value in every record, all text or all whole numbers, none twice, in both versions */
+    keyable: Array<KeyColumnFound & { kind: 'text' | 'number' }>;
+    /** a column the person chose that does not key the rows, and why; the rows are then matched as they would be without it */
+    keyNotUsed: (KeyColumnFound & { why: 'repeats' | 'empty' | 'missing' | 'unmatched' }) | null;
   };
 }
 
@@ -298,16 +306,25 @@ function numbersFrom1(n: number): number[] {
   return out;
 }
 
+/** A column the person chose to match a sheet's rows by (E5): the sheet as it was named, in any letters, and the column (1-based) in the earlier version. */
+export interface RowKey {
+  sheet: string;
+  column: number;
+}
+
 /**
  * Match sheets and align each matched pair; the result can be reused for
  * several diffs. `givenRows`: an old sheet's row pairing decided already (by
- * its index), as a reading chosen in a conflict.
+ * its index), as a reading chosen in a conflict. `rowKeys`: the columns the
+ * person chose to match sheets' rows by.
  */
 export function buildDiffContext(
   a: WorkbookModel,
   b: WorkbookModel,
   givenRows?: ReadonlyMap<number, AlignPair[]>,
+  rowKeys: readonly RowKey[] = [],
 ): DiffContext {
+  const keyOf = new Map(rowKeys.map((key) => [key.sheet.toLowerCase(), key.column]));
   const match = matchSheets(a, b);
   // one budget for every sheet: a workbook of many sheets cannot multiply it
   const budget = new AlignBudget();
@@ -332,7 +349,14 @@ export function buildDiffContext(
       continue;
     }
     const sheetB = b.sheets[pair.b];
-    const alignment = alignSheets(sheetA, sheetB, renames, budget, givenRows?.get(pair.a));
+    const alignment = alignSheets(
+      sheetA,
+      sheetB,
+      renames,
+      budget,
+      givenRows?.get(pair.a),
+      keyOf.get(sheetA.name.toLowerCase()),
+    );
     alignments.set(pair.a, alignment);
     transforms.set(sheetA.name.toLowerCase(), {
       newName: sheetB.name,
@@ -356,7 +380,7 @@ function withRecordMoves(
     const target = pair?.b === null || pair?.b === undefined ? undefined : b.sheets[pair.b];
     const transform = out.get(sheet.name.toLowerCase());
     if (!target || !transform) continue;
-    const moves = sideMoves(sheet, target, alignment.rows, alignment.cols);
+    const moves = sideMoves(sheet, target, alignment.rows, alignment.cols, alignment.keys?.movedBy);
     if (!moves.size) continue;
     out.set(sheet.name.toLowerCase(), {
       ...transform,
@@ -366,11 +390,18 @@ function withRecordMoves(
   return out;
 }
 
+/**
+ * The comparison of two versions. `ctx`: the sheets' matching and alignment,
+ * built here when not given, by the columns the person chose to match rows by
+ * (`options.rowKeys`, E5).
+ */
 export function diffWorkbooks(
   a: WorkbookModel,
   b: WorkbookModel,
-  ctx: DiffContext = buildDiffContext(a, b),
+  ctx?: DiffContext,
+  options: { rowKeys?: readonly RowKey[] } = {},
 ): WorkbookDiff {
+  ctx ??= buildDiffContext(a, b, undefined, options.rowKeys);
   const lookup = (name: string): SheetTransform | undefined =>
     ctx.transforms.get(name.toLowerCase());
   const volatile = volatileIn(b);
@@ -695,12 +726,22 @@ function diffSheet(
     runs: groupRuns(changes, sheetB),
     structural,
     counts: sheetCountsOf(changes, structural, status === 'renamed' ? 1 : 0),
-    rowMatching: {
-      by: alignment.coarse?.rows ? 'position' : 'content',
-      uncertain: [
-        ...new Set((alignment.disputes ?? []).flatMap((dispute) => dispute.rows)),
-      ].toSorted((x, y) => x - y),
-    },
+    rowMatching: rowMatchingOf(alignment),
+  };
+}
+
+/** How a sheet's rows were matched (E5), from its alignment. */
+function rowMatchingOf(alignment: SheetAlignment): NonNullable<SheetDiff['rowMatching']> {
+  const keys = alignment.keys;
+  const used = keys?.used;
+  return {
+    by: alignment.coarse?.rows ? 'position' : used ? 'key' : 'content',
+    uncertain: [...new Set((alignment.disputes ?? []).flatMap((dispute) => dispute.rows))].toSorted(
+      (x, y) => x - y,
+    ),
+    ...(used && !alignment.coarse?.rows ? { key: { ...used } } : {}),
+    keyable: (keys?.keyable ?? []).map((one) => ({ ...one })),
+    keyNotUsed: keys?.notUsed ? { ...keys.notUsed } : null,
   };
 }
 

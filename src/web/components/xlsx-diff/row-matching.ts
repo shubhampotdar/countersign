@@ -30,9 +30,10 @@ export interface RowMatching {
   keyable: (KeyColumn & { kind: 'text' | 'number' })[];
   /**
    * a column the person chose that does not key the rows, and why: a value twice, a record with
-   * nothing in it, or nothing in it at all in one of the versions
+   * nothing in it, nothing in it at all in one of the versions, or no value in both versions (so
+   * it pairs no rows)
    */
-  keyNotUsed: (KeyColumn & { why: 'repeats' | 'empty' | 'missing' }) | null;
+  keyNotUsed: (KeyColumn & { why: 'repeats' | 'empty' | 'missing' | 'unmatched' }) | null;
 }
 
 function isRowNumber(value: unknown): value is number {
@@ -61,7 +62,8 @@ function keyableOf(value: unknown): RowMatching['keyable'][number] | null {
 function keyNotUsedOf(value: unknown): RowMatching['keyNotUsed'] {
   const column = keyColumnOf(value);
   const { why } = (value ?? {}) as { why?: unknown };
-  return column && (why === 'repeats' || why === 'empty' || why === 'missing')
+  return column &&
+    (why === 'repeats' || why === 'empty' || why === 'missing' || why === 'unmatched')
     ? { ...column, why }
     : null;
 }

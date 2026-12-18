@@ -190,6 +190,21 @@ describe('rows matched by a key column (E5)', () => {
     );
   });
 
+  it('says so when no value of a chosen column is in both versions (every amount retyped)', () => {
+    render(
+      <RowMatchingLine
+        sheet={sheetWith({
+          by: 'content',
+          uncertain: [],
+          keyNotUsed: { column: 3, header: 'Amount', why: 'unmatched' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('row-matching').textContent).toContain(
+      'Amount (column C) was chosen to match rows, but no value in it is in both versions, so it was not used.',
+    );
+  });
+
   it('says so when a chosen column is empty on some rows', async () => {
     render(
       <RowMatchingLine

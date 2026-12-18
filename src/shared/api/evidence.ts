@@ -200,11 +200,20 @@ export const EvidencePack = z.object({
     /**
      * the sheets the comparison above matched rows by a key column ("Match rows by…"), as it
      * reported them: for a merged request, as recorded with the merge when it was made. The
-     * column (1-based) and its header. Absent when every sheet's rows were matched by what they
-     * hold; never the file's setting alone
+     * column (1-based) and its header, and `named`: true when the person chose the column ("Match
+     * rows by…"), false when the comparison found it itself (absent from merges recorded before
+     * it was kept). Absent when every sheet's rows were matched by what they hold; never the
+     * file's setting alone
      */
     rowsMatchedByKey: z
-      .array(z.object({ sheet: z.string(), column: z.number().int().min(1), header: z.string() }))
+      .array(
+        z.object({
+          sheet: z.string(),
+          column: z.number().int().min(1),
+          header: z.string(),
+          named: z.boolean().optional(),
+        }),
+      )
       .optional(),
     /**
      * a workbook's: how the comparison above matched each sheet's rows, as the engine reported

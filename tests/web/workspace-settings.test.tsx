@@ -109,7 +109,8 @@ describe('workspace settings, as an owner', () => {
   it("lists every page of members and changes a member's role", async () => {
     const calls = open(OWNER, { [`${W}/members/priya`]: member('priya', 'Priya Raman', 'owner') });
     const list = await screen.findByTestId('members');
-    fireEvent.click(within(list).getByRole('button', { name: 'Show more' }));
+    // the section is drawn before its rows come: what is pressed is waited for
+    fireEvent.click(await within(list).findByRole('button', { name: 'Show more' }));
     await within(list).findByText('David Okafor');
     fireEvent.change(within(list).getByLabelText('Role of Priya Raman'), {
       target: { value: 'owner' },
@@ -132,7 +133,7 @@ describe('workspace settings, as an owner', () => {
     const onSaved = vi.fn();
     open(OWNER, { [`${W}/members/elena`]: member('elena', 'Elena Ruiz', 'viewer') }, onSaved);
     const list = await screen.findByTestId('members');
-    fireEvent.change(within(list).getByLabelText('Role of Elena Ruiz'), {
+    fireEvent.change(await within(list).findByLabelText('Role of Elena Ruiz'), {
       target: { value: 'viewer' },
     });
     const confirm = await screen.findByRole('dialog');
@@ -144,7 +145,7 @@ describe('workspace settings, as an owner', () => {
   it('leaves the workspace’s pages after you remove yourself (review of B3)', async () => {
     open(OWNER, { [`${W}/members/elena`]: { ok: true } });
     const list = await screen.findByTestId('members');
-    fireEvent.click(within(list).getByRole('button', { name: 'Remove Elena Ruiz' }));
+    fireEvent.click(await within(list).findByRole('button', { name: 'Remove Elena Ruiz' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
     expect(await screen.findByRole('heading', { name: 'Your workspaces' })).toBeTruthy();
   });
@@ -159,7 +160,7 @@ describe('workspace settings, as an owner', () => {
       },
     });
     const list = await screen.findByTestId('members');
-    const trigger = within(list).getByRole('button', { name: 'Remove Priya Raman' });
+    const trigger = await within(list).findByRole('button', { name: 'Remove Priya Raman' });
     trigger.focus();
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
@@ -195,7 +196,7 @@ describe('workspace settings, as an owner', () => {
       [`${W}/members/elena`]: failing(409, 'A workspace needs at least one owner.'),
     });
     const list = await screen.findByTestId('members');
-    fireEvent.click(within(list).getByRole('button', { name: 'Remove Elena Ruiz' }));
+    fireEvent.click(await within(list).findByRole('button', { name: 'Remove Elena Ruiz' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
     expect(await screen.findByText('A workspace needs at least one owner.')).toBeTruthy();
   });
@@ -203,7 +204,7 @@ describe('workspace settings, as an owner', () => {
   it('invites someone and shows the link once, to pass on', async () => {
     const calls = open(OWNER);
     const invitations = await screen.findByTestId('invitations');
-    expect(within(invitations).getByText('grace@example.com')).toBeTruthy();
+    expect(await within(invitations).findByText('grace@example.com')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'Alan@Example.com' } });
     fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'viewer' } });
     fireEvent.click(screen.getByRole('button', { name: 'Invite' }));
@@ -220,7 +221,7 @@ describe('workspace settings, as a viewer', () => {
   it('shows the rules and members read-only, without invitations, and says why', async () => {
     const calls = open(VIEWER);
     const list = await screen.findByTestId('members');
-    expect(within(list).getByText('Priya Raman')).toBeTruthy();
+    expect(await within(list).findByText('Priya Raman')).toBeTruthy();
     expect(within(list).queryByLabelText('Role of Priya Raman')).toBeNull();
     expect(within(list).queryByRole('button', { name: /Remove/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save rules' })).toBeNull();

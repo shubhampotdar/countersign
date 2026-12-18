@@ -1,5 +1,10 @@
 /** The long-lived objects the server works with, opened once at startup. */
-import { type IdentityCore, identityLimits, type IdentitySettings } from './auth/core';
+import {
+  DEMO_ADDRESS_TIMES,
+  type IdentityCore,
+  identityLimits,
+  type IdentitySettings,
+} from './auth/core';
 import { Passwords } from './auth/passwords';
 import { sweepSessions } from './auth/sessions';
 import { existsSync } from 'node:fs';
@@ -41,7 +46,14 @@ export function openIdentity(
   settings: IdentitySettings,
   passwords: Passwords = new Passwords(),
 ): IdentityCore {
-  return { db, passwords, limits: identityLimits(now), settings, now };
+  return {
+    db,
+    passwords,
+    limits: identityLimits(now),
+    addressLimits: identityLimits(now, DEMO_ADDRESS_TIMES, ' from your network address'),
+    settings,
+    now,
+  };
 }
 
 /**
@@ -70,7 +82,8 @@ type OpenConfig = Pick<
   | 'workerHeapMb'
   | 'email'
   | 'webhooksAllowPrivate'
->;
+> &
+  Partial<Pick<Config, 'workspacesPerPerson'>>;
 
 /**
  * Where engine work runs. The server gives it worker threads, each with its
@@ -156,14 +169,20 @@ export function openServices(
   checkKind(db, config);
   if (!config.demo) endPasswordlessAccess(db, log);
   const blobs = new DiskBlobStore(config.blobDir);
-  const { sessionIdleMs, sessionMaxMs, demo } = config;
+  const { sessionIdleMs, sessionMaxMs, demo, workspacesPerPerson } = config;
   const engine = openEngine(config, log, options.inline);
   return {
     db,
     blobs,
     engine,
     wf: new Workflow(db, blobs, log, engine, config.cacheBytes),
-    identity: openIdentity(db, { sessionIdleMs, sessionMaxMs, demo, email: config.email !== null }),
+    identity: openIdentity(db, {
+      sessionIdleMs,
+      sessionMaxMs,
+      demo,
+      email: config.email !== null,
+      ...(workspacesPerPerson === undefined ? {} : { workspacesPerPerson }),
+    }),
     webhooks: idleWebhooks(config.webhooksAllowPrivate),
     close: async () => {
       await engine.close();

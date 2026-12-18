@@ -8,7 +8,11 @@ import { readFileSync } from 'node:fs';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseDocx } from '../../src/engine/docx/parse';
-import { REBASE_PREVIEWS_PER_PERSON, type RebasePreview } from '../../src/shared/api/drafts';
+import {
+  EDITS_PER_PERSON,
+  REBASE_PREVIEWS_PER_PERSON,
+  type RebasePreview,
+} from '../../src/shared/api/drafts';
 import type { VersionView } from '../../src/shared/api/records';
 import { makeXlsx } from '../helpers';
 import {
@@ -284,7 +288,7 @@ describe('what putting edits on a newer version costs', () => {
     const edits = [{ kind: 'set', sheet: 'S', addr: 'B3', input: '1' }];
     let saved = 0;
     let status = 200;
-    while (status === 200 && saved < 100) {
+    while (status === 200 && saved < 2 * EDITS_PER_PERSON.max) {
       const onto = s.wf.draft(draft.id).headVersionId;
       const reply = await eve.call('POST', `/drafts/${draft.id}/rebase`, {
         json: { editedOn: onto, onto, edits: [{ ...edits[0], input: String(saved + 2) }] },
@@ -294,7 +298,7 @@ describe('what putting edits on a newer version costs', () => {
       if (status === 200) saved++;
     }
     expect(status).toBe(429);
-    expect(saved).toBe(30);
+    expect(saved).toBe(EDITS_PER_PERSON.max);
     // saving through /edits is refused too: one limit for both
     const head = s.wf.draft(draft.id).headVersionId;
     const edited = await eve.call('POST', `/drafts/${draft.id}/edits`, {

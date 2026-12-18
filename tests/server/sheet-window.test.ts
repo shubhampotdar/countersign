@@ -1,11 +1,15 @@
 /**
  * A window of one sheet of a version: the cells of some rows and columns, with the sheet's size
  * and every sheet's name, so a page draws what is in view without holding the whole workbook.
- * Access is checked first; a window is bounded, and so is every text in it.
+ * Access is checked first; a window is bounded, and so is every text in it, naming the cells and
+ * notes it cut. One cell's whole text is read on its own, up to Excel's own cap.
  */
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TEXT_SHOWN, WINDOW_CELLS, WINDOW_COLS, WINDOW_ROWS } from '../../src/shared/api/bounds';
+import { CELL_TEXT_MOST } from '../../src/shared/api/versions';
+import { cellText as cellTextTask, sheetWindow } from '../../src/server/work/tasks/files';
+import type { WorkContext } from '../../src/server/work/tasks/context';
 import { makeXlsx } from '../helpers';
 import {
   ApiClient,
@@ -88,6 +92,8 @@ interface Window {
   window: { row: number; rows: number; col: number; cols: number };
   cells: Cell[];
   clipped?: true;
+  clippedCells?: string[];
+  clippedNotes?: string[];
 }
 
 const at = (version: number, query: string, as = ana) =>
@@ -107,6 +113,7 @@ describe('a window of a sheet', () => {
     expect(w.cells.every((x) => x.r >= 101 && x.r <= 150 && x.c >= 5 && x.c <= 14)).toBe(true);
     expect(w.cells.find((x) => x.r === 101 && x.c === 5)?.value).toBe('R101C5');
     expect(w.clipped).toBeUndefined();
+    expect(w.clippedCells).toBeUndefined();
     // a fraction of what the whole workbook is
     const whole = await ana.call('GET', `/versions/${big}/view`);
     expect(reply.bytes.length * 20).toBeLessThan(whole.bytes.length);
@@ -127,6 +134,8 @@ describe('a window of a sheet', () => {
   it('clips a long text, and says so', async () => {
     const w = (await at(big, 'sheet=Big&row=201&rows=1&col=31&cols=1')).json as Window;
     expect(w.clipped).toBe(true);
+    expect(w.clippedCells).toEqual(['201:31']);
+    expect(w.clippedNotes).toBeUndefined();
     const cell = w.cells[0];
     expect([...String(cell.value)].length).toBeLessThanOrEqual(TEXT_SHOWN);
     expect([...String(cell.text)].length).toBeLessThanOrEqual(TEXT_SHOWN);
@@ -162,5 +171,104 @@ describe('a window of a sheet', () => {
     expect(outsider.status).toBe(404);
     expect((await at(big, 'sheet=Nope', out)).status).toBe(404);
     expect((await at(999_999, '')).status).toBe(404);
+  });
+});
+
+/** One cell of a version, its whole text: `sheet`, `row` and `col` as the query has them. */
+const cellText = (version: number, query: string, as = ana) =>
+  as.call('GET', `/versions/${version}/cell-text?${query}`);
+
+interface CellText {
+  cell: Cell | null;
+  note: string | null;
+  noteAuthor: string | null;
+  clipped?: true;
+}
+
+describe('one cell’s whole text', () => {
+  it('is the cell a window cut, whole, in the window’s own shape', async () => {
+    const reply = await cellText(big, 'sheet=Big&row=201&col=31');
+    expect(reply.status, JSON.stringify(reply.json).slice(0, 300)).toBe(200);
+    const answer = reply.json as CellText;
+    expect(answer.cell).toMatchObject({ r: 201, c: 31, value: LONG, text: LONG });
+    expect(answer).toMatchObject({ note: null, noteAuthor: null });
+    expect(answer.clipped).toBeUndefined();
+    // a formula, and the first sheet when none is named
+    const formula = (await cellText(big, 'sheet=Big&row=1&col=60')).json as CellText;
+    expect(formula.cell).toMatchObject({ formula: 'A1&B1' });
+    const first = (await cellText(big, 'row=1&col=1')).json as CellText;
+    expect(first.cell?.value).toBe('a note');
+  });
+
+  it('refuses an empty cell, one past the sheet, a sheet not there, and a document', async () => {
+    expect((await cellText(big, 'sheet=Notes&row=5&col=5')).status).toBe(404);
+    expect((await cellText(big, 'sheet=Big&row=401&col=1')).status).toBe(404);
+    expect((await cellText(big, 'sheet=Nope&row=1&col=1')).status).toBe(404);
+    expect((await cellText(big, 'sheet=Big&row=0&col=1')).status).toBe(400);
+    expect((await cellText(big, 'sheet=Big&row=1')).status).toBe(400);
+    const doc = await s.wf.addFile(
+      ws,
+      'Lease two.docx',
+      readFileSync('examples/Office Lease - as sent to tenant.docx'),
+      'ana',
+    );
+    expect((await cellText(doc.mainVersionId, 'row=1&col=1')).status).toBe(400);
+  });
+
+  it('is read by members only, and says nothing more to anyone else', async () => {
+    expect((await cellText(big, 'sheet=Big&row=1&col=1', out)).status).toBe(404);
+    expect((await cellText(999_999, 'row=1&col=1')).status).toBe(404);
+  });
+});
+
+describe('a window’s notes', () => {
+  it('name the notes it cut, apart from the cells', async () => {
+    const book = {
+      sheets: [
+        {
+          name: 'S',
+          rowCount: 2,
+          colCount: 2,
+          cells: { '1:1': { r: 1, c: 1, value: 'short' } },
+          notes: { '1:1': LONG, '2:2': 'a short note' },
+          noteAuthors: { '2:2': 'Ana' },
+        },
+      ],
+    };
+    const ctx = { models: { model: () => Promise.resolve(book) } } as unknown as WorkContext;
+    const w = await sheetWindow(ctx, { kind: 'xlsx', blob: 'b', row: 1, rows: 2, col: 1, cols: 2 });
+    expect(w).toMatchObject({ clipped: true, clippedNotes: ['1:1'] });
+    expect(w).not.toHaveProperty('clippedCells');
+  });
+});
+
+describe('one cell’s whole text past Excel’s cap', () => {
+  it('stops at the cap, and says so, for a note or formula another program wrote longer', async () => {
+    // the engine refuses a longer string value on reading; formulas and notes it leaves be
+    const book = {
+      sheets: [
+        {
+          name: 'S',
+          rowCount: 1,
+          colCount: 1,
+          cells: { '1:1': { r: 1, c: 1, value: 1, formula: 'A'.repeat(CELL_TEXT_MOST + 10) } },
+          notes: { '1:1': 'N'.repeat(CELL_TEXT_MOST * 3) },
+        },
+      ],
+    };
+    const ctx = { models: { model: () => Promise.resolve(book) } } as unknown as WorkContext;
+    const answer = await cellTextTask(ctx, { kind: 'xlsx', blob: 'b', row: 1, col: 1 });
+    expect(answer).toMatchObject({ clipped: true, noteAuthor: null });
+    if (answer.refused !== undefined) throw new Error(answer.refused);
+    expect([...String(answer.cell?.formula)].length).toBe(CELL_TEXT_MOST);
+    expect([...String(answer.note)].length).toBe(CELL_TEXT_MOST);
+    // a note on an empty cell: the note, and no cell
+    const onlyNote = { sheets: [{ ...book.sheets[0], cells: {}, notes: { '1:1': 'short' } }] };
+    const plain = { models: { model: () => Promise.resolve(onlyNote) } } as unknown as WorkContext;
+    expect(await cellTextTask(plain, { kind: 'xlsx', blob: 'b', row: 1, col: 1 })).toEqual({
+      cell: null,
+      note: 'short',
+      noteAuthor: null,
+    });
   });
 });

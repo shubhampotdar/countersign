@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { SheetModel } from '../../../engine/browser';
-import { getSheetWindow } from '../../../shared/api/versions';
+import { getCellText, getSheetWindow } from '../../../shared/api/versions';
 import { call } from '../../api/call';
 import {
   TILE_COLS,
@@ -17,6 +17,9 @@ import {
   type Tile,
 } from './sheet-windows';
 import { TileQueue, type TileState } from './tile-queue';
+import type { WindowedSheetModel } from './sheet-windows';
+import { withWholeCells, type ReadWhole } from './whole-cells';
+import { cellKey } from '../sheet-grid/addresses';
 
 export interface WindowedSheet {
   /** the cells loaded so far; undefined until the first tile arrives */
@@ -37,12 +40,16 @@ export interface WindowedSheet {
    * why if one cannot be had
    */
   cellsFor: (cells: { r: number; c: number }[]) => Promise<SheetModel | undefined>;
+  /** whether the window cut this cell's text: what is drawn of it is not all of it */
+  isCut: (r: number, c: number) => boolean;
+  /** reads one cell whole, past what a window shows */
+  readWhole: ReadWhole;
 }
 
 interface Loaded {
   /** the version and sheet these are of, so a new sheet never shows the last one's cells */
   of: string;
-  sheet: SheetModel | undefined;
+  sheet: WindowedSheetModel | undefined;
   error: string | null;
 }
 
@@ -105,6 +112,14 @@ export function useSheetWindows({
     tiles.show(tilesFor({ from: rowFrom, to: rowTo }, { from: colFrom, to: colTo }, known));
   }, [tiles, rowFrom, rowTo, colFrom, colTo, rowCount, colCount]);
 
+  const readWhole: ReadWhole = (r, c) => {
+    if (versionId === null || !sheetName)
+      return Promise.reject(new Error('This sheet is not open.'));
+    return call(getCellText, {
+      params: { id: versionId },
+      query: { sheet: sheetName, row: String(r), col: String(c) },
+    });
+  };
   return {
     sheet: current?.sheet,
     loading: tiles?.busy ?? of !== null,
@@ -116,8 +131,13 @@ export function useSheetWindows({
       if (!tiles) return Promise.resolve(undefined);
       const needed = new Map<string, Tile>();
       for (const { r, c } of cells) needed.set(tileKey(tileOf(r, c)), tileOf(r, c));
-      // the queue's own sheet: in as soon as the tiles are, before the page draws them
-      return tiles.need([...needed.values()]).then(() => tiles.sheet);
+      // the queue's own sheet: in as soon as the tiles are, before the page draws them; then
+      // what the windows cut is read whole, so nothing is copied cut short
+      return tiles
+        .need([...needed.values()])
+        .then(() => withWholeCells(tiles.sheet, cells, readWhole));
     },
+    isCut: (r, c) => current?.sheet?.cut?.has(cellKey(r, c)) ?? false,
+    readWhole,
   };
 }

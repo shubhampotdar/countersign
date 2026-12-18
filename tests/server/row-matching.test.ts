@@ -44,7 +44,7 @@ afterAll(async () => {
 }, PATIENT_TEST_MS);
 
 interface SheetDiff {
-  rowMatching?: { by: string; uncertain: number[] };
+  rowMatching?: { by: string; uncertain: number[]; keyable: unknown[]; keyNotUsed: unknown };
 }
 
 it('carries how rows were matched, on the request’s diff and on two versions compared', async () => {
@@ -57,7 +57,9 @@ it('carries how rows were matched, on the request’s diff and on two versions c
   const diff = await ana.call('GET', `/change-requests/${cr.id}/diff`);
   expect(diff.status).toBe(200);
   const shown = (diff.json as { diff: { sheets: SheetDiff[] } }).diff.sheets[0];
-  expect(shown.rowMatching).toEqual({ by: 'content', uncertain: [] });
+  // with the columns that could say which row is which, and no key chosen, so none refused
+  expect(shown.rowMatching).toMatchObject({ by: 'content', uncertain: [], keyNotUsed: null });
+  expect(shown.rowMatching?.keyable.length).toBeGreaterThan(0);
   const compared = await ana.call(
     'GET',
     `/versions/${file.mainVersionId}/compare/${s.wf.draft(draft.id).headVersionId}`,

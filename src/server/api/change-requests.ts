@@ -8,11 +8,11 @@ import type { VersionRow } from '../db/tables/versions';
 import * as api from '../../shared/api/change-requests';
 import { modelRef } from '../work/model-ref';
 import type { ModelRef } from '../work/tasks/context';
+import { keysFor } from '../workflow/comparisons';
 import type { MergeConflict } from '../../engine';
 import * as evidenceApi from '../../shared/api/evidence';
 import type { ChangeRequestRow } from '../db/tables/change-requests';
 import { buildEvidence, evidenceList } from '../evidence';
-import { RateLimit } from '../auth/rate-limit';
 import type { AuditEntry } from '../auth/audit';
 import { HttpError } from '../errors';
 import { FILE_KINDS } from '../file-kinds';
@@ -126,20 +126,9 @@ export function mergeRecordOf(wf: Workflow, crId: number): api.MergeRecord | nul
 }
 
 export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
-  // one per server, as the routes are
-  const comments = new RateLimit(
-    api.COMMENTS_PER_PERSON.max,
-    api.COMMENTS_PER_PERSON.minutes * 60_000,
-    'Too many comments',
-  );
-  const reviews = new RateLimit(
-    api.REVIEWS_PER_PERSON.max,
-    api.REVIEWS_PER_PERSON.minutes * 60_000,
-    'Too many reviews',
-  );
-  // what one person may read in a while (single conflicts, evidence packs and their pages,
-  // merged-file diffs) is limited where the other limits are, for each visitor in the demo
-  // (api/index.ts, after the access check)
+  // comments and reviews, like what one person may read in a while (single conflicts, evidence
+  // packs and their pages, merged-file diffs), are limited where the other limits are, for each
+  // visitor in the demo (api/index.ts, after the access check)
   const { db } = wf;
   /** the merged file's work, if it is in by the page's deadline; null while it is still running */
   const inTime = async <T>(work: Promise<T>, until: number): Promise<T | null> => {
@@ -468,7 +457,6 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
       api.addComment,
       inWorkspace('comment', changeRequestAt()),
       async ({ params, body, actor, onCommit, committed }) => {
-        comments.take(actor());
         onCommit(commentView);
         await wf.addComment(
           params.id,
@@ -489,7 +477,6 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
     }),
 
     route(api.review, inWorkspace('review', changeRequestAt()), ({ params, body, actor }) => {
-      reviews.take(actor());
       wf.review(params.id, body.state, body.body, actor(), body.versionId);
       return OK;
     }),
@@ -617,6 +604,7 @@ export function changeRequestRoutes(wf: Workflow, log: Logger): Route[] {
             ...(body.sheet === undefined ? {} : { sheet: body.sheet }),
             decided,
             undecided,
+            ...keysFor(wf.db, file.id),
           }),
         );
         if (!worked.ok)

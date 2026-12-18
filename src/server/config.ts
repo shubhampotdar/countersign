@@ -165,6 +165,7 @@ const Settings = z.object({
   COUNTERSIGN_TASK_SECONDS: WholeNumber(5, 3600).default(120),
   COUNTERSIGN_TASK_QUEUE: WholeNumber(1, 10_000).default(64),
   COUNTERSIGN_TASKS_PER_PERSON: WholeNumber(1, 1000).default(4),
+  COUNTERSIGN_WORKSPACES_PER_PERSON: WholeNumber(1, 100_000).default(20),
   COUNTERSIGN_CACHE_MB: WholeNumber(0, 65_536).default(256),
   COUNTERSIGN_MODEL_CACHE_MB: WholeNumber(0, 1024).default(256),
   COUNTERSIGN_SHUTDOWN_SECONDS: WholeNumber(1, 600).default(30),
@@ -224,6 +225,8 @@ export interface Config {
   taskQueue: number;
   /** engine tasks one person may have running or waiting at once */
   tasksPerPerson: number;
+  /** workspaces one account that is not an administrator may create, in all */
+  workspacesPerPerson: number;
   /** results of engine work kept by the request thread */
   cacheBytes: number;
   /** parsed files kept by each worker */
@@ -312,6 +315,7 @@ export function loadConfig(
     taskTimeoutMs: s.COUNTERSIGN_TASK_SECONDS * 1000,
     taskQueue: s.COUNTERSIGN_TASK_QUEUE,
     tasksPerPerson: s.COUNTERSIGN_TASKS_PER_PERSON,
+    workspacesPerPerson: s.COUNTERSIGN_WORKSPACES_PER_PERSON,
     cacheBytes: s.COUNTERSIGN_CACHE_MB * MEGABYTE,
     modelCacheBytes: s.COUNTERSIGN_MODEL_CACHE_MB * MEGABYTE,
     shutdownMs: s.COUNTERSIGN_SHUTDOWN_SECONDS * 1000,

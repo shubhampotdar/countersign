@@ -4,9 +4,9 @@
  */
 import * as api from '../../shared/api/workspaces';
 import { APP_NAME } from '../../shared/glossary';
+import { type IdentityCore, WORKSPACES_PER_PERSON } from '../auth/core';
 import { HttpError } from '../errors';
 import { FILE_KINDS, kindFromName } from '../file-kinds';
-import type { IdentityCore } from '../auth/core';
 import type { ChangeRequestSearch } from '../db/tables/change-requests';
 import type { Workflow } from '../workflow';
 import { BUILT_IN_RUNNER } from '../workflow/checks';
@@ -28,7 +28,7 @@ const ACTIVITY_LIMIT = 40;
 /** Where file contents are kept, in words, until the instance information replaces it. */
 const STORAGE_DESCRIPTION = 'Local disk';
 
-export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): Route[] {
+export function workspaceRoutes(wf: Workflow, identity: IdentityCore): Route[] {
   const { db } = wf;
 
   /** A page of someone's workspaces, oldest first. */
@@ -182,9 +182,20 @@ export function workspaceRoutes(wf: Workflow, limits: IdentityCore['limits']): R
     }),
 
     route(api.createWorkspace, instance('create-workspace'), (ctx) => {
-      limits.createWorkspace.take(ctx.actor());
+      // a member creates so many in all: each takes a share of the engine (auth/responsible.ts)
+      const most = identity.settings.workspacesPerPerson ?? WORKSPACES_PER_PERSON;
+      const creator = ctx.actor();
+      if (
+        identity.db.users.maker(creator)?.role !== 'admin' &&
+        identity.db.workspaces.countCreatedBy(creator) >= most
+      )
+        throw new HttpError(
+          'forbidden',
+          `You have created ${most.toLocaleString('en-US')} workspaces, as many as a member may. Ask an administrator to create more, or to raise COUNTERSIGN_WORKSPACES_PER_PERSON.`,
+        );
       const created = wf.createWorkspace(ctx.body.name, ctx.body.description, {
-        owner: ctx.actor(),
+        owner: creator,
+        createdBy: creator,
       });
       ctx.audit({
         action: 'workspace-created',

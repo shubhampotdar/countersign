@@ -42,7 +42,8 @@ export async function returnedCopies(ui: Ui): Promise<void> {
     'the dialog says so beside the copy: “Stamp verified”',
   );
   await ui.type('place-message', 'Tenant’s counsel comments, received 24 Nov');
-  await ui.click('place-open');
+  // pressed once it can be: the button is held while the dialog checks whose draft a copy came from
+  await ui.press('place-open');
   await page.waitForFunction(() => location.pathname.startsWith('/d/'));
   await page.waitForSelector('[data-testid="draft-summary"]');
   await ui.waitText('2 paragraphs changed');

@@ -24,6 +24,7 @@ import { selfCheckOf, storedNotCarried } from './not-carried';
 import type { ReviewVerdict } from './workflow/approvals';
 import type { MergeDecision } from './workflow/merge';
 import { attempt, CHANGES_NOT_CHECKED, MERGE_NOT_CHECKED, valueOr } from './workflow/read-refusals';
+import { keysFor } from './workflow/comparisons';
 
 export const EVIDENCE_FORMAT = 'countersign.evidence/1';
 
@@ -398,6 +399,7 @@ async function assemble(
           kind: file.kind,
           base: modelRef(base),
           head: modelRef(head),
+          ...keysFor(db, file.id),
         }),
       )
     : { ok: true as const, value: { summary: '', items: [], notices: [], notRecalculated: [] } };
@@ -412,7 +414,16 @@ async function assemble(
       };
   // how rows were matched is the merge's record for a merged request (keyedRows, matchedRows), never
   // what comparing now says
-  const { rowMatching, rowsMatchedByKey, ...comparedAsIs } = changes;
+  const { rowMatching, rowsMatchedByKey, keyNotUsed, ...comparedAsIs } =
+    changes as typeof changes & {
+      keyNotUsed?: string[];
+    };
+  // a workbook merge recorded before how it matched rows was kept (migration 23) matched them by
+  // content, as every merge then did: said so for each sheet the comparison has, and kept with it
+  if (merge?.rowMatching === null && file.kind === 'xlsx' && compared.ok && rowMatching) {
+    merge.rowMatching = JSON.stringify(rowMatching.map((sheet) => ({ ...sheet, by: 'content' })));
+    db.merges.fillRowMatching(merge.id, merge.rowMatching);
+  }
 
   // the merge, the impact and the rule hold no list: a page never works them out
   const planned =
@@ -537,8 +548,14 @@ async function assemble(
         ? { alsoDifferent: shown('whatChanged.alsoDifferent', changes.alsoDifferent) }
         : {}),
       // and what writing the final draft could not recalculate, which a diff of stored files cannot see
+      // a chosen key not used is said of the comparison whose matching the pack shows: an open
+      // request's, never a merged one's, whose matching is the merge's record
       notices: shown('whatChanged.notices', [
-        ...new Set([...changes.notices, ...JSON.parse(head.notices ?? '[]')]),
+        ...new Set([
+          ...changes.notices,
+          ...(merge ? [] : (keyNotUsed ?? [])),
+          ...JSON.parse(head.notices ?? '[]'),
+        ]),
       ]),
       notRecalculated: shown('whatChanged.notRecalculated', [
         ...new Set([...changes.notRecalculated, ...JSON.parse(head.notRecalculated ?? '[]')]),
@@ -653,8 +670,8 @@ function keyedRows(
 type RowMatching = NonNullable<EvidencePack['whatChanged']['rowMatching']>;
 
 /**
- * How the comparison matched rows: a merged request's as its merge recorded it (nothing from a
- * merge recorded before it was kept), an open one's as its comparison reports it.
+ * How the comparison matched rows: a merged request's as its merge recorded it (a document's
+ * merge has none), an open one's as its comparison reports it.
  */
 function matchedRows(
   merge: { rowMatching: string | null } | undefined,

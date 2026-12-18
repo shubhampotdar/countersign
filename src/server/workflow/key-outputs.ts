@@ -11,6 +11,7 @@ import { colToLetters } from '../../engine/xlsx/a1';
 import { HttpError } from '../errors';
 import type { KeyOutputRow } from '../db/tables/key-outputs';
 import type { ModelRef } from '../work/tasks/context';
+import { keysFor } from './comparisons';
 import type { OutputPosition, OutputSpec } from '../work/tasks/outputs';
 import type { WorkflowCore } from './core';
 
@@ -107,7 +108,13 @@ export async function outputImpact(
   if (core.records.file(fileId).kind !== 'xlsx') return [];
   const outputs = outputSpecs(core, fileId);
   if (!outputs.length) return [];
-  return core.results.of('outputImpact', { outputs, before, after, ...(focus ? { focus } : {}) });
+  return core.results.of('outputImpact', {
+    outputs,
+    before,
+    after,
+    ...(focus ? { focus } : {}),
+    ...keysFor(core.db, fileId),
+  });
 }
 
 /** Where each key output sits in a workbook. */
@@ -116,7 +123,11 @@ export function outputPositions(
   fileId: number,
   target: ModelRef,
 ): Promise<OutputPosition[]> {
-  return core.results.of('outputPositions', { outputs: outputSpecs(core, fileId), target });
+  return core.results.of('outputPositions', {
+    outputs: outputSpecs(core, fileId),
+    target,
+    ...keysFor(core.db, fileId),
+  });
 }
 
 /** Values of the key outputs on one version, for the file page. */

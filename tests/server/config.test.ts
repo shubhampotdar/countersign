@@ -60,6 +60,7 @@ describe('configuration', () => {
       taskTimeoutMs: 120_000,
       taskQueue: 64,
       tasksPerPerson: 4,
+      workspacesPerPerson: 20,
       email: null,
       webhooksAllowPrivate: false,
       cacheBytes: 256 * MB,

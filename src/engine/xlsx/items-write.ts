@@ -39,6 +39,7 @@ import {
   type SheetModel,
   type WorkbookModel,
 } from './types';
+import { encodeOoxmlText } from './ooxml-text';
 
 const COMMENTS_CONTENT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 const VML_CONTENT = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
@@ -607,7 +608,7 @@ class Notes {
       const ref = toA1(r, c);
       return (
         kept.get(`${ref}\u0000${notes[key]}`) ??
-        `<${prefix}comment ref="${ref}" authorId="${authorId(key)}"><${prefix}text><${prefix}r><${prefix}t xml:space="preserve">${escapeXml(notes[key])}</${prefix}t></${prefix}r></${prefix}text></${prefix}comment>`
+        `<${prefix}comment ref="${ref}" authorId="${authorId(key)}"><${prefix}text><${prefix}r><${prefix}t xml:space="preserve">${escapeXml(encodeOoxmlText(notes[key]))}</${prefix}t></${prefix}r></${prefix}text></${prefix}comment>`
       );
     });
     const splices: Splice[] = [];

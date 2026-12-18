@@ -3,7 +3,7 @@
  * Approve; one the server does not count (they wrote part of the change) is said as such, with
  * the server's reason, never with the green approved mark.
  */
-import type { ReactElement } from 'react';
+import { useId, type ReactElement } from 'react';
 import { Check, CheckCircle2, CircleAlert, XCircle } from 'lucide-react';
 import type { ReviewerState } from '../../../shared/api/change-requests';
 import type { ReviewState } from './ReviewModal';
@@ -21,6 +21,7 @@ export function ReviewActions({
   comparing?: boolean;
 }): ReactElement {
   const version = myApproval?.versionNumber ? ` version ${myApproval.versionNumber}` : '';
+  const waitsWhy = useId();
   return (
     <div className="actions" style={{ marginLeft: 0 }}>
       <button
@@ -60,16 +61,24 @@ export function ReviewActions({
           <CheckCircle2 size={15} aria-hidden /> You approved{version}
         </output>
       ) : (
-        <button
-          type="button"
-          className="btn ok"
-          onClick={() => onReview('approved')}
-          data-testid="approve"
-          disabled={comparing}
-          title={comparing ? 'Comparing versions… Approve once the changes are shown.' : undefined}
-        >
-          <Check size={15} /> {T.approve}
-        </button>
+        <>
+          <button
+            type="button"
+            className="btn ok"
+            onClick={() => onReview('approved')}
+            data-testid="approve"
+            disabled={comparing}
+            aria-describedby={comparing ? waitsWhy : undefined}
+          >
+            <Check size={15} /> {T.approve}
+          </button>
+          {/* why it waits, in words beside it: a tooltip alone is not seen on touch or by keyboard */}
+          {comparing ? (
+            <span className="small muted" id={waitsWhy} data-testid="approve-waits">
+              Comparing versions… Approve once the changes are shown.
+            </span>
+          ) : null}
+        </>
       )}
     </div>
   );

@@ -177,6 +177,7 @@ export async function acceptInvitation(
         core,
         { name: body.name ?? '', email: row.email, role: 'member' },
         passwordHash,
+        row.invitedBy,
       );
     // someone who joined another way since keeps the higher of the two roles
     const before = core.db.members.roleOf(row.workspaceId, userId);

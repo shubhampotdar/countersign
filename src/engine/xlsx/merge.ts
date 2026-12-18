@@ -14,12 +14,20 @@
  *
  * Cached values are recalculated afterwards (see recalc.ts).
  */
+import { heldAsStored } from './held';
+import { sameConstant } from './values';
 import type { AlignPair } from '../common/align';
 import { ConflictLog, typedText } from '../common/conflicts';
 import { must } from '../common/must';
 import type { MergeConflict, Resolutions } from '../types';
 import { sheetSimilarity, type SheetAlignment } from './align';
-import { buildDiffContext, diffWorkbooks, type DiffContext, type WorkbookDiff } from './diff';
+import {
+  buildDiffContext,
+  diffWorkbooks,
+  type DiffContext,
+  type RowKey,
+  type WorkbookDiff,
+} from './diff';
 import {
   describeCell,
   READING_CHOSEN,
@@ -128,6 +136,8 @@ function coarseMergeNotice(base: WorkbookModel, ...contexts: DiffContext[]): str
 
 export interface MergeOptions {
   recalc?: boolean;
+  /** the columns the person chose to match sheets' rows by (E5), in the starting point's columns */
+  rowKeys?: readonly RowKey[];
 }
 
 /**
@@ -158,6 +168,8 @@ interface SideDiff {
   workbook: WorkbookModel;
   context: DiffContext;
   diff: WorkbookDiff;
+  /** the columns the rows were matched by, kept for the side's diff again after a rewrite */
+  rowKeys?: readonly RowKey[];
 }
 
 /** A side's diff from the starting point; `givenRows`: sheets whose row pairing was decided. */
@@ -165,11 +177,19 @@ function sideOf(
   base: WorkbookModel,
   workbook: WorkbookModel,
   givenRows?: ReadonlyMap<number, AlignPair[]>,
+  rowKeys?: readonly RowKey[],
+  /** the side's diff before a rewrite: a sheet whose rows are given still reports what they were matched by */
+  before?: SideDiff,
 ): SideDiff {
   // aligning and comparing change no cell: each sheet's cells listed once (types.ts cellList)
   return listingCells(() => {
-    const context = buildDiffContext(base, workbook, givenRows);
-    return { workbook, context, diff: diffWorkbooks(base, workbook, context) };
+    const context = buildDiffContext(base, workbook, givenRows, rowKeys);
+    if (before)
+      for (const [baseIndex, alignment] of context.alignments) {
+        const keys = before.context.alignments.get(baseIndex)?.keys;
+        if (!alignment.keys && keys) alignment.keys = keys;
+      }
+    return { workbook, context, diff: diffWorkbooks(base, workbook, context), rowKeys };
   });
 }
 
@@ -202,9 +222,15 @@ function movesCarried(
       const columns = partnersOf(alignment.cols);
       const otherSheet = other.workbook.sheets[otherIndex];
       const ownSheet = own.workbook.sheets[ownIndex];
-      const changes = (sheetDiffFor(other, baseSheet.name)?.changes ?? []).filter(
-        (change) => change.type !== 'recalc' && change.type !== 'format',
-      );
+      // a held formula's new stored value (a link the other side refreshed) is an edit that goes
+      // with its record, though its formula is the same (the twenty-second review, minor 1: the
+      // draft sorted, Main refreshed, and the draft's old values were written under Main's links)
+      const changes = (sheetDiffFor(other, baseSheet.name)?.changes ?? []).filter((change) => {
+        if (change.type === 'format') return false;
+        if (change.type !== 'recalc') return true;
+        const theirs = getCell(otherSheet, change.newR, change.newC);
+        return !!theirs && heldAsStored(theirs, otherSheet.name);
+      });
       for (const change of changes) {
         const row = moved.get(change.oldR)?.row;
         const column = columns.get(change.oldC);
@@ -220,6 +246,32 @@ function movesCarried(
         const was = cellText(getCell(baseSheet, change.oldR, change.oldC));
         const mine = getCell(ownSheet, row, column);
         const theirs = getCell(otherSheet, change.newR, change.newC);
+        if (change.type === 'recalc' && theirs) {
+          // a link the other side refreshed: its value, on the mover's cell as the mover has it,
+          // when the mover kept the starting point's value; one the mover refreshed too is the
+          // mover's when alike, and asked when not
+          const baseValue = getCell(baseSheet, change.oldR, change.oldC)?.value ?? null;
+          if (!mine || cellText(mine) !== was) continue;
+          if (sameConstant(mine.value, baseValue)) {
+            rewrites[side].refresh(ownIndex, mine, theirs.value);
+            continue;
+          }
+          if (sameConstant(mine.value, theirs.value)) continue;
+          const choice = movedCellChoice(
+            log,
+            baseSheet,
+            sides.main.workbook.sheets[side === 'main' ? ownIndex : otherIndex].name,
+            place,
+            {
+              [side]: { cell: mine, r: row, c: column },
+              [otherName]: { cell: theirs, r: change.newR, c: change.newC },
+            } as Record<'main' | 'branch', CellVersion>,
+            side,
+          );
+          if (choice === otherName) rewrites[side].refresh(ownIndex, mine, theirs.value);
+          else if (choice === 'base') rewrites[side].refresh(ownIndex, mine, baseValue);
+          continue;
+        }
         const ownText = cellText(mine);
         if (ownText === was) {
           rewrites[side].lay(ownIndex, row, column, place, otherSheet);
@@ -255,7 +307,13 @@ function movesCarried(
   for (const side of ['main', 'branch'] as const) {
     const workbook = rewrites[side].applied(sides[side].workbook);
     if (workbook !== sides[side].workbook)
-      out[side] = sideOf(base, workbook, withChosen(sides[side], new Map(), workbook));
+      out[side] = sideOf(
+        base,
+        workbook,
+        withChosen(sides[side], new Map(), workbook),
+        sides[side].rowKeys,
+        sides[side],
+      );
   }
   return out;
 }
@@ -329,8 +387,14 @@ function movesDecided(
     const rows = { main: mainAlignment.rows, branch: branchAlignment.rows };
     const cols = { main: mainAlignment.cols, branch: branchAlignment.cols };
     const moves = {
-      main: sideMoves(baseSheet, sheets.main, rows.main, cols.main),
-      branch: sideMoves(baseSheet, sheets.branch, rows.branch, cols.branch),
+      main: sideMoves(baseSheet, sheets.main, rows.main, cols.main, mainAlignment.keys?.movedBy),
+      branch: sideMoves(
+        baseSheet,
+        sheets.branch,
+        rows.branch,
+        cols.branch,
+        branchAlignment.keys?.movedBy,
+      ),
     };
     if (!moves.main.size && !moves.branch.size) continue;
     all.set(baseIndex, moves);
@@ -392,7 +456,13 @@ function movesDecided(
   for (const side of ['main', 'branch'] as const) {
     const workbook = rewrites[side].applied(sides[side].workbook);
     if (workbook !== sides[side].workbook)
-      out[side] = sideOf(base, workbook, withChosen(sides[side], new Map(), workbook));
+      out[side] = sideOf(
+        base,
+        workbook,
+        withChosen(sides[side], new Map(), workbook),
+        sides[side].rowKeys,
+        sides[side],
+      );
   }
   return { sides: out, plans, carried, all };
 }
@@ -600,7 +670,13 @@ function readingsDecided(
       pairings.set(baseIndex, spliced(alignment.rows, segments));
     }
     if (workbook !== sides[side].workbook || pairings.size)
-      out[side] = sideOf(base, workbook, withChosen(sides[side], pairings, workbook));
+      out[side] = sideOf(
+        base,
+        workbook,
+        withChosen(sides[side], pairings, workbook),
+        sides[side].rowKeys,
+        sides[side],
+      );
   }
   return out;
 }
@@ -781,6 +857,15 @@ class Rewrites {
   /** The other side's typed cell put back as the starting point had it. */
   revert(sheet: number, place: Place, baseSheet: SheetModel): void {
     this.set(sheet, place.newR, place.newC, getCell(baseSheet, place.oldR, place.oldC));
+  }
+
+  /**
+   * The other side's new stored value of a held formula (a link it refreshed)
+   * laid on the side's own cell, its formula as the side has it: Excel keeps a
+   * moved link's text, so only the value goes with the record.
+   */
+  refresh(sheet: number, own: CellModel, value: CellModel['value']): void {
+    this.set(sheet, own.r, own.c, { ...own, value });
   }
 
   /** The other side's typed cell laid over the side's row it lands on. */
@@ -1538,8 +1623,8 @@ export function mergeWorkbooks(
     base,
     // one listing of the starting point's cells for both sides
     listingCells(() => ({
-      main: sideOf(base, clashes.main),
-      branch: sideOf(base, clashes.branch),
+      main: sideOf(base, clashes.main, undefined, opts.rowKeys),
+      branch: sideOf(base, clashes.branch, undefined, opts.rowKeys),
     })),
     log,
   );
@@ -1764,6 +1849,8 @@ export function mergeWorkbooks(
       // edit laid on a moved record, merge.ts movesCarried) holds new inputs beside the values Excel
       // stored for the old ones (the sixteenth review, minor 1)
       calibration: calibrationsFor(plan, { base, main: clashes.main, branch: clashes.branch }),
+      // a link a side refreshed comes with that side's stored value: what it feeds is computed
+      heldTaken: changedBy.held ?? [],
     }));
   const staleNotice = stale ? notRecalculatedNotice(stale) : undefined;
   const notices = [

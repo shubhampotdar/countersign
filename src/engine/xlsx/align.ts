@@ -55,6 +55,51 @@ export interface SheetAlignment {
    * one of them. Absent when the rows were given or paired coarsely.
    */
   disputes?: RowDispute[];
+  /** what the rows were matched by (E5): the key column used, a chosen one not used, the columns that could key them */
+  keys?: RowKeysFound;
+}
+
+/** A key column of the old sheet: its number (1-based) and the text above its first record ('' when none). */
+export interface KeyColumnFound {
+  column: number;
+  header: string;
+}
+
+/** What a sheet's rows were matched by (diff.ts `rowMatching`). */
+export interface RowKeysFound {
+  /** the column whose values paired the rows; `named` when the person chose it */
+  used?: KeyColumnFound & { named: boolean };
+  /**
+   * a column the person chose that does not key the rows: a value in it twice
+   * (in either version), a record with nothing in it, or nothing in it at all
+   * in one of the versions (or the column gone), or no value in it in both
+   * versions (it pairs no rows)
+   */
+  notUsed?: KeyColumnFound & { why: 'repeats' | 'empty' | 'missing' | 'unmatched' };
+  /** the columns that could key the rows: a value in every record, all text or all whole numbers, none twice, in both versions */
+  keyable: Array<KeyColumnFound & { kind: 'text' | 'number' }>;
+  /**
+   * the chosen key's column in each version (1-based) where it paired rows: a
+   * record deleted at one place and added at another with the same key moved
+   * (moves.ts), however the rest of it changed
+   */
+  movedBy?: KeyColumns;
+  /** the old rows (0-based) the chosen key paired: no other reading of them is asked about */
+  keyedRows?: { a0: number; a1: number };
+}
+
+/** A key column in the old version and the new (1-based). */
+export interface KeyColumns {
+  a: number;
+  b: number;
+}
+
+/** The key column chosen for a sheet (1-based, the old sheet's), and where the rows' alignment reports what it used. */
+interface KeyChoice {
+  named?: number;
+  found: RowKeysFound;
+  /** the heading of the chosen column, where it could key the rows */
+  namedHeader?: string;
 }
 
 /** One sheet of the old workbook and its counterpart in the new one, by index. */
@@ -759,6 +804,7 @@ function alignRows(
   indexB: SheetIndex,
   cols: PairedLines,
   budget: AlignBudget,
+  choice?: KeyChoice,
 ): AlignPair[] {
   const columnA = positionIn(cols.atA);
   const columnB = positionIn(cols.atB);
@@ -956,6 +1002,7 @@ function alignRows(
     cols,
     alikeApartFromKey,
     agreement,
+    choice,
   );
 }
 
@@ -984,6 +1031,8 @@ interface KeyedBlock {
   text: boolean;
   /** the paired columns (positions) that are one unbroken numbering of their rows on both sides: where a row stands, not what it holds */
   numbered: ReadonlySet<number>;
+  /** chosen by the person (E5): its pairing stands, however well the alignment's kept rows together */
+  named?: boolean;
 }
 
 /** How a row compares with another, its key aside: unlike, alike by what they hold, or alike for want of anything to tell. */
@@ -1079,7 +1128,12 @@ function constantsIn(index: SheetIndex, column: number): ReadonlyMap<number, num
  * whose values persist most is the key (then the longer, then the one
  * further left): by how unique and lasting it is, not by being text.
  */
-function keyedBlocks(indexA: SheetIndex, indexB: SheetIndex, cols: PairedLines): KeyedBlock[] {
+function keyedBlocks(
+  indexA: SheetIndex,
+  indexB: SheetIndex,
+  cols: PairedLines,
+  choice?: KeyChoice,
+): KeyedBlock[] {
   const candidates: KeyedBlock[] = [];
   const numbered = new Set<number>();
   for (let k = 0; k < cols.a.length; k++) {
@@ -1183,10 +1237,202 @@ function keyedBlocks(indexA: SheetIndex, indexB: SheetIndex, cols: PairedLines):
       y.a1 - y.a0 - (x.a1 - x.a0) ||
       x.position - y.position,
   );
+  // a column the person chose comes first, its records one block, when it can key them (E5)
   const taken: KeyedBlock[] = [];
+  const chosen = choice?.named === undefined ? undefined : namedBlock(choice, numbered);
+  if (chosen) taken.push(chosen);
   for (const block of candidates)
     if (taken.every((other) => block.a1 < other.a0 || block.a0 > other.a1)) taken.push(block);
   return taken.toSorted((x, y) => x.a0 - y.a0);
+
+  function namedBlock(
+    found: KeyChoice,
+    numberedLines: ReadonlySet<number>,
+  ): KeyedBlock | undefined {
+    const column = found.named as number;
+    const k = column < cols.atA.length ? cols.atA[column] : -1;
+    const check = k >= 0 ? keyColumnCheck(indexA, indexB, column, cols.b[k]) : undefined;
+    if (!check || 'why' in check) {
+      found.found.notUsed = {
+        column,
+        header: check ? check.header : headerAbove(indexA, column, -1),
+        why: check ? check.why : 'missing',
+      };
+      return undefined;
+    }
+    const keyOfA = new Map<number, number>();
+    const rowOfKey = new Map<number, number>();
+    const { constants } = scanned(indexA, column);
+    for (const row of check.records) {
+      const key = constants.get(row) as number;
+      keyOfA.set(row, key);
+      rowOfKey.set(key, row);
+    }
+    const inB = new Set(constantsIn(indexB, cols.b[k]).values());
+    let persists = 0;
+    for (const key of rowOfKey.keys()) if (inB.has(key)) persists++;
+    found.namedHeader = check.header;
+    return {
+      position: k,
+      a0: check.a0,
+      a1: check.a1,
+      keyOfA,
+      rowOfKey,
+      persists,
+      text: check.kind === 'text',
+      numbered: numberedLines,
+      named: true,
+    };
+  }
+}
+
+/** What the person's chosen column, or a column that could key the rows, holds: its records, or why it cannot key them. */
+type KeyCheck =
+  | { a0: number; a1: number; records: number[]; header: string; kind: 'text' | 'number' | 'mixed' }
+  | { why: 'repeats' | 'empty' | 'missing'; header: string };
+
+/**
+ * Whether column `colA` of the old sheet (and its paired `colB` of the new)
+ * can key the rows: each record holds a constant there, no value stands
+ * twice in either version, and both versions hold something in it. The
+ * records run from the first constant down to the last; a first row of only
+ * text above rows holding a number is the header, not a record; a row with
+ * nothing at all in it (a gap between sections) is no record either. Its
+ * cost is the column's cells: rows are counted, not walked.
+ */
+function keyColumnCheck(
+  indexA: SheetIndex,
+  indexB: SheetIndex,
+  colA: number,
+  colB: number,
+): KeyCheck {
+  const { constants, texts, numbers } = scanned(indexA, colA);
+  const rows = [...constants.keys()].toSorted((x, y) => x - y);
+  if (!rows.length || !constantsIn(indexB, colB).size)
+    return { why: 'missing', header: headerAbove(indexA, colA, rows[0] ?? -1) };
+  const first = rows[0];
+  const last = rows.at(-1) as number;
+  const headed = headerRow(indexA, first, last);
+  const header = headed ? (textAt(indexA, first, colA) ?? '') : headerAbove(indexA, colA, first);
+  const records = headed ? rows.slice(1) : rows;
+  if (!records.length) return { why: 'missing', header };
+  // a row of constants with nothing in the key is a record without one: between the first record
+  // and the last, or the row right after it; a row holding a formula is a total, not a record
+  const lists = rowLists(indexA);
+  const keyed = new Set(records);
+  const from = lowerBound(lists.content, records[0]);
+  for (let i = from; i < lists.content.length && lists.content[i] <= last + 1; i++) {
+    const row = lists.content[i];
+    if (!keyed.has(row) && !lists.formula.has(row)) return { why: 'empty', header };
+  }
+  let allText = true;
+  let allWhole = true;
+  const seen = new Set<number>();
+  for (const row of records) {
+    const key = constants.get(row) as number;
+    if (seen.has(key)) return { why: 'repeats', header };
+    seen.add(key);
+    allText &&= texts.has(row);
+    const n = numbers.get(row);
+    allWhole &&= n !== undefined && Number.isInteger(n);
+  }
+  const seenB = new Set<number>();
+  for (const key of constantsIn(indexB, colB).values()) {
+    if (seenB.has(key)) return { why: 'repeats', header };
+    seenB.add(key);
+  }
+  return {
+    a0: records[0],
+    a1: last,
+    records,
+    header,
+    kind: allText ? 'text' : allWhole ? 'number' : 'mixed',
+  };
+}
+
+/** A sheet's rows (0-based, ascending) holding anything, and those holding a cell that is not text: read once per index. */
+interface RowLists {
+  content: number[];
+  notText: number[];
+  /** rows holding a formula */
+  formula: Set<number>;
+}
+
+const rowListsOf = new WeakMap<SheetIndex, RowLists>();
+
+function rowLists(index: SheetIndex): RowLists {
+  let found = rowListsOf.get(index);
+  if (!found) {
+    const content: number[] = [];
+    const notText: number[] = [];
+    const formula = new Set<number>();
+    for (const [r, cells] of index.byRow) {
+      const held = cells.filter((cell) => !isEmptyCell(cell));
+      if (held.length) content.push(r - 1);
+      if (held.some((cell) => cell.formula || !isTextCell(cell))) notText.push(r - 1);
+      if (held.some((cell) => cell.formula)) formula.add(r - 1);
+    }
+    found = {
+      content: content.toSorted((x, y) => x - y),
+      notText: notText.toSorted((x, y) => x - y),
+      formula,
+    };
+    rowListsOf.set(index, found);
+  }
+  return found;
+}
+
+/** The first place in an ascending list holding `value` or more. */
+function lowerBound(list: number[], value: number): number {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (list[mid] < value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** How many of an ascending list lie in `lo`..`hi`. */
+function countIn(list: number[], lo: number, hi: number): number {
+  return lowerBound(list, hi + 1) - lowerBound(list, lo);
+}
+
+/** Whether row `first` (0-based) heads the rows down to `last`: it holds only text, and a row below holds a number. */
+function headerRow(index: SheetIndex, first: number, last: number): boolean {
+  const lists = rowLists(index);
+  if (countIn(lists.notText, first, first) || !countIn(lists.content, first, first)) return false;
+  return countIn(lists.notText, first + 1, last) > 0;
+}
+
+/** A constant text cell's text, by row (0-based) and column (1-based). */
+function textAt(index: SheetIndex, row: number, column: number): string | undefined {
+  const cell = index.sheet.cells[`${row + 1}:${column}`];
+  return cell && !cell.formula && isTextCell(cell) ? String(cell.value) : undefined;
+}
+
+/** The text just above row `first` (0-based) in a column: its heading, or '' when none. */
+function headerAbove(index: SheetIndex, column: number, first: number): string {
+  return first > 0 ? (textAt(index, first - 1, column) ?? '') : '';
+}
+
+/** The columns of the old sheet that could key its rows, with the new sheet's paired columns (`cols`): none for fewer than three records. */
+function keyableColumns(
+  indexA: SheetIndex,
+  indexB: SheetIndex,
+  cols: AlignPair[],
+): RowKeysFound['keyable'] {
+  const out: RowKeysFound['keyable'] = [];
+  for (const pair of cols) {
+    if (pair.a === null || pair.b === null) continue;
+    if (scanned(indexA, pair.a + 1).constants.size < MIN_KEYED_RECORDS) continue;
+    const check = keyColumnCheck(indexA, indexB, pair.a + 1, pair.b + 1);
+    if ('why' in check || check.kind === 'mixed' || check.records.length < MIN_KEYED_RECORDS)
+      continue;
+    out.push({ column: pair.a + 1, header: check.header, kind: check.kind });
+  }
+  return out;
 }
 
 /**
@@ -1295,8 +1541,15 @@ function byKey(
   cols: PairedLines,
   alike: (a: number, b: number, block: KeyedBlock) => Likeness,
   agreement: (a: number, b: number, block: KeyedBlock) => number,
+  choice?: KeyChoice,
 ): AlignPair[] {
-  const blocks = keyedBlocks(indexA, indexB, cols);
+  if (choice) {
+    choice.found.used = undefined;
+    choice.found.notUsed = undefined;
+    choice.found.movedBy = undefined;
+    choice.found.keyedRows = undefined;
+  }
+  const blocks = keyedBlocks(indexA, indexB, cols, choice);
   if (!blocks.length) return pairs;
   const rowsA = indexA.sheet.rowCount;
   const rowsB = indexB.sheet.rowCount;
@@ -1317,7 +1570,16 @@ function byKey(
   for (const pair of pairs)
     if (pair.a !== null && pair.b !== null) kinds.set(pair.a * (rowsB + 1) + pair.b, pair.kind);
   // each block's pairs, and the rows it spans on each side; blocks in order, apart on both sides
-  const spans: Array<{ a0: number; a1: number; b0: number; b1: number; pairs: AlignPair[] }> = [];
+  const spans: Array<{
+    a0: number;
+    a1: number;
+    b0: number;
+    b1: number;
+    pairs: AlignPair[];
+    block: KeyedBlock;
+    /** whether the key paired some row otherwise than the alignment had it */
+    changed: boolean;
+  }> = [];
   for (const block of blocks) {
     const b0 = above[block.a0] + 1;
     const b1 = Math.min(below[block.a1], rowsB) - 1;
@@ -1353,12 +1615,46 @@ function byKey(
     // row; either only where it keeps rows together at least as well as the alignment did. A
     // number moves rows only where the rest of the rows says so (keeps them together better): it
     // may be a value typed over another's (side-changed test)
+    // a column the person chose pairs the rows as its keys say, however the alignment had them
     let own = keyed(false);
-    if (own && (block.text ? kept(own) < before : kept(own) <= before)) own = keyed(true);
-    if (own && kept(own) < before) own = null;
-    if (own) spans.push({ a0: block.a0, a1: block.a1, b0, b1, pairs: own });
+    if (!block.named) {
+      if (own && (block.text ? kept(own) < before : kept(own) <= before)) own = keyed(true);
+      if (own && kept(own) < before) own = null;
+    }
+    if (own) {
+      const had = new Map<number, number>();
+      for (const pair of pairs)
+        if (pair.a !== null && pair.b !== null && pair.a >= block.a0 && pair.a <= block.a1)
+          had.set(pair.a, pair.b);
+      const changed = own.some(
+        (pair) => pair.a !== null && pair.b !== null && had.get(pair.a) !== pair.b,
+      );
+      spans.push({ a0: block.a0, a1: block.a1, b0, b1, pairs: own, block, changed });
+    }
   }
   if (!spans.length) return pairs;
+  // the key reported: the chosen one where it paired rows, else of the blocks whose key paired
+  // some row otherwise than the content did, the one of the most records
+  const decided = spans.filter((span) => span.changed);
+  const shown =
+    spans.find((span) => span.block.named) ??
+    (decided.length
+      ? decided.reduce((most, span) => (span.a1 - span.a0 > most.a1 - most.a0 ? span : most))
+      : undefined);
+  if (choice && shown) {
+    const column = cols.a[shown.block.position];
+    choice.found.used = {
+      column,
+      header: headerRow(indexA, shown.a0, shown.a1)
+        ? (textAt(indexA, shown.a0, column) ?? '')
+        : headerAbove(indexA, column, shown.a0),
+      named: !!shown.block.named,
+    };
+    if (shown.block.named) {
+      choice.found.movedBy = { a: column, b: cols.b[shown.block.position] };
+      choice.found.keyedRows = { a0: shown.a0, a1: shown.a1 };
+    }
+  }
   // the alignment's own pairs outside the blocks, each block's in its place
   const out: AlignPair[] = [];
   let next = 0;
@@ -1517,6 +1813,8 @@ export function alignSheets(
   budget: AlignBudget = new AlignBudget(),
   /** the rows' pairing, decided already (a reading chosen in a conflict): only the columns are aligned */
   givenRows?: AlignPair[],
+  /** the column (1-based, of `sheetA`) the person chose to match the rows by (E5) */
+  rowKey?: number,
 ): SheetAlignment {
   const alias: SheetAlias =
     renames && renames.size ? (name) => renames.get(name.toLowerCase()) ?? name : undefined;
@@ -1540,9 +1838,10 @@ export function alignSheets(
     return coarse.cols ? { rows: givenRows, cols, coarse } : { rows: givenRows, cols };
   }
   let cols = tracked('cols', () => alignColumns(indexA, indexB, null, budget));
-  let rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget));
+  const choice: KeyChoice = { named: rowKey, found: { keyable: [] } };
+  let rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget, choice));
   cols = tracked('cols', () => alignColumns(indexA, indexB, pairedRows(rows), budget));
-  rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget));
+  rows = tracked('rows', () => alignRows(indexA, indexB, pairedCols(cols), budget, choice));
   const lineOf = { rows: (cell: CellModel) => cell.r - 1, cols: (cell: CellModel) => cell.c - 1 };
   const keptRows = emptiedAtEnd(rows, cols, sheetA, lineOf.rows, lineOf.cols);
   const keptCols = emptiedAtEnd(cols, rows, sheetA, lineOf.cols, lineOf.rows, (a, b) =>
@@ -1551,9 +1850,21 @@ export function alignSheets(
   rows = emptyKeptAtEnd(keptRows, sheetA.rowCount, (line) => lineHolds(sheetA, 'row', line));
   cols = emptyKeptAtEnd(keptCols, sheetA.colCount, (line) => lineHolds(sheetA, 'col', line));
   if (alignmentForTests.rows) rows = alignmentForTests.rows(sheetA, sheetB, rows);
-  if (coarse.rows || coarse.cols) return { rows, cols, coarse };
-  const disputes = rowDisputes(rows, rowLook(indexA, indexB, cols));
-  return disputes.length ? { rows, cols, disputes } : { rows, cols };
+  // a chosen column that could key the rows but paired none: no value of it is in both versions
+  if (rowKey !== undefined && !choice.found.used && !choice.found.notUsed)
+    choice.found.notUsed = {
+      column: rowKey,
+      header: choice.namedHeader ?? '',
+      why: 'unmatched',
+    };
+  const keys: RowKeysFound = { ...choice.found, keyable: keyableColumns(indexA, indexB, cols) };
+  if (coarse.rows || coarse.cols) return { rows, cols, coarse, keys };
+  // the person's key says which record each of its rows is: no other reading of them is asked
+  const keyed = keys.keyedRows;
+  const disputes = rowDisputes(rows, rowLook(indexA, indexB, cols)).filter(
+    (dispute) => !keyed || dispute.rows.every((row) => row - 1 < keyed.a0 || row - 1 > keyed.a1),
+  );
+  return disputes.length ? { rows, cols, disputes, keys } : { rows, cols, keys };
 }
 
 /** The two sheets' rows as the readings compare them: cells by loose signature over the paired columns. */

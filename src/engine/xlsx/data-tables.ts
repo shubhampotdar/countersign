@@ -15,6 +15,7 @@ import { workbookParts } from './items-read';
 import { WorksheetText, type XmlCell } from './sheet-xml';
 import { cellKey, type CellValue, type WorkbookModel } from './types';
 import { formatValue } from './values';
+import { decodeOoxmlText } from './ooxml-text';
 
 /** The formula Excel shows for each cell of a data table. */
 export function tableFormula(cell: XmlCell): string {
@@ -39,7 +40,7 @@ function cachedValue(cell: XmlCell): CellValue {
       return { error: text };
     case 'str':
     case 'inlineStr':
-      return text;
+      return decodeOoxmlText(text);
     default:
       return null;
   }

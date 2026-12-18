@@ -6,6 +6,7 @@
  * same person shares that person's count there; a visitor who chose nobody is counted by address.
  */
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { EDITS_PER_PERSON } from '../../src/shared/api/drafts';
 import { makeXlsx } from '../helpers';
 import {
   addPeople,
@@ -25,6 +26,7 @@ beforeAll(async () => {
   addPeople(services, [
     ['ana', 'Ana', 'Analyst'],
     ['ben', 'Ben', 'Broker'],
+    ['cy', 'Cy', 'Clerk'],
   ]);
   server = await startTestServer(services);
 }, PATIENT_TEST_MS);
@@ -74,7 +76,7 @@ it(
       }
       saved++;
     }
-    expect(saved).toBe(30);
+    expect(saved).toBe(EDITS_PER_PERSON.max);
     // the visitor who is Ben, at the same address, has an allowance of his own
     expect((await asBen()).status).toBe(200);
     // a fresh session as Ana, at the same address, is still Ana there: refused
@@ -118,4 +120,110 @@ it('counts a visitor who chose nobody by their address, apart from the people ch
   expect((await nobody.call('GET', path)).status).toBe(429);
   // Ana, chosen at the same address, is counted as herself
   expect((await ana.call('GET', path)).status).toBe(200);
+});
+
+/** Take from `limit` for `key` until it refuses. */
+function used(limit: { take(key: string): void }, key: string): void {
+  expect(() => {
+    for (;;) limit.take(key);
+  }).toThrow('Too many');
+}
+
+/** Ask to create a workspace named `name`. */
+function create(client: ApiClient, name: string) {
+  return client.call('POST', '/workspaces', { json: { name, description: '' } });
+}
+
+it('keeps comments, reviews and new workspaces per sample person at the address too', async () => {
+  const ws = services.wf.createWorkspace('Reviews', '', {
+    members: { ana: 'owner', ben: 'owner', cy: 'owner' },
+  });
+  const file = await services.wf.addFile(ws.id, 'Two.xlsx', await makeXlsx({ S: [[1]] }), 'cy');
+  // Cy asks: Ana and Ben may each review
+  const draft = services.wf.startDraft(file.id, 'd', 'cy');
+  await services.wf.editDraft(
+    draft.id,
+    [{ kind: 'set', sheet: 'S', addr: 'A1', input: '2' }],
+    'e',
+    'cy',
+  );
+  const cr = await services.wf.openChangeRequest(draft.id, 'edit', '', [], 'cy');
+  const versionId = services.wf.draft(draft.id).headVersionId;
+  const [ana, ben] = [new ApiClient(server), new ApiClient(server)];
+  for (const [client, userId] of [
+    [ana, 'ana'],
+    [ben, 'ben'],
+  ] as const)
+    expect((await client.call('POST', '/demo/sign-in', { json: { userId } })).status).toBe(200);
+  const { limits } = services.identity;
+  // Ana at this address has used up each of them
+  used(limits.comments, '127.0.0.1 as user:ana');
+  used(limits.reviews, '127.0.0.1 as user:ana');
+  used(limits.createWorkspace, '127.0.0.1 as user:ana');
+  const comment = (client: ApiClient) =>
+    client.call('POST', `/change-requests/${cr.id}/comments`, { json: { body: 'a note' } });
+  const review = (client: ApiClient) =>
+    client.call('POST', `/change-requests/${cr.id}/reviews`, {
+      json: { state: 'approved', body: 'looks right', versionId },
+    });
+  expect((await comment(ana)).status).toBe(429);
+  expect((await review(ana)).status).toBe(429);
+  expect((await create(ana, 'Ana’s')).status).toBe(429);
+  // Ben, switched to at the same address, has his own
+  expect((await comment(ben)).status).toBe(200);
+  expect((await review(ben)).status).toBe(200);
+  expect((await create(ben, 'Ben’s')).status).toBe(200);
+});
+
+it('gives everyone at one address twice one person’s allowance together, however many people they switch between', async () => {
+  addPeople(services, [
+    ['dee', 'Dee', 'Director'],
+    ['eve', 'Eve', 'Estimator'],
+    ['fay', 'Fay', 'Fund manager'],
+  ]);
+  const ws = services.wf.createWorkspace('Everyone', '', {
+    members: { dee: 'owner', eve: 'owner', fay: 'owner' },
+  });
+  const file = await services.wf.addFile(ws.id, 'One.xlsx', await makeXlsx({ S: [[1]] }), 'dee');
+  const draft = services.wf.startDraft(file.id, 'd', 'dee');
+  await services.wf.editDraft(
+    draft.id,
+    [{ kind: 'set', sheet: 'S', addr: 'A1', input: '2' }],
+    'e',
+    'dee',
+  );
+  const cr = await services.wf.openChangeRequest(draft.id, 'note', '', [], 'dee');
+  const { limits, addressLimits } = services.identity;
+  const most = (limits.comments as unknown as { max: number }).max;
+  expect((addressLimits.comments as unknown as { max: number }).max).toBe(2 * most);
+  const people: Record<string, ApiClient> = {};
+  for (const userId of ['dee', 'eve', 'fay']) {
+    people[userId] = new ApiClient(server);
+    expect((await people[userId].call('POST', '/demo/sign-in', { json: { userId } })).status).toBe(
+      200,
+    );
+  }
+  /** Comments as `userId` until refused: how many were made, and the refusal. */
+  const until = async (userId: string) => {
+    for (let made = 0; ; made++) {
+      const reply = await people[userId].call('POST', `/change-requests/${cr.id}/comments`, {
+        json: { body: 'a note' },
+      });
+      if (reply.status !== 200) return { made, reply };
+    }
+  };
+  // Dee comments as many times as one person may
+  const dee = await until('dee');
+  expect(dee.made).toBe(most);
+  expect(dee.reply.json).not.toMatchObject({ error: expect.stringContaining('network address') });
+  // Eve, switched to at the same address, gets what is left of twice that, and no more
+  const eve = await until('eve');
+  expect(eve.made).toBeGreaterThan(0);
+  expect(eve.made).toBeLessThanOrEqual(most);
+  expect(eve.reply.status).toBe(429);
+  expect(eve.reply.json).toMatchObject({
+    error: expect.stringContaining('from your network address'),
+  });
+  // and so does Fay: the address has used twice one person’s
+  expect((await until('fay')).made).toBe(0);
 });

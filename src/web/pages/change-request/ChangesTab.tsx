@@ -21,6 +21,7 @@ import { DocDiffView } from '../../components/doc-diff/DocDiffView';
 import { ImpactPanel, changeLink } from '../../components/Impact';
 import { parseA1 } from '../../components/sheet-grid/addresses';
 import { ErrorState, Loading } from '../../components/states';
+import { PausedRetry } from '../../components/PausedRetry';
 import type { Place } from '../../components/xlsx-diff/items';
 import { XlsxDiffView } from '../../components/xlsx-diff/XlsxDiffView';
 import { mayAskAgain } from './merge-box/conditions';
@@ -101,6 +102,10 @@ export function ChangesTab({
     reloadDiff();
     reload();
   };
+  // asked too often: counted down and asked again, never left as a dead end
+  if (error?.status === 429) {
+    return <PausedRetry error={error} onRetry={reloadDiff} testId="changes-paused" />;
+  }
   if (error) return <ErrorState error={error} />;
   if (!diff || outdated) return <Loading label="Comparing versions…" />;
   return (

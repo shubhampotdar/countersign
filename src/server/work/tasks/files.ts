@@ -27,7 +27,7 @@ import { notRecalculatedNotice, staleCells } from '../../../engine/xlsx/recalc';
 import { asWorkbook, jsonBytes, Refused, refusingWith, type WorkContext } from './context';
 import { parseRange } from '../../../engine/xlsx/a1';
 import { cellKey, type CellModel, type SheetModel } from '../../../engine/xlsx/types';
-import type { SheetSize } from '../../../shared/api/versions';
+import { CELL_TEXT_MOST, type SheetSize } from '../../../shared/api/versions';
 import { clipDeep } from '../../bounds';
 
 /** A file the engine failed on without saying why. */
@@ -266,6 +266,8 @@ export type SheetWindowPart =
       notes: Record<string, string>;
       noteAuthors: Record<string, string>;
       clipped?: true;
+      clippedCells?: string[];
+      clippedNotes?: string[];
     };
 
 function sizeOf(sheet: SheetModel): SheetSize {
@@ -305,10 +307,8 @@ export async function sheetWindow(
   const cols = Math.max(0, Math.min(args.cols, sheet.colCount - args.col + 1));
   const lastRow = args.row + rows - 1;
   const lastCol = args.col + cols - 1;
-  let clipped = false;
-  const cut = () => {
-    clipped = true;
-  };
+  const clippedCells: string[] = [];
+  const clippedNotes: string[] = [];
   const cells: CellModel[] = [];
   const notes: Record<string, string> = {};
   const noteAuthors: Record<string, string> = {};
@@ -316,11 +316,17 @@ export async function sheetWindow(
     for (let c = args.col; c <= lastCol; c++) {
       const key = cellKey(r, c);
       const cell = sheet.cells[key];
-      if (cell) cells.push(clipDeep(cell, cut));
+      const cellCut = () => {
+        if (clippedCells.at(-1) !== key) clippedCells.push(key);
+      };
+      if (cell) cells.push(clipDeep(cell, cellCut));
+      const noteCut = () => {
+        if (clippedNotes.at(-1) !== key) clippedNotes.push(key);
+      };
       const note = sheet.notes?.[key];
-      if (note !== undefined) notes[key] = clipDeep(note, cut);
+      if (note !== undefined) notes[key] = clipDeep(note, noteCut);
       const author = sheet.noteAuthors?.[key];
-      if (author !== undefined) noteAuthors[key] = clipDeep(author, cut);
+      if (author !== undefined) noteAuthors[key] = clipDeep(author, noteCut);
     }
   }
   const colWidths: Record<string, number> = {};
@@ -341,6 +347,48 @@ export async function sheetWindow(
     cells,
     notes,
     noteAuthors,
+    ...(clippedCells.length > 0 || clippedNotes.length > 0 ? { clipped: true as const } : {}),
+    ...(clippedCells.length > 0 ? { clippedCells } : {}),
+    ...(clippedNotes.length > 0 ? { clippedNotes } : {}),
+  };
+}
+
+export type CellTextPart =
+  | { refused: 'not-a-workbook' | 'no-such-sheet' | 'no-such-cell' }
+  | {
+      refused?: undefined;
+      cell: CellModel | null;
+      note: string | null;
+      noteAuthor: string | null;
+      clipped?: true;
+    };
+
+/**
+ * One cell of a sheet of a stored workbook with its texts whole up to Excel's cap
+ * (CELL_TEXT_MOST), for a window that cut them, and its note.
+ */
+export async function cellText(
+  ctx: WorkContext,
+  args: { kind: FileKind; blob: string; sheet?: string; row: number; col: number },
+): Promise<CellTextPart> {
+  if (args.kind !== 'xlsx') return { refused: 'not-a-workbook' };
+  const book = asWorkbook(await ctx.models.model('xlsx', args.blob));
+  const sheet =
+    args.sheet === undefined ? book.sheets[0] : book.sheets.find((x) => x.name === args.sheet);
+  if (!sheet) return { refused: 'no-such-sheet' };
+  const key = cellKey(args.row, args.col);
+  const cell = sheet.cells[key];
+  const note = sheet.notes?.[key];
+  if (!cell && note === undefined) return { refused: 'no-such-cell' };
+  let clipped = false;
+  const cut = () => {
+    clipped = true;
+  };
+  const author = sheet.noteAuthors?.[key];
+  return {
+    cell: cell ? clipDeep(cell, cut, CELL_TEXT_MOST) : null,
+    note: note === undefined ? null : clipDeep(note, cut, CELL_TEXT_MOST),
+    noteAuthor: author === undefined ? null : clipDeep(author, cut, CELL_TEXT_MOST),
     ...(clipped ? { clipped: true as const } : {}),
   };
 }

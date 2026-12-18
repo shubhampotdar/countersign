@@ -354,6 +354,8 @@ function checkByKey(
   // the merged file's records by key; a key held twice is said, its records not compared
   const merged: Keyed = new Map();
   const twice = new Set<string>();
+  /** how many merged records hold each key */
+  const held = new Map<string, number>();
   /** a merged record's columns a person typed a value into: what they decided, held to nothing */
   const typedIn = new Map<string, Set<string>>();
   /** the keys of merged records whose key a person typed (the eighteenth review, should 5) */
@@ -373,6 +375,7 @@ function checkByKey(
       }
       if (keyToken === undefined || keyToken === '=') continue;
       if (merged.has(keyToken)) twice.add(keyToken);
+      held.set(keyToken, (held.get(keyToken) ?? 0) + 1);
       merged.set(keyToken, record);
       const decided = new Set<string>();
       for (const cell of cells) {
@@ -471,8 +474,26 @@ function checkByKey(
     const d = must(draft.get(k), 'a record added');
     hold(shown(k), [k], (name) => [d.get(name)]);
   }
+  // a key the versions themselves give two records: each side set a different record's key to the
+  // same value (Main row 3 to 5, the draft row 5 to 5), or a side added a record under a key the
+  // other side gave an existing one. The merge keeps both, as it should: no fault (the
+  // twenty-second review, should 4). Counted from each record's key as the three versions give it
+  // when they agree on one, and the keys records were added under
+  const foreseen = new Map<string, number>();
+  const foresee = (k: string) => foreseen.set(k, (foreseen.get(k) ?? 0) + 1);
+  for (const k of base.keys()) {
+    const keys = threeWay(k, mainOf.get(k)?.key ?? k, draftOf.get(k)?.key ?? k);
+    const [only] = keys;
+    if (keys.length === 1 && only !== undefined && (mainOf.has(k) || draftOf.has(k))) foresee(only);
+  }
+  for (const k of addedMain) foresee(k);
+  for (const k of addedDraft) foresee(k);
   for (const k of twice)
-    if (!loose.has(k) && !keptTwice.has(k))
+    if (
+      !loose.has(k) &&
+      !keptTwice.has(k) &&
+      (held.get(k) ?? 0) > Math.max(1, foreseen.get(k) ?? 0)
+    )
       counted(`the record ${shown(k)} is in the merged file twice`);
   for (const k of merged.keys())
     if (!expected.has(k) && !loose.has(k) && !base.has(k))

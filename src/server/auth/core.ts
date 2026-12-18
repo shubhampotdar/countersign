@@ -10,10 +10,12 @@ import type { Db } from '../db';
 import { HttpError } from '../errors';
 import type { Passwords } from './passwords';
 import { RateLimit } from './rate-limit';
-import { REBASE_PREVIEWS_PER_PERSON } from '../../shared/api/drafts';
+import { EDITS_PER_PERSON, REBASE_PREVIEWS_PER_PERSON } from '../../shared/api/drafts';
 import {
+  COMMENTS_PER_PERSON,
   CONFLICT_READS_PER_PERSON,
   MERGED_DIFFS_PER_PERSON,
+  REVIEWS_PER_PERSON,
 } from '../../shared/api/change-requests';
 import { EVIDENCE_PACKS_PER_PERSON, EVIDENCE_PAGES_PER_PERSON } from '../../shared/api/evidence';
 
@@ -35,12 +37,23 @@ export interface IdentitySettings {
   demo: boolean;
   /** the instance sends email (D18): invitation and reset links go by email, not to whoever made them */
   email?: boolean;
+  /** workspaces one account that is not an administrator may create, in all (WORKSPACES_PER_PERSON by default) */
+  workspacesPerPerson?: number;
 }
 
+/** Workspaces a member may create in all, unless COUNTERSIGN_WORKSPACES_PER_PERSON says otherwise. */
+export const WORKSPACES_PER_PERSON = 20;
+
 /** One set per server, so tests get their own. */
-export function identityLimits(now: () => number): Record<LimitName, RateLimit> {
+export function identityLimits(
+  now: () => number,
+  /** each allowance this many times over: everyone at one address in the demo together */
+  times = 1,
+  /** said after what is limited, in the refusal */
+  whose = '',
+): Record<LimitName, RateLimit> {
   const make = (max: number, minutes: number, what: string): RateLimit =>
-    new RateLimit(max, minutes * MINUTE, what, now);
+    new RateLimit(max * times, minutes * MINUTE, what + whose, now);
   return {
     // failures only: a success takes its attempt back. Ten per account from one address, so a
     // stranger cannot lock the owner out from theirs; a hundred per account from everywhere,
@@ -64,7 +77,7 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
     // comparing two files stores nothing and needs no workspace: limited separately, per person
     compare: make(60, 15, 'Too many comparisons'),
     // each saves a version, which costs engine work: per person
-    edits: make(30, 1, 'Too many versions saved'),
+    edits: make(EDITS_PER_PERSON.max, EDITS_PER_PERSON.minutes, 'Too many versions saved'),
     // each works out edits and a merge, stored nowhere: per person
     rebasePreviews: make(
       REBASE_PREVIEWS_PER_PERSON.max,
@@ -109,6 +122,9 @@ export function identityLimits(now: () => number): Record<LimitName, RateLimit> 
       PARSES_PER_PERSON.minutes,
       'Too many files read again for what you asked for',
     ),
+    // each writes a row others are told of: per person
+    comments: make(COMMENTS_PER_PERSON.max, COMMENTS_PER_PERSON.minutes, 'Too many comments'),
+    reviews: make(REVIEWS_PER_PERSON.max, REVIEWS_PER_PERSON.minutes, 'Too many reviews'),
     // each writes a workspace and an audit row: per person
     createWorkspace: make(20, 60, 'Too many workspaces created'),
   };
@@ -138,15 +154,25 @@ export type LimitName =
   | 'finds'
   | 'comparisons'
   | 'parses'
+  | 'comments'
+  | 'reviews'
   | 'createWorkspace';
 
 export interface IdentityCore {
   db: Db;
   passwords: Passwords;
   limits: Record<LimitName, RateLimit>;
+  /**
+   * in the demo, where one address may act as each sample person in turn, everyone at an address
+   * together: twice one person's (DEMO_ADDRESS_TIMES)
+   */
+  addressLimits: Record<LimitName, RateLimit>;
   settings: IdentitySettings;
   now(): number;
 }
+
+/** How many people's allowance everyone at one address in the demo has together. */
+export const DEMO_ADDRESS_TIMES = 2;
 
 /** The time `ms` from now, as stored. */
 export function isoIn(core: IdentityCore, ms: number): string {

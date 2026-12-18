@@ -9,8 +9,7 @@
  */
 import type { SheetWindow } from '../../../shared/api/versions';
 import { errorMessage, toApiError } from '../../api/client';
-import type { SheetModel } from '../../../engine/browser';
-import { tileKey, withWindow, type Tile } from './sheet-windows';
+import { tileKey, withWindow, type Tile, type WindowedSheetModel } from './sheet-windows';
 
 /**
  * A Retry-After longer than this is the server's limit on windows a minute (up to 60 s), or its
@@ -30,7 +29,7 @@ export interface TileQueueEvents {
   /** asks the server for one tile */
   load: (tile: Tile) => Promise<SheetWindow>;
   /** a tile came: the sheet with every tile in so far */
-  onSheet: (sheet: SheetModel) => void;
+  onSheet: (sheet: WindowedSheetModel) => void;
   onError: (words: string) => void;
   /** any tile's state changed */
   onChange: () => void;
@@ -49,7 +48,7 @@ export class TileQueue {
   private needs: { keys: Set<string>; done: () => void; fail: (error: Error) => void }[] = [];
   private view: Tile[] = [];
   private stopped = true;
-  private model: SheetModel | undefined;
+  private model: WindowedSheetModel | undefined;
   /** the server said to stop asking for a while: nothing is asked until this fires */
   private pause: ReturnType<typeof setTimeout> | null = null;
 
@@ -83,7 +82,7 @@ export class TileQueue {
   }
 
   /** The cells of every tile in so far; undefined until the first comes. */
-  get sheet(): SheetModel | undefined {
+  get sheet(): WindowedSheetModel | undefined {
     return this.model;
   }
 

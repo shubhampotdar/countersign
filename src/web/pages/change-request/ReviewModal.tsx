@@ -1,12 +1,11 @@
 /** Submitting a review: approve, or request changes (which needs a note saying what). */
-import { useState, type ReactElement } from 'react';
+import { useId, useState, type ReactElement } from 'react';
 import { Check } from 'lucide-react';
 import { T } from '../../../shared/glossary';
 import { review } from '../../../shared/api/change-requests';
 import { call } from '../../api/call';
 import { wayOut, type ConflictPlan } from '../../api/conflicts';
 import { useAction } from '../../api/hooks';
-import { useExpectedVersion } from '../../api/useExpectedVersion';
 import { usePause } from '../../components/usePause';
 import { useKeptText } from '../../components/useKeptText';
 import { KEPT } from '../../kept';
@@ -42,13 +41,20 @@ const ON_CONFLICT: ConflictPlan<'newer' | 'load-again'> = {
 export function ReviewModal({
   crId,
   versionId,
+  newest = versionId,
   initial,
   onClose,
   onDone,
 }: {
   crId: number;
-  /** the draft version on screen: a newer one arriving meanwhile makes the server refuse (409) */
-  versionId: number;
+  /**
+   * the draft version whose comparison is on screen, null while it is still being compared: only it
+   * is approved, never the newest in its place (a newer one arriving meanwhile makes the server
+   * refuse, 409)
+   */
+  versionId: number | null;
+  /** the draft's newest version, which changes are requested of when none is on screen yet */
+  newest?: number | null;
   initial: ReviewState;
   onClose: () => void;
   onDone: () => void;
@@ -56,8 +62,12 @@ export function ReviewModal({
   const toast = useToast();
   const { busy, failed, failure, run } = useAction({ inDialog: true });
   const [state, setState] = useState(initial);
-  // the review is of the version on screen when the dialog opened, even if the page loads again
-  const reviewed = useExpectedVersion(versionId, true);
+  // the review is of the version on screen when the dialog opened, even if the page loads again;
+  // opened while it was still being compared, of the version whose comparison then comes
+  const [shown, setShown] = useState(versionId);
+  if (shown === null && versionId !== null) setShown(versionId);
+  const [newestAtOpen] = useState(newest);
+  const heldWhy = useId();
   // refused for coming too fast: the dialog says until when, and the button waits
   const pause = usePause('review');
   // kept per request until sent: a refusal that closes the dialog (a newer version) loses nothing
@@ -66,10 +76,14 @@ export function ReviewModal({
   // words say which, and the page is loaded again from here
   const [outdated, setOutdated] = useState<'newer' | 'load-again' | null>(null);
   const approving = state === 'approved';
-  const submit = (): Promise<boolean> =>
-    run(
+  const reviewedId = approving ? shown : (shown ?? newestAtOpen);
+  // nothing compared on screen is nothing to approve: Approve waits for it
+  const approveHeld = approving && shown === null;
+  const submit = async (): Promise<boolean> => {
+    if (reviewedId === null) return false;
+    return run(
       async () => {
-        await call(review, { params: { id: crId }, body: { state, body, versionId: reviewed.id } });
+        await call(review, { params: { id: crId }, body: { state, body, versionId: reviewedId } });
         setBody('');
         toast('ok', approving ? 'Approved' : 'Changes requested');
         onDone();
@@ -80,6 +94,7 @@ export function ReviewModal({
         return false;
       },
     );
+  };
   return (
     <Modal
       title="Submit your review"
@@ -108,8 +123,11 @@ export function ReviewModal({
               className={`btn ${approving ? 'ok' : 'primary'}`}
               busy={busy}
               failed={failed}
-              disabled={pause.paused || (!approving && !body.trim())}
-              aria-describedby={pause.describedBy}
+              disabled={pause.paused || approveHeld || (!approving && !body.trim())}
+              aria-describedby={
+                [pause.describedBy, approveHeld ? heldWhy : undefined].filter(Boolean).join(' ') ||
+                undefined
+              }
               data-testid="submit-review"
             >
               {approving ? (
@@ -145,6 +163,11 @@ export function ReviewModal({
           <b>{T.requestChanges}</b> <span className="muted">Blocks merging until addressed.</span>
         </label>
       </div>
+      {approveHeld ? (
+        <p className="small muted" id={heldWhy} data-testid="approve-held" style={{ margin: 0 }}>
+          Approve once the changes are shown: the Changes tab is still comparing versions.
+        </p>
+      ) : null}
       <NotKeptNote />
       <textarea
         className="textarea"

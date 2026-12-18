@@ -39,6 +39,8 @@ describe('a dialog’s action (review of B1)', () => {
     await waitFor(() =>
       expect(unavailable(screen.getByRole('button', { name: 'Cancel' }))).toBe(true),
     );
+    // what is let go below is the answer to a request that has come
+    await waitFor(() => expect(answer).not.toBe(notYet));
     const dialog = screen.getByRole('dialog');
     const escape = new Event('cancel', { cancelable: true });
     dialog.dispatchEvent(escape);

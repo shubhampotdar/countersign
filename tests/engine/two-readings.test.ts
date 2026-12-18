@@ -112,7 +112,11 @@ describe('the comparison says how it matched rows (R3)', () => {
     const [a, b] = await Promise.all(
       [book(calc(BASE)), book(calc([4, 7, 3, 9, 5]))].map((file) => xlsxEngine.parse(file)),
     );
-    expect(xlsxEngine.diff(a, b).sheets[0].rowMatching).toEqual({ by: 'content', uncertain: [] });
+    expect(xlsxEngine.diff(a, b).sheets[0].rowMatching).toMatchObject({
+      by: 'content',
+      uncertain: [],
+      keyNotUsed: null,
+    });
   });
 });
 

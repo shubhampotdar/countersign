@@ -171,6 +171,38 @@ function likeness(
  * name and amount both changed is another record), when each is
  * the other's only best match. A record sorted and retyped is one record.
  */
+/**
+ * Rows deleted at one place and added at another holding the same value in
+ * the key column the person chose (E5): one record moved, however the rest
+ * of it changed. The key holds no value twice in either version (align.ts
+ * `keyColumnCheck`), so each value names one record. `found`: moves already
+ * read, left as they are.
+ */
+export function keyedMovedRows(
+  base: SheetModel,
+  side: SheetModel,
+  rows: readonly AlignPair[],
+  key: { a: number; b: number },
+  found: ReadonlyMap<number, { row: number }>,
+): Map<number, number> {
+  const taken = new Set([...found.values()].map((move) => move.row));
+  const added = new Map<string, number>();
+  for (const pair of rows) {
+    if (pair.a !== null || pair.b === null || taken.has(pair.b + 1)) continue;
+    const text = cellText(side.cells[`${pair.b + 1}:${key.b}`]);
+    if (text !== undefined && text !== '') added.set(text, pair.b + 1);
+  }
+  const out = new Map<number, number>();
+  if (!added.size) return out;
+  for (const pair of rows) {
+    if (pair.a === null || pair.b !== null || found.has(pair.a + 1)) continue;
+    const text = cellText(base.cells[`${pair.a + 1}:${key.a}`]);
+    const to = text === undefined ? undefined : added.get(text);
+    if (to !== undefined) out.set(pair.a + 1, to);
+  }
+  return out;
+}
+
 export function editedMovedRows(
   base: SheetModel,
   side: SheetModel,

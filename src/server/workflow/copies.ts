@@ -11,6 +11,7 @@ import type { Stamp } from '../../engine';
 import { HttpError } from '../errors';
 import type { PlacedCopy } from '../../shared/api/files';
 import { COPY_TOKEN_MINUTES } from '../../shared/api/files';
+import { keysFor } from './comparisons';
 import { newSecret } from '../auth/secrets';
 import { hashToken } from '../db/tables/placed-copies';
 import type { DraftRow } from '../db/tables/drafts';
@@ -117,7 +118,12 @@ export async function placeCopy(
   }
   if (!match) throw new HttpError('invalid_request', 'This file has no versions to compare with.');
   const v = match.version;
-  const diff = await core.results.of('diff', { kind: file.kind, a: modelRef(v), b: blob });
+  const diff = await core.results.of('diff', {
+    kind: file.kind,
+    a: modelRef(v),
+    b: blob,
+    ...keysFor(db, file.id),
+  });
   const draft = v.draftId ? records.draft(v.draftId) : null;
   let suggestion: PlacedCopy['suggestion'] = 'new-draft';
   if (draft) suggestion = draft.status === 'active' ? 'add-to-draft' : 'new-draft-from-base';

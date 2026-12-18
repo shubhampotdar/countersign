@@ -378,23 +378,29 @@ export function Grid({
       return;
     }
     const cells = rangeCells(rows, cols, area);
-    const copied = `Copied ${plural(size, 'cell')}.`;
+    // without the table a spreadsheet reads the text as typed, and can take "00123" for a number
+    const copied = (clip: Clip): string =>
+      clip.html === null
+        ? `Copied ${plural(size, 'cell')} as plain text, because a cell holds a tab; Excel may change values such as 00123.`
+        : `Copied ${plural(size, 'cell')}.`;
     const clip = copyCells ? copyCells(cells) : rangeClip(cells, layers);
     if (!(clip instanceof Promise)) {
       e.clipboardData.setData('text/plain', clip.text);
       if (clip.html !== null) e.clipboardData.setData('text/html', clip.html);
-      setCopyNote(copied);
+      setCopyNote(copied(clip));
       return;
     }
     // the copy event is over by the time they come: written to the clipboard then
     setCopyNote('Getting the cells to copy…');
-    clip.then(writeClip).then(
-      () => setCopyNote(copied),
-      (error: unknown) =>
-        setCopyNote(
-          `Nothing was copied: ${error instanceof Error ? error.message : String(error)}`,
-        ),
-    );
+    clip
+      .then((had) => writeClip(had).then(() => had))
+      .then(
+        (had) => setCopyNote(copied(had)),
+        (error: unknown) =>
+          setCopyNote(
+            `Nothing was copied: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+      );
   };
 
   // a cell focused by a click or by Tab is where the keyboard is

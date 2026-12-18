@@ -102,15 +102,38 @@ export class Workspaces {
     description: string;
     requiredApprovals: number;
     requireChecks: boolean;
+    /** the account that created it; none for one the seed made */
+    createdBy?: string | null;
   }): number {
     return this.sql.run(
-      'INSERT INTO workspaces (name, description, required_approvals, require_checks, created_at) VALUES (?,?,?,?,?)',
+      'INSERT INTO workspaces (name, description, required_approvals, require_checks, created_at, created_by) VALUES (?,?,?,?,?,?)',
       w.name,
       w.description,
       w.requiredApprovals,
       w.requireChecks ? 1 : 0,
       timestamp(),
+      w.createdBy ?? null,
     ).id;
+  }
+
+  /** The account that created a workspace: null for one the seed made, or made before this was kept. */
+  createdBy(id: number): string | null {
+    return (
+      this.sql.get<{ createdBy: string | null }>(
+        'SELECT created_by AS createdBy FROM workspaces WHERE id = ?',
+        id,
+      )?.createdBy ?? null
+    );
+  }
+
+  /** How many workspaces an account has created. */
+  countCreatedBy(userId: string): number {
+    return (
+      this.sql.get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM workspaces WHERE created_by = ?',
+        userId,
+      )?.n ?? 0
+    );
   }
 
   /** Set the rules, if they are still at `revision` when given; whether they were set. */
@@ -151,8 +174,11 @@ function parsed<T extends { requiredChecks: string }>(
   requiredCheckReporters: Record<string, string>;
 } {
   const checks = JSON.parse(row.requiredChecks) as StoredCheck[];
+  // who created it is read on its own (createdBy), never shown with it
+  const { createdBy: _, ...shown } = row as T & { createdBy?: unknown };
+  const rest = shown as unknown as T;
   return {
-    ...row,
+    ...rest,
     requiredChecks: checks.map((c) => (typeof c === 'string' ? c : c.name)),
     requiredCheckReporters: Object.fromEntries(
       checks.flatMap((c) => (typeof c === 'string' ? [] : [[c.name, c.reporter]])),

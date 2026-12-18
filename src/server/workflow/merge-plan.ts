@@ -15,6 +15,7 @@ import { HttpError } from '../errors';
 import { clipText } from '../bounds';
 import { CONFLICTS_PAGE } from '../../shared/api/bounds';
 import type { MergeKey } from '../work/tasks/context';
+import { keysFor } from './comparisons';
 import type { WorkflowCore } from './core';
 import { outputSpecs } from './key-outputs';
 import { boundNotCarried, type NotCarried, notCarriedOf } from '../not-carried';
@@ -61,6 +62,7 @@ export async function computeMerge(
     head: modelRef(head),
     resolutions,
     ...wordsApart(core, file),
+    ...keysFor(core.db, file.id),
   };
   // decisions are checked against the conflicts as found without any (kept from the page),
   // so a refusal names each wrong one
@@ -233,5 +235,7 @@ export async function interactionsOf(
 ): Promise<Interactions | null> {
   if (!plan.key || plan.key.kind !== 'xlsx') return null;
   const outputs = outputSpecs(core, core.records.cr(crId).fileId);
-  return core.results.of('interactions', { merge: plan.key, outputs });
+  // the merge names its keys; the outputs are followed between its versions by them too
+  const keys = plan.key.rowKeys?.length ? { rowKeys: plan.key.rowKeys } : {};
+  return core.results.of('interactions', { merge: plan.key, outputs, ...keys });
 }

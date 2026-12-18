@@ -293,7 +293,11 @@ describe('a merge from the request page refused by its self-check (should 5)', (
       </MemoryRouter>,
     );
     const button = (await screen.findByTestId('merge-button')) as HTMLButtonElement;
-    await waitFor(() => expect(button.disabled).toBe(false));
+    // held either way: disabled for a blocker, busy while asking whether the last merge went through
+    await waitFor(() => {
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute('aria-busy')).toBeNull();
+    });
     fireEvent.click(button);
     const said = await screen.findByTestId('merge-refused-here');
     expect(said.textContent).toContain(FAILED);

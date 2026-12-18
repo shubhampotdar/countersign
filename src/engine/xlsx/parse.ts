@@ -40,6 +40,7 @@ import { addDataTables } from './data-tables';
 import { tablesOf } from './tables';
 import { runsOf } from './rich-text';
 import { WorksheetText, type XmlCell } from './sheet-xml';
+import { decodeOoxmlText } from './ooxml-text';
 
 export { readWorkbook };
 
@@ -272,7 +273,10 @@ function richTextOf(runs: { text: string }[]): string {
  * (`=IF(C2="Summer",#REF!,#REF!)` formatted mm-dd-yy), or a number past the
  * last date, comes out as an invalid date; the stored value is kept instead.
  */
-type StoredValue = (r: number, c: number) => CellValue | undefined;
+type StoredValue = ((r: number, c: number) => CellValue | undefined) & {
+  /** the cell's type attribute in the part (`inlineStr`, `s`, `str`...) */
+  typeAt?: (r: number, c: number) => string | null | undefined;
+};
 
 const noStoredValue: StoredValue = () => undefined;
 
@@ -281,7 +285,7 @@ function storedValueOf(cell: XmlCell): CellValue | undefined {
   const { type, text } = cell.cached;
   switch (type) {
     case 'str':
-      return text;
+      return decodeOoxmlText(text);
     case 'e':
       return { error: text };
     case 'b':
@@ -303,7 +307,7 @@ function storedValues(
   limits: Limits,
 ): (sheet: string) => StoredValue {
   const read = new Map<string, Map<string, XmlCell>>();
-  return (sheet) => (r, c) => {
+  const cellAt = (sheet: string, r: number, c: number): XmlCell | undefined => {
     let cells = read.get(sheet);
     if (!cells) {
       cells = new Map();
@@ -313,8 +317,15 @@ function storedValues(
         for (const cell of row.cells) cells.set(cellKey(cell.r, cell.c), cell);
       read.set(sheet, cells);
     }
-    const cell = cells.get(cellKey(r, c));
-    return cell && storedValueOf(cell);
+    return cells.get(cellKey(r, c));
+  };
+  return (sheet) => {
+    const stored: StoredValue = (r, c) => {
+      const cell = cellAt(sheet, r, c);
+      return cell && storedValueOf(cell);
+    };
+    stored.typeAt = (r, c) => cellAt(sheet, r, c)?.cached.type;
+    return stored;
   };
 }
 
@@ -382,7 +393,10 @@ function sheetFromWorksheet(
         let formula = sharedChild(ws, cell) ?? cell.formula;
         if (!formula) return;
         if (formula.startsWith('=')) formula = formula.slice(1);
-        model = { r, c, formula, value: toCellValue(cell.result, r, c, stored), numFmt };
+        const result = toCellValue(cell.result, r, c, stored);
+        // a formula's text as the part stores it, which ExcelJS leaves escaped (ooxml-text.ts)
+        const value = typeof result === 'string' ? decodeOoxmlText(result) : result;
+        model = { r, c, formula, value, numFmt };
         const shared = cell.model as { shareType?: string; ref?: string };
         if (shared.shareType === 'array') {
           model.array = true;
@@ -390,7 +404,15 @@ function sheetFromWorksheet(
             model.spill = shared.ref;
         }
       } else {
-        const value = toCellValue(cell.value, r, c, stored);
+        let value = toCellValue(cell.value, r, c, stored);
+        // ExcelJS decodes shared strings and rich text (ooxml-text.ts), not a plain inline string
+        if (
+          typeof value === 'string' &&
+          value.includes('_x') &&
+          typeof cell.value === 'string' &&
+          stored.typeAt?.(r, c) === 'inlineStr'
+        )
+          value = decodeOoxmlText(value);
         // styled but empty cells stay out of the model
         if (value === null || value === '') return;
         model = { r, c, value, numFmt };

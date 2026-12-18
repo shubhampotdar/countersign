@@ -1,7 +1,7 @@
 /** The workbook engine: Excel files (.xlsx) behind the common FileEngine contract. */
 import { xlsxChecks } from '../checks/xlsx-checks';
 import { lastPair } from '../common/last-pair';
-import { checkMergeBudget, limitsOf } from '../common/limits';
+import { checkMergeBudget, limitsOf, type ReadOptions } from '../common/limits';
 import type { FileEngine } from '../types';
 import { toA1 } from './a1';
 import { findInteractions } from './deps';
@@ -41,11 +41,15 @@ export const xlsxEngine: FileEngine<'xlsx'> = {
   label: 'Excel workbook',
   mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   parse: parseXlsx,
-  diff: (a, b) => diffWorkbooks(a, b),
+  // `options.rowKeys`: the columns rows are matched by (E5); an addition the shared interface may not list yet
+  diff: (a, b, options?: ReadOptions) =>
+    diffWorkbooks(a, b, undefined, { rowKeys: options?.rowKeys }),
   merge(base, main, branch, resolutions, mergeOptions) {
     // a merge too large to finish within the bar is refused before any work
     checkMergeBudget([base, main, branch], limitsOf(mergeOptions));
-    const result = mergeWorkbooks(base, main, branch, resolutions);
+    const result = mergeWorkbooks(base, main, branch, resolutions, {
+      rowKeys: mergeOptions?.rowKeys,
+    });
     // this merge's verdicts on the files it writes: its own, never another merge's
     const verdicts = new WrittenVerdicts();
     return {

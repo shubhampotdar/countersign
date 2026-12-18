@@ -62,6 +62,8 @@ export interface PoolSettings extends WorkerSettings {
 
 /** The line, and group, of tasks run for no person (checks after a commit, deliveries). */
 const NO_PERSON = '\u0000server';
+/** Past this many times the queue's size, even a group or person with nothing in is refused. */
+const IDLE_MOST = 4;
 
 /** The group a task's turn is taken in: its workspace's, or its person's, or the server's. */
 function groupOf(person: string | undefined, workspace: string | undefined, demo: boolean): string {
@@ -178,11 +180,24 @@ export class EnginePool implements EngineWork {
     const request = currentRequest();
     // nobody waits for it any more: not started at all
     if (request?.signal.aborted) throw gone();
-    const person = request?.person();
+    const asked = request?.person();
+    // the person responsible, as the API worked it out, or whoever asked
+    const person = asked === undefined ? undefined : (request?.line ?? asked);
     const owner: Owner = {
       line: person ?? NO_PERSON,
-      group: groupOf(person, request?.workspace, this.settings.demo),
+      group: request?.group ?? groupOf(person, request?.workspace, this.settings.demo),
     };
+    // everyone at one address in the demo together: twice what one person may have
+    if (
+      owner.group.startsWith('a:') &&
+      this.byGroup.get(owner.group) >= 2 * this.settings.tasksPerPerson
+    )
+      throw new HttpError(
+        'rate_limited',
+        'Files asked for from your network address are already being worked on. Wait for them to finish, then try again.',
+        {},
+        { retryAfterSeconds: PERSON_RETRY_AFTER_SECONDS },
+      );
     this.admit(owner);
     // one person cannot fill the queue for everyone
     if (person !== undefined && this.byPerson.get(person) >= this.settings.tasksPerPerson)
@@ -217,15 +232,18 @@ export class EnginePool implements EngineWork {
           // piscina types its transfer list by the DOM's MessagePort, not node's
           { transferList: [port2] as never, signal: abort.signal },
         )) as Envelope<TaskResult<N>>;
+        // whatever the task's outcome, refused or failed included
         if (envelope.parsed) request?.chargeParses?.(envelope.parsed);
+        if (envelope.folded) request?.chargeFinds?.(envelope.folded);
         return opened(envelope);
       } finally {
         this.done(owner);
       }
     } catch (e) {
       if (request?.signal.aborted || this.destroyed) throw gone();
-      // a task stopped for time held a worker all that while: counted as reading both its files
-      if (timedOut) request?.chargeParses?.(TIMED_OUT_PARSES);
+      // a task stopped for time, or whose worker stopped (out of memory, say), held a worker and
+      // says nothing of what it read: counted as reading both its files
+      if (timedOut || this.workerStopped(e)) request?.chargeParses?.(TIMED_OUT_PARSES);
       throw this.explain(e, name, timedOut);
     } finally {
       this.inFlight--;
@@ -240,23 +258,30 @@ export class EnginePool implements EngineWork {
   /**
    * Refuses a task when the queue is full: 429 to a group holding its share of it or more (the
    * queue split evenly between the groups with tasks, this one among them), so whoever fills it
-   * waits, not whoever comes next; 503 to anyone once it holds twice its size.
+   * waits, not whoever comes next; 503 to anyone once it holds twice its size. A group with
+   * nothing in, or a person with nothing in, always gets one in: groups and people are whoever is
+   * responsible (auth/responsible.ts), so there are only as many as the administrators made.
    */
-  private admit({ group }: Owner): void {
+  private admit({ line, group }: Owner): void {
     // counted here rather than by piscina, whose limit leaves out tasks waiting for a worker to start
     const size = this.settings.workers + this.settings.taskQueue;
     if (this.inFlight < size) return;
-    const groups = this.byGroup.size + (this.byGroup.has(group) ? 0 : 1);
+    const idle = !this.byGroup.has(group) || (line !== NO_PERSON && !this.byPerson.has(line));
+    // past four times its size, which only so many people with nothing in could make, nobody
+    if (idle && this.inFlight < IDLE_MOST * size) return;
+    const groups = this.byGroup.size;
     if (this.byGroup.get(group) >= size / groups)
       throw new HttpError(
         'rate_limited',
         group.startsWith('w:')
           ? 'The server is busy with files asked for in this workspace. Try again in a moment.'
-          : 'The server is busy with files you asked for. Wait for them to finish, then try again.',
+          : group.startsWith('r:')
+            ? 'The server is busy with files asked for by you, or in workspaces and by people you share a turn with. Try again in a moment.'
+            : 'The server is busy with files you asked for. Wait for them to finish, then try again.',
         {},
         { retryAfterSeconds: RETRY_AFTER_SECONDS },
       );
-    if (this.inFlight >= 2 * size)
+    if (idle || this.inFlight >= 2 * size)
       throw new HttpError(
         'unavailable',
         'The server is busy working on other files. Try again in a moment.',
@@ -363,6 +388,11 @@ export class EnginePool implements EngineWork {
       this.take(next.owner);
       waiting.start();
     }
+  }
+
+  /** A task's worker stopped under it: anything the pool throws that is not its own refusal (a task's own errors come back in its envelope). */
+  private workerStopped(e: unknown): boolean {
+    return !(e instanceof HttpError);
   }
 
   /** The pool's own failures, in words for the person waiting; anything else as it is. */

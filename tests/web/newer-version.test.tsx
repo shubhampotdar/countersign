@@ -150,8 +150,13 @@ describe('a newer version saved while the request is open', () => {
     await until(() => asks(calls, '/change-requests/5/diff') === 2);
     // the older comparison is not left on screen under the newer version's header
     await until(() => screen.queryByTestId('changes-refused') === null);
-    // nothing on screen to approve: Approve waits for the comparison
-    expect((screen.getByTestId('approve') as HTMLButtonElement).disabled).toBe(true);
+    // nothing on screen to approve: Approve waits for the comparison, and says so in words beside
+    // it, tied to the button (eighteenth look), not only in a tooltip
+    const approveButton = screen.getByTestId('approve') as HTMLButtonElement;
+    expect(approveButton.disabled).toBe(true);
+    const why = screen.getByTestId('approve-waits');
+    expect(why.textContent).toBe('Comparing versions… Approve once the changes are shown.');
+    expect(approveButton.getAttribute('aria-describedby')).toBe(why.id);
   });
 
   it('on the Conversation tab, Show it moves the focus to what the newer version changes (seventeenth look)', async () => {

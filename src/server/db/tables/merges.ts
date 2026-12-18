@@ -112,6 +112,18 @@ export class Merges {
     return this.rows.get('SELECT * FROM merges WHERE cr_id = ? ORDER BY id DESC LIMIT 1', crId);
   }
 
+  /**
+   * Keep how a merge's comparison matched rows, for a merge recorded before it was kept
+   * (evidence.ts): only where none is kept, so what a merge said is never replaced.
+   */
+  fillRowMatching(id: number, rowMatching: string): void {
+    this.sql.run(
+      'UPDATE merges SET row_matching = ? WHERE id = ? AND row_matching IS NULL',
+      rowMatching,
+      id,
+    );
+  }
+
   /** The merge that went through. */
   succeeded(crId: number): MergeRow | undefined {
     return this.rows.get(

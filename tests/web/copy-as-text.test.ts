@@ -7,8 +7,10 @@
  *  - a line break in a cell is one Excel keeps in the cell (mso-data-placement:same-cell);
  *  - a number carries its value (x:num) and its number format, so "$84,500,000" pastes as
  *    84500000 shown as before, and a date as its serial number.
- * A table loses tabs and runs of spaces however they are written, so a copy holding any is plain
- * text only.
+ * Spaces that matter (runs, and spaces at the start or end of a cell or of a line in it) are
+ * written as Excel's own HTML export writes them, in <span style='mso-spacerun:yes'>, which
+ * Excel reads back as ordinary spaces (eighteenth look); the table is kept. Only a tab inside a
+ * cell, which no table keeps, makes the copy plain text, and then each number is its stored value.
  */
 import { describe, expect, it } from 'vitest';
 import type { CellValue, SheetModel } from '../../src/engine/browser';
@@ -35,8 +37,15 @@ const copy = (cells: Given[]) => rangeClip(rowOf(cells), { after: sheetOf(cells)
 function pasted(html: string) {
   const table = new DOMParser().parseFromString(html, 'text/html');
   return [...table.querySelectorAll('td')].map((td) => {
+    // a space run is read back as ordinary spaces; anything else as it stands
     const text = [...td.childNodes]
-      .map((node) => (node.nodeName === 'BR' ? '\n' : (node.textContent ?? '')))
+      .map((node) =>
+        node.nodeName === 'BR'
+          ? '\n'
+          : node instanceof HTMLElement && node.getAttribute('style') === 'mso-spacerun:yes'
+            ? (node.textContent ?? '').replaceAll('\u00a0', ' ')
+            : (node.textContent ?? ''),
+      )
       .join('');
     const style = td.getAttribute('style') ?? '';
     const format = /mso-number-format:'((?:\\.|[^'\\])*)'/
@@ -111,17 +120,35 @@ describe('a copy for a spreadsheet', () => {
   });
 
   it.each([
-    ['a tab', 'a\tb'],
     ['a leading space', '  indented'],
     ['a trailing space', 'end '],
     ['a run of spaces', 'two  spaces'],
-  ])('is plain text only when a cell holds %s, which a table would lose', (_, text) => {
+    ['spaces around a line break', 'first \n  second'],
+  ])('keeps the table when a cell holds %s, written as Excel writes spaces', (_, text) => {
     const clip = copy([
-      { value: 'plain', text: 'plain' },
+      { value: '00123', text: '00123' },
       { value: text, text },
     ]);
+    expect(clip.html).toContain("<span style='mso-spacerun:yes'>");
+    expect(pasted(clip.html ?? '').map((cell) => [cell.text, cell.type])).toEqual([
+      ['00123', 'text'],
+      [text, 'text'],
+    ]);
+  });
+
+  it('writes a single space between words as it is', () => {
+    expect(copy([{ value: 'a b', text: 'a b' }]).html).not.toContain('mso-spacerun');
+  });
+
+  it('is plain text only when a cell holds a tab, with each number as stored, not as shown', () => {
+    const clip = copy([
+      { value: 'a\tb', text: 'a\tb' },
+      { value: 0.066_812_5, text: '6.68%', numFmt: '0.00%' },
+      { value: 84_500_000, text: '$84,500,000', numFmt: '"$"#,##0' },
+      { value: '00123', text: '00123' },
+    ]);
     expect(clip.html).toBeNull();
-    expect(clip.text).toBe(`plain\t${text.includes('\t') ? `"${text}"` : text}`);
+    expect(clip.text).toBe('"a\tb"\t0.0668125\t84500000\t00123');
   });
 
   it('takes an edit not yet saved as typed: a number when it reads as one, else text', () => {

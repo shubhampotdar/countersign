@@ -18,6 +18,7 @@ import {
 } from 'hyperformula';
 import type { ImplementedFunctions } from 'hyperformula';
 import SSF from 'ssf';
+import { sameTypeOrder, TEXT_ORDER, typeOrder } from './text-order';
 
 /** A number at the 15 significant digits Excel keeps of it. */
 export function excelDigits(value: number): number {
@@ -161,6 +162,46 @@ const NAMES_CELLS = new Set([
   'NAMED_EXPRESSION',
 ]);
 
+/** Functions whose result is a reference to cells, in Excel: their text and blanks are left out too. */
+const GIVES_REFERENCE = new Set(['INDEX', 'OFFSET', 'INDIRECT', 'XLOOKUP']);
+
+/**
+ * Functions that give one of their arguments as it is (a reference stays a
+ * reference, in Excel), with the place of the first argument that may be
+ * given: IF(test, a, b), IFERROR(a, b), CHOOSE(n, a, b, …).
+ */
+const PASSES_ARGUMENT = new Map([
+  ['IF', 1],
+  ['IFERROR', 0],
+  ['IFNA', 0],
+  ['CHOOSE', 1],
+]);
+
+/**
+ * Whether an argument names cells, as Excel reads it in AND, OR and XOR: a
+ * reference, a range or a name; one in brackets, (B1); a function that gives
+ * a reference (INDEX, OFFSET, INDIRECT, XLOOKUP); or IF, IFERROR, IFNA or
+ * CHOOSE where every argument it may give names cells. HyperFormula reads
+ * INDEX(…) and IF(…, B1) as values, so text there gave #VALUE! where Excel
+ * leaves it out (the twenty-second review, minor 2).
+ */
+function namesCells(arg: unknown): boolean {
+  const node = arg as {
+    type?: string;
+    expression?: unknown;
+    procedureName?: string;
+    args?: unknown[];
+  };
+  if (NAMES_CELLS.has(node.type ?? '')) return true;
+  if (node.type === 'PARENTHESES') return namesCells(node.expression);
+  if (node.type !== 'FUNCTION_CALL' || !node.procedureName) return false;
+  const name = node.procedureName.toUpperCase();
+  if (GIVES_REFERENCE.has(name)) return true;
+  const from = PASSES_ARGUMENT.get(name);
+  const given = from === undefined ? [] : (node.args ?? []).slice(from);
+  return given.length > 0 && given.every((one) => namesCells(one));
+}
+
 /** A value as a number, where HyperFormula holds a date or a currency as an object. */
 const numberOf = (value: unknown): number | undefined =>
   typeof value === 'number'
@@ -183,7 +224,7 @@ function logicalsOf(evaluate: (ast: unknown) => unknown, args: unknown[]): boole
   for (const arg of args) {
     const value = evaluate(arg);
     if (value instanceof CellError) return value;
-    const fromCells = NAMES_CELLS.has((arg as { type?: string }).type ?? '');
+    const fromCells = namesCells(arg);
     const values =
       value instanceof Object && 'valuesFromTopLeftCorner' in value
         ? [...(value as SimpleRangeValue).valuesFromTopLeftCorner()]
@@ -492,6 +533,571 @@ interface SheetPluginThis {
   };
 }
 
+/** A lookup's option bag, as HyperFormula's search strategies take it. */
+interface SearchOptions {
+  ordering?: string;
+  ifNoMatch?: string;
+  returnOccurrence?: string;
+}
+
+/** A value as a lookup compares it: a number boxed with its format unboxed, text by its lower case. */
+function lookupKey(value: unknown): unknown {
+  const raw =
+    value instanceof Object && !(value instanceof CellError) && 'val' in value
+      ? (value as { val: unknown }).val
+      : value;
+  return typeof raw === 'string' ? raw.toLowerCase() : raw;
+}
+
+/** A cell's address, as HyperFormula gives it. */
+interface Address {
+  sheet: number;
+  row: number;
+  col: number;
+}
+
+/** One range's values folded for exact lookups: the first and last place of each. */
+interface RangeIndex {
+  version: number;
+  first: Map<unknown, number>;
+  last: Map<unknown, number>;
+  /** The range's values, unboxed, for a search in sorted order. */
+  values: unknown[];
+  sheet: number;
+  start: Address;
+  end: Address;
+}
+
+/** The indexes an engine's search holds, by range and by the sheet and column they cover. */
+interface Indexes {
+  byRange: Map<string, RangeIndex>;
+  byColumn: Map<string, Set<string>>;
+}
+
+/** Ranges shorter than this are searched value by value: an index would cost more than it saves. */
+const INDEXED_FROM = 32;
+
+/** Each engine's search strategy's indexes (a strategy is one engine's). */
+const indexesOf = new WeakMap<object, Indexes>();
+
+function indexes(search: object): Indexes {
+  let held = indexesOf.get(search);
+  if (!held) {
+    held = { byRange: new Map(), byColumn: new Map() };
+    indexesOf.set(search, held);
+  }
+  return held;
+}
+
+/** Forgets the indexes of every range holding `address`. */
+function forgetAt(search: object, address: Address | undefined): void {
+  const held = indexesOf.get(search);
+  if (!held?.byRange.size) return;
+  if (!address) {
+    held.byRange.clear();
+    held.byColumn.clear();
+    return;
+  }
+  const keys = held.byColumn.get(`${address.sheet}:${address.col}`);
+  if (!keys) return;
+  for (const key of keys) {
+    const index = held.byRange.get(key);
+    if (index && (address.row < index.start.row || address.row > index.end.row)) continue;
+    held.byRange.delete(key);
+    keys.delete(key);
+  }
+}
+
+/** A value unboxed: a number with its format as the number. */
+function unboxed(value: unknown): unknown {
+  return value instanceof Object && !(value instanceof CellError) && 'val' in value
+    ? (value as { val: unknown }).val
+    : value;
+}
+
+/** A graph as the search strategy reads it. */
+interface Graph {
+  computeListOfValuesInRange(range: unknown): unknown[];
+  lazilyTransformingAstService: { version(): number };
+}
+
+/** An index of values, not kept: for a short range or an array. */
+function freshIndex(values: unknown[]): RangeIndex {
+  const first = new Map<unknown, number>();
+  const last = new Map<unknown, number>();
+  const raw = values.map((value) => unboxed(value));
+  for (const [i, value] of raw.entries()) {
+    const folded = typeof value === 'string' ? value.toLowerCase() : value;
+    if (!first.has(folded)) first.set(folded, i);
+    last.set(folded, i);
+  }
+  const origin = { sheet: -1, row: 0, col: 0 };
+  return { version: -1, first, last, values: raw, sheet: -1, start: origin, end: origin };
+}
+
+/** A range's index, kept by its engine's search until a value in it changes or rows or columns move. */
+function indexOf(
+  search: { dependencyGraph: Graph },
+  range: { start: Address; end: Address },
+): RangeIndex {
+  const held = indexes(search);
+  const rangeKey = `${range.start.sheet}:${range.start.row}:${range.start.col}:${range.end.row}:${range.end.col}`;
+  const version = search.dependencyGraph.lazilyTransformingAstService.version();
+  const kept = held.byRange.get(rangeKey);
+  if (kept && kept.version === version) return kept;
+  const index = {
+    ...freshIndex(search.dependencyGraph.computeListOfValuesInRange(range)),
+    version,
+    sheet: range.start.sheet,
+    start: range.start,
+    end: range.end,
+  };
+  held.byRange.set(rangeKey, index);
+  for (let col = range.start.col; col <= range.end.col; col++) {
+    const column = `${range.start.sheet}:${col}`;
+    let keys = held.byColumn.get(column);
+    if (!keys) held.byColumn.set(column, (keys = new Set()));
+    keys.add(rangeKey);
+  }
+  return index;
+}
+
+/** Where a value stands in a sorted search: numbers, text, logical values, then errors. */
+function searchRank(value: unknown): number {
+  const type = typeOrder(value);
+  return type ?? 3;
+}
+
+/** Two values in a sorted search's order, as HyperFormula's binarySearch compare, but text in TEXT_ORDER. */
+function searchOrder(left: unknown, right: unknown): number {
+  const a = searchRank(left);
+  const b = searchRank(right);
+  if (a !== b) return a - b;
+  return a === 3
+    ? 0
+    : sameTypeOrder(left as number | string | boolean, right as number | string | boolean);
+}
+
+/** The last place from `start` to `end` where `holds` is true, by HyperFormula's halving (its findLastMatchingIndex). */
+function lastWhere(holds: (place: number) => boolean, start: number, end: number): number {
+  let low = start;
+  let high = end;
+  while (low < high) {
+    const pivot = Math.ceil((low + high) / 2);
+    if (holds(pivot)) low = pivot;
+    else high = pivot - 1;
+  }
+  return low === high && holds(low) ? low : -1;
+}
+
+/**
+ * A search in sorted order: HyperFormula's findLastOccurrenceInOrderedRange
+ * step for step, over the same places, so a line not in order gives what it
+ * gave (Excel's halving, which it follows), with one change: text is
+ * compared in TEXT_ORDER, case aside. HyperFormula compared the key, made
+ * lower case, with the range's text as written, by character codes, so "c"
+ * came after "Cherry" and VLOOKUP("c",…,TRUE) gave Cherry's row (the
+ * twenty-second review, should 3).
+ */
+function sortedSearch(
+  all: unknown[],
+  key: unknown,
+  descending: boolean,
+  ifNoMatch: string,
+): number {
+  let end = all.length - 1;
+  while (end >= 0 && all[end] === EmptyValue) end--;
+  const order = (value: unknown) =>
+    descending ? -searchOrder(key, value) : searchOrder(key, value);
+  const nextFilled = (from: number) => {
+    for (let place = from; place <= end; place++) if (all[place] !== EmptyValue) return place;
+    return -1;
+  };
+  const same = (value: unknown) =>
+    searchRank(value) === searchRank(key) && searchOrder(value, key) === 0;
+  let probedEmpty = false;
+  const direct = lastWhere(
+    (place) => {
+      if (all[place] === EmptyValue) probedEmpty = true;
+      return order(all[place]) >= 0;
+    },
+    0,
+    end,
+  );
+  let found = direct;
+  if (probedEmpty) {
+    if (ifNoMatch === 'returnNotFound' && direct !== -1 && same(all[direct])) return direct;
+    const filled: number[] = [];
+    for (let place = 0; place <= end; place++) if (all[place] !== EmptyValue) filled.push(place);
+    const at = lastWhere((k) => order(all[filled[k]]) >= 0, 0, filled.length - 1);
+    found = at === -1 ? -1 : filled[at];
+  }
+  const value = found === -1 ? EmptyValue : all[found];
+  if (found !== -1 && same(value)) return found;
+  if (ifNoMatch === 'returnLowerBound') {
+    if (found === -1) return descending ? nextFilled(0) : -1;
+    if (searchRank(value) !== searchRank(key)) return -1;
+    return descending ? nextFilled(found + 1) : found;
+  }
+  if (ifNoMatch === 'returnUpperBound') {
+    if (found === -1) return descending ? -1 : nextFilled(0);
+    if (searchRank(value) !== searchRank(key)) return -1;
+    return descending ? found : nextFilled(found + 1);
+  }
+  return -1;
+}
+
+/**
+ * An exact lookup in a range in no order (VLOOKUP's and MATCH's 0, XLOOKUP's
+ * default) matches text whatever its case and, as in Excel, never with other
+ * accents: "resume" does not find "résumé". HyperFormula stripped accents
+ * too, and did so by reading and normalizing every value of the range on
+ * every lookup (String.normalize, then a regular expression): CERS3_Workbook
+ * spent most of its 35 s edit there (the round-18 census).
+ *
+ * The search strategy's basicFind is wrapped on the prototype for that case:
+ * a range of INDEXED_FROM values or more is read once into an index of each
+ * value folded to lower case, kept until a value in the range changes (the
+ * strategy is told of every change: its add, change and remove, which
+ * HyperFormula's own column index uses) or a row or column is inserted or
+ * removed (the engine's transformation count moves); a shorter one is
+ * searched value by value. A search in sorted order or for the nearest value
+ * is HyperFormula's as before.
+ */
+function exactLookupsByCase(): void {
+  const probe = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
+  try {
+    const internals = probe as unknown as Record<
+      string,
+      { interpreter: { columnSearch: object } } | undefined
+    >;
+    let proto: object | null = internals[EVALUATOR]?.interpreter.columnSearch ?? null;
+    while (proto && !Object.hasOwn(proto, 'basicFind')) proto = Object.getPrototypeOf(proto);
+    const strategy = internals[EVALUATOR]?.interpreter.columnSearch;
+    const own = strategy ? (Object.getPrototypeOf(strategy) as Record<string, unknown>) : undefined;
+    if (!proto || !own || typeof own.add !== 'function' || typeof own.applyChanges !== 'function')
+      throw new Error('HyperFormula changed: no basicFind or no change hooks');
+    type Find = (
+      this: { dependencyGraph: Graph },
+      key: unknown,
+      range: { range?: { start: Address; end: Address }; valuesFromTopLeftCorner(): unknown[] },
+      coordinate: unknown,
+      options: SearchOptions,
+    ) => number;
+    const methods = proto as Record<string, Find>;
+    const original = methods.basicFind;
+    methods.basicFind = function (key, rangeValue, coordinate, options) {
+      const ordered =
+        (options.ordering ?? 'none') !== 'none' ||
+        (options.ifNoMatch ?? 'returnNotFound') !== 'returnNotFound';
+      if (ordered) {
+        const raw = unboxed(key);
+        const type = typeOrder(raw);
+        if (type === undefined) return original.call(this, key, rangeValue, coordinate, options);
+        const range = rangeValue.range;
+        const size = range
+          ? (range.end.row - range.start.row + 1) * (range.end.col - range.start.col + 1)
+          : 0;
+        const index =
+          range && size >= INDEXED_FROM
+            ? indexOf(this, range)
+            : freshIndex(
+                range
+                  ? this.dependencyGraph.computeListOfValuesInRange(range)
+                  : rangeValue.valuesFromTopLeftCorner(),
+              );
+        return sortedSearch(
+          index.values,
+          raw,
+          options.ordering === 'desc',
+          options.ifNoMatch ?? 'returnNotFound',
+        );
+      }
+      const wanted = lookupKey(key);
+      const last = options.returnOccurrence === 'last';
+      const range = rangeValue.range;
+      const size = range
+        ? (range.end.row - range.start.row + 1) * (range.end.col - range.start.col + 1)
+        : 0;
+      if (!range || size < INDEXED_FROM) {
+        const values = range
+          ? this.dependencyGraph.computeListOfValuesInRange(range)
+          : rangeValue.valuesFromTopLeftCorner();
+        if (last) {
+          for (let i = values.length - 1; i >= 0; i--)
+            if (lookupKey(values[i]) === wanted) return i;
+          return -1;
+        }
+        for (let i = 0; i < values.length; i++) if (lookupKey(values[i]) === wanted) return i;
+        return -1;
+      }
+      const index = indexOf(this, range);
+      return (last ? index.last : index.first).get(wanted) ?? -1;
+    };
+    // what the strategy is told of a value changed forgets the indexes holding it; anything larger
+    // (values moved, columns or a sheet taken away, a batch of changes) forgets them all
+    const hooks = own as Record<string, (this: object, ...args: unknown[]) => unknown>;
+    for (const [name, at] of [
+      ['add', 1],
+      ['remove', 1],
+      ['change', 2],
+    ] as const) {
+      const was = hooks[name];
+      hooks[name] = function (this: object, ...args: unknown[]) {
+        forgetAt(this, args[at] as Address);
+        return was.apply(this, args);
+      };
+    }
+    for (const name of [
+      'applyChanges',
+      'moveValues',
+      'removeValues',
+      'addColumns',
+      'removeColumns',
+      'removeSheet',
+    ]) {
+      const was = hooks[name];
+      if (typeof was !== 'function') throw new Error(`HyperFormula changed: no ${name}`);
+      hooks[name] = function (this: object, ...args: unknown[]) {
+        forgetAt(this, undefined);
+        return was.apply(this, args);
+      };
+    }
+  } finally {
+    probe.destroy();
+  }
+}
+
+/**
+ * COUNTBLANK counts a cell whose formula gives "" as Excel does: HyperFormula
+ * counted only cells with nothing in them, so =IF(A3>0,A3*2,"") left blank
+ * was not counted (the twenty-second review, must 1). The method is replaced
+ * on the prototype, and does what HyperFormula's did with that one change.
+ */
+function countBlankCountsEmptyText(): void {
+  type RunFunction = (
+    args: unknown,
+    state: unknown,
+    metadata: unknown,
+    fn: (...values: unknown[]) => unknown,
+  ) => unknown;
+  interface Plugin {
+    runFunction: RunFunction;
+    metadata(name: string): unknown;
+  }
+  const plugin = HyperFormula.getFunctionPlugin('COUNTBLANK')?.prototype as
+    Record<string, unknown> | undefined;
+  if (!plugin || typeof plugin['countblank'] !== 'function')
+    throw new Error('HyperFormula changed: no COUNTBLANK');
+  plugin['countblank'] = function (this: Plugin, ast: { args: unknown }, state: unknown) {
+    return this.runFunction(ast.args, state, this.metadata('COUNTBLANK'), (...values) =>
+      values.reduce<number>(
+        (count, value) => (value === EmptyValue || value === '' ? count + 1 : count),
+        0,
+      ),
+    );
+  };
+}
+
+/** A criterion as HyperFormula's builder gives it: what it was, and the test of a value. */
+interface Criterion {
+  raw: unknown;
+  lambda: (value: unknown) => boolean;
+}
+
+/** A text-order criterion: "<c", ">=Smith" and the like, with the operator and the text. */
+const TEXT_CRITERION = /^(<=|>=|<(?![>=])|>(?!=))([\s\S]+)$/;
+
+/**
+ * The criteria of COUNTIF, SUMIF, AVERAGEIF, MAXIFS, MINIFS, their -IFS forms
+ * and the database functions, where HyperFormula differed from Excel (the
+ * twenty-second review):
+ * - "" matches an empty cell and a cell whose formula gives "", as in Excel
+ *   (must 1); "=" still matches only an empty cell, and "<>" every cell that is
+ *   not empty, "" from a formula included, as in Excel. HyperFormula matched
+ *   only empty cells for "".
+ * - "<c", ">=Smith" and the other orders with text compare text in Excel's
+ *   order, case aside (TEXT_ORDER); a number or a logical value never matches
+ *   one, nor does an empty cell. HyperFormula gave #VALUE! (minor 3).
+ * Numbers, dates written as text, logical values and wildcards are
+ * HyperFormula's as before. The builder's fromCellValue is wrapped on the
+ * prototype, reached through a probe engine's interpreter.
+ */
+function criteriaAsExcel(): void {
+  const probe = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
+  try {
+    const internals = probe as unknown as Record<
+      string,
+      { interpreter: { criterionBuilder: object } } | undefined
+    >;
+    const builder = internals[EVALUATOR]?.interpreter.criterionBuilder;
+    const proto = builder ? (Object.getPrototypeOf(builder) as Record<string, unknown>) : undefined;
+    const original = proto?.['fromCellValue'];
+    if (!proto || typeof original !== 'function')
+      throw new Error('HyperFormula changed: no criterion builder');
+    type Helper = { coerceToMaybeNumber(text: string): unknown };
+    proto['fromCellValue'] = function (
+      this: unknown,
+      raw: unknown,
+      helper: Helper,
+    ): Criterion | undefined {
+      if (raw === '') return { raw, lambda: (value) => value === EmptyValue || value === '' };
+      const order = typeof raw === 'string' ? TEXT_CRITERION.exec(raw) : null;
+      if (order) {
+        const [, operator, text] = order;
+        const lower = text.toLowerCase();
+        if (
+          helper.coerceToMaybeNumber(text) === undefined &&
+          lower !== 'true' &&
+          lower !== 'false'
+        ) {
+          const holds = (cmp: number) =>
+            operator === '<'
+              ? cmp < 0
+              : operator === '<='
+                ? cmp <= 0
+                : operator === '>'
+                  ? cmp > 0
+                  : cmp >= 0;
+          return {
+            raw,
+            lambda: (value) => typeof value === 'string' && holds(TEXT_ORDER.compare(value, text)),
+          };
+        }
+      }
+      return (original as (raw: unknown, helper: Helper) => Criterion | undefined).call(
+        this,
+        raw,
+        helper,
+      );
+    };
+  } finally {
+    probe.destroy();
+  }
+}
+
+/** Two numbers equal to 15 significant digits, the digits Excel keeps. */
+function sameTo15Digits(a: number, b: number): boolean {
+  return a !== 0 && b !== 0 && Number(a.toPrecision(15)) === Number(b.toPrecision(15));
+}
+
+/** A number type as HyperFormula holds one: a plain number, or a dated or currency one with `val`. */
+type Numeric = number | { val: number; format?: string };
+
+/** A result made 0, its kind (a date, a currency) kept. */
+function zeroOf(result: Numeric): Numeric {
+  if (typeof result === 'number') return 0;
+  const Kind = result.constructor as new (val: number, format?: string) => Numeric;
+  return new Kind(0, result.format);
+}
+
+/** The sheet HyperFormula computes defined names on (its NamedExpressions.SHEET_FOR_WORKBOOK_EXPRESSIONS). */
+const NAMES_SHEET = -1;
+
+/**
+ * A sum or difference whose operands are equal to 15 significant digits is
+ * 0 in Excel only when it is the formula's last operation: =0.5-0.4-0.1 is 0,
+ * while =(0.5-0.4-0.1)*1, =(0.5-0.4-0.1) and =SUM(0.5,-0.4,-0.1) keep the
+ * remainder, -2.78E-17 (Microsoft, "Floating-point arithmetic may give
+ * inaccurate results in Excel"). HyperFormula's smart rounding zeroed
+ * instead at every + and - and in SUM, inside a formula as well as at its
+ * end, and only within 1e-15 of the left operand: Annex 5f's
+ * =AK5-SUM($J$5:$M$5), two numbers of 5.7 billion agreeing to 15 digits,
+ * gave 0.0000067 where Excel gives 0 (the round-20 census).
+ *
+ * So: the arithmetic helper's zeroing is turned off in each engine (its
+ * actualEps, read by + and - and SUM, is 0), comparisons keep the config's
+ * tolerance (floatCmp reads precisionEpsilon itself), and a formula whose top
+ * operation is + or - is evaluated here, its two operands as HyperFormula
+ * evaluates them and their sum or difference made 0 when they agree to 15
+ * digits. An array's elements each so, as HyperFormula combines arrays.
+ *
+ * The same wrapper keeps a defined name over one empty cell empty: HyperFormula
+ * computes a name as a formula of its own, and made its empty value 0 there,
+ * so Field="" was FALSE, ISBLANK(Field) FALSE, LEN(Field) 1 and Field&"!"
+ * "0!" (CERS3's Validator, =AND(INDEX(IHZ_DET_HAZONBOARD,1,1)="",…), FALSE
+ * where Excel stored TRUE; tests/engine/empty-name-cell.test.ts).
+ */
+function lastOperationRounding(): void {
+  const probe = HyperFormula.buildEmpty({ licenseKey: 'gpl-v3' });
+  try {
+    interface Helper {
+      actualEps: number;
+      config: { smartRounding: boolean; precisionEpsilon: number };
+      coerceScalarToNumberOrError(value: unknown): unknown;
+      floatCmp(left: unknown, right: unknown): number;
+    }
+    interface Interpreter {
+      arithmeticHelper: Helper;
+      evaluateAst(ast: unknown, state: unknown): unknown;
+      binaryRangeWrapper(
+        op: (a: unknown, b: unknown) => unknown,
+        left: unknown,
+        right: unknown,
+        state: unknown,
+      ): unknown;
+      plusOp(a: unknown, b: unknown): unknown;
+      minusOp(a: unknown, b: unknown): unknown;
+    }
+    const evaluator = (
+      probe as unknown as Record<string, { interpreter: Interpreter } | undefined>
+    )[EVALUATOR];
+    const helperProto = evaluator
+      ? (Object.getPrototypeOf(evaluator.interpreter.arithmeticHelper) as Record<string, unknown>)
+      : undefined;
+    const evaluatorProto = evaluator
+      ? (Object.getPrototypeOf(evaluator) as Record<string, unknown>)
+      : undefined;
+    const original = evaluatorProto?.['evaluateAstToCellValue'];
+    if (
+      !helperProto ||
+      !evaluatorProto ||
+      typeof helperProto['floatCmp'] !== 'function' ||
+      typeof original !== 'function'
+    )
+      throw new Error('HyperFormula changed: no floatCmp or evaluateAstToCellValue');
+    // comparisons: within the config's tolerance, as before, whatever actualEps is
+    helperProto['floatCmp'] = function (this: Helper, leftArg: unknown, rightArg: unknown): number {
+      const left = numberOf(leftArg) ?? 0;
+      const right = numberOf(rightArg) ?? 0;
+      const mod = 1 + (this.config.smartRounding ? this.config.precisionEpsilon : 0);
+      if (right >= 0 && left * mod >= right && left <= right * mod) return 0;
+      if (right <= 0 && left * mod <= right && left >= right * mod) return 0;
+      return left > right ? 1 : -1;
+    };
+    evaluatorProto['evaluateAstToCellValue'] = function (
+      this: { interpreter: Interpreter; config: { evaluateNullToZero: boolean } },
+      ast: { type?: string; left?: unknown; right?: unknown },
+      state: { formulaAddress?: { sheet: number } },
+    ) {
+      const interpreter = this.interpreter;
+      const helper = interpreter.arithmeticHelper;
+      if (helper.actualEps !== 0) helper.actualEps = 0;
+      // a defined name: what it refers to, an empty cell left empty (Field="" is TRUE, LEN(Field)
+      // 0), the formula reading it making it 0 only if it ends there (=Field); and no
+      // last-operation rounding, the name being an operand of the formula reading it
+      if (state.formulaAddress?.sheet === NAMES_SHEET) return interpreter.evaluateAst(ast, state);
+      if (ast.type !== 'PLUS_OP' && ast.type !== 'MINUS_OP')
+        return (original as (ast: unknown, state: unknown) => unknown).call(this, ast, state);
+      const minus = ast.type === 'MINUS_OP';
+      const last = (a: unknown, b: unknown) => {
+        const result = minus ? interpreter.minusOp(a, b) : interpreter.plusOp(a, b);
+        const x = numberOf(helper.coerceScalarToNumberOrError(a));
+        const y = numberOf(helper.coerceScalarToNumberOrError(b));
+        if (x === undefined || y === undefined || numberOf(result) === undefined) return result;
+        return sameTo15Digits(x, minus ? y : -y) ? zeroOf(result as Numeric) : result;
+      };
+      const left = interpreter.evaluateAst(ast.left, state);
+      const right = interpreter.evaluateAst(ast.right, state);
+      const value = interpreter.binaryRangeWrapper(last, left, right, state);
+      // as HyperFormula's: an empty result is 0 where the config says so
+      return value === EmptyValue && this.config.evaluateNullToZero ? 0 : value;
+    };
+  } finally {
+    probe.destroy();
+  }
+}
+
 /** Why a number made text is not computed: below 0.0001, the form Excel writes it in is not certain. */
 export const UNCERTAIN_NUMBER_TEXT = 'A number Excel may write as text in another form';
 
@@ -660,6 +1266,10 @@ export function installExcelRounding(): void {
   emptyTextIsNoNumber();
   textComparesAsText();
   sheetPlaces();
+  exactLookupsByCase();
+  countBlankCountsEmptyText();
+  criteriaAsExcel();
+  lastOperationRounding();
   numbersAsExcelText();
   truncatedArguments();
   fifteenDigitsAtAnyMagnitude();

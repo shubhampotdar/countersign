@@ -390,3 +390,60 @@ describe('a kept record whose only unique cell one side edited (the nineteenth r
     },
   );
 });
+
+describe('a key the versions themselves give two records (the twenty-second review, should 4)', () => {
+  // Main sets Ben's ID to x9 and the draft sets Cat's to x9: both records are kept, as they should be
+  const main = [H, ['a1', 'Ann', 1], ['x9', 'Ben', 2], ['c3', 'Cat', 3], ['d4', 'Dan', 4]];
+  const draft = [H, ['a1', 'Ann', 1], ['b2', 'Ben', 2], ['x9', 'Cat', 3], ['d4', 'Dan', 4]];
+
+  it('each side setting a different record to the same key: both kept, no fault', () => {
+    const w = [H, ['a1', 'Ann', 1], ['x9', 'Ben', 2], ['x9', 'Cat', 3], ['d4', 'Dan', 4]];
+    expect(check(main, draft, w)).toEqual([]);
+  });
+
+  it('a record added under the key the other side gave an existing one: both kept, no fault', () => {
+    const added = [
+      H,
+      ['a1', 'Ann', 1],
+      ['b2', 'Ben', 2],
+      ['c3', 'Cat', 3],
+      ['d4', 'Dan', 4],
+      ['x9', 'Zoe', 9],
+    ];
+    const w = [
+      H,
+      ['a1', 'Ann', 1],
+      ['x9', 'Ben', 2],
+      ['c3', 'Cat', 3],
+      ['d4', 'Dan', 4],
+      ['x9', 'Zoe', 9],
+    ];
+    expect(check(main, added, w)).toEqual([]);
+  });
+
+  it('the key written more often than the versions give it is still named', () => {
+    const w = [
+      H,
+      ['a1', 'Ann', 1],
+      ['x9', 'Ben', 2],
+      ['x9', 'Cat', 3],
+      ['x9', 'Ben', 2],
+      ['d4', 'Dan', 4],
+    ];
+    const [sentence] = check(main, draft, w);
+    expect(sentence).toContain('the record "x9" is in the merged file twice');
+  });
+
+  it('one side making two records alike, the other not, is still named when written twice', () => {
+    const w = [
+      H,
+      ['a1', 'Ann', 1],
+      ['b2', 'Ben', 2],
+      ['c3', 'Cat', 3],
+      ['c3', 'Cat', 3],
+      ['d4', 'Dan', 4],
+    ];
+    const [sentence] = check(main, draft, w);
+    expect(sentence).toContain('in the merged file twice');
+  });
+});

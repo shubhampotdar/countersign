@@ -36,7 +36,13 @@ function (`ROW`, `COLUMN`, `ROWS`, `COLUMNS`, `OFFSET`, `INDIRECT`, `CELL`, `ADD
 range the move made longer or shorter (or a whole column or row along the moved lines), or now refers
 to a deleted row (`#REF!`); then it, and what reads it, is recalculated. A formula's value is
 rounded and compared as Excel does, to 15 significant digits; a number typed or stored as a constant
-is compared exactly, so a cent on 12,345,678.90 is a change.
+is compared exactly, so a cent on 12,345,678.90 is a change. A sum or difference whose two operands
+agree to 15 digits is 0 only when it is the formula's last operation, as in Excel: `=0.5-0.4-0.1` is
+0, while `=(0.5-0.4-0.1)*1`, `=(0.5-0.4-0.1)` and `=SUM(0.5,-0.4,-0.1)` keep the remainder,
+-2.8E-17. A defined name's own arithmetic keeps its remainder (Excel's rule for a name used inside
+another formula is not known). A name over one empty cell is that empty cell: `Field=""` is TRUE and
+`LEN(Field)` 0. Text Excel stores escaped (a carriage return as `_x000D_`) is read as the character
+and written escaped again.
 
 **A kept value is checked against its inputs.** A formula no change feeds keeps Excel's value only
 while that value is still what its inputs give. Every such formula is computed too, and where the
@@ -90,7 +96,14 @@ a formula reading only its own cell (`=A1` in A1, a circular formula Excel keeps
 marked. `INDEX` with its row or column left out (`INDEX(O20:Q20,,$H$16)`) is read as Excel reads it.
 A circular formula is still never computed: what it feeds is marked. A few
 are kept and marked even when reproduced, because the engine is wrong on some inputs only: `SUMX2MY2`,
-`SUMX2PY2`, `SUMXMY2`, `DEVSQ`, `AVEDEV`, and `T` or `CONCATENATE` given a range; and any formula
+`SUMX2PY2`, `SUMXMY2`, `DEVSQ`, `AVEDEV`, and `T` or `CONCATENATE` given a range; `ISFORMULA`
+or `FORMULATEXT` given a reference a function returns (`ISFORMULA(INDEX(Field,1,1))`, which the
+engine reads as `#N/A`); the functions Excel computes by iterating to a tolerance, whose result is
+where its own iteration stopped: `XIRR`, and the inverse distributions `T.INV`,
+`T.INV.2T`, `CHISQ.INV`, `CHISQ.INV.RT`, `F.INV`, `F.INV.RT`, `BETA.INV`, `GAMMA.INV` and their
+older names (Excel stored an `XIRR` of 0.10699663758277894 where the cash flows' exact rate, which the
+engine computes, is 0.10699663867161531). `IRR` and `RATE` are computed: Excel iterates them to the
+last digit, and every one it stored in the real files is reproduced; and any formula
 whose new inputs give `#VALUE!` or `#NUM!` where Excel stored something else. A formula calibration
 cannot judge (an array formula, one with no stored value, one fed by `NOW`, `TODAY`, `RAND`,
 `RANDBETWEEN` or `RANDARRAY`, one the draft wrote in a merge) follows fixed rules instead: it keeps
@@ -313,6 +326,7 @@ paragraphs edited or moved). It can pair rows wrongly when a table is sorted, or
 rows change at once; the diff then lists more or different changes than were made. A changed cell is
 not hidden by a wrong pairing, because every cell of the new sheet is either compared with a cell of
 the old one or reported as inserted. Rows and columns moved within a sheet are shown as deleted and inserted.
+A person can name a sheet's key column (a value in every record, none twice). Its rows are then paired by that column, and a record that moved, even with every other cell of it changed, is that record moved ([`row-keys.test.ts`](../tests/engine/row-keys.test.ts)). The key column is read in the earlier version (the starting point, in a merge). The comparison says how each sheet's rows were matched: by the named column, by a key column it found itself (shown only where that key paired rows differently than their content would), by content, or partly by position once the work budget ran out. It also lists the columns that could key the rows. A named column that cannot key them (a value twice, a record with nothing in it, nothing in it at all in one version, or no value in it in both versions) is reported with the reason, and the rows are matched as if no column had been named. A row holding a formula below or among the records counts as a total, not as a record without a key. Rows paired by a named key are never asked about as another reading. Moves are listed only for the named key: a key the comparison found itself pairs rows in place but does not, by itself, make a record moved.
 Where a change reads two ways about equally (inputs pasted one row up, two names swapped) and the other side edited one of the rows involved, a merge asks which was meant rather than choosing ([how the diff works](how-the-diff-works.md)); a near tie it does not see is still chosen silently, though on a sheet with a key column a second check that finds each record by its key, not by the pairing, refuses a merge that laid an edit on the wrong record ([how the diff works](how-the-diff-works.md#the-self-check)). When one side's rows can be read two ways equally and the other side edited one of them, the merge asks, even where a person would see the answer at a glance (an entry dropped from a ledger and one added, against its amounts moved up a row). A row a side moved whole, every cell the same (or holding most of one deleted row's cells), is read as that record moved: the other side's edits go with it, a deletion on the other side sticks, and a record moved by both appears once (two different orders are asked) ([`record-moves.test.ts`](../tests/engine/record-moves.test.ts), which checks this for random sorts, moves, deletions and edits on both sides). One case is refused by the self-check rather than written: both sides reorder rows, and a block of rows the merge asks about is decided against a side that moved and edited a record in it; the record is kept with its edit, which the check cannot yet tell from an unexplained change (about one generated case in 1,500).
 A row with no label whose every cell one side changed (an input and the formula beside it, say) is
 also taken for a row deleted and another inserted. In a merge where the other side edited that row,

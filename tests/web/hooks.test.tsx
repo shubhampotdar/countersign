@@ -36,6 +36,7 @@ describe('useApi', () => {
     rerender({ id: 2 });
     expect(result.current.loading).toBe(true);
     expect(result.current.data).toBeNull();
+    await waitFor(() => expect(answerB).not.toBe(notYet));
     await act(async () => answerB(TWO));
     await waitFor(() => expect(result.current.data).toEqual(TWO));
   });

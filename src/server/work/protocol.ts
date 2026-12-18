@@ -32,6 +32,8 @@ export type Envelope<T> = (
 ) & {
   /** files the task had to parse, not finding them kept: charged to whoever asked (pool.ts) */
   parsed?: number;
+  /** searches' worth of folding the task did: charged to whoever asked, as searches (pool.ts) */
+  folded?: number;
 };
 
 /** What every worker is started with. */

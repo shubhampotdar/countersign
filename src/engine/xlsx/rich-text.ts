@@ -9,6 +9,7 @@
  * every cell showing one shared string, and compared by a canonical key.
  */
 import { escapeXml } from '../common/xml';
+import { encodeOoxmlText } from './ooxml-text';
 
 /** One run: its text and its font as the reader gives it (bold, italic, strike, colour, size...). */
 export interface RichRun {
@@ -115,7 +116,7 @@ export function runsXml(runs: RichRun[]): string {
   return runs
     .map(
       (run) =>
-        `<r>${run.font && fontSets(run.font) ? fontXml(run.font) : ''}<t xml:space="preserve">${escapeXml(run.text)}</t></r>`,
+        `<r>${run.font && fontSets(run.font) ? fontXml(run.font) : ''}<t xml:space="preserve">${escapeXml(encodeOoxmlText(run.text))}</t></r>`,
     )
     .join('');
 }

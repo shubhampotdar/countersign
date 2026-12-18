@@ -215,11 +215,17 @@ export class Users {
 
   /** A person who signs in with `email`; `passwordHash` null until they set one. */
   insertAccount(
-    user: UserRow & { email: string; role: InstanceRole; passwordHash: string | null },
+    user: UserRow & {
+      email: string;
+      role: InstanceRole;
+      passwordHash: string | null;
+      /** the account whose invitation made this one; none for one an administrator made */
+      invitedBy?: string | null;
+    },
   ): void {
     this.sql.run(
-      `INSERT INTO users (id, name, title, team, initials, color, email, role, password_hash, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO users (id, name, title, team, initials, color, email, role, password_hash, created_at, invited_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       user.id,
       user.name,
       user.title,
@@ -230,6 +236,15 @@ export class Users {
       user.role,
       user.passwordHash,
       timestamp(),
+      user.invitedBy ?? null,
+    );
+  }
+
+  /** Who made an account: the account that invited it (null for one an administrator made), and its role. */
+  maker(id: string): { invitedBy: string | null; role: InstanceRole } | undefined {
+    return this.sql.get<{ invitedBy: string | null; role: InstanceRole }>(
+      'SELECT invited_by AS invitedBy, role FROM users WHERE id = ?',
+      id,
     );
   }
 

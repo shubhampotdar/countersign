@@ -199,7 +199,7 @@ export interface FileEngine<K extends FileKind> {
   label: string;
   mime: string;
   parse(buf: Buffer, options?: ReadOptions): Promise<ModelOf<K>>;
-  diff(a: ModelOf<K>, b: ModelOf<K>): DiffOf<K>;
+  diff(a: ModelOf<K>, b: ModelOf<K>, options?: ReadOptions): DiffOf<K>;
   /** `options.limits.mergeCells` bounds a merge of workbooks (the defaults when not given) */
   merge(
     base: ModelOf<K>,

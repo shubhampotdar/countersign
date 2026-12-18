@@ -84,6 +84,9 @@ const selectedKeys = (): string[] =>
 /** A cell as the copied table marks a text cell. */
 const td = (words: string): string => `<td style="mso-number-format:'\\@'">${words}</td>`;
 
+/** Cells that can go only as plain text: one holds a tab. */
+const plainOnly: CopyCells = () => ({ text: '"a\tb"\tc', html: null });
+
 describe('a range of cells', () => {
   it('Shift with the arrow keys widens the selection from where it was; an arrow alone narrows it again', async () => {
     render(<Harness />);
@@ -122,6 +125,18 @@ describe('a range of cells', () => {
     );
     expect(stopped).toBe(true);
     expect(screen.getByTestId('copy-note').textContent).toBe('Copied 4 cells.');
+  });
+
+  it('says when the copy is plain text only, because a cell holds a tab (eighteenth look)', async () => {
+    render(<Harness copyCells={plainOnly} />);
+    fireEvent.click(drawnCell(1, 1));
+    fireEvent.click(drawnCell(1, 2), { shiftKey: true });
+    await waitFor(() => expect(selectedKeys()).toHaveLength(2));
+    const { types } = copyFrom(drawnCell(1, 2));
+    expect(Object.keys(types)).toEqual(['text/plain']);
+    expect(screen.getByTestId('copy-note').textContent).toBe(
+      'Copied 2 cells as plain text, because a cell holds a tab; Excel may change values such as 00123.',
+    );
   });
 
   it('cells not loaded yet are fetched first, then put on the clipboard', async () => {

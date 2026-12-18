@@ -252,6 +252,12 @@ export const config = (date1904: boolean): Partial<ConfigParams> => {
     // two numbers are equal when they agree to 15 significant digits, as in Excel
     // (1.11111111111111=1.1111111111111 is FALSE): HyperFormula's default is 1e-13
     precisionEpsilon: 1e-15,
+    // text compares whatever its case but not whatever its accents, as in Excel ("Jose"="José" is
+    // FALSE, and COUNTIF finds no José for Jose): HyperFormula's default ignores accents (the
+    // twenty-second review, should 2); sorted lookups and text criteria use the same order
+    // (text-order.ts)
+    accentSensitive: true,
+    caseSensitive: false,
     // a formula that refers to an empty cell is 0, as in Excel (=D7 counts in AVERAGE and COUNT)
     evaluateNullToZero: true,
     // HyperFormula's own defaults stop at 40,000 rows; a sheet may be as large as Excel allows
@@ -1680,6 +1686,35 @@ const DIVERGENT_ERRORS = new Set(['#NAME?', '#ERROR!', '#VALUE!', '#NUM!']);
 const INPUT_ERRORS = new Set(['#VALUE!', '#NUM!']);
 
 /**
+ * Functions Excel computes by iterating to a tolerance, which the engine
+ * computes, but not to Excel's digits: XIRR, whose iteration Excel stops
+ * about 1e-8 from the exact rate, and the inverse distributions found by
+ * search. IRR and RATE are not among them: Excel iterates them to the last
+ * digit, and every one Excel stored in the real files is reproduced
+ * (financial.test.ts). The engine's T.INV(0.975,10) is
+ * 2.22813884246865, the exact 2.22813885198627; CHISQ.INV(0.95,1)
+ * 3.84145882064506, the exact 3.84145882069412 (1.95996398454005 squared).
+ * NORM.INV, NORM.S.INV, LOGNORM.INV and their old names came out exact, and
+ * the yields the engine does not have (#NAME?, already marked).
+ */
+const ITERATED: ReadonlySet<string> = new Set([
+  'XIRR',
+  'T.INV',
+  'T.INV.2T',
+  'TINV',
+  'CHISQ.INV',
+  'CHISQ.INV.RT',
+  'CHIINV',
+  'F.INV',
+  'F.INV.RT',
+  'FINV',
+  'BETA.INV',
+  'BETAINV',
+  'GAMMA.INV',
+  'GAMMAINV',
+]);
+
+/**
  * Functions the engine computes otherwise than Excel on some inputs only, so
  * calibration on the unchanged inputs cannot clear them, found by comparing
  * with the values Excel stored in real workbooks: the sums of squares
@@ -1688,9 +1723,25 @@ const INPUT_ERRORS = new Set(['#VALUE!', '#NUM!']);
  * (Excel takes the cell in the formula's row or column, the engine the first
  * or all). A formula using one keeps Excel's value, marked as not recalculated
  * when a change feeds it.
+ *
+ * Also the functions Excel computes by iterating until within a tolerance:
+ * its result is where its own iteration stopped, which the engine does not
+ * reproduce to 15 digits (ITERATED). XIRR in the equity-returns form of the
+ * 200-workbook calibration: Excel stored 0.10699663758277894, about 1e-8 from
+ * the cash flows' exact rate 0.10699663867161531, which the engine computes.
+ * And ISFORMULA or FORMULATEXT given what is not a cell written out
+ * (ISFORMULA(INDEX(Field,1,1))): Excel takes the reference INDEX returns, the
+ * engine gives #N/A (CERS3's Validator, Excel TRUE).
  */
-const INPUT_DEPENDENT =
-  /(?<![\w.])(?:SUMX2MY2|SUMX2PY2|SUMXMY2|DEVSQ|AVEDEV)\(|(?<![\w.])(?:T|CONCATENATE)\([^)]*:/i;
+const INPUT_DEPENDENT = new RegExp(
+  [
+    String.raw`(?<![\w.])(?:SUMX2MY2|SUMX2PY2|SUMXMY2|DEVSQ|AVEDEV)\(`,
+    String.raw`(?<![\w.])(?:T|CONCATENATE)\([^)]*:`,
+    String.raw`(?<![\w.])(?:_XLFN\.)?(?:${[...ITERATED].map((name) => name.replaceAll('.', '\\.')).join('|')})\(`,
+    String.raw`(?<![\w.])(?:_XLFN\.)?(?:ISFORMULA|FORMULATEXT)\((?!\s*(?:'(?:[^']|'')+'!|[\w.]+!)?\$?[A-Z]{1,3}\$?\d+\s*\))`,
+  ].join('|'),
+  'i',
+);
 
 /**
  * Functions the engine computes otherwise than Excel on any input, which
@@ -1701,7 +1752,14 @@ const INPUT_DEPENDENT =
 const SEEN_BY_CALIBRATION = new Set(['ISREF', 'ISLOGICAL']);
 
 /** The functions of INPUT_DEPENDENT, as a formula's reading names them (through a name, a range may be given). */
-const INPUT_DEPENDENT_FUNCTIONS = new Set(['SUMX2MY2', 'SUMX2PY2', 'SUMXMY2', 'DEVSQ', 'AVEDEV']);
+const INPUT_DEPENDENT_FUNCTIONS = new Set([
+  'SUMX2MY2',
+  'SUMX2PY2',
+  'SUMXMY2',
+  'DEVSQ',
+  'AVEDEV',
+  ...ITERATED,
+]);
 
 const STALE_SHOWN = 10;
 
@@ -1858,6 +1916,20 @@ export interface RecalcOptions {
    * marked (unsure-inputs.ts). Absent, they are read from the residue.
    */
   hiddenRows?: ReadonlyMap<string, ReadonlySet<number>>;
+  /**
+   * Changed cells a merge took from the side that changed their stored value:
+   * formulas held at the value Excel stored (`heldAsStored`: a link to
+   * another workbook, a reference to its own cell), each with the value that
+   * side's Excel stored for it. Each is given to the engine as that value, so
+   * what it feeds is computed from it; the cell itself is marked, the engine
+   * not having computed it. Any other changed cell is given as its formula
+   * (an edit: its stored value may be the one before the edit; a merge: a
+   * link whose record moved may hold another version's value), and what it
+   * feeds is marked.
+   * The twenty-second review, minor 1: a link the draft refreshed fed Main's
+   * stale value, marked, where it could be computed.
+   */
+  heldTaken?: readonly Pos[];
 }
 
 /** The version a recalculated model was made from, and where its cells were in it. */
@@ -2282,7 +2354,21 @@ function recalcAttempt(
     // what reading the file and calibrating left behind goes before the instance is built: the
     // build is the peak, and how much garbage it found held made it vary by 140 MB from run to run
     collectGarbage();
-    hf = buildEngine(model, given);
+    // a held formula a version came with is given as its stored value, and marked (heldTaken)
+    const heldGiven = new Set<string>();
+    if (options.heldTaken?.length)
+      for (const pos of options.heldTaken) {
+        const sheet = model.sheets.find((one) => one.name === pos.sheet);
+        const cell = sheet?.cells[`${pos.r}:${pos.c}`];
+        if (sheet && cell && heldAsStored(cell, sheet.name))
+          heldGiven.add(positionKey(pos.sheet, pos.r, pos.c));
+      }
+    hf = buildEngine(
+      model,
+      heldGiven.size
+        ? given?.filter((pos) => !heldGiven.has(positionKey(pos.sheet, pos.r, pos.c)))
+        : given,
+    );
     let changed = 0;
     const stale: Pos[] = [];
     /** What calibration said of a formula: undefined when it gave no verdict. */
@@ -2474,6 +2560,11 @@ function recalcAttempt(
         const cell = sheet.cells[key];
         if (blocked.has(positionKey(sheet.name, cell.r, cell.c))) {
           // Excel's value is kept; marked, so it never looks current (a cell an array fills among them)
+          cells[key] = { ...cell, stale: true };
+          stale.push({ sheet: sheet.name, r: cell.r, c: cell.c });
+          continue;
+        }
+        if (heldGiven.has(positionKey(sheet.name, cell.r, cell.c))) {
           cells[key] = { ...cell, stale: true };
           stale.push({ sheet: sheet.name, r: cell.r, c: cell.c });
           continue;

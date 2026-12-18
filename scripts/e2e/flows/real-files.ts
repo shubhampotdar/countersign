@@ -62,13 +62,8 @@ async function throughTheWholePath(ui: Ui, file: RealFile, checkRoles: boolean):
   await ui.go(`/w/${fund.id}`);
   await ui.click('add-file');
   await ui.upload('add-file-input', path.join(REAL, file.source));
-  // the button is enabled once the chosen file has reached the dialog
-  await page.waitForFunction(
-    () =>
-      !(document.querySelector('[data-testid="add-file-submit"]') as HTMLButtonElement | null)
-        ?.disabled,
-  );
-  await ui.click('add-file-submit');
+  // pressed once the chosen file has reached the dialog and the button can be pressed
+  await ui.press('add-file-submit');
   await page.waitForFunction(() => !document.querySelector('[data-testid="add-file-submit"]'));
   await ui.clickText('[data-testid="file-row"]', file.name);
   await page.waitForFunction(() => location.pathname.startsWith('/f/'));

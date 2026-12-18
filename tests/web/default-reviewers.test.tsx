@@ -68,7 +68,10 @@ describe("a file's default reviewers", () => {
         shownReviewers: ['elena'],
       }),
     );
-    fireEvent.click(screen.getByRole('button', { name: `Remove ${filePage.users.elena.name}` }));
+    // the list is held while the first save is out: Remove is pressed once it can be
+    const remove = screen.getByRole('button', { name: `Remove ${filePage.users.elena.name}` });
+    await waitFor(() => expect((remove as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(remove);
     await waitFor(() =>
       expect(calls.filter((c) => c.method === 'PUT')[1]?.body).toEqual({
         reviewers: ['pavel'],

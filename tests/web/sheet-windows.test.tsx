@@ -3,7 +3,15 @@
  * R5: a comparison of two stored versions draws its sheet from windows the server sends as the
  * view moves, and follows formulas on the server, so the page never needs either whole workbook.
  */
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { useSheetWindows } from '../../src/web/components/xlsx-diff/useSheetWindows';
 import { TILES_AT_ONCE } from '../../src/web/components/xlsx-diff/tile-queue';
 import { describe, expect, it, vi } from 'vitest';
@@ -61,6 +69,19 @@ describe('the tiles a view needs', () => {
 
   it('keeps the server within its bounds', () => {
     expect(TILE_ROWS * TILE_COLS).toBeLessThanOrEqual(20_000);
+  });
+
+  it('keeps which cells a window cut, for reading them whole before a copy', () => {
+    const first = withWindow(undefined, {
+      ...answer([1, 100], [1, 3], [cell(1, 1, 'Rent')]),
+      clippedCells: ['1:1'],
+    });
+    const both = withWindow(first, {
+      ...answer([101, 100], [1, 3], []),
+      clippedCells: ['150:2'],
+    });
+    expect([...(both.cut ?? [])]).toEqual(['1:1', '150:2']);
+    expect(withWindow(undefined, answer([1, 100], [1, 3], [])).cut).toBeUndefined();
   });
 
   it('merges a window into what was loaded before', () => {
@@ -209,7 +230,8 @@ describe('a comparison of stored versions', () => {
     const before = await screen.findByTestId('cell-before');
     expect(before.textContent).toContain('Loading…');
     expect(before.textContent).not.toContain('(empty)');
-    expect(screen.getByTestId('cell-after').textContent).toContain('1,100');
+    await waitFor(() => expect(screen.getByTestId('cell-after').textContent).toContain('1,100'));
+    expect(before.textContent).toContain('Loading…');
   });
 
   it('cell details say a side could not be loaded, and Try again asks for it again', async () => {
@@ -468,5 +490,104 @@ describe('a comparison of stored versions', () => {
     fireEvent.click(drawnCell(3, 3));
     const before = await screen.findByTestId('cell-before');
     expect(before.textContent).toContain('Loading…');
+  });
+});
+
+/** A text longer than the page is shown: the window gives its first TEXT_SHOWN characters. */
+const LONG = 'Clause '.repeat(428);
+const CUT = `${LONG.slice(0, 1999)}…`;
+const cellText = (row: number, col: number): string =>
+  `/versions/8/cell-text?sheet=Model&row=${row}&col=${col}`;
+
+/** Copies B1:C2 of the later version, and gives what was put on the clipboard. */
+async function copyB1toC2(): Promise<ReturnType<typeof vi.fn>> {
+  const writeText = vi.fn(async (_text: string) => undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  show();
+  await waitFor(() => expect(drawnCell(1, 2).textContent).toContain('Clause'));
+  fireEvent.click(drawnCell(1, 2));
+  fireEvent.click(drawnCell(2, 3), { shiftKey: true });
+  const event = new Event('copy', { bubbles: true, cancelable: true });
+  Object.assign(event, { clipboardData: { setData: vi.fn() } });
+  act(() => {
+    drawnCell(2, 3).dispatchEvent(event);
+  });
+  return writeText;
+}
+
+/** The later version's window cuts B1. */
+const windows = (): Record<string, unknown> => ({
+  [windowOf(7)]: answer([1, 100], [1, 3], []),
+  [windowOf(8)]: {
+    ...answer([1, 100], [1, 3], [cell(1, 2, CUT), cell(2, 2, '1,100')]),
+    clipped: true,
+    clippedCells: ['1:2'],
+  },
+});
+
+describe('a cell longer than the page shows (eighteenth look, must 1)', () => {
+  it('is read whole before it is copied, never copied cut short', async () => {
+    const api = fakeApi({
+      ...windows(),
+      [cellText(1, 2)]: { cell: cell(1, 2, LONG), note: null, noteAuthor: null },
+    });
+    try {
+      const writeText = await copyB1toC2();
+      await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      expect(writeText.mock.calls[0]?.[0]).toBe(`${LONG}\t\n1,100\t`);
+      expect(screen.getByTestId('copy-note').textContent).toBe('Copied 4 cells.');
+      // only the cut cell is read alone
+      expect(api.calls.filter((c) => c.path.includes('/cell-text'))).toHaveLength(1);
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('that could not be read whole is not copied at all, and the note says why', async () => {
+    fakeApi({ ...windows(), [cellText(1, 2)]: failing(503, 'The server is busy.') });
+    try {
+      const writeText = await copyB1toC2();
+      await waitFor(() =>
+        expect(screen.getByTestId('copy-note').textContent).toBe(
+          'Nothing was copied: B1 is longer than the page shows, and it could not be read whole: The server is busy.',
+        ),
+      );
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('still cut by the server (longer than Excel holds) is not copied at all', async () => {
+    fakeApi({
+      ...windows(),
+      [cellText(1, 2)]: { cell: cell(1, 2, LONG), note: null, noteAuthor: null, clipped: true },
+    });
+    try {
+      const writeText = await copyB1toC2();
+      await waitFor(() =>
+        expect(screen.getByTestId('copy-note').textContent).toBe(
+          'Nothing was copied: B1 holds more than 32,767 characters, more than Excel keeps in a cell, so it cannot be copied whole.',
+        ),
+      );
+      expect(writeText).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('says so in cell details, with a way to show all of it', async () => {
+    fakeApi({
+      ...windows(),
+      [cellText(1, 2)]: { cell: cell(1, 2, LONG), note: null, noteAuthor: null },
+    });
+    show();
+    await waitFor(() => expect(drawnCell(1, 2).textContent).toContain('Clause'));
+    fireEvent.click(drawnCell(1, 2));
+    const after = screen.getByTestId('cell-after');
+    expect(after.textContent).toContain('Shown cut at 2,000 characters.');
+    fireEvent.click(within(after).getByRole('button', { name: 'Show all' }));
+    await waitFor(() => expect(within(after).getByTestId('cell-value').textContent).toBe(LONG));
+    expect(after.textContent).not.toContain('Shown cut');
   });
 });

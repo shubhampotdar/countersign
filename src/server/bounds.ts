@@ -19,25 +19,30 @@ export type ShownConflict = MergeConflict & { clipped?: true };
 
 /** `text` cut to TEXT_SHOWN characters, the last an ellipsis; as it is when short enough. */
 export function clipText(text: string): string {
-  // at most TEXT_SHOWN UTF-16 units are at most that many code points
-  if (text.length <= TEXT_SHOWN) return text;
+  return clipTextTo(text, TEXT_SHOWN);
+}
+
+/** `text` cut to `most` characters, as `clipText` cuts. */
+export function clipTextTo(text: string, most: number): string {
+  // at most `most` UTF-16 units are at most that many code points
+  if (text.length <= most) return text;
   // 2n + 1 units hold more than n code points: past that, the text is longer than shown
-  const points = Array.from(text.slice(0, TEXT_SHOWN * 2 + 1));
-  if (points.length <= TEXT_SHOWN) return text;
-  return `${points.slice(0, TEXT_SHOWN - 1).join('')}…`;
+  const points = Array.from(text.slice(0, most * 2 + 1));
+  if (points.length <= most) return text;
+  return `${points.slice(0, most - 1).join('')}…`;
 }
 
 /** Every string in `value` clipped, objects and arrays copied; `cut` is told when any was. */
-export function clipDeep<T>(value: T, cut: () => void): T {
+export function clipDeep<T>(value: T, cut: () => void, most = TEXT_SHOWN): T {
   if (typeof value === 'string') {
-    const clipped = clipText(value);
+    const clipped = clipTextTo(value, most);
     if (clipped !== value) cut();
     return clipped as T;
   }
-  if (Array.isArray(value)) return value.map((item) => clipDeep(item, cut)) as T;
+  if (Array.isArray(value)) return value.map((item) => clipDeep(item, cut, most)) as T;
   if (value && typeof value === 'object')
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, clipDeep(item, cut)]),
+      Object.entries(value).map(([key, item]) => [key, clipDeep(item, cut, most)]),
     ) as T;
   return value;
 }

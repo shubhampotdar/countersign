@@ -91,7 +91,7 @@ const WRITES: Write[] = [
         access: OWNER,
       } as unknown as ChangeRequestPageData;
       inShell(<OpenMergeBox data={data} reload={done} />);
-      await screen.findByTestId('merge-button');
+      await until(() => screen.queryByTestId('merge-button') !== null);
     },
     send: () => fireEvent.click(screen.getByTestId('merge-button')),
     showsMade: () => doneCalls > 0 && said().includes('Merged into Main'),
@@ -113,7 +113,7 @@ const WRITES: Write[] = [
         />,
       );
       choose('upload-input', 'Model.xlsx');
-      await screen.findByTestId('upload-submit');
+      await until(() => screen.queryByTestId('upload-submit') !== null);
     },
     send: () => fireEvent.click(screen.getByTestId('upload-submit')),
     showsMade: () => doneCalls > 0 && said().includes('New version added to the draft'),
@@ -127,7 +127,7 @@ const WRITES: Write[] = [
     open: async (done) => {
       inShell(<AddFileModal workspaceId={1} onClose={() => undefined} onDone={done} />);
       choose('add-file-input', 'Lease.docx');
-      await screen.findByTestId('add-file-submit');
+      await until(() => screen.queryByTestId('add-file-submit') !== null);
     },
     send: () => fireEvent.click(screen.getByTestId('add-file-submit')),
     showsMade: () => doneCalls > 0 && said().includes('Lease.docx added to Main'),
@@ -152,9 +152,12 @@ const WRITES: Write[] = [
           </ToastProvider>
         </MemoryRouter>,
       );
-      fireEvent.click(await screen.findByTestId('place-copy'));
+      // the file page is loaded lazily, which is the machine's work, not the page's time: a findBy
+      // here would move the faked clock 10 s without giving the machine a turn, and give up early
+      await until(() => screen.queryByTestId('place-copy') !== null);
+      fireEvent.click(screen.getByTestId('place-copy'));
       choose('place-input', 'Model - lender.xlsx');
-      await screen.findByTestId('place-open');
+      await until(() => screen.queryByTestId('place-open') !== null);
     },
     send: () => fireEvent.click(screen.getByTestId('place-open')),
     showsMade: () => said().includes('Opened as a draft'),

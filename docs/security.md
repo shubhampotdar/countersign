@@ -263,7 +263,7 @@ An IPv6 address counts by its /64, the block one subscriber is usually given; an
 own. Setup (10), password checks when you change yours (10), asking for a reset link (20), using
 reset links (20) and invitation links (30) in 15 minutes, invitations sent (50 an hour), workspaces created (20
 an hour per person), comments, replies included (60 in 10 minutes per person, since each one notifies
-people and may call webhooks), and reviews (30 in 10 minutes per person, for the same reason), have limits of their own. Asking for reset links and using them are counted apart, so a flood of requests
+people and may call webhooks), and reviews (60 in 10 minutes per person, for the same reason), have limits of their own. Asking for reset links and using them are counted apart, so a flood of requests
 for links cannot stop a link from being used. Over a limit the answer is 429 with `Retry-After`.
 
 What an attacker can still do:

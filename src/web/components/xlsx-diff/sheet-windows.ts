@@ -52,9 +52,22 @@ export function tilesFor(
   return tiles;
 }
 
-/** The sheet with one more window's cells, widths, merges and notes in it. */
-export function withWindow(sheet: SheetModel | undefined, answer: SheetWindow): SheetModel {
+/**
+ * A sheet drawn from windows, with the cells (keyed `${r}:${c}`) whose text the windows cut to
+ * TEXT_SHOWN: what is drawn of those is not all of them, so a copy reads each one whole first.
+ */
+export type WindowedSheetModel = SheetModel & { cut?: ReadonlySet<string> };
+
+/** The sheet with one more window's cells, widths, merges, notes and cut cells in it. */
+export function withWindow(
+  sheet: WindowedSheetModel | undefined,
+  answer: SheetWindow,
+): WindowedSheetModel {
   const cells = { ...sheet?.cells };
+  const cut =
+    sheet?.cut || answer.clippedCells?.length
+      ? new Set([...(sheet?.cut ?? []), ...(answer.clippedCells ?? [])])
+      : undefined;
   for (const cell of answer.cells) cells[`${cell.r}:${cell.c}`] = cell;
   const colWidths: Record<number, number> = { ...sheet?.colWidths };
   for (const [col, width] of Object.entries(answer.sheet.colWidths)) colWidths[Number(col)] = width;
@@ -70,6 +83,7 @@ export function withWindow(sheet: SheetModel | undefined, answer: SheetWindow): 
     merges: [...new Set([...(sheet?.merges ?? []), ...answer.sheet.merges])],
     notes: { ...sheet?.notes, ...answer.notes },
     noteAuthors: { ...sheet?.noteAuthors, ...answer.noteAuthors },
+    ...(cut ? { cut } : {}),
   };
 }
 

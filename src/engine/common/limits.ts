@@ -88,6 +88,14 @@ export interface ReadOptions {
    * such paragraph instead, as a workspace may choose. On when not given.
    */
   combineWords?: boolean;
+  /**
+   * In a comparison or merge of workbooks, the column the person chose to
+   * match each sheet's rows by (E5): the sheet as it was named, in any
+   * letters, and the column (1-based) in the earlier version (the starting
+   * point, in a merge). A column that cannot key the rows is reported, not
+   * refused (`SheetDiff.rowMatching.keyNotUsed`).
+   */
+  rowKeys?: ReadonlyArray<{ sheet: string; column: number }>;
 }
 
 const MB = 1024 * 1024;
